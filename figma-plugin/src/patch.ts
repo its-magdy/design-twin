@@ -467,10 +467,14 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
       }
       const had = r.textStyleId ? overrideNames(r) : null;
       for (const [f, suffix] of RANGE_PROPS) {
-        // A styled run: a property its style owns is set again only under an override the run had.
+        // A styled run: a property its style owns is set again only under an override the run had — except a decoration
+        // and a link, which Figma keeps the style through (seen live, #186): one the batch gave the run is put back to
+        // what it was (only when it differs, below), else a styled run's change to them stayed after a put-back. A
+        // weight or a size set back would take the run out of its style, so those still wait for an override.
         if (had && Object.prototype.hasOwnProperty.call(STYLE_OWNED, f)) {
           const kind = STYLE_OWNED[f];
-          if (kind === null || kind === undefined || !kind.split("|").some((k) => had.indexOf(k) >= 0)) continue;
+          const keepsStyle = kind === "TEXT_DECORATION" || kind === "HYPERLINK";
+          if (!keepsStyle && (kind === null || kind === undefined || !kind.split("|").some((k) => had.indexOf(k) >= 0))) continue;
         }
         const want: unknown = getF(r, f);
         if (want === undefined || (want === null && NULLABLE_ONLY_READ.indexOf(f) >= 0)) continue;
@@ -751,7 +755,7 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
       const style = styleRef !== undefined ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
       consent();
       const f = n.fontName;
-      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, runDeps(t.refs, consent), true);
+      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, runDeps(t.refs, consent, !t.fontsLater), true);
     }
     if (set.autoResize !== undefined) n.textAutoResize = AUTO_RESIZE[set.autoResize];
   }

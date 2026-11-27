@@ -5,6 +5,7 @@ import { parseHexColor, HEX_COLOR_HINT } from "../../bridge/src/hex-color.ts";
 import { EDITS_OFF_MESSAGE, reviewLines, waitingMessage, writeOpError, type AppliedWrite, type WriteOp, type WriteResult } from "../../bridge/src/commands.ts";
 import { cardLines } from "../../bridge/src/review-card.ts";
 import { checkPatch, isPatchSet } from "../../bridge/src/patch-spec.ts";
+import { takeRunWarnings } from "./text-runs";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type PutBack } from "./review";
@@ -704,6 +705,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const warnings = [...trees.targets].reduce<string[]>((all, [i, t]) => all.concat(t.summary.warnings.map((w) => "ops[" + i + "]." + w)), []);
   // A patch's runs over a text style: the font fields the style sets are accepted and not set (patch-spec.ts).
   for (const [i, op] of list.entries()) if ((op.op === "patch" || op.op === "patchWhere") && isPatchSet(op.set)) for (const w of checkPatch(op.set).summary.warnings) warnings.push("ops[" + i + "]." + w);
+  takeRunWarnings(); // none left from an earlier batch that failed
   for (const [i, op] of list.entries()) {
     if (op.op === "delete" || isCreateOp(op)) continue;
     try {
@@ -720,6 +722,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (bound && bound.bind && row) { row.bind = bound.bind; delete row.unbound; }
     // What landing it said: a section it grew now runs into a neighbour.
     if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
+    for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
   }
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails
   // must fail while the batch can still be put back whole.

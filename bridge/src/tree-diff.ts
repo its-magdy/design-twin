@@ -114,13 +114,13 @@ function without(o: unknown, keys: readonly string[]): Record<string, unknown> |
 }
 
 /** The fields compared as they set something: the ones that set nothing (`handle`, `renderBox`, `reference`, a box's
- *  page coordinates, a font's numeric weight) are left out, and a frame's size is one field (`box`, or `layout`'s
+ *  page coordinates, a font's numeric weight, a text's style overrides) are left out, and a frame's size is one field (`box`, or `layout`'s
  *  width/height). */
 function compared(s: TreeNodeSpec, kind: NodeKind): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(s)) {
     const v = (s as Record<string, unknown>)[k];
-    if (v === undefined || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "key" || k === "propRefs") continue;
+    if (v === undefined || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "key" || k === "propRefs" || k === "textStyleOverrides") continue;
     // A component's property definitions: brought to the new spec by the plugin, not by a patch.
     if (k === "props" && (s.type === "COMPONENT" || s.type === "COMPONENT_SET")) continue;
     if (k === "box") { out.box = without(v, ["x", "y"]); continue; }

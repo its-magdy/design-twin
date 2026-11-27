@@ -1562,7 +1562,8 @@
     leadingTrim: WHOLE_TEXT,
     textWrap: WHOLE_TEXT,
     hangingList: WHOLE_TEXT,
-    hangingPunctuation: WHOLE_TEXT
+    hangingPunctuation: WHOLE_TEXT,
+    decoration: oneOf("underline", "strikethrough", "none")
   };
   var MAX_HREF = 2048;
   var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
@@ -1874,7 +1875,9 @@
     list: listType,
     indent,
     linkNode: LINK_NODE,
-    textStyleOverrides: refuse("it is read-only (which fields differ from the text style)"),
+    // The read writes it on a styled text (what differs from the style, which the node's own fields say): accepted, and it
+    // sets nothing, so a text read from a file goes back as it is.
+    textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the text's fields, and sets nothing)",
     missingFont: refuse("it is read-only")
   };
   var settable = (rules, k) => {
@@ -2296,7 +2299,7 @@
             for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
             for (const v of r.variables) addRef(summary.refs.variables, v);
             summary.unbound += r.unbound;
-            if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the run's text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`)");
+            if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
           }
         } else if (kind === "INSTANCE") summary.instances++;
         else if (compType === null) summary.frames++;
@@ -2566,7 +2569,7 @@
       for (const x of r.textStyles) add(summary.refs.textStyles, x);
       for (const x of r.variables) add(summary.refs.variables, x);
       summary.unbound += r.unbound;
-      if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the run's text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`)");
+      if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
     }
     return { problems, summary };
   }
@@ -3538,9 +3541,9 @@
   var EDITS_OFF_MESSAGE = "Edits are off in the Design Twin plugin \u2014 tick 'Allow edits' in the plugin window, then retry. Nothing in the file was changed.";
   var REVIEW_REASON_MAX = 500;
   function reviewReason(raw) {
-    const said = typeof raw === "string" ? raw.trim() : "";
-    if (!said) return void 0;
-    return said.length > REVIEW_REASON_MAX ? said.slice(0, REVIEW_REASON_MAX) + "\u2026 (cut)" : said;
+    const said2 = typeof raw === "string" ? raw.trim() : "";
+    if (!said2) return void 0;
+    return said2.length > REVIEW_REASON_MAX ? said2.slice(0, REVIEW_REASON_MAX) + "\u2026 (cut)" : said2;
   }
   function rejectedMessage(reason) {
     return "The designer rejected this write in the Design Twin plugin window. Nothing in the file was changed. " + (reason ? 'Their reason: "' + reason + '"' : "They gave no reason.");
@@ -7012,6 +7015,96 @@
     return lines.map((l) => ({ head: l.head, rows: l.rows, ...l.tail !== void 0 ? { tail: l.tail } : {}, ops: l.ops }));
   }
 
+  // src/text-runs.ts
+  var said = [];
+  function takeRunWarnings() {
+    const out = said;
+    said = [];
+    return out;
+  }
+  var LINE_HEIGHT = (v) => v.unit === "auto" || v.value === void 0 ? { unit: "AUTO" } : { unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value };
+  var LETTER_SPACING = (v) => ({ unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value });
+  var TEXT_CASE = (v) => v === "small_caps" ? "SMALL_CAPS" : v === "small_caps_forced" ? "SMALL_CAPS_FORCED" : v === "upper" ? "UPPER" : v === "lower" ? "LOWER" : "TITLE";
+  var DECORATION = (v) => v === "underline" ? "UNDERLINE" : v === "none" ? "NONE" : "STRIKETHROUGH";
+  function runFontName(f, node) {
+    const family = f.family !== void 0 ? f.family : node && node.family;
+    const weight = f.weight !== void 0 ? f.weight : node && node.weight;
+    const name = fontOf({ ...family !== void 0 ? { family } : {}, ...weight !== void 0 ? { weight } : {} });
+    const vs = f.variationSettings;
+    return vs && Object.keys(vs).length ? { family: name.family, style: name.weight, variationSettings: vs } : { family: name.family, style: name.weight };
+  }
+  function runPaint(r, d) {
+    const fills = r.tokens && r.tokens.fills;
+    const ref2 = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
+    const color = r.font && r.font.color;
+    if (ref2 === void 0 && color === void 0) return null;
+    const p = d.paint(color !== void 0 ? color : "#000000");
+    return ref2 === void 0 ? p : figma.variables.setBoundVariableForPaint(p, "color", d.variable(ref2));
+  }
+  async function applyRuns(t, runs, nodeFont, nodeStyle, d, reset = false) {
+    const placed = placeRuns(runs);
+    const len = t.characters.length;
+    const loadedHere = /* @__PURE__ */ new Set();
+    if (reset && len) {
+      if (t.hyperlink !== null) t.hyperlink = null;
+      t.setRangeListOptions(0, len, { type: "NONE" });
+      t.setRangeIndentation(0, len, 0);
+    }
+    for (const { run: run2, start, end: end2 } of placed) {
+      if (run2.textStyle === void 0) continue;
+      const style = d.textStyle(run2.textStyle);
+      await t.setRangeTextStyleIdAsync(start, end2, style.id);
+      d.still();
+    }
+    for (const { run: run2, start, end: end2, index } of placed) {
+      const f = run2.font || {};
+      const style = run2.textStyle !== void 0 ? d.textStyle(run2.textStyle) : nodeStyle;
+      if (style) {
+        if (f.weight !== void 0 && f.weight !== style.fontName.style) {
+          const font = { family: style.fontName.family, style: f.weight };
+          const key = font.family + "|" + font.style;
+          if (!loadedHere.has(key)) {
+            const failed = await figma.loadFontAsync(font).then(() => false, () => true);
+            d.still();
+            if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
+            loadedHere.add(key);
+          }
+          t.setRangeFontName(start, end2, font);
+          said.push("'" + t.name + "' runs[" + index + "]: `font.weight` '" + f.weight + "' over the text style '" + style.name + "' took those characters out of the style (Figma keeps no weight override a plugin sets); to keep them in the design system, give the run a text style with that weight (`textStyle`)");
+        }
+        if (f.decoration !== void 0 && DECORATION(f.decoration) !== style.textDecoration) t.setRangeTextDecoration(start, end2, DECORATION(f.decoration));
+      } else {
+        if (f.family !== void 0 || f.weight !== void 0 || f.variationSettings !== void 0) {
+          const font = runFontName(f, nodeFont);
+          const key = font.family + "|" + font.style;
+          if (!d.loaded && !loadedHere.has(key)) {
+            const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
+            d.still();
+            if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
+            loadedHere.add(key);
+          }
+          t.setRangeFontName(start, end2, font);
+        }
+        if (f.size !== void 0) t.setRangeFontSize(start, end2, f.size);
+        if (f.lineHeight) t.setRangeLineHeight(start, end2, LINE_HEIGHT(f.lineHeight));
+        if (f.letterSpacing) t.setRangeLetterSpacing(start, end2, LETTER_SPACING(f.letterSpacing));
+        if (f.case) t.setRangeTextCase(start, end2, TEXT_CASE(f.case));
+        if (f.decoration) t.setRangeTextDecoration(start, end2, DECORATION(f.decoration));
+      }
+      const p = runPaint(run2, d);
+      if (p) t.setRangeFills(start, end2, [p]);
+      if (run2.href !== void 0) {
+        const link = { type: "URL", value: run2.href };
+        if (start === 0 && end2 === len) t.hyperlink = link;
+        else t.setRangeHyperlink(start, end2, link);
+      }
+    }
+    for (const p of runParagraphs(runs)) {
+      if (p.list !== void 0) t.setRangeListOptions(p.start, p.end, { type: p.list === "ordered" ? "ORDERED" : "UNORDERED" });
+      if (p.indent !== void 0) t.setRangeIndentation(p.start, p.end, p.indent);
+    }
+  }
+
   // ../bridge/src/review-policy.ts
   var REVIEW_LAYER_LIMIT = 25;
   var plural3 = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
@@ -7214,80 +7307,6 @@
     return result(!allowed2());
   }
 
-  // src/text-runs.ts
-  var LINE_HEIGHT = (v) => v.unit === "auto" || v.value === void 0 ? { unit: "AUTO" } : { unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value };
-  var LETTER_SPACING = (v) => ({ unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value });
-  var TEXT_CASE = (v) => v === "small_caps" ? "SMALL_CAPS" : v === "small_caps_forced" ? "SMALL_CAPS_FORCED" : v === "upper" ? "UPPER" : v === "lower" ? "LOWER" : "TITLE";
-  var DECORATION = (v) => v === "underline" ? "UNDERLINE" : "STRIKETHROUGH";
-  function runFontName(f, node) {
-    const family = f.family !== void 0 ? f.family : node && node.family;
-    const weight = f.weight !== void 0 ? f.weight : node && node.weight;
-    const name = fontOf({ ...family !== void 0 ? { family } : {}, ...weight !== void 0 ? { weight } : {} });
-    const vs = f.variationSettings;
-    return vs && Object.keys(vs).length ? { family: name.family, style: name.weight, variationSettings: vs } : { family: name.family, style: name.weight };
-  }
-  function runPaint(r, d) {
-    const fills = r.tokens && r.tokens.fills;
-    const ref2 = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
-    const color = r.font && r.font.color;
-    if (ref2 === void 0 && color === void 0) return null;
-    const p = d.paint(color !== void 0 ? color : "#000000");
-    return ref2 === void 0 ? p : figma.variables.setBoundVariableForPaint(p, "color", d.variable(ref2));
-  }
-  async function applyRuns(t, runs, nodeFont, nodeStyle, d, reset = false) {
-    const placed = placeRuns(runs);
-    const len = t.characters.length;
-    if (reset && len) {
-      if (t.hyperlink !== null) t.hyperlink = null;
-      t.setRangeListOptions(0, len, { type: "NONE" });
-      t.setRangeIndentation(0, len, 0);
-    }
-    for (const { run: run2, start, end: end2 } of placed) {
-      if (run2.textStyle === void 0) continue;
-      const style = d.textStyle(run2.textStyle);
-      await t.setRangeTextStyleIdAsync(start, end2, style.id);
-      d.still();
-    }
-    for (const { run: run2, start, end: end2, index } of placed) {
-      const f = run2.font || {};
-      const style = run2.textStyle !== void 0 ? d.textStyle(run2.textStyle) : nodeStyle;
-      if (style) {
-        if (f.weight !== void 0 && f.weight !== style.fontName.style) {
-          const font = { family: style.fontName.family, style: f.weight };
-          const failed = await figma.loadFontAsync(font).then(() => false, () => true);
-          d.still();
-          if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
-          t.setRangeFontName(start, end2, font);
-        }
-        if (f.decoration !== void 0 && DECORATION(f.decoration) !== style.textDecoration) t.setRangeTextDecoration(start, end2, DECORATION(f.decoration));
-      } else {
-        if (f.family !== void 0 || f.weight !== void 0 || f.variationSettings !== void 0) {
-          const font = runFontName(f, nodeFont);
-          const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
-          d.still();
-          if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
-          t.setRangeFontName(start, end2, font);
-        }
-        if (f.size !== void 0) t.setRangeFontSize(start, end2, f.size);
-        if (f.lineHeight) t.setRangeLineHeight(start, end2, LINE_HEIGHT(f.lineHeight));
-        if (f.letterSpacing) t.setRangeLetterSpacing(start, end2, LETTER_SPACING(f.letterSpacing));
-        if (f.case) t.setRangeTextCase(start, end2, TEXT_CASE(f.case));
-        if (f.decoration) t.setRangeTextDecoration(start, end2, DECORATION(f.decoration));
-      }
-      const p = runPaint(run2, d);
-      if (p) t.setRangeFills(start, end2, [p]);
-      if (run2.href !== void 0) {
-        const link = { type: "URL", value: run2.href };
-        if (start === 0 && end2 === len) t.hyperlink = link;
-        else t.setRangeHyperlink(start, end2, link);
-      }
-    }
-    for (const p of runParagraphs(runs)) {
-      if (p.list !== void 0) t.setRangeListOptions(p.start, p.end, { type: p.list === "ordered" ? "ORDERED" : "UNORDERED" });
-      if (p.indent !== void 0) t.setRangeIndentation(p.start, p.end, p.indent);
-    }
-  }
-
   // ../bridge/src/tree-diff.ts
   var EXTRA_FIELDS = ["x", "y", "absolute", "grow", "alignSelf", "clip", "sizeLimits", "strokesInLayout"];
   function valueProps(p) {
@@ -7325,7 +7344,7 @@
     const out = {};
     for (const k of Object.keys(s)) {
       const v = s[k];
-      if (v === void 0 || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "key" || k === "propRefs") continue;
+      if (v === void 0 || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "key" || k === "propRefs" || k === "textStyleOverrides") continue;
       if (k === "props" && (s.type === "COMPONENT" || s.type === "COMPONENT_SET")) continue;
       if (k === "box") {
         out.box = without(v, ["x", "y"]);
@@ -8883,7 +8902,8 @@
         for (const [f, suffix] of RANGE_PROPS) {
           if (had && Object.prototype.hasOwnProperty.call(STYLE_OWNED, f)) {
             const kind = STYLE_OWNED[f];
-            if (kind === null || kind === void 0 || !kind.split("|").some((k) => had.indexOf(k) >= 0)) continue;
+            const keepsStyle = kind === "TEXT_DECORATION" || kind === "HYPERLINK";
+            if (!keepsStyle && (kind === null || kind === void 0 || !kind.split("|").some((k) => had.indexOf(k) >= 0))) continue;
           }
           const want = getF(r, f);
           if (want === void 0 || want === null && NULLABLE_ONLY_READ.indexOf(f) >= 0) continue;
@@ -9144,7 +9164,7 @@
         const style = styleRef !== void 0 ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
         consent2();
         const f = n.fontName;
-        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, runDeps(t.refs, consent2), true);
+        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, runDeps(t.refs, consent2, !t.fontsLater), true);
       }
       if (set.autoResize !== void 0) n.textAutoResize = AUTO_RESIZE[set.autoResize];
     }
@@ -11103,8 +11123,9 @@
     if (!v) throw new Error("variable '" + ref2 + "' was not resolved before the batch ran");
     return v;
   }
-  function runDeps(refs2, still) {
+  function runDeps(refs2, still, loaded3 = true) {
     return {
+      loaded: loaded3,
       textStyle: (ref2) => {
         const st = refs2.textStyles.get(ref2);
         if (!st) throw new Error("text style '" + ref2 + "' was not resolved before the batch ran");
@@ -13120,8 +13141,8 @@
         return;
       }
       if (action === "reject") {
-        const said = reviewReason(reason);
-        await end(card, { end: "rejected", ...said !== void 0 ? { reason: said } : {} });
+        const said2 = reviewReason(reason);
+        await end(card, { end: "rejected", ...said2 !== void 0 ? { reason: said2 } : {} });
         return;
       }
       if (action === "preview") {
@@ -13977,16 +13998,16 @@
       const named2 = [];
       let misfits = 0;
       for (const h of hits) {
-        const said = [];
+        const said2 = [];
         const t = await resolvePatchNode(h.node, set, later2, loadFont, (m) => {
-          said.push(m);
+          said2.push(m);
         }, fontsLater);
-        if (t && !said.length) {
+        if (t && !said2.length) {
           resolved.push(t);
           continue;
         }
         misfits++;
-        if (named2.length < RULE_SAMPLES) named2.push((inDocument(h.node) ? "'" + h.node.name + "' " : "") + "(" + h.node.id + (h.page !== figma.currentPage && inDocument(h.page) ? ", page '" + h.page.name + "'" : "") + "): " + (said.length ? said.join("; ") : "cannot take this patch"));
+        if (named2.length < RULE_SAMPLES) named2.push((inDocument(h.node) ? "'" + h.node.name + "' " : "") + "(" + h.node.id + (h.page !== figma.currentPage && inDocument(h.page) ? ", page '" + h.page.name + "'" : "") + "): " + (said2.length ? said2.join("; ") : "cannot take this patch"));
       }
       if (misfits) {
         bad(misfits + " of the " + hits.length + " layers its rule matches cannot take this patch \u2014 narrow the rule (another kind, a name) or the scope: " + named2.join(" | ") + (misfits > named2.length ? " | \u2026" : ""));
@@ -14008,9 +14029,9 @@
     const out = [];
     for (const [index, op] of ops.entries()) {
       if (op.op !== "patchWhere") continue;
-      const said = problems.filter((p) => p.index === index).map((p) => p.message);
+      const said2 = problems.filter((p) => p.index === index).map((p) => p.message);
       const match2 = matches.get(index);
-      out.push({ index, op: op.op, ...match2 ? { match: match2 } : {}, ...said.length ? { problem: said.join("; ") } : {} });
+      out.push({ index, op: op.op, ...match2 ? { match: match2 } : {}, ...said2.length ? { problem: said2.join("; ") } : {} });
     }
     return out;
   }
@@ -15577,6 +15598,7 @@
     }
     const warnings = [...trees.targets].reduce((all, [i, t]) => all.concat(t.summary.warnings.map((w) => "ops[" + i + "]." + w)), []);
     for (const [i, op] of list.entries()) if ((op.op === "patch" || op.op === "patchWhere") && isPatchSet(op.set)) for (const w of checkPatch(op.set).summary.warnings) warnings.push("ops[" + i + "]." + w);
+    takeRunWarnings();
     for (const [i, op] of list.entries()) {
       if (op.op === "delete" || isCreateOp(op)) continue;
       try {
@@ -15600,6 +15622,7 @@
         delete row.unbound;
       }
       if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
+      for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
     }
     for (const [i, t] of structure.deletes) {
       const op = list[i];

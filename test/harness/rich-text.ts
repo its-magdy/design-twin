@@ -108,12 +108,14 @@ export const cases: Case[] = [{
       { runs: [{ text: "Plain " }, { text: "body", textStyle: "Body" }, { text: " head", textStyle: "Heading/H1", font: { decoration: "underline" } }] },
       { runs: [{ text: "Brand", tokens: { fills: "color/brand" } }, { text: " plain" }] },
     ]);
-    ok("[RICH-DS] ok, and the size over the style is said not to be set", r.ok === true
-      && json(r.warnings) === json(["ops[0].tree.children[0]: `runs[1].font.size` is set by the run's text style, so it is not set (over a text style a run sets only `weight`, `decoration` and `color`)"]));
-    ok("[RICH-DS] over the node's style: the run's weight, in the style's family, kept as an override of the style; its size not set",
+    const warns = r.warnings ?? [];
+    ok("[RICH-DS] ok; the size over the style is said not to be set, and the weight to take its characters out of the style", r.ok === true && warns.length === 2
+      && warns[0] === "ops[0].tree.children[0]: `runs[1].font.size` is set by the text style, so it is not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)"
+      && /^ops\[0\]: '.*' runs\[1\]: `font\.weight` 'Regular' over the text style 'Heading\/H1' took those characters out of the style/.test(warns[1] ?? ""));
+    ok("[RICH-DS] over the node's style: the run's weight is set in the style's family, which takes it out of the style (as Figma does); its size not set",
       json(segs(h, ["fontName", "textStyleId", "textStyleOverrides"])) === json([
         { characters: "Welcome ", fontName: BOLD, textStyleId: "S:h1,", textStyleOverrides: [] },
-        { characters: "back", fontName: INTER, textStyleId: "S:h1,", textStyleOverrides: ["SEMANTIC_WEIGHT"] },
+        { characters: "back", fontName: INTER, textStyleId: "", textStyleOverrides: [] },
       ]) && !w.rangeCalls(h ?? {}).some((c) => c[0] === "fontSize"));
     ok("[RICH-DS] a run's own text style is its range's, with an underline over it as an override",
       json(segs(mix, ["textStyleId", "textDecoration", "textStyleOverrides"])) === json([
@@ -126,11 +128,23 @@ export const cases: Case[] = [{
     // A weight over a style whose family has no such style: the op fails as it applies, and the batch is put back.
     const before = w.alive().length;
     const bad = await write(w, [{ op: "createTree", tree: { name: "S", children: [{ styles: { text: "Body" }, runs: [{ text: "x", font: { weight: "Black" } }] }] } }]);
+    const afterBad = w.alive().length;
     const pw = await write(w, [{ op: "patch", nodeId: String(tok?.id), set: { styles: { text: "Heading/H1" }, runs: [{ text: "Hi", font: { size: 99, weight: "Regular" } }] } }]);
     ok("[RICH-DS] a patch's run over the patch's text style: its size is said not to be set, its weight is set",
-      pw.ok === true && json(pw.warnings) === json(["ops[0].set: `runs[0].font.size` is set by the run's text style, so it is not set (over a text style a run sets only `weight`, `decoration` and `color`)"])
+      pw.ok === true && (pw.warnings ?? [])[0] === "ops[0].set: `runs[0].font.size` is set by the text style, so it is not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)"
       && json(segs(tok, ["fontName", "fontSize"])) === json([{ characters: "Hi", fontName: INTER, fontSize: 12 }]));
-    ok("[RICH-DS] a weight the style's family does not have: the batch fails and leaves nothing", bad.ok === false && /font 'Inter Black' \(runs\[0\]\.font\.weight over the text style 'Body'\) is not available/.test(bad.error ?? "") && w.alive().length === before);
+    // A styled text's decoration and link a patch gave are put back when a later op fails (Figma keeps the style through
+    // them, so the style alone would not take them back).
+    const { r: sr, texts: [st] } = await built(w, [{ handle: "st", styles: { text: "Body" }, runs: [{ text: "alpha " }, { text: "beta" }] }]);
+    const VALS = ["textDecoration", "hyperlink", "textStyleId"];
+    const stBefore = json(segs(st, VALS));
+    w.trap.add("cornerRadius");
+    const back = await write(w, [{ op: "patch", nodeId: sr.applied[0]?.handles?.st ?? "", set: { runs: [{ text: "alpha ", font: { decoration: "strikethrough" } }, { text: "beta", href: "https://x.example" }] } },
+      { op: "patch", nodeId: sr.applied[0]?.id ?? "", set: { radius: 4 } }]);
+    w.trap.delete("cornerRadius");
+    // (Figma keeps the override marks themselves, as it does when a designer sets a value back: only the values are said.)
+    ok("[RICH-DS] a later failure puts a styled text's decoration and link back", back.ok === false && json(segs(st, VALS)) === stBefore);
+    ok("[RICH-DS] a weight the style's family does not have: the batch fails and leaves nothing", bad.ok === false && /font 'Inter Black' \(runs\[0\]\.font\.weight over the text style 'Body'\) is not available/.test(bad.error ?? "") && afterBad === before);
   },
 }, {
   name: "rich text: what a spec's runs cannot be is refused before anything lands, every problem at once",
@@ -172,7 +186,8 @@ export const cases: Case[] = [{
       && /runs\[0\] is missing text/.test(each([{ href: "https://a.b" }]) ?? "")
       && /runs\[0\]\.href must be a URL without spaces/.test(each([{ text: "a", href: "not a url" }]) ?? ""));
     ok("[RICH-REFUSE] …and a valid one passes the wire check", each([{ text: "a", font: { weight: "Bold" }, href: "https://a.b", list: "unordered", indent: 1, textStyleOverrides: ["semantic_weight"] }]) === null
-      && each([{ text: "Emph", font: { family: "Inter", weight: "Italic", fontStyle: "italic", weightValue: 400 } }]) === null);
+      && each([{ text: "Emph", font: { family: "Inter", weight: "Italic", fontStyle: "italic", weightValue: 400 } }]) === null
+      && argsShapeError("write", { ops: [{ op: "createTree", tree: { name: "S", children: [{ text: "Go", href: "https://a.b", styles: { text: "Body" }, textStyleOverrides: ["hyperlink"] }] } }] }) === null);
     const prop = argsShapeError("write", { ops: [{ op: "createTree", tree: { type: "COMPONENT", name: "Tag", props: { Label: { type: "TEXT", default: "ab" } }, children: [{ runs: [{ text: "a" }, { text: "b" }], propRefs: { characters: "Label" } }] } }] }) ?? "";
     ok("[RICH-REFUSE] a text that follows a component property has one style", prop.includes("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out"));
   },
@@ -212,6 +227,9 @@ export const cases: Case[] = [{
       && json(segs(listed, ["listOptions"])) === json([{ characters: "One\n", listOptions: { type: "ORDERED" } }, { characters: "Two", listOptions: { type: "NONE" } }]));
     const axis = await write(w, [{ op: "patch", nodeId: id, set: { runs: [{ text: "Go", font: { variationSettings: { nope: 1 } } }] } }]);
     ok("[RICH-PATCH] a run's axis the family lacks is refused before anything changes", axis.ok === false && /set\.runs\[0\]\.font\.variationSettings: 'Inter' (has no axis|is not a variable font)/.test(axis.error ?? "") && json(segs(t)) === after);
+    const { r: ur, texts: [under] } = await built(w, [{ handle: "u", text: "Go", font: { decoration: "underline" } }]);
+    const none = await write(w, [{ op: "patch", nodeId: ur.applied[0]?.handles?.u ?? "", set: { runs: [{ text: "Go", font: { decoration: "none" } }] } }]);
+    ok("[RICH-PATCH] `decoration: \"none\"` clears the underline the text's first character gave", none.ok === true && under?.textDecoration === "NONE");
     ok("[RICH-PATCH] a uniform link on a patch points at runs", /set\.href: a patch cannot set it — a link is set with the text: give `runs`/.test(argsShapeError("write", { ops: [{ op: "patch", nodeId: id, set: { href: "https://a.b" } }] }) ?? ""));
   },
 }, {

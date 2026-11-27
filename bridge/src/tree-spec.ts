@@ -107,7 +107,8 @@ export interface TreeRunFont {
   lineHeight?: TreeFont["lineHeight"];
   letterSpacing?: TreeFont["letterSpacing"];
   case?: TreeFont["case"];
-  decoration?: TreeFont["decoration"];
+  /** `none` clears one the run's characters had (a patch's text takes its first character's) */
+  decoration?: TreeFont["decoration"] | "none";
   variationSettings?: Record<string, number>;
   /** follow `weight`: accepted, set nothing */
   weightValue?: number;
@@ -349,6 +350,7 @@ const RUN_FONT_RULES: Record<keyof FontSpec, Rule> = {
   ...FONT_RULES,
   align: WHOLE_TEXT, valign: WHOLE_TEXT, paragraphSpacing: WHOLE_TEXT, paragraphIndent: WHOLE_TEXT, listSpacing: WHOLE_TEXT,
   leadingTrim: WHOLE_TEXT, textWrap: WHOLE_TEXT, hangingList: WHOLE_TEXT, hangingPunctuation: WHOLE_TEXT,
+  decoration: oneOf("underline", "strikethrough", "none"),
 };
 /** A link a text (or a run of it) opens. */
 const MAX_HREF = 2048;
@@ -620,7 +622,10 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule } = {
   devResources: NOT_YET,
   // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
   runs: runsShape, href, list: listType, indent,
-  linkNode: LINK_NODE, textStyleOverrides: refuse("it is read-only (which fields differ from the text style)"), missingFont: refuse("it is read-only"),
+  linkNode: LINK_NODE,
+  // The read writes it on a styled text (what differs from the style, which the node's own fields say): accepted, and it
+  // sets nothing, so a text read from a file goes back as it is.
+  textStyleOverrides: (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the text's fields, and sets nothing)"), missingFont: refuse("it is read-only"),
 };
 
 /** `k` is a field `rules` lets a write set (not unknown, not refused by name). */
@@ -1037,7 +1042,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
           for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
           for (const v of r.variables) addRef(summary.refs.variables, v);
           summary.unbound += r.unbound;
-          if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the run's text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`)");
+          if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
       else if (compType === null) summary.frames++;

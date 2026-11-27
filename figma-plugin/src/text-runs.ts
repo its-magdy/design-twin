@@ -6,17 +6,28 @@
 //
 // Order: each run's own text style first (setRangeTextStyleIdAsync replaces the range's formatting), then each run's
 // fields over it, then each paragraph's list and nesting (a paragraph-wide setting in Figma: runParagraphs says which
-// run gives it). Over a text style a run sets only what Figma keeps as an override of the style — its weight (a font of
-// the style's family), its decoration — and its paint and link, which no style owns; a style's size, family, line
-// height, spacing or case set on a range would take the range out of its style, so those fields set nothing there
-// (checkTree warned).
+// run gives it). Over a text style a run sets its decoration, link and paint, which Figma keeps the style through (seen
+// live, #186: TEXT_DECORATION and HYPERLINK overrides; a paint is no style's), and its weight (a font of the style's
+// family), which takes the range out of its style (seen live: a plugin's range font is no SEMANTIC_WEIGHT override);
+// checkTree warns of that. A style's size, family, line height, spacing or case would take the range out of its style
+// too, so those fields set nothing there (checkTree warned).
 //
 // Plugin API facts this leans on (@figma/plugin-typings):
 //   * Every setRange* needs the fonts of its range loaded; setRangeFontName needs the new font loaded too.
 //   * setRangeListOptions / setRangeIndentation apply to the whole paragraph holding the range.
 //   * A text's `hyperlink` set on the node itself is not an override of its style; set through setRangeHyperlink on a
 //     styled range it is (seen live), which is what a link on part of a styled text is.
+//   * A list item's nesting starts at 1 (seen live: no indent, 0 and 1 render alike); 2 nests it one level.
 import { placeRuns, runParagraphs, fontOf, type TreeFont, type TreeRun, type TreeRunFont } from "../../bridge/src/tree-spec.ts";
+
+/** What applying runs said that the reply's warnings carry (a weight that took a run out of its text style), until the
+ *  batch takes them (writes.ts, after each op). */
+let said: string[] = [];
+export function takeRunWarnings(): string[] {
+  const out = said;
+  said = [];
+  return out;
+}
 
 /** What applying runs needs from the batch: the names it resolved, a raw paint, and the check run after every await
  *  (the text still in the document, "Allow edits" still on). */
@@ -25,6 +36,9 @@ export interface RunDeps {
   variable(ref: string): Variable;
   paint(color: string): SolidPaint;
   still(): void;
+  /** the fonts of the runs without a text style were loaded with the batch (a tree spec's always are; a patch's unless
+   *  a variable edit earlier in the batch left them to apply time): no await for them here */
+  loaded: boolean;
 }
 
 export const LINE_HEIGHT = (v: NonNullable<TreeFont["lineHeight"]>): LineHeight =>
@@ -32,7 +46,7 @@ export const LINE_HEIGHT = (v: NonNullable<TreeFont["lineHeight"]>): LineHeight 
 export const LETTER_SPACING = (v: NonNullable<TreeFont["letterSpacing"]>): LetterSpacing => ({ unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value });
 export const TEXT_CASE = (v: NonNullable<TreeFont["case"]>): TextCase =>
   v === "small_caps" ? "SMALL_CAPS" : v === "small_caps_forced" ? "SMALL_CAPS_FORCED" : v === "upper" ? "UPPER" : v === "lower" ? "LOWER" : "TITLE";
-export const DECORATION = (v: NonNullable<TreeFont["decoration"]>): TextDecoration => (v === "underline" ? "UNDERLINE" : "STRIKETHROUGH");
+export const DECORATION = (v: NonNullable<TreeRunFont["decoration"]>): TextDecoration => (v === "underline" ? "UNDERLINE" : v === "none" ? "NONE" : "STRIKETHROUGH");
 
 /** A run's font as Figma names it, over the node's: the family and weight a run leaves out are the node's. */
 export function runFontName(f: TreeRunFont, node: TreeFont | undefined): FontName {
@@ -62,6 +76,8 @@ function runPaint(r: TreeRun, d: RunDeps): SolidPaint | null {
 export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont: TreeFont | undefined, nodeStyle: TextStyle | null, d: RunDeps, reset = false): Promise<void> {
   const placed = placeRuns(runs);
   const len = t.characters.length;
+  /** the fonts loaded here, once each */
+  const loadedHere = new Set<string>();
   // A patch's text took its first character's link and list along with its formatting: the runs say all of them, so a
   // link or list a run leaves out is none (a new text starts with none).
   if (reset && len) {
@@ -80,22 +96,34 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
     const f = run.font || {};
     const style = run.textStyle !== undefined ? d.textStyle(run.textStyle) : nodeStyle;
     if (style) {
-      // Over a style: its weight in the style's family, its decoration — each only when it differs from the style's.
+      // Over a style: its weight in the style's family, its decoration — each only when it differs from the style's. A
+      // weight set from a plugin takes the range out of its style (seen live, #186: no SEMANTIC_WEIGHT override, unlike
+      // ⌘B in the editor); checkTree warned. A decoration keeps the style (TEXT_DECORATION override).
       if (f.weight !== undefined && f.weight !== style.fontName.style) {
         const font: FontName = { family: style.fontName.family, style: f.weight };
-        const failed = await figma.loadFontAsync(font).then(() => false, () => true);
-        d.still();
-        if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
+        const key = font.family + "|" + font.style;
+        if (!loadedHere.has(key)) {
+          const failed = await figma.loadFontAsync(font).then(() => false, () => true);
+          d.still();
+          if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
+          loadedHere.add(key);
+        }
         t.setRangeFontName(start, end, font);
+        said.push("'" + t.name + "' runs[" + index + "]: `font.weight` '" + f.weight + "' over the text style '" + style.name + "' took those characters out of the style (Figma keeps no weight override a plugin sets); to keep them in the design system, give the run a text style with that weight (`textStyle`)");
       }
       if (f.decoration !== undefined && DECORATION(f.decoration) !== style.textDecoration) t.setRangeTextDecoration(start, end, DECORATION(f.decoration));
     } else {
       if (f.family !== undefined || f.weight !== undefined || f.variationSettings !== undefined) {
-        // Loaded with the batch's fonts already (a no-op then); loaded here for a patch whose text's fonts were left to it.
+        // Loaded with the batch's fonts already, unless a patch's fonts were left to apply time: loaded here then (each
+        // await is slow in a background Figma, so none is made for a font the batch has).
         const font = runFontName(f, nodeFont);
-        const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
-        d.still();
-        if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
+        const key = font.family + "|" + font.style;
+        if (!d.loaded && !loadedHere.has(key)) {
+          const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
+          d.still();
+          if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
+          loadedHere.add(key);
+        }
         t.setRangeFontName(start, end, font);
       }
       if (f.size !== undefined) t.setRangeFontSize(start, end, f.size);

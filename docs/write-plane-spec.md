@@ -523,24 +523,35 @@ screens.
       over the node's: a family or weight left out is the node's. The node-wide font fields are refused on a run by
       name, pointing at the node's `font`. `href` is a URL; `list` (`ordered` | `unordered`) and `indent` are a
       paragraph's (a blank line too), so the runs with characters in one paragraph must agree on them (a line break,
-      and a run that is only one, is its paragraph's); `indent` may stand without `list`, as the read writes it.
+      and a run that is only one, is its paragraph's); `indent` may stand without `list`, as the read writes it. Seen
+      live: a list item's level starts at 1 (none, 0 and 1 render alike; 2 nests it), an `indent` with no list is kept
+      but shows no offset, and a line break ending a text inside a list makes an empty last item.
       `textStyle` names a text style for the run; `tokens.fills` binds its colour to one
       variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing, indent and wrap.
       `weightValue`, `fontStyle: "italic"` and `textStyleOverrides` are accepted and set nothing (they follow the run's
       font; italic is in the style name `weight` gives). Every bad field of every run is listed at once. A text wired to a
       component property (`propRefs.characters`) cannot have runs.
-    - **Over a text style.** A styled range in Figma differs from its style only by overrides: a weight, an italic, a
-      decoration, a link (seen live: the range setters record those, and nothing else). So over a text style (the run's
-      own, or the node's `styles.text`) a run sets only its `weight` (a font of the style's family, when it differs from
-      the style's), its `decoration` (when it differs) and its colour; the other font fields are accepted, not set, and
-      warned about, as the node's are (decision 5).
+    - **Over a text style.** A styled range in Figma differs from its style only by overrides. Seen live (#186): a
+      plugin's range decoration and link keep the range in its style (TEXT_DECORATION, HYPERLINK overrides), and a paint
+      is no style's; a range font set from a plugin (a weight, an italic) takes the range out of its style (no
+      SEMANTIC_WEIGHT override, unlike ⌘B in the editor), as a size does. So over a text style (the run's own, or the
+      node's `styles.text`) a run sets its `decoration` and colour, and its `weight` (a font of the style's family) when
+      it differs from the style's, which takes those characters out of the style — the reply warns, naming the text and
+      run, and points at a run `textStyle` with that weight to stay in the design system. The other font fields are
+      accepted, not set, and warned about, as the node's are (decision 5). Figma keeps override marks once made: a style
+      set again, or a value set back, leaves them. `decoration: "none"` (runs only) clears a decoration. The node's
+      `textStyleOverrides`, which the read writes, is accepted and sets nothing.
     - **Order.** The characters and the node's font, then the node's text style, then each run's text style, then each
       run's fields, then each paragraph's list and nesting. A run's own font is loaded with the batch's fonts, so a font
       the file does not have refuses the batch before anything runs; a weight over a text style is loaded when it
       applies (the style's family is only known then), and one the family lacks fails the op, which is put back.
+    - **Put back.** A patched text is kept run by run before (keepText). On a styled run a decoration or link the batch
+      changed is set back even without an override mark (Figma keeps the style through them); a weight or size is set
+      back only under the override the run had, since setting one would take the run out of its style.
     - **Patch.** A patch's `runs` replace the text whole: the characters take the first character's formatting (as
       Figma's `characters` does), then the runs apply over it (or over its text style). A link, list or nesting the old
-      text had is cleared first: the runs say all of them. A run's font is loaded and its axes checked before the batch
+      text had is cleared first: the runs say all of them. A decoration is formatting, taken from the first character
+      like the font: `decoration: "none"` clears it. A run's font is loaded and its axes checked before the batch
       runs, as a tree spec's are. Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
       are warned about. The text is kept run by run before (keepText), so a later failure puts its old formatting back.
     - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one whose `font` did.

@@ -582,8 +582,9 @@ function variable(ref: string, made: Made): Variable {
   return v;
 }
 /** What a text's runs need (text-runs.ts): the batch's resolved names, a raw paint, and `still` after every await. */
-export function runDeps(refs: ResolvedRefs, still: () => void): RunDeps {
+export function runDeps(refs: ResolvedRefs, still: () => void, loaded = true): RunDeps {
   return {
+    loaded,
     textStyle: (ref) => {
       const st = refs.textStyles.get(ref);
       if (!st) throw new Error("text style '" + ref + "' was not resolved before the batch ran");

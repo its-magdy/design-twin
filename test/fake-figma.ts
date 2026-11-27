@@ -728,15 +728,17 @@ export function textRuns<T extends FakeNode>(node: T): T {
 const CHAR_FIELDS = ["fontName", "fontSize", "fills", "lineHeight", "letterSpacing", "textCase", "textDecoration", "hyperlink", "listOptions", "indentation", "textStyleId", "textStyleOverrides"] as const;
 /** Over a text style: the override a raw range setter records (Figma keeps the style), else the field detaches the style
  *  from the range (seen live for a weight picked by hand; the same rule as patch.ts STYLE_OWNED). */
-const CHAR_OVERRIDE: Readonly<Record<string, string>> = { fontName: "SEMANTIC_WEIGHT", textDecoration: "TEXT_DECORATION", hyperlink: "HYPERLINK" };
-const CHAR_DETACHES: readonly string[] = ["fontSize", "lineHeight", "letterSpacing", "textCase"];
+/** Seen live (#186): a plugin's range decoration and link keep the style as overrides; its range font (a weight) detaches
+ *  the style like a size does (no SEMANTIC_WEIGHT, unlike ⌘B in the editor). */
+const CHAR_OVERRIDE: Readonly<Record<string, string>> = { textDecoration: "TEXT_DECORATION", hyperlink: "HYPERLINK" };
+const CHAR_DETACHES: readonly string[] = ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase"];
 /**
  * A fake TEXT (`n`, its own raw fields) formatted per character, the way Figma keeps a text: each character has its font,
  * size, paints, spacing, case, decoration, link, list, nesting and text style. A node-level field reads the characters'
  * one value or MIXED and sets every character; setting `characters` gives the new text the first character's formatting;
  * each setRange* sets its range (a list and a nesting widen to whole paragraphs), needing the range's fonts loaded (and a
- * new font); over a text style a weight, a decoration and a link are overrides, a size, height, spacing or case detach the
- * style; setRangeTextStyleIdAsync gives its range the style's font, size and decoration with no overrides.
+ * new font); over a text style a decoration and a link are overrides, a font, size, height, spacing or case detach the
+ * style; setRangeTextStyleIdAsync gives its range the style's font, size and decoration, keeping the overrides it had.
  * getStyledTextSegments groups equal characters (frozen, as Figma's). `calls` logs every range set, in order.
  */
 export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; style(id: string): FakeNode | undefined }): { calls: Array<[string, number, number, unknown]> } {
@@ -802,7 +804,12 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
     if (!st) throw new Error("in Figma: no style " + id);
     if (!o.fontLoaded(st.fontName)) throw new Error("in Figma: font " + JSON.stringify(st.fontName) + " is not loaded (setting a text style)");
     calls.push(["textStyleId", s, e, id]);
-    for (const c of chars.slice(s, e)) Object.assign(c, { textStyleId: id, fontName: st.fontName, fontSize: st.fontSize ?? 12, textDecoration: st.textDecoration ?? "NONE", textStyleOverrides: [] });
+    // Seen live (#186): (re)applying a style keeps a character's overrides, and the values under them.
+    for (const c of chars.slice(s, e)) {
+      const kept = Array.isArray(c.textStyleOverrides) ? c.textStyleOverrides as string[] : [];
+      Object.assign(c, { textStyleId: id, fontName: st.fontName, fontSize: st.fontSize ?? 12 });
+      if (!kept.includes("TEXT_DECORATION")) c.textDecoration = st.textDecoration ?? "NONE";
+    }
   };
   n.getStyledTextSegments = (fields: readonly string[]) => {
     const out: Array<Record<string, unknown>> = [];

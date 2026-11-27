@@ -2767,7 +2767,8 @@ var RUN_FONT_RULES = {
   leadingTrim: WHOLE_TEXT,
   textWrap: WHOLE_TEXT,
   hangingList: WHOLE_TEXT,
-  hangingPunctuation: WHOLE_TEXT
+  hangingPunctuation: WHOLE_TEXT,
+  decoration: oneOf("underline", "strikethrough", "none")
 };
 var MAX_HREF = 2048;
 var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
@@ -3064,7 +3065,9 @@ var NODE_RULES = {
   list: listType,
   indent,
   linkNode: LINK_NODE,
-  textStyleOverrides: refuse("it is read-only (which fields differ from the text style)"),
+  // The read writes it on a styled text (what differs from the style, which the node's own fields say): accepted, and it
+  // sets nothing, so a text read from a file goes back as it is.
+  textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the text's fields, and sets nothing)",
   missingFont: refuse("it is read-only")
 };
 var settable = (rules, k) => {
@@ -3486,7 +3489,7 @@ function checkTreeWith(spec, patch) {
           for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
           for (const v of r.variables) addRef(summary.refs.variables, v);
           summary.unbound += r.unbound;
-          if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the run's text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`)");
+          if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
       else if (compType === null) summary.frames++;
@@ -3679,7 +3682,7 @@ function checkPatch(set, path7 = "set") {
     for (const x of r.textStyles) add(summary.refs.textStyles, x);
     for (const x of r.variables) add(summary.refs.variables, x);
     summary.unbound += r.unbound;
-    if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the run's text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`)");
+    if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
   }
   return { problems, summary };
 }

@@ -351,12 +351,17 @@ A TEXT's `runs` are the read's own: each run is `{text}` and what differs on tho
   spacing, …) stay on the node's `font`.
 - `href`: a link (a URL). A link to a layer (`linkNode`) cannot be written yet.
 - `list` (`ordered` | `unordered`) and `indent` (its nesting level) belong to a paragraph: every run with characters in
-  one paragraph gives the same ones (the line break ending a paragraph is its own, and a blank line is a paragraph).
+  one paragraph gives the same ones (the line break ending a paragraph is its own, and a blank line is a paragraph). A
+  list item is at level 1 already; `indent: 2` nests it one level. A line break at the very end of a list text makes an
+  empty last item.
 - `textStyle`: a text style for the run (name, key or id). Over a text style (the run's, or the node's `styles.text`) a
-  run sets only `weight` (a font of the style's family), `decoration` and `color`; Figma keeps the style with them as an
-  override. Its other font fields are accepted and not set (a warning).
-- `tokens: {fills: "<colour variable>"}` binds the run's colour. `fillStyle` cannot be written; `textStyleOverrides`,
-  `font.weightValue` and `font.fontStyle: "italic"` are read-export compatibility only (accepted, set nothing).
+  run sets `decoration`, `color` and `href` and keeps the style. A `weight` that differs from the style's is set too,
+  but Figma then takes those characters out of the style (a warning says so): for a bold word in a styled text, give
+  the run a bold text style in `textStyle`. Its other font fields are accepted and not set (a warning).
+- `decoration: "none"` clears a decoration (a patch's text takes its first character's).
+- `tokens: {fills: "<colour variable>"}` binds the run's colour. `fillStyle` cannot be written; `textStyleOverrides` (on a
+  run or the node), `font.weightValue` and `font.fontStyle: "italic"` are read-export compatibility only (accepted,
+  set nothing).
 - A text that follows a component property (`propRefs.characters`) has one style: no `runs`. A keyed re-send whose
   `runs` changed builds the text anew.
 
