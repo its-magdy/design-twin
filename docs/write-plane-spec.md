@@ -517,15 +517,17 @@ screens.
     and `indent` instead.
 
     As built (#186): the pure check, the paragraph rule and the run summary are in `bridge/src/tree-spec.ts`
-    (`runsCheck`, `runProblems`, `runParagraphs`, `runSummary`; a patch uses the same, `patch-spec.ts`); the file side is
+    (`runsShape`, `runFieldProblems`, `runProblems`, `runParagraphs`, `runSummary`; a patch uses the same, `patch-spec.ts`); the file side is
     `figma-plugin/src/text-runs.ts`.
     - **Fields.** A run's `font` (family, weight, size, colour, line height, letter spacing, case, decoration, axes) is
       over the node's: a family or weight left out is the node's. The node-wide font fields are refused on a run by
       name, pointing at the node's `font`. `href` is a URL; `list` (`ordered` | `unordered`) and `indent` are a
-      paragraph's, so the runs with characters in one paragraph must agree on them (a line break is its paragraph's),
-      and `indent` needs `list`. `textStyle` names a text style for the run; `tokens.fills` binds its colour to one
+      paragraph's (a blank line too), so the runs with characters in one paragraph must agree on them (a line break,
+      and a run that is only one, is its paragraph's); `indent` may stand without `list`, as the read writes it.
+      `textStyle` names a text style for the run; `tokens.fills` binds its colour to one
       variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing, indent and wrap.
-      `weightValue` and `textStyleOverrides` are accepted and set nothing (they follow the run's font). A text wired to a
+      `weightValue`, `fontStyle: "italic"` and `textStyleOverrides` are accepted and set nothing (they follow the run's
+      font; italic is in the style name `weight` gives). Every bad field of every run is listed at once. A text wired to a
       component property (`propRefs.characters`) cannot have runs.
     - **Over a text style.** A styled range in Figma differs from its style only by overrides: a weight, an italic, a
       decoration, a link (seen live: the range setters record those, and nothing else). So over a text style (the run's
@@ -537,8 +539,10 @@ screens.
       the file does not have refuses the batch before anything runs; a weight over a text style is loaded when it
       applies (the style's family is only known then), and one the family lacks fails the op, which is put back.
     - **Patch.** A patch's `runs` replace the text whole: the characters take the first character's formatting (as
-      Figma's `characters` does), then the runs apply over it (or over its text style). The text is kept run by run
-      before (keepText), so a later failure puts its old formatting back.
+      Figma's `characters` does), then the runs apply over it (or over its text style). A link, list or nesting the old
+      text had is cleared first: the runs say all of them. A run's font is loaded and its axes checked before the batch
+      runs, as a tree spec's are. Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
+      are warned about. The text is kept run by run before (keepText), so a later failure puts its old formatting back.
     - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one whose `font` did.
     - **Review.** A patch's row shows the new characters and the number of runs.
 

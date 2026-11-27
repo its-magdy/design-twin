@@ -81,8 +81,17 @@ export const cases: Case[] = [{
         { characters: "Nested\n", listOptions: { type: "UNORDERED" }, indentation: 1 },
         { characters: "Done", listOptions: { type: "NONE" }, indentation: 0 },
       ]));
-    ok("[LIST] a list is set once per paragraph, over its characters (not the line break)",
-      json(w.rangeCalls(t ?? {}).filter((c) => c[0] === "listOptions").map((c) => [c[1], c[2]])) === json([[6, 18], [19, 28], [29, 35]]));
+    ok("[LIST] a list is set once per paragraph, over its characters and the line break that ends it",
+      json(w.rangeCalls(t ?? {}).filter((c) => c[0] === "listOptions").map((c) => [c[1], c[2]])) === json([[6, 19], [19, 29], [29, 36]]));
+    // A blank line of a list is in it; a run that is only a line break is its paragraph's (and must agree with it).
+    const { texts: [gap] } = await built(w, [{ text: "A\n\nB", list: "unordered" }]);
+    ok("[LIST] a blank line inside a list is in the list", json(segs(gap, ["listOptions"])) === json([{ characters: "A\n\nB", listOptions: { type: "UNORDERED" } }]));
+    const { r: odd } = await built(w, [{ runs: [{ text: "Item", list: "unordered" }, { text: "\n", list: "ordered" }, { text: "Next" }] }]);
+    ok("[LIST] a line-break run that disagrees with its paragraph's list is refused", odd.ok === false
+      && /`runs\[0\]` and `runs\[1\]` are in one paragraph but differ in `list`/.test(odd.error ?? ""));
+    // The read writes an indented paragraph's nesting with no list: written as it is.
+    const { r: ind, texts: [deep] } = await built(w, [{ runs: [{ text: "World", indent: 1 }] }]);
+    ok("[LIST] a nesting level without a list (as the read writes it) is set", ind.ok === true && json(segs(deep, ["indentation", "listOptions"])) === json([{ characters: "World", indentation: 1, listOptions: { type: "NONE" } }]));
     const { texts: [link, list] } = await built(w, [{ text: "Docs", href: "https://example.com" }, { text: "A\nB", list: "unordered" }]);
     ok("[LIST] a uniform text's `href` is the node's link (set on the node, not on a range); its `list` is every paragraph's",
       json(link?.hyperlink) === json({ type: "URL", value: "https://example.com" }) && !w.rangeCalls(link ?? {}).some((c) => c[0] === "hyperlink")
@@ -117,6 +126,10 @@ export const cases: Case[] = [{
     // A weight over a style whose family has no such style: the op fails as it applies, and the batch is put back.
     const before = w.alive().length;
     const bad = await write(w, [{ op: "createTree", tree: { name: "S", children: [{ styles: { text: "Body" }, runs: [{ text: "x", font: { weight: "Black" } }] }] } }]);
+    const pw = await write(w, [{ op: "patch", nodeId: String(tok?.id), set: { styles: { text: "Heading/H1" }, runs: [{ text: "Hi", font: { size: 99, weight: "Regular" } }] } }]);
+    ok("[RICH-DS] a patch's run over the patch's text style: its size is said not to be set, its weight is set",
+      pw.ok === true && json(pw.warnings) === json(["ops[0].set: `runs[0].font.size` is set by the run's text style, so it is not set (over a text style a run sets only `weight`, `decoration` and `color`)"])
+      && json(segs(tok, ["fontName", "fontSize"])) === json([{ characters: "Hi", fontName: INTER, fontSize: 12 }]));
     ok("[RICH-DS] a weight the style's family does not have: the batch fails and leaves nothing", bad.ok === false && /font 'Inter Black' \(runs\[0\]\.font\.weight over the text style 'Body'\) is not available/.test(bad.error ?? "") && w.alive().length === before);
   },
 }, {
@@ -128,7 +141,7 @@ export const cases: Case[] = [{
       { text: "Not it", runs: [{ text: "Hello" }] },
       { href: "https://x.y", runs: [{ text: "a" }] },
       { runs: [{ text: "one ", list: "ordered" }, { text: "line" }] },
-      { runs: [{ text: "deep", indent: 2 }] },
+      { runs: [{ text: "italic", font: { fontStyle: "oblique" } }] },
       { runs: [{ text: "a", linkNode: "1:2" }, { text: "b", fillStyle: "Primary" }, { text: "c", tokens: { fontSize: "size/md" } }, { text: "d", font: { align: "center" } }, { text: "" }] },
       { name: "Frame", runs: [{ text: "x" }], type: "FRAME" },
       { runs: [{ text: "no such", font: { family: "Nope" } }] },
@@ -138,8 +151,13 @@ export const cases: Case[] = [{
     ok("[RICH-REFUSE] `text` that is not the runs joined", err.includes("ops[0].tree.children[0]: `text` is not the runs joined (\"Hello\")"));
     ok("[RICH-REFUSE] a link beside the runs", err.includes("ops[0].tree.children[1]: `href` beside `runs`: give it on each run it is on"));
     ok("[RICH-REFUSE] two runs of one paragraph in different lists", err.includes("ops[0].tree.children[2]: `runs[0]` and `runs[1]` are in one paragraph but differ in `list`"));
-    ok("[RICH-REFUSE] a nesting level without a list", err.includes("ops[0].tree.children[3]: `runs[0].indent` is a list item's nesting level; give `list` with it"));
-    ok("[RICH-REFUSE] a run's link to a layer (first problem of the run list, by name)", err.includes("ops[0].tree.children[4].runs[0].linkNode: a read field a write cannot set yet — a link to a layer cannot be written yet; give `href`"));
+    ok("[RICH-REFUSE] a fontStyle other than the read's \"italic\"", err.includes("ops[0].tree.children[3].runs[0].font.fontStyle must be \"italic\""));
+    ok("[RICH-REFUSE] every bad field of every run, each by name",
+      err.includes("ops[0].tree.children[4].runs[0].linkNode: a read field a write cannot set yet — a link to a layer cannot be written yet; give `href`")
+      && err.includes("ops[0].tree.children[4].runs[1].fillStyle: a read field a write cannot set yet")
+      && err.includes("ops[0].tree.children[4].runs[2].tokens.fontSize: a run's fontSize cannot be bound")
+      && err.includes("ops[0].tree.children[4].runs[3].font.align: a read field a write cannot set yet")
+      && err.includes("ops[0].tree.children[4].runs[4].text must be a non-empty string"));
     ok("[RICH-REFUSE] runs on a frame", err.includes("ops[0].tree.children[5]: `runs` is only on a TEXT node"));
     // The font is checked against the file (the spec is otherwise valid), so it is one more problem.
     const font = await write(w, [{ op: "createTree", tree: { name: "S", children: [{ runs: [{ text: "no such", font: { family: "Nope" } }] }] } }]);
@@ -153,7 +171,8 @@ export const cases: Case[] = [{
       && /runs\[0\]\.text must be a non-empty string/.test(each([{ text: "" }]) ?? "")
       && /runs\[0\] is missing text/.test(each([{ href: "https://a.b" }]) ?? "")
       && /runs\[0\]\.href must be a URL without spaces/.test(each([{ text: "a", href: "not a url" }]) ?? ""));
-    ok("[RICH-REFUSE] …and a valid one passes the wire check", each([{ text: "a", font: { weight: "Bold" }, href: "https://a.b", list: "unordered", indent: 1, textStyleOverrides: ["semantic_weight"] }]) === null);
+    ok("[RICH-REFUSE] …and a valid one passes the wire check", each([{ text: "a", font: { weight: "Bold" }, href: "https://a.b", list: "unordered", indent: 1, textStyleOverrides: ["semantic_weight"] }]) === null
+      && each([{ text: "Emph", font: { family: "Inter", weight: "Italic", fontStyle: "italic", weightValue: 400 } }]) === null);
     const prop = argsShapeError("write", { ops: [{ op: "createTree", tree: { type: "COMPONENT", name: "Tag", props: { Label: { type: "TEXT", default: "ab" } }, children: [{ runs: [{ text: "a" }, { text: "b" }], propRefs: { characters: "Label" } }] } }] }) ?? "";
     ok("[RICH-REFUSE] a text that follows a component property has one style", prop.includes("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out"));
   },
@@ -185,6 +204,14 @@ export const cases: Case[] = [{
     ok("[RICH-PATCH] runs on a frame are refused", frame.ok === false && /set\.runs: only on a TEXT node/.test(frame.error ?? ""));
     const missing = await write(w, [{ op: "patch", nodeId: id, set: { runs: [{ text: "x", font: { weight: "Nope" } }] } }]);
     ok("[RICH-PATCH] a run font the file does not have is refused before anything changes", missing.ok === false && /set\.runs: the font 'Inter Nope' is not available/.test(missing.error ?? "") && json(segs(t)) === after);
+    // A link and a list the old text had: the runs say all of them, so ones they leave out are cleared.
+    const { r: lr, texts: [linked, listed] } = await built(w, [{ handle: "l", text: "Go", href: "https://old.example" }, { handle: "b", text: "One\nTwo", list: "unordered" }]);
+    const cleared = await write(w, [{ op: "patch", nodeId: lr.applied[0]?.handles?.l ?? "", set: { runs: [{ text: "Go", font: { weight: "Bold" } }] } },
+      { op: "patch", nodeId: lr.applied[0]?.handles?.b ?? "", set: { runs: [{ text: "One\n", list: "ordered" }, { text: "Two" }] } }]);
+    ok("[RICH-PATCH] a link or list the runs leave out is cleared; the ones they give are set", cleared.ok === true && linked?.hyperlink === null
+      && json(segs(listed, ["listOptions"])) === json([{ characters: "One\n", listOptions: { type: "ORDERED" } }, { characters: "Two", listOptions: { type: "NONE" } }]));
+    const axis = await write(w, [{ op: "patch", nodeId: id, set: { runs: [{ text: "Go", font: { variationSettings: { nope: 1 } } }] } }]);
+    ok("[RICH-PATCH] a run's axis the family lacks is refused before anything changes", axis.ok === false && /set\.runs\[0\]\.font\.variationSettings: 'Inter' (has no axis|is not a variable font)/.test(axis.error ?? "") && json(segs(t)) === after);
     ok("[RICH-PATCH] a uniform link on a patch points at runs", /set\.href: a patch cannot set it — a link is set with the text: give `runs`/.test(argsShapeError("write", { ops: [{ op: "patch", nodeId: id, set: { href: "https://a.b" } }] }) ?? ""));
   },
 }, {

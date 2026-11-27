@@ -1,6 +1,6 @@
 // Mixed-format text (#186): a text's runs (the read's `runs`, bridge/src/tree-spec.ts TreeRun) set range by range on a text
 // whose characters, node font and node text style are already in place — a createTree TEXT (tree.ts finish) or a patch's
-// `runs` (patch.ts setFields). The runs were checked whole before the batch ran (tree-spec.ts runsCheck, runProblems),
+// `runs` (patch.ts setFields). The runs were checked whole before the batch ran (tree-spec.ts runsShape, runFieldProblems, runProblems),
 // and the fonts of the runs without a text style, the runs' text styles and their colour variables resolved and loaded
 // with the rest of the batch's names.
 //
@@ -59,9 +59,16 @@ function runPaint(r: TreeRun, d: RunDeps): SolidPaint | null {
  * text style `nodeStyle` the node already has. `d.still` is called after every await; a font a styled run's weight names
  * that does not load throws (the op fails and the batch is put back).
  */
-export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont: TreeFont | undefined, nodeStyle: TextStyle | null, d: RunDeps): Promise<void> {
+export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont: TreeFont | undefined, nodeStyle: TextStyle | null, d: RunDeps, reset = false): Promise<void> {
   const placed = placeRuns(runs);
   const len = t.characters.length;
+  // A patch's text took its first character's link and list along with its formatting: the runs say all of them, so a
+  // link or list a run leaves out is none (a new text starts with none).
+  if (reset && len) {
+    if (t.hyperlink !== null) t.hyperlink = null;
+    t.setRangeListOptions(0, len, { type: "NONE" });
+    t.setRangeIndentation(0, len, 0);
+  }
   // Each run's own text style, before anything is set over it.
   for (const { run, start, end } of placed) {
     if (run.textStyle === undefined) continue;

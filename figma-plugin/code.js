@@ -1534,7 +1534,8 @@
       for (const [k, x] of Object.entries(v)) if (!isNum(x)) return "." + k + " must be a number";
       return null;
     },
-    fontStyle: refuse('italic is part of the style name in `weight`, e.g. "Italic"'),
+    // The read writes it on an italic text; italic is part of the style name in `weight`, so it is accepted and sets nothing.
+    fontStyle: (v) => v === "italic" ? null : 'must be "italic" (it follows `weight`, which names the italic style, e.g. "Italic"; it sets nothing)',
     decorationStyle: NOT_YET,
     decorationColor: NOT_YET,
     decorationThickness: NOT_YET,
@@ -1566,7 +1567,7 @@
   var MAX_HREF = 2048;
   var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
   var listType = oneOf("ordered", "unordered");
-  var indent = (v) => isNum(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (a list item's nesting level)";
+  var indent = (v) => isNum(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
   var LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
   var runFills = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)";
   var RUN_RULES = {
@@ -1595,17 +1596,22 @@
     // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
     textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"
   };
-  var runsCheck = (v) => {
+  var runsShape = (v) => {
     if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, \u2026})";
     if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
-    for (const [i, r] of v.entries()) {
-      if (!isObj4(r)) return "[" + i + "] must be a run object {text, \u2026}";
-      const bad = objectProblems(r, RUN_RULES, "")[0];
-      if (bad) return "[" + i + "]" + bad;
-      if (r.text === void 0) return "[" + i + "] is missing text (the run's characters)";
-    }
+    for (const [i, r] of v.entries()) if (!isObj4(r)) return "[" + i + "] must be a run object {text, \u2026}";
     return null;
   };
+  function runFieldProblems(runs, path) {
+    const out = [];
+    runs.forEach((r, i) => {
+      if (!isObj4(r)) return;
+      const at3 = path + "[" + i + "]";
+      out.push(...objectProblems(r, RUN_RULES, at3));
+      if (r.text === void 0) out.push(at3 + " is missing text (the run's characters)");
+    });
+    return out;
+  }
   function textOf(s) {
     if (s.text !== void 0) return s.text;
     return s.runs ? s.runs.map((r) => r.text).join("") : "";
@@ -1636,7 +1642,7 @@
     let start = 0;
     for (; ; ) {
       const nl = text.indexOf("\n", start);
-      const end2 = nl < 0 ? text.length : nl;
+      const end2 = nl < 0 ? text.length : nl + 1;
       if (end2 > start) {
         const p = { start, end: end2, runs: placed.filter((r) => r.start < end2 && r.end > start) };
         const first2 = p.runs[0];
@@ -1863,7 +1869,7 @@
     // the read's path to its reference PNG: accepted, sets nothing
     devResources: NOT_YET,
     // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
-    runs: runsCheck,
+    runs: runsShape,
     href,
     list: listType,
     indent,
@@ -2024,7 +2030,6 @@
           say2("`runs[" + first2.index + "]` and `runs[" + r.index + "]` are in one paragraph but differ in `" + k + "` (a paragraph is in one list, at one level); give them the same, or start a new line between them");
         }
       }
-      if (p.indent !== void 0 && p.list === void 0) say2("`runs[" + first2.index + "].indent` is a list item's nesting level; give `list` with it");
     }
   }
   function runSummary(runs, nodeFont, styled) {
@@ -2216,8 +2221,11 @@
       if (!isRoot && n.key !== void 0) say2("`key` names a whole result, so only the root carries it");
       if (kind === "TEXT") {
         if (typeof n.text !== "string" && n.runs === void 0) say2("a TEXT node needs `text` (or `runs`)");
-        if (Array.isArray(n.runs) && runsCheck(n.runs) === null) runProblems(n, n.runs, say2);
-        else if (n.runs === void 0 && n.indent !== void 0 && n.list === void 0) say2("`indent` is a list item's nesting level; give `list` with it");
+        if (Array.isArray(n.runs) && runsShape(n.runs) === null) {
+          const bad = runFieldProblems(n.runs, path + ".runs");
+          problems.push(...bad);
+          if (!bad.length) runProblems(n, n.runs, say2);
+        }
         for (const k of ["children", "layout", "clip", "radius", "sizeLimits", "strokesInLayout"]) if (n[k] !== void 0) say2("`" + k + "` is not on a TEXT node");
         if (n.maxLines !== void 0 && n.truncate !== true) summary.warnings.push(path + ": `maxLines` has no effect without `truncate: true`, so it is not set");
       } else if (kind === "FRAME") {
@@ -2487,7 +2495,7 @@
     return r !== void 0 && !isRefuse(r);
   });
   function checkPatch(set, path = "set") {
-    const summary = { fields: [], refs: { variables: [], textStyles: [] }, unbound: 0 };
+    const summary = { fields: [], refs: { variables: [], textStyles: [] }, unbound: 0, warnings: [] };
     if (!isObj4(set)) return { problems: [path + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
     const problems = [];
     const say2 = (m) => {
@@ -2532,7 +2540,11 @@
       if (t.fills === null) say2("`tokens.fills: null` unbinds the node's paints, and `fills` replaces them; give one");
       else for (const name of typeof t.fills === "string" ? [t.fills] : Array.isArray(t.fills) ? t.fills : []) if (onPaints.indexOf(name) < 0) say2("`tokens.fills` names '" + String(name) + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
     }
-    if (Array.isArray(set.runs)) runProblems(set, set.runs, say2);
+    if (Array.isArray(set.runs)) {
+      const bad = runFieldProblems(set.runs, path + ".runs");
+      problems.push(...bad);
+      if (!bad.length) runProblems(set, set.runs, say2);
+    }
     const st = isObj4(set.strokes) ? set.strokes : null;
     if (st && Array.isArray(st.colors) && t.strokes !== void 0 && t.strokes !== null) {
       const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
@@ -2550,10 +2562,11 @@
     if (isObj4(set.styles)) add(summary.refs.textStyles, set.styles.text);
     summary.unbound = unboundOf2(set, t);
     if (Array.isArray(set.runs)) {
-      const r = runSummary(set.runs, void 0, false);
+      const r = runSummary(set.runs, void 0, isObj4(set.styles) && set.styles.text !== void 0);
       for (const x of r.textStyles) add(summary.refs.textStyles, x);
       for (const x of r.variables) add(summary.refs.variables, x);
       summary.unbound += r.unbound;
+      if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the run's text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`)");
     }
     return { problems, summary };
   }
@@ -3462,7 +3475,7 @@
     if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
     const { problems, summary } = checkPatch(o.set);
     if (problems.length || !isPatchSet(o.set)) return { ...base, invalid: problems.join("\n") };
-    return { ...base, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary) };
+    return { ...base, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary), ...summary.warnings.length ? { warnings: summary.warnings } : {} };
   }
   function rulePreview(o, index, missing) {
     const base = { index, op: o.op, effect: "overwrites", target: describeScope(o.scope) };
@@ -7221,9 +7234,14 @@
     const p = d.paint(color !== void 0 ? color : "#000000");
     return ref2 === void 0 ? p : figma.variables.setBoundVariableForPaint(p, "color", d.variable(ref2));
   }
-  async function applyRuns(t, runs, nodeFont, nodeStyle, d) {
+  async function applyRuns(t, runs, nodeFont, nodeStyle, d, reset = false) {
     const placed = placeRuns(runs);
     const len = t.characters.length;
+    if (reset && len) {
+      if (t.hyperlink !== null) t.hyperlink = null;
+      t.setRangeListOptions(0, len, { type: "NONE" });
+      t.setRangeIndentation(0, len, 0);
+    }
     for (const { run: run2, start, end: end2 } of placed) {
       if (run2.textStyle === void 0) continue;
       const style = d.textStyle(run2.textStyle);
@@ -8620,10 +8638,16 @@
       const sid = len ? node.getRangeTextStyleId(0, 1) : node.textStyleId;
       const f0 = len ? node.getRangeFontName(0, 1) : node.fontName;
       if (!(typeof sid === "string" && sid) && f0 !== figma.mixed) {
-        for (const f of runSummary(set.runs, { family: f0.family, weight: f0.style }, false).fonts) {
+        const base = { family: f0.family, weight: f0.style };
+        for (const f of runSummary(set.runs, base, false).fonts) {
           const err = await loadFont({ family: f.family, style: f.weight });
           if (err) bad("set.runs: the " + err);
         }
+        set.runs.forEach((r, i) => {
+          if (r.textStyle !== void 0 || !r.font) return;
+          const axis = axisProblem(r.font.variationSettings, runFontName(r.font, base).family, "set.runs[" + i + "]");
+          if (axis !== null) bad(axis);
+        });
         if (gone()) return null;
       }
     }
@@ -9120,7 +9144,7 @@
         const style = styleRef !== void 0 ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
         consent2();
         const f = n.fontName;
-        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, runDeps(t.refs, consent2));
+        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, runDeps(t.refs, consent2), true);
       }
       if (set.autoResize !== void 0) n.textAutoResize = AUTO_RESIZE[set.autoResize];
     }
@@ -10752,16 +10776,8 @@
   function variationProblems(spec, labels) {
     const out = [];
     const check = (vs, family, at3) => {
-      if (!vs || !Object.keys(vs).length) return;
-      let axes;
-      try {
-        axes = figma.getFontFamilyVariationAxes(family);
-      } catch {
-        axes = null;
-      }
-      const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
-      if (!unknown.length) return;
-      out.push(at3 + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set"));
+      const bad = axisProblem(vs, family, at3);
+      if (bad !== null) out.push(bad);
     };
     for (const { s, path } of textsOf(spec, "tree", labels, [])) {
       const styled = s.styles && s.styles.text !== void 0;
@@ -10771,6 +10787,18 @@
       });
     }
     return out;
+  }
+  function axisProblem(vs, family, at3) {
+    if (!vs || !Object.keys(vs).length) return null;
+    let axes;
+    try {
+      axes = figma.getFontFamilyVariationAxes(family);
+    } catch {
+      axes = null;
+    }
+    const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
+    if (!unknown.length) return null;
+    return at3 + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set");
   }
   async function buildTree(t, consent2, changes) {
     const comp = componentRootOf(t.spec);
@@ -15548,6 +15576,7 @@
       if (late.length) return refuseLate(late);
     }
     const warnings = [...trees.targets].reduce((all, [i, t]) => all.concat(t.summary.warnings.map((w) => "ops[" + i + "]." + w)), []);
+    for (const [i, op] of list.entries()) if ((op.op === "patch" || op.op === "patchWhere") && isPatchSet(op.set)) for (const w of checkPatch(op.set).summary.warnings) warnings.push("ops[" + i + "]." + w);
     for (const [i, op] of list.entries()) {
       if (op.op === "delete" || isCreateOp(op)) continue;
       try {

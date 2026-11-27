@@ -165,12 +165,8 @@ function textsOf(s: TreeNodeSpec, at: string, labels: ReadonlyMap<object, string
 function variationProblems(spec: TreeNodeSpec, labels: ReadonlyMap<object, string>): string[] {
   const out: string[] = [];
   const check = (vs: Record<string, number> | undefined, family: string, at: string): void => {
-    if (!vs || !Object.keys(vs).length) return;
-    let axes: string[] | null;
-    try { axes = figma.getFontFamilyVariationAxes(family); } catch { axes = null; }
-    const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
-    if (!unknown.length) return;
-    out.push(at + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set"));
+    const bad = axisProblem(vs, family, at);
+    if (bad !== null) out.push(bad);
   };
   for (const { s, path } of textsOf(spec, "tree", labels, [])) {
     // A styled text takes its font from the style: its own `font` axes set nothing (checkTree warns), so they are not
@@ -180,6 +176,16 @@ function variationProblems(spec: TreeNodeSpec, labels: ReadonlyMap<object, strin
     if (!styled) (s.runs || []).forEach((r, i) => { if (r.textStyle === undefined && r.font) check(r.font.variationSettings, runFontName(r.font, s.font).family, path + ".runs[" + i + "]"); });
   }
   return out;
+}
+
+/** An axis of `vs` the family does not define (Figma throws when the font is set), said at `at`; null when none. */
+export function axisProblem(vs: Record<string, number> | undefined, family: string, at: string): string | null {
+  if (!vs || !Object.keys(vs).length) return null;
+  let axes: string[] | null;
+  try { axes = figma.getFontFamilyVariationAxes(family); } catch { axes = null; }
+  const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
+  if (!unknown.length) return null;
+  return at + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set");
 }
 
 /**

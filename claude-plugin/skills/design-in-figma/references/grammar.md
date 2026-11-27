@@ -129,7 +129,7 @@ a `component`, a `TEXT` when it has `text`, else a `FRAME`; the root is a frame 
 | `text` | a TEXT's characters (with `runs`, leave it out: it is the runs joined; given, it must equal them) |
 | `font` | `{family, weight (the style name: "Semi Bold", "Bold Italic"), size (≥ 1), color, align, valign, lineHeight: {unit: "px" \| "percent", value} or {unit: "auto"}, letterSpacing: {unit: "px" \| "percent", value}, case, decoration, variationSettings: {wght: 560}}`; Inter Regular when absent. `align`: `left` \| `center` \| `right` \| `justified`; `valign`: `center` \| `bottom` (leave it out for top); `case`: `upper` \| `lower` \| `title` \| `small_caps` \| `small_caps_forced`; `decoration`: `underline` \| `strikethrough` (leave `case`/`decoration` out for none). `weightValue` (a number > 0) is read-export compatibility only: it follows `weight` and sets nothing. Italic is in `weight`, not `fontStyle` |
 | `runs` | mixed formatting in one TEXT, the read's own form: `[{text, font?, href?, list?, indent?, textStyle?, tokens?: {fills}}]`, in order ([Rich text](#rich-text)) |
-| `href`, `list`, `indent` | a TEXT without `runs`: the link the whole text opens (a URL), the list every paragraph is in (`ordered` \| `unordered`), its nesting level (needs `list`) |
+| `href`, `list`, `indent` | a TEXT without `runs`: the link the whole text opens (a URL), the list every paragraph is in (`ordered` \| `unordered`), its nesting level |
 | `autoResize` (`width_and_height` \| `height` \| `truncate`), `truncate: true`, `maxLines` | a text with `box` and no `autoResize` keeps a fixed box; `maxLines` needs `truncate: true` |
 | `children` | the child nodes, in order (not on a TEXT, an INSTANCE or a copy) |
 
@@ -350,13 +350,13 @@ A TEXT's `runs` are the read's own: each run is `{text}` and what differs on tho
   over the node's `font` (a family or weight left out is the node's). The node-wide fields (`align`, `valign`, paragraph
   spacing, …) stay on the node's `font`.
 - `href`: a link (a URL). A link to a layer (`linkNode`) cannot be written yet.
-- `list` (`ordered` | `unordered`) and `indent` (its nesting level, with `list`) belong to a paragraph: every run with
-  characters in one paragraph gives the same ones (the line break ending a paragraph is its own).
+- `list` (`ordered` | `unordered`) and `indent` (its nesting level) belong to a paragraph: every run with characters in
+  one paragraph gives the same ones (the line break ending a paragraph is its own, and a blank line is a paragraph).
 - `textStyle`: a text style for the run (name, key or id). Over a text style (the run's, or the node's `styles.text`) a
   run sets only `weight` (a font of the style's family), `decoration` and `color`; Figma keeps the style with them as an
   override. Its other font fields are accepted and not set (a warning).
-- `tokens: {fills: "<colour variable>"}` binds the run's colour. `fillStyle` cannot be written; `textStyleOverrides` is
-  read-export compatibility only (accepted, sets nothing).
+- `tokens: {fills: "<colour variable>"}` binds the run's colour. `fillStyle` cannot be written; `textStyleOverrides`,
+  `font.weightValue` and `font.fontStyle: "italic"` are read-export compatibility only (accepted, set nothing).
 - A text that follows a component property (`propRefs.characters`) has one style: no `runs`. A keyed re-send whose
   `runs` changed builds the text anew.
 
@@ -375,7 +375,7 @@ rule for that field.
 | `name`, `hidden` | `hidden: true` hides, `false` shows |
 | `opacity` | 0–1 |
 | `text`, `styles` | a TEXT's characters; `{text: style}` |
-| `runs` | a TEXT's characters in styled runs, as in a tree spec: the whole text is replaced (each run over the formatting of its first character as it is now, or over its text style) |
+| `runs` | a TEXT's characters in styled runs, as in a tree spec: the whole text is replaced (each run over the formatting of its first character as it is now, or over its text style; a link or list a run leaves out is cleared) |
 | `autoResize` | `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | replaces the paints (`[]` for none); paints as in a tree spec |
 | `strokes` | any of `colors`, `weight`, `weights`, `align` (as in a tree spec); only those change (`colors: []` removes them) |
@@ -564,7 +564,7 @@ is refused into the node itself, into an instance, or past the end of the new pa
 
 ## What a write cannot set yet
 
-Refused by name, each with the reason: grid layout, effects on a node, mixed-format text (`runs`), an image's crop, rotation or filters (an image is a fill, above),
+Refused by name, each with the reason: grid layout, effects on a node, an image's crop, rotation or filters (an image is a fill, above),
 a text bound to a variable (`textTokens`), a property bound to a variable (`propTokens`), rotation, blend modes,
 masks, vector geometry, prototype reactions inside a spec or a patch (`setReactions` sets them), a frame's overlay
 settings (read-only to plugins), annotations, SLOT component properties, and a variable's scopes or code

@@ -320,7 +320,7 @@ function patchPreview(o: WriteOp, index: number, missing: readonly string[]): Wr
   if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
   const { problems, summary } = checkPatch(o.set);
   if (problems.length || !isPatchSet(o.set)) return { ...base, invalid: problems.join("\n") };
-  return { ...base, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary) };
+  return { ...base, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary), ...(summary.warnings.length ? { warnings: summary.warnings } : {}) };
 }
 
 /** A patchWhere op's preview: where it looks, one row per field it sets, the change in one sentence — or every problem.

@@ -26,8 +26,8 @@ import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { checkPatch, isPatchSet, type PatchSet } from "../../bridge/src/patch-spec.ts";
 import { imagePaint } from "./images";
 import { NUMBER_TOKEN_FIELDS, runSummary, textOf, type NumberTokenField, type TreeFill } from "../../bridge/src/tree-spec.ts";
-import { runDeps, solid } from "./tree";
-import { applyRuns } from "./text-runs";
+import { axisProblem, runDeps, solid } from "./tree";
+import { applyRuns, runFontName } from "./text-runs";
 import { mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -272,10 +272,17 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
     const sid = len ? node.getRangeTextStyleId(0, 1) : node.textStyleId;
     const f0 = len ? node.getRangeFontName(0, 1) : node.fontName;
     if (!(typeof sid === "string" && sid) && f0 !== figma.mixed) {
-      for (const f of runSummary(set.runs, { family: f0.family, weight: f0.style }, false).fonts) {
+      const base = { family: f0.family, weight: f0.style };
+      for (const f of runSummary(set.runs, base, false).fonts) {
         const err = await loadFont({ family: f.family, style: f.weight });
         if (err) bad("set.runs: the " + err);
       }
+      // A run's variable-font axes, against the family it ends up in (as a tree spec's are, tree.ts variationProblems).
+      set.runs.forEach((r, i) => {
+        if (r.textStyle !== undefined || !r.font) return;
+        const axis = axisProblem(r.font.variationSettings, runFontName(r.font, base).family, "set.runs[" + i + "]");
+        if (axis !== null) bad(axis);
+      });
       if (gone()) return null;
     }
   }
@@ -744,7 +751,7 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
       const style = styleRef !== undefined ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
       consent();
       const f = n.fontName;
-      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, runDeps(t.refs, consent));
+      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, runDeps(t.refs, consent), true);
     }
     if (set.autoResize !== undefined) n.textAutoResize = AUTO_RESIZE[set.autoResize];
   }
