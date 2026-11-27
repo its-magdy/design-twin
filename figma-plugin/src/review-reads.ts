@@ -82,7 +82,7 @@ function oldOf(node: SceneNode, field: string, to: unknown): unknown {
     case "name": return node.name;
     case "hidden": return !node.visible;
     case "opacity": return isNum(r.opacity) ? r.opacity : undefined;
-    case "text": return node.type === "TEXT" ? node.characters : undefined;
+    case "text": case "runs": return node.type === "TEXT" ? node.characters : undefined;
     case "fills": return "fills" in node ? paintsOf(r.fills) : undefined;
     case "strokes": return "strokes" in node ? paintsOf(r.strokes) : undefined;
     case "radius": return isNum(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : undefined;

@@ -1454,6 +1454,7 @@
     "strokeLeftWeight",
     "opacity"
   ];
+  var MAX_TEXT_RUNS = 500;
   var MAX_TREE_NODES = 500;
   var MAX_TREE_DEPTH = 40;
   var MAX_KEY_LENGTH = 200;
@@ -1549,6 +1550,106 @@
     hangingList: NOT_YET,
     hangingPunctuation: NOT_YET
   };
+  var WHOLE_TEXT = refuse("it is the whole text's: set it on the node's `font`");
+  var RUN_FONT_RULES = {
+    ...FONT_RULES,
+    align: WHOLE_TEXT,
+    valign: WHOLE_TEXT,
+    paragraphSpacing: WHOLE_TEXT,
+    paragraphIndent: WHOLE_TEXT,
+    listSpacing: WHOLE_TEXT,
+    leadingTrim: WHOLE_TEXT,
+    textWrap: WHOLE_TEXT,
+    hangingList: WHOLE_TEXT,
+    hangingPunctuation: WHOLE_TEXT
+  };
+  var MAX_HREF = 2048;
+  var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
+  var listType = oneOf("ordered", "unordered");
+  var indent = (v) => isNum(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (a list item's nesting level)";
+  var LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
+  var runFills = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)";
+  var RUN_RULES = {
+    text: (v) => typeof v === "string" && v.length > 0 ? null : "must be a non-empty string (the run's characters)",
+    font: objOf(RUN_FONT_RULES),
+    href,
+    linkNode: LINK_NODE,
+    list: listType,
+    indent,
+    textStyle: nonEmpty2,
+    // a reference (`ref`, defined below)
+    fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
+    tokens: (v) => {
+      if (!isObj4(v)) return "must be an object {fills: colour variable}";
+      for (const k of Object.keys(v)) {
+        if (v[k] === void 0) continue;
+        if (k !== "fills") return "." + k + ": a run's " + k + " cannot be bound to a variable yet; name a text style in `textStyle` (only `fills`, the run's colour, can be bound)";
+        const bad = runFills(v[k]);
+        if (bad !== null) return ".fills " + bad;
+      }
+      return null;
+    },
+    textWrap: NOT_YET,
+    paragraphSpacing: NOT_YET,
+    paragraphIndent: NOT_YET,
+    // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
+    textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"
+  };
+  var runsCheck = (v) => {
+    if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, \u2026})";
+    if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
+    for (const [i, r] of v.entries()) {
+      if (!isObj4(r)) return "[" + i + "] must be a run object {text, \u2026}";
+      const bad = objectProblems(r, RUN_RULES, "")[0];
+      if (bad) return "[" + i + "]" + bad;
+      if (r.text === void 0) return "[" + i + "] is missing text (the run's characters)";
+    }
+    return null;
+  };
+  function textOf(s) {
+    if (s.text !== void 0) return s.text;
+    return s.runs ? s.runs.map((r) => r.text).join("") : "";
+  }
+  function runsOf(s) {
+    if (s.runs) return s.runs;
+    if (s.href === void 0 && s.list === void 0 && s.indent === void 0) return null;
+    const text = textOf(s);
+    if (!text) return null;
+    const r = { text };
+    if (s.href !== void 0) r.href = s.href;
+    if (s.list !== void 0) r.list = s.list;
+    if (s.indent !== void 0) r.indent = s.indent;
+    return [r];
+  }
+  function placeRuns(runs) {
+    let at3 = 0;
+    return runs.map((run2, index) => {
+      const start = at3;
+      at3 += run2.text.length;
+      return { run: run2, start, end: at3, index };
+    });
+  }
+  function runParagraphs(runs) {
+    const placed = placeRuns(runs);
+    const text = runs.map((r) => r.text).join("");
+    const out = [];
+    let start = 0;
+    for (; ; ) {
+      const nl = text.indexOf("\n", start);
+      const end2 = nl < 0 ? text.length : nl;
+      if (end2 > start) {
+        const p = { start, end: end2, runs: placed.filter((r) => r.start < end2 && r.end > start) };
+        const first2 = p.runs[0];
+        if (first2 && first2.run.list !== void 0) p.list = first2.run.list;
+        if (first2 && first2.run.indent !== void 0) p.indent = first2.run.indent;
+        out.push(p);
+      }
+      if (nl < 0) break;
+      start = nl + 1;
+    }
+    return out;
+  }
+  var RUN_STYLE_FONT_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case", "variationSettings"];
   var SIDES = { top: nonNeg, right: nonNeg, bottom: nonNeg, left: nonNeg };
   var STROKE_RULES = {
     colors: (v) => Array.isArray(v) && v.length > 0 ? firstOr(v.map(hex)) : "must be a non-empty list of hex colours",
@@ -1761,11 +1862,12 @@
     reference: str,
     // the read's path to its reference PNG: accepted, sets nothing
     devResources: NOT_YET,
-    runs: refuse("mixed-format text comes in a later write step; give one `font`"),
-    href: NOT_YET,
-    linkNode: NOT_YET,
-    list: NOT_YET,
-    indent: NOT_YET,
+    // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
+    runs: runsCheck,
+    href,
+    list: listType,
+    indent,
+    linkNode: LINK_NODE,
     textStyleOverrides: refuse("it is read-only (which fields differ from the text style)"),
     missingFont: refuse("it is read-only")
   };
@@ -1796,7 +1898,7 @@
   }
   function nodeKind(n) {
     if (n.clone !== void 0) return n.type === void 0 ? "CLONE" : null;
-    if (n.type === void 0) return n.component !== void 0 ? "INSTANCE" : n.text !== void 0 ? "TEXT" : "FRAME";
+    if (n.type === void 0) return n.component !== void 0 ? "INSTANCE" : n.text !== void 0 || n.runs !== void 0 ? "TEXT" : "FRAME";
     if (n.type === "COMPONENT" || n.type === "COMPONENT_SET") return "FRAME";
     return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" ? n.type : null;
   }
@@ -1908,6 +2010,48 @@
     type: "a copy's type is its source's, so the field is refused",
     children: "a copy's layers come from its source; change them with `edits` (a layer's name or id \u2192 its fields)"
   };
+  function runProblems(n, runs, say2) {
+    const joined = runs.map((r) => r.text).join("");
+    if (n.text !== void 0 && n.text !== joined) say2("`text` is not the runs joined (" + JSON.stringify(joined.length > 60 ? joined.slice(0, 60) + "\u2026" : joined) + "); leave `text` out with `runs`, or make the two match");
+    for (const k of ["href", "list", "indent"]) if (n[k] !== void 0) say2("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
+    if (isObj4(n.propRefs) && n.propRefs.characters !== void 0) say2("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
+    for (const p of runParagraphs(runs)) {
+      const first2 = p.runs[0];
+      if (!first2) continue;
+      for (const r of p.runs.slice(1)) {
+        for (const k of ["list", "indent"]) {
+          if (r.run[k] === first2.run[k]) continue;
+          say2("`runs[" + first2.index + "]` and `runs[" + r.index + "]` are in one paragraph but differ in `" + k + "` (a paragraph is in one list, at one level); give them the same, or start a new line between them");
+        }
+      }
+      if (p.indent !== void 0 && p.list === void 0) say2("`runs[" + first2.index + "].indent` is a list item's nesting level; give `list` with it");
+    }
+  }
+  function runSummary(runs, nodeFont, styled) {
+    const out = { fonts: [], textStyles: [], variables: [], unbound: 0, unset: [] };
+    const add = (list, v) => {
+      if (list.indexOf(v) < 0) list.push(v);
+    };
+    const base = { family: typeof (nodeFont && nodeFont.family) === "string" ? String(nodeFont && nodeFont.family) : void 0, weight: typeof (nodeFont && nodeFont.weight) === "string" ? String(nodeFont && nodeFont.weight) : void 0 };
+    runs.forEach((r, i) => {
+      const f = r.font || {};
+      const overStyle = styled || r.textStyle !== void 0;
+      if (r.textStyle !== void 0) add(out.textStyles, r.textStyle);
+      const fills = r.tokens && r.tokens.fills;
+      const fill = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
+      if (fill !== void 0) add(out.variables, fill);
+      else if (f.color !== void 0) out.unbound++;
+      if (overStyle) {
+        for (const k of RUN_STYLE_FONT_FIELDS) if (f[k] !== void 0) out.unset.push("`runs[" + i + "].font." + k + "`");
+      } else if (f.family !== void 0 || f.weight !== void 0) {
+        const family = f.family !== void 0 ? f.family : base.family;
+        const weight = f.weight !== void 0 ? f.weight : base.weight;
+        const font = fontOf({ ...family !== void 0 ? { family } : {}, ...weight !== void 0 ? { weight } : {} });
+        if (!out.fonts.some((x) => x.family === font.family && x.weight === font.weight)) out.fonts.push(font);
+      }
+    });
+    return out;
+  }
   function placeProblems(n, parentFlex, say2, warn) {
     const isRoot = parentFlex === null;
     for (const axis of ["widthMode", "heightMode"]) {
@@ -2071,11 +2215,13 @@
       }
       if (!isRoot && n.key !== void 0) say2("`key` names a whole result, so only the root carries it");
       if (kind === "TEXT") {
-        if (typeof n.text !== "string") say2("a TEXT node needs `text`");
+        if (typeof n.text !== "string" && n.runs === void 0) say2("a TEXT node needs `text` (or `runs`)");
+        if (Array.isArray(n.runs) && runsCheck(n.runs) === null) runProblems(n, n.runs, say2);
+        else if (n.runs === void 0 && n.indent !== void 0 && n.list === void 0) say2("`indent` is a list item's nesting level; give `list` with it");
         for (const k of ["children", "layout", "clip", "radius", "sizeLimits", "strokesInLayout"]) if (n[k] !== void 0) say2("`" + k + "` is not on a TEXT node");
         if (n.maxLines !== void 0 && n.truncate !== true) summary.warnings.push(path + ": `maxLines` has no effect without `truncate: true`, so it is not set");
       } else if (kind === "FRAME") {
-        for (const k of ["text", "font", "autoResize", "truncate", "maxLines"]) if (n[k] !== void 0) say2("`" + k + "` is only on a TEXT node (give the node `text`)");
+        for (const k of ["text", "font", "runs", "href", "list", "indent", "autoResize", "truncate", "maxLines"]) if (n[k] !== void 0) say2("`" + k + "` is only on a TEXT node (give the node `text`)");
       } else if (kind === "INSTANCE") {
         if (n.component === void 0) say2("an INSTANCE node needs `component` (a component's name, key or id)");
         for (const k of Object.keys(n)) if (n[k] !== void 0 && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say2("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -2129,6 +2275,20 @@
               seenFonts.add(key);
               summary.fonts.push(f);
             }
+          }
+          if (Array.isArray(n.runs)) {
+            const r = runSummary(n.runs, isObj4(n.font) ? n.font : void 0, styled);
+            for (const f of r.fonts) {
+              const key = f.family + "|" + f.weight;
+              if (!seenFonts.has(key)) {
+                seenFonts.add(key);
+                summary.fonts.push(f);
+              }
+            }
+            for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
+            for (const v of r.variables) addRef(summary.refs.variables, v);
+            summary.unbound += r.unbound;
+            if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the run's text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`)");
           }
         } else if (kind === "INSTANCE") summary.instances++;
         else if (compType === null) summary.frames++;
@@ -2302,6 +2462,7 @@
     },
     styles: objOf(STYLE_RULES),
     text: str,
+    runs: NODE_RULES.runs,
     autoResize: oneOf("width_and_height", "height", "truncate", "none"),
     tokens: objOf(PATCH_TOKEN_RULES)
   };
@@ -2316,7 +2477,10 @@
     x: "a patch does not move a node; `move` changes its parent",
     y: "a patch does not move a node; `move` changes its parent",
     font: "a text's font cannot be patched yet; name a text style in `styles.text`",
-    reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}"
+    reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}",
+    href: "a link is set with the text: give `runs` (one run of the whole text, with its `href`, for a uniform link)",
+    list: "a list is set with the text: give `runs` (each run with its `list`)",
+    indent: "a list's nesting is set with the text: give `runs` (each run with its `list` and `indent`)"
   };
   var settableIn = (rules) => Object.keys(rules).filter((k) => {
     const r = rules[k];
@@ -2368,6 +2532,7 @@
       if (t.fills === null) say2("`tokens.fills: null` unbinds the node's paints, and `fills` replaces them; give one");
       else for (const name of typeof t.fills === "string" ? [t.fills] : Array.isArray(t.fills) ? t.fills : []) if (onPaints.indexOf(name) < 0) say2("`tokens.fills` names '" + String(name) + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
     }
+    if (Array.isArray(set.runs)) runProblems(set, set.runs, say2);
     const st = isObj4(set.strokes) ? set.strokes : null;
     if (st && Array.isArray(st.colors) && t.strokes !== void 0 && t.strokes !== null) {
       const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
@@ -2384,6 +2549,12 @@
     for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
     if (isObj4(set.styles)) add(summary.refs.textStyles, set.styles.text);
     summary.unbound = unboundOf2(set, t);
+    if (Array.isArray(set.runs)) {
+      const r = runSummary(set.runs, void 0, false);
+      for (const x of r.textStyles) add(summary.refs.textStyles, x);
+      for (const x of r.variables) add(summary.refs.variables, x);
+      summary.unbound += r.unbound;
+    }
     return { problems, summary };
   }
   function unboundOf2(set, t) {
@@ -6631,7 +6802,8 @@
     if (v === null) return "none";
     if (typeof v === "number") return field === "opacity" ? Math.round(v * 100) + "%" : String(Math.round(v * 100) / 100);
     if (typeof v === "boolean") return field === "hidden" ? v ? "hidden" : "shown" : v ? "on" : "off";
-    if (typeof v === "string") return field === "text" || field === "characters" ? "\u201C" + cut(v) + "\u201D" : cut(v);
+    if (typeof v === "string") return field === "text" || field === "characters" || field === "runs" ? "\u201C" + cut(v) + "\u201D" : cut(v);
+    if (field === "runs" && Array.isArray(v)) return "\u201C" + cut(v.map((r) => isObj7(r) && typeof r.text === "string" ? r.text : "").join("")) + "\u201D in " + v.length + " styled run" + (v.length === 1 ? "" : "s");
     if (Array.isArray(v)) return field === "fills" || field === "strokes" || field === "paints" || field === "fill" ? paintsText(v) : cut(v.map((x) => valueText("", x)).join(", "));
     if (isObj7(v)) {
       if (typeof v.aliasOf === "string") return "alias of '" + v.aliasOf + "'";
@@ -7029,6 +7201,75 @@
     return result(!allowed2());
   }
 
+  // src/text-runs.ts
+  var LINE_HEIGHT = (v) => v.unit === "auto" || v.value === void 0 ? { unit: "AUTO" } : { unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value };
+  var LETTER_SPACING = (v) => ({ unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value });
+  var TEXT_CASE = (v) => v === "small_caps" ? "SMALL_CAPS" : v === "small_caps_forced" ? "SMALL_CAPS_FORCED" : v === "upper" ? "UPPER" : v === "lower" ? "LOWER" : "TITLE";
+  var DECORATION = (v) => v === "underline" ? "UNDERLINE" : "STRIKETHROUGH";
+  function runFontName(f, node) {
+    const family = f.family !== void 0 ? f.family : node && node.family;
+    const weight = f.weight !== void 0 ? f.weight : node && node.weight;
+    const name = fontOf({ ...family !== void 0 ? { family } : {}, ...weight !== void 0 ? { weight } : {} });
+    const vs = f.variationSettings;
+    return vs && Object.keys(vs).length ? { family: name.family, style: name.weight, variationSettings: vs } : { family: name.family, style: name.weight };
+  }
+  function runPaint(r, d) {
+    const fills = r.tokens && r.tokens.fills;
+    const ref2 = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
+    const color = r.font && r.font.color;
+    if (ref2 === void 0 && color === void 0) return null;
+    const p = d.paint(color !== void 0 ? color : "#000000");
+    return ref2 === void 0 ? p : figma.variables.setBoundVariableForPaint(p, "color", d.variable(ref2));
+  }
+  async function applyRuns(t, runs, nodeFont, nodeStyle, d) {
+    const placed = placeRuns(runs);
+    const len = t.characters.length;
+    for (const { run: run2, start, end: end2 } of placed) {
+      if (run2.textStyle === void 0) continue;
+      const style = d.textStyle(run2.textStyle);
+      await t.setRangeTextStyleIdAsync(start, end2, style.id);
+      d.still();
+    }
+    for (const { run: run2, start, end: end2, index } of placed) {
+      const f = run2.font || {};
+      const style = run2.textStyle !== void 0 ? d.textStyle(run2.textStyle) : nodeStyle;
+      if (style) {
+        if (f.weight !== void 0 && f.weight !== style.fontName.style) {
+          const font = { family: style.fontName.family, style: f.weight };
+          const failed = await figma.loadFontAsync(font).then(() => false, () => true);
+          d.still();
+          if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
+          t.setRangeFontName(start, end2, font);
+        }
+        if (f.decoration !== void 0 && DECORATION(f.decoration) !== style.textDecoration) t.setRangeTextDecoration(start, end2, DECORATION(f.decoration));
+      } else {
+        if (f.family !== void 0 || f.weight !== void 0 || f.variationSettings !== void 0) {
+          const font = runFontName(f, nodeFont);
+          const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
+          d.still();
+          if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
+          t.setRangeFontName(start, end2, font);
+        }
+        if (f.size !== void 0) t.setRangeFontSize(start, end2, f.size);
+        if (f.lineHeight) t.setRangeLineHeight(start, end2, LINE_HEIGHT(f.lineHeight));
+        if (f.letterSpacing) t.setRangeLetterSpacing(start, end2, LETTER_SPACING(f.letterSpacing));
+        if (f.case) t.setRangeTextCase(start, end2, TEXT_CASE(f.case));
+        if (f.decoration) t.setRangeTextDecoration(start, end2, DECORATION(f.decoration));
+      }
+      const p = runPaint(run2, d);
+      if (p) t.setRangeFills(start, end2, [p]);
+      if (run2.href !== void 0) {
+        const link = { type: "URL", value: run2.href };
+        if (start === 0 && end2 === len) t.hyperlink = link;
+        else t.setRangeHyperlink(start, end2, link);
+      }
+    }
+    for (const p of runParagraphs(runs)) {
+      if (p.list !== void 0) t.setRangeListOptions(p.start, p.end, { type: p.list === "ordered" ? "ORDERED" : "UNORDERED" });
+      if (p.indent !== void 0) t.setRangeIndentation(p.start, p.end, p.indent);
+    }
+  }
+
   // ../bridge/src/tree-diff.ts
   var EXTRA_FIELDS = ["x", "y", "absolute", "grow", "alignSelf", "clip", "sizeLimits", "strokesInLayout"];
   function valueProps(p) {
@@ -7106,7 +7347,7 @@
       if (gone.length) return "a property it set was dropped";
     }
     if (kind === "TEXT") {
-      for (const f of ["font", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
+      for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
       if (changed.indexOf("styles") >= 0 && !(b.styles && b.styles.text !== void 0)) return "its text style was dropped";
       if (changed.indexOf("strokes") >= 0 && a.strokes && a.strokes.align !== void 0 && !(b.strokes && b.strokes.align !== void 0)) return "its stroke alignment was dropped";
     }
@@ -7125,7 +7366,7 @@
     const bt = b.tokens || {};
     const at3 = a.tokens || {};
     if (has2("name")) {
-      set.name = b.name !== void 0 ? b.name : kind === "TEXT" ? b.text || "" : "Frame";
+      set.name = b.name !== void 0 ? b.name : kind === "TEXT" ? textOf(b) : "Frame";
       touch("name");
     }
     if (has2("hidden")) {
@@ -7482,6 +7723,7 @@
       }
     }
     if (kind === "TEXT" && s.styles && s.styles.text !== void 0) out.push({ index, op, path: path + ".styles.text", kind: "textStyle", ref: s.styles.text });
+    if (kind === "TEXT" && s.runs) out.push(...runUses(index, op, path, s.runs));
     (s.fills || []).forEach((f, i) => {
       if (f.type !== "image" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" });
     });
@@ -7502,6 +7744,17 @@
     for (const [index, { spec, labels }] of specs) usesOf(index, spec, "tree", uses, labels);
     return uses;
   }
+  function runUses(index, op, path, runs) {
+    const out = [];
+    runs.forEach((r, i) => {
+      const at3 = path + ".runs[" + i + "]";
+      if (r.textStyle !== void 0) out.push({ index, op, path: at3 + ".textStyle", kind: "textStyle", ref: r.textStyle });
+      const fills = r.tokens && r.tokens.fills;
+      const ref2 = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
+      if (ref2 !== void 0) out.push({ index, op, path: at3 + ".tokens.fills", kind: "variable", ref: ref2, type: "COLOR" });
+    });
+    return out;
+  }
   function patchUses(index, set) {
     const out = [];
     const op = "patch";
@@ -7518,6 +7771,7 @@
       names.forEach((ref2, i) => out.push({ index, op, path: "set.tokens." + k + (names.length > 1 ? "[" + i + "]" : ""), kind: "variable", ref: ref2, type }));
     }
     if (set.styles && set.styles.text !== void 0) out.push({ index, op, path: "set.styles.text", kind: "textStyle", ref: set.styles.text });
+    if (set.runs) out.push(...runUses(index, op, "set", set.runs));
     return out;
   }
   var ImportsRevoked = class extends Error {
@@ -8201,7 +8455,7 @@
     };
     const fixed = say2(kind), now = say2(state);
     const what = "'" + node.name + "' is a " + node.type;
-    for (const f of ["text", "styles", "autoResize"]) if (set[f] !== void 0 && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
+    for (const f of ["text", "runs", "styles", "autoResize"]) if (set[f] !== void 0 && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
     if (set.props !== void 0 && node.type !== "INSTANCE") fixed("props", "only on an INSTANCE node; " + what);
     if (set.fills !== void 0 && !has(node, "fills")) fixed("fills", what + ", which has no fills");
     if (set.strokes !== void 0) {
@@ -8284,6 +8538,17 @@
   function leavesLayout(o) {
     return o.op === "setVariableMode" || o.op === "clearVariableMode" || o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart" || o.op === "delete";
   }
+  async function textStyleNow(t) {
+    const id = t.textStyleId;
+    if (typeof id !== "string" || !id) return null;
+    let st = null;
+    try {
+      st = await figma.getStyleByIdAsync(id);
+    } catch {
+      st = null;
+    }
+    return st && st.type === "TEXT" ? st : null;
+  }
   function fontsOf(t) {
     const len = t.characters.length;
     if (len > 0) return t.getRangeAllFontNames(0, len);
@@ -8349,6 +8614,18 @@
         if (err) bad("'" + name + "' uses the " + err + ", so it cannot be changed");
       }
       if (gone()) return null;
+    }
+    if (node.type === "TEXT" && set.runs && !(set.styles && set.styles.text !== void 0) && !fontsLater) {
+      const len = node.characters.length;
+      const sid = len ? node.getRangeTextStyleId(0, 1) : node.textStyleId;
+      const f0 = len ? node.getRangeFontName(0, 1) : node.fontName;
+      if (!(typeof sid === "string" && sid) && f0 !== figma.mixed) {
+        for (const f of runSummary(set.runs, { family: f0.family, weight: f0.style }, false).fonts) {
+          const err = await loadFont({ family: f.family, style: f.weight });
+          if (err) bad("set.runs: the " + err);
+        }
+        if (gone()) return null;
+      }
     }
     let props = null;
     if (set.props && node.type === "INSTANCE") {
@@ -8646,7 +8923,7 @@
     }
     const LIMITS2 = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
     const limitsTouched = LIMITS2.some((k) => tok[k] !== void 0);
-    const sizeTouched = set.box !== void 0 || set.widthMode !== void 0 || set.heightMode !== void 0 || set.layout !== void 0 || set.props !== void 0 || set.autoResize !== void 0 || set.text !== void 0 || set.styles !== void 0 || tok.width !== void 0 || tok.height !== void 0 || limitsTouched;
+    const sizeTouched = set.box !== void 0 || set.widthMode !== void 0 || set.heightMode !== void 0 || set.layout !== void 0 || set.props !== void 0 || set.autoResize !== void 0 || set.text !== void 0 || set.runs !== void 0 || set.styles !== void 0 || tok.width !== void 0 || tok.height !== void 0 || limitsTouched;
     if (set.layout) {
       const props = keep(n, LAYOUT_PROPS);
       steps2.push(() => {
@@ -8686,7 +8963,7 @@
     }
     const plain2 = [];
     const links = [];
-    const textRuns = n.type === "TEXT" && (set.text !== void 0 || set.styles !== void 0 || set.fills !== void 0 || tok.fills !== void 0);
+    const textRuns = n.type === "TEXT" && (set.text !== void 0 || set.runs !== void 0 || set.styles !== void 0 || set.fills !== void 0 || tok.fills !== void 0);
     const notMixed = ([, v]) => v !== figma.mixed;
     if ((set.fills !== void 0 || tok.fills !== void 0) && !textRuns) {
       plain2.push(...keep(n, ["fills"]).filter(notMixed));
@@ -8838,7 +9115,13 @@
         await n.setTextStyleIdAsync(style.id);
         consent2();
       }
-      if (set.text !== void 0) n.characters = set.text;
+      if (set.text !== void 0 || set.runs) n.characters = textOf(set);
+      if (set.runs) {
+        const style = styleRef !== void 0 ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
+        consent2();
+        const f = n.fontName;
+        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, runDeps(t.refs, consent2));
+      }
       if (set.autoResize !== void 0) n.textAutoResize = AUTO_RESIZE[set.autoResize];
     }
     for (const k of NUMBER_TOKEN_FIELDS) {
@@ -10468,10 +10751,8 @@
   }
   function variationProblems(spec, labels) {
     const out = [];
-    for (const { s, path } of textsOf(spec, "tree", labels, [])) {
-      const vs = s.font && s.font.variationSettings;
-      if (!vs || !Object.keys(vs).length || s.styles && s.styles.text !== void 0) continue;
-      const { family } = fontOf(s.font);
+    const check = (vs, family, at3) => {
+      if (!vs || !Object.keys(vs).length) return;
       let axes;
       try {
         axes = figma.getFontFamilyVariationAxes(family);
@@ -10479,8 +10760,15 @@
         axes = null;
       }
       const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
-      if (!unknown.length) continue;
-      out.push(path + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set"));
+      if (!unknown.length) return;
+      out.push(at3 + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set"));
+    };
+    for (const { s, path } of textsOf(spec, "tree", labels, [])) {
+      const styled = s.styles && s.styles.text !== void 0;
+      if (!styled) check(s.font && s.font.variationSettings, fontOf(s.font).family, path);
+      if (!styled) (s.runs || []).forEach((r, i) => {
+        if (r.textStyle === void 0 && r.font) check(r.font.variationSettings, runFontName(r.font, s.font).family, path + ".runs[" + i + "]");
+      });
     }
     return out;
   }
@@ -10664,10 +10952,10 @@
     return out;
   }
   function newMade(refs2, clones) {
-    return { frames: 0, texts: 0, instances: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], patches: [], pairs: [], layers: [], strays: [] };
+    return { frames: 0, texts: 0, instances: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
   }
-  var START = { styled: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
-  var madeFrom = (made2) => ({ styled: made2.styled.length, patches: made2.patches.length, pairs: made2.pairs.length, layers: made2.layers.length, strays: made2.strays.length });
+  var START = { styled: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
+  var madeFrom = (made2) => ({ styled: made2.styled.length, rich: made2.rich.length, patches: made2.patches.length, pairs: made2.pairs.length, layers: made2.layers.length, strays: made2.strays.length });
   function checkMade(made2, from = START) {
     for (const [n] of made2.pairs.slice(from.pairs)) stillInDocument(n);
     for (const p of made2.patches.slice(from.patches)) stillInDocument(p.node);
@@ -10677,6 +10965,13 @@
       stillInDocument(text);
       await text.setTextStyleIdAsync(style.id);
       consent2();
+    }
+    for (const [text, spec, style] of made2.rich.slice(from.rich)) {
+      const runs = runsOf(spec);
+      if (!runs) continue;
+      const held = holding(text, consent2);
+      held();
+      await applyRuns(text, runs, spec.font, style, runDeps(made2.refs, held));
     }
     for (const p of made2.patches.slice(from.patches)) {
       await patchCopy(p.target, p.node, consent2);
@@ -10779,6 +11074,22 @@
     const v = made2.refs.variables.get(ref2);
     if (!v) throw new Error("variable '" + ref2 + "' was not resolved before the batch ran");
     return v;
+  }
+  function runDeps(refs2, still) {
+    return {
+      textStyle: (ref2) => {
+        const st = refs2.textStyles.get(ref2);
+        if (!st) throw new Error("text style '" + ref2 + "' was not resolved before the batch ran");
+        return st;
+      },
+      variable: (ref2) => {
+        const v = refs2.variables.get(ref2);
+        if (!v) throw new Error("variable '" + ref2 + "' was not resolved before the batch ran");
+        return v;
+      },
+      paint: (c) => solid(c),
+      still
+    };
   }
   function bindNumbers(n, s, made2) {
     const t = s.tokens;
@@ -10926,23 +11237,24 @@
       t.fontName = vs && Object.keys(vs).length ? { family, style: weight, variationSettings: vs } : { family, style: weight };
       if (font.size !== void 0) t.fontSize = font.size;
     }
-    t.characters = s.text || "";
+    t.characters = textOf(s);
     const fillNames = s.tokens && s.tokens.fills;
     if (s.fills || fillNames !== void 0) t.fills = paints2(s.fills, fillNames, made2);
     else if (font.color) t.fills = [solid(font.color)];
     if (font.align) t.textAlignHorizontal = font.align === "justified" ? "JUSTIFIED" : font.align === "center" ? "CENTER" : font.align === "right" ? "RIGHT" : "LEFT";
     if (font.valign) t.textAlignVertical = font.valign === "center" ? "CENTER" : "BOTTOM";
     if (!style) {
-      if (font.lineHeight) t.lineHeight = font.lineHeight.unit === "auto" || font.lineHeight.value === void 0 ? { unit: "AUTO" } : { unit: font.lineHeight.unit === "px" ? "PIXELS" : "PERCENT", value: font.lineHeight.value };
-      if (font.letterSpacing) t.letterSpacing = { unit: font.letterSpacing.unit === "px" ? "PIXELS" : "PERCENT", value: font.letterSpacing.value };
-      if (font.case) t.textCase = font.case === "small_caps" ? "SMALL_CAPS" : font.case === "small_caps_forced" ? "SMALL_CAPS_FORCED" : font.case === "upper" ? "UPPER" : font.case === "lower" ? "LOWER" : "TITLE";
-      if (font.decoration) t.textDecoration = font.decoration === "underline" ? "UNDERLINE" : "STRIKETHROUGH";
+      if (font.lineHeight) t.lineHeight = LINE_HEIGHT(font.lineHeight);
+      if (font.letterSpacing) t.letterSpacing = LETTER_SPACING(font.letterSpacing);
+      if (font.case) t.textCase = TEXT_CASE(font.case);
+      if (font.decoration) t.textDecoration = DECORATION(font.decoration);
     }
     if (s.box) t.resize(s.box.w, s.box.h);
     if (s.autoResize) t.textAutoResize = s.autoResize === "height" ? "HEIGHT" : s.autoResize === "truncate" ? "TRUNCATE" : "WIDTH_AND_HEIGHT";
     else if (s.box) t.textAutoResize = "NONE";
     if (s.truncate) t.textTruncation = "ENDING";
     if (s.maxLines !== void 0 && s.truncate) t.maxLines = s.maxLines;
+    if (runsOf(s)) made2.rich.push([t, s, style || null]);
     common(t, s, parent, made2);
     sizing(t, s);
     bindNumbers(t, s, made2);
@@ -12233,6 +12545,7 @@
       case "opacity":
         return isNum6(r.opacity) ? r.opacity : void 0;
       case "text":
+      case "runs":
         return node.type === "TEXT" ? node.characters : void 0;
       case "fills":
         return "fills" in node ? paintsOf(r.fills) : void 0;

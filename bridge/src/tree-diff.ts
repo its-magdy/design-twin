@@ -23,7 +23,7 @@
 // Pure and dependency-free (bar pure siblings): the plugin bundle imports it, so it must type-check under
 // figma-plugin/tsconfig.json (ES2019 lib, no Node types).
 import type { PatchLayout, PatchSet, PatchStrokes, PatchTokens } from "./patch-spec.ts";
-import { nodeKind, NUMBER_TOKEN_FIELDS, type NodeKind, type TreeNodeSpec } from "./tree-spec.ts";
+import { nodeKind, NUMBER_TOKEN_FIELDS, textOf, type NodeKind, type TreeNodeSpec } from "./tree-spec.ts";
 
 /** A node of the earlier result: its own spec fields as last applied (no `children`), the file's node, its children
  *  (the ones the same key built, in the file's order). */
@@ -158,7 +158,8 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
     if (gone.length) return "a property it set was dropped";
   }
   if (kind === "TEXT") {
-    for (const f of ["font", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
+    // Mixed formatting (runs, a uniform link or list) is not a field a patch puts back as it was: built anew.
+    for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
     if (changed.indexOf("styles") >= 0 && !(b.styles && b.styles.text !== undefined)) return "its text style was dropped";
     if (changed.indexOf("strokes") >= 0 && a.strokes && a.strokes.align !== undefined && !(b.strokes && b.strokes.align !== undefined)) return "its stroke alignment was dropped";
   }
@@ -178,7 +179,7 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
   const bt = b.tokens || {};
   const at = a.tokens || {};
 
-  if (has("name")) { set.name = b.name !== undefined ? b.name : kind === "TEXT" ? b.text || "" : "Frame"; touch("name"); }
+  if (has("name")) { set.name = b.name !== undefined ? b.name : kind === "TEXT" ? textOf(b) : "Frame"; touch("name"); }
   if (has("hidden")) { set.hidden = b.hidden === true; touch("hidden"); }
   if (has("opacity")) { set.opacity = b.opacity !== undefined ? b.opacity : 1; touch("opacity"); }
   if (has("text") && b.text !== undefined) { set.text = b.text; touch("text"); }

@@ -1050,7 +1050,9 @@ node: the same field names and values, defaults left out, no ids and no parent r
 | `strokes` | `{colors: ["#hex"], weight, weights: {top, right, bottom, left}, align: "inside" \| "outside" \| "center"}`; the read's default `variableWidth: {profile: "uniform"}` is accepted |
 | `radius` | a number, or `{tl, tr, br, bl}` |
 | `opacity`, `clip` | as read; a frame without `clip: true` does not clip |
-| `text` | the characters (a TEXT node only) |
+| `text` | the characters (a TEXT node only; with `runs` it may be left out, and given it must equal the runs joined) |
+| `runs` | mixed formatting in one TEXT, in the read's form: `[{text, font?, href?, list?, indent?, textStyle?, tokens?: {fills}}]`. A run's `font` (family, weight, size, color, lineHeight, letterSpacing, case, decoration, variationSettings) is over the node's; `href` is a link (a URL); `list` (`ordered` \| `unordered`) and `indent` are a paragraph's, so every run of one paragraph gives the same; `textStyle` is the run's text style; `tokens.fills` binds its colour. Over a text style a run sets only `weight` (in the style's family), `decoration` and `color` (Figma keeps them as overrides); its other font fields are accepted and not set, with a warning. `linkNode` and `fillStyle` are refused by name |
+| `href`, `list`, `indent` | a TEXT without `runs`: the link the whole text opens, the list every paragraph of it is in, its nesting level (with `list`) |
 | `font` | `{family, weight (the style name, e.g. "Semi Bold"), size, color, align, valign, lineHeight: {unit, value} or {unit: "auto"}, letterSpacing: {unit, value}, case, decoration, variationSettings: {wght: 560, …}}`; Inter Regular when left out. A `variationSettings` axis the family lacks is refused before the build; the read's `weightValue` is accepted and follows `weight` |
 | `autoResize`, `truncate`, `maxLines` | as read; a text with `box` and no `autoResize` keeps a fixed box, one with neither grows with its text; `maxLines` needs `truncate: true` (else a warning) |
 | `renderBox`, `reference` | the read's render bounds and its reference-image path: accepted, and they set nothing |
@@ -1213,6 +1215,7 @@ names them, and only the fields given change; each is checked with the rule the 
 | `name`, `hidden` | the layer name; `hidden: true` hides it, `false` shows it |
 | `opacity` | 0 to 1 |
 | `text`, `styles` | a TEXT's characters; `{text: style}` sets its text style (by exact name, key or id) |
+| `runs` | a TEXT's characters in styled runs, as in a tree spec: the text is replaced whole, each run over the formatting its first character has now (or its text style); put back run by run if a later op fails |
 | `autoResize` | a TEXT: `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | `[{type: "solid", color, opacity?, tokens?: {color: variable}}]`, replacing the paints (`[]` for none) |
 | `strokes` | any of `{colors, weight, weights: {top, right, bottom, left}, align}`; only the parts given change (`colors: []` removes them) |

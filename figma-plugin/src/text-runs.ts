@@ -1,0 +1,112 @@
+// Mixed-format text (#186): a text's runs (the read's `runs`, bridge/src/tree-spec.ts TreeRun) set range by range on a text
+// whose characters, node font and node text style are already in place — a createTree TEXT (tree.ts finish) or a patch's
+// `runs` (patch.ts setFields). The runs were checked whole before the batch ran (tree-spec.ts runsCheck, runProblems),
+// and the fonts of the runs without a text style, the runs' text styles and their colour variables resolved and loaded
+// with the rest of the batch's names.
+//
+// Order: each run's own text style first (setRangeTextStyleIdAsync replaces the range's formatting), then each run's
+// fields over it, then each paragraph's list and nesting (a paragraph-wide setting in Figma: runParagraphs says which
+// run gives it). Over a text style a run sets only what Figma keeps as an override of the style — its weight (a font of
+// the style's family), its decoration — and its paint and link, which no style owns; a style's size, family, line
+// height, spacing or case set on a range would take the range out of its style, so those fields set nothing there
+// (checkTree warned).
+//
+// Plugin API facts this leans on (@figma/plugin-typings):
+//   * Every setRange* needs the fonts of its range loaded; setRangeFontName needs the new font loaded too.
+//   * setRangeListOptions / setRangeIndentation apply to the whole paragraph holding the range.
+//   * A text's `hyperlink` set on the node itself is not an override of its style; set through setRangeHyperlink on a
+//     styled range it is (seen live), which is what a link on part of a styled text is.
+import { placeRuns, runParagraphs, fontOf, type TreeFont, type TreeRun, type TreeRunFont } from "../../bridge/src/tree-spec.ts";
+
+/** What applying runs needs from the batch: the names it resolved, a raw paint, and the check run after every await
+ *  (the text still in the document, "Allow edits" still on). */
+export interface RunDeps {
+  textStyle(ref: string): TextStyle;
+  variable(ref: string): Variable;
+  paint(color: string): SolidPaint;
+  still(): void;
+}
+
+export const LINE_HEIGHT = (v: NonNullable<TreeFont["lineHeight"]>): LineHeight =>
+  v.unit === "auto" || v.value === undefined ? { unit: "AUTO" } : { unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value };
+export const LETTER_SPACING = (v: NonNullable<TreeFont["letterSpacing"]>): LetterSpacing => ({ unit: v.unit === "px" ? "PIXELS" : "PERCENT", value: v.value });
+export const TEXT_CASE = (v: NonNullable<TreeFont["case"]>): TextCase =>
+  v === "small_caps" ? "SMALL_CAPS" : v === "small_caps_forced" ? "SMALL_CAPS_FORCED" : v === "upper" ? "UPPER" : v === "lower" ? "LOWER" : "TITLE";
+export const DECORATION = (v: NonNullable<TreeFont["decoration"]>): TextDecoration => (v === "underline" ? "UNDERLINE" : "STRIKETHROUGH");
+
+/** A run's font as Figma names it, over the node's: the family and weight a run leaves out are the node's. */
+export function runFontName(f: TreeRunFont, node: TreeFont | undefined): FontName {
+  const family = f.family !== undefined ? f.family : node && node.family;
+  const weight = f.weight !== undefined ? f.weight : node && node.weight;
+  const name = fontOf({ ...(family !== undefined ? { family } : {}), ...(weight !== undefined ? { weight } : {}) });
+  // An axis setting is the run's own: a run naming another family or weight does not take the node's axes along.
+  const vs = f.variationSettings;
+  return vs && Object.keys(vs).length ? { family: name.family, style: name.weight, variationSettings: vs } : { family: name.family, style: name.weight };
+}
+
+/** A run's paint: its colour (raw), bound to its colour variable when it names one. Null when it sets neither. */
+function runPaint(r: TreeRun, d: RunDeps): SolidPaint | null {
+  const fills = r.tokens && r.tokens.fills;
+  const ref = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : undefined;
+  const color = r.font && r.font.color;
+  if (ref === undefined && color === undefined) return null;
+  const p = d.paint(color !== undefined ? color : "#000000");
+  return ref === undefined ? p : figma.variables.setBoundVariableForPaint(p, "color", d.variable(ref));
+}
+
+/**
+ * Set `runs` on the text `t`, whose characters are the runs joined: over `nodeFont` (the spec's, a plain text) or the
+ * text style `nodeStyle` the node already has. `d.still` is called after every await; a font a styled run's weight names
+ * that does not load throws (the op fails and the batch is put back).
+ */
+export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont: TreeFont | undefined, nodeStyle: TextStyle | null, d: RunDeps): Promise<void> {
+  const placed = placeRuns(runs);
+  const len = t.characters.length;
+  // Each run's own text style, before anything is set over it.
+  for (const { run, start, end } of placed) {
+    if (run.textStyle === undefined) continue;
+    const style = d.textStyle(run.textStyle);
+    await t.setRangeTextStyleIdAsync(start, end, style.id);
+    d.still();
+  }
+  for (const { run, start, end, index } of placed) {
+    const f = run.font || {};
+    const style = run.textStyle !== undefined ? d.textStyle(run.textStyle) : nodeStyle;
+    if (style) {
+      // Over a style: its weight in the style's family, its decoration — each only when it differs from the style's.
+      if (f.weight !== undefined && f.weight !== style.fontName.style) {
+        const font: FontName = { family: style.fontName.family, style: f.weight };
+        const failed = await figma.loadFontAsync(font).then(() => false, () => true);
+        d.still();
+        if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
+        t.setRangeFontName(start, end, font);
+      }
+      if (f.decoration !== undefined && DECORATION(f.decoration) !== style.textDecoration) t.setRangeTextDecoration(start, end, DECORATION(f.decoration));
+    } else {
+      if (f.family !== undefined || f.weight !== undefined || f.variationSettings !== undefined) {
+        // Loaded with the batch's fonts already (a no-op then); loaded here for a patch whose text's fonts were left to it.
+        const font = runFontName(f, nodeFont);
+        const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
+        d.still();
+        if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
+        t.setRangeFontName(start, end, font);
+      }
+      if (f.size !== undefined) t.setRangeFontSize(start, end, f.size);
+      if (f.lineHeight) t.setRangeLineHeight(start, end, LINE_HEIGHT(f.lineHeight));
+      if (f.letterSpacing) t.setRangeLetterSpacing(start, end, LETTER_SPACING(f.letterSpacing));
+      if (f.case) t.setRangeTextCase(start, end, TEXT_CASE(f.case));
+      if (f.decoration) t.setRangeTextDecoration(start, end, DECORATION(f.decoration));
+    }
+    const p = runPaint(run, d);
+    if (p) t.setRangeFills(start, end, [p]);
+    if (run.href !== undefined) {
+      const link: HyperlinkTarget = { type: "URL", value: run.href };
+      // The whole text: the node's own setter (no override of its style), as the read's uniform `href` is.
+      if (start === 0 && end === len) t.hyperlink = link; else t.setRangeHyperlink(start, end, link);
+    }
+  }
+  for (const p of runParagraphs(runs)) {
+    if (p.list !== undefined) t.setRangeListOptions(p.start, p.end, { type: p.list === "ordered" ? "ORDERED" : "UNORDERED" });
+    if (p.indent !== undefined) t.setRangeIndentation(p.start, p.end, p.indent);
+  }
+}

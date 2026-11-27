@@ -1523,9 +1523,9 @@ function installQueuedConsole(o = {}) {
   trackWrites(process.stderr);
   const out = o.logTo === "stderr" ? process.stderr : process.stdout;
   const err = process.stderr;
-  let indent = "";
+  let indent2 = "";
   const write = (s, text) => {
-    s.write((indent ? text.replace(/^/gm, indent) : text) + "\n");
+    s.write((indent2 ? text.replace(/^/gm, indent2) : text) + "\n");
   };
   const line = (s) => (...a) => {
     write(s, format(...a));
@@ -1564,10 +1564,10 @@ function installQueuedConsole(o = {}) {
   };
   console.group = console.groupCollapsed = (...a) => {
     if (a.length) write(out, format(...a));
-    indent += "  ";
+    indent2 += "  ";
   };
   console.groupEnd = () => {
-    indent = indent.slice(0, -2);
+    indent2 = indent2.slice(0, -2);
   };
   const counts = /* @__PURE__ */ new Map();
   console.count = (label = "default") => {
@@ -2659,6 +2659,7 @@ var NUMBER_TOKEN_FIELDS = [
   "strokeLeftWeight",
   "opacity"
 ];
+var MAX_TEXT_RUNS = 500;
 var MAX_TREE_NODES = 500;
 var MAX_TREE_DEPTH = 40;
 var MAX_KEY_LENGTH = 200;
@@ -2754,6 +2755,91 @@ var FONT_RULES = {
   hangingList: NOT_YET,
   hangingPunctuation: NOT_YET
 };
+var WHOLE_TEXT = refuse("it is the whole text's: set it on the node's `font`");
+var RUN_FONT_RULES = {
+  ...FONT_RULES,
+  align: WHOLE_TEXT,
+  valign: WHOLE_TEXT,
+  paragraphSpacing: WHOLE_TEXT,
+  paragraphIndent: WHOLE_TEXT,
+  listSpacing: WHOLE_TEXT,
+  leadingTrim: WHOLE_TEXT,
+  textWrap: WHOLE_TEXT,
+  hangingList: WHOLE_TEXT,
+  hangingPunctuation: WHOLE_TEXT
+};
+var MAX_HREF = 2048;
+var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
+var listType = oneOf("ordered", "unordered");
+var indent = (v) => isNum(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (a list item's nesting level)";
+var LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
+var runFills = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)";
+var RUN_RULES = {
+  text: (v) => typeof v === "string" && v.length > 0 ? null : "must be a non-empty string (the run's characters)",
+  font: objOf(RUN_FONT_RULES),
+  href,
+  linkNode: LINK_NODE,
+  list: listType,
+  indent,
+  textStyle: nonEmpty,
+  // a reference (`ref`, defined below)
+  fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
+  tokens: (v) => {
+    if (!isObj4(v)) return "must be an object {fills: colour variable}";
+    for (const k of Object.keys(v)) {
+      if (v[k] === void 0) continue;
+      if (k !== "fills") return "." + k + ": a run's " + k + " cannot be bound to a variable yet; name a text style in `textStyle` (only `fills`, the run's colour, can be bound)";
+      const bad = runFills(v[k]);
+      if (bad !== null) return ".fills " + bad;
+    }
+    return null;
+  },
+  textWrap: NOT_YET,
+  paragraphSpacing: NOT_YET,
+  paragraphIndent: NOT_YET,
+  // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
+  textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"
+};
+var runsCheck = (v) => {
+  if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, \u2026})";
+  if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
+  for (const [i, r] of v.entries()) {
+    if (!isObj4(r)) return "[" + i + "] must be a run object {text, \u2026}";
+    const bad = objectProblems(r, RUN_RULES, "")[0];
+    if (bad) return "[" + i + "]" + bad;
+    if (r.text === void 0) return "[" + i + "] is missing text (the run's characters)";
+  }
+  return null;
+};
+function placeRuns(runs) {
+  let at2 = 0;
+  return runs.map((run, index) => {
+    const start = at2;
+    at2 += run.text.length;
+    return { run, start, end: at2, index };
+  });
+}
+function runParagraphs(runs) {
+  const placed = placeRuns(runs);
+  const text = runs.map((r) => r.text).join("");
+  const out = [];
+  let start = 0;
+  for (; ; ) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? text.length : nl;
+    if (end > start) {
+      const p = { start, end, runs: placed.filter((r) => r.start < end && r.end > start) };
+      const first = p.runs[0];
+      if (first && first.run.list !== void 0) p.list = first.run.list;
+      if (first && first.run.indent !== void 0) p.indent = first.run.indent;
+      out.push(p);
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return out;
+}
+var RUN_STYLE_FONT_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case", "variationSettings"];
 var SIDES = { top: nonNeg, right: nonNeg, bottom: nonNeg, left: nonNeg };
 var STROKE_RULES = {
   colors: (v) => Array.isArray(v) && v.length > 0 ? firstOr(v.map(hex)) : "must be a non-empty list of hex colours",
@@ -2966,11 +3052,12 @@ var NODE_RULES = {
   reference: str,
   // the read's path to its reference PNG: accepted, sets nothing
   devResources: NOT_YET,
-  runs: refuse("mixed-format text comes in a later write step; give one `font`"),
-  href: NOT_YET,
-  linkNode: NOT_YET,
-  list: NOT_YET,
-  indent: NOT_YET,
+  // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
+  runs: runsCheck,
+  href,
+  list: listType,
+  indent,
+  linkNode: LINK_NODE,
   textStyleOverrides: refuse("it is read-only (which fields differ from the text style)"),
   missingFont: refuse("it is read-only")
 };
@@ -3001,7 +3088,7 @@ function objectProblems(o, rules, path7) {
 }
 function nodeKind(n) {
   if (n.clone !== void 0) return n.type === void 0 ? "CLONE" : null;
-  if (n.type === void 0) return n.component !== void 0 ? "INSTANCE" : n.text !== void 0 ? "TEXT" : "FRAME";
+  if (n.type === void 0) return n.component !== void 0 ? "INSTANCE" : n.text !== void 0 || n.runs !== void 0 ? "TEXT" : "FRAME";
   if (n.type === "COMPONENT" || n.type === "COMPONENT_SET") return "FRAME";
   return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" ? n.type : null;
 }
@@ -3113,6 +3200,48 @@ var NOT_ON_CLONE = {
   type: "a copy's type is its source's, so the field is refused",
   children: "a copy's layers come from its source; change them with `edits` (a layer's name or id \u2192 its fields)"
 };
+function runProblems(n, runs, say) {
+  const joined = runs.map((r) => r.text).join("");
+  if (n.text !== void 0 && n.text !== joined) say("`text` is not the runs joined (" + JSON.stringify(joined.length > 60 ? joined.slice(0, 60) + "\u2026" : joined) + "); leave `text` out with `runs`, or make the two match");
+  for (const k of ["href", "list", "indent"]) if (n[k] !== void 0) say("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
+  if (isObj4(n.propRefs) && n.propRefs.characters !== void 0) say("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
+  for (const p of runParagraphs(runs)) {
+    const first = p.runs[0];
+    if (!first) continue;
+    for (const r of p.runs.slice(1)) {
+      for (const k of ["list", "indent"]) {
+        if (r.run[k] === first.run[k]) continue;
+        say("`runs[" + first.index + "]` and `runs[" + r.index + "]` are in one paragraph but differ in `" + k + "` (a paragraph is in one list, at one level); give them the same, or start a new line between them");
+      }
+    }
+    if (p.indent !== void 0 && p.list === void 0) say("`runs[" + first.index + "].indent` is a list item's nesting level; give `list` with it");
+  }
+}
+function runSummary(runs, nodeFont, styled) {
+  const out = { fonts: [], textStyles: [], variables: [], unbound: 0, unset: [] };
+  const add = (list, v) => {
+    if (list.indexOf(v) < 0) list.push(v);
+  };
+  const base = { family: typeof (nodeFont && nodeFont.family) === "string" ? String(nodeFont && nodeFont.family) : void 0, weight: typeof (nodeFont && nodeFont.weight) === "string" ? String(nodeFont && nodeFont.weight) : void 0 };
+  runs.forEach((r, i) => {
+    const f = r.font || {};
+    const overStyle = styled || r.textStyle !== void 0;
+    if (r.textStyle !== void 0) add(out.textStyles, r.textStyle);
+    const fills = r.tokens && r.tokens.fills;
+    const fill = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
+    if (fill !== void 0) add(out.variables, fill);
+    else if (f.color !== void 0) out.unbound++;
+    if (overStyle) {
+      for (const k of RUN_STYLE_FONT_FIELDS) if (f[k] !== void 0) out.unset.push("`runs[" + i + "].font." + k + "`");
+    } else if (f.family !== void 0 || f.weight !== void 0) {
+      const family = f.family !== void 0 ? f.family : base.family;
+      const weight = f.weight !== void 0 ? f.weight : base.weight;
+      const font = fontOf({ ...family !== void 0 ? { family } : {}, ...weight !== void 0 ? { weight } : {} });
+      if (!out.fonts.some((x) => x.family === font.family && x.weight === font.weight)) out.fonts.push(font);
+    }
+  });
+  return out;
+}
 function placeProblems(n, parentFlex, say, warn) {
   const isRoot = parentFlex === null;
   for (const axis of ["widthMode", "heightMode"]) {
@@ -3276,11 +3405,13 @@ function checkTreeWith(spec, patch) {
     }
     if (!isRoot && n.key !== void 0) say("`key` names a whole result, so only the root carries it");
     if (kind === "TEXT") {
-      if (typeof n.text !== "string") say("a TEXT node needs `text`");
+      if (typeof n.text !== "string" && n.runs === void 0) say("a TEXT node needs `text` (or `runs`)");
+      if (Array.isArray(n.runs) && runsCheck(n.runs) === null) runProblems(n, n.runs, say);
+      else if (n.runs === void 0 && n.indent !== void 0 && n.list === void 0) say("`indent` is a list item's nesting level; give `list` with it");
       for (const k of ["children", "layout", "clip", "radius", "sizeLimits", "strokesInLayout"]) if (n[k] !== void 0) say("`" + k + "` is not on a TEXT node");
       if (n.maxLines !== void 0 && n.truncate !== true) summary.warnings.push(path7 + ": `maxLines` has no effect without `truncate: true`, so it is not set");
     } else if (kind === "FRAME") {
-      for (const k of ["text", "font", "autoResize", "truncate", "maxLines"]) if (n[k] !== void 0) say("`" + k + "` is only on a TEXT node (give the node `text`)");
+      for (const k of ["text", "font", "runs", "href", "list", "indent", "autoResize", "truncate", "maxLines"]) if (n[k] !== void 0) say("`" + k + "` is only on a TEXT node (give the node `text`)");
     } else if (kind === "INSTANCE") {
       if (n.component === void 0) say("an INSTANCE node needs `component` (a component's name, key or id)");
       for (const k of Object.keys(n)) if (n[k] !== void 0 && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -3334,6 +3465,20 @@ function checkTreeWith(spec, patch) {
             seenFonts.add(key);
             summary.fonts.push(f);
           }
+        }
+        if (Array.isArray(n.runs)) {
+          const r = runSummary(n.runs, isObj4(n.font) ? n.font : void 0, styled);
+          for (const f of r.fonts) {
+            const key = f.family + "|" + f.weight;
+            if (!seenFonts.has(key)) {
+              seenFonts.add(key);
+              summary.fonts.push(f);
+            }
+          }
+          for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
+          for (const v of r.variables) addRef(summary.refs.variables, v);
+          summary.unbound += r.unbound;
+          if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the run's text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
       else if (compType === null) summary.frames++;
@@ -3430,6 +3575,7 @@ var PATCH_FIELDS = {
   },
   styles: objOf(STYLE_RULES),
   text: str,
+  runs: NODE_RULES.runs,
   autoResize: oneOf("width_and_height", "height", "truncate", "none"),
   tokens: objOf(PATCH_TOKEN_RULES)
 };
@@ -3444,7 +3590,10 @@ var NOT_PATCHED = {
   x: "a patch does not move a node; `move` changes its parent",
   y: "a patch does not move a node; `move` changes its parent",
   font: "a text's font cannot be patched yet; name a text style in `styles.text`",
-  reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}"
+  reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}",
+  href: "a link is set with the text: give `runs` (one run of the whole text, with its `href`, for a uniform link)",
+  list: "a list is set with the text: give `runs` (each run with its `list`)",
+  indent: "a list's nesting is set with the text: give `runs` (each run with its `list` and `indent`)"
 };
 var settableIn = (rules) => Object.keys(rules).filter((k) => {
   const r = rules[k];
@@ -3496,6 +3645,7 @@ function checkPatch(set, path7 = "set") {
     if (t.fills === null) say("`tokens.fills: null` unbinds the node's paints, and `fills` replaces them; give one");
     else for (const name of typeof t.fills === "string" ? [t.fills] : Array.isArray(t.fills) ? t.fills : []) if (onPaints.indexOf(name) < 0) say("`tokens.fills` names '" + String(name) + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
   }
+  if (Array.isArray(set.runs)) runProblems(set, set.runs, say);
   const st = isObj4(set.strokes) ? set.strokes : null;
   if (st && Array.isArray(st.colors) && t.strokes !== void 0 && t.strokes !== null) {
     const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
@@ -3512,6 +3662,12 @@ function checkPatch(set, path7 = "set") {
   for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
   if (isObj4(set.styles)) add(summary.refs.textStyles, set.styles.text);
   summary.unbound = unboundOf2(set, t);
+  if (Array.isArray(set.runs)) {
+    const r = runSummary(set.runs, void 0, false);
+    for (const x of r.textStyles) add(summary.refs.textStyles, x);
+    for (const x of r.variables) add(summary.refs.variables, x);
+    summary.unbound += r.unbound;
+  }
   return { problems, summary };
 }
 function unboundOf2(set, t) {

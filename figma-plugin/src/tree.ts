@@ -31,7 +31,8 @@ import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { nearestNames, quoteList } from "../../bridge/src/name-match.ts";
 import { imagePaint } from "./images";
-import { fontOf, givenSize, nodeKind, NUMBER_TOKEN_FIELDS, type TreeFill, type TreeNodeSpec, type TreeSummary } from "../../bridge/src/tree-spec.ts";
+import { fontOf, givenSize, nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type TreeFill, type TreeNodeSpec, type TreeSummary } from "../../bridge/src/tree-spec.ts";
+import { applyRuns, runFontName, DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE, type RunDeps } from "./text-runs";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { cloneUses, copiedLayers, copiesOf, makeCopy, resolveClones, restamp, type CloneTarget, type CopyPatch } from "./clones";
 import { patchCopy } from "./patch";
@@ -163,16 +164,20 @@ function textsOf(s: TreeNodeSpec, at: string, labels: ReadonlyMap<object, string
  *  before the build, with the axes it has (getFontFamilyVariationAxes: null for a static family). */
 function variationProblems(spec: TreeNodeSpec, labels: ReadonlyMap<object, string>): string[] {
   const out: string[] = [];
-  for (const { s, path } of textsOf(spec, "tree", labels, [])) {
-    const vs = s.font && s.font.variationSettings;
-    // A styled text takes its font from the style: its own `font` axes set nothing (checkTree warns), so they are not checked.
-    if (!vs || !Object.keys(vs).length || (s.styles && s.styles.text !== undefined)) continue;
-    const { family } = fontOf(s.font);
+  const check = (vs: Record<string, number> | undefined, family: string, at: string): void => {
+    if (!vs || !Object.keys(vs).length) return;
     let axes: string[] | null;
     try { axes = figma.getFontFamilyVariationAxes(family); } catch { axes = null; }
     const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
-    if (!unknown.length) continue;
-    out.push(path + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set"));
+    if (!unknown.length) return;
+    out.push(at + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set"));
+  };
+  for (const { s, path } of textsOf(spec, "tree", labels, [])) {
+    // A styled text takes its font from the style: its own `font` axes set nothing (checkTree warns), so they are not
+    // checked; nor are a run's over a text style (its own, or the node's).
+    const styled = s.styles && s.styles.text !== undefined;
+    if (!styled) check(s.font && s.font.variationSettings, fontOf(s.font).family, path);
+    if (!styled) (s.runs || []).forEach((r, i) => { if (r.textStyle === undefined && r.font) check(r.font.variationSettings, runFontName(r.font, s.font).family, path + ".runs[" + i + "]"); });
   }
   return out;
 }
@@ -385,13 +390,13 @@ export function createdCount(made: Made): { frames: number; texts: number; insta
 
 /** An empty build record over the resolved names `refs` and copies `clones`. */
 export function newMade(refs: ResolvedRefs, clones: ReadonlyMap<TreeNodeSpec, CloneTarget>): Made {
-  return { frames: 0, texts: 0, instances: 0, clones: 0, handles: new Map<string, string>(), refs, copies: clones, styled: [], patches: [], pairs: [], layers: [], strays: [] };
+  return { frames: 0, texts: 0, instances: 0, clones: 0, handles: new Map<string, string>(), refs, copies: clones, styled: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
 }
 
 /** Where a build's own entries start in `made` (a keyed re-send builds several subtrees into one record). */
-export interface MadeFrom { styled: number; patches: number; pairs: number; layers: number; strays: number }
-const START: MadeFrom = { styled: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
-export const madeFrom = (made: Made): MadeFrom => ({ styled: made.styled.length, patches: made.patches.length, pairs: made.pairs.length, layers: made.layers.length, strays: made.strays.length });
+export interface MadeFrom { styled: number; rich: number; patches: number; pairs: number; layers: number; strays: number }
+const START: MadeFrom = { styled: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
+export const madeFrom = (made: Made): MadeFrom => ({ styled: made.styled.length, rich: made.rich.length, patches: made.patches.length, pairs: made.pairs.length, layers: made.layers.length, strays: made.strays.length });
 
 /** Every node `made` holds from `from` on is still in the document (stillInDocument throws as missing): each node it
  *  made, and each layer of a copy it patched. Run once a build's last await is done (finish), and once a keyed re-send's
@@ -413,6 +418,14 @@ async function finish(made: Made, from: MadeFrom, consent: () => void): Promise<
     stillInDocument(text);
     await text.setTextStyleIdAsync(style.id);
     consent();
+  }
+  // Mixed formatting, over each text's style (set above: a style set after would replace it).
+  for (const [text, spec, style] of made.rich.slice(from.rich)) {
+    const runs = runsOf(spec);
+    if (!runs) continue;
+    const held = holding(text, consent);
+    held();
+    await applyRuns(text, runs, spec.font, style, runDeps(made.refs, held));
   }
   for (const p of made.patches.slice(from.patches)) {
     await patchCopy(p.target, p.node, consent);
@@ -524,6 +537,9 @@ export interface Made {
   copies: ReadonlyMap<TreeNodeSpec, CloneTarget>;
   /** the texts that name a text style, set once every node is made (it awaits) */
   styled: Array<[TextNode, TextStyle]>;
+  /** the texts with runs (or a uniform link or list), set once their text styles are (text-runs.ts), with the style each
+   *  node has */
+  rich: Array<[TextNode, TreeNodeSpec, TextStyle | null]>;
   /** the patches of the copies' layers, set once every node is made (they can await) */
   patches: CopyPatch[];
   /** every node made, with the spec it was made from (a keyed spec stamps each with its own fields) */
@@ -558,6 +574,23 @@ function variable(ref: string, made: Made): Variable {
   const v = made.refs.variables.get(ref);
   if (!v) throw new Error("variable '" + ref + "' was not resolved before the batch ran");
   return v;
+}
+/** What a text's runs need (text-runs.ts): the batch's resolved names, a raw paint, and `still` after every await. */
+export function runDeps(refs: ResolvedRefs, still: () => void): RunDeps {
+  return {
+    textStyle: (ref) => {
+      const st = refs.textStyles.get(ref);
+      if (!st) throw new Error("text style '" + ref + "' was not resolved before the batch ran");
+      return st;
+    },
+    variable: (ref) => {
+      const v = refs.variables.get(ref);
+      if (!v) throw new Error("variable '" + ref + "' was not resolved before the batch ran");
+      return v;
+    },
+    paint: (c) => solid(c),
+    still,
+  };
 }
 /** Bind the spec's number tokens: last, as a raw value set afterwards would unbind it. */
 function bindNumbers(n: Built, s: TreeNodeSpec, made: Made): void {
@@ -725,7 +758,7 @@ function applyText(t: TextNode, s: TreeNodeSpec, parent: Parent, made: Made): vo
     t.fontName = vs && Object.keys(vs).length ? { family, style: weight, variationSettings: vs } : { family, style: weight };
     if (font.size !== undefined) t.fontSize = font.size;
   }
-  t.characters = s.text || "";
+  t.characters = textOf(s);
   const fillNames = s.tokens && s.tokens.fills;
   if (s.fills || fillNames !== undefined) t.fills = paints(s.fills, fillNames, made);
   else if (font.color) t.fills = [solid(font.color)];
@@ -733,10 +766,10 @@ function applyText(t: TextNode, s: TreeNodeSpec, parent: Parent, made: Made): vo
   if (font.valign) t.textAlignVertical = font.valign === "center" ? "CENTER" : "BOTTOM";
   // A text style sets these (checkTree warned that they are not set on a styled text).
   if (!style) {
-    if (font.lineHeight) t.lineHeight = font.lineHeight.unit === "auto" || font.lineHeight.value === undefined ? { unit: "AUTO" } : { unit: font.lineHeight.unit === "px" ? "PIXELS" : "PERCENT", value: font.lineHeight.value };
-    if (font.letterSpacing) t.letterSpacing = { unit: font.letterSpacing.unit === "px" ? "PIXELS" : "PERCENT", value: font.letterSpacing.value };
-    if (font.case) t.textCase = font.case === "small_caps" ? "SMALL_CAPS" : font.case === "small_caps_forced" ? "SMALL_CAPS_FORCED" : font.case === "upper" ? "UPPER" : font.case === "lower" ? "LOWER" : "TITLE";
-    if (font.decoration) t.textDecoration = font.decoration === "underline" ? "UNDERLINE" : "STRIKETHROUGH";
+    if (font.lineHeight) t.lineHeight = LINE_HEIGHT(font.lineHeight);
+    if (font.letterSpacing) t.letterSpacing = LETTER_SPACING(font.letterSpacing);
+    if (font.case) t.textCase = TEXT_CASE(font.case);
+    if (font.decoration) t.textDecoration = DECORATION(font.decoration);
   }
   // Box first (resize fixes the size), then how the box follows the text: the read writes `autoResize` only when it
   // is not NONE, so a box without it is a fixed box, and neither keeps Figma's default (grow with the text).
@@ -745,6 +778,7 @@ function applyText(t: TextNode, s: TreeNodeSpec, parent: Parent, made: Made): vo
   else if (s.box) t.textAutoResize = "NONE";
   if (s.truncate) t.textTruncation = "ENDING";
   if (s.maxLines !== undefined && s.truncate) t.maxLines = s.maxLines; // only with truncation (checkTree warns otherwise)
+  if (runsOf(s)) made.rich.push([t, s, style || null]);
   common(t, s, parent, made);
   sizing(t, s);
   bindNumbers(t, s, made);

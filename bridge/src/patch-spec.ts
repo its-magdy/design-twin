@@ -17,7 +17,7 @@ import type { RadiusCorners } from "./doc-types.ts";
 import { nearestNames, quoteList } from "./name-match.ts";
 import {
   LAYOUT_RULES, NODE_RULES, NUMBER_TOKEN_FIELDS, SIDES, STYLE_RULES, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf,
-  propsCheck, ref, refuse, size, str, unit, type Check, type Rule, type TreeFill,
+  propsCheck, ref, refuse, runProblems, runSummary, size, str, unit, type Check, type Rule, type TreeFill, type TreeRun,
 } from "./tree-spec.ts";
 
 /** The writable slice of `layout` a patch takes: the tree spec's, plus the values that turn a flag back off. */
@@ -51,6 +51,8 @@ export interface PatchSet {
   hidden?: boolean;
   opacity?: number;
   text?: string;
+  /** a text's characters in styled runs (the read's `runs`, tree-spec.ts TreeRun): its whole text is replaced by them */
+  runs?: TreeRun[];
   styles?: { text?: string };
   fills?: TreeFill[];
   strokes?: PatchStrokes;
@@ -112,6 +114,7 @@ export const PATCH_FIELDS: { readonly [K in PatchField]: Rule } = {
   strokes: (v) => { if (!isObj(v)) return "must be an object"; const bad = objOf(PATCH_STROKE_RULES)(v); return bad !== null ? bad : Object.keys(v).every((k) => v[k] === undefined) ? "is empty" : null; },
   styles: objOf(STYLE_RULES),
   text: str,
+  runs: NODE_RULES.runs,
   autoResize: oneOf("width_and_height", "height", "truncate", "none"),
   tokens: objOf(PATCH_TOKEN_RULES),
 };
@@ -128,6 +131,9 @@ const NOT_PATCHED: Readonly<Record<string, string>> = {
   x: "a patch does not move a node; `move` changes its parent", y: "a patch does not move a node; `move` changes its parent",
   font: "a text's font cannot be patched yet; name a text style in `styles.text`",
   reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}",
+  href: "a link is set with the text: give `runs` (one run of the whole text, with its `href`, for a uniform link)",
+  list: "a list is set with the text: give `runs` (each run with its `list`)",
+  indent: "a list's nesting is set with the text: give `runs` (each run with its `list` and `indent`)",
 };
 
 const settableIn = (rules: Readonly<Record<string, Rule>>): string[] => Object.keys(rules).filter((k) => { const r = rules[k]; return r !== undefined && !isRefuse(r); });
@@ -187,6 +193,7 @@ export function checkPatch(set: unknown, path = "set"): { problems: string[]; su
     if (t.fills === null) say("`tokens.fills: null` unbinds the node's paints, and `fills` replaces them; give one");
     else for (const name of typeof t.fills === "string" ? [t.fills] : Array.isArray(t.fills) ? t.fills : []) if (onPaints.indexOf(name) < 0) say("`tokens.fills` names '" + String(name) + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
   }
+  if (Array.isArray(set.runs)) runProblems(set, set.runs as TreeRun[], say);
   const st = isObj(set.strokes) ? set.strokes : null;
   if (st && Array.isArray(st.colors) && t.strokes !== undefined && t.strokes !== null) {
     const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
@@ -200,6 +207,12 @@ export function checkPatch(set: unknown, path = "set"): { problems: string[]; su
   for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
   if (isObj(set.styles)) add(summary.refs.textStyles, set.styles.text);
   summary.unbound = unboundOf(set, t);
+  if (Array.isArray(set.runs)) {
+    const r = runSummary(set.runs as TreeRun[], undefined, false);
+    for (const x of r.textStyles) add(summary.refs.textStyles, x);
+    for (const x of r.variables) add(summary.refs.variables, x);
+    summary.unbound += r.unbound;
+  }
   return { problems, summary };
 }
 

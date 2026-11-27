@@ -1,0 +1,205 @@
+// Mixed-format text (#186): a TEXT node of a tree spec, or a patch, carries `runs` in the read export's own form — bold
+// or coloured words, links, lists, a run's own text style or colour variable — set range by range on one text node
+// (figma-plugin/src/text-runs.ts). The fake text is formatted per character (fake-figma.ts charText).
+import { argsShapeError, type WriteOp } from "../../bridge/src/commands.ts";
+import { ok } from "../assert.ts";
+import type { FakeNode } from "../fake-figma.ts";
+import type { Case } from "./helpers.ts";
+import { treeWorld } from "./writes.ts";
+
+type World = Awaited<ReturnType<typeof treeWorld>>;
+const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? [];
+const SEG = ["fontName", "fontSize", "fills", "textDecoration", "hyperlink", "listOptions", "indentation", "textStyleId", "textStyleOverrides"];
+/** The text's runs as Figma groups them: characters and the fields asked for. */
+function segs(n: FakeNode | undefined, fields: readonly string[] = SEG): Array<Record<string, unknown>> {
+  const f = n?.getStyledTextSegments;
+  if (typeof f !== "function") return [];
+  return (f as (x: readonly string[]) => ReadonlyArray<Record<string, unknown>>)(fields).map((s) => {
+    const o: Record<string, unknown> = { characters: s.characters };
+    for (const k of fields) o[k] = s[k];
+    return o;
+  });
+}
+const json = (v: unknown): string => JSON.stringify(v);
+const RED = { type: "SOLID", color: { r: 1, g: 0, b: 0 } };
+const BLACK = { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
+const INTER = { family: "Inter", style: "Regular" }, BOLD = { family: "Inter", style: "Bold" };
+const write = (w: World, ops: WriteOp[]) => w.api.applyWrites(ops.map((o) => ({ ...o })));
+async function built(w: World, children: unknown[], extra: Record<string, unknown> = {}): Promise<{ r: Awaited<ReturnType<typeof write>>; texts: readonly FakeNode[] }> {
+  const r = await write(w, [{ op: "createTree", tree: { name: "Screen", children, ...extra } }]);
+  const root = w.alive().find((n) => n.id === r.applied[0]?.id);
+  return { r, texts: kids(root) };
+}
+
+export const cases: Case[] = [{
+  name: "rich text (createTree): bold and coloured runs, a link, over the node's font, in one text node",
+  async run() {
+    const w = await treeWorld({ rich: true });
+    const { r, texts } = await built(w, [{
+      font: { size: 16, color: "#000000" },
+      runs: [{ text: "Read the " }, { text: "terms", font: { weight: "Bold" } }, { text: " in ", font: { color: "#ff0000" } }, { text: "full", href: "https://example.com/terms", font: { decoration: "underline" } }],
+    }]);
+    const t = texts[0];
+    ok("[RICH] one text node with runs: ok, one text made, the text is the runs joined", r.ok === true && json(r.applied[0]?.created) === json({ frames: 1, texts: 1 }) && t?.characters === "Read the terms in full");
+    ok("[RICH] each run's formatting on its characters: the weight in the node's family, a colour, a link with its underline; the rest the node's",
+      json(segs(t, ["fontName", "fontSize", "fills", "hyperlink", "textDecoration"])) === json([
+        { characters: "Read the ", fontName: INTER, fontSize: 16, fills: [BLACK], hyperlink: null, textDecoration: "NONE" },
+        { characters: "terms", fontName: BOLD, fontSize: 16, fills: [BLACK], hyperlink: null, textDecoration: "NONE" },
+        { characters: " in ", fontName: INTER, fontSize: 16, fills: [RED], hyperlink: null, textDecoration: "NONE" },
+        { characters: "full", fontName: INTER, fontSize: 16, fills: [BLACK], hyperlink: { type: "URL", value: "https://example.com/terms" }, textDecoration: "UNDERLINE" },
+      ]));
+    ok("[RICH] the run fonts were loaded before the batch ran (Inter Bold), and the raw colours are counted unbound",
+      w.fontLoaded(BOLD) && r.applied[0]?.unbound === 3); // the node's text (no style) and colour, and the red run
+    // A run's size, line height, spacing and case: set on its range.
+    const { texts: [big] } = await built(w, [{ runs: [{ text: "Big", font: { size: 32, lineHeight: { unit: "px", value: 40 }, letterSpacing: { unit: "percent", value: 2 }, case: "upper" } }, { text: " small" }] }]);
+    ok("[RICH] a run's size, line height, letter spacing and case are its range's",
+      json(segs(big, ["fontSize", "lineHeight", "letterSpacing", "textCase"])) === json([
+        { characters: "Big", fontSize: 32, lineHeight: { unit: "PIXELS", value: 40 }, letterSpacing: { unit: "PERCENT", value: 2 }, textCase: "UPPER" },
+        { characters: " small", fontSize: 12, lineHeight: { unit: "AUTO" }, letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL" },
+      ]));
+    // The read's own form: `text` beside the runs, a numeric weight, the first run's font on the node.
+    const { r: echo, texts: [same] } = await built(w, [{ text: "Hi there", font: { family: "Inter", weight: "Regular", weightValue: 400, size: 14 },
+      runs: [{ text: "Hi ", font: { family: "Inter", weight: "Regular", weightValue: 400, size: 14 } }, { text: "there", font: { family: "Inter", weight: "Bold", weightValue: 700, size: 14 } }] }]);
+    ok("[RICH] the read's form (text and runs, full fonts, weightValue) builds as is", echo.ok === true && json(segs(same, ["fontName"]).map((s) => s.fontName)) === json([INTER, BOLD]));
+  },
+}, {
+  name: "rich text (createTree): lists by paragraph, a uniform link and list without runs",
+  async run() {
+    const w = await treeWorld({ rich: true });
+    const { r, texts: [t] } = await built(w, [{ runs: [
+      { text: "Steps\n" },
+      { text: "Open the app\n", list: "ordered" },
+      { text: "Tap ", list: "ordered" }, { text: "Start", list: "ordered", font: { weight: "Bold" } }, { text: "\n", list: "ordered" },
+      { text: "Nested\n", list: "unordered", indent: 1 },
+      { text: "Done" },
+    ] }]);
+    const lists = segs(t, ["listOptions", "indentation"]);
+    ok("[LIST] ok: each paragraph is in the list its runs give, at their level; the others in none",
+      r.ok === true && json(lists) === json([
+        { characters: "Steps\n", listOptions: { type: "NONE" }, indentation: 0 },
+        { characters: "Open the app\nTap Start\n", listOptions: { type: "ORDERED" }, indentation: 0 },
+        { characters: "Nested\n", listOptions: { type: "UNORDERED" }, indentation: 1 },
+        { characters: "Done", listOptions: { type: "NONE" }, indentation: 0 },
+      ]));
+    ok("[LIST] a list is set once per paragraph, over its characters (not the line break)",
+      json(w.rangeCalls(t ?? {}).filter((c) => c[0] === "listOptions").map((c) => [c[1], c[2]])) === json([[6, 18], [19, 28], [29, 35]]));
+    const { texts: [link, list] } = await built(w, [{ text: "Docs", href: "https://example.com" }, { text: "A\nB", list: "unordered" }]);
+    ok("[LIST] a uniform text's `href` is the node's link (set on the node, not on a range); its `list` is every paragraph's",
+      json(link?.hyperlink) === json({ type: "URL", value: "https://example.com" }) && !w.rangeCalls(link ?? {}).some((c) => c[0] === "hyperlink")
+      && json(segs(list, ["listOptions"])) === json([{ characters: "A\nB", listOptions: { type: "UNORDERED" } }]));
+  },
+}, {
+  name: "rich text (createTree): over a text style, a run's own text style, a run's colour variable",
+  async run() {
+    const w = await treeWorld({ kit: true, rich: true });
+    const { r, texts: [h, mix, tok] } = await built(w, [
+      // Heading/H1 is Inter Bold: one regular word over it; a size over a style sets nothing (warned).
+      { styles: { text: "Heading/H1" }, runs: [{ text: "Welcome " }, { text: "back", font: { weight: "Regular", size: 99 } }] },
+      // A plain text with one run in the Body style, and one in Heading/H1 with an underline over it.
+      { runs: [{ text: "Plain " }, { text: "body", textStyle: "Body" }, { text: " head", textStyle: "Heading/H1", font: { decoration: "underline" } }] },
+      { runs: [{ text: "Brand", tokens: { fills: "color/brand" } }, { text: " plain" }] },
+    ]);
+    ok("[RICH-DS] ok, and the size over the style is said not to be set", r.ok === true
+      && json(r.warnings) === json(["ops[0].tree.children[0]: `runs[1].font.size` is set by the run's text style, so it is not set (over a text style a run sets only `weight`, `decoration` and `color`)"]));
+    ok("[RICH-DS] over the node's style: the run's weight, in the style's family, kept as an override of the style; its size not set",
+      json(segs(h, ["fontName", "textStyleId", "textStyleOverrides"])) === json([
+        { characters: "Welcome ", fontName: BOLD, textStyleId: "S:h1,", textStyleOverrides: [] },
+        { characters: "back", fontName: INTER, textStyleId: "S:h1,", textStyleOverrides: ["SEMANTIC_WEIGHT"] },
+      ]) && !w.rangeCalls(h ?? {}).some((c) => c[0] === "fontSize"));
+    ok("[RICH-DS] a run's own text style is its range's, with an underline over it as an override",
+      json(segs(mix, ["textStyleId", "textDecoration", "textStyleOverrides"])) === json([
+        { characters: "Plain ", textStyleId: "", textDecoration: "NONE", textStyleOverrides: [] },
+        { characters: "body", textStyleId: "S:body,", textDecoration: "NONE", textStyleOverrides: [] },
+        { characters: " head", textStyleId: "S:h1,", textDecoration: "UNDERLINE", textStyleOverrides: ["TEXT_DECORATION"] },
+      ]));
+    ok("[RICH-DS] a run's colour variable binds its range's paint",
+      json(segs(tok, ["fills"])[0]) === json({ characters: "Brand", fills: [{ ...BLACK, boundVariables: { color: { type: "VARIABLE_ALIAS", id: "VariableID:30:1" } } }] }));
+    // A weight over a style whose family has no such style: the op fails as it applies, and the batch is put back.
+    const before = w.alive().length;
+    const bad = await write(w, [{ op: "createTree", tree: { name: "S", children: [{ styles: { text: "Body" }, runs: [{ text: "x", font: { weight: "Black" } }] }] } }]);
+    ok("[RICH-DS] a weight the style's family does not have: the batch fails and leaves nothing", bad.ok === false && /font 'Inter Black' \(runs\[0\]\.font\.weight over the text style 'Body'\) is not available/.test(bad.error ?? "") && w.alive().length === before);
+  },
+}, {
+  name: "rich text: what a spec's runs cannot be is refused before anything lands, every problem at once",
+  async run() {
+    const w = await treeWorld({ rich: true });
+    const before = w.made.length;
+    const r = await write(w, [{ op: "createTree", tree: { name: "S", children: [
+      { text: "Not it", runs: [{ text: "Hello" }] },
+      { href: "https://x.y", runs: [{ text: "a" }] },
+      { runs: [{ text: "one ", list: "ordered" }, { text: "line" }] },
+      { runs: [{ text: "deep", indent: 2 }] },
+      { runs: [{ text: "a", linkNode: "1:2" }, { text: "b", fillStyle: "Primary" }, { text: "c", tokens: { fontSize: "size/md" } }, { text: "d", font: { align: "center" } }, { text: "" }] },
+      { name: "Frame", runs: [{ text: "x" }], type: "FRAME" },
+      { runs: [{ text: "no such", font: { family: "Nope" } }] },
+    ] } }]);
+    const err = r.error ?? "";
+    ok("[RICH-REFUSE] refused whole, nothing made", r.ok === false && w.made.length === before);
+    ok("[RICH-REFUSE] `text` that is not the runs joined", err.includes("ops[0].tree.children[0]: `text` is not the runs joined (\"Hello\")"));
+    ok("[RICH-REFUSE] a link beside the runs", err.includes("ops[0].tree.children[1]: `href` beside `runs`: give it on each run it is on"));
+    ok("[RICH-REFUSE] two runs of one paragraph in different lists", err.includes("ops[0].tree.children[2]: `runs[0]` and `runs[1]` are in one paragraph but differ in `list`"));
+    ok("[RICH-REFUSE] a nesting level without a list", err.includes("ops[0].tree.children[3]: `runs[0].indent` is a list item's nesting level; give `list` with it"));
+    ok("[RICH-REFUSE] a run's link to a layer (first problem of the run list, by name)", err.includes("ops[0].tree.children[4].runs[0].linkNode: a read field a write cannot set yet — a link to a layer cannot be written yet; give `href`"));
+    ok("[RICH-REFUSE] runs on a frame", err.includes("ops[0].tree.children[5]: `runs` is only on a TEXT node"));
+    // The font is checked against the file (the spec is otherwise valid), so it is one more problem.
+    const font = await write(w, [{ op: "createTree", tree: { name: "S", children: [{ runs: [{ text: "no such", font: { family: "Nope" } }] }] } }]);
+    ok("[RICH-REFUSE] a run's font the file does not have: refused before anything runs, nothing made",
+      font.ok === false && /font 'Nope Regular' is not available in this file/.test(font.error ?? "") && w.made.length === before);
+    const each = (runs: unknown): string | null => argsShapeError("write", { ops: [{ op: "createTree", tree: { name: "S", children: [{ runs }] } }] });
+    ok("[RICH-REFUSE] each bad run field is named on the wire",
+      /runs\[0\]\.fillStyle: a read field a write cannot set yet — bind the run's colour to a variable instead/.test(each([{ text: "b", fillStyle: "P" }]) ?? "")
+      && /runs\[0\]\.tokens\.fontSize: a run's fontSize cannot be bound to a variable yet/.test(each([{ text: "c", tokens: { fontSize: "s" } }]) ?? "")
+      && /runs\[0\]\.font\.align: a read field a write cannot set yet — it is the whole text's: set it on the node's `font`/.test(each([{ text: "d", font: { align: "center" } }]) ?? "")
+      && /runs\[0\]\.text must be a non-empty string/.test(each([{ text: "" }]) ?? "")
+      && /runs\[0\] is missing text/.test(each([{ href: "https://a.b" }]) ?? "")
+      && /runs\[0\]\.href must be a URL without spaces/.test(each([{ text: "a", href: "not a url" }]) ?? ""));
+    ok("[RICH-REFUSE] …and a valid one passes the wire check", each([{ text: "a", font: { weight: "Bold" }, href: "https://a.b", list: "unordered", indent: 1, textStyleOverrides: ["semantic_weight"] }]) === null);
+    const prop = argsShapeError("write", { ops: [{ op: "createTree", tree: { type: "COMPONENT", name: "Tag", props: { Label: { type: "TEXT", default: "ab" } }, children: [{ runs: [{ text: "a" }, { text: "b" }], propRefs: { characters: "Label" } }] } }] }) ?? "";
+    ok("[RICH-REFUSE] a text that follows a component property has one style", prop.includes("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out"));
+  },
+}, {
+  name: "rich text (patch): a text's runs replace it whole, and a later failure puts the old formatting back",
+  async run() {
+    const w = await treeWorld({ rich: true });
+    const { r, texts: [t] } = await built(w, [{ handle: "t", runs: [{ text: "Old " }, { text: "words", font: { weight: "Bold" } }] }]);
+    const id = r.applied[0]?.handles?.t ?? "";
+    const was = json(segs(t));
+    // A later op fails (a node that is not there): the patch is put back, run by run.
+    const failed = await write(w, [{ op: "patch", nodeId: id, set: { runs: [{ text: "New " }, { text: "text", font: { color: "#ff0000" }, href: "https://example.com" }] } }, { op: "patch", nodeId: "9:9", set: { name: "x" } }]);
+    ok("[RICH-PATCH] a batch whose other op is refused leaves the text as it was", failed.ok === false && json(segs(t)) === was);
+    const p = await write(w, [{ op: "patch", nodeId: id, set: { runs: [{ text: "New " }, { text: "text", font: { color: "#ff0000" }, href: "https://example.com" }] } }]);
+    ok("[RICH-PATCH] ok: the characters are the runs joined, each run over the text's first character's formatting",
+      p.ok === true && json(segs(t, ["fontName", "fills", "hyperlink"])) === json([
+        { characters: "New ", fontName: INTER, fills: [BLACK], hyperlink: null },
+        { characters: "text", fontName: INTER, fills: [RED], hyperlink: { type: "URL", value: "https://example.com" } },
+      ]));
+    const after = json(segs(t));
+    // A later op that fails while applying (a frame that refuses its fills): the runs are put back.
+    w.trap.add("cornerRadius");
+    const rolled = await write(w, [{ op: "patch", nodeId: id, set: { runs: [{ text: "Third", font: { weight: "Bold", size: 30 } }] } }, { op: "patch", nodeId: r.applied[0]?.id ?? "", set: { radius: 4 } }]);
+    w.trap.delete("cornerRadius");
+    ok("[RICH-PATCH] an op after it fails as it applies: the text's runs are put back as they were", rolled.ok === false && (rolled.restored ?? []).length === 1 && json(segs(t)) === after);
+    const bad = await write(w, [{ op: "patch", nodeId: id, set: { text: "Other", runs: [{ text: "x" }] } }]);
+    ok("[RICH-PATCH] `text` that is not the runs joined is refused", bad.ok === false && /set: `text` is not the runs joined/.test(bad.error ?? ""));
+    const frame = await write(w, [{ op: "patch", nodeId: r.applied[0]?.id ?? "", set: { runs: [{ text: "x" }] } }]);
+    ok("[RICH-PATCH] runs on a frame are refused", frame.ok === false && /set\.runs: only on a TEXT node/.test(frame.error ?? ""));
+    const missing = await write(w, [{ op: "patch", nodeId: id, set: { runs: [{ text: "x", font: { weight: "Nope" } }] } }]);
+    ok("[RICH-PATCH] a run font the file does not have is refused before anything changes", missing.ok === false && /set\.runs: the font 'Inter Nope' is not available/.test(missing.error ?? "") && json(segs(t)) === after);
+    ok("[RICH-PATCH] a uniform link on a patch points at runs", /set\.href: a patch cannot set it — a link is set with the text: give `runs`/.test(argsShapeError("write", { ops: [{ op: "patch", nodeId: id, set: { href: "https://a.b" } }] }) ?? ""));
+  },
+}, {
+  name: "rich text (keyed re-send): changed runs build the text anew; unchanged runs leave it",
+  async run() {
+    const w = await treeWorld({ rich: true });
+    const spec = (word: string) => ({ op: "createTree" as const, tree: { name: "S", key: "rich-key", children: [{ name: "T", runs: [{ text: "Say " }, { text: word, font: { weight: "Bold" } }] }] } });
+    const first = await write(w, [spec("hi")]);
+    const root = w.alive().find((n) => n.id === first.applied[0]?.id);
+    const t1 = kids(root)[0];
+    const same = await write(w, [spec("hi")]);
+    ok("[RICH-KEY] the same runs again: the text is kept", same.ok === true && kids(root)[0] === t1);
+    const next = await write(w, [spec("bye")]);
+    const t2 = kids(root)[0];
+    ok("[RICH-KEY] other runs: built anew, with the new formatting", next.ok === true && t2 !== t1
+      && json(segs(t2, ["fontName"])) === json([{ characters: "Say ", fontName: INTER }, { characters: "bye", fontName: BOLD }]));
+  },
+}];

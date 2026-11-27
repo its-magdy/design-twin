@@ -26,7 +26,8 @@ styles, and instances of the components the component map names, read in the wri
 by rule — `patchWhere`, a patch of every layer a rule matches within a scope, its dry run counting per page with a token
 the real run carries — is built; placement in a section, and a page or section a `createTree` makes (`section`,
 `createPage`, `createSection`) — is built; prototype interactions and flows — `setReactions`, a layer's reactions in
-the read form with destinations by exact name or id, and `setFlowStart` / `clearFlowStart` — are built)
+the read form with destinations by exact name or id, and `setFlowStart` / `clearFlowStart` — are built; rich text — a
+TEXT node's or a patch's `runs` in the read form (decision 23) — is built)
 Date: 2026-11-11
 
 This document records the design agreed for letting an agent write to a Figma file at the lowest token
@@ -507,6 +508,39 @@ screens.
     - Not built, each refused by name: `on_drag`, actions that set a variable or a variable mode, conditionals, media actions and
       triggers. A frame's overlay settings (`overlay`: position, background, close on click outside) are read-only to
       plugins in Figma's API, so they stay as the designer sets them.
+
+### Rich text
+
+23. **Mixed formatting inside one text, in the read's form.** A TEXT node of a tree spec, and a patch's `set`, take the
+    read export's `runs` (`TextRun`): each run's characters and what differs on them. Joined, they are the text, so `text`
+    may be left out beside them (given, it must equal them). A uniform text takes the read's node-level `href`, `list`
+    and `indent` instead.
+
+    As built (#186): the pure check, the paragraph rule and the run summary are in `bridge/src/tree-spec.ts`
+    (`runsCheck`, `runProblems`, `runParagraphs`, `runSummary`; a patch uses the same, `patch-spec.ts`); the file side is
+    `figma-plugin/src/text-runs.ts`.
+    - **Fields.** A run's `font` (family, weight, size, colour, line height, letter spacing, case, decoration, axes) is
+      over the node's: a family or weight left out is the node's. The node-wide font fields are refused on a run by
+      name, pointing at the node's `font`. `href` is a URL; `list` (`ordered` | `unordered`) and `indent` are a
+      paragraph's, so the runs with characters in one paragraph must agree on them (a line break is its paragraph's),
+      and `indent` needs `list`. `textStyle` names a text style for the run; `tokens.fills` binds its colour to one
+      variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing, indent and wrap.
+      `weightValue` and `textStyleOverrides` are accepted and set nothing (they follow the run's font). A text wired to a
+      component property (`propRefs.characters`) cannot have runs.
+    - **Over a text style.** A styled range in Figma differs from its style only by overrides: a weight, an italic, a
+      decoration, a link (seen live: the range setters record those, and nothing else). So over a text style (the run's
+      own, or the node's `styles.text`) a run sets only its `weight` (a font of the style's family, when it differs from
+      the style's), its `decoration` (when it differs) and its colour; the other font fields are accepted, not set, and
+      warned about, as the node's are (decision 5).
+    - **Order.** The characters and the node's font, then the node's text style, then each run's text style, then each
+      run's fields, then each paragraph's list and nesting. A run's own font is loaded with the batch's fonts, so a font
+      the file does not have refuses the batch before anything runs; a weight over a text style is loaded when it
+      applies (the style's family is only known then), and one the family lacks fails the op, which is put back.
+    - **Patch.** A patch's `runs` replace the text whole: the characters take the first character's formatting (as
+      Figma's `characters` does), then the runs apply over it (or over its text style). The text is kept run by run
+      before (keepText), so a later failure puts its old formatting back.
+    - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one whose `font` did.
+    - **Review.** A patch's row shows the new characters and the number of runs.
 
 ## Build order
 
