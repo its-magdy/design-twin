@@ -7386,6 +7386,7 @@
     if (kind === "TEXT") {
       for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
       if (changed.indexOf("styles") >= 0 && !(b.styles && b.styles.text !== void 0)) return "its text style was dropped";
+      if ((runsOf(a) || runsOf(b)) && ["styles", "fills", "tokens"].some((f) => changed.indexOf(f) >= 0)) return "the text style or paint of a text with runs changed";
       if (changed.indexOf("strokes") >= 0 && a.strokes && a.strokes.align !== void 0 && !(b.strokes && b.strokes.align !== void 0)) return "its stroke alignment was dropped";
     }
     return null;

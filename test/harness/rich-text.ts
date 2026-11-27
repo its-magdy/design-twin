@@ -246,5 +246,12 @@ export const cases: Case[] = [{
     const t2 = kids(root)[0];
     ok("[RICH-KEY] other runs: built anew, with the new formatting", next.ok === true && t2 !== t1
       && json(segs(t2, ["fontName"])) === json([{ characters: "Say ", fontName: INTER }, { characters: "bye", fontName: BOLD }]));
+    // A paint change on a text with runs: built anew, so the runs' own colours stay.
+    const paint = (c: string) => ({ op: "createTree" as const, tree: { name: "P", key: "rich-paint", children: [{ name: "T", fills: [{ type: "solid" as const, color: c }], runs: [{ text: "a " }, { text: "red", font: { color: "#ff0000" } }] }] } });
+    const p1 = await write(w, [paint("#000000")]);
+    const proot = w.alive().find((n) => n.id === p1.applied[0]?.id);
+    const p2 = await write(w, [paint("#00ff00")]);
+    ok("[RICH-KEY] the node's paint changed on a text with runs: built anew, the red run keeps its colour",
+      p2.ok === true && json(segs(kids(proot)[0], ["fills"]).map((x) => x.fills)) === json([[{ type: "SOLID", color: { r: 0, g: 1, b: 0 } }], [RED]]));
   },
 }];
