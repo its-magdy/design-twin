@@ -32,6 +32,7 @@ import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs
 import { errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { nodeById } from "./node-lookup";
+import { movedComponent } from "./structure";
 
 /** A setVariable whose variable, modes and values resolved. */
 export interface VariableTarget {
@@ -754,6 +755,15 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)
         const lib = libraryComponentProblem(nd);
         steps.push(lib ? { index, op: op.op, problem: lib } : { index, op: op.op, affects: { instances: await instancesOf(c, warn) } });
+        continue;
+      }
+      // A move into, out of or within a main component changes its instances (structure.ts movedComponent).
+      if (op.op === "move") {
+        let nd: BaseNode | null = null, pd: BaseNode | null = null;
+        try { nd = op.nodeId ? await nodeById(op.nodeId) : null; pd = op.parentId ? await nodeById(op.parentId) : null; } catch { nd = null; }
+        if (!nd || !pd || nd.type === "PAGE" || nd.type === "DOCUMENT" || !("insertChild" in pd) || pd.type === "DOCUMENT") continue;
+        const c = movedComponent({ node: nd, parent: pd, index: undefined });
+        if (c) steps.push({ index, op: op.op, affects: { instances: await instancesOf(c, warn) } });
         continue;
       }
       if (op.op === "setVariable" && op.variable) {

@@ -44,6 +44,7 @@ async function designerWorld(extra: Parameters<typeof treeWorld>[0] = {}) {
   lockChild.locked = true;
   const kit = make(w, "createFrame", "Kit");
   const chip = make(w, "createComponent", "Chip", kit);
+  const icon = make(w, "createFrame", "Icon", chip);
   const area = make(w, "createSection", "Area");
   // An instance of the kit's Badge, holding a sublayer (an instance's layers are its main component's).
   const main = w.scene.nodes["5:3"];
@@ -63,7 +64,7 @@ async function designerWorld(extra: Parameters<typeof treeWorld>[0] = {}) {
   const toggle = combine([off, on], w.figma.currentPage);
   toggle.name = "Toggle";
   const id = (n: FakeNode): string => String(n.id);
-  return { ...w, n: { old, title, body, row, keep, pinned, pinnedChild, holder, lockChild, kit, chip, area, inst, glyph, toggle, off, on }, id };
+  return { ...w, n: { old, title, body, row, keep, pinned, pinnedChild, holder, lockChild, kit, chip, icon, area, inst, glyph, toggle, off, on }, id };
 }
 
 const write = (w: World, ops: WriteOp[]): Promise<WriteResult> => w.api.applyWrites(ops.map((o) => ({ ...o })));
@@ -172,12 +173,22 @@ export const cases: Case[] = [{
     await refused([{ op: "move", nodeId: id(n.row), parentId: id(n.toggle) }], /parent 'Toggle' \(.*\) is a component set; a set takes no layer from outside it/, "a set takes no layer from outside");
     await refused([{ op: "move", nodeId: id(n.area), parentId: id(n.keep) }], /node 'Area' \(.*\) is a section, which goes only onto a page or into another section/, "a section goes only onto a page or into a section");
     await refused([{ op: "delete", nodeId: "0:2" }], /'Screens' \(0:2\) is a PAGE; a write moves or deletes layers, never a page or the document/, "a page is never deleted");
+    // What a delete takes is checked up front even after a patch (only a move could change it): no card, nothing run.
+    await refused([{ op: "patch", nodeId: id(n.keep), set: { name: "Renamed" } }, { op: "delete", nodeId: id(n.kit) }], /ops\[1\] \(delete\): node 'Kit' .* holds the main component 'Chip'/, "a frame holding a main component, after a patch: refused up front, no card");
+    await refused([{ op: "delete", nodeId: id(n.row) }, { op: "delete", nodeId: id(n.old) }], /ops\[0\] \(delete\): `nodeId` '.*' is deleted with .* by ops\[1\] of this batch too/, "a delete of a layer a later delete takes too");
+    await refused([{ op: "delete", nodeId: id(n.old) }, { op: "delete", nodeId: id(n.row) }], /ops\[1\] \(delete\): `nodeId` '.*' is deleted by ops\[0\]/, "…and the other order");
     // Every problem at once, in op order.
     const all = await write(w, [{ op: "delete", nodeId: id(n.pinned) }, { op: "patch", nodeId: id(n.keep), set: { name: "Renamed" } }, { op: "delete", nodeId: id(n.chip) }]);
     ok("[EXISTING-REFUSE] every problem listed at once, nothing run", all.ok === false && /ops\[0\] \(delete\)/.test(all.error ?? "") && /ops\[2\] \(delete\)/.test(all.error ?? "") && n.keep.name === "Keep");
     // Allowed: a variant reordered within its set; a section onto another page.
+    const cardsNow = cards(w).length;
     const reorder = await write(w, [{ op: "move", nodeId: id(n.on), parentId: id(n.toggle), index: 0 }]);
-    ok("[EXISTING] a variant reordered within its own set", reorder.ok === true && kids(n.toggle)[0]?.id === id(n.on));
+    ok("[EXISTING] a variant reordered within its own set, no card", reorder.ok === true && kids(n.toggle)[0]?.id === id(n.on) && cards(w).length === cardsNow);
+    // A layer moved out of the designer's main component changes its instances: it waits, as a source edit does.
+    const outOf = await write(w, [{ op: "move", nodeId: id(n.icon), parentId: id(n.keep) }]);
+    const srcCard = cards(w)[cardsNow];
+    ok("[EXISTING] a layer moved out of a main component waits like a source edit, its card naming the component (" + cardText(srcCard).slice(0, 200) + ")",
+      outOf.ok === true && /other layers follow/.test(cardText(srcCard)) && /"head":"Main component 'Chip': moves 'Icon' into 'Keep'"/.test(cardText(srcCard)) && parentOf(n.icon)?.id === id(n.keep));
     const sec = await write(w, [{ op: "move", nodeId: id(n.area), parentId: "0:2" }]);
     ok("[EXISTING] a section moved onto another page", sec.ok === true && parentOf(n.area)?.id === "0:2");
     // A main component moved out of the frame first, then the frame deleted, in one batch: the delete is checked once
@@ -188,7 +199,7 @@ export const cases: Case[] = [{
     // layer about to go).
     const into = await write(w, [{ op: "move", nodeId: id(n.chip), parentId: id(n.row) }, { op: "delete", nodeId: id(n.body) }]);
     ok("[EXISTING-REFUSE] a main component moved into a frame the batch deletes: refused before anything runs (" + (into.error ?? "").split("\n")[0] + ")",
-      into.ok === false && /is deleted by ops\[1\]/.test(into.error ?? "") && /Nothing was changed/.test(into.error ?? "") && parentOf(n.chip)?.id === id(n.keep) && (await w.figma.getNodeByIdAsync(id(n.body))) !== null);
+      into.ok === false && /holds the main component 'Chip'/.test(into.error ?? "") && /Nothing was changed/.test(into.error ?? "") && parentOf(n.chip)?.id === id(n.keep) && (await w.figma.getNodeByIdAsync(id(n.body))) !== null);
   },
 }, {
   name: "a batch's deletes take at most 500 existing layers",
@@ -243,6 +254,15 @@ export const cases: Case[] = [{
     const over = await impact(w, halves.map((h): WriteOp => ({ op: "delete", nodeId: id(h) })));
     ok("[EXISTING-DRY] two deletes of 301 existing layers each: the batch's limit is said on the first",
       /the batch's deletes take 602 layers/.test(String(over?.steps.find((x) => x.index === 0)?.problem)));
+    const patched = await impact(w, [{ op: "patch", nodeId: id(n.title), set: { name: "T" } }, { op: "delete", nodeId: id(n.old) }]);
+    ok("[EXISTING-DRY] a patch of a layer a delete of the batch takes: refused on its step too",
+      /is deleted by ops\[1\]/.test(String(patched?.steps.find((x) => x.index === 0 && x.problem !== undefined)?.problem)));
+    const childFirst = await impact(w, [{ op: "delete", nodeId: id(n.title) }, { op: "delete", nodeId: id(n.old) }]);
+    ok("[EXISTING-DRY] a delete of a layer a later delete takes: refused on its step",
+      /is deleted with .* by ops\[1\]/.test(String(childFirst?.steps.find((x) => x.index === 0)?.problem)));
+    const outMain = await impact(w, [{ op: "move", nodeId: id(n.icon), parentId: id(n.keep) }]);
+    ok("[EXISTING-DRY] a move out of a main component: what follows it is counted (a source edit)",
+      isObj(outMain?.steps.find((x) => x.index === 0)?.affects));
     ok("[EXISTING-DRY] the dry run changed nothing", (await w.figma.getNodeByIdAsync(id(n.old))) !== null && parentOf(n.row)?.id === id(n.body));
   },
 }];

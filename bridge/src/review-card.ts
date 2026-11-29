@@ -25,7 +25,8 @@ import { isReactionList, reactionsText } from "./reaction-spec.ts";
 export interface OpRead {
   /** the layer, variable or style it changes, by name */
   name?: string;
-  /** a patch of a layer inside a main component, a component re-send: the component's name */
+  /** a patch of a layer inside a main component, a move into, out of or within one, a component re-send: the
+   *  component's name */
   component?: string;
   /** the value each field it sets holds now, in the spec's own vocabulary (a colour as "#rrggbb", fills as the spec's
    *  paints, an opacity as 0–1); a setVariable's by mode name */
@@ -267,9 +268,12 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
       case "createText":
         lines.push({ head: "New text " + valueText("text", o.text || "") + (o.fontSize ? ", size " + o.fontSize : ""), rows: [], tail: r && r.parent ? "inside '" + r.parent + "'" : "on the current page", ops: [i] });
         return;
-      case "move":
-        lines.push({ head: "Moves " + (r && r.name ? "'" + r.name + "'" : "a layer") + (r && r.parent ? " into '" + r.parent + "'" : ""), rows: [], ops: [i] });
+      case "move": {
+        // Into, out of or within a main component: a source edit, with what follows it (its instances change too).
+        const tail = r && r.component !== undefined ? followTail(r) : undefined;
+        lines.push({ head: (r && r.component !== undefined ? "Main component '" + r.component + "': moves " : "Moves ") + (r && r.name ? "'" + r.name + "'" : "a layer") + (r && r.parent ? " into '" + r.parent + "'" : ""), rows: [], ...(tail ? { tail } : {}), ops: [i] });
         return;
+      }
       case "delete": {
         // How many layers go with it, when the plugin read them (an instance counts as one); a layer the designer made
         // (not this session's) is said to be theirs.

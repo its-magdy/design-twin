@@ -72,7 +72,11 @@ function nodeProblem(node: SceneNode, verb: "moved" | "deleted"): string | null 
 /** What is wrong with deleting `node` and everything below it, in the file as it is now (null when nothing): a locked
  *  layer below it, or a main component or set this session did not create (its instances would lose it). */
 function deleteProblem(node: SceneNode): string | null {
-  for (const n of layersTaken(node)) {
+  return deleteProblemOver(node, layersTaken(node));
+}
+/** deleteProblem over `layers`: what the delete of `node` takes (the file as it is, or as the batch's moves leave it). */
+function deleteProblemOver(node: SceneNode, layers: readonly BaseNode[]): string | null {
+  for (const n of layers) {
     if (n !== node && "locked" in n && n.locked) return "node " + label(node) + " holds the locked layer " + label(n) + "; a delete takes everything below a node, and a write leaves a locked layer alone (unlock it in Figma first)";
     if ((n.type === "COMPONENT" || n.type === "COMPONENT_SET") && !createdThisSession(n.id)) {
       const what = n.type === "COMPONENT_SET" ? "component set " : n.parent && n.parent.type === "COMPONENT_SET" ? "variant " : "main component ";
@@ -109,6 +113,39 @@ function existingOfDeletes(deletes: Iterable<DeleteTarget>, moves: ReadonlyMap<n
   for (const t of deletes) for (const id of layersDeletedWith(t.node, moves)) if (!createdThisSession(id)) ids.add(id);
   return ids;
 }
+/** The main component a move changes, or null: the one the layer leaves or the one it joins (its parent's, up the
+ *  chain), not a set's own variants being reordered — a layer moved into, out of or within a main component changes
+ *  its instances, so it is a source edit (decision 24), as a patch of a layer in one is. */
+export function movedComponent(t: MoveTarget): ComponentNode | ComponentSetNode | null {
+  const of = (n: BaseNode | null): ComponentNode | ComponentSetNode | null => {
+    for (let p: BaseNode | null = n; p; p = p.parent) {
+      if (p.type === "COMPONENT_SET") return null; // a variant reordered in its set: no instance changes
+      if (p.type === "COMPONENT") return p;
+      if (p.type === "PAGE" || p.type === "DOCUMENT") return null;
+    }
+    return null;
+  };
+  return of(t.node.parent) || of(t.parent);
+}
+
+/** A delete whose node a later delete of the same batch takes too (below it, once the batch's moves have run): refused,
+ *  so each layer is deleted and counted once (a delete after the one taking it is refused as every op naming a node the
+ *  batch deletes). */
+export function nestedDeletes(list: readonly WriteOp[], deletes: ReadonlyMap<number, DeleteTarget>, moves: ReadonlyMap<number, MoveTarget>): OpProblem[] {
+  const out: OpProblem[] = [];
+  const sets = [...deletes].map(([i, t]): [number, Set<string>] => [i, idsDeletedWith(t.node, moves)]);
+  for (const [i, t] of deletes) {
+    // Only a delete that comes before the one taking it: the other order is writes.ts deleteConflicts' (and the dry
+    // run's) rule for any op naming a node a delete of the batch removes.
+    for (const [j, ids] of sets) {
+      if (j <= i || !ids.has(t.node.id)) continue;
+      out.push({ index: i, op: String(list[i] ? list[i].op : "delete"), message: "`nodeId` '" + t.node.id + "' is deleted with " + label(t.node.parent || t.node) + " by ops[" + j + "] of this batch too; drop one of the two" });
+      break;
+    }
+  }
+  return out;
+}
+
 /** How many layers the batch's deletes take that this plugin session did not create, each once: a batch whose count is
  *  not 0 always waits for the designer (review-policy.ts `existingDeletes`). */
 export function existingDeleteCount(deletes: Iterable<DeleteTarget>, moves: ReadonlyMap<number, MoveTarget> = NO_MOVES): number {
@@ -174,6 +211,15 @@ export async function resolveStructureOps(ops: readonly WriteOp[], changesBefore
     }
     moves.set(index, { node, parent: pd, index: op.index });
   }
+  // What a delete takes once the batch's moves have run, checked up front too (a patch, a create or a keyed re-send
+  // cannot put a locked layer or the designer's main component below a node; only a move can, and its target is
+  // known), so such a refusal never waits for the designer's Apply. It is checked again right before the deletes run.
+  if (others) {
+    for (const [index, t] of deletes) {
+      const wrong = deleteProblemOver(t.node, layerNodesDeletedWith(t.node, moves));
+      if (wrong) { problems.push({ index, op: "delete", message: wrong }); deletes.delete(index); }
+    }
+  }
   // The limit is the batch's: counted over every delete, each layer once.
   const first = [...deletes.keys()][0];
   const over = overLimit(deletes.values(), moves);
@@ -197,37 +243,39 @@ export function checkDeleteLimit(deletes: Iterable<DeleteTarget>): void {
 }
 
 /** What a dry run can say of the batch's moves and deletes from the file as it is (writeImpact): each one the file
- *  refuses — resolved as the real write resolves the batch (resolveStructureOps, the batch's delete limit), and an op
- *  that names a node a delete of the batch removes (writes.ts deleteConflicts' rule for `nodeId` and `parentId`) — and
- *  what each delete takes once the batch's moves have run: how many layers, and how many of them this session did not
- *  create (a delete that takes one waits for the designer). Reads only. */
-export async function structureImpact(ops: readonly WriteOp[]): Promise<Array<{ index: number; op: "move" | "delete"; problem?: string; deletes?: { layers: number; existing: number } }>> {
-  const out: Array<{ index: number; op: "move" | "delete"; problem?: string; deletes?: { layers: number; existing: number } }> = [];
+ *  refuses — resolved as the real write resolves the batch (resolveStructureOps, the batch's delete limit, nested
+ *  deletes) — any op that names a node a delete of the batch removes (writes.ts deleteConflicts' rule for `nodeId` and
+ *  `parentId`; a prototype destination is the real write's to say), and what each delete takes once the batch's moves
+ *  have run: how many layers, and how many of them this session did not create (a delete that takes one waits for the
+ *  designer). Reads only. */
+export async function structureImpact(ops: readonly WriteOp[]): Promise<Array<{ index: number; op: WriteOp["op"]; problem?: string; deletes?: { layers: number; existing: number } }>> {
+  const out: Array<{ index: number; op: WriteOp["op"]; problem?: string; deletes?: { layers: number; existing: number } }> = [];
   const r = await resolveStructureOps(ops, (i) => changesBefore(ops, i));
   const problems = new Map<number, string>();
-  for (const p of r.problems) problems.set(p.index, problems.has(p.index) ? problems.get(p.index) + "; " + p.message : p.message);
+  const add = (p: OpProblem): void => { const was = problems.get(p.index); problems.set(p.index, was !== undefined ? was + "; " + p.message : p.message); };
+  for (const p of r.problems) add(p);
+  for (const p of nestedDeletes(ops, r.deletes, r.moves)) add(p);
   const gone = new Map<string, number>();
   for (const [i, t] of r.deletes) for (const id of idsDeletedWith(t.node, r.moves)) if (!gone.has(id)) gone.set(id, i);
   for (const [index, op] of ops.entries()) {
-    if (op.op !== "move" && op.op !== "delete") continue;
+    if (problems.has(index)) continue;
     for (const k of ["nodeId", "parentId"] as const) {
       const id = op[k];
       const by = id === undefined ? undefined : gone.get(id);
-      if (by === undefined || by === index || problems.has(index)) continue;
-      problems.set(index, "`" + k + "` '" + String(id) + "' is deleted by ops[" + by + "] of this batch (deletes run after every other op); drop one of the two");
+      if (by === undefined || by === index) continue;
+      add({ index, op: op.op, message: "`" + k + "` '" + String(id) + "' is deleted by ops[" + by + "] of this batch (deletes run after every other op); drop one of the two" });
+      break;
     }
   }
   for (const [index, op] of ops.entries()) {
-    if (op.op !== "move" && op.op !== "delete") continue;
-    const kind = op.op;
     const p = problems.get(index);
-    if (p !== undefined) { out.push({ index, op: kind, problem: p }); continue; }
+    if (p !== undefined) { out.push({ index, op: op.op, problem: p }); continue; }
     const d = r.deletes.get(index);
     if (!d) continue;
     const taken = layersDeletedWith(d.node, r.moves);
     let existing = 0;
     taken.forEach((id) => { if (!createdThisSession(id)) existing++; });
-    out.push({ index, op: kind, deletes: { layers: taken.size, existing } });
+    out.push({ index, op: op.op, deletes: { layers: taken.size, existing } });
   }
   return out;
 }
@@ -294,10 +342,22 @@ export function idsDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarge
 /** The layers a delete of `n` takes once the batch's moves have run, an instance as one (session.ts layersTaken): what
  *  the review and the batch's limit count. */
 export function layersDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>): Set<string> {
-  return takenWith(n, moves, (x) => layersTaken(x));
+  return idsOfNodes(layerNodesDeletedWith(n, moves));
+}
+/** layersDeletedWith's layers themselves, `n` first. */
+function layerNodesDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>): BaseNode[] {
+  return takenNodes(n, moves, (x) => layersTaken(x));
+}
+function idsOfNodes(nodes: readonly BaseNode[]): Set<string> {
+  const out = new Set<string>();
+  for (const x of nodes) out.add(x.id);
+  return out;
 }
 
 function takenWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>, walk: (x: BaseNode) => BaseNode[]): Set<string> {
+  return idsOfNodes(takenNodes(n, moves, walk));
+}
+function takenNodes(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>, walk: (x: BaseNode) => BaseNode[]): BaseNode[] {
   const movedTo = new Map<string, BaseNode>();
   for (const [, m] of [...moves].sort((a, b) => a[0] - b[0])) movedTo.set(m.node.id, m.parent);
   const up = (x: BaseNode): BaseNode | null => { const m = movedTo.get(x.id); return m !== undefined ? m : x.parent; };
@@ -308,7 +368,8 @@ function takenWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>, walk: (x
     return false;
   };
   const candidates = [...walk(n), ...[...moves.values()].flatMap((m) => walk(m.node))];
-  const out = new Set<string>();
-  for (const c of candidates) if (under(c)) out.add(c.id);
+  const seen = new Set<string>();
+  const out: BaseNode[] = [];
+  for (const c of candidates) if (!seen.has(c.id) && under(c)) { seen.add(c.id); out.push(c); }
   return out;
 }

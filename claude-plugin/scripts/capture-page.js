@@ -3594,7 +3594,7 @@ var PATCH_FIELDS = {
 var PATCH_FIELD_NAMES = Object.keys(PATCH_FIELDS);
 var NOT_PATCHED = {
   type: "a node's type cannot change",
-  children: "a patch changes one node; change each child by its own id (or `move` a node this session created)",
+  children: "a patch changes one node; change each child by its own id (or `move` it)",
   handle: "a handle names a node a createTree op creates",
   key: "a key names a createTree result; send its spec again to update it",
   id: "the node is named by the op's `nodeId`",

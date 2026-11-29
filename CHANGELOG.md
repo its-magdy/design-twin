@@ -39,7 +39,7 @@ list of merged PRs.
   one, or a delete of a layer holding one), a delete of a main component, set or variant the session did not create
   (or a layer holding one), a variant moved out of its set or a layer moved into a set, a section moved into a frame,
   and deletes taking more than 500 of the designer's layers in one batch. A move is put back if a later op fails, as
-  before. A dry run a plugin answers gives each delete's `deletes: {layers, existing}` and any refusal the file gives,
+  before; one into, out of or within a main component waits for review like a source edit. A dry run a plugin answers gives each delete's `deletes: {layers, existing}` and any refusal the file gives,
   and its `wouldWait` holds a delete of existing layers. `figma_write`'s definition grew from 1,533 to 1,557 estimated
   tokens.
 - `figma_write` can write mixed formatting inside one text: a `createTree` TEXT node, or a `patch`, takes `runs` in the

@@ -809,8 +809,9 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
   }
   const review = settings.review;
   const wait = review ? (() => {
-    // A source edit: a variable or style edit, a patch the plugin counted followers for, a component re-sent in place.
-    const sourceEdits = steps.filter((s, i) => { const o = ops[i]; return !!o && (o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "createTree"))); }).length;
+    // A source edit: a variable or style edit, a patch or a move the plugin counted followers for (a layer in a main
+    // component), a component re-sent in place.
+    const sourceEdits = steps.filter((s, i) => { const o = ops[i]; return !!o && (o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "move" || o.op === "createTree"))); }).length;
     const ids = new Set<string>();
     let follows = 0;
     // A delete the plugin counted: the layers it takes that this session did not create (each counts, and any makes the
@@ -878,7 +879,7 @@ async function readImpact(ops: WriteOp[], a: { client?: string | undefined } | u
   // So does a rule: only the file knows what it matches.
   // So does a move or a delete: only the file knows whether it may go, and what a delete takes (and whose it is).
   if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || o.op === "move" || o.op === "delete" || (o.op === "createTree" && (componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string"))))) return { asked: false, reply: null, why: "" };
-  // Only a patch that changes a main component is a source edit: the plugin says which, so every patch asks.
+  // Only a patch (or a move) that changes a main component is a source edit: the plugin says which, so every patch asks.
   try {
     const p = pluginPresence(await route.listClients(), a && a.client);
     if (p.kind !== "one") return { asked: true, reply: null, why: p.kind === "none" ? "no plugin is connected" : "several plugins are connected; name one with `client`" };

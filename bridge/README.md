@@ -1255,7 +1255,8 @@ plugin could write through Figma's lock; the write keeps it); a delete of a main
 did not create, or of a layer holding one (its instances would lose it; moving one is fine); a variant moved out of its
 set, or a layer moved into a set (reordering a variant in its set is fine); a section moved into anything but a page or
 a section; deletes that take more than 500 layers this session did not create in one batch. A move is refused into the
-node itself, into an instance, or past the end of the new parent's children, and is put back if a later op fails. An
+node itself, into an instance, or past the end of the new parent's children, and is put back if a later op fails. A
+move into, out of or within a main component changes its instances, so it waits as a source edit does. An
 op that names a node a delete of the same batch removes is refused up front; deletes run after every other op. The
 reply is `{id, parentId}` for a move and `{id, deleted: true}` for a delete. A dry run a plugin answers carries each
 delete's `deletes: {layers, existing}` and any refusal the file gives (`refusedByFile`).

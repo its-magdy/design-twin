@@ -18,7 +18,7 @@ import type { ModeTarget } from "./variable-modes";
 import type { ProtoTarget } from "./reactions";
 import type { DeleteTarget, MoveTarget } from "./structure";
 import { createdThisSession } from "./session";
-import { layersDeletedWith } from "./structure";
+import { layersDeletedWith, movedComponent } from "./structure";
 import { errMsg } from "./util";
 import { nodeById } from "./node-lookup";
 
@@ -301,6 +301,9 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           const m = t.moves.get(i);
           if (m) {
             read.name = m.node.name; read.parent = m.parent.name; ids.push(m.node.id);
+            // A layer moved into, out of or within a main component changes its instances: a source edit (decision 24).
+            const main = movedComponent(m);
+            if (main) { read.component = main.name; await follow({ component: main }); }
             if (treeAfter(i)) {
               await loaded(m.node);
               await loaded(m.parent);

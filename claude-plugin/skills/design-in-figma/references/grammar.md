@@ -570,7 +570,8 @@ batch deletes, moves or removes from a keyed re-send is refused (wire it in a la
 delete takes everything below the node and runs after every other op. A delete that takes a layer this plugin session
 did not create (since its window opened) **always waits for the designer's review** and cannot be put back by the
 batch (only their Undo in Figma): dry-run it first, tell the user what goes, and send it on its own. A dry run a plugin
-answers gives each delete's `deletes: {layers, existing}`. A move is put back if a later op fails.
+answers gives each delete's `deletes: {layers, existing}`. A move is put back if a later op fails; one into, out of or
+within a main component changes its instances, so it waits for review as a source edit does.
 
 Refused before anything runs, every problem listed:
 - a page, or a layer inside an instance (hide it with a patch `hidden: true`, or patch the main component). An

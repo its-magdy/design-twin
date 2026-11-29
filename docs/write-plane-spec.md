@@ -573,8 +573,9 @@ screens.
     only one this plugin session created. Moving is reversible, so it is treated as a patch; deleting is the one change a
     batch's put-back cannot undo, so it is held to the designer's review.
 
-    As built (#178): the rules are in `figma-plugin/src/structure.ts`, the session's list and what a delete takes
-    (`layersTaken`, `existingTaken`) in `figma-plugin/src/session.ts`.
+    As built (#178): the rules are in `figma-plugin/src/structure.ts`, what a delete takes once the batch's moves have run
+    (`layersDeletedWith`, `existingDeleteCount`) there too, and the session's list (`layersTaken`) in
+    `figma-plugin/src/session.ts`.
     - **Refused before anything runs**, every problem listed (decision 15's way):
       - a page or the document (a write moves and deletes layers only);
       - a layer inside an instance: its layers are its main component's (hide it with a patch `hidden: true`, or change
@@ -591,9 +592,11 @@ screens.
         once each, an instance as one, as the batch's moves will leave the tree: a layer moved out first is not
         counted): a wrong id must not empty a page. Delete fewer at a time, or in Figma.
 
-      What only an earlier op of the same batch can change (what a parent holds, what a delete takes) is checked up
-      front when no earlier op could change it, and always again right before the op runs: a main component moved out
-      of a frame, then the frame deleted, in one batch, is allowed. Every delete, and the batch's limit, is checked once
+      What a delete takes is checked up front as the batch's moves will leave the tree (only a move can put a locked
+      layer or the designer's component below a node), and always again right before the deletes run: a main component
+      moved out of a frame, then the frame deleted, in one batch, is allowed. A move's own place (what its new parent
+      holds) is checked up front when no earlier op could change it, else right before it runs. Two deletes where one
+      takes the other's node are refused, in either order. Every delete, and the batch's limit, is checked once
       more after every other op has landed and before the first delete runs, so a delete never fails while the batch can
       still be put back whole.
     - **Review (decision 18).** A batch whose deletes take a layer this session did not create always waits, whatever
@@ -601,7 +604,10 @@ screens.
       them back)". The decision is made from the resolved deletes themselves, not from what the card could read. Its
       line reads "Deletes 'Old screen' and the 3 layers inside it (4 existing layers) — cannot be put back from here;
       only Undo in Figma brings it back". Every layer a delete takes counts toward the layer limit (the session's own
-      left out), and a move counts its one layer. A move is never forced to wait by itself. No preview is offered (a
+      left out), and a move counts its one layer. A move is never forced to wait by itself, except one into, out of or within a main component
+      (any layer below one, not a set's variants reordered): that changes its instances, so it is a source edit, as a
+      patch of a layer in one is ("Main component 'Button': moves 'Icon' into 'Row' — 12 layers follow"). Put back, such
+      a move returns the layer, but not overrides the instances had on it. No preview is offered (a
       delete cannot be put back). A delete of only the session's own layers does not wait. On Apply the batch is resolved
       again, as every approved batch is; a layer the designer added inside the deleted one while the card was up goes
       with it.
