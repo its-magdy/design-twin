@@ -40,7 +40,9 @@ export const SCRIPT_RUNNER = "bun --no-install --no-env-file";
 /** One argument of a printed command as one shell word: bare when it holds only characters no shell treats
  *  specially (a path like design/verify/Plots.json), else quoted as above — a project path may hold a space. */
 export const shellArg = (a: string): string => /^[\w@%+=:,./-]+$/.test(a) ? a : shellQuote(a);
-export const scriptCmd = (name: string): string => `${SCRIPT_RUNNER} ${shellQuote(path.join(path.dirname(SELF), name + path.extname(SELF)))}`;
+/** The sibling script `name` itself (a bundle beside this one, or the .ts source in a clone), to run it. */
+export const siblingScript = (name: string): string => path.join(path.dirname(SELF), name + path.extname(SELF));
+export const scriptCmd = (name: string): string => `${SCRIPT_RUNNER} ${shellQuote(siblingScript(name))}`;
 
 /** `--flag -3` → `--flag=-3` for every value-taking `--flag` in `options`; everything after `--` is left alone. */
 function joinNegativeValues(argv: string[], options: ParseArgsOptionsConfig): string[] {

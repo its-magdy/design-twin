@@ -55,6 +55,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
+import { renderedFamilies } from "./probe-fonts.ts";
 import { collectCandidates, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
@@ -376,6 +377,10 @@ export interface ProbeOptions {
   timeout: number;
   /** replayed after every load, before --ready is waited for */
   steps?: ProbeStep[];
+  /** --tags: the element each path names carries that id in the collect pass (capture-verify.ts) — nothing is set on the
+   *  page; `document`: the capture was the whole page, whose root is the canvas (MeasureInput.canvas); `result` what the
+   *  measured pass found */
+  tags?: { list: Array<{ nodeId: string; path: string }>; document: boolean; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
 }
 
 // ---------------------------------------------------------------- reaching the screen (goto, --steps, --ready)
@@ -673,23 +678,35 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const navsAtReach = log.docLoads;
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
-    const collected: CollectOutput = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [] });
+    const collected: CollectOutput = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...(o.tags ? { pathTags: o.tags.list } : {}) });
+    if (o.tags && collected.pathTags) o.tags.result = { found: collected.pathTags.found, missing: collected.pathTags.missing };
+    // the page's own tags (its attributes): the foreign-tag census and the behaviour units' fingerprint read those
+    const domTagged = collected.pathTags ? collected.pathTags.domTagged : collected.tagged;
     const frames = new Map<string, ResolvedFrame | null>();
     frameIn.forEach((f, i) => {
       const tagged = collected.tagged.filter((c) => c.dt === f.nodeId);
-      frames.set(f.nodeId, resolveFrame(f, tagged, (collected.frames[f.nodeId] || { sized: [] }).sized, collected.viewport, i === 0));
+      const fr = resolveFrame(f, tagged, (collected.frames[f.nodeId] || { sized: [] }).sized, collected.viewport, i === 0);
+      // a whole-page capture's root paired with <html>: the frame is the canvas, at the document's origin (an <html> with
+      // a margin is not where the capture's coordinates start)
+      const canvasRoot = o.tags && o.tags.document && collected.pathTags && fr && fr.via === "tag" && tagged.some((c) => c.mapped && c.tag === "html" && c.path === fr.path);
+      frames.set(f.nodeId, canvasRoot && fr && collected.pathTags ? { ...fr, rect: { x: 0, y: 0, w: collected.pathTags.canvas.w, h: collected.pathTags.canvas.h } } : fr);
     });
     const expectedIds = new Set<string>([...specs.map((s) => s.nodeId), ...(exp.instances || []).map((i) => i.nodeId), ...hiddenIds]);
     const pool = buildPool(collected, specs, expectedIds, frames, frameIn[0]?.nodeId ?? null);
     if (o.position) {
       const boxes = positionBoxes(specs.filter((s) => !(pool.byTag.get(s.nodeId) || []).length), pool);
       if (boxes.length) {
-        const more: CollectOutput = await page.evaluate(collectCandidates, { frames: [], texts: [], positions: boxes });
+        const more: CollectOutput = await page.evaluate(collectCandidates, { frames: [], texts: [], positions: boxes, ...(o.tags ? { pathTags: o.tags.list } : {}) });
         pool.collect = { ...pool.collect, positions: more.positions };
       }
     }
 
-    const matches: Array<{ spec: VerifySpec; m: Match | NoMatch }> = specs.map((spec) => ({ spec, m: chooseMatch(spec, pool, { position: o.position }) }));
+    // --tags: a paired layer whose element the page map's path no longer names is not looked for by text or position
+    const lost = new Map((o.tags?.result?.missing ?? []).map((t) => [t.nodeId, t.path]));
+    const matches: Array<{ spec: VerifySpec; m: Match | NoMatch }> = specs.map((spec) => {
+      const gone = lost.get(spec.nodeId);
+      return { spec, m: gone !== undefined ? { nodeId: spec.nodeId, why: `the capture's page map pairs it with ${gone}, which names no element on the page now — capture the page again` } : chooseMatch(spec, pool, { position: o.position }) };
+    });
     // one element, one spec (five rows' identical dates all landed on one cell)
     const claimed = claimOnce(matches.map(({ m }) => m));
     matches.forEach((x, i) => { const c = claimed[i]; if (c) x.m = c; });
@@ -698,7 +715,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec: VerifySpec): Rect => { const f = frameOf(spec); return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h }; };
-    const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items });
+    const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...(o.tags && o.tags.document ? { canvas: true } : {}) });
 
     // measure, one evaluate per frame (x/y/textBox are relative to that frame's root)
     const nodes = new Map<string, MeasuredNode>();
@@ -768,6 +785,21 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       }
     }
     if (matches.some(({ spec }) => spec.drawnState === "hover")) await raf2(page);
+    // a capture check (--tags): a text is measured by the family Chromium drew it with, as the capture wrote it (a CSS
+    // family the browser lacks is drawn with another: the page shows that one, and so does the written screen)
+    if (o.tags) {
+      const texts = matches.flatMap(({ spec, m }) => {
+        const node = nodes.get(spec.nodeId);
+        return spec.type === "TEXT" && isMatch(m) && node && node.styles && typeof node.styles.fontFamily === "string" ? [{ node, path: m.path }] : [];
+      });
+      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts.map((t) => t.path))]);
+      let swapped = 0;
+      for (const t of texts) {
+        const d = drawn.get(t.path);
+        if (d && t.node.styles && d.family.toLowerCase() !== String(t.node.styles.fontFamily).toLowerCase()) { t.node.styles.fontFamily = d.family; swapped++; }
+      }
+      if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
+    }
     await identifyAssets(nodes.values(), async (url) => {
       const res = await page.context().request.get(url, { timeout: ASSET_READ_MS });
       if (!res.ok()) throw new Error(`HTTP ${res.status()}`);
@@ -796,10 +828,11 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       components,
       png,
       notes,
-      tagsNotInExpectation: foreignTags(collected.tagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
+      tagsNotInExpectation: foreignTags(domTagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
       page: pageOverflow,
       url: reachedUrl,
-      visibleTags: [...new Set(collected.tagged.flatMap((c) => (c.dt !== null && c.flags.box && c.flags.visible && !c.flags.inClosedDialog ? [c.dt] : [])))],
+      // the page's own tags: the behaviour units read the page's attributes (the page map's pairs are this pass's only)
+      visibleTags: [...new Set(domTagged.flatMap((c) => (c.dt !== null && c.flags.box && c.flags.visible && !c.flags.inClosedDialog ? [c.dt] : [])))],
     };
   } catch (e) {
     if (e instanceof NavigatedError || e instanceof UnreachableError || e instanceof BrowserGoneError || e instanceof StepError) throw e;
@@ -984,7 +1017,7 @@ const USAGE =
   "usage:\n" +
   `  ${scriptCmd("verify-probe")} --expected design/verify/<Layer>__<id>.expected.json --url <url> [--out design/verify]\n` +
   "      [--ready <selector> | none] [--viewport WxH] [--project <dir>] [--position] [--timeout <ms>] [--run <id>] [--max-time <ms>]\n" +
-  "      [--steps <steps.json | plan.json>] [--behaviour on|off] [--browser-path <executable>]\n" +
+  "      [--steps <steps.json | plan.json>] [--behaviour on|off] [--browser-path <executable>] [--tags <tags.json>]\n" +
   "      renders <url> in the PROJECT's Playwright (chromium), matches every expectation row (tag → shared path → alias →\n" +
   "      text → text-ordinal → --position), and writes <out>.measured.json + <out>.png for verify-screen --compare.\n" +
   "      --out is the directory the files go to (default: the expectation's; a new one ends in \"/\"): <out> is <dir>/<the\n" +
@@ -1039,6 +1072,12 @@ const USAGE =
   "      reference's scale and diffed against the Figma reference after the browser closes: measured.visual + <out>.diff.png\n" +
   "      (informational — never the verdict, never an exit 4; not skipped by --behaviour off). Its design/export/… PNG is read\n" +
   "      from the project that owns the expectation (the folder above design/verify/), else from --project.\n" +
+  "      --tags: {\"tags\": [{\"nodeId\", \"path\"}, …], \"document\"?: true} — the element each page path names is matched\n" +
+  "      as if tagged data-dt-node=\"<nodeId>\" (nothing is set on the page; an attribute of the page naming one of those ids\n" +
+  "      is not read), so a screen written from this page is matched by its layers' ids (capture-page --verify writes the file\n" +
+  "      from the capture's page map). document: the capture was the whole page — a frame root on <html> is measured as the\n" +
+  "      canvas (the document's scroll extent, at least the viewport; <body>'s background where CSS propagates it). With\n" +
+  "      --tags, --ready defaults to none. measured.notes says how many paths named an element and which named none.\n" +
   "      --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser) — only\n" +
   "      guaranteed with the bundled Chromium; on macOS the binary inside the .app (…/Contents/MacOS/…). Not an executable\n" +
   "      file → exit 3. measured.probe.browser.executable says \"custom\"; the path is printed, never written to a file.\n" +
@@ -1118,6 +1157,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     expected: { type: "string" }, url: { type: "string" }, out: { type: "string" }, ready: { type: "string" }, viewport: { type: "string" },
     project: { type: "string" }, position: { type: "boolean" }, timeout: { type: "string" }, check: { type: "boolean" }, help: { type: "boolean", short: "h" },
     run: { type: "string" }, "max-time": { type: "string" }, steps: { type: "string" }, behaviour: { type: "string" }, "browser-path": { type: "string" },
+    tags: { type: "string" },
   } as const;
   const { values: f } = cliParse("verify-probe", argv, OPTIONS, USAGE, 2, (args) => parseArgs({ args, options: OPTIONS, allowPositionals: false }));
   const project = path.resolve(f.project ?? ".");
@@ -1160,6 +1200,18 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
       stepsSource = `--steps ${(path.relative(process.cwd(), path.resolve(f.steps)) || f.steps).split(path.sep).join("/")}`;
     }
   }
+  // --tags: the elements a captured screen was made from, by its layers' ids (capture-page --verify writes it)
+  let tags: { list: Array<{ nodeId: string; path: string }>; document: boolean } | null = null;
+  if (f.tags !== undefined) {
+    if (f.check) { console.error(`verify-probe: --tags does not apply to --check\n${USAGE}`); return 2; }
+    const r = readJson(f.tags, anyJson);
+    if ("error" in r) { console.error(`verify-probe: --tags '${f.tags}' ${r.error}`); return 2; }
+    const list = isJsonObject(r.doc) && Array.isArray(r.doc.tags) ? r.doc.tags : null;
+    const ok = list !== null && list.every((t: unknown) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
+    if (!ok || list === null) { console.error(`verify-probe: --tags '${f.tags}' is not {"tags": [{"nodeId", "path"}, …]}\n${USAGE}`); return 2; }
+    tags = { list: list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path) } : { nodeId: "", path: "" })),
+      document: isJsonObject(r.doc) && r.doc.document === true };
+  }
   let expectation: Expectation | null = null, expBytes: Buffer | null = null;
   let viewport = { w: 1280, h: 800 };
   const notes: string[] = [];
@@ -1179,7 +1231,8 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
   // what every load waits for: --ready, else the frame's tag, with the default's way out for an untagged screen root
   // (--check measures nothing: no wait)
   const frameNodeId = expectation?.frame?.nodeId;
-  const gate = f.check ? null : new ScreenGate({ flag: f.ready, frameId: frameNodeId, expectation: expectation ?? null, taggingOff });
+  // --tags are set once the page is reached, so no default --ready waits for a tag: none, unless --ready names one
+  const gate = f.check ? null : new ScreenGate({ flag: f.ready ?? (tags !== null ? "none" : undefined), frameId: frameNodeId, expectation: expectation ?? null, taggingOff });
 
   // the expectation's set name names the files: a legacy name, or one of another node than its frame, is refused before
   // any status is read or written and before anything is launched (--migrate renames a legacy set; --expect names the
@@ -1251,7 +1304,8 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     }
 
     let run: ProbeRun;
-    const probeOpts: ProbeOptions = { expectation, url: f.url, ...(gate !== null ? { gate } : {}), viewport, position: !!f.position, timeout, ...(steps.length ? { steps } : {}) };
+    const probeOpts: ProbeOptions = { expectation, url: f.url, ...(gate !== null ? { gate } : {}), viewport, position: !!f.position, timeout, ...(steps.length ? { steps } : {}),
+      ...(tags !== null ? { tags: { ...tags } } : {}) };
     try {
       run = await runProbe(browser, probeOpts);
     } catch (e) {
@@ -1276,6 +1330,11 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     // when the tag showed after all and the measurement found the root by it)
     const gateNote = gate?.note(run.kind === "ok" ? run.result.frames[0]?.via : undefined) ?? null;
     if (gateNote !== null) notes.push(gateNote);
+    const tagged = probeOpts.tags?.result;
+    if (tags !== null && tagged) {
+      notes.push(`--tags ${(path.relative(process.cwd(), path.resolve(f.tags ?? "")) || f.tags || "").split(path.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` +
+        (tagged.missing.length ? ` — ${tagged.missing.length} path(s) name no element on the page now, those layers not measured (first: ${tagged.missing.slice(0, 3).map((t) => t.path).join(", ")})` : ""));
+    }
     // the browser phases share one session: each unit reached like the measurement pass, each phase its share of --max-time
     const session = openSession(browser, { viewport, timeout, initScript: INIT_SCRIPT, deadline: runDeadline,
       reach: async (page) => { await reachPage(page, attachNavLog(page), probeOpts); } });
@@ -1284,7 +1343,10 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     let driven: InteractionEvidence[] | null = null, driveNote: string | null = null;
     /** the browser stopped answering while driving: no behaviour, and it is killed at once (no capped close steps to wait for) */
     let wedged = false;
-    const rows = run.kind === "ok" ? drivable(expectation) : [];
+    // a capture check (--tags) drives nothing: the drive finds openers by the page's own attributes, which name another
+    // build's layers if any — the designed interactions read as not probed
+    const rows = run.kind === "ok" && tags === null ? drivable(expectation) : [];
+    if (tags !== null && run.kind === "ok" && drivable(expectation).length) notes.push(`--tags: the designed interactions are not driven in a capture check (the drive finds openers by the page's own data-dt-node) — they read as not probed`);
     if (rows.length) {
       try {
         // The drive's own budget (its evidence never depends on the behaviour checks). The drive returns by its budget +
@@ -1311,7 +1373,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
       else {
         visualCap = await captureVisual(session, {
           ref: prep.ref, frame: fr0 ? { nodeId: fr0.nodeId, selector: fr0.selector, via: fr0.via, rect: fr0.rect } : null,
-          frameSize: prep.frameSize, nodes: run.result.nodes, budgetMs: session.budget("visual"),
+          frameSize: prep.frameSize, nodes: run.result.nodes, budgetMs: session.budget("visual"), ...(tags !== null && tags.document ? { canvas: true } : {}), ...(tags !== null ? { paths: true } : {}),
         });
       }
     }
