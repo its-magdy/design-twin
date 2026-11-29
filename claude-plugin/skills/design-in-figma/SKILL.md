@@ -87,6 +87,21 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
 - Send those ops as one `figma_write` (several widths: one batch, all or nothing; each new screen is placed beside the
   last). Dry-run it first when the file already holds an earlier capture of the same name: each root carries the key
   `capture:<name>@<width>`, so a re-send updates that screen in place.
+- **Check it against the page** once it has landed: read the new root to disk, `figma_export_url {url: "<root id>",
+  writeToDisk: true}`, and pass the screen file its index names (`design/export/pages/<Page>/<Screen>__<id>.json`):
+
+  ```bash
+  bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" --verify "design/export/pages/<Page>/<Screen>__<id>.json"
+  ```
+
+  It compares the screen in the file with the page it was captured from, layer by layer, with the verify step's own
+  scripts (each layer matched to the element it was made from, by the page map every capture writes beside its spec), and
+  prints one line of how the layers were paired, then the verdict (`PASS` / `FAIL` / `INCOMPLETE`) with its counts. Exit 0:
+  it matches; 1: read `design/verify/<Layer>__<id>.report.md` for what differs (a value the spec could not write — a
+  shadow, a gradient — is expected there; the capture report lists them), then `patch` those layers by id or capture
+  again. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
+  A screen renamed since: `--name <the capture's name>`; the page moved: `--url`. Layers the designer added or removed
+  since are not paired, and the line says so.
 - With `bind: true` the plugin binds, before anything resolves, every raw colour, gap, padding side, corner radius and text
   font that equals exactly one of the file's variables (in its collection's default mode, through aliases) or text
   styles — or one a create table earlier in the batch makes, so `seedTokens` first in the same `figma_write` works. When
@@ -143,7 +158,9 @@ drops against the one you sent last time; the real reply then lists `changed`, `
 1. **Write.** The reply is small: the root id, counts, ids only for nodes the spec gave a `handle`, `unbound` (in
    `bind`, with what was bound and instanced, for a `bind: true` spec), and `warnings` for what had no effect.
 2. **Check** with one outline read of the new root: `figma_export_url {url: "<root id>"}`. A screenshot
-   (`figma_screenshot`) only when the user wants to see it.
+   (`figma_screenshot`) only when the user wants to see it. A captured page: read it with `writeToDisk: true` instead (the
+   export on disk; the reply is its index, naming the file), then check it against the page with `capture-page --verify`
+   (Capture a page, below).
 3. **Fix.** A keyed spec: change it, dry-run the re-send and show the user (above), then send it again. Otherwise
    `patch` the nodes the outline names, by id (dry-run first too).
 4. **Report** what was created or changed (ids), how many raw values stayed `unbound` where a variable or text style

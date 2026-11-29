@@ -439,6 +439,10 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
    exactly one equals them (`figma-plugin/src/bind.ts` gathers the file's and the batch's, the pure
    `bridge/src/bind-values.ts` decides), so the bound names then resolve like any; and an element the component map
    names is captured as an instance, the map read in the write direction (`design-to-code/code-usage.ts` `figmaUsageOf`).
+   Each capture also writes its page map (`design-to-code/capture-verify.ts`: the element each spec node was made from),
+   so the written screen, read back to disk, is checked against the page by the verify step's own scripts:
+   `capture-page --verify` pairs the export's ids with those elements, `verify-probe --tags` tags the page with them, and
+   `verify-screen --compare` grades it (`design-to-code/capture-verify-run.ts`).
    The design record is `docs/write-plane-spec.md`; the
    token cost of each route is measured by `test/write-cost.test.ts`.
 

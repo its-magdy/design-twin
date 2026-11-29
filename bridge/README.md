@@ -1180,6 +1180,11 @@ its key, else its id, else its name), its props read back through the map's `pro
 map does not name, with counts) and `candidates [{name, count, nodes, paths, specFile}]`: each part repeated with no
 component, written as a `COMPONENT` spec (a TEXT property per text that differs) under
 `design/capture/<name>@<width>.candidates/`; making one does not replace its occurrences (map it, then capture again).
+Each width also gets a page map, `<name>@<width>.paths.json` (which element each node of the spec was made from). Once
+the screen is written, `capture-page.js --verify <export>` checks it against the page — the export being the root read
+with `figma_export_url {url: "<root id>", writeToDisk: true}` — with the verify step's own `verify-screen --expect`,
+`verify-probe` (each layer matched by its element through the page map) and `verify-screen --compare`, and prints the
+compare's headline; the report is `design/verify/<Layer>__<id>.report.json`.
 The design-in-figma skill, Capture a page.
 
 **Re-send updates in place.** A root `key` is stored on the result (as this plugin's own plugin data: the key and each

@@ -28,7 +28,9 @@ the real run carries — is built; placement in a section, and a page or section
 `createPage`, `createSection`) — is built; prototype interactions and flows — `setReactions`, a layer's reactions in
 the read form with destinations by exact name or id, and `setFlowStart` / `clearFlowStart` — are built; rich text — a
 TEXT node's or a patch's `runs` in the read form (decision 23) — is built; moving and deleting layers the agent did not
-create, within limits and with a delete of one always reviewed (decision 24), is built)
+create, within limits and with a delete of one always reviewed (decision 24), is built; checking a captured screen once
+written against the page it came from — `capture-page --verify`, the verify step's own expect, probe and compare
+(decision 25) — is built)
 Date: 2026-11-11
 
 This document records the design agreed for letting an agent write to a Figma file at the lowest token
@@ -632,6 +634,43 @@ screens.
     - Not built: deleting or moving a page; a delete that keeps the layer's children; telling the agent which prototype
       links point at a deleted frame (Figma leaves them pointing at nothing); refusing a delete whose node the designer
       added layers to while the card was up.
+25. **Verify after write, against code (#179).** The check of decision 20 is the outline read of the new root: it says
+    what landed, not whether it matches the code it came from. A screen that came from code (a captured page) is checked
+    against that code with the compare the verify step already has — not a second one: `verify-screen --expect` on the
+    written root's export, `verify-probe` on the page, `verify-screen --compare` — with the file as the design and the page
+    as the build. The outline read stays the first look; this is the check behind it, run when the agent (or the
+    user) wants to know the screen is the page.
+
+    As built (#179):
+    - **Each layer is matched to the element it was made from, never guessed.** The probe matches an untagged page by
+      text and, with `--position`, by box; a read states no `x`/`y` for a child of an auto-layout frame, so most frames of
+      a captured screen had no match. So every capture writes, beside each width's spec, its page map
+      (`<name>@<width>.paths.json`, `design-to-code/capture-verify.ts`): the spec's shape, each node with the page path of
+      its element (`capture-spec.ts` `paths`; null for a text that is no element of its own), and how the page was opened
+      (url, `--root`, `--ready`, the viewport). The written screen's export has the same shape (createTree builds the
+      spec's nodes in order) and the file's ids, so `tagsFor` pairs them; `verify-probe --tags` sets
+      `data-dt-node="<id>"` on each element after every page load, and the probe and the compare run unchanged: every
+      paired layer is matched by its tag. The measured file's notes say the tags came from the page map, not the code.
+    - **What the shapes no longer agree on is not paired**, and said so: where a layer's kind or its number of children
+      differs (the designer added, removed or retyped a layer since), that subtree is left to the probe's own rules and
+      counted ("3 layer(s) not paired … the spec has 2 layers inside, the file 3"). An instance's own layers are its
+      component's: never paired.
+    - **The document's root is the canvas.** A whole-page capture's root is the document (`<html>`, at the page's
+      origin), at least the viewport tall. The probe now measures `<html>` as CSS paints the canvas: its size at least
+      the viewport's, and a transparent `<html>` painted by `<body>`'s background (`probe-page.ts`) — before, a page
+      shorter than the window, or one whose background is on `<body>`, read as the wrong size or transparent. A `--root`
+      capture's root is that element.
+    - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:
+      true}`, whose index names the screen file): `capture-page --verify <export>`. It finds the capture by the root's
+      name (`<name> @<width>`; `--name` when renamed, `--url` when the page has moved), writes the tags beside the page
+      map, runs the three scripts and prints one line of how the layers were paired, the probe's match counts and the
+      compare's headline (its notes left out); the report is the verify set's, `design/verify/<Layer>__<id>.report.json`.
+      Its exit is the compare's (0 the verdict passes, 1 not), or the step's that stopped it. It writes nothing to Figma.
+    - **Cost.** Nothing goes through `figma_write`: the export is written to disk and the check's answer is about ten
+      lines. The schema and the tool's description are unchanged.
+    - Not built: checking a screen the agent composed from code by hand (no page map pairs its layers; the probe's own
+      text and position rules apply when the verify step is run on it directly); a check after every write by default;
+      fixing what the compare finds (the agent patches the layers the report names, or captures again).
 
 ## Build order
 
@@ -654,5 +693,5 @@ is new TypeScript on the current op table, the consent gate and the whole-batch 
 
 ## Out of scope for now
 
-Raw SVG input; verify-after-write against code; a rendered before/after picture. (Deleting or moving nodes the agent
-did not create is built: decision 24.)
+Raw SVG input; a rendered before/after picture. (Deleting or moving nodes the agent did not create is built: decision
+24; verify after write against code, for a captured page, is built: decision 25.)
