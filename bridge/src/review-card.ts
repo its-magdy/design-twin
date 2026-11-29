@@ -38,6 +38,10 @@ export interface OpRead {
   updates?: string;
   /** move / createFrame / createText: the parent, by name */
   parent?: string;
+  /** delete: how many layers go with the one named (an instance is one layer), and how many of all it takes this plugin
+   *  session did not create */
+  inside?: number;
+  existing?: number;
   /** patchWhere: how many layers the rule matches, and how many on each page (in the file's order) */
   matched?: number;
   pages?: Array<{ page: string; count: number }>;
@@ -266,9 +270,14 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
       case "move":
         lines.push({ head: "Moves " + (r && r.name ? "'" + r.name + "'" : "a layer") + (r && r.parent ? " into '" + r.parent + "'" : ""), rows: [], ops: [i] });
         return;
-      case "delete":
-        lines.push({ head: "Deletes " + (r && r.name ? "'" + r.name + "'" : "a layer") + " and everything inside it", rows: [], tail: "cannot be put back from here", ops: [i] });
+      case "delete": {
+        // How many layers go with it, when the plugin read them (an instance counts as one); a layer the designer made
+        // (not this session's) is said to be theirs.
+        const inside = r && r.inside !== undefined ? (r.inside ? " and the " + plural(r.inside, "layer") + " inside it" : "") : " and everything inside it";
+        const theirs = r && r.existing ? " (" + (r.existing === 1 ? "an existing layer" : plural(r.existing, "existing layer")) + ")" : "";
+        lines.push({ head: "Deletes " + (r && r.name ? "'" + r.name + "'" : "a layer") + inside + theirs, rows: [], tail: "cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
         return;
+      }
       case "createVariables": {
         const { summary } = checkCreateVariables(o);
         lines.push({ head: "Variables in collection '" + summary.collection + "': " + plural(summary.rows.length, "row"), rows: [], tail: "new names are created, names the file has are updated", ops: [i] });

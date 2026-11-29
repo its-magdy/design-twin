@@ -8,6 +8,8 @@
 //     the box says,
 //   - it edits a source: a variable, a style, or a main component through `patch` — one change other layers follow;
 //   - it is a bulk change by rule (`patchWhere`, figma-plugin/src/rules.ts: `bulkByRule`);
+//   - it deletes a layer this plugin session did not create (`existingDeletes`, decision 24): the one change the batch's
+//     put-back cannot undo (only the designer's Cmd-Z in Figma brings it back);
 //   - the existing layers changed since the designer's last approval, this batch included, exceed REVIEW_LAYER_LIMIT.
 // The layers counted are the existing ones a batch patches, moves or deletes (a keyed re-send: the layers of its earlier
 // result its update changes, moves or removes) plus the layers and instances that follow its source edits, each once; the layers this plugin session created do not count (the designer is watching
@@ -28,6 +30,8 @@ export interface ReviewFacts {
   sourceEdits: number;
   /** the batch changes layers it picks by a rule (a patchWhere) */
   bulkByRule: boolean;
+  /** how many layers this plugin session did not create its deletes take (each once; an instance is one layer) */
+  existingDeletes: number;
   /** the existing layers it changes (see the header), each once */
   layers: number;
   /** the existing layers changed since the designer's last approval, this plugin session */
@@ -48,6 +52,7 @@ export function reviewDecision(f: ReviewFacts): ReviewDecision {
   const reasons: string[] = [];
   if (f.sourceEdits) reasons.push("it changes " + (f.sourceEdits === 1 ? "a variable, style or main component" : f.sourceEdits + " variables, styles or main components") + " that other layers follow");
   if (f.bulkByRule) reasons.push("it changes layers it picks by a rule");
+  if (f.existingDeletes) reasons.push("it deletes " + plural(f.existingDeletes, "existing layer") + " (only Undo in Figma brings " + (f.existingDeletes === 1 ? "it" : "them") + " back)");
   const total = f.sinceApproval + f.layers;
   if (total > REVIEW_LAYER_LIMIT) {
     reasons.push(f.sinceApproval

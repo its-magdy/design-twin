@@ -17,7 +17,7 @@ import type { RuleTarget } from "./rules";
 import type { ModeTarget } from "./variable-modes";
 import type { ProtoTarget } from "./reactions";
 import type { DeleteTarget, MoveTarget } from "./structure";
-import { createdThisSession } from "./session";
+import { createdThisSession, existingTaken, layersTaken } from "./session";
 import { errMsg } from "./util";
 import { nodeById } from "./node-lookup";
 
@@ -308,9 +308,18 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           }
           break;
         }
+        // Every layer it takes (an instance as one): each counts toward the layer limit; the card says how many this
+        // plugin session did not create (whether the batch waits for those is writes.ts's, from the resolved deletes).
         case "delete": {
           const d = t.deletes.get(i);
-          if (d) { read.name = d.node.name; ids.push(d.node.id); }
+          if (d) {
+            read.name = d.node.name;
+            const taken = layersTaken(d.node);
+            for (const n of taken) ids.push(n.id);
+            read.inside = taken.length - 1;
+            const theirs = existingTaken(d.node);
+            if (theirs.length) read.existing = theirs.length;
+          }
           break;
         }
         // A create table makes new names and updates the ones the file has; its line says so. It reads nothing here: what

@@ -25,7 +25,7 @@ import { applyStyle, applyVariable, resolveSourceOps, type StyleTarget, type Var
 import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps } from "./creates";
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
-import { applyDelete, applyMove, checkDelete, idsDeletedWith, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
+import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
@@ -560,7 +560,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles });
     out.layers = reads.layers;
     const bulkByRule = rules.targets.size > 0;
-    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, sinceApproval: layersSinceApproval() });
+    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values()), layers: reads.layers, sinceApproval: layersSinceApproval() });
     if (decision.wait) {
       // Unticked while the batch resolved: refused now, with no card (main.ts ends only a card that is already up).
       if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
@@ -731,6 +731,12 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (!op) continue;
     try { checkDelete(t); } catch (e) { return fail(i, op, e); }
   }
+  // …and the deletes whole: the layers the session did not create they take, counted once the other ops have landed.
+  const firstDelete = [...structure.deletes.keys()][0];
+  const firstDeleteOp = firstDelete === undefined ? undefined : list[firstDelete];
+  if (firstDelete !== undefined && firstDeleteOp) {
+    try { checkDeleteLimit(structure.deletes.values()); } catch (e) { return fail(firstDelete, firstDeleteOp, e); }
+  }
   // …and so is every node a keyed re-send removes (it must still hold only what its key built), before any delete runs.
   for (const [i, t] of trees.targets) {
     const op = list[i];
@@ -747,7 +753,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     } catch (e) {
       const r = await fail(i, op, e);
       const gone = rows.filter((a): a is AppliedWrite => a !== undefined && a.deleted === true).length;
-      return gone ? { ...r, error: r.error + "; " + gone + " node(s) deleted before it cannot be brought back" } : r;
+      return gone ? { ...r, error: r.error + "; " + gone + " node(s) deleted before it cannot be brought back by the plugin (the designer's Cmd-Z in Figma takes back the whole batch, the deletes included)" } : r;
     }
   }
   // The nodes a keyed re-send no longer has (or built anew) go last, with the deletes, and the property definitions a

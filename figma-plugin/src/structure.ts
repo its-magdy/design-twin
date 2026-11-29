@@ -1,35 +1,58 @@
-// Moving and deleting nodes (writes: move, delete) — only nodes this plugin session created (docs/write-plane-spec.md
-// decision 17; session.ts keeps the list).
+// Moving and deleting layers (writes: move, delete; docs/write-plane-spec.md decisions 17 and 24). Any layer of the file
+// may be moved or deleted, the ones this plugin session did not create (session.ts keeps the list) included, within
+// limits that keep the designer's work safe:
+//   - never a page or the document, nor a layer inside an instance (its layers are its main component's);
+//   - never a locked layer, one inside a locked layer, nor into a locked layer: Figma's lock is the designer's "leave this
+//     alone", which a plugin could otherwise write through;
+//   - a delete never takes a main component or component set the session did not create (its instances would be left
+//     pointing at a deleted component), nor a locked layer below the one named; a batch's deletes take at most
+//     DELETE_LAYER_LIMIT layers the session did not create;
+//   - a variant stays in its set, a set takes no layer from outside it, and a section moves only onto a page or into a
+//     section.
+// A delete that takes a layer the session did not create always waits for the designer's review (review-policy.ts): it
+// is the one change the batch's put-back cannot undo.
 //
-// Both are resolved before the batch runs, every problem listed: the node exists and this session created it (for a
+// Both are resolved before the batch runs, every problem listed: the node exists and may be moved or deleted (for a
 // delete, everything below it too: a delete takes it all), the new parent exists, can hold children, is not inside an
-// instance and is not the node itself or below it, and the index fits.
+// instance and is not the node itself or below it, and the index fits. What an earlier op of the same batch can change
+// (what a parent holds, where a node sits) is checked up front only when no earlier op could have changed it, and
+// always again right before the op runs.
 //
 // A move is a Change: it keeps the parent, the place among its siblings and the x/y the node had, and a later op failing
 // puts it back. A deleted node cannot be brought back through the Plugin API, so writes.ts runs the deletes last, once
-// every other op of the batch has landed: a batch never needs to undo one.
+// every other op of the batch has landed and every delete has been checked again: a batch never needs to undo one. The
+// batch is one undo step (decision 16), so the designer's Cmd-Z in Figma brings a deleted layer back.
 //
 // Plugin API facts this leans on (@figma/plugin-typings): insertChild(index, child) reparents (or reorders) a node;
-// appendChild adds it last; a node inside an instance cannot take new children; under documentAccess "dynamic-page" a
-// page must be loaded (loadAsync) before a node is appended to it.
+// appendChild adds it last; reparenting "is subject to many restrictions" and throws when Figma refuses it (the batch is
+// then put back); a node inside an instance cannot take new children; `locked` does not stop a plugin writing a node
+// (so the write refuses it itself); remove() takes the node and all of its children; under documentAccess
+// "dynamic-page" a page must be loaded (loadAsync) before a node is appended to it.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
-import { createdThisSession, foreignBelow } from "./session";
+import { createdThisSession, existingTaken, layersTaken } from "./session";
 import { leavesLayout } from "./patch";
 import type { Change, OpProblem } from "./write-batch";
 import { goneFrom, nodeById, stillInDocument } from "./node-lookup";
+import { pageHolding } from "./places";
 
 type Parent = PageNode | (SceneNode & ChildrenMixin);
 export interface MoveTarget { node: SceneNode; parent: Parent; index: number | undefined }
 export interface DeleteTarget { node: SceneNode }
 
+/** The most layers this plugin session did not create that one batch's deletes may take (decision 24). Fixed. */
+export const DELETE_LAYER_LIMIT = 500;
+
 const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
-const NOT_OURS = "this plugin session did not create it; a write moves or deletes only nodes it created since the plugin window was opened";
-/** Why a delete is refused when a node below the one named was not created this session. */
-const holds = (node: BaseNode, foreign: BaseNode): string => "node " + label(node) + " holds " + label(foreign) + ", which this plugin session did not create; a delete takes everything below a node, and a write deletes only nodes it created since the plugin window was opened";
+const plural = (n: number, one: string, many: string = one + "s"): string => n + " " + (n === 1 ? one : many);
 
 /** The instance `n` is part of (itself, or one above it), or null. */
 function instanceAround(n: BaseNode): BaseNode | null {
   for (let p: BaseNode | null = n; p; p = p.parent) if (p.type === "INSTANCE") return p;
+  return null;
+}
+/** The locked layer `n` is, or is inside (the first one up from `n`), or null. */
+function lockedAround(n: BaseNode): BaseNode | null {
+  for (let p: BaseNode | null = n; p && p.type !== "PAGE" && p.type !== "DOCUMENT"; p = p.parent) if ("locked" in p && p.locked) return p;
   return null;
 }
 /** `n` is `of` or below it. */
@@ -37,22 +60,72 @@ function within(n: BaseNode, of: BaseNode): boolean {
   for (let p: BaseNode | null = n; p; p = p.parent) if (p.id === of.id) return true;
   return false;
 }
+/** Why the layer itself may not be moved or deleted at all, wherever it is going (null when it may): it is inside an
+ *  instance, or locked or inside a locked layer. */
+function nodeProblem(node: SceneNode, verb: "moved" | "deleted"): string | null {
+  const inst = node.parent ? instanceAround(node.parent) : null;
+  if (inst) return "node " + label(node) + " is inside the instance " + label(inst) + ": an instance's layers are its main component's and cannot be " + verb + " on their own (hide it with a patch `hidden: true`, or change the main component)";
+  const lock = lockedAround(node);
+  if (lock) return "node " + label(node) + (lock === node ? " is locked" : " is inside the locked layer " + label(lock)) + ": the designer locked it, so a write leaves it alone (unlock it in Figma first)";
+  return null;
+}
+/** What is wrong with deleting `node` and everything below it, in the file as it is now (null when nothing): a locked
+ *  layer below it, or a main component or set this session did not create (its instances would lose it). */
+function deleteProblem(node: SceneNode): string | null {
+  for (const n of layersTaken(node)) {
+    if (n !== node && "locked" in n && n.locked) return "node " + label(node) + " holds the locked layer " + label(n) + "; a delete takes everything below a node, and a write leaves a locked layer alone (unlock it in Figma first)";
+    if ((n.type === "COMPONENT" || n.type === "COMPONENT_SET") && !createdThisSession(n.id)) {
+      const what = n.type === "COMPONENT_SET" ? "component set " : n.parent && n.parent.type === "COMPONENT_SET" ? "variant " : "main component ";
+      return "node " + label(node) + (n === node ? " is a " + what.trim() : " holds the " + what + label(n)) + " this plugin session did not create; its instances would be left pointing at a deleted component, so a write does not delete one (delete it in Figma, where its instances show)";
+    }
+  }
+  return null;
+}
 /** What is wrong with moving `node` into `parent` at `index` in the file as it is now (null when nothing): the parent is
- *  not in an instance, not the node or below it, and the index fits its children. */
+ *  not in an instance, not locked, not the node or below it; a variant stays in its set, a set takes nothing from
+ *  outside it, a section goes onto a page or into a section; and the index fits its children. */
 function placeProblem(node: SceneNode, parent: BaseNode & ChildrenMixin, index: number | undefined): string | null {
+  const own = nodeProblem(node, "moved");
+  if (own) return own;
   const inst = instanceAround(parent);
   if (inst) return "parent " + label(parent) + " is " + (inst === parent ? "an instance" : "inside the instance " + label(inst)) + ", which cannot take new children";
   if (within(parent, node)) return "parent " + label(parent) + " is " + (parent.id === node.id ? "the node itself" : "inside the node") + "; a node cannot move into itself";
-  const room = parent.children.length - (node.parent && node.parent.id === parent.id ? 1 : 0);
+  const lock = lockedAround(parent);
+  if (lock) return "parent " + label(parent) + (lock === parent ? " is locked" : " is inside the locked layer " + label(lock)) + ": the designer locked it, so a write puts nothing into it (unlock it in Figma first)";
+  const from = node.parent;
+  const same = !!from && from.id === parent.id;
+  if (from && from.type === "COMPONENT_SET" && !same) return "node " + label(node) + " is a variant of the set " + label(from) + "; a variant moves only within its set (a set's variants come from its variant table: re-send the set's spec without it)";
+  if (parent.type === "COMPONENT_SET" && !same) return "parent " + label(parent) + " is a component set; a set takes no layer from outside it (its variants come from its variant table)";
+  if (node.type === "SECTION" && parent.type !== "PAGE" && parent.type !== "SECTION") return "node " + label(node) + " is a section, which goes only onto a page or into another section; parent " + label(parent) + " is a " + parent.type;
+  const room = parent.children.length - (same ? 1 : 0);
   if (index !== undefined && index > room) return "index " + index + " is past the end: " + label(parent) + " would have " + room + " other child" + (room === 1 ? "" : "ren") + " (0 is first; leave `index` out for last)";
   return null;
+}
+/** The layers the batch's deletes take that this session did not create, each once. */
+function existingOfDeletes(deletes: Iterable<DeleteTarget>): Set<string> {
+  const ids = new Set<string>();
+  for (const t of deletes) for (const n of existingTaken(t.node)) ids.add(n.id);
+  return ids;
+}
+/** How many layers the batch's deletes take that this plugin session did not create, each once: a batch whose count is
+ *  not 0 always waits for the designer (review-policy.ts `existingDeletes`). */
+export function existingDeleteCount(deletes: Iterable<DeleteTarget>): number {
+  return existingOfDeletes(deletes).size;
+}
+/** The batch's deletes over DELETE_LAYER_LIMIT existing layers: the refusal, or null. */
+function overLimit(deletes: Iterable<DeleteTarget>): string | null {
+  const n = existingOfDeletes(deletes).size;
+  return n > DELETE_LAYER_LIMIT
+    ? "the batch's deletes take " + plural(n, "layer") + " this plugin session did not create, over the " + DELETE_LAYER_LIMIT + " one batch may delete; delete fewer at a time, or in Figma"
+    : null;
 }
 
 /**
  * Resolve every move and delete op of a batch against the file and this session. What can only change by an earlier
  * op of the same batch — where a node sits, what a parent holds, what a delete takes with it — is checked here when no
  * earlier op could have changed it (`changesBefore`), and otherwise right before the op runs (applyMove, the deletes'
- * own check in writes.ts), against the file as the earlier ops left it.
+ * own check in writes.ts), against the file as the earlier ops left it. Whether the node itself may go (in an
+ * instance, locked, a main component the session did not create) is checked here always.
  */
 export async function resolveStructureOps(ops: readonly WriteOp[], changesBefore: (index: number) => boolean): Promise<{ moves: Map<number, MoveTarget>; deletes: Map<number, DeleteTarget>; problems: OpProblem[] }> {
   const moves = new Map<number, MoveTarget>();
@@ -65,12 +138,20 @@ export async function resolveStructureOps(ops: readonly WriteOp[], changesBefore
     const bad = (message: string): void => { problems.push({ index, op: op.op, message }); };
     const nd = op.nodeId ? await nodeById(op.nodeId) : null;
     if (!nd) { bad("no node with id '" + String(op.nodeId) + "' (invalid or removed)"); continue; }
-    if (nd.type === "DOCUMENT" || nd.type === "PAGE") { bad(label(nd) + " is a " + nd.type + "; " + NOT_OURS); continue; }
+    if (nd.type === "DOCUMENT" || nd.type === "PAGE") { bad(label(nd) + " is a " + nd.type + "; a write moves or deletes layers, never a page or the document"); continue; }
     const node = nd;
-    if (!createdThisSession(node.id)) { bad("node " + label(node) + ": " + NOT_OURS); continue; }
+    // dynamic-page: its page loaded before what is below it is read.
+    const pg = pageHolding(node);
+    if (pg) await pg.loadAsync();
+    if (goneFrom(node, bad)) continue; // held across the page load (node-lookup.ts)
     if (op.op === "delete") {
-      const foreign = others ? null : foreignBelow(node);
-      if (foreign) { bad(holds(node, foreign)); continue; }
+      const own = nodeProblem(node, "deleted");
+      if (own) { bad(own); continue; }
+      // The node itself: a main component the session did not create is refused whatever the batch does first.
+      const self = (node.type === "COMPONENT" || node.type === "COMPONENT_SET") ? deleteProblem(node) : null;
+      if (self) { bad(self); continue; }
+      const below = others ? null : deleteProblem(node);
+      if (below) { bad(below); continue; }
       deletes.set(index, { node });
       continue;
     }
@@ -80,21 +161,52 @@ export async function resolveStructureOps(ops: readonly WriteOp[], changesBefore
     if (pd.type === "PAGE") await pd.loadAsync(); // dynamic-page: before its children are read or it is appended to
     // Both held across the lookup and the page load (node-lookup.ts): gone by then, missing, as their lookups would say.
     if (goneFrom(node, bad) || goneFrom(pd, bad, "parent")) continue;
+    const own = nodeProblem(node, "moved");
+    if (own) { bad(own); continue; }
     if (!changesBefore(index)) {
       const wrong = placeProblem(node, pd, op.index);
       if (wrong) { bad(wrong); continue; }
     }
     moves.set(index, { node, parent: pd, index: op.index });
   }
+  // The limit is the batch's: counted over every delete, each layer once.
+  const first = [...deletes.keys()][0];
+  const over = overLimit(deletes.values());
+  if (over && first !== undefined) problems.push({ index: first, op: "delete", message: over });
   return { moves, deletes, problems };
 }
 
-/** A delete's own check, right before the deletes run: nothing below the node is another's (an earlier op of the
- *  batch may have changed what is below it). Throws. */
+/** A delete's own check, right before the deletes run: the node is still in the document and may still go, and nothing
+ *  below it is locked or a main component the session did not create (an earlier op of the batch may have changed what
+ *  is below it). Throws. */
 export function checkDelete(t: DeleteTarget): void {
   stillInDocument(t.node); // resolved before the batch ran: deleted since, it fails as its lookup would have
-  const foreign = foreignBelow(t.node);
-  if (foreign) throw new Error(holds(t.node, foreign));
+  const wrong = nodeProblem(t.node, "deleted") || deleteProblem(t.node);
+  if (wrong) throw new Error(wrong);
+}
+/** The batch's deletes checked whole, right before the first runs (after each one's checkDelete): they take no more than
+ *  DELETE_LAYER_LIMIT layers the session did not create. Throws. */
+export function checkDeleteLimit(deletes: Iterable<DeleteTarget>): void {
+  const over = overLimit(deletes);
+  if (over) throw new Error(over);
+}
+
+/** What a dry run can say of the batch's moves and deletes from the file as it is (writeImpact): each one the file
+ *  refuses, and what each delete takes — how many layers, and how many of them this session did not create (a delete
+ *  that takes one waits for the designer). Checked op by op against the file as it is now, as resolveStructureOps
+ *  checks a batch with no op before it that changes the file. Reads only. */
+export async function structureImpact(ops: readonly WriteOp[]): Promise<Array<{ index: number; op: "move" | "delete"; problem?: string; deletes?: { layers: number; existing: number } }>> {
+  const out: Array<{ index: number; op: "move" | "delete"; problem?: string; deletes?: { layers: number; existing: number } }> = [];
+  for (const [index, op] of ops.entries()) {
+    if (op.op !== "move" && op.op !== "delete") continue;
+    const kind = op.op;
+    const r = await resolveStructureOps([op], () => false);
+    const p = r.problems[0];
+    if (p) { out.push({ index, op: kind, problem: p.message }); continue; }
+    const d = r.deletes.get(0);
+    if (d) out.push({ index, op: kind, deletes: { layers: layersTaken(d.node).length, existing: existingTaken(d.node).length } });
+  }
+  return out;
 }
 
 /** Move a resolved node, keeping where it was. */
