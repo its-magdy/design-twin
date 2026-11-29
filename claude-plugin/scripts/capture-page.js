@@ -4995,7 +4995,7 @@ function verifyCapture(o) {
   if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
   const map = m.doc;
   const tagging = tagsFor(root, map.tree);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, tags: tagging.tags }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags }, null, 1) + "\n");
   const url = o.url ?? map.url;
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
@@ -5027,21 +5027,28 @@ ${out}` : ""}`);
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
-  const mDoc = readJson(path6.join(o.project, ...measured.split("/")), anyJson);
-  const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n) => typeof n === "string") : [];
-  const untagged = mNotes.find((n) => n.startsWith("--tags not set"));
   const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
-  const parted = tagging.partings.length ? ` \xB7 not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")})` : "";
-  console.log(`${o.tool}: verify '${root.name}' (${root.id}) against ${url} \u2014 ${untagged ? 0 : tagging.tagged} layer(s) paired with their element by the capture's page map, ${tagging.noElement} with no element of their own (matched by the probe's text rule)${parted}`);
-  if (untagged) console.log(untagged);
+  const reportRel = expected.replace(/\.expected\.json$/, ".report.json");
+  const rDoc = readJson(path6.join(o.project, ...reportRel.split("/")), anyJson);
+  const compareVerdict = "doc" in rDoc && isJsonObject(rDoc.doc) && typeof rDoc.doc.verdict === "string" ? rDoc.doc.verdict : null;
+  const parted = tagging.partings.length > 0;
+  const passes = compare.status === 0 && !parted;
+  const verdict = parted ? "fail (the file and the capture part)" : compare.status === 0 ? "pass" : "fail";
+  const verdictRel = `${o.outRel}/${name}@${width}.verify.json`;
+  writeFileAtomic(path6.join(o.project, ...verdictRel.split("/")), JSON.stringify({
+    screen: root.id,
+    url,
+    verdict,
+    compare: { verdict: compareVerdict, report: reportRel },
+    paired: tagging.tagged,
+    noElement: tagging.noElement,
+    notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings }
+  }, null, 1) + "\n");
+  console.log(`${passes ? "PASS" : "NOT A PASS"} \u2014 '${root.name}' (${root.id}) against ${url}: ${tagging.tagged} layer(s) paired with their element by the capture's page map, ${tagging.noElement} with no element of their own (matched by the probe's text rule)` + (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) \u2014 compare those by hand, or capture and write again` : "") + ` \xB7 ${verdictRel}`);
   if (measuredLine) console.log(measuredLine);
-  for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(line);
-  if (tagging.partings.length) {
-    console.log(`NOT A PASS \u2014 the screen in the file and the capture's spec part (above): compare those layers by hand, or capture again and write it again`);
-    return 1;
-  }
-  return compare.status;
+  for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(/^(PASS|FAIL|INCOMPLETE)\b/.test(line) ? "compare: " + line : line);
+  return passes ? 0 : 1;
 }
 
 // design-to-code/capture-page.ts
@@ -5083,12 +5090,12 @@ var USAGE = `usage:
       id>", writeToDisk: true}), against the page it was captured from, with the verify step's own scripts: verify-screen
       --expect on the export, verify-probe on the page (each layer matched by its element: the capture's page map,
       <name>@<width>.paths.json, which every capture writes beside its spec), verify-screen --compare. It prints how the
-      layers were paired and the compare's headline; the report is design/verify/<Layer>__<id>.report.json (+ .md).
+      layers were paired (its verdict, also in <name>@<width>.verify.json) and the compare's headline; the compare's report
+      is design/verify/<Layer>__<id>.report.json (+ .md).
       The capture is found by the root's name ('<name> @<width>'; --name and --width when it was renamed); --url when the
       page has moved since. Layers the designer has added, removed, retyped or renamed since are not paired, and said so:
-      then it is no pass. A page whose CSS selects on data-dt-node is not tagged (it would draw otherwise). Exit: the
-      compare's (0 the verdict passes, 1 it does not or the shapes part), 2 usage or no page map, or the exit of the step
-      that stopped it (3 renderer, 4 page).
+      then it is no pass. Nothing is set on the page. Exit: 0 it passes, 1 it does not (the compare's verdict, or the
+      shapes part), 2 usage or no page map, or the exit of the step that stopped it (3 renderer, 4 page).
   ${scriptCmd(TOOL)} --check [--project <dir>] [--browser-path <executable>]
       resolves the project's Playwright and launches chromium once \u2014 nothing captured, nothing written.
 exit: 0 wrote \xB7 2 usage \xB7 3 renderer unavailable (ask the user to install; never installed here) \xB7 4 the page could

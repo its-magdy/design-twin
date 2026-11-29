@@ -96,8 +96,9 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
 
   It compares the screen in the file with the page it was captured from, layer by layer, with the verify step's own
   scripts (each layer matched to the element it was made from, by the page map every capture writes beside its spec), and
-  prints one line of how the layers were paired, then the verdict (`PASS` / `FAIL` / `INCOMPLETE`) with its counts. Exit 0:
-  it matches; 1: read `design/verify/<Layer>__<id>.report.md` for what differs (a value the spec could not write — a
+  prints its verdict first (`PASS` / `NOT A PASS`, with how the layers were paired), then the compare's headline
+  (`compare: PASS` / `FAIL` / `INCOMPLETE`, for the paired layers). Exit 0: it matches; 1: read
+  `design/verify/<Layer>__<id>.report.md` for what differs (a value the spec could not write — a
   shadow, a gradient — is expected there; the capture report lists them), then `patch` those layers by id or capture
   again. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
   A screen renamed since: `--name <the capture's name> --width <its width>`; the page moved: `--url`. Layers the

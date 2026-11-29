@@ -648,29 +648,34 @@ screens.
       (`<name>@<width>.paths.json`, `design-to-code/capture-verify.ts`): the spec's shape, each node with the page path of
       its element (`capture-spec.ts` `paths`; null for a text that is no element of its own), and how the page was opened
       (url, `--root`, `--ready`, the viewport). The written screen's export has the same shape (createTree builds the
-      spec's nodes in order) and the file's ids, so `tagsFor` pairs them; `verify-probe --tags` sets
-      `data-dt-node="<id>"` on each element after every page load, and the probe and the compare run unchanged: every
-      paired layer is matched by its tag. The measured file's notes say the tags came from the page map, not the code.
+      spec's nodes in order) and the file's ids, so `tagsFor` pairs them; with `verify-probe --tags` the probe's collect
+      pass (`probe-page.ts` `collectCandidates` `pathTags`) treats each paired element as tagged with its layer's id, and
+      the match and the compare run unchanged: every paired layer is matched by its tag, reported by its page path.
+      Nothing is set on the page, so its CSS and scripts never see the pairing, and an attribute of the page naming one
+      of the paired ids (a leftover of another build) is not read. The measured file's notes say the pairs came from the
+      page map, not the code. The designed interactions are not driven on a captured screen (the drive finds openers by
+      the page's own attributes): any the designer added in Figma read as not probed.
     - **What the shapes no longer agree on is not paired**, and said so: where a layer's kind, a frame's name or the
       number of children differs (the designer added, removed, retyped, renamed or moved a layer since), that subtree is
       left to the probe's own rules and counted on both sides ("not paired: 3 layer(s) of the file, 2 of the capture …
       the spec has 2 layers inside, the file 3"), and the check is no pass whatever the compare says (exit 1): a layer the
       file no longer has leaves no row in the expectation to fail. Two siblings of the same kind and name swapped are not
-      told apart. An instance's own layers are its component's: never paired.
-    - **The tags never change the page.** A page whose CSS selects on `data-dt-node` would draw otherwise once tagged, so
-      then the probe sets none (its own rules match, and the line says so); a sheet from another origin cannot be read and
-      is counted in the measured notes.
+      told apart. An instance's own layers are its component's: never paired. The check's own verdict is written beside
+      the page map (`<name>@<width>.verify.json`: the verdict, the compare's verdict for the paired layers and its
+      report, the counts and where the shapes part) and is its first line (`PASS` / `NOT A PASS`); the compare's
+      headline follows as `compare: …`.
     - **The document's root is the canvas.** A whole-page capture's root is the document (`<html>`, at the page's
-      origin), its scroll extent and at least the viewport. With `--tags` the probe measures `<html>` so (`probe-page.ts`
-      `canvas`): its size as the capture's walker sizes the document, and a transparent `<html>` with no image painted by
+      origin), its scroll extent and at least the viewport. For such a capture (the tags file's `document`) the probe
+      measures `<html>` so (`probe-page.ts` `canvas`): its size as the capture's walker sizes the document, and a transparent `<html>` with no image painted by
       `<body>`'s background when CSS propagates it there (not when either contains its paint or layout). A design→code
-      check is measured as before. A `--root` capture's root is that element.
+      check is measured as before, and so is a `--root` capture's root — that element, `<html>` included.
     - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:
       true}`, whose index names the screen file): `capture-page --verify <export>`. It finds the capture by the root's
       name (`<name> @<width>`; `--name` and `--width` when renamed, `--url` when the page has moved), writes the tags
-      beside the page map (inside the project on disk), runs the three scripts and prints one line of how the layers were paired, the probe's match counts and the
-      compare's headline (its notes left out); the report is the verify set's, `design/verify/<Layer>__<id>.report.json`.
-      Its exit is the compare's (0 the verdict passes, 1 not), or the step's that stopped it. It writes nothing to Figma.
+      beside the page map (inside the project on disk), runs the three scripts and prints its verdict line (how the
+      layers were paired), the probe's match counts and the compare's headline (its notes left out); the compare's report
+      is the verify set's, `design/verify/<Layer>__<id>.report.json`. Its exit is 0 when it passes, 1 when not, or the
+      step's that stopped it. It writes nothing to Figma.
     - **Cost.** Nothing goes through `figma_write`: the export is written to disk and the check's answer is about ten
       lines. The schema and the tool's description are unchanged.
     - Not built: checking a screen the agent composed from code by hand (no page map pairs its layers; the probe's own

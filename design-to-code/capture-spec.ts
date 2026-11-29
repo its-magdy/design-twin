@@ -167,7 +167,7 @@ export interface CaptureStats {
 }
 /** `paths`: for every node of `spec` in pre-order (the root first, then each child's subtree in order), the page path of the
  *  element it was made from (the root's: the captured element), null for a text that is no element of its own (a run of
- *  text beside other children, a painted element's text inside its frame) — what verify after write tags the page with. */
+ *  text beside other children, a painted element's text inside its frame) — what verify after write pairs the written layers with. */
 export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats; candidates: Candidate[]; paths: Array<string | null> } | { ok: false; error: string; stats: CaptureStats };
 
 /** How many sample paths a tally keeps. */

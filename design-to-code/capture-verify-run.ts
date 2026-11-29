@@ -63,7 +63,7 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
   const map = m.doc;
   const tagging = tagsFor(root, map.tree);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, tags: tagging.tags }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags }, null, 1) + "\n");
   const url = o.url ?? map.url;
 
   const bun = (script: string, args: string[], timeoutMs: number): ProcResult =>
@@ -83,24 +83,30 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
-  // the page's CSS selects on data-dt-node: the probe set no tag (it would have changed what the page draws)
-  const mDoc = readJson(path.join(o.project, ...measured.split("/")), anyJson);
-  const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n): n is string => typeof n === "string") : [];
-  const untagged = mNotes.find((n) => n.startsWith("--tags not set"));
   const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
 
-  const parted = tagging.partings.length ? ` · not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")})` : "";
-  console.log(`${o.tool}: verify '${root.name}' (${root.id}) against ${url} — ${untagged ? 0 : tagging.tagged} layer(s) paired with their element by the capture's page map, ` +
-    `${tagging.noElement} with no element of their own (matched by the probe's text rule)${parted}`);
-  if (untagged) console.log(untagged);
+  const reportRel = expected.replace(/\.expected\.json$/, ".report.json");
+  const rDoc = readJson(path.join(o.project, ...reportRel.split("/")), anyJson);
+  const compareVerdict = "doc" in rDoc && isJsonObject(rDoc.doc) && typeof rDoc.doc.verdict === "string" ? rDoc.doc.verdict : null;
+  // the capture check's own verdict: the compare's, unless the shapes part — a layer of the capture the file no longer
+  // has leaves no row in the compare to fail, so its report alone may say pass
+  const parted = tagging.partings.length > 0;
+  const passes = compare.status === 0 && !parted;
+  const verdict = parted ? "fail (the file and the capture part)" : compare.status === 0 ? "pass" : "fail";
+  const verdictRel = `${o.outRel}/${name}@${width}.verify.json`;
+  writeFileAtomic(path.join(o.project, ...verdictRel.split("/")), JSON.stringify({
+    screen: root.id, url, verdict, compare: { verdict: compareVerdict, report: reportRel },
+    paired: tagging.tagged, noElement: tagging.noElement, notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
+  }, null, 1) + "\n");
+
+  console.log(`${passes ? "PASS" : "NOT A PASS"} — '${root.name}' (${root.id}) against ${url}: ${tagging.tagged} layer(s) paired with their element by the capture's page map, ` +
+    `${tagging.noElement} with no element of their own (matched by the probe's text rule)` +
+    (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) — compare those by hand, or capture and write again` : "") +
+    ` · ${verdictRel}`);
   if (measuredLine) console.log(measuredLine);
-  // the compare's own lines (its headline, the probe, behaviour and visual lines, where the report went), not its notes
-  for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(line);
-  // where the shapes part, a layer the file no longer has leaves no row to fail: never a pass
-  if (tagging.partings.length) {
-    console.log(`NOT A PASS — the screen in the file and the capture's spec part (above): compare those layers by hand, or capture again and write it again`);
-    return 1;
-  }
-  return compare.status;
+  // the compare's own lines (its headline, the probe, behaviour and visual lines, where the report went), not its notes —
+  // its headline is about the paired layers only
+  for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(/^(PASS|FAIL|INCOMPLETE)\b/.test(line) ? "compare: " + line : line);
+  return passes ? 0 : 1;
 }

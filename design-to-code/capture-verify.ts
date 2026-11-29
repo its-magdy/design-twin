@@ -6,8 +6,8 @@
 // page path of the element it was made from (capture-spec.ts `paths`), and how the page was opened (url, --root, --ready,
 // the viewport). After the write, the screen's export (figma_export_url with writeToDisk) has the same shape — createTree
 // builds the spec's nodes in order — and carries the file's ids. tagsFor walks the two together and pairs each id with its
-// element: the probe sets data-dt-node="<id>" on that element after every page load (verify-probe --tags), so each node
-// is matched by its tag, never guessed by text or position.
+// element: the probe treats that element as tagged with the id (verify-probe --tags; nothing is set on the page), so each
+// node is matched by its tag, never guessed by text or position.
 //
 // A layer the designer has since added, removed, retyped, renamed or reordered among siblings of other names is not
 // guessed at either: where the two shapes part, that subtree is left untagged (the probe's own text and position rules

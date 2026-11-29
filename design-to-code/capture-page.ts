@@ -89,12 +89,12 @@ const USAGE =
   "      id>\", writeToDisk: true}), against the page it was captured from, with the verify step's own scripts: verify-screen\n" +
   "      --expect on the export, verify-probe on the page (each layer matched by its element: the capture's page map,\n" +
   "      <name>@<width>.paths.json, which every capture writes beside its spec), verify-screen --compare. It prints how the\n" +
-  "      layers were paired and the compare's headline; the report is design/verify/<Layer>__<id>.report.json (+ .md).\n" +
+  "      layers were paired (its verdict, also in <name>@<width>.verify.json) and the compare's headline; the compare's report\n" +
+  "      is design/verify/<Layer>__<id>.report.json (+ .md).\n" +
   "      The capture is found by the root's name ('<name> @<width>'; --name and --width when it was renamed); --url when the\n" +
   "      page has moved since. Layers the designer has added, removed, retyped or renamed since are not paired, and said so:\n" +
-  "      then it is no pass. A page whose CSS selects on data-dt-node is not tagged (it would draw otherwise). Exit: the\n" +
-  "      compare's (0 the verdict passes, 1 it does not or the shapes part), 2 usage or no page map, or the exit of the step\n" +
-  "      that stopped it (3 renderer, 4 page).\n" +
+  "      then it is no pass. Nothing is set on the page. Exit: 0 it passes, 1 it does not (the compare's verdict, or the\n" +
+  "      shapes part), 2 usage or no page map, or the exit of the step that stopped it (3 renderer, 4 page).\n" +
   `  ${scriptCmd(TOOL)} --check [--project <dir>] [--browser-path <executable>]\n` +
   "      resolves the project's Playwright and launches chromium once — nothing captured, nothing written.\n" +
   "exit: 0 wrote · 2 usage · 3 renderer unavailable (ask the user to install; never installed here) · 4 the page could\n" +

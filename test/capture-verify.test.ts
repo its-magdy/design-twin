@@ -173,7 +173,11 @@ const pageHtml = `<!doctype html><html><head><style>
 const tallHtml = pageHtml.replace("main { display: flex;", "main { min-height: 1400px; display: flex;").replace("body { margin: 0; ", "body { ");
 // a page whose CSS selects on data-dt-node (a tagged <html> would turn red)
 const styledHtml = pageHtml.replace("</style>", "html[data-dt-node] { background: #ff0000; }\n</style>");
-const pages: Record<string, string> = { "/tall": tallHtml, "/styled": styledHtml };
+// a page with a tag of its own naming the header's id (4:2), on another element
+const staleHtml = pageHtml.replace("</main>", "</main><aside data-dt-node=\"4:2\" style=\"display:block;height:40px;background:#00ff00\">old</aside>");
+// an explicitly sized <html>, captured with --root html
+const sizedHtml = pageHtml.replace("body { margin: 0;", "html { width: 1280px; height: 300px; overflow: hidden; background: #e5e7eb; }\n  body { margin: 0;");
+const pages: Record<string, string> = { "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml };
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? pageHtml, { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
@@ -239,17 +243,17 @@ async function e2e(): Promise<void> {
   const run = await bun("capture-page", ["--verify", rel], project);
   console.log(run.stdout.trim().split("\n").map((l) => "    | " + l).join("\n"));
   const first = reportOf(path.join(project, "design", "verify"), "orders__1280__9_1");
-  check(`--verify: a page shorter than the viewport, written as the capture made it, passes: its root is the canvas, the window's height (exit ${run.status}; ${run.stderr.slice(0, 400)}; ${JSON.stringify(first?.deltas)})`, run.status === 0 && /^capture-page: verify 'orders @1280' \(9:1\) against http/m.test(run.stdout) && /^PASS/m.test(run.stdout));
+  check(`--verify: a page shorter than the viewport, written as the capture made it, passes: its root is the canvas, the window's height (exit ${run.status}; ${run.stderr.slice(0, 400)}; ${JSON.stringify(first?.deltas)})`, run.status === 0 && /^PASS — 'orders @1280' \(9:1\) against http/m.test(run.stdout) && /^compare: PASS/m.test(run.stdout));
   const verifyDir = path.join(project, "design", "verify");
   const measured = fs.existsSync(verifyDir) ? fs.readdirSync(verifyDir).find((f) => f.endsWith(".measured.json")) : undefined;
   const m = measured ? readJson(path.join(verifyDir, measured)) as Measured : null;
   const frames = walk(root).filter((x) => x.type === "FRAME").map((x) => x.id);
   check(`…every frame measured on its own element, matched by its tag (${JSON.stringify(m?.nodes.map((x) => [x.nodeId, x.matchedBy]))})`,
     m !== null && frames.every((id) => m.nodes.some((x) => x.nodeId === id && x.matchedBy === "tag")));
-  check("…the measured file says the tags came from the page map, not the code", m !== null && (m.notes ?? []).some((x) => /tagged by the probe from the capture's page map, not by the code/.test(x)));
+  check("…the measured file says the tags came from the page map, not the code", m !== null && (m.notes ?? []).some((x) => /paired by the capture's page map, not tagged by the code \(nothing is set on the page\)/.test(x)));
 
   const again = await bun("capture-page", ["--verify", rel], project);
-  check(`the same export checked again (the expectation kept as it is): passes again (exit ${again.status}; ${again.stderr.slice(0, 300)})`, again.status === 0 && /^PASS/m.test(again.stdout));
+  check(`the same export checked again (the expectation kept as it is): passes again (exit ${again.status}; ${again.stderr.slice(0, 300)})`, again.status === 0 && /^PASS — /m.test(again.stdout));
 
   // a page taller than the viewport: the root is <html>, by its tag
   const capTall = await bun("capture-page", ["--url", base + "tall", "--name", "tall", "--no-bind"], project);
@@ -261,7 +265,7 @@ async function e2e(): Promise<void> {
   const tallMFile = path.join(project, "design", "verify", "tall__1280__8_1.measured.json");
   const tallM = fs.existsSync(tallMFile) ? readJson(tallMFile) as Measured : null;
   check(`a page taller than the viewport, with <body>'s default margin, passes: its root <html> by its tag (exit ${tallRun.status}; ${capTall.stderr.slice(0, 200)}${tallRun.stdout.slice(0, 600)}${tallRun.stderr.slice(0, 600)})`,
-    tallRun.status === 0 && tallM !== null && tallM.nodes.some((x) => x.nodeId === "8:1" && x.matchedBy === "tag") && /^PASS/m.test(tallRun.stdout));
+    tallRun.status === 0 && tallM !== null && tallM.nodes.some((x) => x.nodeId === "8:1" && x.matchedBy === "tag") && /^PASS — /m.test(tallRun.stdout));
 
   // a --root capture: the root is that element
   const capPart = await bun("capture-page", ["--url", base, "--root", "main", "--name", "part", "--no-bind"], project);
@@ -272,7 +276,7 @@ async function e2e(): Promise<void> {
   const partMFile = path.join(project, "design", "verify", "part__1280__7_1.measured.json");
   const partM = fs.existsSync(partMFile) ? readJson(partMFile) as Measured : null;
   check(`a --root capture passes, its root the element captured, by its tag (exit ${partRun.status}; ${capPart.stderr.slice(0, 200)}${JSON.stringify(reportOf(path.join(project, "design", "verify"), "part__1280__7_1")?.deltas)})`,
-    partRun.status === 0 && partM !== null && partM.nodes.some((x) => x.nodeId === "7:1" && x.matchedBy === "tag") && /^PASS/m.test(partRun.stdout));
+    partRun.status === 0 && partM !== null && partM.nodes.some((x) => x.nodeId === "7:1" && x.matchedBy === "tag") && /^PASS — /m.test(partRun.stdout));
 
   // the file differs from the page: a card's fill changed after the write
   const card = walk(root).find((x) => x.type === "FRAME" && x.fills?.[0]?.type === "solid" && x.fills[0].color === "#ffffff" && x.children?.length === 1);
@@ -295,6 +299,9 @@ async function e2e(): Promise<void> {
   fs.writeFileSync(expFile, JSON.stringify(exp));
   const removed = await bun("capture-page", ["--verify", rel], project);
   check(`a layer removed in the file: no pass, said where (exit ${removed.status}; ${removed.stdout.split("\n")[0] ?? ""})`, removed.status === 1 && /the spec has 1 layer inside, the file 0/.test(removed.stdout) && /^NOT A PASS/m.test(removed.stdout));
+  const vfile = path.join(project, "design", "capture", "orders@1280.verify.json");
+  const vdoc = fs.existsSync(vfile) ? readJson(vfile) as { verdict?: string; compare?: { verdict?: string } } : null;
+  check(`…its verdict on disk says so, beside the compare's of the paired layers (${JSON.stringify(vdoc)})`, vdoc !== null && vdoc.verdict === "fail (the file and the capture part)" && typeof vdoc.compare?.verdict === "string");
 
   // the screen renamed in the file, captured at a --root: --name alone cannot know its width, --name and --width find it
   const renamedPart = writtenExport(partSpec, { x: 7000, y: 0 }, "6:");
@@ -305,7 +312,7 @@ async function e2e(): Promise<void> {
   const noWidth = await bun("capture-page", ["--verify", path.relative(project, rpFile), "--name", "part", "--width", "390"], project);
   const withWidth = await bun("capture-page", ["--verify", path.relative(project, rpFile), "--name", "part", "--width", "1280"], project);
   check(`a renamed --root screen: --width names the capture's width (390: no such map, exit ${noWidth.status}); --name and --width 1280 find it and pass (exit ${withWidth.status}; ${withWidth.stderr.slice(0, 200)})`,
-    noWidth.status === 2 && /no page map design\/capture\/part@390\.paths\.json/.test(noWidth.stderr) && withWidth.status === 0 && /^PASS/m.test(withWidth.stdout));
+    noWidth.status === 2 && /no page map design\/capture\/part@390\.paths\.json/.test(noWidth.stderr) && withWidth.status === 0 && /^PASS — /m.test(withWidth.stdout));
 
   // a page whose CSS selects on data-dt-node: tagging would change what it draws, so nothing is tagged, and said so
   const capStyled = await bun("capture-page", ["--url", base + "styled", "--name", "styled", "--no-bind"], project);
@@ -317,8 +324,31 @@ async function e2e(): Promise<void> {
   fs.writeFileSync(styledFile, JSON.stringify(styledExp));
   const styled = await bun("capture-page", ["--verify", path.relative(project, styledFile)], project);
   const styledR = reportOf(path.join(project, "design", "verify"), "styled__1280__5_1");
-  check(`a page whose CSS selects on data-dt-node: no tag set (it would turn the page red), the red frame not passed (exit ${styled.status}; ${styled.stdout.split("\n").slice(0, 2).join(" / ")})`,
-    styled.status === 1 && /--tags not set: the page's CSS selects on data-dt-node/.test(styled.stdout) && styledR !== null && styledR.verdict !== "pass");
+  const styledBg = styledR?.deltas?.find((d) => d.nodeId === "5:1" && d.field === "background");
+  check(`a page whose CSS selects on data-dt-node is never restyled by the check: the red frame is not passed, the page measured as it draws (exit ${styled.status}; ${JSON.stringify(styledBg)})`,
+    styled.status === 1 && styledBg !== undefined && styledBg.actual !== "#ff0000ff");
+
+  // a page carrying a data-dt-node of its own that names a layer of the screen (a leftover of another build) on another
+  // element: the page map's pair is the one measured, the page's attribute is not read
+  const capStale = await bun("capture-page", ["--url", base + "stale", "--name", "stale", "--no-bind"], project);
+  const staleSpec = capStale.status === 0 ? readJson(path.join(project, "design", "capture", "stale@1280.json")) as TreeNodeSpec : {};
+  const staleFile = path.join(dir, "stale @1280__4_1.json");
+  fs.writeFileSync(staleFile, JSON.stringify(writtenExport(staleSpec, { x: 11000, y: 0 }, "4:")));
+  const stale = await bun("capture-page", ["--verify", path.relative(project, staleFile)], project);
+  const staleMFile = path.join(project, "design", "verify", "stale__1280__4_1.measured.json");
+  const staleM = fs.existsSync(staleMFile) ? readJson(staleMFile) as { nodes: Array<{ nodeId: string; matchedBy?: string; selector?: string; styles?: { tag?: string } }> } : null;
+  const header = staleM?.nodes.find((x) => x.nodeId === "4:2");
+  check(`a page's own tag naming a layer's id on another element is not read: that layer is measured on its own element and passes (exit ${stale.status}; ${JSON.stringify(header)})`,
+    stale.status === 0 && header !== undefined && header.matchedBy === "tag" && header.styles?.tag === "header" && /header/.test(header.selector ?? "") && !/data-dt-node/.test(header.selector ?? ""));
+
+  // --root html: the element captured, measured as the element (no canvas): an explicitly sized <html> passes
+  const capHtml = await bun("capture-page", ["--url", base + "sized", "--root", "html", "--name", "sized", "--no-bind"], project);
+  const sizedSpec = capHtml.status === 0 ? readJson(path.join(project, "design", "capture", "sized@1280.json")) as TreeNodeSpec : {};
+  const sizedFile = path.join(dir, "sized @1280__3_1.json");
+  fs.writeFileSync(sizedFile, JSON.stringify(writtenExport(sizedSpec, { x: 13000, y: 0 }, "3:")));
+  const sized = await bun("capture-page", ["--verify", path.relative(project, sizedFile)], project);
+  check(`--root html on a sized <html>: measured as that element, passes (exit ${sized.status}; ${capHtml.stderr.slice(0, 200)}${JSON.stringify(reportOf(path.join(project, "design", "verify"), "sized__1280__3_1")?.deltas)})`,
+    sized.status === 0 && sizedSpec.box?.h === 300);
 }
 
 void (async () => {

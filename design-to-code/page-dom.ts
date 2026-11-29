@@ -35,10 +35,6 @@ export interface PageNode {
 }
 /** a constructed style sheet (a page's CSP style-src blocks an injected <style>, never CSSOM) */
 export interface PageSheet { replaceSync(text: string): void }
-/** a CSS rule as read for its selector (a grouping rule — @media, @supports, @layer — holds more) */
-export interface PageCssRule { selectorText?: string; cssRules?: ArrayLike<PageCssRule> }
-/** one of document.styleSheets: reading `cssRules` throws for a sheet from another origin */
-export interface PageStyleSheet { readonly cssRules: ArrayLike<PageCssRule> }
 /** an open shadow root */
 export interface PageShadowRoot {
   activeElement: PageElement | null;
@@ -137,8 +133,6 @@ export interface PageDocument {
   activeElement: PageElement | null;
   /** the probe's own constructed sheet */
   adoptedStyleSheets: PageSheet[];
-  /** the page's own sheets (<style>, <link>) */
-  styleSheets: ArrayLike<PageStyleSheet>;
   compatMode: string;
   fonts: { ready: Promise<unknown> };
   elementFromPoint(x: number, y: number): PageElement | null;

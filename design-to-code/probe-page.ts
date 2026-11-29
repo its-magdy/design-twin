@@ -17,7 +17,7 @@
 // Every decision — which element is a spec's, which frame root wins, what a null means — is in
 // probe-match.ts, which is pure and unit-tested without a browser.
 
-import type { PageCanvasContext, PageCssRule, PageDocument, PageElement, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
+import type { PageCanvasContext, PageDocument, PageElement, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- the page, as far as these functions use it (page-dom.ts)
 declare const document: PageDocument;
@@ -51,8 +51,10 @@ export interface ElemFlags {
 export interface Candidate {
   path: string;
   tag: string;
-  /** its own data-dt-node, if any */
+  /** its own data-dt-node, if any — or the id the capture's page map pairs it with (verify-probe --tags: `mapped`) */
   dt: string | null;
+  /** `dt` comes from the page map, not from an attribute of the page */
+  mapped?: true;
   rect: Rect;
   /** a Range over its contents (the text's ink box, for a text candidate) */
   rangeRect: Rect | null;
@@ -74,6 +76,9 @@ export interface CollectInput {
   texts: string[];
   /** --position: boxes in PAGE coordinates to find elements at (±2px) */
   positions: Array<{ nodeId: string; x: number; y: number; w: number; h: number }>;
+  /** --tags: the element each path names carries that id for this pass, as if tagged — nothing is set on the page (its
+   *  CSS and scripts never see it); an attribute of the page naming one of these ids is not read */
+  pathTags?: Array<{ nodeId: string; path: string }>;
 }
 export interface CollectOutput {
   viewport: { w: number; h: number; scrollX: number; scrollY: number };
@@ -87,42 +92,8 @@ export interface CollectOutput {
   placeholders: Record<string, Candidate[]>;
   /** per --position node id: the innermost elements at that box */
   positions: Record<string, Candidate[]>;
-}
-
-/**
- * In the page (verify-probe --tags): sets data-dt-node="<nodeId>" on the element each path names (page-runtime.ts paths),
- * so a screen written from this page (capture-verify.ts) is matched by its tags. An element that already carries the id
- * is left as it is. Returns how many were set and the paths that name no element now.
- * SELF-CONTAINED — see the file header.
- */
-export function tagElements(input: { tags: Array<{ nodeId: string; path: string }> }): { set: number; missing: string[]; styledBy: string[]; unreadSheets: number } {
-  const dt = window.__dt;
-  let set = 0;
-  const missing: string[] = [];
-  // a page whose CSS selects on data-dt-node would draw otherwise once tagged: then nothing is set (the check would
-  // measure what the tags made, not the page). A sheet from another origin cannot be read: counted.
-  const styledBy: string[] = [];
-  let unreadSheets = 0;
-  const scan = (rules: ArrayLike<PageCssRule>): void => {
-    for (const r of Array.from(rules)) {
-      const sel = typeof r.selectorText === "string" ? r.selectorText : "";
-      if (/data-dt-node/i.test(sel) && styledBy.length < 3) styledBy.push(sel.slice(0, 120));
-      if (r.cssRules) scan(r.cssRules);
-    }
-  };
-  for (const sh of Array.from(document.styleSheets)) {
-    let rules: ArrayLike<PageCssRule> | null = null;
-    try { rules = sh.cssRules; } catch { unreadSheets++; }
-    if (rules) scan(rules);
-  }
-  if (styledBy.length) return { set: 0, missing: [], styledBy, unreadSheets };
-  for (const t of input.tags) {
-    const el = dt.find(t.path);
-    if (!el) { missing.push(t.path); continue; }
-    if (el.getAttribute("data-dt-node") !== t.nodeId) el.setAttribute("data-dt-node", t.nodeId);
-    set++;
-  }
-  return { set, missing, styledBy, unreadSheets };
+  /** --tags: how many paths named an element, and the paths that name none now */
+  pathTags?: { found: number; missing: string[] };
 }
 
 /**
@@ -139,6 +110,21 @@ export function collectCandidates(input: CollectInput): CollectOutput {
   const all: PageElement[] = document.body ? [document.body, ...Array.from(document.body.querySelectorAll("*"))].filter((e) => !SKIP.has(e.tagName)) : [];
   const orderOf = new Map<PageElement, number>();
   all.forEach((e, i) => orderOf.set(e, i));
+  // --tags: the page map's pairs, by element; an attribute naming a mapped id is the page's own leftover, never read
+  const mapped = new Map<PageElement, string>();
+  const mappedIds = new Set<string>();
+  const missingPaths: string[] = [];
+  for (const t of input.pathTags || []) {
+    mappedIds.add(t.nodeId);
+    const e = dt.find(t.path);
+    if (e && !mapped.has(e)) mapped.set(e, t.nodeId); else if (!e) missingPaths.push(t.path);
+  }
+  const tagOf = (e: PageElement): string | null => {
+    const m = mapped.get(e);
+    if (m !== undefined) return m;
+    const v = e.getAttribute("data-dt-node");
+    return v !== null && mappedIds.has(v) ? null : v;
+  };
   const depthOf = (el: PageElement): number => { let d = 0; for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) d++; return el === document.body ? 0 : d + 1; };
   const cand = (el: PageElement, withRange: boolean): Candidate => {
     const r = el.getBoundingClientRect();
@@ -147,12 +133,13 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     // (a control draws its value itself: no Range reaches those characters)
     if (withRange && ctl === null) { const range = document.createRange(); range.selectNodeContents(el); rangeRect = pageRect(range.getBoundingClientRect()); }
     const tagged: string[] = [];
-    for (let p = el.parentElement; p; p = p.parentElement) { const v = p.getAttribute("data-dt-node"); if (v !== null) tagged.push(v); }
+    for (let p = el.parentElement; p; p = p.parentElement) { const v = tagOf(p); if (v !== null) tagged.push(v); }
     const box = el.getClientRects().length > 0;
     return {
       path: pathOf(el),
       tag: el.tagName.toLowerCase(),
-      dt: el.getAttribute("data-dt-node"),
+      dt: tagOf(el),
+      ...(mapped.has(el) ? { mapped: true as const } : {}),
       rect: pageRect(r),
       rangeRect,
       flags: {
@@ -183,7 +170,10 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     return (ctx.getImageData(0, 0, 1, 1).data[3] ?? 255) / 255;
   };
 
-  const tagged = Array.from(document.querySelectorAll("[data-dt-node]")).map((e) => cand(e, false));
+  const tagEls = Array.from(document.querySelectorAll("[data-dt-node]")).filter((e) => tagOf(e) !== null && !mapped.has(e));
+  for (const e of mapped.keys()) tagEls.push(e);
+  tagEls.sort((a, b) => (orderOf.get(a) ?? -1) - (orderOf.get(b) ?? -1));
+  const tagged = tagEls.map((e) => cand(e, false));
 
   const frames: CollectOutput["frames"] = {};
   for (const f of input.frames) {
@@ -256,7 +246,8 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     positions[p.nodeId] = innermost(hits).map((e) => cand(e, false));
   }
 
-  return { viewport: { w: innerWidth, h: innerHeight, scrollX, scrollY }, tagged, frames, text, placeholders, positions };
+  return { viewport: { w: innerWidth, h: innerHeight, scrollX, scrollY }, tagged, frames, text, placeholders, positions,
+    ...(input.pathTags ? { pathTags: { found: mapped.size, missing: missingPaths } } : {}) };
 }
 
 // ---------------------------------------------------------------- measuring

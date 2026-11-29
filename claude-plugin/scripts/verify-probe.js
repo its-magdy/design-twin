@@ -16,40 +16,6 @@ import { parseArgs as parseArgs2 } from "node:util";
 import { setTimeout as sleep7 } from "node:timers/promises";
 
 // design-to-code/probe-page.ts
-function tagElements(input) {
-  const dt = window.__dt;
-  let set = 0;
-  const missing = [];
-  const styledBy = [];
-  let unreadSheets = 0;
-  const scan = (rules) => {
-    for (const r of Array.from(rules)) {
-      const sel = typeof r.selectorText === "string" ? r.selectorText : "";
-      if (/data-dt-node/i.test(sel) && styledBy.length < 3) styledBy.push(sel.slice(0, 120));
-      if (r.cssRules) scan(r.cssRules);
-    }
-  };
-  for (const sh of Array.from(document.styleSheets)) {
-    let rules = null;
-    try {
-      rules = sh.cssRules;
-    } catch {
-      unreadSheets++;
-    }
-    if (rules) scan(rules);
-  }
-  if (styledBy.length) return { set: 0, missing: [], styledBy, unreadSheets };
-  for (const t of input.tags) {
-    const el = dt.find(t.path);
-    if (!el) {
-      missing.push(t.path);
-      continue;
-    }
-    if (el.getAttribute("data-dt-node") !== t.nodeId) el.setAttribute("data-dt-node", t.nodeId);
-    set++;
-  }
-  return { set, missing, styledBy, unreadSheets };
-}
 function collectCandidates(input) {
   const dt = window.__dt;
   const SKIP = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
@@ -59,6 +25,21 @@ function collectCandidates(input) {
   const all = document.body ? [document.body, ...Array.from(document.body.querySelectorAll("*"))].filter((e) => !SKIP.has(e.tagName)) : [];
   const orderOf = /* @__PURE__ */ new Map();
   all.forEach((e, i) => orderOf.set(e, i));
+  const mapped = /* @__PURE__ */ new Map();
+  const mappedIds = /* @__PURE__ */ new Set();
+  const missingPaths = [];
+  for (const t of input.pathTags || []) {
+    mappedIds.add(t.nodeId);
+    const e = dt.find(t.path);
+    if (e && !mapped.has(e)) mapped.set(e, t.nodeId);
+    else if (!e) missingPaths.push(t.path);
+  }
+  const tagOf = (e) => {
+    const m = mapped.get(e);
+    if (m !== void 0) return m;
+    const v = e.getAttribute("data-dt-node");
+    return v !== null && mappedIds.has(v) ? null : v;
+  };
   const depthOf = (el) => {
     let d = 0;
     for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) d++;
@@ -75,14 +56,15 @@ function collectCandidates(input) {
     }
     const tagged2 = [];
     for (let p = el.parentElement; p; p = p.parentElement) {
-      const v = p.getAttribute("data-dt-node");
+      const v = tagOf(p);
       if (v !== null) tagged2.push(v);
     }
     const box = el.getClientRects().length > 0;
     return {
       path: pathOf(el),
       tag: el.tagName.toLowerCase(),
-      dt: el.getAttribute("data-dt-node"),
+      dt: tagOf(el),
+      ...mapped.has(el) ? { mapped: true } : {},
       rect: pageRect(r),
       rangeRect,
       flags: {
@@ -121,7 +103,10 @@ function collectCandidates(input) {
     ctx.fillRect(0, 0, 1, 1);
     return (ctx.getImageData(0, 0, 1, 1).data[3] ?? 255) / 255;
   };
-  const tagged = Array.from(document.querySelectorAll("[data-dt-node]")).map((e) => cand(e, false));
+  const tagEls = Array.from(document.querySelectorAll("[data-dt-node]")).filter((e) => tagOf(e) !== null && !mapped.has(e));
+  for (const e of mapped.keys()) tagEls.push(e);
+  tagEls.sort((a, b) => (orderOf.get(a) ?? -1) - (orderOf.get(b) ?? -1));
+  const tagged = tagEls.map((e) => cand(e, false));
   const frames = {};
   for (const f of input.frames) {
     const sized = [];
@@ -190,7 +175,15 @@ function collectCandidates(input) {
     });
     positions[p.nodeId] = innermost(hits).map((e) => cand(e, false));
   }
-  return { viewport: { w: innerWidth, h: innerHeight, scrollX, scrollY }, tagged, frames, text, placeholders, positions };
+  return {
+    viewport: { w: innerWidth, h: innerHeight, scrollX, scrollY },
+    tagged,
+    frames,
+    text,
+    placeholders,
+    positions,
+    ...input.pathTags ? { pathTags: { found: mapped.size, missing: missingPaths } } : {}
+  };
 }
 function measureElements(input) {
   const dt = window.__dt;
@@ -1434,7 +1427,7 @@ var isPaintSpec = (spec) => spec.fill !== void 0 || PAINT_TYPES.has(spec.type);
 var paints = (c) => c.paints || c.background.trim() !== "" && parseCssColor(c.background)?.a !== 0 || c.backgroundImage !== "" && c.backgroundImage !== "none";
 function resolveFrame(frame, tagged, sized, viewport, allowViewport) {
   const t = tagged.find((c) => c.dt === frame.nodeId && c.flags.box && c.flags.visible && !c.flags.inClosedDialog);
-  if (t) return { nodeId: frame.nodeId, selector: attrSelector(frame.nodeId), via: "tag", rect: t.rect, path: t.path };
+  if (t) return { nodeId: frame.nodeId, selector: t.mapped ? t.path : attrSelector(frame.nodeId), via: "tag", rect: t.rect, path: t.path };
   if (frame.w !== null && frame.h !== null) {
     const fw = frame.w, fh = frame.h;
     const s = sized.filter((c) => c.flags.visible && Math.abs(c.rect.w - fw) <= 2 && Math.abs(c.rect.h - fh) <= 2 && paints(c)).sort((a, b) => a.depth - b.depth || a.order - b.order)[0];
@@ -1498,12 +1491,12 @@ function chooseMatch(spec, pool, opts) {
   const hits = pool.byTag.get(id) || [];
   if (hits.length) {
     const vis = hits.find(tagVisible) ?? (spec.drawnState !== void 0 ? hits.find((c) => c.flags.box && !c.flags.inClosedDialog) : void 0);
-    if (vis) return { nodeId: id, matchedBy: "tag", selector: attrSelector(id), selectorCount: hits.length, path: vis.path, cand: vis };
+    if (vis) return { nodeId: id, matchedBy: "tag", selector: vis.mapped ? vis.path : attrSelector(id), selectorCount: hits.length, path: vis.path, cand: vis };
     const first = hits.find((c) => !c.flags.inClosedDialog);
     if (spec.drawnState === "hover" && first) {
       for (const a of spec.ancestorIds || []) {
         const anc = (pool.byTag.get(a) || []).find((c) => tagVisible(c) && !c.flags.zeroSize);
-        if (anc) return { nodeId: id, matchedBy: "tag", selector: attrSelector(id), selectorCount: hits.length, path: first.path, cand: first, hoverVia: anc.path };
+        if (anc) return { nodeId: id, matchedBy: "tag", selector: first.mapped ? first.path : attrSelector(id), selectorCount: hits.length, path: first.path, cand: first, hoverVia: anc.path };
       }
     }
     return { nodeId: id, why: `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none rendered (${hiddenWhy(hits)})` };
@@ -7737,14 +7730,6 @@ async function runSteps(page, log, o) {
   }
 }
 async function reachPage(page, log, o) {
-  const s = await reachScreen(page, log, o);
-  if (o.tags) {
-    const r = await page.evaluate(tagElements, { tags: o.tags.list });
-    if (!o.tags.result) o.tags.result = r;
-  }
-  return s;
-}
-async function reachScreen(page, log, o) {
   log.owner = null;
   log.pendingOwned = false;
   log.live = null;
@@ -7824,7 +7809,8 @@ async function pass(page, log, o) {
     const navsAtReach = log.docLoads;
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
-    const collected = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [] });
+    const collected = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...o.tags ? { pathTags: o.tags.list } : {} });
+    if (o.tags && collected.pathTags) o.tags.result = collected.pathTags;
     const frames = /* @__PURE__ */ new Map();
     frameIn.forEach((f, i) => {
       const tagged = collected.tagged.filter((c) => c.dt === f.nodeId);
@@ -7835,7 +7821,7 @@ async function pass(page, log, o) {
     if (o.position) {
       const boxes = positionBoxes(specs.filter((s) => !(pool.byTag.get(s.nodeId) || []).length), pool);
       if (boxes.length) {
-        const more = await page.evaluate(collectCandidates, { frames: [], texts: [], positions: boxes });
+        const more = await page.evaluate(collectCandidates, { frames: [], texts: [], positions: boxes, ...o.tags ? { pathTags: o.tags.list } : {} });
         pool.collect = { ...pool.collect, positions: more.positions };
       }
     }
@@ -7860,7 +7846,7 @@ async function pass(page, log, o) {
       const f = frameOf(spec);
       return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h };
     };
-    const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags ? { canvas: true } : {} });
+    const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags && o.tags.document ? { canvas: true } : {} });
     const nodes = /* @__PURE__ */ new Map();
     const byFrame = /* @__PURE__ */ new Map();
     for (const { spec, m } of matches) if (isMatch(m)) {
@@ -7961,7 +7947,8 @@ async function pass(page, log, o) {
       tagsNotInExpectation: foreignTags(collected.tagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
       page: pageOverflow,
       url: reachedUrl,
-      visibleTags: [...new Set(collected.tagged.flatMap((c) => c.dt !== null && c.flags.box && c.flags.visible && !c.flags.inClosedDialog ? [c.dt] : []))]
+      // the page's own tags: the behaviour units read the page's attributes (the page map's pairs are this pass's only)
+      visibleTags: [...new Set(collected.tagged.flatMap((c) => c.dt !== null && !c.mapped && c.flags.box && c.flags.visible && !c.flags.inClosedDialog ? [c.dt] : []))]
     };
   } catch (e) {
     if (e instanceof NavigatedError || e instanceof UnreachableError || e instanceof BrowserGoneError || e instanceof StepError) throw e;
@@ -8185,10 +8172,12 @@ var USAGE = `usage:
       reference's scale and diffed against the Figma reference after the browser closes: measured.visual + <out>.diff.png
       (informational \u2014 never the verdict, never an exit 4; not skipped by --behaviour off). Its design/export/\u2026 PNG is read
       from the project that owns the expectation (the folder above design/verify/), else from --project.
-      --tags: {"tags": [{"nodeId", "path"}, \u2026]} \u2014 after every page load (once reached: the steps, --ready) the probe
-      sets data-dt-node="<nodeId>" on the element each page path names, so a screen written from this page is matched
-      by its tags (capture-page --verify writes the file from the capture's page map). With --tags, --ready defaults to none.
-      measured.notes says how many it set and which paths named no element.
+      --tags: {"tags": [{"nodeId", "path"}, \u2026], "document"?: true} \u2014 the element each page path names is matched
+      as if tagged data-dt-node="<nodeId>" (nothing is set on the page; an attribute of the page naming one of those ids
+      is not read), so a screen written from this page is matched by its layers' ids (capture-page --verify writes the file
+      from the capture's page map). document: the capture was the whole page \u2014 a frame root on <html> is measured as the
+      canvas (the document's scroll extent, at least the viewport; <body>'s background where CSS propagates it). With
+      --tags, --ready defaults to none. measured.notes says how many paths named an element and which named none.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser) \u2014 only
       guaranteed with the bundled Chromium; on macOS the binary inside the .app (\u2026/Contents/MacOS/\u2026). Not an executable
       file \u2192 exit 3. measured.probe.browser.executable says "custom"; the path is printed, never written to a file.
@@ -8362,7 +8351,10 @@ ${USAGE}`);
 ${USAGE}`);
       return 2;
     }
-    tags = list.map((t) => isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path) } : { nodeId: "", path: "" });
+    tags = {
+      list: list.map((t) => isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path) } : { nodeId: "", path: "" }),
+      document: isJsonObject(r2.doc) && r2.doc.document === true
+    };
   }
   let expectation = null, expBytes = null;
   let viewport = { w: 1280, h: 800 };
@@ -8456,7 +8448,7 @@ ${USAGE}`);
       position: !!f.position,
       timeout,
       ...steps.length ? { steps } : {},
-      ...tags !== null ? { tags: { list: tags } } : {}
+      ...tags !== null ? { tags: { ...tags } } : {}
     };
     try {
       run2 = await runProbe(browser, probeOpts);
@@ -8481,10 +8473,8 @@ ${USAGE}`);
     const gateNote = gate?.note(run2.kind === "ok" ? run2.result.frames[0]?.via : void 0) ?? null;
     if (gateNote !== null) notes.push(gateNote);
     const tagged = probeOpts.tags?.result;
-    if (tags !== null && tagged && tagged.styledBy.length) {
-      notes.push(`--tags not set: the page's CSS selects on data-dt-node (${tagged.styledBy.join(" \xB7 ")}), so tagging it would change what it draws \u2014 matched by the probe's own rules`);
-    } else if (tags !== null && tagged) {
-      notes.push(`--tags ${(path13.relative(process.cwd(), path13.resolve(f.tags ?? "")) || f.tags || "").split(path13.sep).join("/")}: ${tagged.set} of ${tags.length} element(s) tagged by the probe from the capture's page map, not by the code` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : "") + (tagged.unreadSheets ? ` (${tagged.unreadSheets} style sheet(s) from another origin could not be read for rules on data-dt-node)` : ""));
+    if (tags !== null && tagged) {
+      notes.push(`--tags ${(path13.relative(process.cwd(), path13.resolve(f.tags ?? "")) || f.tags || "").split(path13.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : ""));
     }
     const session = openSession(browser, {
       viewport,
