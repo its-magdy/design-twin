@@ -6119,6 +6119,17 @@ function prepareVisual(exp, root) {
 }
 function readFrame(arg) {
   const selectAll = (sel) => {
+    const byPath2 = () => {
+      try {
+        return window.__dt ? window.__dt.find(sel) : null;
+      } catch {
+        return null;
+      }
+    };
+    if (arg.paths && !sel.startsWith("[")) {
+      const el2 = byPath2();
+      if (el2) return [el2];
+    }
     let list = [];
     try {
       list = Array.from(document.querySelectorAll(sel));
@@ -6126,12 +6137,7 @@ function readFrame(arg) {
       list = [];
     }
     if (list.length) return list;
-    let el = null;
-    try {
-      el = window.__dt ? window.__dt.find(sel) : null;
-    } catch {
-      el = null;
-    }
+    const el = byPath2();
     return el ? [el] : [];
   };
   let count = 0, rect = null;
@@ -6152,6 +6158,17 @@ function readFrame(arg) {
 }
 function readBuilt(arg) {
   const selectAll = (sel) => {
+    const byPath2 = () => {
+      try {
+        return window.__dt ? window.__dt.find(sel) : null;
+      } catch {
+        return null;
+      }
+    };
+    if (arg.paths && !sel.startsWith("[")) {
+      const el2 = byPath2();
+      if (el2) return [el2];
+    }
     let list = [];
     try {
       list = Array.from(document.querySelectorAll(sel));
@@ -6159,12 +6176,7 @@ function readBuilt(arg) {
       list = [];
     }
     if (list.length) return list;
-    let el = null;
-    try {
-      el = window.__dt ? window.__dt.find(sel) : null;
-    } catch {
-      el = null;
-    }
+    const el = byPath2();
     return el ? [el] : [];
   };
   const out = [];
@@ -6191,7 +6203,7 @@ async function captureVisual(session, o) {
       const notes = [];
       const fr = o.frame;
       const sel = fr && fr.via !== "viewport" ? fr.selector : null;
-      const read2 = await page.evaluate(readFrame, { selector: sel, ...o.canvas ? { canvas: true } : {} });
+      const read2 = await page.evaluate(readFrame, { selector: sel, ...o.canvas ? { canvas: true } : {}, ...o.paths ? { paths: true } : {} });
       let origin;
       if (!fr) {
         origin = { x: 0, y: 0 };
@@ -6212,7 +6224,7 @@ async function captureVisual(session, o) {
       if (shot.w < 1 || shot.h < 1) return { why: `the frame's window (${clip.w}\xD7${clip.h} at ${clip.x},${clip.y}) lies outside the ${read2.doc.w}\xD7${read2.doc.h} document` };
       const nodes = [];
       for (const n of o.nodes) if (n.selectorCount === 1 && typeof n.selector === "string" && n.selector && nodes.length < BUILT_CAP) nodes.push({ id: n.nodeId, selector: n.selector });
-      const built = await page.evaluate(readBuilt, { nodes, frame: origin });
+      const built = await page.evaluate(readBuilt, { nodes, frame: origin, ...o.paths ? { paths: true } : {} });
       const png = await page.screenshot({ clip: { x: shot.x, y: shot.y, width: shot.w, height: shot.h }, fullPage: true, animations: "disabled", caret: "hide", scale: "device" });
       const after = await page.evaluate(readFrame, { selector: null });
       if (loads() !== loads0 || after.token !== read2.token) return { why: "the page loaded a new document during the visual capture" };
@@ -8572,7 +8584,8 @@ ${USAGE}`);
           frameSize: prep2.frameSize,
           nodes: run2.result.nodes,
           budgetMs: session.budget("visual"),
-          ...tags !== null && tags.document ? { canvas: true } : {}
+          ...tags !== null && tags.document ? { canvas: true } : {},
+          ...tags !== null ? { paths: true } : {}
         });
       }
     }

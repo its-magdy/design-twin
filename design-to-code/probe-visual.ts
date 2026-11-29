@@ -87,15 +87,17 @@ declare const window: PageWindow;
 interface FrameRead { count: number; rect: Rect4 | null; doc: { w: number; h: number }; token: string }
 /** The frame's document rect (when its selector matches exactly one element), the document's scroll size, the doc token.
  *  `canvas` (a whole-page capture, verify-probe --tags): <html> is the canvas, at the document's origin. */
-function readFrame(arg: { selector: string | null; canvas?: boolean }): FrameRead {
+function readFrame(arg: { selector: string | null; canvas?: boolean; paths?: boolean }): FrameRead {
   // SELF-CONTAINED (sent to the page alone): a CSS selector's matches, else the one element a page path names (a pair
   // from the capture's page map is reported by its path, which may run through a shadow root)
   const selectAll = (sel: string): PageElement[] => {
+    const byPath = (): PageElement | null => { try { return window.__dt ? window.__dt.find(sel) : null; } catch { return null; } };
+    // a capture check: a match is reported by its page path, resolved as the measurement pass resolved it
+    if (arg.paths && !sel.startsWith("[")) { const el = byPath(); if (el) return [el]; }
     let list: PageElement[] = [];
     try { list = Array.from(document.querySelectorAll(sel)); } catch { list = []; }
     if (list.length) return list;
-    let el: PageElement | null = null;
-    try { el = window.__dt ? window.__dt.find(sel) : null; } catch { el = null; }
+    const el = byPath();
     return el ? [el] : [];
   };
   let count = 0, rect: Rect4 | null = null;
@@ -112,14 +114,16 @@ function readFrame(arg: { selector: string | null; canvas?: boolean }): FrameRea
   return { count, rect, doc: { w: Math.max(de.scrollWidth, b ? b.scrollWidth : 0), h: Math.max(de.scrollHeight, b ? b.scrollHeight : 0) }, token: String(window.__dtProbeDoc || "") };
 }
 /** Frame-relative CSS rects of the measured nodes whose selector still matches exactly one element. */
-function readBuilt(arg: { nodes: Array<{ id: string; selector: string }>; frame: { x: number; y: number } }): Array<{ id: string; rect: Rect4 }> {
+function readBuilt(arg: { nodes: Array<{ id: string; selector: string }>; frame: { x: number; y: number }; paths?: boolean }): Array<{ id: string; rect: Rect4 }> {
   // SELF-CONTAINED: as readFrame's
   const selectAll = (sel: string): PageElement[] => {
+    const byPath = (): PageElement | null => { try { return window.__dt ? window.__dt.find(sel) : null; } catch { return null; } };
+    // a capture check: a match is reported by its page path, resolved as the measurement pass resolved it
+    if (arg.paths && !sel.startsWith("[")) { const el = byPath(); if (el) return [el]; }
     let list: PageElement[] = [];
     try { list = Array.from(document.querySelectorAll(sel)); } catch { list = []; }
     if (list.length) return list;
-    let el: PageElement | null = null;
-    try { el = window.__dt ? window.__dt.find(sel) : null; } catch { el = null; }
+    const el = byPath();
     return el ? [el] : [];
   };
   const out: Array<{ id: string; rect: Rect4 }> = [];
@@ -157,6 +161,8 @@ export interface CaptureOptions {
   budgetMs: number;
   /** a whole-page capture's check (verify-probe --tags): a frame root on <html> is the canvas, at the document's origin */
   canvas?: boolean;
+  /** a capture check (verify-probe --tags): a selector that is a page path is resolved by the page runtime first */
+  paths?: boolean;
 }
 
 /** One capped capture, as a session unit: a fresh page at the reference's scale. Never throws: a failure, a load or the
@@ -172,7 +178,7 @@ export async function captureVisual(session: ProbeSession<unknown>, o: CaptureOp
       const notes: string[] = [];
       const fr = o.frame;
       const sel = fr && fr.via !== "viewport" ? fr.selector : null;
-      const read = await page.evaluate(readFrame, { selector: sel, ...(o.canvas ? { canvas: true } : {}) });
+      const read = await page.evaluate(readFrame, { selector: sel, ...(o.canvas ? { canvas: true } : {}), ...(o.paths ? { paths: true } : {}) });
       let origin: { x: number; y: number };
       if (!fr) { origin = { x: 0, y: 0 }; notes.push("no frame root was measured — the capture starts at the page's origin"); }
       else if (fr.via === "viewport") origin = { x: 0, y: 0 };
@@ -189,7 +195,7 @@ export async function captureVisual(session: ProbeSession<unknown>, o: CaptureOp
       if (shot.w < 1 || shot.h < 1) return { why: `the frame's window (${clip.w}×${clip.h} at ${clip.x},${clip.y}) lies outside the ${read.doc.w}×${read.doc.h} document` };
       const nodes: Array<{ id: string; selector: string }> = [];
       for (const n of o.nodes) if (n.selectorCount === 1 && typeof n.selector === "string" && n.selector && nodes.length < BUILT_CAP) nodes.push({ id: n.nodeId, selector: n.selector });
-      const built = await page.evaluate(readBuilt, { nodes, frame: origin });
+      const built = await page.evaluate(readBuilt, { nodes, frame: origin, ...(o.paths ? { paths: true } : {}) });
       const png = await page.screenshot({ clip: { x: shot.x, y: shot.y, width: shot.w, height: shot.h }, fullPage: true, animations: "disabled", caret: "hide", scale: "device" });
       const after = await page.evaluate(readFrame, { selector: null });
       if (loads() !== loads0 || after.token !== read.token) return { why: "the page loaded a new document during the visual capture" };

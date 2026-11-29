@@ -1357,7 +1357,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
       else {
         visualCap = await captureVisual(session, {
           ref: prep.ref, frame: fr0 ? { nodeId: fr0.nodeId, selector: fr0.selector, via: fr0.via, rect: fr0.rect } : null,
-          frameSize: prep.frameSize, nodes: run.result.nodes, budgetMs: session.budget("visual"), ...(tags !== null && tags.document ? { canvas: true } : {}),
+          frameSize: prep.frameSize, nodes: run.result.nodes, budgetMs: session.budget("visual"), ...(tags !== null && tags.document ? { canvas: true } : {}), ...(tags !== null ? { paths: true } : {}),
         });
       }
     }
