@@ -8,7 +8,7 @@ import { describeTree, sizePhrase } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { writeOpPreview, type WriteOp } from "../bridge/src/commands.ts";
 
-const facts = (f: Partial<ReviewFacts> = {}): ReviewFacts => ({ checkbox: false, sourceEdits: 0, bulkByRule: false, layers: 0, sinceApproval: 0, ...f });
+const facts = (f: Partial<ReviewFacts> = {}): ReviewFacts => ({ checkbox: false, sourceEdits: 0, bulkByRule: false, existingDeletes: 0, layers: 0, sinceApproval: 0, ...f });
 
 console.log("\nwhen a write waits:");
 check("the limit is 25 layers, fixed", REVIEW_LAYER_LIMIT === 25);
@@ -18,6 +18,11 @@ const src = reviewDecision(facts({ sourceEdits: 1 }));
 check("the box clear: a source edit still waits, saying other layers follow it", src.wait && /variable, style or main component that other layers follow/.test(src.reason));
 check("…and a bulk change by rule (#171's hook)", reviewDecision(facts({ bulkByRule: true })).wait && /picks by a rule/.test(reviewDecision(facts({ bulkByRule: true })).reason));
 check("over the limit in one batch waits; exactly the limit does not", reviewDecision(facts({ layers: 26 })).wait && /it changes 26 existing layers \(over 25\)/.test(reviewDecision(facts({ layers: 26 })).reason) && !reviewDecision(facts({ layers: 25 })).wait);
+const del = reviewDecision(facts({ existingDeletes: 1, layers: 1 }));
+check("the box clear: a delete of a layer the session did not create still waits, saying only Undo brings it back (decision 24)",
+  del.wait && del.reason === "it deletes 1 existing layer (only Undo in Figma brings it back)"
+  && reviewDecision(facts({ existingDeletes: 3, layers: 3 })).reason === "it deletes 3 existing layers (only Undo in Figma brings them back)");
+check("…and a delete of the session's own layers alone does not", !reviewDecision(facts({ existingDeletes: 0, layers: 0 })).wait);
 const chunk = reviewDecision(facts({ layers: 10, sinceApproval: 20 }));
 check("the count is cumulative since the last approval: chunks of 10 stop at the one that crosses 25", chunk.wait && /30 existing layers would have changed since your last approval \(over 25\)/.test(chunk.reason));
 check("every reason that holds is named, the box last", /^it changes a variable.*; 'Review each change first' is on$/.test(reviewDecision(facts({ checkbox: true, sourceEdits: 1 })).reason));
@@ -71,6 +76,11 @@ check("a new frame: its name, its size (a width only: height hugs content), what
 check("a keyed re-send says it updates in place", firstLine(cardLines([tree], [{ updates: "Settings card" }])) === "Updates 'Settings card' in place");
 check("no line carries a node id or the dry run's check details", ![...grouped, ...v, ...created].some((l) => /\d+:\d+|checked against|put back if/.test(lineText(l))));
 check("a delete says it cannot be put back", /cannot be put back/.test(firstLine(cardLines([{ op: "delete", nodeId: "3:3" }], [{ name: "Old" }]))));
+const delOps: WriteOp[] = [{ op: "delete", nodeId: "3:3" }];
+check("a delete the plugin read: how many layers go with it, and how many are existing ones",
+  firstLine(cardLines(delOps, [{ name: "Old card", inside: 12, existing: 13 }])) === "Deletes 'Old card' and the 12 layers inside it (13 existing layers) — cannot be put back from here; only Undo in Figma brings it back"
+  && firstLine(cardLines(delOps, [{ name: "Note", inside: 0, existing: 1 }])) === "Deletes 'Note' (an existing layer) — cannot be put back from here; only Undo in Figma brings it back"
+  && firstLine(cardLines(delOps, [{ name: "Mine", inside: 2 }])) === "Deletes 'Mine' and the 2 layers inside it — cannot be put back from here; only Undo in Figma brings it back");
 check("values in a few words", valueText("hidden", true) === "hidden" && valueText("text", "x".repeat(60)).length === 42 && valueText("box", { w: 320, h: 200 }) === "320×200" && valueText("fills", []) === "none");
 
 console.log("\nthe size of a new frame (shared with the dry run):");

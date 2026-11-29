@@ -4,7 +4,7 @@ Status: **accepted, partly built** (the four ops `figma_write` started with are 
 node's variable mode by name, `setVariableMode` / `clearVariableMode`, is built; the tree spec, `createTree` — frames,
 auto-layout and text, placement, checked whole — is built; design-system references in it — instances of a named
 component with property values, variables, text styles, library imports under the consent gate — are built; patch by
-id — `patch` with one row per field, `move` and `delete` of the session's own nodes, the batch put back when an
+id — `patch` with one row per field, `move` and `delete` (of the session's own nodes at first; of any layer within limits since decision 24), the batch put back when an
 op fails (as far as it can be: not once Allow edits is turned off, and what stays, bar imported library items, is reported in `applied`), one undo per batch — is built; a spec from disk (`treeFile`) and a root `key` whose re-send updates the
 result in place and replies with only what changed are built; source edits — `setVariable` and `setStyle` on this
 file's own variables and paint, text and effect styles, a `patch` of a main component, a library's refused naming the
@@ -27,7 +27,8 @@ by rule — `patchWhere`, a patch of every layer a rule matches within a scope, 
 the real run carries — is built; placement in a section, and a page or section a `createTree` makes (`section`,
 `createPage`, `createSection`) — is built; prototype interactions and flows — `setReactions`, a layer's reactions in
 the read form with destinations by exact name or id, and `setFlowStart` / `clearFlowStart` — are built; rich text — a
-TEXT node's or a patch's `runs` in the read form (decision 23) — is built)
+TEXT node's or a patch's `runs` in the read form (decision 23) — is built; moving and deleting layers the agent did not
+create, within limits and with a delete of one always reviewed (decision 24), is built)
 Date: 2026-11-11
 
 This document records the design agreed for letting an agent write to a Figma file at the lowest token
@@ -365,8 +366,8 @@ screens.
     first Undo take back all it shows changed what the batch does), each press takes back the part after the previous
     property call, and a new component still being built when a step ended is left hidden. The reply says so: `undoSteps` (the property
     calls, plus one if the batch changed the file after the last) and `undoNote`.
-17. **Limited destruction.** Create anywhere; overwrite properties of existing nodes; delete and reparent
-    only nodes created in the same session.
+17. **Limited destruction.** Create anywhere; overwrite properties of existing nodes; delete and reparent existing
+    layers within the limits of decision 24 (the first build took only nodes created in the same session).
 18. **Consent.** "Allow edits" stays the master switch: with it off a batch is refused before it is ever reviewed. On top
     of it the designer reviews the agent's writes in the plugin window (`figma-plugin/src/review.ts`). As built (#174):
     - **The card** lists the batch in plain words, grouped: "30 layers: radius 6 → 20, opacity 100% → 80%", "Variable
@@ -392,8 +393,10 @@ screens.
     - **When a write waits** (`bridge/src/review-policy.ts`, pure): "Review each change first" is ticked — on when
       never set, saved per user, set only from the window — or, whatever the box says, the batch edits a source
       (setVariable, setStyle, a patch of a main component or a layer in one: a change other layers follow), or it is a
-      bulk change by rule (a `patchWhere` sets `bulkByRule`), or the existing layers changed since the
-      designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a keyed
+      bulk change by rule (a `patchWhere` sets `bulkByRule`), or it deletes a layer this plugin session did not create
+      (decision 24), or the existing layers changed since the
+      designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a delete:
+      every layer it takes, an instance as one; a keyed
       re-send: each layer of its earlier result whose fields change, that changes place among its frame's children, or
       that it removes) plus the layers and instances that follow its source edits, each once; layers this plugin
       session created do not count. The count is per plugin session and goes back to 0 when the designer approves a
@@ -564,6 +567,72 @@ screens.
       a change of them alone is patched in place (the characters keep the first character's link and list).
     - **Review.** A patch's row shows the new characters and the number of runs.
 
+### Destruction
+
+24. **Moving and deleting what the agent did not create (#178).** `move` and `delete` name any layer of the file, not
+    only one this plugin session created. Moving is reversible, so it is treated as a patch; deleting is the one change a
+    batch's put-back cannot undo, so it is held to the designer's review.
+
+    As built (#178): the rules are in `figma-plugin/src/structure.ts`, what a delete takes once the batch's moves have run
+    (`layersDeletedWith`, `existingDeleteCount`) there too, and the session's list (`layersTaken`) in
+    `figma-plugin/src/session.ts`.
+    - **Refused before anything runs**, every problem listed (decision 15's way):
+      - a page or the document (a write moves and deletes layers only);
+      - a layer inside an instance: its layers are its main component's (hide it with a patch `hidden: true`, or change
+        the main component); an instance itself moves and deletes whole, as one layer;
+      - a locked layer, one inside a locked layer, and a move into one: Figma's lock is the designer's "leave this
+        alone", and it does not stop a plugin, so the write keeps it; a delete of a layer that holds a locked one, too;
+      - a delete of a main component, a component set or a variant this session did not create, or of a layer that
+        holds one: its instances would be left pointing at a deleted component (Figma keeps it soft-deleted, decision
+        14). Moving one is allowed: its instances follow it anywhere;
+      - a variant moved out of its set, and any layer moved into a set from outside it: a set's variants come from its
+        variant table (a re-send of the set's spec); reordering a variant within its set is allowed;
+      - a section moved into anything but a page or another section;
+      - deletes that take more than 500 layers this session did not create in one batch (`DELETE_LAYER_LIMIT`, counted
+        once each, an instance as one, as the batch's moves will leave the tree: a layer moved out first is not
+        counted): a wrong id must not empty a page. Delete fewer at a time, or in Figma.
+
+      What a delete takes is checked up front as the batch's moves will leave the tree (only a move can put a locked
+      layer or the designer's component below a node), and always again right before the deletes run: a main component
+      moved out of a frame, then the frame deleted, in one batch, is allowed. A move's own place (what its new parent
+      holds) is checked up front when no earlier op could change it, else right before it runs. Two deletes where one
+      takes the other's node are refused, in either order. Every delete, and the batch's limit, is checked once
+      more after every other op has landed and before the first delete runs, so a delete never fails while the batch can
+      still be put back whole.
+    - **Review (decision 18).** A batch whose deletes take a layer this session did not create always waits, whatever
+      "Review each change first" says, as a source edit does: "it deletes 4 existing layers (only Undo in Figma brings
+      them back)". The decision is made from the resolved deletes themselves, not from what the card could read. Its
+      line reads "Deletes 'Old screen' and the 3 layers inside it (4 existing layers) — cannot be put back from here;
+      only Undo in Figma brings it back". Every layer a delete takes counts toward the layer limit (the session's own
+      left out), and a move counts its one layer. A move is never forced to wait by itself, except one into, out of or within a main component
+      (any layer below one, not a set's variants reordered): that changes its instances, so it is a source edit, as a
+      patch of a layer in one is ("Main component 'Button': moves 'Icon' into 'Row' — 12 layers follow"). Put back, such
+      a move returns the layer, but not overrides the instances had on it. A move between two main components counts
+      both components' instances, each once; a delete of a layer inside a main component is a source edit too.
+      A batch that did not wait (its deletes took only the session's layers when it resolved) is checked again right
+      before the deletes: a layer of the designer's put inside a node about to go while the batch ran refuses it, and
+      the batch is put back. A move's checks that no op can change (the node, a locked or instance parent, a set, a
+      section) are made up front always. No preview is offered (a
+      delete cannot be put back). A delete of only the session's own layers does not wait. On Apply the batch is resolved
+      again, as every approved batch is; a layer the designer added inside the deleted one while the card was up goes
+      with it.
+    - **Put back (decision 14).** Unchanged: a move is a Change put back with the batch, deletes run last. One Figma
+      refuses partway through the deletes leaves the ones before it gone; the error says so and that the designer's
+      Cmd-Z in Figma takes back the whole batch, deletes included (one undo step, decision 16).
+    - **Dry run.** The plugin's `writeImpact` answers the batch's moves and deletes against the file as it is, resolved
+      as the real write resolves them (the batch's limit, and an op naming a node a delete of the batch removes,
+      included): the refusal (`refusedByFile`), and a delete's `deletes: {layers, existing}`, counted after the batch's
+      moves, as the card and the limit count it. `wouldWait` counts a delete by its `existing`; one
+      no plugin counted is taken as one existing layer, so the dry run never says a delete goes straight through that
+      the plugin would hold.
+    - **Cost.** A delete is `{op: "delete", nodeId}` and a move `{op: "move", nodeId, parentId, index?}`, whatever the
+      layer holds; the reply is one `{id, deleted: true}` or `{id, parentId}` row each. The tool's description grew from
+      1,533 to 1,557 tokens (`toolDefinition`).
+    - A `createTree` that lands in a section the batch deletes is refused up front.
+    - Not built: deleting or moving a page; a delete that keeps the layer's children; telling the agent which prototype
+      links point at a deleted frame (Figma leaves them pointing at nothing); refusing a delete whose node the designer
+      added layers to while the card was up.
+
 ## Build order
 
 Each piece is its own pull request into the write-plane base branch and is usable on its own. Pieces in
@@ -585,5 +654,5 @@ is new TypeScript on the current op table, the consent gate and the whole-batch 
 
 ## Out of scope for now
 
-Raw SVG input; deleting or moving nodes
-the agent did not create; verify-after-write against code; a rendered before/after picture.
+Raw SVG input; verify-after-write against code; a rendered before/after picture. (Deleting or moving nodes the agent
+did not create is built: decision 24.)

@@ -25,7 +25,7 @@ import { applyStyle, applyVariable, resolveSourceOps, type StyleTarget, type Var
 import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps } from "./creates";
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
-import { applyDelete, applyMove, checkDelete, idsDeletedWith, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
+import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
@@ -519,7 +519,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const imgs = await checkImages(list, images);
   // Every name an op carries is resolved against the file before the first op runs (spec decisions 14, 15): a
   // collection, mode, page, component, variable or style that matches nothing or several things, a missing node, a node
-  // that cannot take a field, a font that does not load, a node this session did not create — the batch is refused
+  // that cannot take a field, a font that does not load, a layer that may not be moved or deleted — the batch is refused
   // whole, every problem listed in op order.
   const resolveBatch = async () => {
     // The create tables first (they run first): what they make is the plan the other ops' names resolve against.
@@ -539,8 +539,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const structure = await resolveStructureOps(list, (i) => changesBefore(list, i));
     // A variable or style edit, and a patch's library check (a library's component cannot be changed here).
     const sources = await resolveSourceOps(list);
-    const problems = [...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets),
-      ...removalConflicts(list, trees.targets, structure.moves, protos.targets), ...moveConflicts(list, protos.targets, structure.moves), ...keyedDeleteConflicts(trees.targets, structure.deletes, structure.moves),
+    const problems = [...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
+      ...removalConflicts(list, trees.targets, structure.moves, protos.targets), ...moveConflicts(list, protos.targets, structure.moves), ...keyedDeleteConflicts(trees.targets, structure.deletes, structure.moves), ...sectionDeleteConflicts(trees.targets, structure.deletes, structure.moves),
       ...ruleConflicts(rules.targets, trees.targets, structure.deletes, structure.moves)].sort((a, b) => a.index - b.index);
     return { creates, modes, protos, trees, patches, rules, structure, sources, problems };
   };
@@ -560,7 +560,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles });
     out.layers = reads.layers;
     const bulkByRule = rules.targets.size > 0;
-    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, sinceApproval: layersSinceApproval() });
+    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
     if (decision.wait) {
       // Unticked while the batch resolved: refused now, with no card (main.ts ends only a card that is already up).
       if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
@@ -731,6 +731,19 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (!op) continue;
     try { checkDelete(t); } catch (e) { return fail(i, op, e); }
   }
+  // A batch that did not wait for the designer (its deletes took only this session's layers when it resolved) must
+  // still take none of theirs now: one they put into a node about to go while the batch ran is never deleted unseen.
+  if (mode === "submit" && firstDeleteIndex(structure.deletes) !== undefined && existingDeleteCount(structure.deletes.values()) > 0) {
+    const at = firstDeleteIndex(structure.deletes);
+    const op = at === undefined ? undefined : list[at];
+    if (at !== undefined && op) return fail(at, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran — send the batch again (it will wait for their review)"));
+  }
+  // …and the deletes whole: the layers the session did not create they take, counted once the other ops have landed.
+  const firstDelete = [...structure.deletes.keys()][0];
+  const firstDeleteOp = firstDelete === undefined ? undefined : list[firstDelete];
+  if (firstDelete !== undefined && firstDeleteOp) {
+    try { checkDeleteLimit(structure.deletes.values()); } catch (e) { return fail(firstDelete, firstDeleteOp, e); }
+  }
   // …and so is every node a keyed re-send removes (it must still hold only what its key built), before any delete runs.
   for (const [i, t] of trees.targets) {
     const op = list[i];
@@ -747,7 +760,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     } catch (e) {
       const r = await fail(i, op, e);
       const gone = rows.filter((a): a is AppliedWrite => a !== undefined && a.deleted === true).length;
-      return gone ? { ...r, error: r.error + "; " + gone + " node(s) deleted before it cannot be brought back" } : r;
+      return gone ? { ...r, error: r.error + "; " + gone + " node(s) deleted before it cannot be brought back by the plugin (the designer's Cmd-Z in Figma takes back the whole batch, the deletes included)" } : r;
     }
   }
   // The nodes a keyed re-send no longer has (or built anew) go last, with the deletes, and the property definitions a
@@ -868,6 +881,26 @@ function keyedDeleteConflicts(targets: ReadonlyMap<number, TreeTarget>, deletes:
         break;
       }
     }
+  }
+  return out;
+}
+
+/** The first delete of a batch, by op index (undefined when it has none). */
+function firstDeleteIndex(deletes: ReadonlyMap<number, DeleteTarget>): number | undefined {
+  return [...deletes.keys()].sort((a, b) => a - b)[0];
+}
+
+/** A createTree placed in a section a delete of the same batch removes (it, or a section above it): deletes run last,
+ *  so the new frame would land and then go with it, the reply listing it as made. Refused up front. */
+function sectionDeleteConflicts(targets: ReadonlyMap<number, TreeTarget>, deletes: ReadonlyMap<number, DeleteTarget>, moves: ReadonlyMap<number, MoveTarget>): OpProblem[] {
+  const out: OpProblem[] = [];
+  if (!deletes.size) return out;
+  const gone = new Map<string, number>();
+  for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
+  for (const [i, t] of targets) {
+    const sec = t.dest.section ? t.dest.section.node : null;
+    const by = sec ? gone.get(sec.id) : undefined;
+    if (sec && by !== undefined) out.push({ index: i, op: "createTree", message: "it lands in section '" + sec.name + "' (" + sec.id + "), which ops[" + by + "] of this batch deletes (deletes run after every other op); drop one of the two" });
   }
   return out;
 }

@@ -734,7 +734,7 @@ export const cases: Case[] = [{
       variables: { [surface.id]: surface }, localStyles: { paint: [surfaceStyle] } } });
     const { api } = w;
     const created = { get length() { return w.alive().length; } };
-    // A move and a delete need nodes this session created: a frame holding two.
+    // A move and a delete of this session's own nodes (the designer's: test/harness/structure.ts): a frame holding two.
     const made = await api.applyWrites([{ op: "createTree", tree: { handle: "a", children: [{ handle: "b" }, { handle: "c" }] } }]);
     const h = made.applied[0]?.handles ?? {};
     const complete: { [K in WriteOpName]: WriteOp } = {
@@ -1565,7 +1565,7 @@ export const cases: Case[] = [{
       && good.change === "node 1:2: sets radius, fills, text; variables 'color/brand'; 1 raw value left unbound — the node, its kind and the names are checked against the file when applied; the values it replaces are kept, and put back if a later op of the batch fails");
   },
 }, {
-  name: "move and delete: only nodes this session created; deletes run last; a move is put back on failure",
+  name: "move and delete: the session's own nodes (the rest: test/harness/structure.ts); deletes run last; a move is put back on failure",
   async run() {
     const p = await patchWorld();
     const { w, h, node } = p;
@@ -1578,8 +1578,6 @@ export const cases: Case[] = [{
       const r = await w.api.applyWrites(ops);
       ok("[STRUCTURE] " + what + " (" + (r.error ?? "").split("\n")[0] + ")", r.ok === false && r.applied.length === 0 && re.test(r.error ?? ""));
     };
-    await refused([{ op: "delete", nodeId: "1:1" }], /node 'Existing A' \(1:1\): this plugin session did not create it/, "a node the session did not create cannot be deleted");
-    await refused([{ op: "move", nodeId: "1:1", parentId: id("box") }], /node 'Existing A' \(1:1\): this plugin session did not create it/, "…or moved");
     await refused([{ op: "move", nodeId: id("a"), parentId: id("a") }], /is the node itself/, "a node cannot move into itself");
     await refused([{ op: "move", nodeId: id("box"), parentId: id("a") }], /is inside the node/, "…or below itself");
     await refused([{ op: "move", nodeId: id("b"), parentId: id("a1") }], /is a TEXT, which cannot have children/, "a text cannot take children");
@@ -1599,17 +1597,22 @@ export const cases: Case[] = [{
     w.trap.clear();
     ok("[STRUCTURE] a failed batch returns a moved node to its parent and place", back.ok === false && back.restored?.[0]?.parentId === id("box")
       && parentOf(node("b", m))?.id === id("a") && kids(node("a", m))[0]?.id === id("b"));
-    // A node the designer put inside one the session created: the delete would take it too, so it is refused.
-    const existing = w.alive().length;
+    // A node the designer put inside one the session created: the delete takes it too, so the batch waits for the
+    // designer (decision 24; this world's designer approves at once), and the card counts it as theirs.
     const foreign = await w.figma.getNodeByIdAsync("1:2");
     const a = node("a", m);
     if (foreign && a && typeof a.appendChild === "function") (a.appendChild as (c: FakeNode) => void)(foreign);
-    await refused([{ op: "delete", nodeId: id("a") }], /holds 'Existing B' \(1:2\), which this plugin session did not create/, "a delete that would take a node the session did not create");
-    // A frame created into a node the same batch deletes would conflict; a frame created earlier is the session's own.
+    const cardsBefore = w.posted.filter((x) => x.type === "review").length;
+    const theirs = await w.api.applyWrites([{ op: "delete", nodeId: id("a") }]);
+    const card = w.posted.filter((x) => x.type === "review")[cardsBefore];
+    ok("[STRUCTURE] a delete that takes a node the session did not create waits for the designer, then runs",
+      theirs.ok === true && !!card && /it deletes 1 existing layer/.test(JSON.stringify(card)) && /Deletes 'A' and the 2 layers inside it \(an existing layer\)/.test(JSON.stringify(card))
+      && (await w.figma.getNodeByIdAsync(id("a"))) === null);
+    const existing = w.alive().length;
     const late = await w.api.applyWrites([{ op: "delete", nodeId: id("badge") }]);
     ok("[STRUCTURE] an instance the session created is deleted whole", late.ok === true && (await w.figma.getNodeByIdAsync(id("badge"))) === null && w.alive().length === existing - 1);
     ok("[STRUCTURE] the dry run says what a move and a delete do",
-      writeOpPreview({ op: "delete", nodeId: "1:2" }, 0).effect === "deletes" && /only a node this plugin session created/.test(writeOpPreview({ op: "delete", nodeId: "1:2" }, 0).change ?? "")
+      writeOpPreview({ op: "delete", nodeId: "1:2" }, 0).effect === "deletes" && /always waits for the designer's review/.test(writeOpPreview({ op: "delete", nodeId: "1:2" }, 0).change ?? "")
       && writeOpPreview({ op: "move", nodeId: "1:2", parentId: "1:3" }, 0).effect === "moves" && writeOpPreview({ op: "move", nodeId: "1:2" }, 0).invalid === "missing parentId");
     void h;
   },

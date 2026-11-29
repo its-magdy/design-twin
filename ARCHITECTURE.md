@@ -521,7 +521,8 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
 - The designer reviews the agent's writes (`figma-plugin/src/review.ts`, spec decision 18), on top of Allow edits.
   A batch waits on a card in the window when **Review each change first** is ticked (on when never set, saved like
   Allow edits, set only from the window), or — whatever the box says — when it edits a source (a variable, a style, a
-  main component), is a bulk change by rule (`patchWhere`, recounted on Apply), or takes the existing layers changed since the last approval over 25
+  main component), is a bulk change by rule (`patchWhere`, recounted on Apply), deletes a layer this session did not
+  create (spec decision 24), or takes the existing layers changed since the last approval over 25
   (`bridge/src/review-policy.ts`, pure; layers this session created do not count). It waits once the batch has
   resolved and before anything touches the file. The card lists the batch in plain words with old → new values
   (`bridge/src/review-card.ts`, over what `review-reads.ts` reads of the file), Show me (select and zoom: no undo
@@ -534,12 +535,15 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   answers, the agent withdraws it, no poll comes within 2 min of the last pending answer, after 15 min in all, or when
   Allow edits is unticked; anything but Apply or Keep refuses the batch with nothing changed. One card at a time: a
   second batch is refused at once, naming the waiting ticket. Only the window can answer a card or change the setting.
-- Destruction is limited to the session's own nodes. A write may create anywhere and overwrite the properties of any
-  node (`patch`), but `move` and `delete` work only on nodes this plugin session created
+- Destruction is limited (spec decision 24, `figma-plugin/src/structure.ts`). A write may create anywhere, overwrite the
+  properties of any node (`patch`), and `move` or `delete` a layer — never a page, a layer inside an instance, a locked
+  layer (or one inside or into a locked layer: a plugin could write through Figma's lock, so the write keeps it), a
+  main component or set the session did not create (nor a layer holding one), a variant out of its set, or more than
+  500 existing layers in one batch's deletes. A delete that takes a layer this plugin session did not create
   (`figma-plugin/src/session.ts`: an in-memory list, empty each time the plugin window opens, never written to the
-  file), and a delete is refused when anything below the node is not the session's own. The one exception is a keyed
-  `createTree` re-send (`figma-plugin/src/keyed.ts`): it removes nodes of its own earlier result that the new spec drops,
-  across sessions, because the result's nodes carry the key in this plugin's own plugin data; a node that holds a layer
+  file) always waits for the designer's review: the batch's put-back cannot undo it, only their Cmd-Z. A keyed
+  `createTree` re-send (`figma-plugin/src/keyed.ts`) removes, without that forced wait, the nodes of its own earlier
+  result that the new spec drops, across sessions, because the result's nodes carry the key in this plugin's own plugin data; a node that holds a layer
   without that key (the designer's) refuses the batch instead. A spec given by path (`treeFile`) is read by the MCP
   server, inside the directory it runs in, and reaches the plugin as an inline spec.
 - A copy (`createTree`'s `clone`, `figma-plugin/src/clones.ts`) reads any node of the file but changes none: the

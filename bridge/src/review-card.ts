@@ -25,7 +25,8 @@ import { isReactionList, reactionsText } from "./reaction-spec.ts";
 export interface OpRead {
   /** the layer, variable or style it changes, by name */
   name?: string;
-  /** a patch of a layer inside a main component, a component re-send: the component's name */
+  /** a patch of a layer inside a main component, a move into, out of or within one, a component re-send: the
+   *  component's name */
   component?: string;
   /** the value each field it sets holds now, in the spec's own vocabulary (a colour as "#rrggbb", fills as the spec's
    *  paints, an opacity as 0–1); a setVariable's by mode name */
@@ -38,6 +39,10 @@ export interface OpRead {
   updates?: string;
   /** move / createFrame / createText: the parent, by name */
   parent?: string;
+  /** delete: how many layers go with the one named (an instance is one layer), and how many of all it takes this plugin
+   *  session did not create */
+  inside?: number;
+  existing?: number;
   /** patchWhere: how many layers the rule matches, and how many on each page (in the file's order) */
   matched?: number;
   pages?: Array<{ page: string; count: number }>;
@@ -263,12 +268,23 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
       case "createText":
         lines.push({ head: "New text " + valueText("text", o.text || "") + (o.fontSize ? ", size " + o.fontSize : ""), rows: [], tail: r && r.parent ? "inside '" + r.parent + "'" : "on the current page", ops: [i] });
         return;
-      case "move":
-        lines.push({ head: "Moves " + (r && r.name ? "'" + r.name + "'" : "a layer") + (r && r.parent ? " into '" + r.parent + "'" : ""), rows: [], ops: [i] });
+      case "move": {
+        // Into, out of or within a main component: a source edit, with what follows it (its instances change too).
+        const tail = r && r.component !== undefined ? followTail(r) : undefined;
+        lines.push({ head: (r && r.component !== undefined ? "Main component '" + r.component + "': moves " : "Moves ") + (r && r.name ? "'" + r.name + "'" : "a layer") + (r && r.parent ? " into '" + r.parent + "'" : ""), rows: [], ...(tail ? { tail } : {}), ops: [i] });
         return;
-      case "delete":
-        lines.push({ head: "Deletes " + (r && r.name ? "'" + r.name + "'" : "a layer") + " and everything inside it", rows: [], tail: "cannot be put back from here", ops: [i] });
+      }
+      case "delete": {
+        // How many layers go with it, when the plugin read them (an instance counts as one); a layer the designer made
+        // (not this session's) is said to be theirs.
+        const inside = r && r.inside !== undefined ? (r.inside ? " and the " + plural(r.inside, "layer") + " inside it" : "") : " and everything inside it";
+        const theirs = r && r.existing ? " (" + (r.existing === 1 ? "an existing layer" : plural(r.existing, "existing layer")) + ")" : "";
+        // Inside a main component: its instances change too (a source edit), said first.
+        const follows = r && r.component !== undefined ? followTail(r) : undefined;
+        lines.push({ head: (r && r.component !== undefined ? "Main component '" + r.component + "': deletes " : "Deletes ") + (r && r.name ? "'" + r.name + "'" : "a layer") + inside + theirs, rows: [],
+          tail: (follows ? follows + "; " : "") + "cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
         return;
+      }
       case "createVariables": {
         const { summary } = checkCreateVariables(o);
         lines.push({ head: "Variables in collection '" + summary.collection + "': " + plural(summary.rows.length, "row"), rows: [], tail: "new names are created, names the file has are updated", ops: [i] });

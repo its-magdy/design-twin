@@ -32,7 +32,8 @@ src/
   clones.ts      createTree `clone`: a copy of an existing node with only its differences
   keyed.ts       a keyed spec re-sent: its earlier result updated in place (keyed-store.ts: what it keeps in plugin data)
   patch.ts       patch: an existing node's fields, by id
-  structure.ts   move / delete, only of nodes this session created (session.ts keeps the list)
+  structure.ts   move / delete of any layer, within limits; a delete of one this session did not create waits for review
+                 (session.ts keeps the list of what it created)
   sources.ts     setVariable / setStyle and a patch of a main component, and the dry run's writeImpact count
   variable-modes.ts  setVariableMode / clearVariableMode on a node
   reactions.ts   setReactions / setFlowStart / clearFlowStart: a layer's prototype interactions, a page's flow starts

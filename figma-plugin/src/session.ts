@@ -1,5 +1,6 @@
-// The nodes this plugin session created (docs/write-plane-spec.md decision 17: create anywhere, overwrite properties of
-// existing nodes, delete and reparent only nodes created in the same session).
+// The nodes this plugin session created (docs/write-plane-spec.md decisions 17 and 24: create anywhere, overwrite
+// properties of existing nodes, move and delete any layer within limits — a delete that takes a layer the session did
+// not create always waits for the designer, and the review counts only the layers the session did not create).
 //
 // A session is one run of the plugin: the set lives in the main thread's memory, so it starts empty each time the
 // plugin window opens and nothing about it is written to the file. Every node a write creates is recorded with all
@@ -21,14 +22,11 @@ export function createdThisSession(id: string): boolean {
   return created.has(id);
 }
 
-/** The first node at or below `node` (not inside an instance) this session did not create, or null when it created
- *  them all — a delete takes everything below a node with it, so all of it must be the session's own. */
-export function foreignBelow(node: BaseNode): BaseNode | null {
-  if (!created.has(node.id)) return node;
-  if (node.type === "INSTANCE" || !("children" in node)) return null;
-  for (const c of node.children) {
-    const f = foreignBelow(c);
-    if (f) return f;
-  }
-  return null;
+/** Every layer a delete of `node` takes, `node` first, an instance as one layer (its sublayers are its main
+ *  component's, and go with it). */
+export function layersTaken(node: BaseNode, out: BaseNode[] = []): BaseNode[] {
+  out.push(node);
+  if (node.type === "INSTANCE" || !("children" in node)) return out;
+  for (const c of node.children) layersTaken(c, out);
+  return out;
 }

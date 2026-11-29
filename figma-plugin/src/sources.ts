@@ -32,6 +32,7 @@ import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs
 import { errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { nodeById } from "./node-lookup";
+import { componentHolding, movedComponents } from "./structure";
 
 /** A setVariable whose variable, modes and values resolved. */
 export interface VariableTarget {
@@ -754,6 +755,19 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)
         const lib = libraryComponentProblem(nd);
         steps.push(lib ? { index, op: op.op, problem: lib } : { index, op: op.op, affects: { instances: await instancesOf(c, warn) } });
+        continue;
+      }
+      // A move into, out of or within a main component, or a delete inside one, changes its instances (structure.ts
+      // movedComponents, componentHolding): a source edit. Both components of a move count, each instance once.
+      if (op.op === "move" || op.op === "delete") {
+        let nd: BaseNode | null = null, pd: BaseNode | null = null;
+        try { nd = op.nodeId ? await nodeById(op.nodeId) : null; pd = op.op === "move" && op.parentId ? await nodeById(op.parentId) : null; } catch { nd = null; }
+        if (!nd || nd.type === "PAGE" || nd.type === "DOCUMENT") continue;
+        const mains = op.op === "move" ? (pd ? movedComponents({ node: nd, parent: pd }) : []) : [componentHolding(nd.parent)].filter((c): c is ComponentNode => c !== null);
+        if (!mains.length) continue;
+        const keep = new Set<string>();
+        for (const c of mains) await instancesOf(c, warn, keep);
+        steps.push({ index, op: op.op, affects: { instances: keep.size } });
         continue;
       }
       if (op.op === "setVariable" && op.variable) {

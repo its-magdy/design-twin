@@ -711,7 +711,7 @@ registerTool(
 );
 
 // What a figma_write batch WOULD do, without doing it. creates = additive; overwrites = replaces a property on a node
-// the user already has; moves / deletes = reparents / removes a node this plugin session created.
+// the user already has; moves / deletes = reparents / removes a layer (docs/write-plane-spec.md decision 24).
 // The op schema is the wire contract (commands.ts WriteOp) spelled in Zod: `op` is constrained to the
 // ops the plugin implements — rejected at the boundary rather than round-tripped — and the fields
 // each op reads are typed. `.passthrough()` keeps a stray extra field flowing (the plugin ignores it).
@@ -803,18 +803,36 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
       if (s.changedLayers !== undefined) step.changedLayers = s.changedLayers;
       // A rule: what it matches (per page, samples, the token a real run sends back).
       if (s.match) step.match = s.match;
+      // A delete: what it takes, and how many of those layers this plugin session did not create.
+      if (s.deletes) step.deletes = s.deletes;
     }
   }
   const review = settings.review;
   const wait = review ? (() => {
-    // A source edit: a variable or style edit, a patch the plugin counted followers for, a component re-sent in place.
-    const sourceEdits = steps.filter((s, i) => { const o = ops[i]; return !!o && (o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "createTree"))); }).length;
+    // A source edit: a variable or style edit, a patch or a move the plugin counted followers for (a layer in a main
+    // component), a component re-sent in place.
+    const sourceEdits = steps.filter((s, i) => { const o = ops[i]; return !!o && (o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "move" || o.op === "delete" || o.op === "createTree"))); }).length;
     const ids = new Set<string>();
     let follows = 0;
-    steps.forEach((s, i) => { const o = ops[i]; if (o && o.nodeId && s.effect !== "creates") ids.add(o.nodeId); if (s.affects) follows += (s.affects.nodes || 0) + (s.affects.instances || 0); if (s.changedLayers) follows += s.changedLayers; if (s.match) follows += s.match.total; });
+    // A delete the plugin counted: the layers it takes that this session did not create (each counts, and any makes the
+    // write wait). One it did not count is taken as one existing layer, so the dry run never says a delete goes straight
+    // through that the plugin would hold.
+    let existingDeletes = 0;
+    steps.forEach((s, i) => {
+      const o = ops[i];
+      if (o && o.op === "delete" && s.invalid === undefined && s.refusedByFile === undefined) {
+        const n = s.deletes ? s.deletes.existing : 1;
+        existingDeletes += n;
+        follows += n;
+        // A delete inside a main component: its instances follow too.
+        if (s.affects) follows += (s.affects.nodes || 0) + (s.affects.instances || 0);
+        return;
+      }
+      if (o && o.nodeId && s.effect !== "creates") ids.add(o.nodeId); if (s.affects) follows += (s.affects.nodes || 0) + (s.affects.instances || 0); if (s.changedLayers) follows += s.changedLayers; if (s.match) follows += s.match.total;
+    });
     // A bulk change by rule always waits, whatever it matches.
     const bulkByRule = ops.some((o) => o.op === "patchWhere");
-    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, layers: ids.size + follows, sinceApproval: review.layers });
+    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
   })() : null;
   const sourceNote = impact.asked
     ? impact.reply
@@ -861,8 +879,9 @@ async function readImpact(ops: WriteOp[], a: { client?: string | undefined } | u
   // So does a `bind: true` spec: only the file knows what its values bind to.
   // So does a keyed spec: only the file knows which of its layers a re-send changes (the review's count).
   // So does a rule: only the file knows what it matches.
-  if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || (o.op === "createTree" && (componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string"))))) return { asked: false, reply: null, why: "" };
-  // Only a patch that changes a main component is a source edit: the plugin says which, so every patch asks.
+  // So does a move or a delete: only the file knows whether it may go, and what a delete takes (and whose it is).
+  if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || o.op === "move" || o.op === "delete" || (o.op === "createTree" && (componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string"))))) return { asked: false, reply: null, why: "" };
+  // Only a patch (or a move) that changes a main component is a source edit: the plugin says which, so every patch asks.
   try {
     const p = pluginPresence(await route.listClients(), a && a.client);
     if (p.kind !== "one") return { asked: true, reply: null, why: p.kind === "none" ? "no plugin is connected" : "several plugins are connected; name one with `client`" };
@@ -963,10 +982,10 @@ registerTool(
       "seedTokens {file, collection?}: those tables from the project's tokens.dtcg.json or tokens.resolver.json | " +
       "setVariableMode {nodeId, collection, mode} / clearVariableMode {nodeId, collection}: a frame's variable mode | " +
       "setReactions {nodeId, reactions} / setFlowStart {nodeId, name} / clearFlowStart {nodeId}: a layer's prototype links (read form, replaced whole) and flow starts | " +
-      "move {nodeId, parentId, index?} / delete {nodeId}: only nodes this plugin session created | " +
+      "move {nodeId, parentId, index?} / delete {nodeId}: a layer, not a locked one or one inside an instance; deleting one this session did not create waits for the designer | " +
       "createFrame, createText, setFill, setText: one node or property per op. " +
       "The full spec and patch grammar is the designtwin plugin's design-in-figma skill (references/grammar.md); a refused batch names each offending field by path, with candidates for a name. " +
-      "Dry-run first (dryRun:true), show the user the preview, apply only after they agree, for anything that OVERWRITES (patch, patchWhere, setFill, setText, the mode, prototype and source ops) or re-sends a keyed createTree, a component or a create table. " +
+      "Dry-run first (dryRun:true), show the user the preview, apply only after they agree, for anything that OVERWRITES (patch, patchWhere, setFill, setText, the mode, prototype and source ops), moves or deletes, or re-sends a keyed createTree, a component or a create table. " +
       "The plugin's 'Allow edits' must be ticked by the designer (a dry run reports editsAllowed). A write may wait for their review (dry run: wouldWait): on {pending, ticket}, call figma_write {ticket} (not the ops) until it answers; cancel:true withdraws it.",
     inputSchema: {
       ...clientShape,

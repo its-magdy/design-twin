@@ -33,6 +33,7 @@ import { componentImpact } from "./component-build";
 import { keyedImpact } from "./keyed";
 import { createdThisSession } from "./session";
 import { bindImpact } from "./bind";
+import { structureImpact } from "./structure";
 import { resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -679,7 +680,13 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     setBatchPlan((await resolveCreateOps(ops)).plan);
     try { rules = await ruleImpact(ops); } finally { setBatchPlan(null); }
   }
-  const steps = [...sources.steps, ...creates.steps, ...components, ...binds, ...rules].sort((a, b) => a.index - b.index);
+  // A move or delete: refused by the file as it is (locked, in an instance, a main component the session did not
+  // create…), and what a delete takes — the layers this plugin session did not create make it wait (structure.ts).
+  const structure: WriteImpactStep[] = [];
+  if (ops.some((o) => o.op === "move" || o.op === "delete")) {
+    for (const st of await structureImpact(ops)) structure.push(st.problem !== undefined ? { index: st.index, op: st.op, problem: st.problem } : st.deletes ? { index: st.index, op: st.op, deletes: st.deletes } : { index: st.index, op: st.op });
+  }
+  const steps = [...sources.steps, ...creates.steps, ...components, ...binds, ...rules, ...structure].sort((a, b) => a.index - b.index);
   // A keyed re-send: how many existing layers it changes (keyed.ts), for the review's count — on the op's step when it
   // has one (a component spec's), else a step of its own.
   for (const k of await keyedImpact(ops, createdThisSession)) {

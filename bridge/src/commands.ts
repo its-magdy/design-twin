@@ -177,7 +177,7 @@ type WriteField = WriteStrField | "tree" | "set" | "where" | "variables" | "styl
  *  is one the plugin refuses before it touches the file, never one it half-applies. */
 interface WriteOpRow {
   /** creates = additive (a new node); overwrites = replaces a property on a node the user already has; moves =
-   *  reparents a node this plugin session created; deletes = removes one. */
+   *  reparents a layer; deletes = removes one (docs/write-plane-spec.md decision 24 says which). */
   effect: WriteEffect;
   /** The fields the op cannot run without. */
   required: readonly WriteField[];
@@ -262,6 +262,9 @@ export interface WritePreviewStep {
   /** a keyed createTree re-send, when a plugin answered the dry run: the existing layers it would change (writeImpact),
    *  the ones this plugin session created left out */
   changedLayers?: number;
+  /** delete, when a plugin answered the dry run: how many layers it takes and how many of them this plugin session did
+   *  not create (writeImpact) — any makes a real write wait for the designer */
+  deletes?: { layers: number; existing: number };
   /** the images its paints use, one line each: a file the server read ("photo.png: PNG 800×600, 41 kB"), or a hash the
    *  file must have (checked when the write runs) — figma_write's dry run (image-file.ts imagePreview) */
   images?: string[];
@@ -340,15 +343,15 @@ function rulePreview(o: WriteOp, index: number, missing: readonly string[]): Wri
   };
 }
 
-/** A move or delete op's preview: the change in one sentence. Whether the node was created this session is checked
- *  by the plugin (the preview reads no file). */
+/** A move or delete op's preview: the change in one sentence. What the node is, and whether this session created it,
+ *  is the plugin's to say (the preview reads no file; a dry run it answers gives a delete's `deletes`). */
 function structurePreview(o: WriteOp, index: number, missing: readonly string[]): WritePreviewStep {
   const base = { index, op: o.op, effect: WRITE_OPS[o.op].effect, target: o.nodeId || null };
   if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
-  const only = " — only a node this plugin session created (checked when applied)";
+  const rules = " — never a page, a layer inside an instance or a locked one (checked when applied)";
   const change = o.op === "delete"
-    ? `deletes node ${o.nodeId} and everything inside it${only}; deletes run after every other op of the batch has landed`
-    : `moves node ${o.nodeId} into ${o.parentId}${o.index !== undefined ? ` at index ${o.index}` : " as its last child"}${only}; put back if a later op fails`;
+    ? `deletes node ${o.nodeId} and everything inside it${rules}, nor a main component this plugin session did not create; deletes run after every other op of the batch has landed; one that takes a layer this plugin session did not create always waits for the designer's review, and only their Undo in Figma brings it back`
+    : `moves node ${o.nodeId} into ${o.parentId}${o.index !== undefined ? ` at index ${o.index}` : " as its last child"}${rules}; a variant stays in its set; put back if a later op fails`;
   return { ...base, change };
 }
 
@@ -789,6 +792,9 @@ export interface WriteImpactStep {
   changedLayers?: number;
   /** patchWhere: what the rule matches (counts per page, samples, the token) */
   match?: RuleMatch;
+  /** delete: how many layers it takes (the one named included, an instance as one) and how many of them this plugin
+   *  session did not create — a delete that takes one always waits for the designer (decision 24) */
+  deletes?: { layers: number; existing: number };
 }
 /** writeImpact's reply: the dry run's file-side half. `warnings`: pages that could not be read, so a count may be low. */
 export interface WriteImpactReply {

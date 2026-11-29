@@ -138,9 +138,9 @@ to your tokens; build-screen reads both, and drift-lint checks the component map
   alone won't run them.
 - **Writes are deliberately small.** `figma_write` creates screens and nodes, changes them, creates variables and
   styles as one table and changes this file's own variables, styles and main components, from a fixed set of ops, and
-  only after you tick **Allow edits** in the plugin window. It cannot yet create components, seed variables from your
-  code's tokens, place images, or change many screens by one rule. It moves and deletes only nodes it created: since
-  the plugin window opened, or in the earlier result of a spec it sends again under the same key.
+  only after you tick **Allow edits** in the plugin window. It moves and deletes layers within limits (never a locked one
+  or one inside an instance, and it never deletes a main component you made), and a delete of a layer it did not
+  create always waits for your review.
 - **Build checks vary by stack.** Web builds are measured node by node in Chromium. Native builds are rendered with
   the stack's own tools and compared as images. The generated Swift, Kotlin and Dart token files are not compiled in CI.
 

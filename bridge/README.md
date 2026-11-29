@@ -962,8 +962,8 @@ the current page):
 | `createTree` | `tree` (one nested node spec, below), or `treeFile` (a path to the same spec as a JSON file) | `page` (a page's exact name or id; the current page when absent), `section` (a section's exact name on that page, or its id: with no `page`, on whichever page holds it), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name; below), `bind` (`true`: the spec's raw values bound to the file's variables and text styles, below) |
 | `patch` | `nodeId`, `set` (the fields to change, below) | — |
 | `patchWhere` | `where` (a rule: `text`, `fill`, `variable`, `instanceOf`, `name`; every one given must hold), `set` (as a patch's) | `scope` (`"selection"`, `"page"` — the current page, the default — `"file"`, or page names or ids), `token` (the dry run's, needed above 25 matches; below) |
-| `move` | `nodeId`, `parentId` (a node this plugin session created, and its new parent) | `index` (its place among the new parent's children, 0 first; last when absent) |
-| `delete` | `nodeId` (a node this plugin session created) | — |
+| `move` | `nodeId`, `parentId` (a layer, and its new parent; limits below) | `index` (its place among the new parent's children, 0 first; last when absent) |
+| `delete` | `nodeId` (a layer, with everything inside it; limits below) | — |
 | `setVariable` | `variable` (a local variable's exact name, key or id), and `values` (mode name or modeId → value) or `value` (a collection with one mode) | — |
 | `setStyle` | `style` (a local paint, text or effect style's exact name, key or id), `set` (the fields to change, below) | — |
 | `createVariables` | `collection` (a local collection's exact name or id; made when the file has none), `variables` (rows `[name, type, …a value per mode]`, below) | `modes` (the mode names, in the order of each row's values; leave it out for a collection with one mode) |
@@ -1245,11 +1245,21 @@ carries `match: {total, pages: [{page, count}], samples (3), token, needsToken}`
 2000. Each match is checked and applied as a patch by id (a misfit refuses the batch, counted with a few named), it
 always waits for the designer's review, and the reply is `{matched, pages}`.
 
-`move` and `delete` work only on nodes this plugin session created — since the plugin window was opened, by
-`createFrame`, `createText` or `createTree` (with everything below them). A delete takes everything below the node,
-so it is refused when anything there was not created this session; a move is refused into the node itself, into an
-instance, or past the end of the new parent's children. An op that names a node a delete of the same batch removes is
-refused up front. The reply is `{id, parentId}` for a move and `{id, deleted: true}` for a delete.
+`move` and `delete` take any layer of the file, the designer's own included (one this plugin session did not create
+since its window was opened). A delete takes everything below the node; one that takes a layer this session did not
+create **always waits for the designer's review**, whatever "Review each change first" says, because the batch cannot
+put it back (only the designer's Undo in Figma can). Refused before anything runs, every problem listed: a page; a
+layer inside an instance (hide it with a patch `hidden: true`, or change the main component; an instance itself moves
+and deletes whole); a locked layer, one inside a locked layer, a move into one, and a delete of a layer holding one (a
+plugin could write through Figma's lock; the write keeps it); a delete of a main component, set or variant this session
+did not create, or of a layer holding one (its instances would lose it; moving one is fine); a variant moved out of its
+set, or a layer moved into a set (reordering a variant in its set is fine); a section moved into anything but a page or
+a section; deletes that take more than 500 layers this session did not create in one batch. A move is refused into the
+node itself, into an instance, or past the end of the new parent's children, and is put back if a later op fails. A
+move into, out of or within a main component changes its instances, so it waits as a source edit does. An
+op that names a node a delete of the same batch removes is refused up front; deletes run after every other op. The
+reply is `{id, parentId}` for a move and `{id, deleted: true}` for a delete. A dry run a plugin answers carries each
+delete's `deletes: {layers, existing}` and any refusal the file gives (`refusedByFile`).
 
 **Source edits** change a design-system source once, and Figma carries the change to everything that uses it: one op
 instead of one per node, and the nodes stay bound. Only this file's own sources can be changed: a variable, style or
@@ -1470,7 +1480,9 @@ resolves against the file then waits on a card in the window instead of running.
 - edits a source — `setVariable`, `setStyle`, or a `patch` of a main component (or a layer inside one): other layers follow it;
 - is a bulk change by rule (`patchWhere`); on Apply its matches are counted again, and the batch is refused when they
   are not the ones the card showed;
-- takes the existing layers changed since the designer's last approval over **25** (patched, moved or deleted, plus the
+- deletes a layer this plugin session did not create (with everything inside it): only the designer's Undo in Figma
+  brings it back, so the card says how many layers go and how many are theirs;
+- takes the existing layers changed since the designer's last approval over **25** (patched, moved or deleted — a delete counts every layer it takes — plus the
   layers and instances that follow a source edit; layers this plugin session created do not count; an approval starts
   the count again).
 

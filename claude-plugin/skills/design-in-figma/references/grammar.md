@@ -22,8 +22,8 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 the file; `client` names the file when several are connected (a connId, fileKey or part of the file name).
 
 A write may wait for the designer's review in the plugin window: always while **Review each change first** is on (the
-default), and even with it off for a source edit (`setVariable`, `setStyle`, a `patch` of a main component) or when the
-layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
+default), and even with it off for a source edit (`setVariable`, `setStyle`, a `patch` of a main component), a `patchWhere`, a
+`delete` that takes a layer this plugin session did not create, or when the layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
 at most 45 s; if they have not answered by then it returns `{pending: true, ticket, why, waited, note}`:
 
 - Call `figma_write {ticket}` again — not the ops — until it returns the write's result or a refusal. Tell the user
@@ -93,7 +93,8 @@ calls and can bind variables. A create with no `parentId` lands on the current p
   Read `applied` before a retry, so nothing is made twice.
 - A dry run: `{dryRun: true, creates, overwrites, moves?, deletes?, invalid, refusedByFile?, steps, editsAllowed,
   wouldWait?, waitReason?, waitingTicket?, note}`; each step has `effect`, `target`, a one-sentence `change`, `fields` (one row per field of a
-  patch or a style), `warnings`, `invalid` (every problem), for a source edit `affects` and `refusedByFile`, for a `patchWhere` `match` ([below](#patch-by-rule)), and for a
+  patch or a style), `warnings`, `invalid` (every problem), for a source edit `affects` and `refusedByFile`, for a `patchWhere` `match` ([below](#patch-by-rule)), for a `delete` `deletes: {layers, existing}`
+  (what it takes, and how many of those layers this plugin session did not create), and for a
   create table `plan: {create, update}` (the names it would make, and the ones the file has, updated in place). A
   `createTree` dry run reads nothing from the file: a keyed one is a `creates` step whose `change` says an existing
   result of that key would be updated in place, without listing what would change or be removed. A component spec
@@ -565,9 +566,25 @@ batch deletes, moves or removes from a keyed re-send is refused (wire it in a la
 
 ## Move and delete
 
-Only for nodes this plugin session created (`createFrame`, `createText`, `createTree`, with everything below them).
-A delete takes everything below the node and is refused when any of it is not the session's; deletes run last. A move
-is refused into the node itself, into an instance, or past the end of the new parent's children.
+`{op: "move", nodeId, parentId, index?}` and `{op: "delete", nodeId}` take any layer, the designer's own included. A
+delete takes everything below the node and runs after every other op. A delete that takes a layer this plugin session
+did not create (since its window opened) **always waits for the designer's review** and cannot be put back by the
+batch (only their Undo in Figma): dry-run it first, tell the user what goes, and send it on its own. A dry run a plugin
+answers gives each delete's `deletes: {layers, existing}`. A move is put back if a later op fails; one into, out of or
+within a main component changes its instances, so it waits for review as a source edit does.
+
+Refused before anything runs, every problem listed:
+- a page, or a layer inside an instance (hide it with a patch `hidden: true`, or patch the main component). An
+  instance itself moves and deletes whole.
+- a locked layer, one inside a locked layer, a move into one, and a delete of a layer that holds one: ask the designer
+  to unlock it in Figma.
+- a delete of a main component, set or variant this session did not create, or of a layer that holds one (its instances
+  would lose it). Moving one is fine.
+- a variant moved out of its set, or a layer moved into a set (reordering a variant within its set is fine); a section
+  moved into anything but a page or a section.
+- deletes that take more than 500 layers this session did not create in one batch.
+- a move into the node itself, into an instance, or past the end of the new parent's children; an op that names a node
+  a delete of the same batch removes.
 
 ## What a write cannot set yet
 
