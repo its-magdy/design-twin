@@ -15,6 +15,31 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { parseArgs as parseArgs2 } from "node:util";
 import { setTimeout as sleep7 } from "node:timers/promises";
 
+// design-to-code/probe-fonts.ts
+async function renderedFamilies(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const doc = await s.send("DOM.getDocument", { depth: 0 });
+    for (const p of paths) {
+      try {
+        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+        if (!q.nodeId) continue;
+        const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
+        const best = [...f.fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+        if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+      } catch {
+      }
+    }
+  } finally {
+    await s.detach().catch(() => void 0);
+  }
+  return out;
+}
+
 // design-to-code/probe-page.ts
 function collectCandidates(input) {
   const dt = window.__dt;
@@ -7988,6 +8013,22 @@ async function pass(page, log, o) {
       }
     }
     if (matches.some(({ spec }) => spec.drawnState === "hover")) await raf2(page);
+    if (o.tags) {
+      const texts2 = matches.flatMap(({ spec, m }) => {
+        const node = nodes.get(spec.nodeId);
+        return spec.type === "TEXT" && isMatch(m) && node && node.styles && typeof node.styles.fontFamily === "string" ? [{ node, path: m.path }] : [];
+      });
+      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts2.map((t) => t.path))]);
+      let swapped = 0;
+      for (const t of texts2) {
+        const d = drawn.get(t.path);
+        if (d && t.node.styles && d.family.toLowerCase() !== String(t.node.styles.fontFamily).toLowerCase()) {
+          t.node.styles.fontFamily = d.family;
+          swapped++;
+        }
+      }
+      if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks \u2014 as the capture wrote them`);
+    }
     await identifyAssets(nodes.values(), async (url) => {
       const res = await page.context().request.get(url, { timeout: ASSET_READ_MS });
       if (!res.ok()) throw new Error(`HTTP ${res.status()}`);

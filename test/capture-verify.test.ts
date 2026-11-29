@@ -19,6 +19,7 @@ import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { captureSpec, countNodes, type CapEl, type CapFont, type CapText, type CaptureDoc } from "../design-to-code/capture-spec.ts";
 import { PAGE_MAP_SCHEMA, captureOfRoot, isPageMap, pageMapTree, tagsFor, type PageMapNode } from "../design-to-code/capture-verify.ts";
 import { runAsync, type ProcResult } from "../design-to-code/proc.ts";
+import { buildExpectation } from "../design-to-code/verify-expect.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const SCRIPTS = path.join(ROOT, "claude-plugin", "scripts");
@@ -115,6 +116,27 @@ console.log("\npairing the written screen with the page:");
   check("a page map is read back; a wrong schema or a bad node is not one", isPageMap(pm) && !isPageMap({ ...pm, schema: "x" }) && !isPageMap({ ...pm, tree: { kind: "rect", path: null } }) && !isPageMap({ ...pm, tree: { kind: "frame", path: 3 } }));
 }
 
+// ---------------------------------------------------------------- what a capture check grades (verify-screen --expect --capture)
+console.log("\nthe expectation of a written capture:");
+{
+  // as a real export of a captured screen reads (seen live): a root with no auto-layout, whose layout Figma inferred
+  // (its padding the empty space below the children), and a hugging text whose box is Figma's metrics, its ink tighter
+  const root: IrNode = { id: "1:1", type: "FRAME", name: "t @1280", box: { w: 1280, h: 800, x: 0, y: 0 }, fills: [{ type: "solid", color: "#ffffff" }],
+    layout: { flexDirection: "column", gap: 24, padding: [0, 0, 446, 0], inferred: true },
+    children: [{ id: "1:2", type: "TEXT", name: "Title", text: "Garden planner", box: { w: 212, h: 34, x: 24, y: 24 }, renderBox: { x: 24.5, y: 30, w: 209.43, h: 22 }, autoResize: "width_and_height",
+      font: { family: "Inter", size: 28, weight: "Bold" }, fills: [{ type: "solid", color: "#111111" }] }] };
+  const doc: ScreenExport = { exportedAt: "2026-11-29T00:00:00Z", screen: "t @1280", page: "P", nodeId: "1:1", nodes: [root] };
+  const plain = buildExpectation([{ label: "t.json", doc }]);
+  const cap = buildExpectation([{ label: "t.json", doc }], { capture: true });
+  const rowOf = (e: typeof plain, id: string) => e.nodes.find((n) => n.nodeId === id);
+  check(`without --capture (design→code): unchanged — the inferred padding and the text box's width are graded (${JSON.stringify(rowOf(plain, "1:1")?.padding)}, ${rowOf(plain, "1:2")?.width})`,
+    same(rowOf(plain, "1:1")?.padding, [0, 0, 446, 0]) && rowOf(plain, "1:2")?.width === 212);
+  check(`with --capture: an inferred layout's padding and gap are not comparable, said why (${JSON.stringify(cap.notComparable.filter((g) => g.nodeId === "1:1").map((g) => g.field))})`,
+    rowOf(cap, "1:1")?.padding === undefined && rowOf(cap, "1:1")?.gap === undefined && cap.notComparable.some((g) => g.nodeId === "1:1" && g.field === "padding" && /inferred layout/.test(g.why)));
+  check(`…a hugging text is graded by its ink width (renderBox), its box listed (${rowOf(cap, "1:2")?.width} from ${rowOf(cap, "1:2")?.widthFrom})`,
+    rowOf(cap, "1:2")?.width === 209.43 && rowOf(cap, "1:2")?.widthFrom === "renderBox" && cap.notComparable.some((g) => g.nodeId === "1:2" && g.field === "width (text box)"));
+}
+
 // ---------------------------------------------------------------- the CLI
 const bun = async (script: string, args: string[], cwd: string, timeoutMs = 400_000): Promise<ProcResult> =>
   await runAsync(process.execPath, ["--no-install", "--no-env-file", path.join(SCRIPTS, script + ".js"), ...args], { cwd, timeoutMs }).done;
@@ -181,7 +203,9 @@ const sizedHtml = pageHtml.replace("body { margin: 0;", "html { width: 1280px; h
 const shiftedHtml = pageHtml.replace("<main>", "<main><div hidden></div>");
 // an <html> with a margin: the capture's coordinates start at the document's origin, not at <html>'s box
 const marginHtml = pageHtml.replace("body { margin: 0;", "html { margin: 30px; }\n  body { margin: 0;");
-const pages: Record<string, string> = { "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml, "/shifted": shiftedHtml, "/margin": marginHtml };
+// a CSS family the browser lacks: Chromium draws the next one, and the capture writes the one it drew
+const fontHtml = pageHtml.replace("font-family: Arial;", "font-family: \"No Such Face Xyz\", Arial;");
+const pages: Record<string, string> = { "/font": fontHtml, "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml, "/shifted": shiftedHtml, "/margin": marginHtml };
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? pageHtml, { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
@@ -361,6 +385,23 @@ async function e2e(): Promise<void> {
   const margin = await bun("capture-page", ["--verify", path.relative(project, marginFile)], project);
   check(`an <html> with a margin: passes, positions from the document's origin (exit ${margin.status}; ${JSON.stringify(reportOf(path.join(project, "design", "verify"), "margin__1280__2_1")?.deltas)})`,
     margin.status === 0 && /^PASS — /m.test(margin.stdout));
+
+  // a CSS family the browser lacks: measured by the font it drew (as the capture wrote it), not the missing one
+  const capFont = await bun("capture-page", ["--url", base + "font", "--name", "font", "--no-bind"], project);
+  const fontSpec = capFont.status === 0 ? readJson(path.join(project, "design", "capture", "font@1280.json")) as TreeNodeSpec : {};
+  const fontFile = path.join(dir, "font @1280__1_1.json");
+  fs.writeFileSync(fontFile, JSON.stringify(writtenExport(fontSpec, { x: 17000, y: 0 }, "1:")));
+  const fontRun = await bun("capture-page", ["--verify", path.relative(project, fontFile)], project);
+  const fontM = readJson(path.join(project, "design", "verify", "font__1280__1_1.measured.json")) as Measured;
+  check(`a CSS family the browser lacks: the texts are measured by the font drawn, and pass (exit ${fontRun.status}; ${JSON.stringify(reportOf(path.join(project, "design", "verify"), "font__1280__1_1")?.deltas?.slice(0, 2))})`,
+    fontRun.status === 0 && (fontM.notes ?? []).some((x) => /measured by the font Chromium drew them with/.test(x)));
+
+  // --project through a symlink (the MCP server names the export by its real path)
+  const linkProj = path.join(tmp, "project-link");
+  fs.symlinkSync(project, linkProj, "dir");
+  const viaLink = await bun("capture-page", ["--verify", fs.realpathSync(path.join(project, rel)), "--project", linkProj], tmp);
+  check(`--project through a symlink, the export by its real path: checked (exit ${viaLink.status}; ${viaLink.stderr.split("\n")[0] ?? ""})`, viaLink.status !== 2 && /^(PASS|NOT A PASS) — /m.test(viaLink.stdout));
+  fs.unlinkSync(linkProj);
 
   // --root html: the element captured, measured as the element (no canvas): an explicitly sized <html> passes
   const capHtml = await bun("capture-page", ["--url", base + "sized", "--root", "html", "--name", "sized", "--no-bind"], project);

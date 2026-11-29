@@ -239,7 +239,9 @@ export interface ExpectContext { path?: string; frame?: Partial<VerifyFrame> | n
   /** the plan declares this node a placeholder (deviations[] field "placeholder") */
   planPlaceholder?: boolean;
   /** how the parent sizes its width (absent = fixed, or no parent) — a fixed-width TEXT in a hug parent sizes it */
-  parentWidthMode?: IrNode["widthMode"] }
+  parentWidthMode?: IrNode["widthMode"];
+  /** ExpectOptions.capture */
+  capture?: boolean }
 /**
  * The spec row for one VISIBLE node, plus any design values the method cannot compare
  * (`notComparable`, each with a reason). `ctx` = { path, frame, inheritedState }.
@@ -249,7 +251,7 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const notComparable: NotComparable[] = [];
   const skip = (field: string, value: JsonValue, why: string): number => notComparable.push({ nodeId: n.id, name: n.name, field, value, why });
   const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || isPlaceholder(n));
-  const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
+  const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
   expectPaint(x);
@@ -275,7 +277,9 @@ interface NodeSpecCtx { n: IrNode; spec: VerifySpec; skip: (field: string, value
   /** an input placeholder (isPlaceholder, or the plan says so) — and "plan" when the plan is why */
   placeholder: boolean; placeholderFrom?: "plan";
   /** the parent's width sizing (ExpectContext.parentWidthMode) */
-  parentWidthMode?: IrNode["widthMode"] }
+  parentWidthMode?: IrNode["widthMode"];
+  /** ExpectOptions.capture */
+  capture?: boolean }
 /** the copy and how it renders (text, textCase) */
 function expectText({ n, spec, skip }: NodeSpecCtx): void {
   // `text` is where the producer writes a TEXT node's content (text.ts); the export never carries `characters`.
@@ -386,6 +390,14 @@ function expectLayout(x: NodeSpecCtx): void {
     if (g !== undefined) skip("gap", g, BAKED);
     const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.some((k) => typeof L[k] === "number") ? PAD_KEYS.map((k) => L[k]) : null;
     if (pad && pad.some((v) => typeof v === "number" && v !== 0)) skip("padding", pad.map((v) => (typeof v === "number" ? v : 0)), BAKED);
+  } else if (L && typeof L === "object" && x.capture && L.inferred) {
+    // verify after write: a frame the capture wrote without auto-layout, whose layout Figma inferred — its gap and padding
+    // are Figma's reading of where the children sit, which their positions are compared for instead
+    const INFERRED = "an inferred layout (the frame has no auto-layout): its gap and padding are a reading of the children's positions, which are compared instead";
+    const g = typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" ? L.itemSpacing : undefined;
+    if (g !== undefined) skip("gap", g, INFERRED);
+    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.some((k) => typeof L[k] === "number") ? PAD_KEYS.map((k) => L[k]) : null;
+    if (pad && pad.some((v) => typeof v === "number" && v !== 0)) skip("padding", pad.map((v) => (typeof v === "number" ? v : 0)), INFERRED);
   } else if (L && typeof L === "object") {
     expectGap(x, L);
     expectPadding(x, L);
@@ -462,7 +474,7 @@ function expectNominalOverflow({ n, spec }: NodeSpecCtx, box: Box): void {
   if (over.w || over.h) spec.nominalOverflow = over;
 }
 /** a TEXT's width (its box or its ink, or not comparable with why) and a line box taller than a fixed text box */
-function expectTextSize({ n, spec, skip, placeholder, parentWidthMode }: NodeSpecCtx, box: Box): void {
+function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }: NodeSpecCtx, box: Box): void {
   // a TEXT's width. Hug text (autoResize width_and_height) IS its box — compared with
   // the Range width, tolerance 1. Any other text box (fixed or fill width, height-auto) is wider than its words:
   // the build's element hugs the text, so the design's INK width (renderBox.w) is compared, tolerance textInk.
@@ -482,7 +494,12 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode }: NodeSpe
   if (sizesParent && (truncated || shadowed || (rb && num(rb.w)))) spec.boxWidth = box.w;
   if (placeholder) skip("width", box.w, "an input placeholder: its characters are not in the DOM (the placeholder attribute), so no Range measures their width");
   else if (truncated) skip("width", box.w, "truncated text (ellipsis / line clamp) the design truncates or wraps: a Range over it measures the full unclipped string, not the box");
-  else if (n.autoResize === "width_and_height") spec.width = box.w;
+  else if (n.autoResize === "width_and_height" && capture && rb && num(rb.w) && !shadowed) {
+    // verify after write: Figma sized the hugging box with its own font metrics; the words' ink is what both draw
+    spec.width = rb.w;
+    spec.widthFrom = "renderBox";
+    skip("width (text box)", box.w, "a hugging text box Figma sized with its own font metrics — the ink width (renderBox) is compared instead");
+  } else if (n.autoResize === "width_and_height") spec.width = box.w;
   else if (shadowed) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
   else if (rb && num(rb.w)) {
     spec.width = rb.w;
@@ -580,7 +597,12 @@ export interface ExpectOptions { index?: { layers: IndexRow[] } | null;
   colorProfile?: string | null;
   /** the screens' asset manifests (<Screen>.assets.json `files[]`), the other files of the export's assets/, and a reader
    *  of a file by its pointer. Absent = no asset identity is expected (an in-memory caller, or no manifest). */
-  assets?: { rows: ReadonlyArray<{ file: string; node?: string }>; others: readonly string[]; read: (pointer: string) => Uint8Array | null } | null }
+  assets?: { rows: ReadonlyArray<{ file: string; node?: string }>; others: readonly string[]; read: (pointer: string) => Uint8Array | null } | null;
+  /** verify after write (capture-page --verify, verify-screen --expect --capture): the design is a screen written from
+   *  the page, so what Figma computed for itself is not graded as designed — an inferred layout's gap and padding (a
+   *  reading of the children's positions, which are compared instead), and a hugging text's box (Figma's font metrics:
+   *  its ink width is compared, as a fixed-width text's is) */
+  capture?: boolean }
 
 // the OUTERMOST instances (no INSTANCE ancestor) of a screen's visible tree, by main component key, each indexed
 // by the visible NAME PATH from the instance root ("" = the root itself) → node id. A path that repeats inside the
@@ -725,6 +747,8 @@ interface HiddenTally { roots: Array<{ nodeId: string; name: string; path?: stri
  *  the walk read. Every collection is filled in place; screen, exportedAt and reference are the only fields set after
  *  expectBuildCtx() (the first input that states one wins). */
 interface ExpectBuild {
+  /** ExpectOptions.capture */
+  capture: boolean;
   assets: { of: (n: IrNode) => VerifySpec["assetIdentity"]; known: () => Record<string, string> } | null;
   nodes: VerifySpec[]; instances: VerifyInstance[]; interactions: VerifyInteraction[]; notComparable: NotComparable[]; hidden: HiddenTally;
   frames: Array<Partial<VerifyFrame>>; seen: Set<string>;
@@ -760,7 +784,7 @@ function expectBuildCtx(opts: ExpectOptions | null | undefined): ExpectBuild {
     nodes: [], instances: [], interactions: [], notComparable: [], hidden: { roots: [], ids: [], specsSkipped: 0, instancesSkipped: 0, interactionsSkipped: 0 },
     frames: [], seen: new Set<string>(), screen: undefined, exportedAt: undefined, reference: null,
     idsByFile: new Map(), rootsByFile: new Map(), interactionFile: new Map(), roots: [], referenceOf: new Map(), rootNodesByFile: new Map(), visibleById: new Map(),
-    index: opts && opts.index, readSibling, sibling, assets: assetIdentities(opts),
+    index: opts && opts.index, readSibling, sibling, assets: assetIdentities(opts), capture: !!(opts && opts.capture),
     plan: planAtExpect(opts && opts.plan),
   };
 }
@@ -843,7 +867,7 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
   const planPlaceholder = !!n.id && bx.plan.isPlaceholder(n.id);
   const { spec, notComparable: gaps } = expectNode(n, { path: c.path, frame: w.frame, ...ifDefined("inheritedState", inherited), ...ifDefined("frameId", w.frameId),
-    ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode) });
+    ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true } : {}) });
   spec.ancestorIds = ancestorIds;
   if (n.absolute) spec.absolute = true;
   const par = c.parent;

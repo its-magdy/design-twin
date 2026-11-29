@@ -25,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
 import { eagerImages, hideChildren, walkCapture, type WalkEl, type WalkOutput, type WalkRun } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
@@ -47,6 +47,7 @@ import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
+import { renderedFamilies } from "./probe-fonts.ts";
 import { PAGE_MAP_SCHEMA, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
@@ -242,8 +243,6 @@ const sides = (v: PValue | undefined): [number, number, number, number] => {
 const TRANSPARENT = /^(transparent|rgba\([^)]*,\s*0(?:\.0+)?\s*\))$/;
 const paint = (v: PValue | undefined): string | null => { const c = str(v).trim(); return c && !TRANSPARENT.test(c) ? c : null; };
 
-/** The face Chromium drew a text with: its family, and its PostScript name (which names its style). */
-interface Rendered { family: string; face: string }
 /** The weight and italic a face's PostScript name says (`Arial-BoldMT`, `Inter-SemiBoldItalic`), or null when it names
  *  none it knows. */
 export function faceStyle(face: string): { weight: number | null; italic: boolean } {
@@ -256,31 +255,6 @@ export function faceStyle(face: string): { weight: number | null; italic: boolea
   const hit = i < 0 ? undefined : table.find(([re]) => re.test(w));
   return { weight: hit ? hit[1] : null, italic };
 }
-/** The family Chromium drew each element's text with (CDP CSS.getPlatformFontsForNode: the face with the most glyphs), by
- *  path; an element CDP cannot find (inside a shadow root) is left out — its computed stack's first family is used. */
-async function renderedFamilies(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, Rendered>> {
-  const out = new Map<string, Rendered>();
-  if (!paths.length) return out;
-  const s = await context.newCDPSession(page);
-  try {
-    await s.send("DOM.enable");
-    await s.send("CSS.enable");
-    const doc = await s.send("DOM.getDocument", { depth: 0 });
-    for (const p of paths) {
-      try {
-        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
-        if (!q.nodeId) continue;
-        const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
-        const best = [...f.fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-        if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
-      } catch { /* not a CSS selector CDP resolves (a shadow root path): the computed stack is used */ }
-    }
-  } finally {
-    await s.detach().catch(() => undefined);
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------- images
 export interface Kept { bytes: Buffer; ext: "png" | "jpg" | "gif"; sha: string; w: number; h: number }
 const EXT = { PNG: "png", JPEG: "jpg", GIF: "gif" } as const;

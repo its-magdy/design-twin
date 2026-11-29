@@ -4872,6 +4872,31 @@ ${usage}`;
   exitCli(exitCode);
 }
 
+// design-to-code/probe-fonts.ts
+async function renderedFamilies(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const doc = await s.send("DOM.getDocument", { depth: 0 });
+    for (const p of paths) {
+      try {
+        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+        if (!q.nodeId) continue;
+        const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
+        const best = [...f.fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+        if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+      } catch {
+      }
+    }
+  } finally {
+    await s.detach().catch(() => void 0);
+  }
+  return out;
+}
+
 // design-to-code/capture-verify.ts
 var PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
 function pageMapTree(spec, paths) {
@@ -4972,8 +4997,15 @@ function verifyCapture(o) {
     console.error(`${o.tool}: ${msg}`);
     return 2;
   };
-  const exportAbs = path6.resolve(o.exportFile);
-  const exportRel = path6.relative(o.project, exportAbs).split(path6.sep).join("/");
+  const real = (p) => {
+    try {
+      return fs8.realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  const exportAbs = real(path6.resolve(o.exportFile));
+  const exportRel = path6.relative(real(o.project), exportAbs).split(path6.sep).join("/");
   if (exportRel.startsWith("..") || path6.isAbsolute(exportRel)) return fail(`--verify ${o.exportFile} is not inside --project (${o.project}): read the screen with writeToDisk into the project's design/export`);
   const r = readJson(exportAbs, anyJson);
   if ("error" in r) return fail(`--verify ${o.exportFile}: ${r.error}`);
@@ -5004,7 +5036,7 @@ function verifyCapture(o) {
 ${out}` : ""}`);
     return p.status !== null && p.status !== 0 ? p.status : 1;
   };
-  const expect = bun("verify-screen", ["--expect", exportRel], SCRIPT_MS);
+  const expect = bun("verify-screen", ["--expect", exportRel, "--capture"], SCRIPT_MS);
   const expected = /^(?:wrote |note {2})(.+?\.expected\.json)(?:$| is byte-identical|: only exportedAt changed)/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
   if (expect.status !== 0 || expected === void 0) return stopped("verify-screen --expect", expect);
   const probe = bun("verify-probe", [
@@ -5274,29 +5306,6 @@ function faceStyle(face) {
   ];
   const hit = i < 0 ? void 0 : table.find(([re]) => re.test(w));
   return { weight: hit ? hit[1] : null, italic };
-}
-async function renderedFamilies(context, page, paths) {
-  const out = /* @__PURE__ */ new Map();
-  if (!paths.length) return out;
-  const s = await context.newCDPSession(page);
-  try {
-    await s.send("DOM.enable");
-    await s.send("CSS.enable");
-    const doc = await s.send("DOM.getDocument", { depth: 0 });
-    for (const p of paths) {
-      try {
-        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
-        if (!q.nodeId) continue;
-        const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
-        const best = [...f.fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-        if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
-      } catch {
-      }
-    }
-  } finally {
-    await s.detach().catch(() => void 0);
-  }
-  return out;
 }
 var EXT = { PNG: "png", JPEG: "jpg", GIF: "gif" };
 function dataUrlBytes(u) {

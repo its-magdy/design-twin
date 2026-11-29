@@ -674,6 +674,15 @@ screens.
       document, and a transparent `<html>` with no image painted by
       `<body>`'s background when CSS propagates it there (not when either contains its paint or layout). A design→code
       check is measured as before, and so is a `--root` capture's root — that element, `<html>` included.
+    - **What Figma computed for itself is not graded as designed** (found live): `--verify` runs `--expect` with
+      `--capture`, which lists as not comparable an inferred layout's gap and padding (a frame the capture wrote without
+      auto-layout, whose layout Figma reads off the children — `padding: [0, 0, 446, 0]` on a page root with spare height;
+      the children's positions are compared instead) and grades a hugging text by its ink width (renderBox, the text-ink
+      tolerance), as a fixed-width text already is: Figma sizes the box with its own font metrics (212 px against
+      Chromium's 210.83 for a 28 px heading). And the probe measures a captured text by the family Chromium drew it with
+      (`probe-fonts.ts`, the capture's own reading): a CSS family the browser lacks is drawn with another, the capture
+      writes that one, and the page shows it (Arial drawn as Liberation Sans on Linux). A design→code check grades all
+      three as before.
     - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:
       true}`, whose index names the screen file): `capture-page --verify <export>`. It finds the capture by the root's
       name (`<name> @<width>`; `--name` and `--width` when renamed, `--url` when the page has moved), writes the tags

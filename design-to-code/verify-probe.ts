@@ -55,6 +55,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
+import { renderedFamilies } from "./probe-fonts.ts";
 import { collectCandidates, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
@@ -784,6 +785,21 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       }
     }
     if (matches.some(({ spec }) => spec.drawnState === "hover")) await raf2(page);
+    // a capture check (--tags): a text is measured by the family Chromium drew it with, as the capture wrote it (a CSS
+    // family the browser lacks is drawn with another: the page shows that one, and so does the written screen)
+    if (o.tags) {
+      const texts = matches.flatMap(({ spec, m }) => {
+        const node = nodes.get(spec.nodeId);
+        return spec.type === "TEXT" && isMatch(m) && node && node.styles && typeof node.styles.fontFamily === "string" ? [{ node, path: m.path }] : [];
+      });
+      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts.map((t) => t.path))]);
+      let swapped = 0;
+      for (const t of texts) {
+        const d = drawn.get(t.path);
+        if (d && t.node.styles && d.family.toLowerCase() !== String(t.node.styles.fontFamily).toLowerCase()) { t.node.styles.fontFamily = d.family; swapped++; }
+      }
+      if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
+    }
     await identifyAssets(nodes.values(), async (url) => {
       const res = await page.context().request.get(url, { timeout: ASSET_READ_MS });
       if (!res.ok()) throw new Error(`HTTP ${res.status()}`);

@@ -4682,7 +4682,7 @@ function expectNode(n, ctx = {}) {
   const notComparable = [];
   const skip = (field2, value, why) => notComparable.push({ nodeId: n.id, name: n.name, field: field2, value, why });
   const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || isPlaceholder(n));
-  const x = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" } : {} };
+  const x = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...ctx.capture ? { capture: true } : {}, ...placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" } : {} };
   expectText(x);
   expectFont(x);
   expectPaint(x);
@@ -4790,6 +4790,12 @@ function expectLayout(x) {
     if (g !== void 0) skip("gap", g, BAKED);
     const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.some((k) => typeof L[k] === "number") ? PAD_KEYS.map((k) => L[k]) : null;
     if (pad && pad.some((v) => typeof v === "number" && v !== 0)) skip("padding", pad.map((v) => typeof v === "number" ? v : 0), BAKED);
+  } else if (L && typeof L === "object" && x.capture && L.inferred) {
+    const INFERRED = "an inferred layout (the frame has no auto-layout): its gap and padding are a reading of the children's positions, which are compared instead";
+    const g = typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" ? L.itemSpacing : void 0;
+    if (g !== void 0) skip("gap", g, INFERRED);
+    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.some((k) => typeof L[k] === "number") ? PAD_KEYS.map((k) => L[k]) : null;
+    if (pad && pad.some((v) => typeof v === "number" && v !== 0)) skip("padding", pad.map((v) => typeof v === "number" ? v : 0), INFERRED);
   } else if (L && typeof L === "object") {
     expectGap(x, L);
     expectPadding(x, L);
@@ -4852,7 +4858,7 @@ function expectNominalOverflow({ n, spec }, box) {
   }
   if (over.w || over.h) spec.nominalOverflow = over;
 }
-function expectTextSize({ n, spec, skip, placeholder, parentWidthMode }, box) {
+function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }, box) {
   const rb = n.renderBox;
   const lines = typeof n.maxLines === "number" ? n.maxLines : 0;
   const truncSet = n.autoResize === "truncate" || n.truncate === true || lines > 0;
@@ -4862,7 +4868,11 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode }, box) {
   if (sizesParent && (truncated || shadowed || rb && num(rb.w))) spec.boxWidth = box.w;
   if (placeholder) skip("width", box.w, "an input placeholder: its characters are not in the DOM (the placeholder attribute), so no Range measures their width");
   else if (truncated) skip("width", box.w, "truncated text (ellipsis / line clamp) the design truncates or wraps: a Range over it measures the full unclipped string, not the box");
-  else if (n.autoResize === "width_and_height") spec.width = box.w;
+  else if (n.autoResize === "width_and_height" && capture && rb && num(rb.w) && !shadowed) {
+    spec.width = rb.w;
+    spec.widthFrom = "renderBox";
+    skip("width (text box)", box.w, "a hugging text box Figma sized with its own font metrics \u2014 the ink width (renderBox) is compared instead");
+  } else if (n.autoResize === "width_and_height") spec.width = box.w;
   else if (shadowed) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
   else if (rb && num(rb.w)) {
     spec.width = rb.w;
@@ -5068,6 +5078,7 @@ function expectBuildCtx(opts) {
     readSibling,
     sibling,
     assets: assetIdentities(opts),
+    capture: !!(opts && opts.capture),
     plan: planAtExpect(opts && opts.plan)
   };
 }
@@ -5146,7 +5157,8 @@ function visibleNode(bx, w, n, c) {
     ...ifDefined("inheritedState", inherited),
     ...ifDefined("frameId", w.frameId),
     ...planPlaceholder ? { planPlaceholder } : {},
-    ...ifDefined("parentWidthMode", c.parent?.widthMode)
+    ...ifDefined("parentWidthMode", c.parent?.widthMode),
+    ...bx.capture ? { capture: true } : {}
   });
   spec.ancestorIds = ancestorIds;
   if (n.absolute) spec.absolute = true;
@@ -9051,8 +9063,11 @@ function expectDirOf(out) {
 var planFor = (flagged, frameId) => choosePlan(flagged, plansFound(process.cwd(), frameId), frameId);
 function main(argv) {
   const USAGE = `usage:
-  ${scriptCmd("verify-screen")} --expect <screen.json>... [--out design/verify] [--variant <slug>] [--plan <plan.json>]
+  ${scriptCmd("verify-screen")} --expect <screen.json>... [--out design/verify] [--variant <slug>] [--plan <plan.json>] [--capture]
       writes <Layer>__<id>.expected.json \u2014 the design's own numbers, as data, for VISIBLE layers only.
+      --capture (capture-page --verify passes it): the design is a screen written from the page, so what Figma computed for
+      itself is listed as not comparable instead of graded \u2014 an inferred layout's gap and padding, a hugging text's box (its
+      ink width is compared, as a fixed-width text's is).
       The plan for this frame (--plan, else the one plan in design/plan/ that describes it) adds its interactions[]
       ({nodeId, trigger, expect: dialog|url|selector:<css>, destinationId?}) the export cannot carry; a row that cannot
       be graded is dropped with why. Their hash binds the expectation: change them \u2192 re-run --expect.
@@ -9151,6 +9166,7 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
     by: { type: "string" },
     plan: { type: "string" },
     "all-fields": { type: "boolean" },
+    capture: { type: "boolean" },
     status: { type: "string" },
     wait: { type: "string" },
     phase: { type: "string" },
@@ -9191,7 +9207,7 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
       console.error("pass --status or --wait, not both\n" + USAGE);
       return 2;
     }
-    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "plan", "all-fields", "record-plan"].filter((k) => flags[k] !== void 0);
+    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "plan", "all-fields", "record-plan", "capture"].filter((k) => flags[k] !== void 0);
     if (other.length || files.length) {
       console.error(`--${flags.status !== void 0 ? "status" : "wait"} takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}
 ` + USAGE);
@@ -9228,6 +9244,10 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
   for (const k of ["node", "field", "group", "reason", "by", "all-fields"]) if (flags[k] !== void 0 && !doAccept) {
     console.error(`--${k} only applies to --accept
 ` + USAGE);
+    return 2;
+  }
+  if (flags.capture !== void 0 && !doExpect) {
+    console.error("--capture only applies to --expect\n" + USAGE);
     return 2;
   }
   if (flags.variant !== void 0 && !doExpect) {
@@ -9338,7 +9358,8 @@ function expectMain(files, flags, USAGE) {
     ...planForExpect ? { plan: planForExpect } : {},
     readReference,
     colorProfile,
-    ...assetRows.length ? { assets: { rows: assetRows, others: assetsDir, read: readReference } } : {}
+    ...assetRows.length ? { assets: { rows: assetRows, others: assetsDir, read: readReference } } : {},
+    ...flags.capture ? { capture: true } : {}
   };
   const exp = buildExpectation(docs, Object.keys(expOpts).length ? expOpts : null);
   if (exp.nodes.some((n) => n.asset) && manifests.includes(null)) console.error("note  no <Screen>.assets.json beside a screen export \u2014 the identity of its assets is not checked; re-pull the screen with its assets");

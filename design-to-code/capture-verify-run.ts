@@ -40,8 +40,10 @@ const PROBE_MS = 300_000, SCRIPT_MS = 120_000;
 /** Runs the check and prints it; the exit is the compare's (0 the verdict passes, 1 not), or the step's that stopped it. */
 export function verifyCapture(o: VerifyCaptureOptions): number {
   const fail = (msg: string): number => { console.error(`${o.tool}: ${msg}`); return 2; };
-  const exportAbs = path.resolve(o.exportFile);
-  const exportRel = path.relative(o.project, exportAbs).split(path.sep).join("/");
+  // both real paths: the MCP server names the export by its resolved path (/private/tmp/… for /tmp/…)
+  const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return p; } };
+  const exportAbs = real(path.resolve(o.exportFile));
+  const exportRel = path.relative(real(o.project), exportAbs).split(path.sep).join("/");
   if (exportRel.startsWith("..") || path.isAbsolute(exportRel)) return fail(`--verify ${o.exportFile} is not inside --project (${o.project}): read the screen with writeToDisk into the project's design/export`);
   const r = readJson(exportAbs, anyJson);
   if ("error" in r) return fail(`--verify ${o.exportFile}: ${r.error}`);
@@ -74,7 +76,7 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
     return p.status !== null && p.status !== 0 ? p.status : 1;
   };
 
-  const expect = bun("verify-screen", ["--expect", exportRel], SCRIPT_MS);
+  const expect = bun("verify-screen", ["--expect", exportRel, "--capture"], SCRIPT_MS);
   // the verify scripts print to stderr; an expectation kept as it was (the same export re-read) is named by its note
   const expected = /^(?:wrote |note {2})(.+?\.expected\.json)(?:$| is byte-identical|: only exportedAt changed)/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
   if (expect.status !== 0 || expected === undefined) return stopped("verify-screen --expect", expect);

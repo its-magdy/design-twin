@@ -109,8 +109,11 @@ const planFor = (flagged: { file: string; plan: Plan } | undefined, frameId: str
 export function main(argv: string[]): number | Promise<number> {
   const USAGE =
     "usage:\n" +
-    `  ${scriptCmd("verify-screen")} --expect <screen.json>... [--out design/verify] [--variant <slug>] [--plan <plan.json>]\n` +
+    `  ${scriptCmd("verify-screen")} --expect <screen.json>... [--out design/verify] [--variant <slug>] [--plan <plan.json>] [--capture]\n` +
     "      writes <Layer>__<id>.expected.json — the design's own numbers, as data, for VISIBLE layers only.\n" +
+    "      --capture (capture-page --verify passes it): the design is a screen written from the page, so what Figma computed for\n" +
+    "      itself is listed as not comparable instead of graded — an inferred layout's gap and padding, a hugging text's box (its\n" +
+    "      ink width is compared, as a fixed-width text's is).\n" +
     "      The plan for this frame (--plan, else the one plan in design/plan/ that describes it) adds its interactions[]\n" +
     "      ({nodeId, trigger, expect: dialog|url|selector:<css>, destinationId?}) the export cannot carry; a row that cannot\n" +
     "      be graded is dropped with why. Their hash binds the expectation: change them → re-run --expect.\n" +
@@ -194,7 +197,7 @@ export function main(argv: string[]): number | Promise<number> {
   const OPTIONS = {
     out: { type: "string" }, interactions: { type: "string" }, against: { type: "string" }, force: { type: "boolean" }, expect: { type: "boolean" }, compare: { type: "boolean" }, variant: { type: "string" },
     accept: { type: "boolean" }, node: { type: "string" }, field: { type: "string" }, group: { type: "string" }, reason: { type: "string" }, by: { type: "string" }, plan: { type: "string" },
-      "all-fields": { type: "boolean" },
+      "all-fields": { type: "boolean" }, capture: { type: "boolean" },
     status: { type: "string" }, wait: { type: "string" }, phase: { type: "string" }, run: { type: "string" }, "new-run": { type: "boolean" }, detail: { type: "string" },
     dir: { type: "string" }, publish: { type: "string" }, timeout: { type: "string" }, stall: { type: "string" }, interval: { type: "string" },
     "record-plan": { type: "boolean" }, migrate: { type: "boolean" }, apply: { type: "boolean" },
@@ -217,7 +220,7 @@ export function main(argv: string[]): number | Promise<number> {
   const runFlags = ["phase", "run", "new-run", "detail", "dir", "publish", "timeout", "stall", "interval"] as const;
   if (flags.status !== undefined || flags.wait !== undefined) {
     if (flags.status !== undefined && flags.wait !== undefined) { console.error("pass --status or --wait, not both\n" + USAGE); return 2; }
-    const other = (["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "plan", "all-fields", "record-plan"] as const).filter((k) => flags[k] !== undefined);
+    const other = (["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "plan", "all-fields", "record-plan", "capture"] as const).filter((k) => flags[k] !== undefined);
     if (other.length || files.length) { console.error(`--${flags.status !== undefined ? "status" : "wait"} takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}\n` + USAGE); return 2; }
     if (flags.wait !== undefined) {
       const bad = (["phase", "new-run", "detail", "publish", "by"] as const).filter((k) => flags[k] !== undefined);
@@ -234,6 +237,7 @@ export function main(argv: string[]): number | Promise<number> {
   if ([doExpect, doCompare, doAccept].filter(Boolean).length !== 1) { console.error("pass exactly one of --expect / --compare / --accept\n" + USAGE); return 2; }
   for (const k of ["node", "field", "group", "reason", "by", "all-fields"] as const) if (flags[k] !== undefined && !doAccept) { console.error(`--${k} only applies to --accept\n` + USAGE); return 2; }
   // a variant is named once, when its expectation is written: --compare, the probe and --status read it from the set's name
+  if (flags.capture !== undefined && !doExpect) { console.error("--capture only applies to --expect\n" + USAGE); return 2; }
   if (flags.variant !== undefined && !doExpect) { console.error("--variant only applies to --expect (the set's name carries it after that)\n" + USAGE); return 2; }
   if (doAccept) return acceptMain(files, flags, USAGE);
   if (interactionsFile !== undefined && !doCompare) { console.error("--interactions only applies to --compare\n" + USAGE); return 2; }
@@ -257,7 +261,7 @@ function write(doExpect: boolean, base: string | undefined, obj: unknown, md?: s
 
 /** `--expect <screen.json>... [--out <dir>] [--variant <slug>] [--plan <plan.json>]`: writes <dir>/<Layer>__<id>[.<slug>].expected.json
  *  (buildExpectation) — the set named by the frame's node, never by the caller — says what it replaced, and notes the last run beside it. */
-function expectMain(files: string[], flags: { out?: string | undefined; plan?: string | undefined; variant?: string | undefined }, USAGE: string): number {
+function expectMain(files: string[], flags: { out?: string | undefined; plan?: string | undefined; variant?: string | undefined; capture?: boolean | undefined }, USAGE: string): number {
   const { out, plan: planFlag, variant } = flags;
   const firstFile = files[0];
   if (firstFile === undefined) { console.error("--expect needs at least one screen export\n" + USAGE); return 2; }
@@ -316,7 +320,7 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
   const assetRows = manifests.flatMap((m) => m?.files ?? []);
   const assetsDir = (() => { try { return fs.readdirSync(path.join(exportRoot, "assets")).map((f) => `assets/${f}`); } catch { return []; } })();
   const expOpts: ExpectOptions = { ...(ix.indexed || layers.length ? { index: { layers }, readSibling } : {}), ...(planForExpect ? { plan: planForExpect } : {}), readReference, colorProfile,
-    ...(assetRows.length ? { assets: { rows: assetRows, others: assetsDir, read: readReference } } : {}) };
+    ...(assetRows.length ? { assets: { rows: assetRows, others: assetsDir, read: readReference } } : {}), ...(flags.capture ? { capture: true } : {}) };
   const exp = buildExpectation(docs, Object.keys(expOpts).length ? expOpts : null);
   if (exp.nodes.some((n) => n.asset) && manifests.includes(null)) console.error("note  no <Screen>.assets.json beside a screen export — the identity of its assets is not checked; re-pull the screen with its assets");
   const pi = exp.planInteractions;
