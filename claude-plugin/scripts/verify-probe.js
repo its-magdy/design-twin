@@ -6117,23 +6117,23 @@ function prepareVisual(exp, root) {
   if (ri.colorProfile !== void 0) notes.push(`the reference's colour profile is ${ri.colorProfile} \u2014 colours are compared as raw samples, without colour management (a colour difference may be the profile's)`);
   return { ok: true, ref: ri, bytes, frameSize: { w: fw, h: fh }, notes };
 }
-function selectAll(sel) {
-  let list = [];
-  try {
-    list = Array.from(document.querySelectorAll(sel));
-  } catch {
-    list = [];
-  }
-  if (list.length) return list;
-  let el = null;
-  try {
-    el = window.__dt ? window.__dt.find(sel) : null;
-  } catch {
-    el = null;
-  }
-  return el ? [el] : [];
-}
 function readFrame(arg) {
+  const selectAll = (sel) => {
+    let list = [];
+    try {
+      list = Array.from(document.querySelectorAll(sel));
+    } catch {
+      list = [];
+    }
+    if (list.length) return list;
+    let el = null;
+    try {
+      el = window.__dt ? window.__dt.find(sel) : null;
+    } catch {
+      el = null;
+    }
+    return el ? [el] : [];
+  };
   let count = 0, rect = null;
   const de = document.documentElement, b = document.body;
   if (arg.selector !== null) {
@@ -6151,6 +6151,22 @@ function readFrame(arg) {
   return { count, rect, doc: { w: Math.max(de.scrollWidth, b ? b.scrollWidth : 0), h: Math.max(de.scrollHeight, b ? b.scrollHeight : 0) }, token: String(window.__dtProbeDoc || "") };
 }
 function readBuilt(arg) {
+  const selectAll = (sel) => {
+    let list = [];
+    try {
+      list = Array.from(document.querySelectorAll(sel));
+    } catch {
+      list = [];
+    }
+    if (list.length) return list;
+    let el = null;
+    try {
+      el = window.__dt ? window.__dt.find(sel) : null;
+    } catch {
+      el = null;
+    }
+    return el ? [el] : [];
+  };
   const out = [];
   for (const n of arg.nodes) {
     try {

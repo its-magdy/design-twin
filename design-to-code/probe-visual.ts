@@ -85,19 +85,19 @@ declare const scrollY: number;
 declare const window: PageWindow;
 
 interface FrameRead { count: number; rect: Rect4 | null; doc: { w: number; h: number }; token: string }
-/** The elements a selector names: a CSS selector's matches, else the one element a page path (page-runtime.ts) names —
- *  a pair from the capture's page map is reported by its path, which may run through a shadow root. */
-function selectAll(sel: string): PageElement[] {
-  let list: PageElement[] = [];
-  try { list = Array.from(document.querySelectorAll(sel)); } catch { list = []; }
-  if (list.length) return list;
-  let el: PageElement | null = null;
-  try { el = window.__dt ? window.__dt.find(sel) : null; } catch { el = null; }
-  return el ? [el] : [];
-}
 /** The frame's document rect (when its selector matches exactly one element), the document's scroll size, the doc token.
  *  `canvas` (a whole-page capture, verify-probe --tags): <html> is the canvas, at the document's origin. */
 function readFrame(arg: { selector: string | null; canvas?: boolean }): FrameRead {
+  // SELF-CONTAINED (sent to the page alone): a CSS selector's matches, else the one element a page path names (a pair
+  // from the capture's page map is reported by its path, which may run through a shadow root)
+  const selectAll = (sel: string): PageElement[] => {
+    let list: PageElement[] = [];
+    try { list = Array.from(document.querySelectorAll(sel)); } catch { list = []; }
+    if (list.length) return list;
+    let el: PageElement | null = null;
+    try { el = window.__dt ? window.__dt.find(sel) : null; } catch { el = null; }
+    return el ? [el] : [];
+  };
   let count = 0, rect: Rect4 | null = null;
   const de = document.documentElement, b = document.body;
   if (arg.selector !== null) {
@@ -113,6 +113,15 @@ function readFrame(arg: { selector: string | null; canvas?: boolean }): FrameRea
 }
 /** Frame-relative CSS rects of the measured nodes whose selector still matches exactly one element. */
 function readBuilt(arg: { nodes: Array<{ id: string; selector: string }>; frame: { x: number; y: number } }): Array<{ id: string; rect: Rect4 }> {
+  // SELF-CONTAINED: as readFrame's
+  const selectAll = (sel: string): PageElement[] => {
+    let list: PageElement[] = [];
+    try { list = Array.from(document.querySelectorAll(sel)); } catch { list = []; }
+    if (list.length) return list;
+    let el: PageElement | null = null;
+    try { el = window.__dt ? window.__dt.find(sel) : null; } catch { el = null; }
+    return el ? [el] : [];
+  };
   const out: Array<{ id: string; rect: Rect4 }> = [];
   for (const n of arg.nodes) {
     try {
