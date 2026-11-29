@@ -396,12 +396,15 @@ async function e2e(): Promise<void> {
   check(`a CSS family the browser lacks: the texts are measured by the font drawn, and pass (exit ${fontRun.status}; ${JSON.stringify(reportOf(path.join(project, "design", "verify"), "font__1280__1_1")?.deltas?.slice(0, 2))})`,
     fontRun.status === 0 && (fontM.notes ?? []).some((x) => /measured by the font Chromium drew them with/.test(x)));
 
-  // --project through a symlink (the MCP server names the export by its real path)
-  const linkProj = path.join(tmp, "project-link");
-  fs.symlinkSync(project, linkProj, "dir");
-  const viaLink = await bun("capture-page", ["--verify", fs.realpathSync(path.join(project, rel)), "--project", linkProj], tmp);
-  check(`--project through a symlink, the export by its real path: checked (exit ${viaLink.status}; ${viaLink.stderr.split("\n")[0] ?? ""})`, viaLink.status !== 2 && /^(PASS|NOT A PASS) — /m.test(viaLink.stdout));
-  fs.unlinkSync(linkProj);
+  // --project through a symlink (the MCP server names the export by its real path: /tmp is /private/tmp on macOS) — a
+  // POSIX case; a Windows directory link is not what the server resolves, so it is not run there
+  if (process.platform !== "win32") {
+    const linkProj = path.join(tmp, "project-link");
+    fs.symlinkSync(project, linkProj, "dir");
+    const viaLink = await bun("capture-page", ["--verify", fs.realpathSync(path.join(project, rel)), "--project", linkProj], tmp);
+    check(`--project through a symlink, the export by its real path: checked (exit ${viaLink.status}; ${viaLink.stderr.split("\n")[0] ?? ""})`, viaLink.status !== 2 && /^(PASS|NOT A PASS) — /m.test(viaLink.stdout));
+    fs.unlinkSync(linkProj);
+  }
 
   // --root html: the element captured, measured as the element (no canvas): an explicitly sized <html> passes
   const capHtml = await bun("capture-page", ["--url", base + "sized", "--root", "html", "--name", "sized", "--no-bind"], project);
