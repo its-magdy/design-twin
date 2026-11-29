@@ -379,7 +379,7 @@ export interface ProbeOptions {
   /** --tags: the element each path names carries that id in the collect pass (capture-verify.ts) — nothing is set on the
    *  page; `document`: the capture was the whole page, whose root is the canvas (MeasureInput.canvas); `result` what the
    *  measured pass found */
-  tags?: { list: Array<{ nodeId: string; path: string }>; document: boolean; result?: { found: number; missing: string[] } };
+  tags?: { list: Array<{ nodeId: string; path: string }>; document: boolean; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
 }
 
 // ---------------------------------------------------------------- reaching the screen (goto, --steps, --ready)
@@ -678,11 +678,17 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
     const collected: CollectOutput = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...(o.tags ? { pathTags: o.tags.list } : {}) });
-    if (o.tags && collected.pathTags) o.tags.result = collected.pathTags;
+    if (o.tags && collected.pathTags) o.tags.result = { found: collected.pathTags.found, missing: collected.pathTags.missing };
+    // the page's own tags (its attributes): the foreign-tag census and the behaviour units' fingerprint read those
+    const domTagged = collected.pathTags ? collected.pathTags.domTagged : collected.tagged;
     const frames = new Map<string, ResolvedFrame | null>();
     frameIn.forEach((f, i) => {
       const tagged = collected.tagged.filter((c) => c.dt === f.nodeId);
-      frames.set(f.nodeId, resolveFrame(f, tagged, (collected.frames[f.nodeId] || { sized: [] }).sized, collected.viewport, i === 0));
+      const fr = resolveFrame(f, tagged, (collected.frames[f.nodeId] || { sized: [] }).sized, collected.viewport, i === 0);
+      // a whole-page capture's root paired with <html>: the frame is the canvas, at the document's origin (an <html> with
+      // a margin is not where the capture's coordinates start)
+      const canvasRoot = o.tags && o.tags.document && collected.pathTags && fr && fr.via === "tag" && tagged.some((c) => c.mapped && c.tag === "html" && c.path === fr.path);
+      frames.set(f.nodeId, canvasRoot && fr && collected.pathTags ? { ...fr, rect: { x: 0, y: 0, w: collected.pathTags.canvas.w, h: collected.pathTags.canvas.h } } : fr);
     });
     const expectedIds = new Set<string>([...specs.map((s) => s.nodeId), ...(exp.instances || []).map((i) => i.nodeId), ...hiddenIds]);
     const pool = buildPool(collected, specs, expectedIds, frames, frameIn[0]?.nodeId ?? null);
@@ -694,7 +700,12 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       }
     }
 
-    const matches: Array<{ spec: VerifySpec; m: Match | NoMatch }> = specs.map((spec) => ({ spec, m: chooseMatch(spec, pool, { position: o.position }) }));
+    // --tags: a paired layer whose element the page map's path no longer names is not looked for by text or position
+    const lost = new Map((o.tags?.result?.missing ?? []).map((t) => [t.nodeId, t.path]));
+    const matches: Array<{ spec: VerifySpec; m: Match | NoMatch }> = specs.map((spec) => {
+      const gone = lost.get(spec.nodeId);
+      return { spec, m: gone !== undefined ? { nodeId: spec.nodeId, why: `the capture's page map pairs it with ${gone}, which names no element on the page now — capture the page again` } : chooseMatch(spec, pool, { position: o.position }) };
+    });
     // one element, one spec (five rows' identical dates all landed on one cell)
     const claimed = claimOnce(matches.map(({ m }) => m));
     matches.forEach((x, i) => { const c = claimed[i]; if (c) x.m = c; });
@@ -801,11 +812,11 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       components,
       png,
       notes,
-      tagsNotInExpectation: foreignTags(collected.tagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
+      tagsNotInExpectation: foreignTags(domTagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
       page: pageOverflow,
       url: reachedUrl,
       // the page's own tags: the behaviour units read the page's attributes (the page map's pairs are this pass's only)
-      visibleTags: [...new Set(collected.tagged.flatMap((c) => (c.dt !== null && !c.mapped && c.flags.box && c.flags.visible && !c.flags.inClosedDialog ? [c.dt] : [])))],
+      visibleTags: [...new Set(domTagged.flatMap((c) => (c.dt !== null && c.flags.box && c.flags.visible && !c.flags.inClosedDialog ? [c.dt] : [])))],
     };
   } catch (e) {
     if (e instanceof NavigatedError || e instanceof UnreachableError || e instanceof BrowserGoneError || e instanceof StepError) throw e;
@@ -1306,7 +1317,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     const tagged = probeOpts.tags?.result;
     if (tags !== null && tagged) {
       notes.push(`--tags ${(path.relative(process.cwd(), path.resolve(f.tags ?? "")) || f.tags || "").split(path.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` +
-        (tagged.missing.length ? ` — ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : ""));
+        (tagged.missing.length ? ` — ${tagged.missing.length} path(s) name no element on the page now, those layers not measured (first: ${tagged.missing.slice(0, 3).map((t) => t.path).join(", ")})` : ""));
     }
     // the browser phases share one session: each unit reached like the measurement pass, each phase its share of --max-time
     const session = openSession(browser, { viewport, timeout, initScript: INIT_SCRIPT, deadline: runDeadline,
@@ -1316,7 +1327,10 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     let driven: InteractionEvidence[] | null = null, driveNote: string | null = null;
     /** the browser stopped answering while driving: no behaviour, and it is killed at once (no capped close steps to wait for) */
     let wedged = false;
-    const rows = run.kind === "ok" ? drivable(expectation) : [];
+    // a capture check (--tags) drives nothing: the drive finds openers by the page's own attributes, which name another
+    // build's layers if any — the designed interactions read as not probed
+    const rows = run.kind === "ok" && tags === null ? drivable(expectation) : [];
+    if (tags !== null && run.kind === "ok" && drivable(expectation).length) notes.push(`--tags: the designed interactions are not driven in a capture check (the drive finds openers by the page's own data-dt-node) — they read as not probed`);
     if (rows.length) {
       try {
         // The drive's own budget (its evidence never depends on the behaviour checks). The drive returns by its budget +
@@ -1343,7 +1357,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
       else {
         visualCap = await captureVisual(session, {
           ref: prep.ref, frame: fr0 ? { nodeId: fr0.nodeId, selector: fr0.selector, via: fr0.via, rect: fr0.rect } : null,
-          frameSize: prep.frameSize, nodes: run.result.nodes, budgetMs: session.budget("visual"),
+          frameSize: prep.frameSize, nodes: run.result.nodes, budgetMs: session.budget("visual"), ...(tags !== null && tags.document ? { canvas: true } : {}),
         });
       }
     }

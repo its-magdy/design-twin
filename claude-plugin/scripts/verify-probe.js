@@ -32,7 +32,7 @@ function collectCandidates(input) {
     mappedIds.add(t.nodeId);
     const e = dt.find(t.path);
     if (e && !mapped.has(e)) mapped.set(e, t.nodeId);
-    else if (!e) missingPaths.push(t.path);
+    else if (!e) missingPaths.push(t);
   }
   const tagOf = (e) => {
     const m = mapped.get(e);
@@ -103,10 +103,19 @@ function collectCandidates(input) {
     ctx.fillRect(0, 0, 1, 1);
     return (ctx.getImageData(0, 0, 1, 1).data[3] ?? 255) / 255;
   };
-  const tagEls = Array.from(document.querySelectorAll("[data-dt-node]")).filter((e) => tagOf(e) !== null && !mapped.has(e));
-  for (const e of mapped.keys()) tagEls.push(e);
-  tagEls.sort((a, b) => (orderOf.get(a) ?? -1) - (orderOf.get(b) ?? -1));
+  const physical = Array.from(document.querySelectorAll("[data-dt-node]"));
+  let tagEls = physical;
+  if (input.pathTags) {
+    const docOrder = /* @__PURE__ */ new Map();
+    [document.documentElement, ...Array.from(document.documentElement.querySelectorAll("*"))].forEach((e, i) => docOrder.set(e, i));
+    tagEls = [...physical.filter((e) => tagOf(e) !== null && !mapped.has(e)), ...mapped.keys()];
+    tagEls.sort((a, b) => (docOrder.get(a) ?? -1) - (docOrder.get(b) ?? -1));
+  }
   const tagged = tagEls.map((e) => cand(e, false));
+  const canvasOf = () => {
+    const de = document.documentElement;
+    return { w: Math.max(de.getBoundingClientRect().width, de.scrollWidth, de.clientWidth), h: Math.max(de.getBoundingClientRect().height, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) };
+  };
   const frames = {};
   for (const f of input.frames) {
     const sized = [];
@@ -182,7 +191,16 @@ function collectCandidates(input) {
     text,
     placeholders,
     positions,
-    ...input.pathTags ? { pathTags: { found: mapped.size, missing: missingPaths } } : {}
+    ...input.pathTags ? { pathTags: {
+      found: mapped.size,
+      missing: missingPaths,
+      domTagged: physical.map((e) => {
+        const c = { ...cand(e, false), dt: e.getAttribute("data-dt-node") };
+        delete c.mapped;
+        return c;
+      }),
+      canvas: canvasOf()
+    } } : {}
   };
 }
 function measureElements(input) {
@@ -571,7 +589,7 @@ function measureElements(input) {
           const de = document.documentElement, canvas = input.canvas === true && el === de;
           const w = canvas ? Math.max(rect.w, de.scrollWidth, de.clientWidth) : rect.w;
           const h = canvas ? Math.max(rect.h, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) : rect.h;
-          put(k, r2(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
+          put(k, r2(k === "width" ? w : k === "height" ? h : canvas ? 0 : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
         case "opacity":
@@ -6099,29 +6117,44 @@ function prepareVisual(exp, root) {
   if (ri.colorProfile !== void 0) notes.push(`the reference's colour profile is ${ri.colorProfile} \u2014 colours are compared as raw samples, without colour management (a colour difference may be the profile's)`);
   return { ok: true, ref: ri, bytes, frameSize: { w: fw, h: fh }, notes };
 }
+function selectAll(sel) {
+  let list = [];
+  try {
+    list = Array.from(document.querySelectorAll(sel));
+  } catch {
+    list = [];
+  }
+  if (list.length) return list;
+  let el = null;
+  try {
+    el = window.__dt ? window.__dt.find(sel) : null;
+  } catch {
+    el = null;
+  }
+  return el ? [el] : [];
+}
 function readFrame(arg) {
   let count = 0, rect = null;
+  const de = document.documentElement, b = document.body;
   if (arg.selector !== null) {
-    try {
-      const list = document.querySelectorAll(arg.selector);
-      count = list.length;
-      const el = list.item(0);
-      if (count === 1 && el) {
-        const r = el.getBoundingClientRect();
-        rect = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
-      }
-    } catch {
-      count = 0;
+    const list = selectAll(arg.selector);
+    count = list.length;
+    const el = list[0];
+    if (count === 1 && el && arg.canvas && el === de) {
+      const r = de.getBoundingClientRect();
+      rect = { x: 0, y: 0, w: Math.max(r.width, de.scrollWidth, de.clientWidth), h: Math.max(r.height, de.scrollHeight, b ? b.scrollHeight : 0, de.clientHeight) };
+    } else if (count === 1 && el) {
+      const r = el.getBoundingClientRect();
+      rect = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
     }
   }
-  const de = document.documentElement, b = document.body;
   return { count, rect, doc: { w: Math.max(de.scrollWidth, b ? b.scrollWidth : 0), h: Math.max(de.scrollHeight, b ? b.scrollHeight : 0) }, token: String(window.__dtProbeDoc || "") };
 }
 function readBuilt(arg) {
   const out = [];
   for (const n of arg.nodes) {
     try {
-      const list = document.querySelectorAll(n.selector), el = list.item(0);
+      const list = selectAll(n.selector), el = list[0];
       if (list.length !== 1 || !el) continue;
       const r = el.getBoundingClientRect();
       out.push({ id: n.id, rect: { x: r.left + scrollX - arg.frame.x, y: r.top + scrollY - arg.frame.y, w: r.width, h: r.height } });
@@ -6142,7 +6175,7 @@ async function captureVisual(session, o) {
       const notes = [];
       const fr = o.frame;
       const sel = fr && fr.via !== "viewport" ? fr.selector : null;
-      const read2 = await page.evaluate(readFrame, { selector: sel });
+      const read2 = await page.evaluate(readFrame, { selector: sel, ...o.canvas ? { canvas: true } : {} });
       let origin;
       if (!fr) {
         origin = { x: 0, y: 0 };
@@ -7810,11 +7843,14 @@ async function pass(page, log, o) {
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
     const collected = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...o.tags ? { pathTags: o.tags.list } : {} });
-    if (o.tags && collected.pathTags) o.tags.result = collected.pathTags;
+    if (o.tags && collected.pathTags) o.tags.result = { found: collected.pathTags.found, missing: collected.pathTags.missing };
+    const domTagged = collected.pathTags ? collected.pathTags.domTagged : collected.tagged;
     const frames = /* @__PURE__ */ new Map();
     frameIn.forEach((f, i) => {
       const tagged = collected.tagged.filter((c) => c.dt === f.nodeId);
-      frames.set(f.nodeId, resolveFrame(f, tagged, (collected.frames[f.nodeId] || { sized: [] }).sized, collected.viewport, i === 0));
+      const fr = resolveFrame(f, tagged, (collected.frames[f.nodeId] || { sized: [] }).sized, collected.viewport, i === 0);
+      const canvasRoot = o.tags && o.tags.document && collected.pathTags && fr && fr.via === "tag" && tagged.some((c) => c.mapped && c.tag === "html" && c.path === fr.path);
+      frames.set(f.nodeId, canvasRoot && fr && collected.pathTags ? { ...fr, rect: { x: 0, y: 0, w: collected.pathTags.canvas.w, h: collected.pathTags.canvas.h } } : fr);
     });
     const expectedIds = /* @__PURE__ */ new Set([...specs.map((s) => s.nodeId), ...(exp.instances || []).map((i) => i.nodeId), ...hiddenIds]);
     const pool = buildPool(collected, specs, expectedIds, frames, frameIn[0]?.nodeId ?? null);
@@ -7825,7 +7861,11 @@ async function pass(page, log, o) {
         pool.collect = { ...pool.collect, positions: more.positions };
       }
     }
-    const matches = specs.map((spec) => ({ spec, m: chooseMatch(spec, pool, { position: o.position }) }));
+    const lost = new Map((o.tags?.result?.missing ?? []).map((t) => [t.nodeId, t.path]));
+    const matches = specs.map((spec) => {
+      const gone2 = lost.get(spec.nodeId);
+      return { spec, m: gone2 !== void 0 ? { nodeId: spec.nodeId, why: `the capture's page map pairs it with ${gone2}, which names no element on the page now \u2014 capture the page again` } : chooseMatch(spec, pool, { position: o.position }) };
+    });
     const claimed = claimOnce(matches.map(({ m }) => m));
     matches.forEach((x, i) => {
       const c = claimed[i];
@@ -7944,11 +7984,11 @@ async function pass(page, log, o) {
       components,
       png,
       notes,
-      tagsNotInExpectation: foreignTags(collected.tagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
+      tagsNotInExpectation: foreignTags(domTagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
       page: pageOverflow,
       url: reachedUrl,
       // the page's own tags: the behaviour units read the page's attributes (the page map's pairs are this pass's only)
-      visibleTags: [...new Set(collected.tagged.flatMap((c) => c.dt !== null && !c.mapped && c.flags.box && c.flags.visible && !c.flags.inClosedDialog ? [c.dt] : []))]
+      visibleTags: [...new Set(domTagged.flatMap((c) => c.dt !== null && c.flags.box && c.flags.visible && !c.flags.inClosedDialog ? [c.dt] : []))]
     };
   } catch (e) {
     if (e instanceof NavigatedError || e instanceof UnreachableError || e instanceof BrowserGoneError || e instanceof StepError) throw e;
@@ -8474,7 +8514,7 @@ ${USAGE}`);
     if (gateNote !== null) notes.push(gateNote);
     const tagged = probeOpts.tags?.result;
     if (tags !== null && tagged) {
-      notes.push(`--tags ${(path13.relative(process.cwd(), path13.resolve(f.tags ?? "")) || f.tags || "").split(path13.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : ""));
+      notes.push(`--tags ${(path13.relative(process.cwd(), path13.resolve(f.tags ?? "")) || f.tags || "").split(path13.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now, those layers not measured (first: ${tagged.missing.slice(0, 3).map((t) => t.path).join(", ")})` : ""));
     }
     const session = openSession(browser, {
       viewport,
@@ -8487,7 +8527,8 @@ ${USAGE}`);
     });
     let driven2 = null, driveNote2 = null;
     let wedged = false;
-    const rows = run2.kind === "ok" ? drivable(expectation) : [];
+    const rows = run2.kind === "ok" && tags === null ? drivable(expectation) : [];
+    if (tags !== null && run2.kind === "ok" && drivable(expectation).length) notes.push(`--tags: the designed interactions are not driven in a capture check (the drive finds openers by the page's own data-dt-node) \u2014 they read as not probed`);
     if (rows.length) {
       try {
         ({ driven: driven2, driveNote: driveNote2, wedged } = driveOutcome(await driveInteractions(session, { rows, budgetMs: session.budget("drive") })));
@@ -8514,7 +8555,8 @@ ${USAGE}`);
           frame: fr0 ? { nodeId: fr0.nodeId, selector: fr0.selector, via: fr0.via, rect: fr0.rect } : null,
           frameSize: prep2.frameSize,
           nodes: run2.result.nodes,
-          budgetMs: session.budget("visual")
+          budgetMs: session.budget("visual"),
+          ...tags !== null && tags.document ? { canvas: true } : {}
         });
       }
     }

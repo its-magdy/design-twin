@@ -653,8 +653,11 @@ screens.
       the match and the compare run unchanged: every paired layer is matched by its tag, reported by its page path.
       Nothing is set on the page, so its CSS and scripts never see the pairing, and an attribute of the page naming one
       of the paired ids (a leftover of another build) is not read. The measured file's notes say the pairs came from the
-      page map, not the code. The designed interactions are not driven on a captured screen (the drive finds openers by
-      the page's own attributes): any the designer added in Figma read as not probed.
+      page map, not the code; the foreign-tag census and the behaviour units' fingerprint read the page's own attributes,
+      as before. A paired layer whose path names no element now (the page changed since the capture) is not looked for by
+      text or position: it is not measured, and the check is no pass ("capture again"). The designed interactions are not
+      driven in a capture check (the drive finds openers by the page's own attributes, which may name another build's
+      layers): any the designer added in Figma read as not probed.
     - **What the shapes no longer agree on is not paired**, and said so: where a layer's kind, a frame's name or the
       number of children differs (the designer added, removed, retyped, renamed or moved a layer since), that subtree is
       left to the probe's own rules and counted on both sides ("not paired: 3 layer(s) of the file, 2 of the capture …
@@ -666,7 +669,9 @@ screens.
       headline follows as `compare: …`.
     - **The document's root is the canvas.** A whole-page capture's root is the document (`<html>`, at the page's
       origin), its scroll extent and at least the viewport. For such a capture (the tags file's `document`) the probe
-      measures `<html>` so (`probe-page.ts` `canvas`): its size as the capture's walker sizes the document, and a transparent `<html>` with no image painted by
+      measures `<html>` so (`probe-page.ts` `canvas`): at the document's origin whatever margin `<html>` has (the frame's
+      rect, the root's own x/y and the visual capture's window alike), its size as the capture's walker sizes the
+      document, and a transparent `<html>` with no image painted by
       `<body>`'s background when CSS propagates it there (not when either contains its paint or layout). A design→code
       check is measured as before, and so is a `--root` capture's root — that element, `<html>` included.
     - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:

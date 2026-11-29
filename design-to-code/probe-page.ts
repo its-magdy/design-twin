@@ -92,8 +92,9 @@ export interface CollectOutput {
   placeholders: Record<string, Candidate[]>;
   /** per --position node id: the innermost elements at that box */
   positions: Record<string, Candidate[]>;
-  /** --tags: how many paths named an element, and the paths that name none now */
-  pathTags?: { found: number; missing: string[] };
+  /** --tags: how many paths named an element, the pairs whose path names none now, the page's own tagged elements (its
+   *  attributes, as the behaviour units read them) and the canvas (the document's scroll extent, at least the viewport) */
+  pathTags?: { found: number; missing: Array<{ nodeId: string; path: string }>; domTagged: Candidate[]; canvas: { w: number; h: number } };
 }
 
 /**
@@ -113,11 +114,11 @@ export function collectCandidates(input: CollectInput): CollectOutput {
   // --tags: the page map's pairs, by element; an attribute naming a mapped id is the page's own leftover, never read
   const mapped = new Map<PageElement, string>();
   const mappedIds = new Set<string>();
-  const missingPaths: string[] = [];
+  const missingPaths: Array<{ nodeId: string; path: string }> = [];
   for (const t of input.pathTags || []) {
     mappedIds.add(t.nodeId);
     const e = dt.find(t.path);
-    if (e && !mapped.has(e)) mapped.set(e, t.nodeId); else if (!e) missingPaths.push(t.path);
+    if (e && !mapped.has(e)) mapped.set(e, t.nodeId); else if (!e) missingPaths.push(t);
   }
   const tagOf = (e: PageElement): string | null => {
     const m = mapped.get(e);
@@ -170,10 +171,20 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     return (ctx.getImageData(0, 0, 1, 1).data[3] ?? 255) / 255;
   };
 
-  const tagEls = Array.from(document.querySelectorAll("[data-dt-node]")).filter((e) => tagOf(e) !== null && !mapped.has(e));
-  for (const e of mapped.keys()) tagEls.push(e);
-  tagEls.sort((a, b) => (orderOf.get(a) ?? -1) - (orderOf.get(b) ?? -1));
+  const physical = Array.from(document.querySelectorAll("[data-dt-node]"));
+  let tagEls = physical;
+  if (input.pathTags) {
+    // the page map's pairs among the page's own tags, in document order (<html> and <head> included)
+    const docOrder = new Map<PageElement, number>();
+    [document.documentElement, ...Array.from(document.documentElement.querySelectorAll("*"))].forEach((e, i) => docOrder.set(e, i));
+    tagEls = [...physical.filter((e) => tagOf(e) !== null && !mapped.has(e)), ...mapped.keys()];
+    tagEls.sort((a, b) => (docOrder.get(a) ?? -1) - (docOrder.get(b) ?? -1));
+  }
   const tagged = tagEls.map((e) => cand(e, false));
+  const canvasOf = (): { w: number; h: number } => {
+    const de = document.documentElement;
+    return { w: Math.max(de.getBoundingClientRect().width, de.scrollWidth, de.clientWidth), h: Math.max(de.getBoundingClientRect().height, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) };
+  };
 
   const frames: CollectOutput["frames"] = {};
   for (const f of input.frames) {
@@ -247,7 +258,9 @@ export function collectCandidates(input: CollectInput): CollectOutput {
   }
 
   return { viewport: { w: innerWidth, h: innerHeight, scrollX, scrollY }, tagged, frames, text, placeholders, positions,
-    ...(input.pathTags ? { pathTags: { found: mapped.size, missing: missingPaths } } : {}) };
+    ...(input.pathTags ? { pathTags: { found: mapped.size, missing: missingPaths,
+      domTagged: physical.map((e) => { const c: Candidate = { ...cand(e, false), dt: e.getAttribute("data-dt-node") }; delete c.mapped; return c; }),
+      canvas: canvasOf() } } : {}) };
 }
 
 // ---------------------------------------------------------------- measuring
@@ -650,7 +663,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           const de = document.documentElement, canvas = input.canvas === true && el === de;
           const w = canvas ? Math.max(rect.w, de.scrollWidth, de.clientWidth) : rect.w;
           const h = canvas ? Math.max(rect.h, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) : rect.h;
-          put(k, r2(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
+          // (the canvas starts at the document's origin, whatever margin <html> has)
+          put(k, r2(k === "width" ? w : k === "height" ? h : canvas ? 0 : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
         case "opacity": put(k, px(cs.getPropertyValue("opacity")), "no computed opacity"); break;

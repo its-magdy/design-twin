@@ -38,7 +38,7 @@ import { resolveInside } from "../bridge/src/export-reader.ts";
 import { firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind, pwFirstLine } from "./pw-errors.ts";
 import { EXPORT_DIR, VERIFY_DIR } from "../bridge/src/project-layout.ts";
-import type { PageDocument, PageWindow } from "./page-dom.ts";
+import type { PageDocument, PageElement, PageWindow } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- caps
 const FONTS_CAP_MS = 5_000;
@@ -85,18 +85,30 @@ declare const scrollY: number;
 declare const window: PageWindow;
 
 interface FrameRead { count: number; rect: Rect4 | null; doc: { w: number; h: number }; token: string }
-/** The frame's document rect (when its selector matches exactly one element), the document's scroll size, the doc token. */
-function readFrame(arg: { selector: string | null }): FrameRead {
+/** The elements a selector names: a CSS selector's matches, else the one element a page path (page-runtime.ts) names —
+ *  a pair from the capture's page map is reported by its path, which may run through a shadow root. */
+function selectAll(sel: string): PageElement[] {
+  let list: PageElement[] = [];
+  try { list = Array.from(document.querySelectorAll(sel)); } catch { list = []; }
+  if (list.length) return list;
+  let el: PageElement | null = null;
+  try { el = window.__dt ? window.__dt.find(sel) : null; } catch { el = null; }
+  return el ? [el] : [];
+}
+/** The frame's document rect (when its selector matches exactly one element), the document's scroll size, the doc token.
+ *  `canvas` (a whole-page capture, verify-probe --tags): <html> is the canvas, at the document's origin. */
+function readFrame(arg: { selector: string | null; canvas?: boolean }): FrameRead {
   let count = 0, rect: Rect4 | null = null;
-  if (arg.selector !== null) {
-    try {
-      const list = document.querySelectorAll(arg.selector);
-      count = list.length;
-      const el = list.item(0);
-      if (count === 1 && el) { const r = el.getBoundingClientRect(); rect = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; }
-    } catch { count = 0; }
-  }
   const de = document.documentElement, b = document.body;
+  if (arg.selector !== null) {
+    const list = selectAll(arg.selector);
+    count = list.length;
+    const el = list[0];
+    if (count === 1 && el && arg.canvas && el === de) {
+      const r = de.getBoundingClientRect();
+      rect = { x: 0, y: 0, w: Math.max(r.width, de.scrollWidth, de.clientWidth), h: Math.max(r.height, de.scrollHeight, b ? b.scrollHeight : 0, de.clientHeight) };
+    } else if (count === 1 && el) { const r = el.getBoundingClientRect(); rect = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; }
+  }
   return { count, rect, doc: { w: Math.max(de.scrollWidth, b ? b.scrollWidth : 0), h: Math.max(de.scrollHeight, b ? b.scrollHeight : 0) }, token: String(window.__dtProbeDoc || "") };
 }
 /** Frame-relative CSS rects of the measured nodes whose selector still matches exactly one element. */
@@ -104,7 +116,7 @@ function readBuilt(arg: { nodes: Array<{ id: string; selector: string }>; frame:
   const out: Array<{ id: string; rect: Rect4 }> = [];
   for (const n of arg.nodes) {
     try {
-      const list = document.querySelectorAll(n.selector), el = list.item(0);
+      const list = selectAll(n.selector), el = list[0];
       if (list.length !== 1 || !el) continue;
       const r = el.getBoundingClientRect();
       out.push({ id: n.id, rect: { x: r.left + scrollX - arg.frame.x, y: r.top + scrollY - arg.frame.y, w: r.width, h: r.height } });
@@ -134,6 +146,8 @@ export interface CaptureOptions {
   nodes: Array<{ nodeId: string; selector?: string; selectorCount?: number }>;
   /** the capture's share (session.budget("visual")), in ms from now */
   budgetMs: number;
+  /** a whole-page capture's check (verify-probe --tags): a frame root on <html> is the canvas, at the document's origin */
+  canvas?: boolean;
 }
 
 /** One capped capture, as a session unit: a fresh page at the reference's scale. Never throws: a failure, a load or the
@@ -149,7 +163,7 @@ export async function captureVisual(session: ProbeSession<unknown>, o: CaptureOp
       const notes: string[] = [];
       const fr = o.frame;
       const sel = fr && fr.via !== "viewport" ? fr.selector : null;
-      const read = await page.evaluate(readFrame, { selector: sel });
+      const read = await page.evaluate(readFrame, { selector: sel, ...(o.canvas ? { canvas: true } : {}) });
       let origin: { x: number; y: number };
       if (!fr) { origin = { x: 0, y: 0 }; notes.push("no frame root was measured — the capture starts at the page's origin"); }
       else if (fr.via === "viewport") origin = { x: 0, y: 0 };

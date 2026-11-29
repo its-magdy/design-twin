@@ -86,22 +86,28 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
 
+  // paths of the page map that name no element on the page now (the page changed since the capture): those layers
+  // were not measured — paired in the file, but not on the page
+  const mDoc = readJson(path.join(o.project, ...measured.split("/")), anyJson);
+  const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n): n is string => typeof n === "string") : [];
+  const lostN = Number(/— (\d+) path\(s\) name no element on the page now/.exec(mNotes.join("\n"))?.[1] ?? 0);
   const reportRel = expected.replace(/\.expected\.json$/, ".report.json");
   const rDoc = readJson(path.join(o.project, ...reportRel.split("/")), anyJson);
   const compareVerdict = "doc" in rDoc && isJsonObject(rDoc.doc) && typeof rDoc.doc.verdict === "string" ? rDoc.doc.verdict : null;
   // the capture check's own verdict: the compare's, unless the shapes part — a layer of the capture the file no longer
   // has leaves no row in the compare to fail, so its report alone may say pass
   const parted = tagging.partings.length > 0;
-  const passes = compare.status === 0 && !parted;
-  const verdict = parted ? "fail (the file and the capture part)" : compare.status === 0 ? "pass" : "fail";
+  const passes = compare.status === 0 && !parted && lostN === 0;
+  const verdict = parted ? "fail (the file and the capture part)" : lostN ? "fail (the page changed since the capture)" : compare.status === 0 ? "pass" : "fail";
   const verdictRel = `${o.outRel}/${name}@${width}.verify.json`;
   writeFileAtomic(path.join(o.project, ...verdictRel.split("/")), JSON.stringify({
     screen: root.id, url, verdict, compare: { verdict: compareVerdict, report: reportRel },
-    paired: tagging.tagged, noElement: tagging.noElement, notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
+    paired: tagging.tagged - lostN, elementGone: lostN, noElement: tagging.noElement, notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
   }, null, 1) + "\n");
 
-  console.log(`${passes ? "PASS" : "NOT A PASS"} — '${root.name}' (${root.id}) against ${url}: ${tagging.tagged} layer(s) paired with their element by the capture's page map, ` +
+  console.log(`${passes ? "PASS" : "NOT A PASS"} — '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ` +
     `${tagging.noElement} with no element of their own (matched by the probe's text rule)` +
+    (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured — capture again)` : "") +
     (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) — compare those by hand, or capture and write again` : "") +
     ` · ${verdictRel}`);
   if (measuredLine) console.log(measuredLine);

@@ -177,7 +177,11 @@ const styledHtml = pageHtml.replace("</style>", "html[data-dt-node] { background
 const staleHtml = pageHtml.replace("</main>", "</main><aside data-dt-node=\"4:2\" style=\"display:block;height:40px;background:#00ff00\">old</aside>");
 // an explicitly sized <html>, captured with --root html
 const sizedHtml = pageHtml.replace("body { margin: 0;", "html { width: 1280px; height: 300px; overflow: hidden; background: #e5e7eb; }\n  body { margin: 0;");
-const pages: Record<string, string> = { "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml };
+// the page changed since the capture: an element before the first card shifts its path
+const shiftedHtml = pageHtml.replace("<main>", "<main><div hidden></div>");
+// an <html> with a margin: the capture's coordinates start at the document's origin, not at <html>'s box
+const marginHtml = pageHtml.replace("body { margin: 0;", "html { margin: 30px; }\n  body { margin: 0;");
+const pages: Record<string, string> = { "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml, "/shifted": shiftedHtml, "/margin": marginHtml };
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? pageHtml, { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
@@ -340,6 +344,23 @@ async function e2e(): Promise<void> {
   const header = staleM?.nodes.find((x) => x.nodeId === "4:2");
   check(`a page's own tag naming a layer's id on another element is not read: that layer is measured on its own element and passes (exit ${stale.status}; ${JSON.stringify(header)})`,
     stale.status === 0 && header !== undefined && header.matchedBy === "tag" && header.styles?.tag === "header" && /header/.test(header.selector ?? "") && !/data-dt-node/.test(header.selector ?? ""));
+
+  // the page changed since the capture (a card's path names nothing now): those layers are not looked for elsewhere
+  fs.writeFileSync(expFile, JSON.stringify(writtenExport(spec)));
+  const shifted = await bun("capture-page", ["--verify", rel, "--url", base + "shifted"], project);
+  const shiftedM = readJson(path.join(project, "design", "verify", "orders__1280__9_1.measured.json")) as Measured & { notMeasured?: Array<{ nodeId: string; why: string }> };
+  check(`the page changed since the capture: the layers whose element is gone are not measured, no pass (exit ${shifted.status}; ${shifted.stdout.split("\n")[0] ?? ""})`,
+    shifted.status === 1 && /^NOT A PASS/m.test(shifted.stdout) && /whose element the page no longer has/.test(shifted.stdout) &&
+    (shiftedM.notMeasured ?? []).some((x) => /names no element on the page now/.test(x.why)));
+
+  // an <html> with a margin: the whole page's root is the canvas at the document's origin
+  const capMargin = await bun("capture-page", ["--url", base + "margin", "--name", "margin", "--no-bind"], project);
+  const marginSpec = capMargin.status === 0 ? readJson(path.join(project, "design", "capture", "margin@1280.json")) as TreeNodeSpec : {};
+  const marginFile = path.join(dir, "margin @1280__2_1.json");
+  fs.writeFileSync(marginFile, JSON.stringify(writtenExport(marginSpec, { x: 15000, y: 0 }, "2:")));
+  const margin = await bun("capture-page", ["--verify", path.relative(project, marginFile)], project);
+  check(`an <html> with a margin: passes, positions from the document's origin (exit ${margin.status}; ${JSON.stringify(reportOf(path.join(project, "design", "verify"), "margin__1280__2_1")?.deltas)})`,
+    margin.status === 0 && /^PASS — /m.test(margin.stdout));
 
   // --root html: the element captured, measured as the element (no canvas): an explicitly sized <html> passes
   const capHtml = await bun("capture-page", ["--url", base + "sized", "--root", "html", "--name", "sized", "--no-bind"], project);

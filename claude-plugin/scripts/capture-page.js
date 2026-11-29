@@ -1473,7 +1473,7 @@ function measureElements(input) {
           const de = document.documentElement, canvas = input.canvas === true && el === de;
           const w = canvas ? Math.max(rect.w, de.scrollWidth, de.clientWidth) : rect.w;
           const h = canvas ? Math.max(rect.h, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) : rect.h;
-          put2(k, r22(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
+          put2(k, r22(k === "width" ? w : k === "height" ? h : canvas ? 0 : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
         case "opacity":
@@ -5029,23 +5029,27 @@ ${out}` : ""}`);
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
   const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
+  const mDoc = readJson(path6.join(o.project, ...measured.split("/")), anyJson);
+  const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n) => typeof n === "string") : [];
+  const lostN = Number(/— (\d+) path\(s\) name no element on the page now/.exec(mNotes.join("\n"))?.[1] ?? 0);
   const reportRel = expected.replace(/\.expected\.json$/, ".report.json");
   const rDoc = readJson(path6.join(o.project, ...reportRel.split("/")), anyJson);
   const compareVerdict = "doc" in rDoc && isJsonObject(rDoc.doc) && typeof rDoc.doc.verdict === "string" ? rDoc.doc.verdict : null;
   const parted = tagging.partings.length > 0;
-  const passes = compare.status === 0 && !parted;
-  const verdict = parted ? "fail (the file and the capture part)" : compare.status === 0 ? "pass" : "fail";
+  const passes = compare.status === 0 && !parted && lostN === 0;
+  const verdict = parted ? "fail (the file and the capture part)" : lostN ? "fail (the page changed since the capture)" : compare.status === 0 ? "pass" : "fail";
   const verdictRel = `${o.outRel}/${name}@${width}.verify.json`;
   writeFileAtomic(path6.join(o.project, ...verdictRel.split("/")), JSON.stringify({
     screen: root.id,
     url,
     verdict,
     compare: { verdict: compareVerdict, report: reportRel },
-    paired: tagging.tagged,
+    paired: tagging.tagged - lostN,
+    elementGone: lostN,
     noElement: tagging.noElement,
     notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings }
   }, null, 1) + "\n");
-  console.log(`${passes ? "PASS" : "NOT A PASS"} \u2014 '${root.name}' (${root.id}) against ${url}: ${tagging.tagged} layer(s) paired with their element by the capture's page map, ${tagging.noElement} with no element of their own (matched by the probe's text rule)` + (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) \u2014 compare those by hand, or capture and write again` : "") + ` \xB7 ${verdictRel}`);
+  console.log(`${passes ? "PASS" : "NOT A PASS"} \u2014 '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ${tagging.noElement} with no element of their own (matched by the probe's text rule)` + (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured \u2014 capture again)` : "") + (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) \u2014 compare those by hand, or capture and write again` : "") + ` \xB7 ${verdictRel}`);
   if (measuredLine) console.log(measuredLine);
   for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(/^(PASS|FAIL|INCOMPLETE)\b/.test(line) ? "compare: " + line : line);
   return passes ? 0 : 1;
