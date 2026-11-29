@@ -6128,7 +6128,7 @@ function readFrame(arg) {
     };
     if (arg.paths && !sel.startsWith("[")) {
       const el2 = byPath2();
-      if (el2) return [el2];
+      return el2 ? [el2] : [];
     }
     let list = [];
     try {
@@ -6167,7 +6167,7 @@ function readBuilt(arg) {
     };
     if (arg.paths && !sel.startsWith("[")) {
       const el2 = byPath2();
-      if (el2) return [el2];
+      return el2 ? [el2] : [];
     }
     let list = [];
     try {

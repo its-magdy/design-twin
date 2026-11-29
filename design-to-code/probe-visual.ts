@@ -93,7 +93,8 @@ function readFrame(arg: { selector: string | null; canvas?: boolean; paths?: boo
   const selectAll = (sel: string): PageElement[] => {
     const byPath = (): PageElement | null => { try { return window.__dt ? window.__dt.find(sel) : null; } catch { return null; } };
     // a capture check: a match is reported by its page path, resolved as the measurement pass resolved it
-    if (arg.paths && !sel.startsWith("[")) { const el = byPath(); if (el) return [el]; }
+    // (one it no longer names is no element: never a CSS look-alike outside the shadow root it ran through)
+    if (arg.paths && !sel.startsWith("[")) { const el = byPath(); return el ? [el] : []; }
     let list: PageElement[] = [];
     try { list = Array.from(document.querySelectorAll(sel)); } catch { list = []; }
     if (list.length) return list;
@@ -119,7 +120,8 @@ function readBuilt(arg: { nodes: Array<{ id: string; selector: string }>; frame:
   const selectAll = (sel: string): PageElement[] => {
     const byPath = (): PageElement | null => { try { return window.__dt ? window.__dt.find(sel) : null; } catch { return null; } };
     // a capture check: a match is reported by its page path, resolved as the measurement pass resolved it
-    if (arg.paths && !sel.startsWith("[")) { const el = byPath(); if (el) return [el]; }
+    // (one it no longer names is no element: never a CSS look-alike outside the shadow root it ran through)
+    if (arg.paths && !sel.startsWith("[")) { const el = byPath(); return el ? [el] : []; }
     let list: PageElement[] = [];
     try { list = Array.from(document.querySelectorAll(sel)); } catch { list = []; }
     if (list.length) return list;
