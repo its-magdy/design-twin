@@ -17,7 +17,8 @@ import type { RuleTarget } from "./rules";
 import type { ModeTarget } from "./variable-modes";
 import type { ProtoTarget } from "./reactions";
 import type { DeleteTarget, MoveTarget } from "./structure";
-import { createdThisSession, existingTaken, layersTaken } from "./session";
+import { createdThisSession } from "./session";
+import { layersDeletedWith } from "./structure";
 import { errMsg } from "./util";
 import { nodeById } from "./node-lookup";
 
@@ -314,11 +315,12 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           const d = t.deletes.get(i);
           if (d) {
             read.name = d.node.name;
-            const taken = layersTaken(d.node);
-            for (const n of taken) ids.push(n.id);
+            // As the batch's moves will leave it (deletes run last): a layer moved out first is not taken.
+            const taken = [...layersDeletedWith(d.node, t.moves)];
+            for (const id of taken) ids.push(id);
             read.inside = taken.length - 1;
-            const theirs = existingTaken(d.node);
-            if (theirs.length) read.existing = theirs.length;
+            const theirs = taken.filter((id) => !createdThisSession(id)).length;
+            if (theirs) read.existing = theirs;
           }
           break;
         }

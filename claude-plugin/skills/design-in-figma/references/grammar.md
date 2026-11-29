@@ -22,8 +22,8 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 the file; `client` names the file when several are connected (a connId, fileKey or part of the file name).
 
 A write may wait for the designer's review in the plugin window: always while **Review each change first** is on (the
-default), and even with it off for a source edit (`setVariable`, `setStyle`, a `patch` of a main component) or when the
-layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
+default), and even with it off for a source edit (`setVariable`, `setStyle`, a `patch` of a main component), a `patchWhere`, a
+`delete` that takes a layer this plugin session did not create, or when the layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
 at most 45 s; if they have not answered by then it returns `{pending: true, ticket, why, waited, note}`:
 
 - Call `figma_write {ticket}` again — not the ops — until it returns the write's result or a refusal. Tell the user
@@ -93,7 +93,8 @@ calls and can bind variables. A create with no `parentId` lands on the current p
   Read `applied` before a retry, so nothing is made twice.
 - A dry run: `{dryRun: true, creates, overwrites, moves?, deletes?, invalid, refusedByFile?, steps, editsAllowed,
   wouldWait?, waitReason?, waitingTicket?, note}`; each step has `effect`, `target`, a one-sentence `change`, `fields` (one row per field of a
-  patch or a style), `warnings`, `invalid` (every problem), for a source edit `affects` and `refusedByFile`, for a `patchWhere` `match` ([below](#patch-by-rule)), and for a
+  patch or a style), `warnings`, `invalid` (every problem), for a source edit `affects` and `refusedByFile`, for a `patchWhere` `match` ([below](#patch-by-rule)), for a `delete` `deletes: {layers, existing}`
+  (what it takes, and how many of those layers this plugin session did not create), and for a
   create table `plan: {create, update}` (the names it would make, and the ones the file has, updated in place). A
   `createTree` dry run reads nothing from the file: a keyed one is a `creates` step whose `change` says an existing
   result of that key would be updated in place, without listing what would change or be removed. A component spec

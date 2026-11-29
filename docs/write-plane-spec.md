@@ -588,7 +588,8 @@ screens.
         variant table (a re-send of the set's spec); reordering a variant within its set is allowed;
       - a section moved into anything but a page or another section;
       - deletes that take more than 500 layers this session did not create in one batch (`DELETE_LAYER_LIMIT`, counted
-        once each, an instance as one): a wrong id must not empty a page. Delete fewer at a time, or in Figma.
+        once each, an instance as one, as the batch's moves will leave the tree: a layer moved out first is not
+        counted): a wrong id must not empty a page. Delete fewer at a time, or in Figma.
 
       What only an earlier op of the same batch can change (what a parent holds, what a delete takes) is checked up
       front when no earlier op could change it, and always again right before the op runs: a main component moved out
@@ -607,8 +608,10 @@ screens.
     - **Put back (decision 14).** Unchanged: a move is a Change put back with the batch, deletes run last. One Figma
       refuses partway through the deletes leaves the ones before it gone; the error says so and that the designer's
       Cmd-Z in Figma takes back the whole batch, deletes included (one undo step, decision 16).
-    - **Dry run.** The plugin's `writeImpact` answers each move and delete against the file as it is: the refusal
-      (`refusedByFile`), and a delete's `deletes: {layers, existing}`. `wouldWait` counts a delete by its `existing`; one
+    - **Dry run.** The plugin's `writeImpact` answers the batch's moves and deletes against the file as it is, resolved
+      as the real write resolves them (the batch's limit, and an op naming a node a delete of the batch removes,
+      included): the refusal (`refusedByFile`), and a delete's `deletes: {layers, existing}`, counted after the batch's
+      moves, as the card and the limit count it. `wouldWait` counts a delete by its `existing`; one
       no plugin counted is taken as one existing layer, so the dry run never says a delete goes straight through that
       the plugin would hold.
     - **Cost.** A delete is `{op: "delete", nodeId}` and a move `{op: "move", nodeId, parentId, index?}`, whatever the

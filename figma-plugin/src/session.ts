@@ -30,8 +30,3 @@ export function layersTaken(node: BaseNode, out: BaseNode[] = []): BaseNode[] {
   for (const c of node.children) layersTaken(c, out);
   return out;
 }
-
-/** The layers of layersTaken(`node`) this session did not create — what makes a delete wait for the designer. */
-export function existingTaken(node: BaseNode): BaseNode[] {
-  return layersTaken(node).filter((n) => !created.has(n.id));
-}

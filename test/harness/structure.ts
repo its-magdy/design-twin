@@ -130,6 +130,16 @@ export const cases: Case[] = [{
     const r = await write(w, [{ op: "move", nodeId: id(n.row), parentId: id(n.keep) }]);
     ok("[EXISTING] the designer's layer moves into another of theirs, no card (one layer, the box clear)",
       r.ok === true && cards(w).length === count && parentOf(n.row)?.id === id(n.keep) && JSON.stringify(r.applied) === JSON.stringify([{ id: id(n.row), parentId: id(n.keep) }]));
+    // Into a frame on another page: that page is loaded first (dynamic-page).
+    const far = make(w, "createFrame", "Far");
+    const screens = w.pages.screens;
+    if (typeof screens.appendChild === "function") (screens.appendChild as (c: FakeNode) => void)(far);
+    const loadsBefore = w.pageLoads.length;
+    const across = await write(w, [{ op: "move", nodeId: id(n.keep), parentId: id(far) }]);
+    ok("[EXISTING] a layer moved into a frame on another page: that page is loaded first (" + (across.error ?? "") + ")",
+      across.ok === true && parentOf(n.keep)?.id === id(far) && w.pageLoads.slice(loadsBefore).includes("0:2"));
+    const home = await write(w, [{ op: "move", nodeId: id(n.keep), parentId: "0:1" }]);
+    ok("[EXISTING] …and back", home.ok === true && parentOf(n.keep)?.id === "0:1");
     w.trap.add("cornerRadius");
     const back = await write(w, [{ op: "move", nodeId: id(n.title), parentId: id(n.keep), index: 0 }, { op: "patch", nodeId: id(n.keep), set: { radius: 3 } }]);
     w.trap.clear();
@@ -189,6 +199,19 @@ export const cases: Case[] = [{
     const r = await write(w, [{ op: "delete", nodeId: String(big.id) }]);
     ok("[EXISTING-LIMIT] 501 existing layers in one batch's deletes: refused (" + (r.error ?? "").split("\n")[0] + ")",
       r.ok === false && /the batch's deletes take 501 layers this plugin session did not create, over the 500 one batch may delete/.test(r.error ?? "") && (await w.figma.getNodeByIdAsync(String(big.id))) !== null);
+    // Moved out first in the same batch: counted as the delete will leave it (499), and the card says so.
+    const a = kids(big)[0], b = kids(big)[1];
+    const before = cards(w).length;
+    const out = await write(w, [{ op: "move", nodeId: String(a?.id), parentId: w.id(w.n.keep) }, { op: "move", nodeId: String(b?.id), parentId: w.id(w.n.keep) }, { op: "delete", nodeId: String(big.id) }]);
+    ok("[EXISTING-LIMIT] two cells moved out first, then the frame deleted: the limit and the card count what the delete takes after the moves (" + (out.error ?? "").split("\n")[0] + ")",
+      out.ok === true && /it deletes 499 existing layers/.test(cardText(cards(w)[before])) && /the 498 layers inside it \(499 existing layers\)/.test(cardText(cards(w)[before])) && parentOf(a)?.id === w.id(w.n.keep));
+  },
+}, {
+  name: "a batch's deletes take at most 500 existing layers, an exact fit",
+  async run() {
+    const w = await designerWorld();
+    const big = make(w, "createFrame", "Big");
+    for (let i = 0; i < 500; i++) make(w, "createFrame", "Cell " + i, big);
     const first = kids(big)[0];
     if (first && typeof first.remove === "function") (first.remove as () => void)();
     const fits = await write(w, [{ op: "delete", nodeId: String(big.id) }]);
@@ -207,10 +230,19 @@ export const cases: Case[] = [{
       { op: "delete", nodeId: mine.applied[0]?.handles?.m ?? "?" },
     ]);
     const step = (i: number): Record<string, unknown> => { const s = r?.steps.find((x) => x.index === i); return isObj(s) ? s : {}; };
-    ok("[EXISTING-DRY] a delete of the designer's frame: 4 layers, 4 existing", JSON.stringify(step(0).deletes) === JSON.stringify({ layers: 4, existing: 4 }));
+    ok("[EXISTING-DRY] a delete of the designer's frame, counted as the batch's moves leave it (Row moved out): 3 layers, 3 existing", JSON.stringify(step(0).deletes) === JSON.stringify({ layers: 3, existing: 3 }));
     ok("[EXISTING-DRY] a locked one: the file's refusal", /is locked/.test(String(step(1).problem)));
     ok("[EXISTING-DRY] a move the file allows: no problem said", step(2).problem === undefined);
     ok("[EXISTING-DRY] the session's own: 2 layers, none existing", JSON.stringify(step(3).deletes) === JSON.stringify({ layers: 2, existing: 0 }));
+    // Batch-level rules, as the real write applies them: an op naming a node a delete of the batch removes, and the limit.
+    const both = await impact(w, [{ op: "delete", nodeId: id(n.old) }, { op: "delete", nodeId: id(n.row) }]);
+    ok("[EXISTING-DRY] a delete of a layer another delete of the batch takes: refused on its step, as the write refuses it",
+      /is deleted by ops\[0\]/.test(String(both?.steps.find((x) => x.index === 1)?.problem)));
+    const halves = [make(w, "createFrame", "Half A"), make(w, "createFrame", "Half B")];
+    for (const h of halves) for (let i = 0; i < 300; i++) make(w, "createFrame", "Cell " + i, h);
+    const over = await impact(w, halves.map((h): WriteOp => ({ op: "delete", nodeId: id(h) })));
+    ok("[EXISTING-DRY] two deletes of 301 existing layers each: the batch's limit is said on the first",
+      /the batch's deletes take 602 layers/.test(String(over?.steps.find((x) => x.index === 0)?.problem)));
     ok("[EXISTING-DRY] the dry run changed nothing", (await w.figma.getNodeByIdAsync(id(n.old))) !== null && parentOf(n.row)?.id === id(n.body));
   },
 }];

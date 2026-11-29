@@ -519,7 +519,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const imgs = await checkImages(list, images);
   // Every name an op carries is resolved against the file before the first op runs (spec decisions 14, 15): a
   // collection, mode, page, component, variable or style that matches nothing or several things, a missing node, a node
-  // that cannot take a field, a font that does not load, a node this session did not create — the batch is refused
+  // that cannot take a field, a font that does not load, a layer that may not be moved or deleted — the batch is refused
   // whole, every problem listed in op order.
   const resolveBatch = async () => {
     // The create tables first (they run first): what they make is the plan the other ops' names resolve against.
@@ -560,7 +560,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles });
     out.layers = reads.layers;
     const bulkByRule = rules.targets.size > 0;
-    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values()), layers: reads.layers, sinceApproval: layersSinceApproval() });
+    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
     if (decision.wait) {
       // Unticked while the batch resolved: refused now, with no card (main.ts ends only a card that is already up).
       if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
