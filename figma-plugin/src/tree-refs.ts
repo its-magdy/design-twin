@@ -28,7 +28,7 @@
 //     figma.variables.importVariableByKeyAsync reject for a key no enabled library publishes.
 import { matchByName, nearestNames, quoteList } from "../../bridge/src/name-match.ts";
 import type { PatchSet } from "../../bridge/src/patch-spec.ts";
-import { nodeKind, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
+import { nodeKind, type TreeNodeSpec, type TreeRun } from "../../bridge/src/tree-spec.ts";
 import type { OpProblem } from "./write-batch";
 import { plannedComponent, plannedStyles, plannedVariables, plannedWhere, type Planned } from "./batch-plan";
 import { componentRootOf, propDefComponents, propDefsOf } from "../../bridge/src/component-spec.ts";
@@ -90,6 +90,7 @@ function usesOf(index: number, s: TreeNodeSpec, at: string, out: Use[], labels: 
     }
   }
   if (kind === "TEXT" && s.styles && s.styles.text !== undefined) out.push({ index, op, path: path + ".styles.text", kind: "textStyle", ref: s.styles.text });
+  if (kind === "TEXT" && s.runs) out.push(...runUses(index, op, path, s.runs));
   (s.fills || []).forEach((f, i) => { if (f.type !== "image" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" }); });
   const t = s.tokens || {};
   for (const k of Object.keys(t) as Array<keyof typeof t>) {
@@ -112,6 +113,19 @@ export function treeUses(specs: ReadonlyMap<number, { spec: TreeNodeSpec; labels
   return uses;
 }
 
+/** Every reference a text's runs make (#186): each run's text style and colour variable, at `path`.runs[i]. */
+export function runUses(index: number, op: string, path: string, runs: readonly TreeRun[]): Use[] {
+  const out: Use[] = [];
+  runs.forEach((r, i) => {
+    const at = path + ".runs[" + i + "]";
+    if (r.textStyle !== undefined) out.push({ index, op, path: at + ".textStyle", kind: "textStyle", ref: r.textStyle });
+    const fills = r.tokens && r.tokens.fills;
+    const ref = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : undefined;
+    if (ref !== undefined) out.push({ index, op, path: at + ".tokens.fills", kind: "variable", ref, type: "COLOR" });
+  });
+  return out;
+}
+
 /** Every reference patch op `index` makes: its paints' variables, its `tokens` (a `null` unbinds, naming nothing) and
  *  its text style. Paths read as checkPatch writes them (`set.fills[0].tokens.color`). */
 export function patchUses(index: number, set: PatchSet): Use[] {
@@ -129,6 +143,7 @@ export function patchUses(index: number, set: PatchSet): Use[] {
     names.forEach((ref, i) => out.push({ index, op, path: "set.tokens." + k + (names.length > 1 ? "[" + i + "]" : ""), kind: "variable", ref, type }));
   }
   if (set.styles && set.styles.text !== undefined) out.push({ index, op, path: "set.styles.text", kind: "textStyle", ref: set.styles.text });
+  if (set.runs) out.push(...runUses(index, op, "set", set.runs));
   return out;
 }
 

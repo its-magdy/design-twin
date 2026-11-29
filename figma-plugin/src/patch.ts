@@ -25,8 +25,9 @@
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { checkPatch, isPatchSet, type PatchSet } from "../../bridge/src/patch-spec.ts";
 import { imagePaint } from "./images";
-import { NUMBER_TOKEN_FIELDS, type NumberTokenField, type TreeFill } from "../../bridge/src/tree-spec.ts";
-import { solid } from "./tree";
+import { NUMBER_TOKEN_FIELDS, runSummary, textOf, type NumberTokenField, type TreeFill } from "../../bridge/src/tree-spec.ts";
+import { axisProblem, runDeps, solid } from "./tree";
+import { applyRuns, runFontName } from "./text-runs";
 import { mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -97,7 +98,7 @@ function unfit(node: SceneNode, set: PatchSet): { kind: string[]; state: string[
   const say = (list: string[]) => (field: string, m: string): void => { list.push("set." + field + ": " + m); };
   const fixed = say(kind), now = say(state);
   const what = "'" + node.name + "' is a " + node.type;
-  for (const f of ["text", "styles", "autoResize"] as const) if (set[f] !== undefined && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
+  for (const f of ["text", "runs", "styles", "autoResize"] as const) if (set[f] !== undefined && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
   if (set.props !== undefined && node.type !== "INSTANCE") fixed("props", "only on an INSTANCE node; " + what);
   if (set.fills !== undefined && !has(node, "fills")) fixed("fills", what + ", which has no fills");
   if (set.strokes !== undefined) {
@@ -174,6 +175,15 @@ export function changesBefore(ops: readonly WriteOp[], index: number): boolean {
 /** An op that changes no layer's layout, parent, children or variant: a variable mode, a prototype interaction, a flow. */
 export function leavesLayout(o: WriteOp): boolean {
   return o.op === "setVariableMode" || o.op === "clearVariableMode" || o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart" || o.op === "delete";
+}
+
+/** The text style a whole text has now (null when it has none, or several). */
+async function textStyleNow(t: TextNode): Promise<TextStyle | null> {
+  const id = t.textStyleId;
+  if (typeof id !== "string" || !id) return null;
+  let st: BaseStyle | null = null;
+  try { st = await figma.getStyleByIdAsync(id); } catch { st = null; }
+  return st && st.type === "TEXT" ? st : null;
 }
 
 /** Every font a text node uses now (all of them, for a mixed text). */
@@ -253,6 +263,28 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
       if (err) bad("'" + name + "' uses the " + err + ", so it cannot be changed");
     }
     if (gone()) return null;
+  }
+  // A patch's runs without a text style use fonts of their own (a family or weight left out is the text's, as its first
+  // character has it now: setting the characters gives every one that formatting): each must load. Runs over a text
+  // style (the patch's, or the one the text has) load their weight when they apply (text-runs.ts).
+  if (node.type === "TEXT" && set.runs && !(set.styles && set.styles.text !== undefined) && !fontsLater) {
+    const len = node.characters.length;
+    const sid = len ? node.getRangeTextStyleId(0, 1) : node.textStyleId;
+    const f0 = len ? node.getRangeFontName(0, 1) : node.fontName;
+    if (!(typeof sid === "string" && sid) && f0 !== figma.mixed) {
+      const base = { family: f0.family, weight: f0.style };
+      for (const f of runSummary(set.runs, base, false).fonts) {
+        const err = await loadFont({ family: f.family, style: f.weight });
+        if (err) bad("set.runs: the " + err);
+      }
+      // A run's variable-font axes, against the family it ends up in (as a tree spec's are, tree.ts variationProblems).
+      set.runs.forEach((r, i) => {
+        if (r.textStyle !== undefined || !r.font) return;
+        const axis = axisProblem(r.font.variationSettings, runFontName(r.font, base).family, "set.runs[" + i + "]");
+        if (axis !== null) bad(axis);
+      });
+      if (gone()) return null;
+    }
   }
   let props: Record<string, string | boolean> | null = null;
   if (set.props && node.type === "INSTANCE") {
@@ -435,10 +467,14 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
       }
       const had = r.textStyleId ? overrideNames(r) : null;
       for (const [f, suffix] of RANGE_PROPS) {
-        // A styled run: a property its style owns is set again only under an override the run had.
+        // A styled run: a property its style owns is set again only under an override the run had — except a decoration
+        // and a link, which Figma keeps the style through (seen live, #186): one the batch gave the run is put back to
+        // what it was (only when it differs, below), else a styled run's change to them stayed after a put-back. A
+        // weight or a size set back would take the run out of its style, so those still wait for an override.
         if (had && Object.prototype.hasOwnProperty.call(STYLE_OWNED, f)) {
           const kind = STYLE_OWNED[f];
-          if (kind === null || kind === undefined || !kind.split("|").some((k) => had.indexOf(k) >= 0)) continue;
+          const keepsStyle = kind === "TEXT_DECORATION" || kind === "HYPERLINK";
+          if (!keepsStyle && (kind === null || kind === undefined || !kind.split("|").some((k) => had.indexOf(k) >= 0))) continue;
         }
         const want: unknown = getF(r, f);
         if (want === undefined || (want === null && NULLABLE_ONLY_READ.indexOf(f) >= 0)) continue;
@@ -509,7 +545,7 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   const LIMITS = ["minWidth", "maxWidth", "minHeight", "maxHeight"] as const;
   const limitsTouched = LIMITS.some((k) => tok[k] !== undefined);
   const sizeTouched = set.box !== undefined || set.widthMode !== undefined || set.heightMode !== undefined || set.layout !== undefined || set.props !== undefined ||
-    set.autoResize !== undefined || set.text !== undefined || set.styles !== undefined || tok.width !== undefined || tok.height !== undefined || limitsTouched;
+    set.autoResize !== undefined || set.text !== undefined || set.runs !== undefined || set.styles !== undefined || tok.width !== undefined || tok.height !== undefined || limitsTouched;
   if (set.layout) {
     const props = keep(n, LAYOUT_PROPS);
     steps.push(() => { for (const [k, v] of props) putBack(n, k, v); });
@@ -554,7 +590,7 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   const links: Array<(check: () => void) => Promise<void>> = [];
   // A text's paints and paint-style links can differ from run to run even when the paints look the same: every change
   // to them is kept run by run.
-  const textRuns = n.type === "TEXT" && (set.text !== undefined || set.styles !== undefined || set.fills !== undefined || tok.fills !== undefined);
+  const textRuns = n.type === "TEXT" && (set.text !== undefined || set.runs !== undefined || set.styles !== undefined || set.fills !== undefined || tok.fills !== undefined);
   const notMixed = ([, v]: [string, unknown]): boolean => v !== figma.mixed;
   if ((set.fills !== undefined || tok.fills !== undefined) && !textRuns) {
     plain.push(...keep(n, ["fills"]).filter(notMixed));
@@ -712,7 +748,15 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
       await n.setTextStyleIdAsync(style.id);
       consent();
     }
-    if (set.text !== undefined) n.characters = set.text;
+    if (set.text !== undefined || set.runs) n.characters = textOf(set);
+    if (set.runs) {
+      // Over the text as it is now that its characters are set (each takes the first one's formatting): its text style,
+      // the patch's or the one it had, else its font.
+      const style = styleRef !== undefined ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
+      consent();
+      const f = n.fontName;
+      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, runDeps(t.refs, consent, !t.fontsLater), true);
+    }
     if (set.autoResize !== undefined) n.textAutoResize = AUTO_RESIZE[set.autoResize];
   }
   // Last: a raw value set above would unbind a variable bound here.

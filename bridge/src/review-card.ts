@@ -85,7 +85,9 @@ export function valueText(field: string, v: unknown): string {
   if (v === null) return "none";
   if (typeof v === "number") return field === "opacity" ? Math.round(v * 100) + "%" : String(Math.round(v * 100) / 100);
   if (typeof v === "boolean") return field === "hidden" ? (v ? "hidden" : "shown") : v ? "on" : "off";
-  if (typeof v === "string") return field === "text" || field === "characters" ? "“" + cut(v) + "”" : cut(v);
+  if (typeof v === "string") return field === "text" || field === "characters" || field === "runs" ? "“" + cut(v) + "”" : cut(v);
+  // A text's styled runs: their characters, and how many runs (each run's formatting would not fit a row).
+  if (field === "runs" && Array.isArray(v)) return "“" + cut(v.map((r) => (isObj(r) && typeof r.text === "string" ? r.text : "")).join("")) + "” in " + v.length + " styled run" + (v.length === 1 ? "" : "s");
   if (Array.isArray(v)) return field === "fills" || field === "strokes" || field === "paints" || field === "fill" ? paintsText(v) : cut(v.map((x) => valueText("", x)).join(", "));
   if (isObj(v)) {
     if (typeof v.aliasOf === "string") return "alias of '" + v.aliasOf + "'";

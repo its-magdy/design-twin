@@ -724,6 +724,106 @@ export function textRuns<T extends FakeNode>(node: T): T {
   return node;
 }
 
+/** The per-character fields charText keeps, with what a new text's characters have. */
+const CHAR_FIELDS = ["fontName", "fontSize", "fills", "lineHeight", "letterSpacing", "textCase", "textDecoration", "hyperlink", "listOptions", "indentation", "textStyleId", "textStyleOverrides"] as const;
+/** Over a text style: the override a raw range setter records (Figma keeps the style), else the field detaches the style
+ *  from the range (seen live for a weight picked by hand; the same rule as patch.ts STYLE_OWNED). */
+/** Seen live (#186): a plugin's range decoration and link keep the style as overrides; its range font (a weight) detaches
+ *  the style like a size does (no SEMANTIC_WEIGHT, unlike ⌘B in the editor). */
+const CHAR_OVERRIDE: Readonly<Record<string, string>> = { textDecoration: "TEXT_DECORATION", hyperlink: "HYPERLINK" };
+const CHAR_DETACHES: readonly string[] = ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase"];
+/**
+ * A fake TEXT (`n`, its own raw fields) formatted per character, the way Figma keeps a text: each character has its font,
+ * size, paints, spacing, case, decoration, link, list, nesting and text style. A node-level field reads the characters'
+ * one value or MIXED and sets every character; setting `characters` gives the new text the first character's formatting;
+ * each setRange* sets its range (a list and a nesting widen to whole paragraphs), needing the range's fonts loaded (and a
+ * new font); over a text style a decoration and a link are overrides, a font, size, height, spacing or case detach the
+ * style; setRangeTextStyleIdAsync gives its range the style's font, size and decoration, keeping the overrides it had.
+ * getStyledTextSegments groups equal characters (frozen, as Figma's). `calls` logs every range set, in order.
+ */
+export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; style(id: string): FakeNode | undefined }): { calls: Array<[string, number, number, unknown]> } {
+  const calls: Array<[string, number, number, unknown]> = [];
+  const base: Record<string, unknown> = {
+    fontName: n.fontName ?? { family: "Inter", style: "Regular" }, fontSize: n.fontSize ?? 12, fills: n.fills ?? [], lineHeight: n.lineHeight ?? { unit: "AUTO" },
+    letterSpacing: n.letterSpacing ?? { unit: "PERCENT", value: 0 }, textCase: n.textCase ?? "ORIGINAL", textDecoration: n.textDecoration ?? "NONE",
+    hyperlink: null, listOptions: { type: "NONE" }, indentation: 0, textStyleId: n.textStyleId ?? "", textStyleOverrides: [],
+  };
+  let text = String(n.characters ?? "");
+  let chars: Array<Record<string, unknown>> = Array.from(text, () => ({ ...base }));
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  const uniform = (f: string, s = 0, e = chars.length): unknown => {
+    if (!chars.length) return base[f];
+    const part = chars.slice(s, e);
+    return part.every((c) => same(c[f], part[0]?.[f])) ? part[0]?.[f] : MIXED;
+  };
+  const needFonts = (s: number, e: number, what: string): void => {
+    for (const c of chars.slice(s, e)) if (!o.fontLoaded(c.fontName)) throw new Error("in Figma: font " + JSON.stringify(c.fontName) + " is not loaded (" + what + ")");
+  };
+  const set = (f: string, s: number, e: number, v: unknown): void => {
+    for (const c of chars.slice(s, e)) {
+      c[f] = v;
+      if (c.textStyleId && CHAR_OVERRIDE[f]) c.textStyleOverrides = [...new Set([...(c.textStyleOverrides as string[]), CHAR_OVERRIDE[f]])];
+      if (c.textStyleId && CHAR_DETACHES.includes(f)) { c.textStyleId = ""; c.textStyleOverrides = []; }
+    }
+  };
+  /** [s, e) widened to the paragraphs it touches, each with the line break that ends it. */
+  const paragraph = (s: number, e: number): [number, number] => {
+    const from = s === 0 ? 0 : text.lastIndexOf("\n", s - 1) + 1;
+    const nl = text.indexOf("\n", Math.max(s, e - 1));
+    return [from, nl < 0 ? text.length : nl + 1]; // the line break is its paragraph's
+  };
+  for (const f of CHAR_FIELDS) {
+    Object.defineProperty(n, f, {
+      enumerable: true, configurable: true,
+      get: () => uniform(f),
+      set: (v: unknown) => { if (!chars.length) base[f] = v; for (const c of chars) c[f] = v; if (f === "textStyleId" && !chars.length) base.textStyleOverrides = []; },
+    });
+  }
+  Object.defineProperty(n, "characters", {
+    enumerable: true, configurable: true,
+    get: () => text,
+    set: (v: string) => { const first = { ...(chars[0] ?? base) }; text = v; chars = Array.from(v, () => ({ ...first })); },
+  });
+  const method = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
+  for (const f of CHAR_FIELDS) {
+    if (f === "textStyleId" || f === "textStyleOverrides") continue;
+    n["getRange" + method(f)] = (s: number, e: number) => uniform(f, s, e);
+    n["setRange" + method(f)] = (s: number, e: number, v: unknown) => {
+      if (!(s >= 0 && e <= chars.length && s < e)) throw new Error("in Figma: range " + s + "–" + e + " is outside the text (" + chars.length + ")");
+      needFonts(s, e, "setRange" + method(f));
+      if (f === "fontName" && !o.fontLoaded(v)) throw new Error("in Figma: font " + JSON.stringify(v) + " is not loaded (setRangeFontName)");
+      calls.push([f, s, e, v]);
+      const [ps, pe] = f === "listOptions" || f === "indentation" ? paragraph(s, e) : [s, e];
+      set(f, ps, pe, v);
+    };
+  }
+  n.getRangeTextStyleId = (s: number, e: number) => uniform("textStyleId", s, e);
+  n.getRangeAllFontNames = (s: number, e: number) => Object.freeze([...new Set(chars.slice(s, e).map((c) => JSON.stringify(c.fontName)))].map((f) => JSON.parse(f) as unknown));
+  n.setRangeTextStyleIdAsync = async (s: number, e: number, id: string) => {
+    const st = o.style(id);
+    if (!st) throw new Error("in Figma: no style " + id);
+    if (!o.fontLoaded(st.fontName)) throw new Error("in Figma: font " + JSON.stringify(st.fontName) + " is not loaded (setting a text style)");
+    calls.push(["textStyleId", s, e, id]);
+    // Seen live (#186): (re)applying a style keeps a character's overrides, and the values under them.
+    for (const c of chars.slice(s, e)) {
+      const kept = Array.isArray(c.textStyleOverrides) ? c.textStyleOverrides as string[] : [];
+      Object.assign(c, { textStyleId: id, fontName: st.fontName, fontSize: st.fontSize ?? 12 });
+      if (!kept.includes("TEXT_DECORATION")) c.textDecoration = st.textDecoration ?? "NONE";
+    }
+  };
+  n.getStyledTextSegments = (fields: readonly string[]) => {
+    const out: Array<Record<string, unknown>> = [];
+    chars.forEach((c, i) => {
+      const pick = Object.fromEntries(fields.map((f) => [f, c[f]]));
+      const last = out.at(-1);
+      if (last && fields.every((f) => same(last[f], pick[f]))) { last.end = i + 1; last.characters = text.slice(Number(last.start), i + 1); }
+      else out.push({ characters: text[i], start: i, end: i + 1, ...pick });
+    });
+    return Object.freeze(out.map((x) => Object.freeze(x)));
+  };
+  return { calls };
+}
+
 /** A fake property definition, as componentPropertyDefinitions answers one. */
 export interface FakePropDef { type: string; defaultValue: unknown; preferredValues?: unknown[]; variantOptions?: string[] }
 /**

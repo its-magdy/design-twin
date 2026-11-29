@@ -4,7 +4,7 @@ import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { MAX_TREE_NODES, NUMBER_TOKEN_FIELDS } from "../../bridge/src/tree-spec.ts";
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
-import { componentApi, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
+import { charText, componentApi, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -121,7 +121,7 @@ const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? []
  * removed), and setCurrentPageAsync switches page (`onSwitch` runs inside it, once it has: what the designer does
  * while it is awaited). With `flows`, the file has a "Flows" page (0:6) of sections (FLOWS below).
  */
-export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: ReadonlyArray<readonly [string, string]>; flows?: boolean; pageLimit?: number } = {}) {
+export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: ReadonlyArray<readonly [string, string]>; flows?: boolean; pageLimit?: number; rich?: boolean } = {}) {
   const fonts: ReadonlyArray<readonly [string, string]> = [...AVAILABLE_FONTS, ...(opts.fonts ?? [])];
   let seq = 0;
   // getNodeByIdAsync's live table (the world's own): every node made here is found by id until it is removed.
@@ -138,6 +138,13 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   const trap = new Set<string>();
   const pageLoads: string[] = [];
   const fontKey = (f: unknown): string => (isNode(f) ? String(f.family) + "|" + String(f.style) : "?");
+  /** each `rich` text's range sets (charText), by its raw fields */
+  const rangeLog = new Map<FakeNode, Array<[string, number, number, unknown]>>();
+  /** A kit style, an imported one, or one a write made, by id (what setRangeTextStyleIdAsync finds). */
+  const styleById = (id: string): FakeNode | undefined => {
+    const m = reg.styles ? reg.styles[id] : undefined;
+    return KIT_STYLES.find((x) => x.id === id) ?? imported.find((x) => x.id === id) ?? (isNode(m) ? m : undefined);
+  };
 
   const insertInto = (n: FakeNode) => (at: number, c: FakeNode): void => {
     if (n.type === "INSTANCE" || String(n.id).startsWith("I")) throw new Error("in Figma: cannot add a child to an instance");
@@ -256,6 +263,8 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     if (type === "TEXT") {
       textRuns(fields);
       fields.getRangeAllFontNames = () => Object.freeze([fields.fontName]); // frozen, as Figma's
+      // `rich`: formatted per character (fake-figma.ts charText), for mixed-format text.
+      if (opts.rich) rangeLog.set(fields, charText(fields, { fontLoaded: (f) => loadedFonts.has(fontKey(f)), style: styleById }).calls);
     }
     if (main) {
       fields.mainComponent = main;
@@ -327,8 +336,11 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         if (key === "cornerRadius" && typeof v === "number") for (const c of ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"]) t[c] = v;
         // A raw value unbinds the variable bound to the field (as Figma's does).
         if (numberFields.includes(key) && isNode(t.boundVariables) && key in t.boundVariables) { const b = { ...t.boundVariables }; delete b[key]; t.boundVariables = b; }
-        if (type === "TEXT" && !quiet.has(key) && !loadedFonts.has(fontKey(key === "fontName" ? v : t.fontName))) {
-          throw new Error("in Figma: font " + fontKey(key === "fontName" ? v : t.fontName) + " is not loaded (setting " + key + ")");
+        // Every font of a mixed text (charText) must be loaded, as in Figma.
+        const textFonts = (): unknown[] => (key === "fontName" ? [v] : t.fontName === MIXED && typeof t.getRangeAllFontNames === "function" ? [...(t.getRangeAllFontNames as (s: number, e: number) => unknown[])(0, String(t.characters).length)] : [t.fontName]);
+        const unloaded = type === "TEXT" && !quiet.has(key) ? textFonts().find((f) => !loadedFonts.has(fontKey(f))) : undefined;
+        if (unloaded !== undefined) {
+          throw new Error("in Figma: font " + fontKey(unloaded) + " is not loaded (setting " + key + ")");
         }
         if (key === "fontName" && isNode(v) && isNode(v.variationSettings)) {
           const axes = fontAxes(String(v.family));
@@ -492,7 +504,8 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
    *  parent is null, so everything below it is gone with it, as in Figma) */
   const onPage = (n: FakeNode | null): boolean => (n === null || n.removed === true ? false : n.type === "PAGE" ? true : onPage(parentOf(n)));
   const alive = (): FakeNode[] => made.filter((n) => onPage(n));
-  return { ...w, made, alive, cloned, trap, pageLoads, imports, hooks, pages: { current, screens }, flows, fontLoaded: (f: unknown) => loadedFonts.has(fontKey(f)) };
+  return { ...w, made, alive, cloned, trap, pageLoads, imports, hooks, pages: { current, screens }, flows, fontLoaded: (f: unknown) => loadedFonts.has(fontKey(f)),
+    rangeCalls: (n: FakeNode): Array<[string, number, number, unknown]> => { const f = raw.get(n); return (f && rangeLog.get(f)) ?? []; } };
 }
 /** The fields a copy does not take from its source: its identity and its place. */
 const COPY_SKIP = new Set(["id", "parent", "removed", "children", "mainComponent", "componentProperties"]);
@@ -1082,7 +1095,7 @@ export const cases: Case[] = [{
       && many.includes("ops[0].tree.children[1].type: 'RECTANGLE' cannot be written yet (FRAME, TEXT and INSTANCE can; COMPONENT and COMPONENT_SET on the root)")
       && many.includes("ops[0].tree.children[2].mainComponent: a read field a write cannot set yet — name the component in `component`")
       && many.includes("ops[0].tree.children[2]: `widthMode: \"hug\"` needs the node itself to have auto-layout")
-      && many.includes("ops[0].tree.children[3].runs: a read field a write cannot set yet — mixed-format text comes in a later write step"));
+      && many.includes("ops[0].tree.children[3].runs must be a non-empty list of runs"));
     await refused("a fill on the root (no auto-layout parent)", [{ op: "createTree", tree: { widthMode: "fill" } }], /`widthMode: "fill"` needs a parent with auto-layout \(this is the root\)/);
     await refused("a TEXT root", [{ op: "createTree", tree: { text: "Lonely" } }], /the root must be a FRAME/);
     await refused("a handle used twice", [{ op: "createTree", tree: { handle: "a", children: [{ handle: "a" }] } }], /handle 'a' is used twice/);

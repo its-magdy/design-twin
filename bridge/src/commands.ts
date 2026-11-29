@@ -320,7 +320,7 @@ function patchPreview(o: WriteOp, index: number, missing: readonly string[]): Wr
   if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
   const { problems, summary } = checkPatch(o.set);
   if (problems.length || !isPatchSet(o.set)) return { ...base, invalid: problems.join("\n") };
-  return { ...base, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary) };
+  return { ...base, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary), ...(summary.warnings.length ? { warnings: summary.warnings } : {}) };
 }
 
 /** A patchWhere op's preview: where it looks, one row per field it sets, the change in one sentence — or every problem.
@@ -336,6 +336,7 @@ function rulePreview(o: WriteOp, index: number, missing: readonly string[]): Wri
   return {
     ...base, fields: patchRows(o.set, summary),
     change: `every layer matching ${describeWhere(r.rule.where)} on ${describeScope(r.rule.scope)}: ${sets} — the plugin counts the matches (a dry run it answers gives \`match\`: per page, samples and a \`token\`); a real run over ${RULE_TOKEN_MIN} matches must carry that token, and is refused when the matches changed since; always waits for the designer's review; one undo step, put back whole if it fails`,
+    ...(summary.warnings.length ? { warnings: summary.warnings } : {}),
   };
 }
 

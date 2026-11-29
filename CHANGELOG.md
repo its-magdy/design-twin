@@ -32,6 +32,18 @@ list of merged PRs.
 
 ### Added
 
+- `figma_write` can write mixed formatting inside one text: a `createTree` TEXT node, or a `patch`, takes `runs` in the
+  read export's own form — bold or coloured words, a size or case on a few characters, links (`href`), ordered and
+  unordered lists with nesting, a run's own text style, and a run's colour bound to a variable. A run's family or
+  weight left out is the text's; its letter spacing, case or decoration left out is the default, as the read writes
+  runs (a run with no `font` keeps the text's). Over a text style a run sets its decoration, colour and link and keeps the style; a
+  different weight is set too, but Figma takes those characters out of the style, and the reply says so. A uniform
+  text takes `href`, `list` and `indent` on the node. The read's own echo fields (italic, numeric weight, style
+  overrides) are accepted and set nothing, so most text read from a file can be sent back. Runs of one paragraph must agree
+  on its list, a run font the file does not have refuses the batch before anything runs, and a patch's runs are put
+  back with the text's old formatting when a later op fails. Links to layers (`linkNode`), paint styles on a run and
+  per-run paragraph spacing are not written yet.
+
 - `figma_write` can wire screens into a prototype. `setReactions` (`nodeId`, `reactions`) replaces a layer's
   interactions with a list in the read export's `reactions` form: a trigger (click, hover, press, after a
   timeout, a mouse event, a key) and its actions (back, close the overlay, open a URL, or go to a node: navigate,

@@ -22,7 +22,7 @@
 //
 // Pure and dependency-free (bar two pure siblings): the plugin bundle imports it, so it must type-check
 // under figma-plugin/tsconfig.json (ES2019 lib, no Node types).
-import type { Box, FontSpec, IrNode, LayoutSpec, RadiusCorners, RenderBox, SizeLimits, StyleRefs, Strokes } from "./doc-types.ts";
+import type { Box, FontSpec, IrNode, LayoutSpec, RadiusCorners, RenderBox, SizeLimits, StyleRefs, Strokes, TextRun } from "./doc-types.ts";
 import { parseHexColor, HEX_COLOR_HINT } from "./hex-color.ts";
 import { nearestNames, quoteList } from "./name-match.ts";
 import { expandTree, type TreeRow } from "./tree-expand.ts";
@@ -94,7 +94,48 @@ export interface TreeFont {
   variationSettings?: Record<string, number>;
   /** The read's numeric weight: it follows `weight` (and `variationSettings`), so a write accepts it and sets nothing. */
   weightValue?: number;
+  /** The read's mark of an italic style: it follows `weight` (which names the style), so it is accepted and sets nothing. */
+  fontStyle?: "italic";
 }
+/** The writable slice of a run's `font` (a TextRun's FontSpec): what one range of a text may set. The node-wide fields
+ *  (alignment, paragraph spacing, …) are the node's `font`'s. */
+export interface TreeRunFont {
+  family?: string;
+  weight?: string;
+  size?: number;
+  color?: string;
+  lineHeight?: TreeFont["lineHeight"];
+  letterSpacing?: TreeFont["letterSpacing"];
+  case?: TreeFont["case"];
+  /** `none` clears one the run's characters had (a patch's text takes its first character's) */
+  decoration?: TreeFont["decoration"] | "none";
+  variationSettings?: Record<string, number>;
+  /** follow `weight`: accepted, set nothing */
+  weightValue?: number;
+  fontStyle?: "italic";
+}
+/** One styled run of a mixed-format text (the read's TextRun): its characters, and what differs on them. A text's runs,
+ *  joined, are its text. `list` and `indent` are a paragraph's: every run with characters in one paragraph agrees. */
+export interface TreeRun {
+  text: string;
+  /** over the node's `font` (a run's family and weight default to the node's; its letterSpacing, case and decoration
+   *  left out are the defaults, as the read writes them); on a run with a text style (its own `textStyle`, or the
+   *  node's `styles.text`) only `weight`, `decoration`, `color` and `href` are set over the style */
+  font?: TreeRunFont;
+  /** a link: the URL the run opens */
+  href?: string;
+  list?: "ordered" | "unordered";
+  /** the paragraph's nesting level (a list item's, or an indented paragraph's) */
+  indent?: number;
+  /** the text style this run uses (a local style's exact name, or a style's key or id) */
+  textStyle?: string;
+  /** the colour variable the run's paint is bound to */
+  tokens?: { fills?: string | string[] };
+  /** the read's list of what differs from the text style: it follows the run's font, so it is accepted and sets nothing */
+  textStyleOverrides?: string[];
+}
+/** The most runs one text may hold: a paragraph of styled words is far below it, a runaway is not. */
+export const MAX_TEXT_RUNS = 500;
 /** The writable slice of `strokes` (Strokes). */
 export interface TreeStrokes {
   colors?: string[];
@@ -167,8 +208,16 @@ export interface TreeNodeSpec {
   strokes?: TreeStrokes;
   radius?: number | RadiusCorners;
   opacity?: number;
+  /** TEXT: its characters. With `runs` it may be left out (it is the runs joined; given, it must equal them). */
   text?: string;
   font?: TreeFont;
+  /** TEXT: mixed formatting, one entry per styled run (the read's `runs`), over the node's `font` */
+  runs?: TreeRun[];
+  /** TEXT without `runs`: a link the whole text opens, and the list every paragraph of it is in (the read's uniform
+   *  text fields); with `runs`, each run carries its own */
+  href?: string;
+  list?: "ordered" | "unordered";
+  indent?: number;
   autoResize?: "width_and_height" | "height" | "truncate";
   truncate?: true;
   maxLines?: number;
@@ -289,12 +338,121 @@ const FONT_RULES: Record<keyof FontSpec, Rule> = {
     for (const [k, x] of Object.entries(v)) if (!isNum(x)) return "." + k + " must be a number";
     return null;
   },
-  fontStyle: refuse("italic is part of the style name in `weight`, e.g. \"Italic\""),
+  // The read writes it on an italic text; italic is part of the style name in `weight`, so it is accepted and sets nothing.
+  fontStyle: (v) => (v === "italic" ? null : "must be \"italic\" (it follows `weight`, which names the italic style, e.g. \"Italic\"; it sets nothing)"),
   decorationStyle: NOT_YET, decorationColor: NOT_YET, decorationThickness: NOT_YET,
   decorationOffset: NOT_YET, decorationSkipInk: NOT_YET, openType: NOT_YET, openTypeOff: NOT_YET, paragraphSpacing: NOT_YET,
   paragraphIndent: NOT_YET, listSpacing: NOT_YET, leadingTrim: NOT_YET, textWrap: NOT_YET, hangingList: NOT_YET,
   hangingPunctuation: NOT_YET,
 };
+/** A run's `font`: FONT_RULES for what a range of a text can take, the node-wide fields refused by name. */
+const WHOLE_TEXT = refuse("it is the whole text's: set it on the node's `font`");
+const RUN_FONT_RULES: Record<keyof FontSpec, Rule> = {
+  ...FONT_RULES,
+  align: WHOLE_TEXT, valign: WHOLE_TEXT, paragraphSpacing: WHOLE_TEXT, paragraphIndent: WHOLE_TEXT, listSpacing: WHOLE_TEXT,
+  leadingTrim: WHOLE_TEXT, textWrap: WHOLE_TEXT, hangingList: WHOLE_TEXT, hangingPunctuation: WHOLE_TEXT,
+  decoration: oneOf("underline", "strikethrough", "none"),
+};
+/** A link a text (or a run of it) opens. */
+const MAX_HREF = 2048;
+const href: Check = (v) => (typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null);
+const listType = oneOf("ordered", "unordered");
+const indent: Check = (v) => (isNum(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number ≥ 0 (the paragraph's nesting level)");
+const LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
+/** A run's colour variable: one (the run's paint). */
+const runFills: Check = (v) => (typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)");
+/** Every field of the read's TextRun, and whether a run of a spec may carry it. */
+const RUN_RULES: Record<keyof TextRun, Rule> = {
+  text: (v) => (typeof v === "string" && v.length > 0 ? null : "must be a non-empty string (the run's characters)"),
+  font: objOf(RUN_FONT_RULES),
+  href,
+  linkNode: LINK_NODE,
+  list: listType,
+  indent,
+  textStyle: nonEmpty, // a reference (`ref`, defined below)
+  fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
+  tokens: (v) => {
+    if (!isObj(v)) return "must be an object {fills: colour variable}";
+    for (const k of Object.keys(v)) {
+      if (v[k] === undefined) continue;
+      if (k !== "fills") return "." + k + ": a run's " + k + " cannot be bound to a variable yet; name a text style in `textStyle` (only `fills`, the run's colour, can be bound)";
+      const bad = runFills(v[k]);
+      if (bad !== null) return ".fills " + bad;
+    }
+    return null;
+  },
+  textWrap: NOT_YET, paragraphSpacing: NOT_YET, paragraphIndent: NOT_YET,
+  // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
+  textStyleOverrides: (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"),
+};
+/** The list itself: every run's fields are checked by runFieldProblems, so each bad one is named at once. */
+const runsShape: Check = (v) => {
+  if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, …})";
+  if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
+  for (const [i, r] of v.entries()) if (!isObj(r)) return "[" + i + "] must be a run object {text, …}";
+  return null;
+};
+/** Every problem with the fields of a list of runs that passed runsShape, each starting with `path` (…`.runs`). */
+export function runFieldProblems(runs: readonly unknown[], path: string): string[] {
+  const out: string[] = [];
+  runs.forEach((r, i) => {
+    if (!isObj(r)) return;
+    const at = path + "[" + i + "]";
+    out.push(...objectProblems(r, RUN_RULES, at));
+    if (r.text === undefined) out.push(at + " is missing text (the run's characters)");
+  });
+  return out;
+}
+/** A text's characters: its `text`, else its runs joined (checkTree made sure the two agree when both are given). */
+export function textOf(s: { text?: string; runs?: ReadonlyArray<{ text: string }> }): string {
+  if (s.text !== undefined) return s.text;
+  return s.runs ? s.runs.map((r) => r.text).join("") : "";
+}
+/** The runs a text is written with: its `runs`, or, for a uniform text with a link or a list, one run of the whole text
+ *  carrying them; null for a plain text. */
+export function runsOf(s: Pick<TreeNodeSpec, "text" | "runs" | "href" | "list" | "indent">): TreeRun[] | null {
+  if (s.runs) return s.runs;
+  if (s.href === undefined && s.list === undefined && s.indent === undefined) return null;
+  const text = textOf(s);
+  if (!text) return null;
+  const r: TreeRun = { text };
+  if (s.href !== undefined) r.href = s.href;
+  if (s.list !== undefined) r.list = s.list;
+  if (s.indent !== undefined) r.indent = s.indent;
+  return [r];
+}
+/** One run, placed: its characters' range in the text. */
+export interface PlacedRun { run: TreeRun; start: number; end: number; index: number }
+export function placeRuns(runs: readonly TreeRun[]): PlacedRun[] {
+  let at = 0;
+  return runs.map((run, index) => { const start = at; at += run.text.length; return { run, start, end: at, index }; });
+}
+/** One paragraph of a text and the list it is in: its characters with the line break that ends it (a blank line is
+ *  that line break alone), and the runs with characters in them. A paragraph's list and nesting are one setting in
+ *  Figma, so its runs must agree on them. Nothing follows a text's last line break: no paragraph is made there. */
+export interface RunParagraph { start: number; end: number; runs: PlacedRun[]; list?: "ordered" | "unordered"; indent?: number }
+export function runParagraphs(runs: readonly TreeRun[]): RunParagraph[] {
+  const placed = placeRuns(runs);
+  const text = runs.map((r) => r.text).join("");
+  const out: RunParagraph[] = [];
+  let start = 0;
+  for (;;) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? text.length : nl + 1;
+    if (end > start) {
+      const p: RunParagraph = { start, end, runs: placed.filter((r) => r.start < end && r.end > start) };
+      const first = p.runs[0];
+      if (first && first.run.list !== undefined) p.list = first.run.list;
+      if (first && first.run.indent !== undefined) p.indent = first.run.indent;
+      out.push(p);
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return out;
+}
+/** The font fields a text style sets that a run over it does not (a range setter would take the run out of its style). */
+const RUN_STYLE_FONT_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case", "variationSettings"] as const;
 const SIDES: Record<"top" | "right" | "bottom" | "left", Rule> = { top: nonNeg, right: nonNeg, bottom: nonNeg, left: nonNeg };
 const STROKE_RULES: Record<keyof Strokes, Rule> = {
   colors: (v) => (Array.isArray(v) && v.length > 0 ? firstOr(v.map(hex)) : "must be a non-empty list of hex colours"),
@@ -462,8 +620,13 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule } = {
   devStatusNote: NOT_YET, css: refuse("it is read-only"), pluginData: NOT_YET, sharedData: NOT_YET, motion: NOT_YET,
   asset: refuse("an image is a fill: `fills: [{type: \"image\", file}]` (a path on disk) or `{type: \"image\", hash}` (one already in the file)"), assetSkipped: refuse("it is read-only"), assetFrom: refuse("it is read-only"),
   sourceTransform: refuse("it is read-only"), geometry: NOT_YET, tableCells: NOT_YET, reference: str, // the read's path to its reference PNG: accepted, sets nothing
-  devResources: NOT_YET, runs: refuse("mixed-format text comes in a later write step; give one `font`"), href: NOT_YET,
-  linkNode: NOT_YET, list: NOT_YET, indent: NOT_YET, textStyleOverrides: refuse("it is read-only (which fields differ from the text style)"), missingFont: refuse("it is read-only"),
+  devResources: NOT_YET,
+  // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
+  runs: runsShape, href, list: listType, indent,
+  linkNode: LINK_NODE,
+  // The read writes it on a styled text (what differs from the style, which the node's own fields say): accepted, and it
+  // sets nothing, so a text read from a file goes back as it is.
+  textStyleOverrides: (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the text's fields, and sets nothing)"), missingFont: refuse("it is read-only"),
 };
 
 /** `k` is a field `rules` lets a write set (not unknown, not refused by name). */
@@ -496,9 +659,9 @@ function objectProblems(o: Record<string, unknown>, rules: Readonly<Record<strin
 export type NodeKind = "FRAME" | "TEXT" | "INSTANCE" | "CLONE";
 /** The kind a node spec is: CLONE when it names a node to copy, else its `type`, else INSTANCE when it names a
  *  `component`, TEXT when it has `text`, else FRAME. */
-export function nodeKind(n: { type?: unknown; text?: unknown; component?: unknown; clone?: unknown }): NodeKind | null {
+export function nodeKind(n: { type?: unknown; text?: unknown; runs?: unknown; component?: unknown; clone?: unknown }): NodeKind | null {
   if (n.clone !== undefined) return n.type === undefined ? "CLONE" : null;
-  if (n.type === undefined) return n.component !== undefined ? "INSTANCE" : n.text !== undefined ? "TEXT" : "FRAME";
+  if (n.type === undefined) return n.component !== undefined ? "INSTANCE" : n.text !== undefined || n.runs !== undefined ? "TEXT" : "FRAME";
   // A component and a component set are frames with more to them (component-spec.ts): every frame field applies.
   if (n.type === "COMPONENT" || n.type === "COMPONENT_SET") return "FRAME";
   return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" ? n.type : null;
@@ -580,7 +743,7 @@ function tokenProblems(n: Record<string, unknown>, t: Record<string, unknown>, k
 
 /** A patch's check (patch-spec.ts checkPatch), handed to checkTreeWith: a copy's own fields and its edits are patches.
  *  Passed in rather than imported, as patch-spec.ts builds its rules from this module's when it loads. */
-export type PatchCheck = (set: unknown, path: string) => { problems: string[]; summary: { refs: { variables: string[]; textStyles: string[] }; unbound: number } };
+export type PatchCheck = (set: unknown, path: string) => { problems: string[]; summary: { refs: { variables: string[]; textStyles: string[] }; unbound: number; warnings: string[] } };
 
 /** A node id as the read gives it (`12:34`): no spaces, one colon. A layer inside an instance (`I12:3;4:5`) is not copied
  *  on its own. */
@@ -600,6 +763,52 @@ const NOT_ON_CLONE: Readonly<Record<string, string>> = {
   type: "a copy's type is its source's, so the field is refused",
   children: "a copy's layers come from its source; change them with `edits` (a layer's name or id → its fields)",
 };
+
+/** The context a text's runs need (their shape passed runsShape and runFieldProblems): its `text`, if given, is the runs joined; a link and a
+ *  list are on the runs, not beside them; the runs of one paragraph agree on its list; a text that follows a component
+ *  property has one style. Shared by a tree spec's TEXT node and a patch (patch-spec.ts). */
+export function runProblems(n: { text?: unknown; href?: unknown; list?: unknown; indent?: unknown; propRefs?: unknown }, runs: readonly TreeRun[], say: (m: string) => void): void {
+  const joined = runs.map((r) => r.text).join("");
+  if (n.text !== undefined && n.text !== joined) say("`text` is not the runs joined (" + JSON.stringify(joined.length > 60 ? joined.slice(0, 60) + "…" : joined) + "); leave `text` out with `runs`, or make the two match");
+  for (const k of ["href", "list", "indent"]) if (n[k as "href"] !== undefined) say("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
+  if (isObj(n.propRefs) && n.propRefs.characters !== undefined) say("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
+  for (const p of runParagraphs(runs)) {
+    const first = p.runs[0];
+    if (!first) continue;
+    for (const r of p.runs.slice(1)) {
+      for (const k of ["list", "indent"] as const) {
+        if (r.run[k] === first.run[k]) continue;
+        say("`runs[" + first.index + "]` and `runs[" + r.index + "]` are in one paragraph but differ in `" + k + "` (a paragraph is in one list, at one level); give them the same, or start a new line between them");
+      }
+    }
+  }
+}
+/** What a text's (valid) runs need from the file and leave raw: the fonts its runs without a text style use (a family or
+ *  weight left out is the node's), the text styles and variables they name, their colours without a variable, and the
+ *  font fields a styled run gives that its style sets (`unset`, by path). `styled`: the node names a text style. */
+export function runSummary(runs: readonly TreeRun[], nodeFont: { family?: unknown; weight?: unknown } | undefined, styled: boolean): { fonts: Array<{ family: string; weight: string }>; textStyles: string[]; variables: string[]; unbound: number; unset: string[] } {
+  const out = { fonts: [] as Array<{ family: string; weight: string }>, textStyles: [] as string[], variables: [] as string[], unbound: 0, unset: [] as string[] };
+  const add = (list: string[], v: string): void => { if (list.indexOf(v) < 0) list.push(v); };
+  const base = { family: typeof (nodeFont && nodeFont.family) === "string" ? String(nodeFont && nodeFont.family) : undefined, weight: typeof (nodeFont && nodeFont.weight) === "string" ? String(nodeFont && nodeFont.weight) : undefined };
+  runs.forEach((r, i) => {
+    const f = r.font || {};
+    const overStyle = styled || r.textStyle !== undefined;
+    if (r.textStyle !== undefined) add(out.textStyles, r.textStyle);
+    const fills = r.tokens && r.tokens.fills;
+    const fill = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : undefined;
+    if (fill !== undefined) add(out.variables, fill);
+    else if (f.color !== undefined) out.unbound++;
+    if (overStyle) {
+      for (const k of RUN_STYLE_FONT_FIELDS) if (f[k] !== undefined) out.unset.push("`runs[" + i + "].font." + k + "`");
+    } else if (f.family !== undefined || f.weight !== undefined) {
+      const family = f.family !== undefined ? f.family : base.family;
+      const weight = f.weight !== undefined ? f.weight : base.weight;
+      const font = fontOf({ ...(family !== undefined ? { family } : {}), ...(weight !== undefined ? { weight } : {}) });
+      if (!out.fonts.some((x) => x.family === font.family && x.weight === font.weight)) out.fonts.push(font);
+    }
+  });
+  return out;
+}
 
 /** The context a node's place needs, shared by built nodes and copies: a fill, `absolute`, `grow` and `alignSelf` need a
  *  parent with auto-layout, and an `absolute` child is out of the flow. */
@@ -703,6 +912,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
       for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
       for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
       summary.unbound += r.summary.unbound;
+      summary.warnings.push(...r.summary.warnings);
     }
   };
   const walk = (n: unknown, at: string, depth: number, parentFlex: boolean | null): void => {
@@ -768,11 +978,16 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
     }
     if (!isRoot && n.key !== undefined) say("`key` names a whole result, so only the root carries it");
     if (kind === "TEXT") {
-      if (typeof n.text !== "string") say("a TEXT node needs `text`");
+      if (typeof n.text !== "string" && n.runs === undefined) say("a TEXT node needs `text` (or `runs`)");
+      if (Array.isArray(n.runs) && runsShape(n.runs) === null) {
+        const bad = runFieldProblems(n.runs, path + ".runs");
+        problems.push(...bad);
+        if (!bad.length) runProblems(n, n.runs as TreeRun[], say);
+      }
       for (const k of ["children", "layout", "clip", "radius", "sizeLimits", "strokesInLayout"]) if (n[k] !== undefined) say("`" + k + "` is not on a TEXT node");
       if (n.maxLines !== undefined && n.truncate !== true) summary.warnings.push(path + ": `maxLines` has no effect without `truncate: true`, so it is not set");
     } else if (kind === "FRAME") {
-      for (const k of ["text", "font", "autoResize", "truncate", "maxLines"]) if (n[k] !== undefined) say("`" + k + "` is only on a TEXT node (give the node `text`)");
+      for (const k of ["text", "font", "runs", "href", "list", "indent", "autoResize", "truncate", "maxLines"]) if (n[k] !== undefined) say("`" + k + "` is only on a TEXT node (give the node `text`)");
     } else if (kind === "INSTANCE") {
       if (n.component === undefined) say("an INSTANCE node needs `component` (a component's name, key or id)");
       for (const k of Object.keys(n)) if (n[k] !== undefined && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -822,6 +1037,14 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
           const f = fontOf(isObj(n.font) ? n.font : undefined);
           const key = f.family + "|" + f.weight;
           if (!seenFonts.has(key)) { seenFonts.add(key); summary.fonts.push(f); }
+        }
+        if (Array.isArray(n.runs)) {
+          const r = runSummary(n.runs as TreeRun[], isObj(n.font) ? n.font : undefined, styled);
+          for (const f of r.fonts) { const key = f.family + "|" + f.weight; if (!seenFonts.has(key)) { seenFonts.add(key); summary.fonts.push(f); } }
+          for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
+          for (const v of r.variables) addRef(summary.refs.variables, v);
+          summary.unbound += r.unbound;
+          if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
       else if (compType === null) summary.frames++;

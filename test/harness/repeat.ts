@@ -313,7 +313,7 @@ export const cases: Case[] = [{
         /tree\.children\[3\]\.fragments: fragments are defined once, on the spec's root/,
       ].every((re) => re.test(bad.error ?? "")));
     const inside = checkTree({ fragments: { row: { layout: { display: "flex" }, children: [{ name: "Label", text: 5 }] } }, children: [{ text: "x" }, { use: "row" }] }).problems;
-    ok("[FRAG] a problem inside a fragment is named below the node that uses it", JSON.stringify(inside) === JSON.stringify(["tree.children[1] (fragment 'row').children[0].text must be a string", "tree.children[1] (fragment 'row').children[0]: a TEXT node needs `text`"]));
+    ok("[FRAG] a problem inside a fragment is named below the node that uses it", JSON.stringify(inside) === JSON.stringify(["tree.children[1] (fragment 'row').children[0].text must be a string", "tree.children[1] (fragment 'row').children[0]: a TEXT node needs `text` (or `runs`)"]));
     const proto: Record<string, unknown> = JSON.parse('{"fragments": {"__proto__": {"name": "Odd", "text": "x"}}, "children": [{"use": "__proto__", "edits": {"Odd": {"__proto__": 1}}}]}') as Record<string, unknown>;
     const protoCheck = checkTree(proto);
     ok("[FRAG] a fragment (or a field) named \"__proto__\" is a name like any other", protoCheck.problems.length === 1 && /__proto__: not a field the write accepts/.test(protoCheck.problems[0] ?? "")

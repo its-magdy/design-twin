@@ -26,7 +26,8 @@ styles, and instances of the components the component map names, read in the wri
 by rule — `patchWhere`, a patch of every layer a rule matches within a scope, its dry run counting per page with a token
 the real run carries — is built; placement in a section, and a page or section a `createTree` makes (`section`,
 `createPage`, `createSection`) — is built; prototype interactions and flows — `setReactions`, a layer's reactions in
-the read form with destinations by exact name or id, and `setFlowStart` / `clearFlowStart` — are built)
+the read form with destinations by exact name or id, and `setFlowStart` / `clearFlowStart` — are built; rich text — a
+TEXT node's or a patch's `runs` in the read form (decision 23) — is built)
 Date: 2026-11-11
 
 This document records the design agreed for letting an agent write to a Figma file at the lowest token
@@ -507,6 +508,61 @@ screens.
     - Not built, each refused by name: `on_drag`, actions that set a variable or a variable mode, conditionals, media actions and
       triggers. A frame's overlay settings (`overlay`: position, background, close on click outside) are read-only to
       plugins in Figma's API, so they stay as the designer sets them.
+
+### Rich text
+
+23. **Mixed formatting inside one text, in the read's form.** A TEXT node of a tree spec, and a patch's `set`, take the
+    read export's `runs` (`TextRun`): each run's characters and what differs on them. Joined, they are the text, so `text`
+    may be left out beside them (given, it must equal them). A uniform text takes the read's node-level `href`, `list`
+    and `indent` instead.
+
+    As built (#186): the pure check, the paragraph rule and the run summary are in `bridge/src/tree-spec.ts`
+    (`runsShape`, `runFieldProblems`, `runProblems`, `runParagraphs`, `runSummary`; a patch uses the same, `patch-spec.ts`); the file side is
+    `figma-plugin/src/text-runs.ts`.
+    - **Fields.** A run's `font` (family, weight, size, colour, line height, letter spacing, case, decoration, axes) is
+      over the node's: a family or weight left out is the node's. Its letter spacing, case and decoration are the
+      run's whole, as the read writes them (each left out at its default): one a run with a `font` leaves out is the
+      default (over a text style, the style's decoration, or none when the run's
+      `textStyleOverrides` names `text_decoration`, as the read marks a cleared underline), not the node's, since the read's node `font` is its first
+      run's; a run with no `font` keeps the node's. The node-wide font fields are refused on a run by
+      name, pointing at the node's `font`. `href` is a URL; `list` (`ordered` | `unordered`) and `indent` are a
+      paragraph's (a blank line too), so the runs with characters in one paragraph must agree on them (a line break,
+      and a run that is only one, is its paragraph's); `indent` may stand without `list`, as the read writes it. Seen
+      live: a list item's level starts at 1 (none, 0 and 1 render alike; 2 nests it), an `indent` with no list is kept
+      but shows no offset, and a line break ending a text inside a list makes an empty last item.
+      `textStyle` names a text style for the run; `tokens.fills` binds its colour to one
+      variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing, indent and wrap.
+      `weightValue`, `fontStyle: "italic"` and `textStyleOverrides` are accepted and set nothing (they follow the run's
+      font; italic is in the style name `weight` gives). Every bad field of every run is listed at once. A text wired to a
+      component property (`propRefs.characters`) cannot have runs.
+    - **Over a text style.** A styled range in Figma differs from its style only by overrides. Seen live (#186): a
+      plugin's range decoration and link keep the range in its style (TEXT_DECORATION, HYPERLINK overrides), and a paint
+      is no style's; a range font set from a plugin (a weight, an italic) takes the range out of its style (no
+      SEMANTIC_WEIGHT override, unlike ⌘B in the editor), as a size does. So over a text style (the run's own, or the
+      node's `styles.text`) a run sets its `decoration` and colour, and its `weight` (a font of the style's family) when
+      it differs from the style's, which takes those characters out of the style — the reply warns, naming the text and
+      run, and points at a run `textStyle` with that weight to stay in the design system. The other font fields are
+      accepted, not set, and warned about, as the node's are (decision 5). Figma keeps override marks once made: a style
+      set again, or a value set back, leaves them. `decoration: "none"` (runs only) clears a decoration. The node's
+      `textStyleOverrides`, which the read writes, is accepted and sets nothing.
+    - **Order.** The characters and the node's font, then the node's text style, then each run's text style, then each
+      run's fields, then each paragraph's list and nesting. A run's own font is loaded with the batch's fonts, so a font
+      the file does not have refuses the batch before anything runs; a weight over a text style is loaded when it
+      applies (the style's family is only known then), and one the family lacks fails the op, which is put back.
+    - **Put back.** A patched text is kept run by run before (keepText). On a styled run a decoration or link the batch
+      changed is set back even without an override mark (Figma keeps the style through them); a weight or size is set
+      back only under the override the run had, since setting one would take the run out of its style.
+    - **Patch.** A patch's `runs` replace the text whole: the characters take the first character's formatting (as
+      Figma's `characters` does), then the runs apply over it (or over its text style). A link, list or nesting the old
+      text had is cleared first: the runs say all of them. A run with a `font` says its letter spacing, case and
+      decoration whole (one left out is the default, or the style's decoration), so the first character's do not carry
+      onto it; a run with no `font` keeps them, and `decoration: "none"` clears one. A run's font is loaded and its axes checked before the batch
+      runs, as a tree spec's are. Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
+      are warned about. The text is kept run by run before (keepText), so a later failure puts its old formatting back.
+    - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one whose `font` did.
+      The `text` beside `runs` is not compared (it is the runs joined); the words of a uniform link or list are, and
+      a change of them alone is patched in place (the characters keep the first character's link and list).
+    - **Review.** A patch's row shows the new characters and the number of runs.
 
 ## Build order
 
