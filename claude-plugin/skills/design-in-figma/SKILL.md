@@ -82,22 +82,27 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   none: no instances), `--no-instances` reads no component, `--no-bind` leaves `bind` off the printed ops.
 - It writes `design/capture/<name>@<width>.json` (a tree spec per width), `design/capture/images/` (every picture: a
   PNG, JPEG or GIF as the page loaded it, anything else — WebP, SVG, an inline `<svg>`, a `<canvas>` — as a PNG of that
-  element) and the report `design/capture/<name>.capture.json`, and prints one summary line and the ops, e.g.
+  element), the page map `design/capture/<name>@<width>.paths.json` (which element each node came from, for the check
+  below) and the report `design/capture/<name>.capture.json`, and prints one summary line and the ops, e.g.
   `{"ops":[{"op":"createTree","treeFile":"design/capture/settings@1280.json","bind":true},{"op":"createTree","treeFile":"design/capture/settings@390.json","bind":true}]}`.
 - Send those ops as one `figma_write` (several widths: one batch, all or nothing; each new screen is placed beside the
   last). Dry-run it first when the file already holds an earlier capture of the same name: each root carries the key
   `capture:<name>@<width>`, so a re-send updates that screen in place.
 - **Check it against the page** once it has landed and you have read its outline: read the new root to disk,
-  `figma_export_url {url: "<root id>", writeToDisk: true}`, and pass the screen file its index names (`design/export/pages/<Page>/<Screen>__<id>.json`):
+  `figma_export_url {url: "<root id>", writeToDisk: true}`, and pass the path its index gives as `wrote.screen` as it
+  is (the file name is sanitised — never build it from the screen's name):
 
   ```bash
-  bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" --verify "design/export/pages/<Page>/<Screen>__<id>.json"
+  bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" --verify "<wrote.screen>"
   ```
 
   It compares the screen in the file with the page it was captured from, layer by layer, with the verify step's own
   scripts (each layer matched to the element it was made from, by the page map every capture writes beside its spec), and
   prints its verdict first (`PASS` / `NOT A PASS`, with how the layers were paired), then the compare's headline
-  (`compare: PASS` / `FAIL` / `INCOMPLETE`, for the paired layers). Exit 0: it matches; 1: read
+  (`compare: PASS` / `FAIL` / `INCOMPLETE`, for the paired layers). The two count differently: the first line counts
+  layers paired with an element (texts inside one matched by their words); the compare counts the rows of its
+  expectation, which leaves out layers with nothing to compare (an unpainted frame that only holds a text). Exit 0: it
+  matches; 1: read
   `design/verify/<Layer>__<id>.report.md` for what differs (a value the spec could not write — a
   shadow, a gradient — is expected there; the capture report lists them), then `patch` those layers by id or capture
   again. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
