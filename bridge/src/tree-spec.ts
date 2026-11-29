@@ -118,8 +118,9 @@ export interface TreeRunFont {
  *  joined, are its text. `list` and `indent` are a paragraph's: every run with characters in one paragraph agrees. */
 export interface TreeRun {
   text: string;
-  /** over the node's `font` (a run's family and weight default to the node's); on a run with a text style (its own
-   *  `textStyle`, or the node's `styles.text`) only `weight`, `decoration` and `color` are set over the style */
+  /** over the node's `font` (a run's family and weight default to the node's; its letterSpacing, case and decoration
+   *  left out are the defaults, as the read writes them); on a run with a text style (its own `textStyle`, or the
+   *  node's `styles.text`) only `weight`, `decoration`, `color` and `href` are set over the style */
   font?: TreeRunFont;
   /** a link: the URL the run opens */
   href?: string;
@@ -742,7 +743,7 @@ function tokenProblems(n: Record<string, unknown>, t: Record<string, unknown>, k
 
 /** A patch's check (patch-spec.ts checkPatch), handed to checkTreeWith: a copy's own fields and its edits are patches.
  *  Passed in rather than imported, as patch-spec.ts builds its rules from this module's when it loads. */
-export type PatchCheck = (set: unknown, path: string) => { problems: string[]; summary: { refs: { variables: string[]; textStyles: string[] }; unbound: number } };
+export type PatchCheck = (set: unknown, path: string) => { problems: string[]; summary: { refs: { variables: string[]; textStyles: string[] }; unbound: number; warnings: string[] } };
 
 /** A node id as the read gives it (`12:34`): no spaces, one colon. A layer inside an instance (`I12:3;4:5`) is not copied
  *  on its own. */
@@ -911,6 +912,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
       for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
       for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
       summary.unbound += r.summary.unbound;
+      summary.warnings.push(...r.summary.warnings);
     }
   };
   const walk = (n: unknown, at: string, depth: number, parentFlex: boolean | null): void => {
@@ -1042,7 +1044,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
           for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
           for (const v of r.variables) addRef(summary.refs.variables, v);
           summary.unbound += r.unbound;
-          if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
+          if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
       else if (compType === null) summary.frames++;

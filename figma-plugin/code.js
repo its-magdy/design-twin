@@ -2149,6 +2149,7 @@
         for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
         for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
         summary.unbound += r.summary.unbound;
+        summary.warnings.push(...r.summary.warnings);
       }
     };
     const walk = (n, at3, depth, parentFlex) => {
@@ -2299,7 +2300,7 @@
             for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
             for (const v of r.variables) addRef(summary.refs.variables, v);
             summary.unbound += r.unbound;
-            if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
+            if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
           }
         } else if (kind === "INSTANCE") summary.instances++;
         else if (compType === null) summary.frames++;
@@ -2569,7 +2570,7 @@
       for (const x of r.textStyles) add(summary.refs.textStyles, x);
       for (const x of r.variables) add(summary.refs.variables, x);
       summary.unbound += r.unbound;
-      if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
+      if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
     }
     return { problems, summary };
   }
@@ -3490,7 +3491,8 @@
     return {
       ...base,
       fields: patchRows(o.set, summary),
-      change: `every layer matching ${describeWhere(r.rule.where)} on ${describeScope(r.rule.scope)}: ${sets} \u2014 the plugin counts the matches (a dry run it answers gives \`match\`: per page, samples and a \`token\`); a real run over ${RULE_TOKEN_MIN} matches must carry that token, and is refused when the matches changed since; always waits for the designer's review; one undo step, put back whole if it fails`
+      change: `every layer matching ${describeWhere(r.rule.where)} on ${describeScope(r.rule.scope)}: ${sets} \u2014 the plugin counts the matches (a dry run it answers gives \`match\`: per page, samples and a \`token\`); a real run over ${RULE_TOKEN_MIN} matches must carry that token, and is refused when the matches changed since; always waits for the designer's review; one undo step, put back whole if it fails`,
+      ...summary.warnings.length ? { warnings: summary.warnings } : {}
     };
   }
   function structurePreview(o, index, missing) {
@@ -7072,7 +7074,8 @@
           t.setRangeFontName(start, end2, font);
           said.push("'" + t.name + "' runs[" + index + "]: `font.weight` '" + f.weight + "' over the text style '" + style.name + "' took those characters out of the style (Figma keeps no weight override a plugin sets); to keep them in the design system, give the run a text style with that weight (`textStyle`)");
         }
-        if (f.decoration !== void 0 && DECORATION(f.decoration) !== style.textDecoration) t.setRangeTextDecoration(start, end2, DECORATION(f.decoration));
+        const deco = f.decoration !== void 0 ? DECORATION(f.decoration) : run2.font ? style.textDecoration : void 0;
+        if (deco !== void 0 && t.getRangeTextDecoration(start, end2) !== deco) t.setRangeTextDecoration(start, end2, deco);
       } else {
         if (f.family !== void 0 || f.weight !== void 0 || f.variationSettings !== void 0) {
           const font = runFontName(f, nodeFont);
@@ -7087,9 +7090,11 @@
         }
         if (f.size !== void 0) t.setRangeFontSize(start, end2, f.size);
         if (f.lineHeight) t.setRangeLineHeight(start, end2, LINE_HEIGHT(f.lineHeight));
-        if (f.letterSpacing) t.setRangeLetterSpacing(start, end2, LETTER_SPACING(f.letterSpacing));
-        if (f.case) t.setRangeTextCase(start, end2, TEXT_CASE(f.case));
-        if (f.decoration) t.setRangeTextDecoration(start, end2, DECORATION(f.decoration));
+        if (run2.font) {
+          t.setRangeLetterSpacing(start, end2, f.letterSpacing ? LETTER_SPACING(f.letterSpacing) : { unit: "PERCENT", value: 0 });
+          t.setRangeTextCase(start, end2, f.case ? TEXT_CASE(f.case) : "ORIGINAL");
+          t.setRangeTextDecoration(start, end2, f.decoration ? DECORATION(f.decoration) : "NONE");
+        }
       }
       const p = runPaint(run2, d);
       if (p) t.setRangeFills(start, end2, [p]);
@@ -7346,6 +7351,7 @@
       const v = s[k];
       if (v === void 0 || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "key" || k === "propRefs" || k === "textStyleOverrides") continue;
       if (k === "props" && (s.type === "COMPONENT" || s.type === "COMPONENT_SET")) continue;
+      if (k === "text" && kind === "TEXT" && runsOf(s)) continue;
       if (k === "box") {
         out.box = without(v, ["x", "y"]);
         continue;

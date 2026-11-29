@@ -35,7 +35,8 @@ list of merged PRs.
 - `figma_write` can write mixed formatting inside one text: a `createTree` TEXT node, or a `patch`, takes `runs` in the
   read export's own form — bold or coloured words, a size or case on a few characters, links (`href`), ordered and
   unordered lists with nesting, a run's own text style, and a run's colour bound to a variable. A run's family or
-  weight left out is the text's. Over a text style a run sets its decoration, colour and link and keeps the style; a
+  weight left out is the text's; its letter spacing, case or decoration left out is the default, as the read writes
+  runs (a run with no `font` keeps the text's). Over a text style a run sets its decoration, colour and link and keeps the style; a
   different weight is set too, but Figma takes those characters out of the style, and the reply says so. A uniform
   text takes `href`, `list` and `indent` on the node. The read's own echo fields (italic, numeric weight, style
   overrides) are accepted and set nothing, so most text read from a file can be sent back. Runs of one paragraph must agree

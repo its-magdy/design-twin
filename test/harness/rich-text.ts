@@ -1,7 +1,8 @@
 // Mixed-format text (#186): a TEXT node of a tree spec, or a patch, carries `runs` in the read export's own form — bold
 // or coloured words, links, lists, a run's own text style or colour variable — set range by range on one text node
 // (figma-plugin/src/text-runs.ts). The fake text is formatted per character (fake-figma.ts charText).
-import { argsShapeError, type WriteOp } from "../../bridge/src/commands.ts";
+import { argsShapeError, writeOpPreview, type WriteOp } from "../../bridge/src/commands.ts";
+import { checkTree } from "../../bridge/src/tree-check.ts";
 import { ok } from "../assert.ts";
 import type { FakeNode } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
@@ -110,7 +111,7 @@ export const cases: Case[] = [{
     ]);
     const warns = r.warnings ?? [];
     ok("[RICH-DS] ok; the size over the style is said not to be set, and the weight to take its characters out of the style", r.ok === true && warns.length === 2
-      && warns[0] === "ops[0].tree.children[0]: `runs[1].font.size` is set by the text style, so it is not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)"
+      && warns[0] === "ops[0].tree.children[0]: `runs[1].font.size` is set by the text style, so it is not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)"
       && /^ops\[0\]: '.*' runs\[1\]: `font\.weight` 'Regular' over the text style 'Heading\/H1' took those characters out of the style/.test(warns[1] ?? ""));
     ok("[RICH-DS] over the node's style: the run's weight is set in the style's family, which takes it out of the style (as Figma does); its size not set",
       json(segs(h, ["fontName", "textStyleId", "textStyleOverrides"])) === json([
@@ -131,7 +132,7 @@ export const cases: Case[] = [{
     const afterBad = w.alive().length;
     const pw = await write(w, [{ op: "patch", nodeId: String(tok?.id), set: { styles: { text: "Heading/H1" }, runs: [{ text: "Hi", font: { size: 99, weight: "Regular" } }] } }]);
     ok("[RICH-DS] a patch's run over the patch's text style: its size is said not to be set, its weight is set",
-      pw.ok === true && (pw.warnings ?? [])[0] === "ops[0].set: `runs[0].font.size` is set by the text style, so it is not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)"
+      pw.ok === true && (pw.warnings ?? [])[0] === "ops[0].set: `runs[0].font.size` is set by the text style, so it is not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)"
       && json(segs(tok, ["fontName", "fontSize"])) === json([{ characters: "Hi", fontName: INTER, fontSize: 12 }]));
     // A styled text's decoration and link a patch gave are put back when a later op fails (Figma keeps the style through
     // them, so the style alone would not take them back).
@@ -253,5 +254,48 @@ export const cases: Case[] = [{
     const p2 = await write(w, [paint("#00ff00")]);
     ok("[RICH-KEY] the node's paint changed on a text with runs: built anew, the red run keeps its colour",
       p2.ok === true && json(segs(kids(proot)[0], ["fills"]).map((x) => x.fills)) === json([[{ type: "SOLID", color: { r: 0, g: 1, b: 0 } }], [RED]]));
+    // The read's `text` added beside the same runs (an agent copying the read's node onto a spec sent with runs alone):
+    // nothing changed, so the bold run stays (a patch of `text` alone would make the whole text Regular).
+    const both = (withText: boolean) => ({ op: "createTree" as const, tree: { name: "B", key: "rich-text-added", children: [{ name: "T",
+      ...(withText ? { text: "Hi there" } : {}), runs: [{ text: "Hi " }, { text: "there", font: { weight: "Bold" } }] }] } });
+    const b1 = await write(w, [both(false)]);
+    const broot = w.alive().find((n) => n.id === b1.applied[0]?.id);
+    const bt = kids(broot)[0];
+    const b2 = await write(w, [both(true)]);
+    ok("[RICH-KEY] the read's `text` added beside the same runs: the text is kept, its bold run too",
+      b2.ok === true && kids(broot)[0] === bt && json(segs(bt, ["fontName"]).map((x) => x.fontName)) === json([INTER, BOLD]));
+  },
+}, {
+  name: "rich text (read round-trip): a run's font says its spacing, case and decoration whole; warnings reach a copy's edits and a patchWhere dry run",
+  async run() {
+    const w = await treeWorld({ rich: true });
+    // The read's form: the node font is the first run's (an underlined, upper-case link), and a later run leaves its
+    // decoration, case and spacing out because they are the defaults.
+    const LINK = { family: "Inter", weight: "Regular", size: 14, decoration: "underline" as const, case: "upper" as const, letterSpacing: { unit: "percent" as const, value: 5 } };
+    const PLAIN = { family: "Inter", weight: "Regular", size: 14 };
+    const FIELDS = ["textDecoration", "textCase", "letterSpacing"];
+    const { r, texts: [t, kept] } = await built(w, [
+      { text: "Link rest", font: LINK, runs: [{ text: "Link", font: LINK, href: "https://example.com" }, { text: " rest", font: PLAIN }] },
+      // A run with no `font` keeps the node's.
+      { font: { decoration: "underline" }, runs: [{ text: "a", href: "https://example.com" }, { text: " b" }] },
+    ]);
+    ok("[RICH-READ] a read text opening on an underlined link: the plain run is plain again (no underline, case or spacing carried over)",
+      r.ok === true && json(segs(t, FIELDS)) === json([
+        { characters: "Link", textDecoration: "UNDERLINE", textCase: "UPPER", letterSpacing: { unit: "PERCENT", value: 5 } },
+        { characters: " rest", textDecoration: "NONE", textCase: "ORIGINAL", letterSpacing: { unit: "PERCENT", value: 0 } },
+      ]));
+    ok("[RICH-READ] runs with no `font` keep the node's decoration", json(segs(kept, ["textDecoration"]).map((x) => x.textDecoration)) === json(["UNDERLINE"]));
+    // A patch: the text's first character is underlined; the read's runs sent back clear it on the run that leaves it out.
+    const { r: ur, texts: [u] } = await built(w, [{ handle: "u", text: "Old", font: { decoration: "underline" } }]);
+    const p = await write(w, [{ op: "patch", nodeId: ur.applied[0]?.handles?.u ?? "", set: { runs: [{ text: "Link", font: LINK }, { text: " rest", font: PLAIN }] } }]);
+    ok("[RICH-READ] a patch with the read's runs: the run leaving decoration out is not underlined by the first character's",
+      p.ok === true && json(segs(u, ["textDecoration"]).map((x) => x.textDecoration)) === json(["UNDERLINE", "NONE"]));
+    // Warnings of a run over a text style: a copy's edits and a patchWhere dry run say them as a patch does.
+    const edit = { runs: [{ text: "Hi", font: { size: 40 } }], styles: { text: "Body" } };
+    const tree = checkTree({ name: "S", children: [{ clone: "1:2", edits: { Title: edit } }] });
+    ok("[RICH-WARN] a copy's edit with a run over its text style: the warning is in the tree's summary",
+      tree.problems.length === 0 && tree.summary.warnings.some((m) => /edits\["Title"\]: `runs\[0\]\.font\.size` is set by the text style/.test(m)));
+    const dry = writeOpPreview({ op: "patchWhere", where: { text: "Old" }, scope: "file", set: edit }, 0);
+    ok("[RICH-WARN] a patchWhere dry run carries the patch's warnings", (dry.warnings ?? []).some((m) => /`runs\[0\]\.font\.size` is set by the text style/.test(m)));
   },
 }];

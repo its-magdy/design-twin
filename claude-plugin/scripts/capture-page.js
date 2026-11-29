@@ -3339,6 +3339,7 @@ function checkTreeWith(spec, patch) {
       for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
       for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
       summary.unbound += r.summary.unbound;
+      summary.warnings.push(...r.summary.warnings);
     }
   };
   const walk = (n, at2, depth, parentFlex) => {
@@ -3489,7 +3490,7 @@ function checkTreeWith(spec, patch) {
           for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
           for (const v of r.variables) addRef(summary.refs.variables, v);
           summary.unbound += r.unbound;
-          if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
+          if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
       else if (compType === null) summary.frames++;
@@ -3682,7 +3683,7 @@ function checkPatch(set, path7 = "set") {
     for (const x of r.textStyles) add(summary.refs.textStyles, x);
     for (const x of r.variables) add(summary.refs.variables, x);
     summary.unbound += r.unbound;
-    if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration` and `color`; a weight that differs from the style's takes its characters out of the style)");
+    if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
   }
   return { problems, summary };
 }

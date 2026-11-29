@@ -347,7 +347,8 @@ anything resolves, then builds the bound spec as if it had been written so:
 A TEXT's `runs` are the read's own: each run is `{text}` and what differs on those characters. Joined, they are the text.
 
 - `font`: `family`, `weight`, `size`, `color`, `lineHeight`, `letterSpacing`, `case`, `decoration`, `variationSettings`
-  over the node's `font` (a family or weight left out is the node's). The node-wide fields (`align`, `valign`, paragraph
+  over the node's `font` (a family or weight left out is the node's; a `letterSpacing`, `case` or `decoration` left out
+  of a run's `font` is the default, as the read leaves them out, and a run with no `font` keeps the node's). The node-wide fields (`align`, `valign`, paragraph
   spacing, …) stay on the node's `font`.
 - `href`: a link (a URL). A link to a layer (`linkNode`) cannot be written yet.
 - `list` (`ordered` | `unordered`) and `indent` (its nesting level) belong to a paragraph: every run with characters in

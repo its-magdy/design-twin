@@ -9,7 +9,7 @@
 // run gives it). Over a text style a run sets its decoration, link and paint, which Figma keeps the style through (seen
 // live, #186: TEXT_DECORATION and HYPERLINK overrides; a paint is no style's), and its weight (a font of the style's
 // family), which takes the range out of its style (seen live: a plugin's range font is no SEMANTIC_WEIGHT override);
-// checkTree warns of that. A style's size, family, line height, spacing or case would take the range out of its style
+// the reply warns of that when it is set. A style's size, family, line height, spacing or case would take the range out of its style
 // too, so those fields set nothing there (checkTree warned).
 //
 // Plugin API facts this leans on (@figma/plugin-typings):
@@ -98,7 +98,7 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
     if (style) {
       // Over a style: its weight in the style's family, its decoration — each only when it differs from the style's. A
       // weight set from a plugin takes the range out of its style (seen live, #186: no SEMANTIC_WEIGHT override, unlike
-      // ⌘B in the editor); checkTree warned. A decoration keeps the style (TEXT_DECORATION override).
+      // ⌘B in the editor); said in the reply's warnings below. A decoration keeps the style (TEXT_DECORATION override).
       if (f.weight !== undefined && f.weight !== style.fontName.style) {
         const font: FontName = { family: style.fontName.family, style: f.weight };
         const key = font.family + "|" + font.style;
@@ -111,7 +111,10 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
         t.setRangeFontName(start, end, font);
         said.push("'" + t.name + "' runs[" + index + "]: `font.weight` '" + f.weight + "' over the text style '" + style.name + "' took those characters out of the style (Figma keeps no weight override a plugin sets); to keep them in the design system, give the run a text style with that weight (`textStyle`)");
       }
-      if (f.decoration !== undefined && DECORATION(f.decoration) !== style.textDecoration) t.setRangeTextDecoration(start, end, DECORATION(f.decoration));
+      // A run with a `font` says its decoration whole, as the read writes it (none left out): one it leaves out is the
+      // style's, so a patch's first-character underline does not carry onto it.
+      const deco = f.decoration !== undefined ? DECORATION(f.decoration) : run.font ? style.textDecoration : undefined;
+      if (deco !== undefined && t.getRangeTextDecoration(start, end) !== deco) t.setRangeTextDecoration(start, end, deco);
     } else {
       if (f.family !== undefined || f.weight !== undefined || f.variationSettings !== undefined) {
         // Loaded with the batch's fonts already, unless a patch's fonts were left to apply time: loaded here then (each
@@ -128,9 +131,14 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
       }
       if (f.size !== undefined) t.setRangeFontSize(start, end, f.size);
       if (f.lineHeight) t.setRangeLineHeight(start, end, LINE_HEIGHT(f.lineHeight));
-      if (f.letterSpacing) t.setRangeLetterSpacing(start, end, LETTER_SPACING(f.letterSpacing));
-      if (f.case) t.setRangeTextCase(start, end, TEXT_CASE(f.case));
-      if (f.decoration) t.setRangeTextDecoration(start, end, DECORATION(f.decoration));
+      // A run with a `font` says its spacing, case and decoration whole, as the read writes them (each left out at its
+      // default): one it leaves out is the default, not the node's (the read's node font is its first run's, so a text
+      // opening on an underlined link would underline the rest). A run with no `font` keeps the node's.
+      if (run.font) {
+        t.setRangeLetterSpacing(start, end, f.letterSpacing ? LETTER_SPACING(f.letterSpacing) : { unit: "PERCENT", value: 0 });
+        t.setRangeTextCase(start, end, f.case ? TEXT_CASE(f.case) : "ORIGINAL");
+        t.setRangeTextDecoration(start, end, f.decoration ? DECORATION(f.decoration) : "NONE");
+      }
     }
     const p = runPaint(run, d);
     if (p) t.setRangeFills(start, end, [p]);

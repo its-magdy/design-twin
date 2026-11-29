@@ -520,7 +520,10 @@ screens.
     (`runsShape`, `runFieldProblems`, `runProblems`, `runParagraphs`, `runSummary`; a patch uses the same, `patch-spec.ts`); the file side is
     `figma-plugin/src/text-runs.ts`.
     - **Fields.** A run's `font` (family, weight, size, colour, line height, letter spacing, case, decoration, axes) is
-      over the node's: a family or weight left out is the node's. The node-wide font fields are refused on a run by
+      over the node's: a family or weight left out is the node's. Its letter spacing, case and decoration are the
+      run's whole, as the read writes them (each left out at its default): one a run with a `font` leaves out is the
+      default (over a text style, the style's decoration), not the node's, since the read's node `font` is its first
+      run's; a run with no `font` keeps the node's. The node-wide font fields are refused on a run by
       name, pointing at the node's `font`. `href` is a URL; `list` (`ordered` | `unordered`) and `indent` are a
       paragraph's (a blank line too), so the runs with characters in one paragraph must agree on them (a line break,
       and a run that is only one, is its paragraph's); `indent` may stand without `list`, as the read writes it. Seen

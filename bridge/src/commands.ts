@@ -336,6 +336,7 @@ function rulePreview(o: WriteOp, index: number, missing: readonly string[]): Wri
   return {
     ...base, fields: patchRows(o.set, summary),
     change: `every layer matching ${describeWhere(r.rule.where)} on ${describeScope(r.rule.scope)}: ${sets} — the plugin counts the matches (a dry run it answers gives \`match\`: per page, samples and a \`token\`); a real run over ${RULE_TOKEN_MIN} matches must carry that token, and is refused when the matches changed since; always waits for the designer's review; one undo step, put back whole if it fails`,
+    ...(summary.warnings.length ? { warnings: summary.warnings } : {}),
   };
 }
 
