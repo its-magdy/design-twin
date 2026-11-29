@@ -90,6 +90,25 @@ export interface CollectOutput {
 }
 
 /**
+ * In the page (verify-probe --tags): sets data-dt-node="<nodeId>" on the element each path names (page-runtime.ts paths),
+ * so a screen written from this page (capture-verify.ts) is matched by its tags. An element that already carries the id
+ * is left as it is. Returns how many were set and the paths that name no element now.
+ * SELF-CONTAINED — see the file header.
+ */
+export function tagElements(input: { tags: Array<{ nodeId: string; path: string }> }): { set: number; missing: string[] } {
+  const dt = window.__dt;
+  let set = 0;
+  const missing: string[] = [];
+  for (const t of input.tags) {
+    const el = dt.find(t.path);
+    if (!el) { missing.push(t.path); continue; }
+    if (el.getAttribute("data-dt-node") !== t.nodeId) el.setAttribute("data-dt-node", t.nodeId);
+    set++;
+  }
+  return { set, missing };
+}
+
+/**
  * In the page: every tagged element, frame-root candidates, text owners and (opt-in) position hits.
  * SELF-CONTAINED — see the file header.
  */
@@ -427,7 +446,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       if (Math.abs(oo + ow / 2) < 0.01) return (strokeMemo = { width: ow, color: oc, from: "outline", align: "center" });
       return strokeMemo;
     };
-    // who paints an element whose own background-color is transparent — a <td> under a `tr:hover`
+    // who paints an element whose own background-color is transparent — a transparent <html>: <body>, whose background
+    // CSS draws over the whole canvas; else a <td> under a `tr:hover`
     // row, a wrapper whose only child carries the fill. First a chain of only-children with the element's box (±1px): the
     // first that paints lies ON TOP of the element (an ancestor's paint would be hidden under it); else the nearest ancestor
     // that paints, up to and including the frame root, when its border box holds the element's (±1px). A background-image
@@ -447,6 +467,13 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     };
     const paintedBy = (): PValue | null => {
       const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1;
+      // the document root: a transparent <html> takes <body>'s background for the whole canvas (CSS backgrounds, "the
+      // canvas background"), whatever <body>'s own box is
+      if (el === document.documentElement && document.body) {
+        const p = paintOf(document.body);
+        if (p.image) return null;
+        if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
+      }
       let cur = el, depth = 0;
       for (;;) {
         const kids = Array.from(cur.children);
@@ -604,7 +631,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         }
         case "width": case "height": case "x": case "y": {
           if (item.sharesWith !== null) { put(k, null, `shares the element of data-dt-node="${item.sharesWith}"; wrap the label in a tagged <span> to measure its box`); break; }
-          put(k, r2(k === "width" ? rect.w : k === "height" ? rect.h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
+          // <html> is the canvas: at least the viewport, which its background covers however short the page (CSS
+          // backgrounds, "the canvas background") — a screen shorter than the window is the window's height
+          const de = document.documentElement, canvas = el === de;
+          const w = canvas ? Math.max(rect.w, de.clientWidth) : rect.w, h = canvas ? Math.max(rect.h, de.clientHeight) : rect.h;
+          put(k, r2(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
         case "opacity": put(k, px(cs.getPropertyValue("opacity")), "no computed opacity"); break;

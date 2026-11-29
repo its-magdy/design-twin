@@ -16,6 +16,21 @@ import { parseArgs as parseArgs2 } from "node:util";
 import { setTimeout as sleep7 } from "node:timers/promises";
 
 // design-to-code/probe-page.ts
+function tagElements(input) {
+  const dt = window.__dt;
+  let set = 0;
+  const missing = [];
+  for (const t of input.tags) {
+    const el = dt.find(t.path);
+    if (!el) {
+      missing.push(t.path);
+      continue;
+    }
+    if (el.getAttribute("data-dt-node") !== t.nodeId) el.setAttribute("data-dt-node", t.nodeId);
+    set++;
+  }
+  return { set, missing };
+}
 function collectCandidates(input) {
   const dt = window.__dt;
   const SKIP = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
@@ -335,6 +350,11 @@ function measureElements(input) {
     };
     const paintedBy = () => {
       const near = (a, b) => Math.abs(a - b) <= 1;
+      if (el === document.documentElement && document.body) {
+        const p = paintOf(document.body);
+        if (p.image) return null;
+        if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
+      }
       let cur = el, depth = 0;
       for (; ; ) {
         const kids2 = Array.from(cur.children);
@@ -535,7 +555,9 @@ function measureElements(input) {
             put(k, null, `shares the element of data-dt-node="${item.sharesWith}"; wrap the label in a tagged <span> to measure its box`);
             break;
           }
-          put(k, r2(k === "width" ? rect.w : k === "height" ? rect.h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
+          const de = document.documentElement, canvas = el === de;
+          const w = canvas ? Math.max(rect.w, de.clientWidth) : rect.w, h = canvas ? Math.max(rect.h, de.clientHeight) : rect.h;
+          put(k, r2(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
         case "opacity":
@@ -2375,7 +2397,8 @@ var SELF = fileURLToPath(import.meta.url);
 var shellQuote = (p) => /["$`\\!]/.test(p) ? `'${p.replaceAll("'", `'\\''`)}'` : `"${p}"`;
 var SCRIPT_RUNNER = "bun --no-install --no-env-file";
 var shellArg = (a) => /^[\w@%+=:,./-]+$/.test(a) ? a : shellQuote(a);
-var scriptCmd = (name) => `${SCRIPT_RUNNER} ${shellQuote(path2.join(path2.dirname(SELF), name + path2.extname(SELF)))}`;
+var siblingScript = (name) => path2.join(path2.dirname(SELF), name + path2.extname(SELF));
+var scriptCmd = (name) => `${SCRIPT_RUNNER} ${shellQuote(siblingScript(name))}`;
 function joinNegativeValues(argv, options) {
   const out = [];
   for (let i = 0; i < argv.length; i++) {
@@ -7693,6 +7716,14 @@ async function runSteps(page, log, o) {
   }
 }
 async function reachPage(page, log, o) {
+  const s = await reachScreen(page, log, o);
+  if (o.tags) {
+    const r = await page.evaluate(tagElements, { tags: o.tags.list });
+    if (!o.tags.result) o.tags.result = r;
+  }
+  return s;
+}
+async function reachScreen(page, log, o) {
   log.owner = null;
   log.pendingOwned = false;
   log.live = null;
@@ -8078,7 +8109,7 @@ var BEHAVIOUR_OFF_ENV = "DESIGNTWIN_TEST_BEHAVIOUR_OFF";
 var USAGE = `usage:
   ${scriptCmd("verify-probe")} --expected design/verify/<Layer>__<id>.expected.json --url <url> [--out design/verify]
       [--ready <selector> | none] [--viewport WxH] [--project <dir>] [--position] [--timeout <ms>] [--run <id>] [--max-time <ms>]
-      [--steps <steps.json | plan.json>] [--behaviour on|off] [--browser-path <executable>]
+      [--steps <steps.json | plan.json>] [--behaviour on|off] [--browser-path <executable>] [--tags <tags.json>]
       renders <url> in the PROJECT's Playwright (chromium), matches every expectation row (tag \u2192 shared path \u2192 alias \u2192
       text \u2192 text-ordinal \u2192 --position), and writes <out>.measured.json + <out>.png for verify-screen --compare.
       --out is the directory the files go to (default: the expectation's; a new one ends in "/"): <out> is <dir>/<the
@@ -8133,6 +8164,10 @@ var USAGE = `usage:
       reference's scale and diffed against the Figma reference after the browser closes: measured.visual + <out>.diff.png
       (informational \u2014 never the verdict, never an exit 4; not skipped by --behaviour off). Its design/export/\u2026 PNG is read
       from the project that owns the expectation (the folder above design/verify/), else from --project.
+      --tags: {"tags": [{"nodeId", "path"}, \u2026]} \u2014 after every page load (once reached: the steps, --ready) the probe
+      sets data-dt-node="<nodeId>" on the element each page path names, so a screen written from this page is matched
+      by its tags (capture-page --verify writes the file from the capture's page map). With --tags, --ready defaults to none.
+      measured.notes says how many it set and which paths named no element.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser) \u2014 only
       guaranteed with the bundled Chromium; on macOS the binary inside the .app (\u2026/Contents/MacOS/\u2026). Not an executable
       file \u2192 exit 3. measured.probe.browser.executable says "custom"; the path is printed, never written to a file.
@@ -8211,7 +8246,8 @@ async function probeMain(argv, own) {
     "max-time": { type: "string" },
     steps: { type: "string" },
     behaviour: { type: "string" },
-    "browser-path": { type: "string" }
+    "browser-path": { type: "string" },
+    tags: { type: "string" }
   };
   const { values: f } = cliParse("verify-probe", argv, OPTIONS, USAGE, 2, (args) => parseArgs2({ args, options: OPTIONS, allowPositionals: false }));
   const project = path13.resolve(f.project ?? ".");
@@ -8286,6 +8322,27 @@ ${USAGE}`);
       stepsSource = `--steps ${(path13.relative(process.cwd(), path13.resolve(f.steps)) || f.steps).split(path13.sep).join("/")}`;
     }
   }
+  let tags = null;
+  if (f.tags !== void 0) {
+    if (f.check) {
+      console.error(`verify-probe: --tags does not apply to --check
+${USAGE}`);
+      return 2;
+    }
+    const r2 = readJson(f.tags, anyJson);
+    if ("error" in r2) {
+      console.error(`verify-probe: --tags '${f.tags}' ${r2.error}`);
+      return 2;
+    }
+    const list = isJsonObject(r2.doc) && Array.isArray(r2.doc.tags) ? r2.doc.tags : null;
+    const ok = list !== null && list.every((t) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
+    if (!ok || list === null) {
+      console.error(`verify-probe: --tags '${f.tags}' is not {"tags": [{"nodeId", "path"}, \u2026]}
+${USAGE}`);
+      return 2;
+    }
+    tags = list.map((t) => isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path) } : { nodeId: "", path: "" });
+  }
   let expectation = null, expBytes = null;
   let viewport = { w: 1280, h: 800 };
   const notes = [];
@@ -8310,7 +8367,7 @@ ${USAGE}`);
     else notes.push("the expectation states no frame size \u2014 measured at 1280x800; pass --viewport");
   }
   const frameNodeId = expectation?.frame?.nodeId;
-  const gate = f.check ? null : new ScreenGate({ flag: f.ready, frameId: frameNodeId, expectation: expectation ?? null, taggingOff });
+  const gate = f.check ? null : new ScreenGate({ flag: f.ready ?? (tags !== null ? "none" : void 0), frameId: frameNodeId, expectation: expectation ?? null, taggingOff });
   let outBase = "", statusBase = "";
   if (!f.check && f.expected) {
     const set = openVerifySet(f.expected, frameNodeId, f.out);
@@ -8370,7 +8427,16 @@ ${USAGE}`);
       return 0;
     }
     let run2;
-    const probeOpts = { expectation, url: f.url, ...gate !== null ? { gate } : {}, viewport, position: !!f.position, timeout, ...steps.length ? { steps } : {} };
+    const probeOpts = {
+      expectation,
+      url: f.url,
+      ...gate !== null ? { gate } : {},
+      viewport,
+      position: !!f.position,
+      timeout,
+      ...steps.length ? { steps } : {},
+      ...tags !== null ? { tags: { list: tags } } : {}
+    };
     try {
       run2 = await runProbe(browser, probeOpts);
     } catch (e) {
@@ -8393,6 +8459,10 @@ ${USAGE}`);
     }
     const gateNote = gate?.note(run2.kind === "ok" ? run2.result.frames[0]?.via : void 0) ?? null;
     if (gateNote !== null) notes.push(gateNote);
+    const tagged = probeOpts.tags?.result;
+    if (tags !== null && tagged) {
+      notes.push(`--tags ${(path13.relative(process.cwd(), path13.resolve(f.tags ?? "")) || f.tags || "").split(path13.sep).join("/")}: ${tagged.set} of ${tags.length} element(s) tagged by the probe from the capture's page map, not by the code` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : ""));
+    }
     const session = openSession(browser, {
       viewport,
       timeout,

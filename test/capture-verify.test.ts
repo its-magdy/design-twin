@@ -1,0 +1,279 @@
+// Verify after write, against code (#179; docs/write-plane-spec.md decision 25): a captured screen, written to Figma and
+// read back, checked against the page it was captured from with the verify step's own expect / probe / compare.
+//   - the converter's page paths (capture-spec.ts `paths`) line up with the spec's nodes, one element per node;
+//   - capture-verify.ts, pure: the page map's tree, the capture a root came from, tagsFor pairing an export with the map
+//     (the same shape, a layer the designer added, one retyped, an instance's own layers);
+//   - the CLI: --verify's usage refusals, verify-probe --tags refusals;
+//   - end to end with the repo's own Playwright: the BUILT capture-page.js captures a generic page (Bun.serve, port 0) and
+//     writes its page map; the export Figma would give of the written screen is made from the spec (ids, page-space boxes
+//     where Figma states them); `capture-page --verify` runs expect → probe (--tags) → compare: every frame matched by its
+//     tag, a changed fill in the file reported on that layer, a layer added in the file said not paired.
+// Locally the browser half prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
+//   bun test/capture-verify.test.ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { check, report } from "./assert.ts";
+import type { IrNode, ScreenExport } from "../bridge/src/doc-types.ts";
+import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
+import { captureSpec, countNodes, type CapEl, type CapFont, type CapText, type CaptureDoc } from "../design-to-code/capture-spec.ts";
+import { PAGE_MAP_SCHEMA, captureOfRoot, isPageMap, pageMapTree, tagsFor, type PageMapNode } from "../design-to-code/capture-verify.ts";
+import { runAsync, type ProcResult } from "../design-to-code/proc.ts";
+
+const ROOT = path.join(import.meta.dirname, "..");
+const SCRIPTS = path.join(ROOT, "claude-plugin", "scripts");
+const CI = process.env.CI === "true";
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dt-capverify-")));
+
+// ---------------------------------------------------------------- the converter's page paths
+const FONT: CapFont = { family: "Inter", size: 16, weight: 400, italic: false, lineHeight: 24, letterSpacing: 0, color: "rgb(24, 24, 27)", textAlign: "start", direction: "ltr", textTransform: "none", textDecoration: "none" };
+let seq = 0;
+function el(o: Partial<CapEl> & { rect: CapEl["rect"] }): CapEl {
+  return {
+    kind: "el", path: "p" + ++seq, tag: "div", name: "div", display: "block", position: "static", zIndex: 0,
+    flexDirection: "row", flexWrap: "nowrap", justifyContent: "normal", alignItems: "normal", alignSelf: "auto", flexGrow: 0, order: 0,
+    gridColumns: [], gridRows: [], gridPlaced: false, rowGap: 0, columnGap: 0, padding: [0, 0, 0, 0],
+    background: null, border: null, radius: null, opacity: 1, clip: false, media: null, image: null, backgroundImage: null, text: null, dropped: [], children: [],
+    ...o,
+  };
+}
+const txt = (text: string, rect: CapEl["rect"]): CapText => ({ kind: "text", text, rect, lines: 1, font: { ...FONT } });
+const docOf = (root: CapEl, o: Partial<CaptureDoc> = {}): CaptureDoc => ({ name: "t", width: root.rect.w, url: "http://127.0.0.1/t", document: true, background: "rgb(250, 250, 250)", root, ...o });
+const pre = (n: TreeNodeSpec): TreeNodeSpec[] => [n, ...(n.children || []).flatMap(pre)];
+
+console.log("the converter's page paths:");
+{
+  const label = el({ rect: { x: 10, y: 10, w: 60, h: 24 }, text: txt("Label", { x: 10, y: 10, w: 60, h: 24 }) });
+  const painted = el({ rect: { x: 10, y: 40, w: 80, h: 32 }, background: "rgb(0, 0, 255)", padding: [4, 8, 4, 8], text: txt("Go", { x: 18, y: 44, w: 20, h: 24 }) });
+  const box = el({ rect: { x: 10, y: 80, w: 100, h: 50 }, background: "rgb(255, 0, 0)", children: [txt("beside", { x: 10, y: 80, w: 40, h: 20 }), el({ rect: { x: 10, y: 100, w: 20, h: 20 }, background: "rgb(0, 0, 0)" })] });
+  const body = el({ tag: "body", rect: { x: 0, y: 0, w: 400, h: 300 }, children: [label, painted, box] });
+  const r = captureSpec(docOf(body));
+  if (!r.ok) check(`converts (${r.error})`, false);
+  else {
+    const nodes = pre(r.spec);
+    check("one path (or null) per node of the spec, in pre-order", r.paths.length === countNodes(r.spec) && r.paths.length === nodes.length);
+    check("the root's is the captured element's", r.paths[0] === body.path);
+    const at = (p: string): TreeNodeSpec | undefined => nodes[r.paths.indexOf(p)];
+    check("a text-only element's TEXT has the element's path", at(label.path)?.text === "Label");
+    const pf = at(painted.path);
+    check("a painted text element: its frame has the path, the TEXT inside it none (one element, one node)", pf !== undefined && pf.text === undefined && pf.children?.[0]?.text === "Go" && r.paths[nodes.indexOf(pf.children[0] ?? {})] === null);
+    const bf = at(box.path);
+    const run = bf?.children?.find((c) => c.text === "beside");
+    check("a run of text beside other children: no element of its own (null)", run !== undefined && r.paths[nodes.indexOf(run)] === null);
+    check("no path is given twice", new Set(r.paths.filter((p) => p !== null)).size === r.paths.filter((p) => p !== null).length);
+    const tree = pageMapTree(r.spec, r.paths);
+    const flat = (n: PageMapNode): PageMapNode[] => [n, ...(n.children || []).flatMap(flat)];
+    check("the page map's tree: the spec's shape, each node's kind and path", flat(tree).length === nodes.length && flat(tree).every((m, i) => m.path === r.paths[i] && m.kind === (nodeKind(nodes[i] ?? {}) === "TEXT" ? "text" : "frame")));
+  }
+  // the --root element is an instance: the screen frame holds it, and keeps the element (one element, one node)
+  const inst = el({ rect: { x: 0, y: 0, w: 120, h: 40 }, instance: { component: "Button", props: {}, name: "Button" } });
+  const ri = captureSpec(docOf(inst, { document: false }));
+  check("a --root instance: the root frame has the element, the instance none", ri.ok && ri.paths.length === 2 && ri.paths[0] === inst.path && ri.paths[1] === null);
+}
+
+// ---------------------------------------------------------------- pairing an export with the page map
+console.log("\npairing the written screen with the page:");
+{
+  check("the capture a root came from: '<name> @<width>'", same(captureOfRoot("settings @1280"), { name: "settings", width: 1280 }) && captureOfRoot("Settings") === null && captureOfRoot("a @12") === null);
+  const tree: PageMapNode = { kind: "frame", path: "html", children: [
+    { kind: "frame", path: "body>header", children: [{ kind: "text", path: "body>header>h1" }, { kind: "instance", path: "body>header>button" }] },
+    { kind: "frame", path: "body>main", children: [{ kind: "text", path: null }] },
+  ] };
+  const ir = (id: string, type: IrNode["type"], children?: IrNode[]): IrNode => ({ id, type, name: id, ...(children ? { children } : {}) });
+  const file = (): IrNode => ir("1:1", "FRAME", [
+    ir("1:2", "FRAME", [ir("1:3", "TEXT"), ir("1:4", "INSTANCE", [ir("I1:4;5:1", "TEXT")])]),
+    ir("1:5", "FRAME", [ir("1:6", "TEXT")]),
+  ]);
+  const t = tagsFor(file(), tree);
+  check(`the same shape: every layer with an element paired by id, an instance's own layers left alone (${JSON.stringify(t.tags)})`,
+    same(t.tags, [{ nodeId: "1:1", path: "html" }, { nodeId: "1:2", path: "body>header" }, { nodeId: "1:3", path: "body>header>h1" }, { nodeId: "1:4", path: "body>header>button" }, { nodeId: "1:5", path: "body>main" }]) &&
+    t.tagged === 5 && t.noElement === 1 && t.unmapped === 0 && t.partings.length === 0);
+  const added = file();
+  added.children?.[0]?.children?.push(ir("1:9", "FRAME", [ir("1:10", "TEXT")]));
+  const a = tagsFor(added, tree);
+  check(`a layer the designer added: that frame's layers are not paired, and said where (${a.partings.join("; ")})`,
+    a.tags.some((x) => x.nodeId === "1:2") && !a.tags.some((x) => x.nodeId === "1:3") && a.unmapped === 5 && /1:2: the spec has 2 layers inside, the file 3/.test(a.partings[0] ?? "") && a.tags.some((x) => x.nodeId === "1:5"));
+  const retyped = file();
+  const main = retyped.children?.[1];
+  if (main) main.children = [ir("1:6", "RECTANGLE")];
+  const rt = tagsFor(retyped, tree);
+  check(`a layer of another kind: not paired, its parent still is (${rt.partings.join("; ")})`, rt.tags.some((x) => x.nodeId === "1:5") && rt.unmapped === 1 && /the spec has a text here, the file a RECTANGLE/.test(rt.partings[0] ?? ""));
+  const pm = { schema: PAGE_MAP_SCHEMA, name: "t", width: 400, spec: "design/capture/t@400.json", url: "http://x/", root: null, ready: null, viewport: { w: 400, h: 800 }, tree };
+  check("a page map is read back; a wrong schema or a bad node is not one", isPageMap(pm) && !isPageMap({ ...pm, schema: "x" }) && !isPageMap({ ...pm, tree: { kind: "rect", path: null } }) && !isPageMap({ ...pm, tree: { kind: "frame", path: 3 } }));
+}
+
+// ---------------------------------------------------------------- the CLI
+const bun = async (script: string, args: string[], cwd: string, timeoutMs = 400_000): Promise<ProcResult> =>
+  await runAsync(process.execPath, ["--no-install", "--no-env-file", path.join(SCRIPTS, script + ".js"), ...args], { cwd, timeoutMs }).done;
+const project = path.join(tmp, "project");
+fs.mkdirSync(project, { recursive: true });
+fs.writeFileSync(path.join(project, "package.json"), "{}\n");
+fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(project, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+
+console.log("\nthe CLI:");
+{
+  const help = await bun("capture-page", ["--help"], project);
+  check("--help names --verify", help.status === 0 && /--verify <the written screen's export\.json>/.test(help.stdout) && /paths\.json/.test(help.stdout));
+  const both = await bun("capture-page", ["--verify", "x.json", "--width", "390"], project);
+  check(`--verify with a capture flag: exit 2 (${both.stderr.split("\n")[0] ?? ""})`, both.status === 2 && /--width does not apply to --verify/.test(both.stderr));
+  const check2 = await bun("capture-page", ["--check", "--verify", "x.json"], project);
+  check("--check with --verify: exit 2", check2.status === 2 && /--verify does not apply to --check/.test(check2.stderr));
+  fs.mkdirSync(path.join(project, "design", "export"), { recursive: true });
+  const lone: ScreenExport = { exportedAt: "2026-11-29T00:00:00Z", screen: "nomap @1280", page: "P", nodeId: "7:1", nodes: [{ id: "7:1", type: "FRAME", name: "nomap @1280", box: { w: 1280, h: 800, x: 0, y: 0 } }] };
+  fs.writeFileSync(path.join(project, "design", "export", "nomap.json"), JSON.stringify(lone));
+  const nomap = await bun("capture-page", ["--verify", "design/export/nomap.json"], project);
+  check(`a screen whose capture wrote no page map: exit 2, says to capture again (${nomap.stderr.trim()})`, nomap.status === 2 && /no page map design\/capture\/nomap@1280\.paths\.json: capture the page again/.test(nomap.stderr));
+  const renamed: ScreenExport = { ...lone, nodes: [{ id: "7:1", type: "FRAME", name: "Settings", box: { w: 1280, h: 800, x: 0, y: 0 } }] };
+  fs.writeFileSync(path.join(project, "design", "export", "renamed.json"), JSON.stringify(renamed));
+  const ren = await bun("capture-page", ["--verify", "design/export/renamed.json"], project);
+  check(`a root renamed since: exit 2, pass --name (${ren.stderr.trim()})`, ren.status === 2 && /pass --name/.test(ren.stderr));
+  const outside = await bun("capture-page", ["--verify", path.join(tmp, "elsewhere.json")], project);
+  check("an export outside the project: exit 2", outside.status === 2 && /is not inside --project/.test(outside.stderr));
+  fs.writeFileSync(path.join(project, "bad-tags.json"), JSON.stringify({ tags: [{ nodeId: 1, path: "html" }] }));
+  const badTags = await bun("verify-probe", ["--expected", "x.expected.json", "--url", "http://127.0.0.1:9/", "--tags", "bad-tags.json"], project);
+  check(`verify-probe --tags that is not a tag list: exit 2 (${badTags.stderr.split("\n")[0] ?? ""})`, badTags.status === 2 && /--tags 'bad-tags\.json' is not/.test(badTags.stderr));
+}
+
+// ---------------------------------------------------------------- end to end
+const pageHtml = `<!doctype html><html><head><style>
+  body { margin: 0; background: #f3f4f6; font-family: Arial; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 24px; background: #1f2937; }
+  h1 { margin: 0; font-size: 20px; line-height: 24px; font-weight: 700; color: #ffffff; }
+  .new { display: block; padding: 6px 12px; border-radius: 6px; background: #2563eb; color: #ffffff; font-size: 14px; line-height: 20px; }
+  main { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+  .card { padding: 16px; border-radius: 8px; background: #ffffff; }
+  .card p { margin: 0; font-size: 16px; line-height: 24px; color: #111827; }
+</style></head><body>
+  <header><h1>Orders</h1><span class="new">New order</span></header>
+  <main><div class="card"><p>First order</p></div><div class="card"><p>Second order</p></div></main>
+</body></html>`;
+// the same page taller than the viewport (<html>'s box is the document's), with the default <body> margin (its box is not
+// the document's origin)
+const tallHtml = pageHtml.replace("main { display: flex;", "main { min-height: 1400px; display: flex;").replace("body { margin: 0; ", "body { ");
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(new URL(req.url).pathname === "/tall" ? tallHtml : pageHtml, { headers: { "content-type": "text/html" } }) });
+const base = `http://127.0.0.1:${server.port}/`;
+
+/** The export Figma gives of the written screen: the spec's nodes with ids, their page-space box (x/y only where no
+ *  auto-layout places the node, as the read states it), their paints, layout and text. */
+function writtenExport(spec: TreeNodeSpec, at = { x: 3000, y: 0 }, idPrefix = "9:"): ScreenExport {
+  let n = 0;
+  const node = (s: TreeNodeSpec, abs: { x: number; y: number } | null): IrNode => {
+    const k = nodeKind(s);
+    const type: IrNode["type"] = k === "TEXT" ? "TEXT" : k === "INSTANCE" ? "INSTANCE" : "FRAME";
+    const out: IrNode = { id: idPrefix + ++n, type, name: s.name ?? (s.text ?? type) };
+    if (s.box) out.box = { w: s.box.w, h: s.box.h, ...(abs ? { x: abs.x, y: abs.y } : {}) };
+    if (s.fills) out.fills = s.fills.flatMap((p) => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid" as const, color: p.color }] : []));
+    if (s.radius !== undefined) out.radius = s.radius;
+    if (s.layout) out.layout = { ...s.layout };
+    if (s.clip) out.clip = true;
+    if (s.text !== undefined) {
+      out.text = s.text;
+      const c = out.fills?.[0];
+      out.font = { ...(s.font?.family ? { family: s.font.family } : {}), ...(s.font?.weight ? { weight: s.font.weight } : {}), ...(typeof s.font?.size === "number" ? { size: s.font.size } : {}),
+        ...(s.font?.lineHeight ? { lineHeight: s.font.lineHeight } : {}), ...(c && c.type === "solid" ? { color: c.color } : {}) };
+    }
+    const placed = s.layout === undefined;
+    const kids = (s.children || []).map((c) => node(c, placed && abs && typeof c.x === "number" && typeof c.y === "number" ? { x: abs.x + c.x, y: abs.y + c.y } : null));
+    if (kids.length) out.children = kids;
+    return out;
+  };
+  const root = node(spec, at);
+  return { exportedAt: "2026-11-29T00:00:00Z", screen: root.name, page: "Page 1", pageId: "0:1", nodeId: root.id, sourceFile: "Sample App", nodes: [root] };
+}
+const readJson = (f: string): unknown => { const v: unknown = JSON.parse(fs.readFileSync(f, "utf8")); return v; };
+const walk = (n: IrNode): IrNode[] => [n, ...(n.children || []).flatMap(walk)];
+interface Measured { nodes: Array<{ nodeId: string; matchedBy?: string }>; notes?: string[] }
+interface Report { verdict: string; deltas?: Array<{ nodeId: string; field: string; severity: string; expected?: unknown; actual?: unknown }> }
+const reportOf = (dir: string, set: string): Report | null => { const f = path.join(dir, set + ".report.json"); return fs.existsSync(f) ? readJson(f) as Report : null; };
+
+async function e2e(): Promise<void> {
+  console.log("\nend to end (chromium):");
+  const probe = await bun("capture-page", ["--check", "--project", project], project);
+  if (probe.status !== 0) {
+    const why = (probe.stderr.split("\n")[0] ?? "").slice(0, 200);
+    if (!CI) { console.log(`SKIPPED (no playwright: ${why})`); return; }
+    check(`chromium is usable (CI must run this): ${why}`, false);
+    return;
+  }
+  const cap = await bun("capture-page", ["--url", base, "--name", "orders", "--no-bind"], project);
+  check(`the capture: exit 0 (${cap.stderr.slice(0, 200)})`, cap.status === 0);
+  const mapFile = path.join(project, "design", "capture", "orders@1280.paths.json");
+  const map = fs.existsSync(mapFile) ? readJson(mapFile) : null;
+  check("…writes the page map beside the spec: the url, the viewport, the spec's shape", isPageMap(map) && map.url === base && same(map.viewport, { w: 1280, h: 800 }) && map.ready === null && map.root === null && map.spec === "design/capture/orders@1280.json");
+  const rep = readJson(path.join(project, "design", "capture", "orders.capture.json")) as { widths: Array<{ pageMap?: string }> };
+  check("…and the report names it", rep.widths[0]?.pageMap === "design/capture/orders@1280.paths.json");
+  const spec = readJson(path.join(project, "design", "capture", "orders@1280.json")) as TreeNodeSpec;
+  const exp = writtenExport(spec);
+  const root = exp.nodes[0];
+  if (!root) return;
+  const dir = path.join(project, "design", "export", "pages", "Page 1");
+  fs.mkdirSync(dir, { recursive: true });
+  const expFile = path.join(dir, "orders @1280__9_1.json");
+  fs.writeFileSync(expFile, JSON.stringify(exp));
+  const rel = path.relative(project, expFile);
+
+  const run = await bun("capture-page", ["--verify", rel], project);
+  console.log(run.stdout.trim().split("\n").map((l) => "    | " + l).join("\n"));
+  const first = reportOf(path.join(project, "design", "verify"), "orders__1280__9_1");
+  check(`--verify: a page shorter than the viewport, written as the capture made it, passes: its root is the canvas, the window's height (exit ${run.status}; ${run.stderr.slice(0, 400)}; ${JSON.stringify(first?.deltas)})`, run.status === 0 && /^capture-page: verify 'orders @1280' \(9:1\) against http/m.test(run.stdout) && /^PASS/m.test(run.stdout));
+  const verifyDir = path.join(project, "design", "verify");
+  const measured = fs.existsSync(verifyDir) ? fs.readdirSync(verifyDir).find((f) => f.endsWith(".measured.json")) : undefined;
+  const m = measured ? readJson(path.join(verifyDir, measured)) as Measured : null;
+  const frames = walk(root).filter((x) => x.type === "FRAME").map((x) => x.id);
+  check(`…every frame measured on its own element, matched by its tag (${JSON.stringify(m?.nodes.map((x) => [x.nodeId, x.matchedBy]))})`,
+    m !== null && frames.every((id) => m.nodes.some((x) => x.nodeId === id && x.matchedBy === "tag")));
+  check("…the measured file says the tags came from the page map, not the code", m !== null && (m.notes ?? []).some((x) => /tagged by the probe from the capture's page map, not by the code/.test(x)));
+
+  // a page taller than the viewport: the root is <html>, by its tag
+  const capTall = await bun("capture-page", ["--url", base + "tall", "--name", "tall", "--no-bind"], project);
+  const tallSpec = capTall.status === 0 ? readJson(path.join(project, "design", "capture", "tall@1280.json")) as TreeNodeSpec : {};
+  const tallExp = writtenExport(tallSpec, { x: 5000, y: 0 }, "8:");
+  const tallFile = path.join(dir, "tall @1280__8_1.json");
+  fs.writeFileSync(tallFile, JSON.stringify(tallExp));
+  const tallRun = await bun("capture-page", ["--verify", path.relative(project, tallFile)], project);
+  const tallMFile = path.join(project, "design", "verify", "tall__1280__8_1.measured.json");
+  const tallM = fs.existsSync(tallMFile) ? readJson(tallMFile) as Measured : null;
+  check(`a page taller than the viewport, with <body>'s default margin, passes: its root <html> by its tag (exit ${tallRun.status}; ${capTall.stderr.slice(0, 200)}${tallRun.stdout.slice(0, 600)}${tallRun.stderr.slice(0, 600)})`,
+    tallRun.status === 0 && tallM !== null && tallM.nodes.some((x) => x.nodeId === "8:1" && x.matchedBy === "tag") && /^PASS/m.test(tallRun.stdout));
+
+  // a --root capture: the root is that element
+  const capPart = await bun("capture-page", ["--url", base, "--root", "main", "--name", "part", "--no-bind"], project);
+  const partSpec = capPart.status === 0 ? readJson(path.join(project, "design", "capture", "part@1280.json")) as TreeNodeSpec : {};
+  const partFile = path.join(dir, "part @1280__7_1.json");
+  fs.writeFileSync(partFile, JSON.stringify(writtenExport(partSpec, { x: 7000, y: 0 }, "7:")));
+  const partRun = await bun("capture-page", ["--verify", path.relative(project, partFile)], project);
+  const partMFile = path.join(project, "design", "verify", "part__1280__7_1.measured.json");
+  const partM = fs.existsSync(partMFile) ? readJson(partMFile) as Measured : null;
+  check(`a --root capture passes, its root the element captured, by its tag (exit ${partRun.status}; ${capPart.stderr.slice(0, 200)}${JSON.stringify(reportOf(path.join(project, "design", "verify"), "part__1280__7_1")?.deltas)})`,
+    partRun.status === 0 && partM !== null && partM.nodes.some((x) => x.nodeId === "7:1" && x.matchedBy === "tag") && /^PASS/m.test(partRun.stdout));
+
+  // the file differs from the page: a card's fill changed after the write
+  const card = walk(root).find((x) => x.type === "FRAME" && x.fills?.[0]?.type === "solid" && x.fills[0].color === "#ffffff" && x.children?.length === 1);
+  if (card) card.fills = [{ type: "solid", color: "#fde68a" }];
+  fs.writeFileSync(expFile, JSON.stringify(exp));
+  const off = await bun("capture-page", ["--verify", rel], project);
+  const reportFile = path.join(verifyDir, "orders__1280__9_1.report.json");
+  const r = fs.existsSync(reportFile) ? readJson(reportFile) as Report : null;
+  check(`a fill the file has and the page does not: exit 1, the delta on that layer (${JSON.stringify(r?.deltas?.slice(0, 3))})`,
+    off.status === 1 && card !== undefined && r !== null && (r.deltas ?? []).some((d) => d.nodeId === card.id && d.field === "background" && d.severity === "high"));
+
+  // a layer the designer added since: not paired, and said so
+  if (card) { card.fills = [{ type: "solid", color: "#ffffff" }]; card.children?.push({ id: "9:999", type: "FRAME", name: "Extra", box: { w: 10, h: 10 } }); }
+  fs.writeFileSync(expFile, JSON.stringify(exp));
+  const extra = await bun("capture-page", ["--verify", rel], project);
+  check(`a layer added in the file: its frame's layers not paired, named in the summary (${extra.stdout.split("\n")[0] ?? ""})`, /layer\(s\) not paired \(the file and the capture part: .*the spec has 1 layer inside, the file 2/.test(extra.stdout));
+}
+
+void (async () => {
+  try {
+    await e2e();
+  } catch (e) {
+    check(`the end-to-end half ran to the end (${e instanceof Error ? e.stack ?? e.message : String(e)})`, false);
+  } finally {
+    void server.stop(true);
+    fs.unlinkSync(path.join(project, "node_modules"));
+    fs.rmSync(tmp, { recursive: true, force: true });
+    report();
+  }
+})();

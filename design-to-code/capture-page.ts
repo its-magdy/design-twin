@@ -47,6 +47,8 @@ import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
+import { PAGE_MAP_SCHEMA, pageMapTree, type PageMap } from "./capture-verify.ts";
+import { verifyCapture } from "./capture-verify-run.ts";
 
 const TOOL = "capture-page";
 const USAGE =
@@ -65,6 +67,7 @@ const USAGE =
   "                              (family + style) the spec uses, what was dropped or approximated (counts and sample paths),\n" +
   "                              the instances by component (and what their props could not say), the code components the\n" +
   "                              map does not name, the candidate components, and the ops\n" +
+  "        <name>@<width>.paths.json   the page map: the element each node of the spec was made from (for --verify)\n" +
   "        <name>@<width>.candidates/<n>-<tag>.tree.json   a COMPONENT spec per part repeated with no component (a card, a\n" +
   "                              row), a TEXT property per text that differs; making it does not replace the occurrences (map\n" +
   "                              the new component to its code, then capture again)\n" +
@@ -80,6 +83,16 @@ const USAGE =
   "      Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).\n" +
   `      A capture over ${MAX_TREE_NODES} nodes is refused (exit 5): capture part of the page with --root <selector>.\n` +
   "      --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser).\n" +
+  `  ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug>] [--url <url>] [--out design/capture]\n` +
+  "      [--project <dir>] [--timeout <ms>] [--browser-path <executable>]\n" +
+  "      verify after write: checks a captured screen, written to Figma and read back to disk (figma_export_url {url: \"<root\n" +
+  "      id>\", writeToDisk: true}), against the page it was captured from, with the verify step's own scripts: verify-screen\n" +
+  "      --expect on the export, verify-probe on the page (each layer matched by its element: the capture's page map,\n" +
+  "      <name>@<width>.paths.json, which every capture writes beside its spec), verify-screen --compare. It prints how the\n" +
+  "      layers were paired and the compare's headline; the report is design/verify/<Layer>__<id>.report.json (+ .md).\n" +
+  "      The capture is found by the root's name ('<name> @<width>'; --name when it was renamed); --url when the page has\n" +
+  "      moved since. Layers the designer has added or removed since are not paired, and said so. Exit: the compare's (0 the\n" +
+  "      verdict passes, 1 it does not), 2 usage or no page map, or the exit of the step that stopped it (3 renderer, 4 page).\n" +
   `  ${scriptCmd(TOOL)} --check [--project <dir>] [--browser-path <executable>]\n` +
   "      resolves the project's Playwright and launches chromium once — nothing captured, nothing written.\n" +
   "exit: 0 wrote · 2 usage · 3 renderer unavailable (ask the user to install; never installed here) · 4 the page could\n" +
@@ -372,7 +385,7 @@ function bgFitOf(size: string, repeat: string, img: Kept, box: { w: number; h: n
 /** What one width's instances say: how many by component, and what their props could not say (the first few). */
 export interface InstanceReport { count: number; byComponent: Record<string, number>; warnings: string[]; moreWarnings: number }
 export interface WidthResult {
-  doc: CaptureDoc; spec: TreeNodeSpec; stats: CaptureStats; images: Kept[]; skipped: Record<string, number>; notes: string[]; outRel: string;
+  doc: CaptureDoc; spec: TreeNodeSpec; paths: Array<string | null>; stats: CaptureStats; images: Kept[]; skipped: Record<string, number>; notes: string[]; outRel: string;
   instances: InstanceReport; namedUnmapped: Record<string, number>; candidates: Candidate[];
 }
 export interface CaptureOptions {
@@ -533,7 +546,10 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const bad = checkCaptured(c.spec, (f) => ids.get(f) ?? null);
       if (bad.length) throw new Error(`the candidate component ${c.name} for ${width} px fails the tree spec's own check — a bug in the capture, nothing written:\n${bad.slice(0, 10).join("\n")}`);
     }
-    return { doc, spec: r.spec, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    // the whole document's root is the document: <html>, at the page's origin and (the verify probe measures it so) the
+    // canvas, at least the viewport — not the <body> it was walked from
+    const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
+    return { doc, spec: r.spec, paths, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     // bounded too: a page stuck in a script must not keep the capture from returning
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => undefined);
@@ -548,7 +564,7 @@ export async function main(argv: string[]): Promise<number> {
     url: { type: "string" }, width: { type: "string" }, height: { type: "string" }, root: { type: "string" }, name: { type: "string" },
     out: { type: "string" }, project: { type: "string" }, ready: { type: "string" }, timeout: { type: "string" }, "browser-path": { type: "string" },
     map: { type: "string" }, "no-instances": { type: "boolean" }, "no-bind": { type: "boolean" },
-    check: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    check: { type: "boolean" }, verify: { type: "string" }, help: { type: "boolean", short: "h" },
   } as const;
   const { values: f } = cliParse(TOOL, argv, OPTIONS, USAGE, 2, (args) => parseArgs({ args, options: OPTIONS, allowPositionals: false }));
   const usage = (msg: string): number => { console.error(`${TOOL}: ${msg}\n${USAGE}`); return 2; };
@@ -557,7 +573,15 @@ export async function main(argv: string[]): Promise<number> {
   const timeout = f.timeout === undefined ? 30_000 : Number(f.timeout);
   if (!Number.isFinite(timeout) || timeout <= 0) return usage("--timeout must be a positive number of milliseconds");
   if (f.check) {
-    for (const k of ["url", "width", "height", "root", "name", "out", "ready", "map", "no-instances", "no-bind"] as const) if (f[k] !== undefined) return usage(`--${k} does not apply to --check`);
+    for (const k of ["url", "width", "height", "root", "name", "out", "ready", "map", "no-instances", "no-bind", "verify"] as const) if (f[k] !== undefined) return usage(`--${k} does not apply to --check`);
+  } else if (f.verify !== undefined) {
+    for (const k of ["width", "height", "root", "ready", "map", "no-instances", "no-bind"] as const) if (f[k] !== undefined) return usage(`--${k} does not apply to --verify (the capture's page map says how the page was opened)`);
+    if (f.verify.trim() === "") return usage("--verify must name the written screen's export");
+    if (f.name !== undefined && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(f.name)) return usage(`--name must be letters, digits, . _ - (at most 80, starting with a letter or digit), got '${f.name}'`);
+    const vOut = path.resolve(project, f.out ?? path.join("design", "capture"));
+    const vOutRel = path.relative(project, vOut).split(path.sep).join("/");
+    if (vOutRel === "" || vOutRel.startsWith("..") || path.isAbsolute(vOutRel)) return usage(`--out must be a directory inside --project (${project})`);
+    return verifyCapture({ project, exportFile: f.verify, outRel: vOutRel, name: f.name, url: f.url, timeout, browserPath: f["browser-path"], tool: TOOL });
   } else if (!f.url) return usage("--url is required");
   const widths = (f.width ?? "1280").split(",").map((w) => w.trim());
   if (!widths.every((w) => /^\d+$/.test(w) && Number(w) >= 100 && Number(w) <= 4096)) return usage(`--width must be one width or a comma list, each a whole number of px from 100 to 4096 (got '${f.width ?? ""}')`);
@@ -574,9 +598,10 @@ export async function main(argv: string[]): Promise<number> {
   // inside on disk too, checked before anything is captured (the image files once they are known, before any is written)
   const fileOf = (rel: string): string => path.join(project, ...rel.split("/"));
   const specRel = (w: number): string => `${outRel}/${name}@${w}.json`;
+  const pageMapRel = (w: number): string => `${outRel}/${name}@${w}.paths.json`;
   const reportRel = `${outRel}/${name}.capture.json`;
   const outDirs = [outAbs, path.join(outAbs, "images")];
-  const escaped = f.check ? null : outputEscape(project, outDirs, [...widthList.map((w) => fileOf(specRel(w))), fileOf(reportRel)]);
+  const escaped = f.check ? null : outputEscape(project, outDirs, [...widthList.flatMap((w) => [fileOf(specRel(w)), fileOf(pageMapRel(w))]), fileOf(reportRel)]);
   if (escaped !== null) return usage(`--out must stay inside --project on disk: ${escaped} — nothing written`);
   let url = f.url ?? "";
   if (!f.check && !/^[a-z][a-z0-9+.-]*:/i.test(url)) {
@@ -635,12 +660,19 @@ export async function main(argv: string[]): Promise<number> {
   const candidateRel = (w: number, c: Candidate): string => `${outRel}/${name}@${w}.candidates/${c.slug}.tree.json`;
   const candidateDirs = results.map((r) => path.join(outAbs, `${name}@${r.doc.width}.candidates`));
   const candidateFiles = results.flatMap((r) => r.candidates.map((c) => candidateRel(r.doc.width, c)));
-  const late = outputEscape(project, [...outDirs, ...candidateDirs], [...[...images.keys(), ...ops.map((o) => o.treeFile), ...candidateFiles, reportRel].map(fileOf)]);
+  const late = outputEscape(project, [...outDirs, ...candidateDirs], [...[...images.keys(), ...ops.map((o) => o.treeFile), ...results.map((r) => pageMapRel(r.doc.width)), ...candidateFiles, reportRel].map(fileOf)]);
   if (late !== null) return usage(`--out must stay inside --project on disk: ${late} — nothing written`);
   fs.mkdirSync(path.join(outAbs, "images"), { recursive: true });
   for (const [rel, k] of images) if (!fs.existsSync(fileOf(rel))) writeFileAtomic(fileOf(rel), k.bytes);
   const imageFiles = new Set(images.keys());
   results.forEach((r, i) => writeFileAtomic(fileOf(ops[i]?.treeFile ?? ""), JSON.stringify(r.spec, null, 1) + "\n"));
+  // each width's page map: which element each node of its spec was made from, and how the page was opened (--verify)
+  const readySel = f.ready === undefined || f.ready === "none" ? null : f.ready;
+  results.forEach((r, i) => {
+    const pm: PageMap = { schema: PAGE_MAP_SCHEMA, name, width: r.doc.width, spec: ops[i]?.treeFile ?? "", url, root: f.root ?? null, ready: readySel,
+      viewport: { w: r.doc.width, h: height }, tree: pageMapTree(r.spec, r.paths) };
+    writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
+  });
   // each width's candidate components, in a directory of their own: one an earlier capture wrote is not left beside them
   results.forEach((r, i) => {
     const dirAbs = candidateDirs[i] ?? "";
@@ -657,7 +689,7 @@ export async function main(argv: string[]): Promise<number> {
     fontsNote: "every family and style the specs use; a font the Figma file lacks is refused when the spec lands (with the closest names it has), never swapped",
     map: mapRel,
     widths: results.map((r, i) => ({
-      width: r.doc.width, height: r.doc.root.rect.h, spec: ops[i]?.treeFile,
+      width: r.doc.width, height: r.doc.root.rect.h, spec: ops[i]?.treeFile, pageMap: pageMapRel(r.doc.width),
       nodes: r.stats.nodes, frames: r.stats.frames, texts: r.stats.texts, images: r.stats.images, depth: r.stats.depth,
       fonts: r.stats.fonts, dropped: r.stats.dropped, approximated: r.stats.approximated, skipped: r.skipped, notes: r.notes,
       instances: { count: r.instances.count, byComponent: r.instances.byComponent, warnings: r.instances.warnings, ...(r.instances.moreWarnings ? { moreWarnings: r.instances.moreWarnings } : {}) },

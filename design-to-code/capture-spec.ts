@@ -165,7 +165,10 @@ export interface CaptureStats {
   /** what was written as the nearest thing the tree spec has, by kind */
   approximated: Record<string, Tally>;
 }
-export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats; candidates: Candidate[] } | { ok: false; error: string; stats: CaptureStats };
+/** `paths`: for every node of `spec` in pre-order (the root first, then each child's subtree in order), the page path of the
+ *  element it was made from (the root's: the captured element), null for a text that is no element of its own (a run of
+ *  text beside other children, a painted element's text inside its frame) — what verify after write tags the page with. */
+export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats; candidates: Candidate[]; paths: Array<string | null> } | { ok: false; error: string; stats: CaptureStats };
 
 /** How many sample paths a tally keeps. */
 const SAMPLES = 3;
@@ -572,6 +575,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       // a flex item wider than its text keeps its width: the flow after it depends on it
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
       const n = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at);
+      pagePaths.set(n, at);
       if (el.opacity < 1) n.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at);
       place(n, outer, parent, true);
@@ -650,7 +654,16 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   stats.nodes = countNodes(root);
   if (stats.nodes > MAX_TREE_NODES) return { ok: false, error: `the capture at ${doc.width} px is ${stats.nodes} nodes, more than the ${MAX_TREE_NODES} one spec may hold`, stats };
   if (stats.depth > MAX_TREE_DEPTH) return { ok: false, error: `the capture at ${doc.width} px nests ${stats.depth} levels deep, more than the ${MAX_TREE_DEPTH} one spec may`, stats };
-  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)) };
+  // one element, one node: the root's instance (the --root element is one) is the root's element too, so the root keeps it
+  const paths: Array<string | null> = [];
+  const seen = new Set<string>();
+  const pre = (n: TreeNodeSpec, p: string | undefined): void => {
+    paths.push(p !== undefined && !seen.has(p) ? p : null);
+    if (p !== undefined) seen.add(p);
+    for (const c of n.children || []) pre(c, pagePaths.get(c));
+  };
+  pre(root, doc.root.path);
+  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths };
 }
 
 // ---------------------------------------------------------------- candidate components

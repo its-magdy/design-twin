@@ -55,7 +55,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { collectCandidates, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
+import { collectCandidates, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, tagElements } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
 import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, specText } from "./probe-match.ts";
@@ -376,6 +376,8 @@ export interface ProbeOptions {
   timeout: number;
   /** replayed after every load, before --ready is waited for */
   steps?: ProbeStep[];
+  /** --tags: set on the page after every load, once it is reached (capture-verify.ts); what the first load found is kept */
+  tags?: { list: Array<{ nodeId: string; path: string }>; result?: { set: number; missing: string[] } };
 }
 
 // ---------------------------------------------------------------- reaching the screen (goto, --steps, --ready)
@@ -561,8 +563,18 @@ async function runSteps(page: Page, log: NavLog, o: ProbeOptions): Promise<void>
   }
 }
 
-/** goto → settle (with --ready only when there are no steps) → the steps → settle with --ready. */
+/** reachScreen, then --tags set on the page it reached (nothing changes the page after the settle but this). */
 async function reachPage(page: Page, log: NavLog, o: ProbeOptions): Promise<Settled> {
+  const s = await reachScreen(page, log, o);
+  if (o.tags) {
+    const r = await page.evaluate(tagElements, { tags: o.tags.list });
+    if (!o.tags.result) o.tags.result = r;
+  }
+  return s;
+}
+
+/** goto → settle (with --ready only when there are no steps) → the steps → settle with --ready. */
+async function reachScreen(page: Page, log: NavLog, o: ProbeOptions): Promise<Settled> {
   // a fresh start (the re-run reuses the log): no step owns anything, the document holds no step's state
   log.owner = null; log.pendingOwned = false; log.live = null; log.lost = null;
   log.gotos++;
@@ -984,7 +996,7 @@ const USAGE =
   "usage:\n" +
   `  ${scriptCmd("verify-probe")} --expected design/verify/<Layer>__<id>.expected.json --url <url> [--out design/verify]\n` +
   "      [--ready <selector> | none] [--viewport WxH] [--project <dir>] [--position] [--timeout <ms>] [--run <id>] [--max-time <ms>]\n" +
-  "      [--steps <steps.json | plan.json>] [--behaviour on|off] [--browser-path <executable>]\n" +
+  "      [--steps <steps.json | plan.json>] [--behaviour on|off] [--browser-path <executable>] [--tags <tags.json>]\n" +
   "      renders <url> in the PROJECT's Playwright (chromium), matches every expectation row (tag → shared path → alias →\n" +
   "      text → text-ordinal → --position), and writes <out>.measured.json + <out>.png for verify-screen --compare.\n" +
   "      --out is the directory the files go to (default: the expectation's; a new one ends in \"/\"): <out> is <dir>/<the\n" +
@@ -1039,6 +1051,10 @@ const USAGE =
   "      reference's scale and diffed against the Figma reference after the browser closes: measured.visual + <out>.diff.png\n" +
   "      (informational — never the verdict, never an exit 4; not skipped by --behaviour off). Its design/export/… PNG is read\n" +
   "      from the project that owns the expectation (the folder above design/verify/), else from --project.\n" +
+  "      --tags: {\"tags\": [{\"nodeId\", \"path\"}, …]} — after every page load (once reached: the steps, --ready) the probe\n" +
+  "      sets data-dt-node=\"<nodeId>\" on the element each page path names, so a screen written from this page is matched\n" +
+  "      by its tags (capture-page --verify writes the file from the capture's page map). With --tags, --ready defaults to none.\n" +
+  "      measured.notes says how many it set and which paths named no element.\n" +
   "      --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser) — only\n" +
   "      guaranteed with the bundled Chromium; on macOS the binary inside the .app (…/Contents/MacOS/…). Not an executable\n" +
   "      file → exit 3. measured.probe.browser.executable says \"custom\"; the path is printed, never written to a file.\n" +
@@ -1118,6 +1134,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     expected: { type: "string" }, url: { type: "string" }, out: { type: "string" }, ready: { type: "string" }, viewport: { type: "string" },
     project: { type: "string" }, position: { type: "boolean" }, timeout: { type: "string" }, check: { type: "boolean" }, help: { type: "boolean", short: "h" },
     run: { type: "string" }, "max-time": { type: "string" }, steps: { type: "string" }, behaviour: { type: "string" }, "browser-path": { type: "string" },
+    tags: { type: "string" },
   } as const;
   const { values: f } = cliParse("verify-probe", argv, OPTIONS, USAGE, 2, (args) => parseArgs({ args, options: OPTIONS, allowPositionals: false }));
   const project = path.resolve(f.project ?? ".");
@@ -1160,6 +1177,17 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
       stepsSource = `--steps ${(path.relative(process.cwd(), path.resolve(f.steps)) || f.steps).split(path.sep).join("/")}`;
     }
   }
+  // --tags: the elements a captured screen was made from, by its layers' ids (capture-page --verify writes it)
+  let tags: Array<{ nodeId: string; path: string }> | null = null;
+  if (f.tags !== undefined) {
+    if (f.check) { console.error(`verify-probe: --tags does not apply to --check\n${USAGE}`); return 2; }
+    const r = readJson(f.tags, anyJson);
+    if ("error" in r) { console.error(`verify-probe: --tags '${f.tags}' ${r.error}`); return 2; }
+    const list = isJsonObject(r.doc) && Array.isArray(r.doc.tags) ? r.doc.tags : null;
+    const ok = list !== null && list.every((t: unknown) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
+    if (!ok || list === null) { console.error(`verify-probe: --tags '${f.tags}' is not {"tags": [{"nodeId", "path"}, …]}\n${USAGE}`); return 2; }
+    tags = list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path) } : { nodeId: "", path: "" }));
+  }
   let expectation: Expectation | null = null, expBytes: Buffer | null = null;
   let viewport = { w: 1280, h: 800 };
   const notes: string[] = [];
@@ -1179,7 +1207,8 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
   // what every load waits for: --ready, else the frame's tag, with the default's way out for an untagged screen root
   // (--check measures nothing: no wait)
   const frameNodeId = expectation?.frame?.nodeId;
-  const gate = f.check ? null : new ScreenGate({ flag: f.ready, frameId: frameNodeId, expectation: expectation ?? null, taggingOff });
+  // --tags are set once the page is reached, so no default --ready waits for a tag: none, unless --ready names one
+  const gate = f.check ? null : new ScreenGate({ flag: f.ready ?? (tags !== null ? "none" : undefined), frameId: frameNodeId, expectation: expectation ?? null, taggingOff });
 
   // the expectation's set name names the files: a legacy name, or one of another node than its frame, is refused before
   // any status is read or written and before anything is launched (--migrate renames a legacy set; --expect names the
@@ -1251,7 +1280,8 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     }
 
     let run: ProbeRun;
-    const probeOpts: ProbeOptions = { expectation, url: f.url, ...(gate !== null ? { gate } : {}), viewport, position: !!f.position, timeout, ...(steps.length ? { steps } : {}) };
+    const probeOpts: ProbeOptions = { expectation, url: f.url, ...(gate !== null ? { gate } : {}), viewport, position: !!f.position, timeout, ...(steps.length ? { steps } : {}),
+      ...(tags !== null ? { tags: { list: tags } } : {}) };
     try {
       run = await runProbe(browser, probeOpts);
     } catch (e) {
@@ -1276,6 +1306,11 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     // when the tag showed after all and the measurement found the root by it)
     const gateNote = gate?.note(run.kind === "ok" ? run.result.frames[0]?.via : undefined) ?? null;
     if (gateNote !== null) notes.push(gateNote);
+    const tagged = probeOpts.tags?.result;
+    if (tags !== null && tagged) {
+      notes.push(`--tags ${(path.relative(process.cwd(), path.resolve(f.tags ?? "")) || f.tags || "").split(path.sep).join("/")}: ${tagged.set} of ${tags.length} element(s) tagged by the probe from the capture's page map, not by the code` +
+        (tagged.missing.length ? ` — ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : ""));
+    }
     // the browser phases share one session: each unit reached like the measurement pass, each phase its share of --max-time
     const session = openSession(browser, { viewport, timeout, initScript: INIT_SCRIPT, deadline: runDeadline,
       reach: async (page) => { await reachPage(page, attachNavLog(page), probeOpts); } });

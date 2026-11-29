@@ -2,8 +2,8 @@
 
 
 // design-to-code/capture-page.ts
-import fs8 from "node:fs";
-import path6 from "node:path";
+import fs9 from "node:fs";
+import path7 from "node:path";
 import { parseArgs as parseArgs2 } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -56,11 +56,11 @@ function installPageRuntime() {
       return base;
     };
   };
-  const find = (path7) => {
-    const steps = /^html((?: > | )[^\s>]+:nth-child\(\d+\))*$/.test(path7) ? Array.from(path7.slice(4).matchAll(/( > | )([^\s>]+):nth-child\((\d+)\)/g)) : null;
+  const find = (path8) => {
+    const steps = /^html((?: > | )[^\s>]+:nth-child\(\d+\))*$/.test(path8) ? Array.from(path8.slice(4).matchAll(/( > | )([^\s>]+):nth-child\((\d+)\)/g)) : null;
     if (steps === null) {
       try {
-        return document.querySelector(path7);
+        return document.querySelector(path8);
       } catch {
         return null;
       }
@@ -528,7 +528,7 @@ async function registerPathEngine(selectors) {
     if (e instanceof Error && /already registered/.test(e.message)) pathEngine = true;
   }
 }
-var byPath = (page, path7) => page.locator(pathEngine ? `${PATH_ENGINE}=${path7}` : path7);
+var byPath = (page, path8) => page.locator(pathEngine ? `${PATH_ENGINE}=${path8}` : path8);
 
 // bridge/src/errmsg.ts
 var errMsg = (e) => typeof e === "string" ? e : String(e && e.message || e);
@@ -1264,6 +1264,11 @@ function measureElements(input) {
     };
     const paintedBy = () => {
       const near2 = (a, b) => Math.abs(a - b) <= 1;
+      if (el === document.documentElement && document.body) {
+        const p = paintOf(document.body);
+        if (p.image) return null;
+        if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
+      }
       let cur = el, depth = 0;
       for (; ; ) {
         const kids2 = Array.from(cur.children);
@@ -1464,7 +1469,9 @@ function measureElements(input) {
             put2(k, null, `shares the element of data-dt-node="${item.sharesWith}"; wrap the label in a tagged <span> to measure its box`);
             break;
           }
-          put2(k, r22(k === "width" ? rect.w : k === "height" ? rect.h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
+          const de = document.documentElement, canvas = el === de;
+          const w = canvas ? Math.max(rect.w, de.clientWidth) : rect.w, h = canvas ? Math.max(rect.h, de.clientHeight) : rect.h;
+          put2(k, r22(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
         case "opacity":
@@ -1497,9 +1504,9 @@ function measureElements(input) {
       if (tt) styles.textTransform = tt;
     }
     if (input.capture) {
-      const tt = typoCs.getPropertyValue("text-transform").trim(), fs9 = typoCs.getPropertyValue("font-style").trim(), td = typoCs.getPropertyValue("text-decoration-line").trim();
+      const tt = typoCs.getPropertyValue("text-transform").trim(), fs10 = typoCs.getPropertyValue("font-style").trim(), td = typoCs.getPropertyValue("text-decoration-line").trim();
       if (tt) styles.textTransform = tt;
-      if (fs9) styles.fontStyle = fs9;
+      if (fs10) styles.fontStyle = fs10;
       if (td) styles.textDecoration = td;
     }
     return res;
@@ -2130,7 +2137,7 @@ var PROP_REF_TYPES = {
 var PROP_REF_FIELDS = ["characters", "visible", "mainComponent"];
 var RESERVED_KEY_PREFIX = "dtwin/";
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var at = (path7, name) => path7 + "[" + JSON.stringify(name) + "]";
+var at = (path8, name) => path8 + "[" + JSON.stringify(name) + "]";
 function componentRootOf(spec) {
   if (!isObj(spec) || spec.type !== "COMPONENT" && spec.type !== "COMPONENT_SET") return null;
   return { type: spec.type, name: typeof spec.name === "string" ? spec.name : "" };
@@ -2162,15 +2169,15 @@ function propDefComponents(spec) {
 }
 var DEF_FIELDS = ["type", "default", "preferredValues"];
 var PROTO_NAME = "'__proto__' cannot be a property name (Figma's message passing drops that key); pick another name";
-function propDefsProblems(v, path7, columns) {
+function propDefsProblems(v, path8, columns) {
   const out = [];
-  if (!isObj(v)) return [path7 + ": on a component, `props` declares its properties \u2014 an object of property name \u2192 {type, default}"];
+  if (!isObj(v)) return [path8 + ": on a component, `props` declares its properties \u2014 an object of property name \u2192 {type, default}"];
   for (const name of Object.keys(v)) {
     const d = v[name];
     if (d === void 0) continue;
-    const p = at(path7, name);
+    const p = at(path8, name);
     if (!name.trim()) {
-      out.push(path7 + ": has an empty property name");
+      out.push(path8 + ": has an empty property name");
       continue;
     }
     if (name === "__proto__") {
@@ -2311,14 +2318,14 @@ function expandTree(spec, maxNodes) {
   const used = /* @__PURE__ */ new Set();
   let count2 = 0;
   let tooMany = false;
-  const applyEdits = (layers, edits, path7, of, inWhat) => {
+  const applyEdits = (layers, edits, path8, of, inWhat) => {
     if (!isObj2(edits)) {
-      say(path7 + ": must be an object of a layer name " + inWhat + " \u2192 the fields it changes");
+      say(path8 + ": must be an object of a layer name " + inWhat + " \u2192 the fields it changes");
       return;
     }
     for (const layer of Object.keys(edits)) {
       const fields = edits[layer];
-      const at2 = path7 + "[" + JSON.stringify(layer) + "]";
+      const at2 = path8 + "[" + JSON.stringify(layer) + "]";
       if (!isObj2(fields)) {
         say(at2 + ": must be an object of the fields to change");
         continue;
@@ -2342,19 +2349,19 @@ function expandTree(spec, maxNodes) {
       }
     }
   };
-  const expand = (n, path7, stack, isRoot) => {
+  const expand = (n, path8, stack, isRoot) => {
     if (tooMany) return [];
     if (!isObj2(n)) return [n];
-    if (!isRoot && n.fragments !== void 0) say(path7 + ".fragments: fragments are defined once, on the spec's root");
-    if (isRoot && n.type === "COMPONENT_SET") return variants(n, path7, stack);
+    if (!isRoot && n.fragments !== void 0) say(path8 + ".fragments: fragments are defined once, on the spec's root");
+    if (isRoot && n.type === "COMPONENT_SET") return variants(n, path8, stack);
     if (isRoot && n.type === "COMPONENT" && (n.variant !== void 0 || n.rows !== void 0 || n.columns !== void 0)) {
-      say(path7 + ': a variant table (`variant`, `columns`, `rows`) makes a COMPONENT_SET; give the root `type: "COMPONENT_SET"`, or leave the table out for one component');
+      say(path8 + ': a variant table (`variant`, `columns`, `rows`) makes a COMPONENT_SET; give the root `type: "COMPONENT_SET"`, or leave the table out for one component');
       return [];
     }
-    if (n.variant !== void 0) say(path7 + ".variant: the base of a variant table, which only a COMPONENT_SET root has");
-    if (n.use !== void 0) return place(n, path7, stack, isRoot);
-    if (n.rows !== void 0) return spread(n, path7);
-    if (n.columns !== void 0) say(path7 + ".columns: names the values of each row in `rows`, which this node does not have");
+    if (n.variant !== void 0) say(path8 + ".variant: the base of a variant table, which only a COMPONENT_SET root has");
+    if (n.use !== void 0) return place(n, path8, stack, isRoot);
+    if (n.rows !== void 0) return spread(n, path8);
+    if (n.columns !== void 0) say(path8 + ".columns: names the values of each row in `rows`, which this node does not have");
     if (++count2 > maxNodes) {
       tooMany = true;
       return [];
@@ -2364,79 +2371,79 @@ function expandTree(spec, maxNodes) {
     if (Array.isArray(n.children)) {
       const kids = [];
       n.children.forEach((c, i) => {
-        for (const x of expand(c, path7 + ".children[" + i + "]", stack, false)) kids.push(x);
+        for (const x of expand(c, path8 + ".children[" + i + "]", stack, false)) kids.push(x);
       });
       out.children = kids;
     } else if (n.children !== void 0) out.children = copy(n.children);
-    labels.set(out, path7);
+    labels.set(out, path8);
     return [out];
   };
-  const place = (n, path7, stack, isRoot) => {
+  const place = (n, path8, stack, isRoot) => {
     const name = n.use;
     if (typeof name !== "string" || !name.trim()) {
-      say(path7 + ".use: must be a fragment's name");
+      say(path8 + ".use: must be a fragment's name");
       return [];
     }
     if (!own(fragments, name)) {
       const near2 = nearestNames(name, Object.keys(fragments));
-      say(path7 + ".use: no fragment '" + name + "'" + (near2.length ? "; closest: " + quoteList(near2) : "; define it under the root's `fragments`"));
+      say(path8 + ".use: no fragment '" + name + "'" + (near2.length ? "; closest: " + quoteList(near2) : "; define it under the root's `fragments`"));
       return [];
     }
     if (stack.indexOf(name) >= 0) {
-      say(path7 + ".use: fragment '" + name + "' uses itself (" + stack.concat(name).map((s) => "'" + s + "'").join(" \u2192 ") + ")");
+      say(path8 + ".use: fragment '" + name + "' uses itself (" + stack.concat(name).map((s) => "'" + s + "'").join(" \u2192 ") + ")");
       return [];
     }
     used.add(name);
-    if (n.children !== void 0) say(path7 + ".children: a fragment's layers come from the fragment; change one with `edits` (its layer name \u2192 fields)");
-    if (n.rows !== void 0 || n.columns !== void 0) say(path7 + ": `rows` is on an instance (a node with `component`), not on a fragment");
+    if (n.children !== void 0) say(path8 + ".children: a fragment's layers come from the fragment; change one with `edits` (its layer name \u2192 fields)");
+    if (n.rows !== void 0 || n.columns !== void 0) say(path8 + ": `rows` is on an instance (a node with `component`), not on a fragment");
     const body = copy(fragments[name]);
     if (!isObj2(body)) return [];
-    if (n.edits !== void 0) applyEdits(layersOf(body, []), n.edits, path7 + ".edits", "fragment '" + name + "'", "in the fragment");
+    if (n.edits !== void 0) applyEdits(layersOf(body, []), n.edits, path8 + ".edits", "fragment '" + name + "'", "in the fragment");
     for (const k of Object.keys(n)) {
       if (k === "use" || k === "edits" || k === "children" || k === "fragments" && isRoot) continue;
       if (n[k] !== void 0) put(body, k, copy(n[k]));
     }
     if (isRoot && (body.type === "COMPONENT" || body.type === "COMPONENT_SET")) {
-      say(path7 + ": a component is written at the root itself (`type`, `name`, its fields), not placed from a fragment");
+      say(path8 + ": a component is written at the root itself (`type`, `name`, its fields), not placed from a fragment");
       return [];
     }
-    return expand(body, path7 + " (fragment '" + name + "')", stack.concat(name), isRoot);
+    return expand(body, path8 + " (fragment '" + name + "')", stack.concat(name), isRoot);
   };
-  const variants = (n, path7, stack) => {
+  const variants = (n, path8, stack) => {
     const before = problems.length;
     const base = n.variant;
     const cols = n.columns;
     const rows = n.rows;
-    if (n.children !== void 0) say(path7 + ".children: a component set's variants come from its table: `variant` (what every variant starts from), `columns` and one row of values per variant");
-    if (n.use !== void 0) say(path7 + ".use: a component set is not a fragment");
-    if (!isObj2(base)) say(path7 + ".variant: must be the node spec every variant starts from (a component's own fields and its `children`)");
+    if (n.children !== void 0) say(path8 + ".children: a component set's variants come from its table: `variant` (what every variant starts from), `columns` and one row of values per variant");
+    if (n.use !== void 0) say(path8 + ".use: a component set is not a fragment");
+    if (!isObj2(base)) say(path8 + ".variant: must be the node spec every variant starts from (a component's own fields and its `children`)");
     else {
-      if (base.type !== void 0 && base.type !== "COMPONENT") say(path7 + ".variant.type: every variant is a COMPONENT, so the field is not needed");
-      if (base.name !== void 0) say(path7 + ".variant.name: a variant's name is its row's values (\"Size=md, State=default\"); leave `name` out");
-      if (base.handle !== void 0) say(path7 + '.variant.handle: a handle names one variant, and every variant starts from the base; give it in that row\'s object (`["md", "default", {"handle": "primary"}]`)');
+      if (base.type !== void 0 && base.type !== "COMPONENT") say(path8 + ".variant.type: every variant is a COMPONENT, so the field is not needed");
+      if (base.name !== void 0) say(path8 + ".variant.name: a variant's name is its row's values (\"Size=md, State=default\"); leave `name` out");
+      if (base.handle !== void 0) say(path8 + '.variant.handle: a handle names one variant, and every variant starts from the base; give it in that row\'s object (`["md", "default", {"handle": "primary"}]`)');
       for (const k of ["key", "props", "use", "rows", "columns", "fragments", "variant", "component"]) {
         const why = VARIANT_FIXED[k];
-        if (base[k] !== void 0 && why !== void 0) say(path7 + ".variant." + k + ": not on a variant \u2014 " + why);
+        if (base[k] !== void 0 && why !== void 0) say(path8 + ".variant." + k + ": not on a variant \u2014 " + why);
       }
     }
-    if (!Array.isArray(cols) || !cols.length || !cols.every((c) => typeof c === "string" && c.trim().length > 0)) say(path7 + '.columns: must be a non-empty list of the variant properties, e.g. ["Size", "State"]');
+    if (!Array.isArray(cols) || !cols.length || !cols.every((c) => typeof c === "string" && c.trim().length > 0)) say(path8 + '.columns: must be a non-empty list of the variant properties, e.g. ["Size", "State"]');
     else {
-      if (new Set(cols).size !== cols.length) say(path7 + ".columns: names a property twice");
+      if (new Set(cols).size !== cols.length) say(path8 + ".columns: names a property twice");
       const padded = cols.findIndex((c) => String(c).trim() !== c);
-      if (padded >= 0) say(path7 + ".columns[" + padded + "]: a variant property's name cannot start or end with a space");
+      if (padded >= 0) say(path8 + ".columns[" + padded + "]: a variant property's name cannot start or end with a space");
       const proto = cols.indexOf("__proto__");
-      if (proto >= 0) say(path7 + ".columns[" + proto + "]: " + PROTO_NAME);
+      if (proto >= 0) say(path8 + ".columns[" + proto + "]: " + PROTO_NAME);
       const odd = cols.findIndex((c) => /[=,]/.test(String(c)));
-      if (odd >= 0) say(path7 + ".columns[" + odd + `]: a variant property's name cannot hold '=' or ',' (Figma writes a variant's name as "Size=md, State=default")`);
+      if (odd >= 0) say(path8 + ".columns[" + odd + `]: a variant property's name cannot hold '=' or ',' (Figma writes a variant's name as "Size=md, State=default")`);
     }
-    if (!Array.isArray(rows) || !rows.length) say(path7 + ".rows: must be a non-empty list of rows, each its variant's values in column order (and, last, an optional object of the fields that variant changes)");
+    if (!Array.isArray(rows) || !rows.length) say(path8 + ".rows: must be a non-empty list of rows, each its variant's values in column order (and, last, an optional object of the fields that variant changes)");
     if (problems.length !== before || !isObj2(base) || !Array.isArray(cols) || !Array.isArray(rows)) return [];
     const names = cols.map(String);
     const seen = /* @__PURE__ */ new Map();
     const kids = [];
     const table = rows;
     table.forEach((row, i) => {
-      const r = path7 + ".rows[" + i + "]";
+      const r = path8 + ".rows[" + i + "]";
       const shape = "a list of " + names.length + " value" + (names.length === 1 ? "" : "s") + ", one per column (" + quoteList(names) + "), then optionally an object of the fields this variant changes";
       if (!Array.isArray(row)) {
         say(r + ": must be " + shape);
@@ -2490,24 +2497,24 @@ function expandTree(spec, maxNodes) {
     const out = {};
     for (const k of Object.keys(n)) if (k !== "variant" && k !== "rows" && k !== "columns" && k !== "children" && k !== "fragments") put(out, k, copy(n[k]));
     out.children = kids;
-    labels.set(out, path7);
+    labels.set(out, path8);
     return [out];
   };
-  const spread = (n, path7) => {
-    const at2 = path7 + ".rows";
+  const spread = (n, path8) => {
+    const at2 = path8 + ".rows";
     if (n.component === void 0 || n.type !== void 0 && n.type !== "INSTANCE") {
       say(at2 + ": a row table is on an instance (a node with `component`); repeat other parts with a fragment (`use`)");
       return [];
     }
-    if (n.handle !== void 0) say(path7 + ".handle: a handle names one node, and a row table makes several; leave it out");
-    if (n.children !== void 0) say(path7 + ".children: an instance's layers come from its component");
+    if (n.handle !== void 0) say(path8 + ".handle: a handle names one node, and a row table makes several; leave it out");
+    if (n.children !== void 0) say(path8 + ".children: an instance's layers come from its component");
     const cols = n.columns;
     if (cols !== void 0 && (!Array.isArray(cols) || !cols.length || !cols.every((c) => typeof c === "string" && c.trim().length > 0))) {
-      say(path7 + ".columns: must be a non-empty list of property names");
+      say(path8 + ".columns: must be a non-empty list of property names");
       return [];
     }
     if (Array.isArray(cols) && new Set(cols).size !== cols.length) {
-      say(path7 + ".columns: names a property twice");
+      say(path8 + ".columns: names a property twice");
       return [];
     }
     const rows = n.rows;
@@ -2516,7 +2523,7 @@ function expandTree(spec, maxNodes) {
       return [];
     }
     if (n.props !== void 0 && !isObj2(n.props)) {
-      say(path7 + ".props: must be an object of property name \u2192 value (the values every row shares)");
+      say(path8 + ".props: must be an object of property name \u2192 value (the values every row shares)");
       return [];
     }
     const base = isObj2(n.props) ? n.props : {};
@@ -2808,11 +2815,11 @@ var runsShape = (v) => {
   for (const [i, r] of v.entries()) if (!isObj4(r)) return "[" + i + "] must be a run object {text, \u2026}";
   return null;
 };
-function runFieldProblems(runs, path7) {
+function runFieldProblems(runs, path8) {
   const out = [];
   runs.forEach((r, i) => {
     if (!isObj4(r)) return;
-    const at2 = path7 + "[" + i + "]";
+    const at2 = path8 + "[" + i + "]";
     out.push(...objectProblems(r, RUN_RULES, at2));
     if (r.text === void 0) out.push(at2 + " is missing text (the run's characters)");
   });
@@ -3074,11 +3081,11 @@ var settable = (rules, k) => {
   const r = Object.prototype.hasOwnProperty.call(rules, k) ? rules[k] : void 0;
   return r !== void 0 && !isRefuse(r);
 };
-function objectProblems(o, rules, path7) {
+function objectProblems(o, rules, path8) {
   const out = [];
   for (const [k, v] of Object.entries(o)) {
     if (v === void 0) continue;
-    const at2 = path7 + "." + k;
+    const at2 = path8 + "." + k;
     const rule = Object.prototype.hasOwnProperty.call(rules, k) ? rules[k] : void 0;
     if (rule === void 0) {
       const near2 = nearestNames(k, Object.keys(rules).filter((r) => {
@@ -3292,26 +3299,26 @@ function checkTreeWith(spec, patch) {
     if (seenHandles.has(n.handle)) say("handle '" + n.handle + "' is used twice; a handle names one node");
     seenHandles.add(n.handle);
   };
-  const cloneNode = (n, path7, parentFlex) => {
+  const cloneNode = (n, path8, parentFlex) => {
     const before = problems.length;
     const say = (msg) => {
-      problems.push(path7 + ": " + msg);
+      problems.push(path8 + ": " + msg);
     };
     const own2 = {};
     const set = {};
     for (const k of Object.keys(n)) {
       const v = n[k];
       if (v === void 0) continue;
-      if (Object.prototype.hasOwnProperty.call(NOT_ON_CLONE, k)) problems.push(path7 + "." + k + ": not on a copy \u2014 " + NOT_ON_CLONE[k]);
+      if (Object.prototype.hasOwnProperty.call(NOT_ON_CLONE, k)) problems.push(path8 + "." + k + ": not on a copy \u2014 " + NOT_ON_CLONE[k]);
       else Object.defineProperty(Object.prototype.hasOwnProperty.call(CLONE_RULES, k) ? own2 : set, k, { value: v, enumerable: true, writable: true, configurable: true });
     }
-    problems.push(...objectProblems(own2, CLONE_RULES, path7));
-    const self = Object.keys(set).length ? patch(set, path7) : null;
+    problems.push(...objectProblems(own2, CLONE_RULES, path8));
+    const self = Object.keys(set).length ? patch(set, path8) : null;
     if (self) problems.push(...self.problems);
     if (parentFlex !== null && n.key !== void 0) say("`key` names a whole result, so only the root carries it");
     else if (n.key !== void 0) say("a copy as the root cannot carry a `key` yet (a re-send would make a second copy); put the copy in a frame that carries the key");
     if (parentFlex === null && n.hidden !== void 0) say("`hidden` on the root copy: the copy shows what its source shows; hide it with a patch once it has landed");
-    placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path7 + ": " + m));
+    placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path8 + ": " + m));
     const edits = [];
     if (isObj4(n.edits)) {
       const keys = Object.keys(n.edits).filter((k) => isObj4(n.edits) && n.edits[k] !== void 0);
@@ -3325,7 +3332,7 @@ function checkTreeWith(spec, patch) {
           say("`edits` names the source itself ('" + k + "'); change the copy with the node's own fields");
           continue;
         }
-        const r = patch(n.edits[k], path7 + ".edits[" + JSON.stringify(k) + "]");
+        const r = patch(n.edits[k], path8 + ".edits[" + JSON.stringify(k) + "]");
         problems.push(...r.problems);
         edits.push(r);
       }
@@ -3348,17 +3355,17 @@ function checkTreeWith(spec, patch) {
       return;
     }
     const label = isObj4(n) ? ex.labels.get(n) : void 0;
-    const path7 = label !== void 0 ? label : at2;
+    const path8 = label !== void 0 ? label : at2;
     if (!isObj4(n)) {
-      problems.push(path7 + ": must be a node object");
+      problems.push(path8 + ": must be a node object");
       return;
     }
     if (depth > MAX_TREE_DEPTH) {
-      problems.push(path7 + ": nested deeper than " + MAX_TREE_DEPTH + " levels");
+      problems.push(path8 + ": nested deeper than " + MAX_TREE_DEPTH + " levels");
       return;
     }
     if (n.clone !== void 0) {
-      cloneNode(n, path7, parentFlex);
+      cloneNode(n, path8, parentFlex);
       return;
     }
     const before = problems.length;
@@ -3368,12 +3375,12 @@ function checkTreeWith(spec, patch) {
     const isVariant = depth === 1 && comp2 !== null && comp2.type === "COMPONENT_SET";
     const fields = {};
     for (const k of Object.keys(n)) if (!(isCompRoot && k === "props")) Object.defineProperty(fields, k, { value: n[k], enumerable: true, writable: true, configurable: true });
-    problems.push(...objectProblems(fields, NODE_RULES, path7));
+    problems.push(...objectProblems(fields, NODE_RULES, path8));
     const kind = nodeKind(n);
-    if (kind === null) problems.push(path7 + ".type: '" + String(n.type) + "' cannot be written yet (FRAME, TEXT and INSTANCE can; COMPONENT and COMPONENT_SET on the root)");
+    if (kind === null) problems.push(path8 + ".type: '" + String(n.type) + "' cannot be written yet (FRAME, TEXT and INSTANCE can; COMPONENT and COMPONENT_SET on the root)");
     const flex = isFlex(n);
     const say = (msg) => {
-      problems.push(path7 + ": " + msg);
+      problems.push(path8 + ": " + msg);
     };
     if (compType !== null && !isRoot && !(isVariant && compType === "COMPONENT")) {
       say('`type: "' + compType + "\"` is only on the spec's root: a component is made whole, by a spec of its own (put an instance of it here, by name, once it exists)");
@@ -3383,7 +3390,7 @@ function checkTreeWith(spec, patch) {
       if (typeof n.name !== "string" || !n.name.trim()) say("a component needs a `name`: a later spec uses it by that name, and sending the same name again updates it in place");
       if (n.key !== void 0) say("a component's name is its key: leave `key` out (the same name sent again updates it in place)");
       if (n.component !== void 0 && n.component !== n.name) say("`component` on a component root is only the read's echo of its own `name`; leave it out");
-      if (n.props !== void 0) problems.push(...propDefsProblems(n.props, path7 + ".props", columns));
+      if (n.props !== void 0) problems.push(...propDefsProblems(n.props, path8 + ".props", columns));
     }
     if (isVariant && n.props !== void 0) say("a variant's properties are the set's: declare them in the root's `props`");
     if (isVariant && n.key !== void 0) say("a component's name is its key: leave `key` out");
@@ -3416,12 +3423,12 @@ function checkTreeWith(spec, patch) {
     if (kind === "TEXT") {
       if (typeof n.text !== "string" && n.runs === void 0) say("a TEXT node needs `text` (or `runs`)");
       if (Array.isArray(n.runs) && runsShape(n.runs) === null) {
-        const bad = runFieldProblems(n.runs, path7 + ".runs");
+        const bad = runFieldProblems(n.runs, path8 + ".runs");
         problems.push(...bad);
         if (!bad.length) runProblems(n, n.runs, say);
       }
       for (const k of ["children", "layout", "clip", "radius", "sizeLimits", "strokesInLayout"]) if (n[k] !== void 0) say("`" + k + "` is not on a TEXT node");
-      if (n.maxLines !== void 0 && n.truncate !== true) summary.warnings.push(path7 + ": `maxLines` has no effect without `truncate: true`, so it is not set");
+      if (n.maxLines !== void 0 && n.truncate !== true) summary.warnings.push(path8 + ": `maxLines` has no effect without `truncate: true`, so it is not set");
     } else if (kind === "FRAME") {
       for (const k of ["text", "font", "runs", "href", "list", "indent", "autoResize", "truncate", "maxLines"]) if (n[k] !== void 0) say("`" + k + "` is only on a TEXT node (give the node `text`)");
     } else if (kind === "INSTANCE") {
@@ -3436,9 +3443,9 @@ function checkTreeWith(spec, patch) {
       if (n[axis] === "hug" && !flex && kind === "FRAME") say("`" + axis + ': "hug"` needs the node itself to have auto-layout (layout.display "flex") or be TEXT');
     }
     if (isObj4(n.tokens) && kind !== null && kind !== "CLONE") tokenProblems(n, n.tokens, kind, flex, parentFlex === true, say);
-    placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path7 + ": " + m));
+    placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path8 + ": " + m));
     if (n.sizeLimits !== void 0 && !flex && parentFlex !== true) say("`sizeLimits` needs auto-layout on the node or its parent");
-    if (kind === "FRAME" && n.strokesInLayout === true && !flex) summary.warnings.push(path7 + ": `strokesInLayout` has no effect without auto-layout on the frame, so it is not set");
+    if (kind === "FRAME" && n.strokesInLayout === true && !flex) summary.warnings.push(path8 + ": `strokesInLayout` has no effect without auto-layout on the frame, so it is not set");
     if (isObj4(n.layout) && n.layout.display === "flex") {
       const l = n.layout;
       const column = l.flexDirection === "column";
@@ -3469,7 +3476,7 @@ function checkTreeWith(spec, patch) {
         summary.texts++;
         if (styled) {
           const set = isObj4(n.font) ? STYLE_FONT_FIELDS.filter((k) => isObj4(n.font) && n.font[k] !== void 0) : [];
-          if (set.length) summary.warnings.push(path7 + ": " + set.map((k) => "`font." + k + "`").join(", ") + " " + (set.length === 1 ? "is" : "are") + " set by the text style, so " + (set.length === 1 ? "it is" : "they are") + " not set");
+          if (set.length) summary.warnings.push(path8 + ": " + set.map((k) => "`font." + k + "`").join(", ") + " " + (set.length === 1 ? "is" : "are") + " set by the text style, so " + (set.length === 1 ? "it is" : "they are") + " not set");
         } else {
           const f = fontOf(isObj4(n.font) ? n.font : void 0);
           const key = f.family + "|" + f.weight;
@@ -3490,7 +3497,7 @@ function checkTreeWith(spec, patch) {
           for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
           for (const v of r.variables) addRef(summary.refs.variables, v);
           summary.unbound += r.unbound;
-          if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
+          if (r.unset.length) summary.warnings.push(path8 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
       else if (compType === null) summary.frames++;
@@ -3504,7 +3511,7 @@ function checkTreeWith(spec, patch) {
       if (isObj4(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
       summary.unbound += unboundOf(n, kind);
     }
-    if (Array.isArray(n.children)) n.children.forEach((c, i) => walk(c, path7 + ".children[" + i + "]", depth + 1, flex));
+    if (Array.isArray(n.children)) n.children.forEach((c, i) => walk(c, path8 + ".children[" + i + "]", depth + 1, flex));
   };
   if (!isObj4(tree)) problems.push("tree: must be a node object (the root frame)");
   else {
@@ -3611,16 +3618,16 @@ var settableIn = (rules) => Object.keys(rules).filter((k) => {
   const r = rules[k];
   return r !== void 0 && !isRefuse(r);
 });
-function checkPatch(set, path7 = "set") {
+function checkPatch(set, path8 = "set") {
   const summary = { fields: [], refs: { variables: [], textStyles: [] }, unbound: 0, warnings: [] };
-  if (!isObj4(set)) return { problems: [path7 + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
+  if (!isObj4(set)) return { problems: [path8 + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
   const problems = [];
   const say = (m) => {
-    problems.push(path7 + ": " + m);
+    problems.push(path8 + ": " + m);
   };
   for (const [k, v] of Object.entries(set)) {
     if (v === void 0) continue;
-    const at2 = path7 + "." + k;
+    const at2 = path8 + "." + k;
     if (Object.prototype.hasOwnProperty.call(PATCH_FIELDS, k)) continue;
     const why = Object.prototype.hasOwnProperty.call(NOT_PATCHED, k) ? NOT_PATCHED[k] : void 0;
     const tree = Object.prototype.hasOwnProperty.call(NODE_RULES, k) ? NODE_RULES[k] : void 0;
@@ -3631,7 +3638,7 @@ function checkPatch(set, path7 = "set") {
       problems.push(at2 + ": not a field a patch sets" + (near2.length ? "; closest: " + quoteList(near2) : ""));
     }
   }
-  problems.push(...objectProblems(Object.fromEntries(Object.entries(set).filter(([k]) => Object.prototype.hasOwnProperty.call(PATCH_FIELDS, k))), PATCH_FIELDS, path7));
+  problems.push(...objectProblems(Object.fromEntries(Object.entries(set).filter(([k]) => Object.prototype.hasOwnProperty.call(PATCH_FIELDS, k))), PATCH_FIELDS, path8));
   const fields = PATCH_FIELD_NAMES.filter((k) => set[k] !== void 0);
   if (!fields.length && !problems.length) say("sets nothing; give at least one of " + PATCH_FIELD_NAMES.join(", "));
   if (problems.length) return { problems, summary };
@@ -3658,7 +3665,7 @@ function checkPatch(set, path7 = "set") {
     else for (const name of typeof t.fills === "string" ? [t.fills] : Array.isArray(t.fills) ? t.fills : []) if (onPaints.indexOf(name) < 0) say("`tokens.fills` names '" + String(name) + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
   }
   if (Array.isArray(set.runs)) {
-    const bad = runFieldProblems(set.runs, path7 + ".runs");
+    const bad = runFieldProblems(set.runs, path8 + ".runs");
     problems.push(...bad);
     if (!bad.length) runProblems(set, set.runs, say);
   }
@@ -3683,7 +3690,7 @@ function checkPatch(set, path7 = "set") {
     for (const x of r.textStyles) add(summary.refs.textStyles, x);
     for (const x of r.variables) add(summary.refs.variables, x);
     summary.unbound += r.unbound;
-    if (r.unset.length) summary.warnings.push(path7 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
+    if (r.unset.length) summary.warnings.push(path8 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
   }
   return { problems, summary };
 }
@@ -4090,6 +4097,7 @@ function captureSpec(doc) {
     if (parent && asText(el) && el.text) {
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
       const n2 = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2);
+      pagePaths.set(n2, at2);
       if (el.opacity < 1) n2.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at2);
       place(n2, outer, parent, true);
@@ -4165,7 +4173,15 @@ function captureSpec(doc) {
   stats.nodes = countNodes(root);
   if (stats.nodes > MAX_TREE_NODES) return { ok: false, error: `the capture at ${doc.width} px is ${stats.nodes} nodes, more than the ${MAX_TREE_NODES} one spec may hold`, stats };
   if (stats.depth > MAX_TREE_DEPTH) return { ok: false, error: `the capture at ${doc.width} px nests ${stats.depth} levels deep, more than the ${MAX_TREE_DEPTH} one spec may`, stats };
-  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)) };
+  const paths = [];
+  const seen = /* @__PURE__ */ new Set();
+  const pre = (n, p) => {
+    paths.push(p !== void 0 && !seen.has(p) ? p : null);
+    if (p !== void 0) seen.add(p);
+    for (const c of n.children || []) pre(c, pagePaths.get(c));
+  };
+  pre(root, doc.root.path);
+  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths };
 }
 var MAX_CANDIDATES2 = 20;
 function signatureOf(n, memo) {
@@ -4436,7 +4452,7 @@ var optStrings = (obj, keys, at2, err) => {
 };
 function validateMap(map) {
   const errors = [];
-  const err = (path7, message) => errors.push({ path: path7, message });
+  const err = (path8, message) => errors.push({ path: path8, message });
   if (!isRecord(map)) return { ok: false, errors: [{ path: "", message: "map must be an object" }] };
   noExtra(map, KEYS.root, "", err);
   if (map.version !== 1) err("version", "must be 1");
@@ -4544,6 +4560,7 @@ isCodeConnectMap.expected = "a valid component map (the map-validate script list
 
 // bridge/src/read-json.ts
 import fs4 from "node:fs";
+var anyJson = (_x) => true;
 function readFailure(e) {
   const code = e && typeof e === "object" && "code" in e ? e.code : void 0;
   if (code === "ENOENT") return { error: "does not exist", missing: true };
@@ -4767,7 +4784,8 @@ import { parseArgs } from "node:util";
 var SELF = fileURLToPath(import.meta.url);
 var shellQuote = (p) => /["$`\\!]/.test(p) ? `'${p.replaceAll("'", `'\\''`)}'` : `"${p}"`;
 var SCRIPT_RUNNER = "bun --no-install --no-env-file";
-var scriptCmd = (name) => `${SCRIPT_RUNNER} ${shellQuote(path5.join(path5.dirname(SELF), name + path5.extname(SELF)))}`;
+var siblingScript = (name) => path5.join(path5.dirname(SELF), name + path5.extname(SELF));
+var scriptCmd = (name) => `${SCRIPT_RUNNER} ${shellQuote(siblingScript(name))}`;
 function joinNegativeValues(argv, options) {
   const out = [];
   for (let i = 0; i < argv.length; i++) {
@@ -4852,6 +4870,164 @@ ${usage}`;
   exitCli(exitCode);
 }
 
+// design-to-code/capture-verify.ts
+var PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
+function pageMapTree(spec, paths) {
+  let i = 0;
+  const node = (n) => {
+    const k = nodeKind(n);
+    const out = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i++] ?? null };
+    if (n.name !== void 0) out.name = n.name;
+    if (n.children && n.children.length) out.children = n.children.map(node);
+    return out;
+  };
+  return node(spec);
+}
+function captureOfRoot(name) {
+  const m = /^([a-z0-9][a-z0-9._-]{0,79}) @(\d{3,4})$/i.exec(name);
+  return m && m[1] !== void 0 ? { name: m[1], width: Number(m[2]) } : null;
+}
+var KIND_TYPES = { frame: ["FRAME"], text: ["TEXT"], instance: ["INSTANCE"] };
+var countIr = (n) => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
+function tagsFor(root, tree) {
+  const out = { tags: [], tagged: 0, noElement: 0, unmapped: 0, partings: [] };
+  const part = (at2, why) => {
+    if (out.partings.length < 10) out.partings.push(`${at2}: ${why}`);
+  };
+  const seen = /* @__PURE__ */ new Set();
+  const walk = (e, s, at2) => {
+    if (!KIND_TYPES[s.kind].includes(e.type)) {
+      out.unmapped += countIr(e);
+      part(at2, `the spec has a ${s.kind} here, the file a ${e.type}`);
+      return;
+    }
+    if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
+      seen.add(s.path);
+      out.tags.push({ nodeId: e.id, path: s.path });
+      out.tagged++;
+    } else out.noElement++;
+    if (s.kind === "instance") return;
+    const ek = e.children || [], sk = s.children || [];
+    if (ek.length !== sk.length) {
+      const below = ek.reduce((n, c) => n + countIr(c), 0);
+      out.unmapped += below;
+      if (below) part(at2, `the spec has ${sk.length} layer${sk.length === 1 ? "" : "s"} inside, the file ${ek.length}`);
+      return;
+    }
+    ek.forEach((c, i) => {
+      const sc = sk[i];
+      if (sc) walk(c, sc, at2 + "/" + (c.name || c.type));
+    });
+  };
+  walk(root, tree, root.name || root.type);
+  return out;
+}
+function isPageMap(v) {
+  if (!isJsonObject(v) || v.schema !== PAGE_MAP_SCHEMA) return false;
+  const vp = v.viewport;
+  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
+}
+function isPageMapNode(v) {
+  if (!isJsonObject(v) || v.kind !== "frame" && v.kind !== "text" && v.kind !== "instance") return false;
+  if (v.path !== null && typeof v.path !== "string") return false;
+  if (v.name !== void 0 && typeof v.name !== "string") return false;
+  return v.children === void 0 || Array.isArray(v.children) && v.children.every(isPageMapNode);
+}
+
+// design-to-code/capture-verify-run.ts
+import fs8 from "node:fs";
+import path6 from "node:path";
+
+// design-to-code/export-shape.ts
+function isIrNode(x) {
+  return isJsonObject(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
+}
+function isScreenExport(x) {
+  return isJsonObject(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
+}
+function isLayerFile(x) {
+  return isJsonObject(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
+}
+function isScreenDoc(x) {
+  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
+}
+isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
+function screenRoots(doc) {
+  if (isScreenExport(doc)) return doc.nodes;
+  if (isLayerFile(doc)) return [doc.tree];
+  if (isIrNode(doc)) return [doc];
+  return [];
+}
+
+// design-to-code/capture-verify-run.ts
+var PROBE_MS = 3e5;
+var SCRIPT_MS = 12e4;
+function verifyCapture(o) {
+  const fail = (msg) => {
+    console.error(`${o.tool}: ${msg}`);
+    return 2;
+  };
+  const exportAbs = path6.resolve(o.exportFile);
+  const exportRel = path6.relative(o.project, exportAbs).split(path6.sep).join("/");
+  if (exportRel.startsWith("..") || path6.isAbsolute(exportRel)) return fail(`--verify ${o.exportFile} is not inside --project (${o.project}): read the screen with writeToDisk into the project's design/export`);
+  const r = readJson(exportAbs, anyJson);
+  if ("error" in r) return fail(`--verify ${o.exportFile}: ${r.error}`);
+  const roots = screenRoots(r.doc);
+  const root = roots[0];
+  if (roots.length !== 1 || !root) return fail(`--verify ${o.exportFile} holds ${roots.length} screens: read the one written root (figma_export_url {url: "<root id>", writeToDisk: true})`);
+  const named = captureOfRoot(root.name);
+  const width = named ? named.width : root.box ? Math.round(root.box.w) : NaN;
+  const name = o.name ?? (named ? named.name : null);
+  if (name === null || !Number.isFinite(width)) return fail(`the screen '${root.name}' is not named as a capture names it ('<name> @<width>'): pass --name <the capture's name>`);
+  const mapRel = `${o.outRel}/${name}@${width}.paths.json`;
+  const mapAbs = path6.join(o.project, ...mapRel.split("/"));
+  if (!fs8.existsSync(mapAbs)) return fail(`no page map ${mapRel}: capture the page again (a capture writes one per width), then write and read it back`);
+  const m = readJson(mapAbs, isPageMap);
+  if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
+  const map = m.doc;
+  const tagging = tagsFor(root, map.tree);
+  const tagsRel = `${o.outRel}/${name}@${width}.verify-tags.json`;
+  writeFileAtomic(path6.join(o.project, ...tagsRel.split("/")), JSON.stringify({ screen: root.id, tags: tagging.tags }, null, 1) + "\n");
+  const url = o.url ?? map.url;
+  const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
+  const stopped = (step, p) => {
+    const out = (p.stdout + (p.stderr ? (p.stdout ? "\n" : "") + p.stderr : "")).trim();
+    console.error(`${o.tool}: ${step} stopped (exit ${p.status ?? (p.timedOut ? "timeout" : "none")})${out ? `:
+${out}` : ""}`);
+    return p.status !== null && p.status !== 0 ? p.status : 1;
+  };
+  const expect = bun("verify-screen", ["--expect", exportRel], SCRIPT_MS);
+  const expected = /^wrote (.+\.expected\.json)$/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
+  if (expect.status !== 0 || expected === void 0) return stopped("verify-screen --expect", expect);
+  const probe = bun("verify-probe", [
+    "--expected",
+    expected,
+    "--url",
+    url,
+    "--viewport",
+    `${map.viewport.w}x${map.viewport.h}`,
+    "--ready",
+    map.ready ?? "none",
+    "--tags",
+    tagsRel,
+    "--project",
+    o.project,
+    "--timeout",
+    String(o.timeout),
+    ...o.browserPath !== void 0 ? ["--browser-path", o.browserPath] : []
+  ], PROBE_MS);
+  if (probe.status !== 0) return stopped("verify-probe", probe);
+  const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
+  const measured = expected.replace(/\.expected\.json$/, ".measured.json");
+  const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
+  if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
+  const parted = tagging.unmapped ? ` \xB7 ${tagging.unmapped} layer(s) not paired (the file and the capture part: ${tagging.partings.join("; ")})` : "";
+  console.log(`${o.tool}: verify '${root.name}' (${root.id}) against ${url} \u2014 ${tagging.tagged} layer(s) paired with their element by the capture's page map, ${tagging.noElement} with no element of their own (matched by the probe's text rule)${parted}`);
+  if (measuredLine) console.log(measuredLine);
+  for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(line);
+  return compare.status;
+}
+
 // design-to-code/capture-page.ts
 var TOOL = "capture-page";
 var USAGE = `usage:
@@ -4869,6 +5045,7 @@ var USAGE = `usage:
                               (family + style) the spec uses, what was dropped or approximated (counts and sample paths),
                               the instances by component (and what their props could not say), the code components the
                               map does not name, the candidate components, and the ops
+        <name>@<width>.paths.json   the page map: the element each node of the spec was made from (for --verify)
         <name>@<width>.candidates/<n>-<tag>.tree.json   a COMPONENT spec per part repeated with no component (a card, a
                               row), a TEXT property per text that differs; making it does not replace the occurrences (map
                               the new component to its code, then capture again)
@@ -4884,6 +5061,16 @@ var USAGE = `usage:
       Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).
       A capture over ${MAX_TREE_NODES} nodes is refused (exit 5): capture part of the page with --root <selector>.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser).
+  ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug>] [--url <url>] [--out design/capture]
+      [--project <dir>] [--timeout <ms>] [--browser-path <executable>]
+      verify after write: checks a captured screen, written to Figma and read back to disk (figma_export_url {url: "<root
+      id>", writeToDisk: true}), against the page it was captured from, with the verify step's own scripts: verify-screen
+      --expect on the export, verify-probe on the page (each layer matched by its element: the capture's page map,
+      <name>@<width>.paths.json, which every capture writes beside its spec), verify-screen --compare. It prints how the
+      layers were paired and the compare's headline; the report is design/verify/<Layer>__<id>.report.json (+ .md).
+      The capture is found by the root's name ('<name> @<width>'; --name when it was renamed); --url when the page has
+      moved since. Layers the designer has added or removed since are not paired, and said so. Exit: the compare's (0 the
+      verdict passes, 1 it does not), 2 usage or no page map, or the exit of the step that stopped it (3 renderer, 4 page).
   ${scriptCmd(TOOL)} --check [--project <dir>] [--browser-path <executable>]
       resolves the project's Playwright and launches chromium once \u2014 nothing captured, nothing written.
 exit: 0 wrote \xB7 2 usage \xB7 3 renderer unavailable (ask the user to install; never installed here) \xB7 4 the page could
@@ -4947,35 +5134,35 @@ async function keptShot(take, keep, deadline = Infinity) {
   return keep(b);
 }
 function outputEscape(project, dirs, files) {
-  const real = fs8.realpathSync(project);
+  const real = fs9.realpathSync(project);
   const inside = (p) => {
-    const r = path6.relative(real, p);
-    return r === "" || !r.startsWith("..") && !path6.isAbsolute(r);
+    const r = path7.relative(real, p);
+    return r === "" || !r.startsWith("..") && !path7.isAbsolute(r);
   };
   const lexists = (p) => {
     try {
-      fs8.lstatSync(p);
+      fs9.lstatSync(p);
       return true;
     } catch {
       return false;
     }
   };
   for (const d of dirs) {
-    let at2 = path6.resolve(d);
-    while (!lexists(at2) && path6.dirname(at2) !== at2) at2 = path6.dirname(at2);
+    let at2 = path7.resolve(d);
+    while (!lexists(at2) && path7.dirname(at2) !== at2) at2 = path7.dirname(at2);
     let r;
     try {
-      r = fs8.realpathSync(at2);
+      r = fs9.realpathSync(at2);
     } catch {
       return `${at2} is a link that leads nowhere`;
     }
     if (!inside(r)) return `${at2} leads out of --project (${project}) to ${r}`;
-    if (lexists(d) && !fs8.statSync(d).isDirectory()) return `${d} is not a directory`;
+    if (lexists(d) && !fs9.statSync(d).isDirectory()) return `${d} is not a directory`;
   }
   for (const f of files) {
     let st = null;
     try {
-      st = fs8.lstatSync(f);
+      st = fs9.lstatSync(f);
     } catch {
       st = null;
     }
@@ -5360,7 +5547,8 @@ ${problems.slice(0, 10).join("\n")}`);
       if (bad.length) throw new Error(`the candidate component ${c.name} for ${width} px fails the tree spec's own check \u2014 a bug in the capture, nothing written:
 ${bad.slice(0, 10).join("\n")}`);
     }
-    return { doc, spec: r.spec, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
+    return { doc, spec: r.spec, paths, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => void 0);
   }
@@ -5389,6 +5577,7 @@ async function main(argv) {
     "no-instances": { type: "boolean" },
     "no-bind": { type: "boolean" },
     check: { type: "boolean" },
+    verify: { type: "string" },
     help: { type: "boolean", short: "h" }
   };
   const { values: f } = cliParse(TOOL, argv, OPTIONS, USAGE, 2, (args) => parseArgs2({ args, options: OPTIONS, allowPositionals: false }));
@@ -5397,12 +5586,20 @@ async function main(argv) {
 ${USAGE}`);
     return 2;
   };
-  const project = path6.resolve(f.project ?? ".");
-  if (!fs8.existsSync(project) || !fs8.statSync(project).isDirectory()) return usage(`--project ${project} is not a directory`);
+  const project = path7.resolve(f.project ?? ".");
+  if (!fs9.existsSync(project) || !fs9.statSync(project).isDirectory()) return usage(`--project ${project} is not a directory`);
   const timeout = f.timeout === void 0 ? 3e4 : Number(f.timeout);
   if (!Number.isFinite(timeout) || timeout <= 0) return usage("--timeout must be a positive number of milliseconds");
   if (f.check) {
-    for (const k of ["url", "width", "height", "root", "name", "out", "ready", "map", "no-instances", "no-bind"]) if (f[k] !== void 0) return usage(`--${k} does not apply to --check`);
+    for (const k of ["url", "width", "height", "root", "name", "out", "ready", "map", "no-instances", "no-bind", "verify"]) if (f[k] !== void 0) return usage(`--${k} does not apply to --check`);
+  } else if (f.verify !== void 0) {
+    for (const k of ["width", "height", "root", "ready", "map", "no-instances", "no-bind"]) if (f[k] !== void 0) return usage(`--${k} does not apply to --verify (the capture's page map says how the page was opened)`);
+    if (f.verify.trim() === "") return usage("--verify must name the written screen's export");
+    if (f.name !== void 0 && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(f.name)) return usage(`--name must be letters, digits, . _ - (at most 80, starting with a letter or digit), got '${f.name}'`);
+    const vOut = path7.resolve(project, f.out ?? path7.join("design", "capture"));
+    const vOutRel = path7.relative(project, vOut).split(path7.sep).join("/");
+    if (vOutRel === "" || vOutRel.startsWith("..") || path7.isAbsolute(vOutRel)) return usage(`--out must be a directory inside --project (${project})`);
+    return verifyCapture({ project, exportFile: f.verify, outRel: vOutRel, name: f.name, url: f.url, timeout, browserPath: f["browser-path"], tool: TOOL });
   } else if (!f.url) return usage("--url is required");
   const widths = (f.width ?? "1280").split(",").map((w) => w.trim());
   if (!widths.every((w) => /^\d+$/.test(w) && Number(w) >= 100 && Number(w) <= 4096)) return usage(`--width must be one width or a comma list, each a whole number of px from 100 to 4096 (got '${f.width ?? ""}')`);
@@ -5413,33 +5610,34 @@ ${USAGE}`);
   if (f.root !== void 0 && f.root.trim() === "") return usage("--root must be a CSS selector");
   const name = f.name ?? nameFromUrl(f.url ?? "");
   if (!/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(name)) return usage(`--name must be letters, digits, . _ - (at most 80, starting with a letter or digit), got '${name}'`);
-  const outAbs = path6.resolve(project, f.out ?? path6.join("design", "capture"));
-  const outRel = path6.relative(project, outAbs).split(path6.sep).join("/");
-  if (outRel === "" || outRel.startsWith("..") || path6.isAbsolute(outRel)) return usage(`--out must be a directory inside --project (${project}), where the MCP server reads it from`);
-  const fileOf = (rel) => path6.join(project, ...rel.split("/"));
+  const outAbs = path7.resolve(project, f.out ?? path7.join("design", "capture"));
+  const outRel = path7.relative(project, outAbs).split(path7.sep).join("/");
+  if (outRel === "" || outRel.startsWith("..") || path7.isAbsolute(outRel)) return usage(`--out must be a directory inside --project (${project}), where the MCP server reads it from`);
+  const fileOf = (rel) => path7.join(project, ...rel.split("/"));
   const specRel = (w) => `${outRel}/${name}@${w}.json`;
+  const pageMapRel = (w) => `${outRel}/${name}@${w}.paths.json`;
   const reportRel = `${outRel}/${name}.capture.json`;
-  const outDirs = [outAbs, path6.join(outAbs, "images")];
-  const escaped = f.check ? null : outputEscape(project, outDirs, [...widthList.map((w) => fileOf(specRel(w))), fileOf(reportRel)]);
+  const outDirs = [outAbs, path7.join(outAbs, "images")];
+  const escaped = f.check ? null : outputEscape(project, outDirs, [...widthList.flatMap((w) => [fileOf(specRel(w)), fileOf(pageMapRel(w))]), fileOf(reportRel)]);
   if (escaped !== null) return usage(`--out must stay inside --project on disk: ${escaped} \u2014 nothing written`);
   let url = f.url ?? "";
   if (!f.check && !/^[a-z][a-z0-9+.-]*:/i.test(url)) {
-    const file = path6.resolve(url);
-    if (!fs8.existsSync(file)) return usage(`--url ${url} is not a URL, and no file is there`);
-    url = "file://" + file.split(path6.sep).join("/").replace(/^([A-Za-z]):/, "/$1:");
+    const file = path7.resolve(url);
+    if (!fs9.existsSync(file)) return usage(`--url ${url} is not a URL, and no file is there`);
+    url = "file://" + file.split(path7.sep).join("/").replace(/^([A-Za-z]):/, "/$1:");
   }
   if (f.map !== void 0 && f["no-instances"]) return usage("--map and --no-instances: give one (--no-instances reads no component)");
   let map = null;
   let mapRel = null;
   if (!f.check && !f["no-instances"]) {
     const found = findMapFile(project);
-    const file = f.map !== void 0 ? path6.resolve(project, f.map) : found.missing ? null : found.file;
+    const file = f.map !== void 0 ? path7.resolve(project, f.map) : found.missing ? null : found.file;
     if (file !== null) {
-      if (!fs8.existsSync(file)) return usage(`--map ${f.map ?? file} is not a file`);
+      if (!fs9.existsSync(file)) return usage(`--map ${f.map ?? file} is not a file`);
       const m = readJson(file, isCodeConnectMap);
       if (!("doc" in m)) return usage(`cannot read the component map ${file}: ${m.error}`);
       map = mapEntriesByCode(m.doc);
-      mapRel = path6.relative(project, file).split(path6.sep).join("/");
+      mapRel = path7.relative(project, file).split(path7.sep).join("/");
     }
   }
   const browserPath = f["browser-path"];
@@ -5456,7 +5654,7 @@ ${USAGE}`);
   const budget = new ImageBudget();
   try {
     if (f.check) {
-      console.log(`ok  ${res.pkg} ${res.version} (from ${path6.relative(project, res.file) || res.file}) \xB7 chromium ${browser.version()}${browserPath !== void 0 ? ` (--browser-path ${browserPath})` : ""} \u2014 ready to capture`);
+      console.log(`ok  ${res.pkg} ${res.version} (from ${path7.relative(project, res.file) || res.file}) \xB7 chromium ${browser.version()}${browserPath !== void 0 ? ` (--browser-path ${browserPath})` : ""} \u2014 ready to capture`);
       return 0;
     }
     const ready = f.ready === void 0 || f.ready === "none" ? null : f.ready;
@@ -5482,19 +5680,34 @@ ${USAGE}`);
   for (const r of results) for (const k of r.images) images.set(r.outRel + "/images/" + k.sha + "." + k.ext, k);
   const ops = results.map((r) => ({ op: "createTree", treeFile: specRel(r.doc.width), ...f["no-bind"] ? {} : { bind: true } }));
   const candidateRel = (w, c) => `${outRel}/${name}@${w}.candidates/${c.slug}.tree.json`;
-  const candidateDirs = results.map((r) => path6.join(outAbs, `${name}@${r.doc.width}.candidates`));
+  const candidateDirs = results.map((r) => path7.join(outAbs, `${name}@${r.doc.width}.candidates`));
   const candidateFiles = results.flatMap((r) => r.candidates.map((c) => candidateRel(r.doc.width, c)));
-  const late = outputEscape(project, [...outDirs, ...candidateDirs], [...[...images.keys(), ...ops.map((o) => o.treeFile), ...candidateFiles, reportRel].map(fileOf)]);
+  const late = outputEscape(project, [...outDirs, ...candidateDirs], [...[...images.keys(), ...ops.map((o) => o.treeFile), ...results.map((r) => pageMapRel(r.doc.width)), ...candidateFiles, reportRel].map(fileOf)]);
   if (late !== null) return usage(`--out must stay inside --project on disk: ${late} \u2014 nothing written`);
-  fs8.mkdirSync(path6.join(outAbs, "images"), { recursive: true });
-  for (const [rel, k] of images) if (!fs8.existsSync(fileOf(rel))) writeFileAtomic(fileOf(rel), k.bytes);
+  fs9.mkdirSync(path7.join(outAbs, "images"), { recursive: true });
+  for (const [rel, k] of images) if (!fs9.existsSync(fileOf(rel))) writeFileAtomic(fileOf(rel), k.bytes);
   const imageFiles = new Set(images.keys());
   results.forEach((r, i) => writeFileAtomic(fileOf(ops[i]?.treeFile ?? ""), JSON.stringify(r.spec, null, 1) + "\n"));
+  const readySel = f.ready === void 0 || f.ready === "none" ? null : f.ready;
+  results.forEach((r, i) => {
+    const pm = {
+      schema: PAGE_MAP_SCHEMA,
+      name,
+      width: r.doc.width,
+      spec: ops[i]?.treeFile ?? "",
+      url,
+      root: f.root ?? null,
+      ready: readySel,
+      viewport: { w: r.doc.width, h: height },
+      tree: pageMapTree(r.spec, r.paths)
+    };
+    writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
+  });
   results.forEach((r, i) => {
     const dirAbs = candidateDirs[i] ?? "";
-    for (const old of fs8.existsSync(dirAbs) ? fs8.readdirSync(dirAbs) : []) if (old.endsWith(".tree.json")) fs8.rmSync(path6.join(dirAbs, old), { force: true });
+    for (const old of fs9.existsSync(dirAbs) ? fs9.readdirSync(dirAbs) : []) if (old.endsWith(".tree.json")) fs9.rmSync(path7.join(dirAbs, old), { force: true });
     if (!r.candidates.length) return;
-    fs8.mkdirSync(dirAbs, { recursive: true });
+    fs9.mkdirSync(dirAbs, { recursive: true });
     for (const c of r.candidates) writeFileAtomic(fileOf(candidateRel(r.doc.width, c)), JSON.stringify(c.spec, null, 1) + "\n");
   });
   const fonts = [];
@@ -5509,6 +5722,7 @@ ${USAGE}`);
       width: r.doc.width,
       height: r.doc.root.rect.h,
       spec: ops[i]?.treeFile,
+      pageMap: pageMapRel(r.doc.width),
       nodes: r.stats.nodes,
       frames: r.stats.frames,
       texts: r.stats.texts,
