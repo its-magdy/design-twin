@@ -1264,7 +1264,8 @@ function measureElements(input) {
     };
     const paintedBy = () => {
       const near2 = (a, b) => Math.abs(a - b) <= 1;
-      if (el === document.documentElement && document.body) {
+      const contained = (e) => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
+      if (input.canvas && el === document.documentElement && document.body && !paintOf(el).image && !contained(el) && !contained(document.body)) {
         const p = paintOf(document.body);
         if (p.image) return null;
         if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
@@ -1469,8 +1470,9 @@ function measureElements(input) {
             put2(k, null, `shares the element of data-dt-node="${item.sharesWith}"; wrap the label in a tagged <span> to measure its box`);
             break;
           }
-          const de = document.documentElement, canvas = el === de;
-          const w = canvas ? Math.max(rect.w, de.clientWidth) : rect.w, h = canvas ? Math.max(rect.h, de.clientHeight) : rect.h;
+          const de = document.documentElement, canvas = input.canvas === true && el === de;
+          const w = canvas ? Math.max(rect.w, de.scrollWidth, de.clientWidth) : rect.w;
+          const h = canvas ? Math.max(rect.h, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) : rect.h;
           put2(k, r22(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
@@ -4889,18 +4891,21 @@ function captureOfRoot(name) {
 }
 var KIND_TYPES = { frame: ["FRAME"], text: ["TEXT"], instance: ["INSTANCE"] };
 var countIr = (n) => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
+var countMap = (n) => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
 function tagsFor(root, tree) {
-  const out = { tags: [], tagged: 0, noElement: 0, unmapped: 0, partings: [] };
+  const out = { tags: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at2, why) => {
     if (out.partings.length < 10) out.partings.push(`${at2}: ${why}`);
   };
   const seen = /* @__PURE__ */ new Set();
-  const walk = (e, s, at2) => {
-    if (!KIND_TYPES[s.kind].includes(e.type)) {
+  const walk = (e, s, at2, isRoot) => {
+    const away = (why) => {
       out.unmapped += countIr(e);
-      part(at2, `the spec has a ${s.kind} here, the file a ${e.type}`);
-      return;
-    }
+      out.missing += countMap(s);
+      part(at2, why);
+    };
+    if (!KIND_TYPES[s.kind].includes(e.type)) return away(`the spec has a ${s.kind} here, the file a ${e.type}`);
+    if (!isRoot && s.kind !== "text" && s.name !== void 0 && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
     if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
       seen.add(s.path);
       out.tags.push({ nodeId: e.id, path: s.path });
@@ -4909,17 +4914,17 @@ function tagsFor(root, tree) {
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
     if (ek.length !== sk.length) {
-      const below = ek.reduce((n, c) => n + countIr(c), 0);
-      out.unmapped += below;
-      if (below) part(at2, `the spec has ${sk.length} layer${sk.length === 1 ? "" : "s"} inside, the file ${ek.length}`);
+      out.unmapped += ek.reduce((n, c) => n + countIr(c), 0);
+      out.missing += sk.reduce((n, c) => n + countMap(c), 0);
+      part(at2, `the spec has ${sk.length} layer${sk.length === 1 ? "" : "s"} inside, the file ${ek.length}`);
       return;
     }
     ek.forEach((c, i) => {
       const sc = sk[i];
-      if (sc) walk(c, sc, at2 + "/" + (c.name || c.type));
+      if (sc) walk(c, sc, at2 + "/" + (c.name || c.type), false);
     });
   };
-  walk(root, tree, root.name || root.type);
+  walk(root, tree, root.name || root.type, true);
   return out;
 }
 function isPageMap(v) {
@@ -4976,18 +4981,21 @@ function verifyCapture(o) {
   const root = roots[0];
   if (roots.length !== 1 || !root) return fail(`--verify ${o.exportFile} holds ${roots.length} screens: read the one written root (figma_export_url {url: "<root id>", writeToDisk: true})`);
   const named = captureOfRoot(root.name);
-  const width = named ? named.width : root.box ? Math.round(root.box.w) : NaN;
+  const width = o.width ?? (named ? named.width : root.box ? Math.round(root.box.w) : NaN);
   const name = o.name ?? (named ? named.name : null);
-  if (name === null || !Number.isFinite(width)) return fail(`the screen '${root.name}' is not named as a capture names it ('<name> @<width>'): pass --name <the capture's name>`);
+  if (name === null || !Number.isFinite(width)) return fail(`the screen '${root.name}' is not named as a capture names it ('<name> @<width>'): pass --name <the capture's name> (and --width <the width it was captured at>)`);
   const mapRel = `${o.outRel}/${name}@${width}.paths.json`;
   const mapAbs = path6.join(o.project, ...mapRel.split("/"));
-  if (!fs8.existsSync(mapAbs)) return fail(`no page map ${mapRel}: capture the page again (a capture writes one per width), then write and read it back`);
+  const tagsRel = `${o.outRel}/${name}@${width}.verify-tags.json`;
+  const tagsAbs = path6.join(o.project, ...tagsRel.split("/"));
+  const escaped = o.escapes([mapAbs, tagsAbs]);
+  if (escaped !== null) return fail(`the capture's files must stay inside --project on disk: ${escaped} \u2014 nothing checked`);
+  if (!fs8.existsSync(mapAbs)) return fail(`no page map ${mapRel}: capture the page again (a capture writes one per width; --name and --width name a renamed one), then write and read it back`);
   const m = readJson(mapAbs, isPageMap);
   if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
   const map = m.doc;
   const tagging = tagsFor(root, map.tree);
-  const tagsRel = `${o.outRel}/${name}@${width}.verify-tags.json`;
-  writeFileAtomic(path6.join(o.project, ...tagsRel.split("/")), JSON.stringify({ screen: root.id, tags: tagging.tags }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, tags: tagging.tags }, null, 1) + "\n");
   const url = o.url ?? map.url;
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
@@ -4997,7 +5005,7 @@ ${out}` : ""}`);
     return p.status !== null && p.status !== 0 ? p.status : 1;
   };
   const expect = bun("verify-screen", ["--expect", exportRel], SCRIPT_MS);
-  const expected = /^wrote (.+\.expected\.json)$/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
+  const expected = /^(?:wrote |note {2})(.+?\.expected\.json)(?:$| is byte-identical|: only exportedAt changed)/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
   if (expect.status !== 0 || expected === void 0) return stopped("verify-screen --expect", expect);
   const probe = bun("verify-probe", [
     "--expected",
@@ -5019,12 +5027,20 @@ ${out}` : ""}`);
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
+  const mDoc = readJson(path6.join(o.project, ...measured.split("/")), anyJson);
+  const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n) => typeof n === "string") : [];
+  const untagged = mNotes.find((n) => n.startsWith("--tags not set"));
   const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
-  const parted = tagging.unmapped ? ` \xB7 ${tagging.unmapped} layer(s) not paired (the file and the capture part: ${tagging.partings.join("; ")})` : "";
-  console.log(`${o.tool}: verify '${root.name}' (${root.id}) against ${url} \u2014 ${tagging.tagged} layer(s) paired with their element by the capture's page map, ${tagging.noElement} with no element of their own (matched by the probe's text rule)${parted}`);
+  const parted = tagging.partings.length ? ` \xB7 not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")})` : "";
+  console.log(`${o.tool}: verify '${root.name}' (${root.id}) against ${url} \u2014 ${untagged ? 0 : tagging.tagged} layer(s) paired with their element by the capture's page map, ${tagging.noElement} with no element of their own (matched by the probe's text rule)${parted}`);
+  if (untagged) console.log(untagged);
   if (measuredLine) console.log(measuredLine);
   for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(line);
+  if (tagging.partings.length) {
+    console.log(`NOT A PASS \u2014 the screen in the file and the capture's spec part (above): compare those layers by hand, or capture again and write it again`);
+    return 1;
+  }
   return compare.status;
 }
 
@@ -5061,16 +5077,18 @@ var USAGE = `usage:
       Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).
       A capture over ${MAX_TREE_NODES} nodes is refused (exit 5): capture part of the page with --root <selector>.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser).
-  ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug>] [--url <url>] [--out design/capture]
+  ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug> [--width <px>]] [--url <url>] [--out design/capture]
       [--project <dir>] [--timeout <ms>] [--browser-path <executable>]
       verify after write: checks a captured screen, written to Figma and read back to disk (figma_export_url {url: "<root
       id>", writeToDisk: true}), against the page it was captured from, with the verify step's own scripts: verify-screen
       --expect on the export, verify-probe on the page (each layer matched by its element: the capture's page map,
       <name>@<width>.paths.json, which every capture writes beside its spec), verify-screen --compare. It prints how the
       layers were paired and the compare's headline; the report is design/verify/<Layer>__<id>.report.json (+ .md).
-      The capture is found by the root's name ('<name> @<width>'; --name when it was renamed); --url when the page has
-      moved since. Layers the designer has added or removed since are not paired, and said so. Exit: the compare's (0 the
-      verdict passes, 1 it does not), 2 usage or no page map, or the exit of the step that stopped it (3 renderer, 4 page).
+      The capture is found by the root's name ('<name> @<width>'; --name and --width when it was renamed); --url when the
+      page has moved since. Layers the designer has added, removed, retyped or renamed since are not paired, and said so:
+      then it is no pass. A page whose CSS selects on data-dt-node is not tagged (it would draw otherwise). Exit: the
+      compare's (0 the verdict passes, 1 it does not or the shapes part), 2 usage or no page map, or the exit of the step
+      that stopped it (3 renderer, 4 page).
   ${scriptCmd(TOOL)} --check [--project <dir>] [--browser-path <executable>]
       resolves the project's Playwright and launches chromium once \u2014 nothing captured, nothing written.
 exit: 0 wrote \xB7 2 usage \xB7 3 renderer unavailable (ask the user to install; never installed here) \xB7 4 the page could
@@ -5593,13 +5611,26 @@ ${USAGE}`);
   if (f.check) {
     for (const k of ["url", "width", "height", "root", "name", "out", "ready", "map", "no-instances", "no-bind", "verify"]) if (f[k] !== void 0) return usage(`--${k} does not apply to --check`);
   } else if (f.verify !== void 0) {
-    for (const k of ["width", "height", "root", "ready", "map", "no-instances", "no-bind"]) if (f[k] !== void 0) return usage(`--${k} does not apply to --verify (the capture's page map says how the page was opened)`);
+    for (const k of ["height", "root", "ready", "map", "no-instances", "no-bind"]) if (f[k] !== void 0) return usage(`--${k} does not apply to --verify (the capture's page map says how the page was opened)`);
+    const vWidth = f.width === void 0 ? void 0 : Number(f.width);
+    if (vWidth !== void 0 && !(f.width !== void 0 && /^\d+$/.test(f.width) && vWidth >= 100 && vWidth <= 4096)) return usage(`--width with --verify is the one width the screen was captured at (100 to 4096 px), got '${f.width ?? ""}'`);
     if (f.verify.trim() === "") return usage("--verify must name the written screen's export");
     if (f.name !== void 0 && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(f.name)) return usage(`--name must be letters, digits, . _ - (at most 80, starting with a letter or digit), got '${f.name}'`);
     const vOut = path7.resolve(project, f.out ?? path7.join("design", "capture"));
     const vOutRel = path7.relative(project, vOut).split(path7.sep).join("/");
     if (vOutRel === "" || vOutRel.startsWith("..") || path7.isAbsolute(vOutRel)) return usage(`--out must be a directory inside --project (${project})`);
-    return verifyCapture({ project, exportFile: f.verify, outRel: vOutRel, name: f.name, url: f.url, timeout, browserPath: f["browser-path"], tool: TOOL });
+    return verifyCapture({
+      project,
+      exportFile: f.verify,
+      outRel: vOutRel,
+      name: f.name,
+      width: vWidth,
+      url: f.url,
+      timeout,
+      browserPath: f["browser-path"],
+      tool: TOOL,
+      escapes: (files) => outputEscape(project, [vOut], files)
+    });
   } else if (!f.url) return usage("--url is required");
   const widths = (f.width ?? "1280").split(",").map((w) => w.trim());
   if (!widths.every((w) => /^\d+$/.test(w) && Number(w) >= 100 && Number(w) <= 4096)) return usage(`--width must be one width or a comma list, each a whole number of px from 100 to 4096 (got '${f.width ?? ""}')`);

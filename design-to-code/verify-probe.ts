@@ -377,7 +377,7 @@ export interface ProbeOptions {
   /** replayed after every load, before --ready is waited for */
   steps?: ProbeStep[];
   /** --tags: set on the page after every load, once it is reached (capture-verify.ts); what the first load found is kept */
-  tags?: { list: Array<{ nodeId: string; path: string }>; result?: { set: number; missing: string[] } };
+  tags?: { list: Array<{ nodeId: string; path: string }>; result?: { set: number; missing: string[]; styledBy: string[]; unreadSheets: number } };
 }
 
 // ---------------------------------------------------------------- reaching the screen (goto, --steps, --ready)
@@ -710,7 +710,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec: VerifySpec): Rect => { const f = frameOf(spec); return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h }; };
-    const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items });
+    const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...(o.tags ? { canvas: true } : {}) });
 
     // measure, one evaluate per frame (x/y/textBox are relative to that frame's root)
     const nodes = new Map<string, MeasuredNode>();
@@ -1307,9 +1307,12 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     const gateNote = gate?.note(run.kind === "ok" ? run.result.frames[0]?.via : undefined) ?? null;
     if (gateNote !== null) notes.push(gateNote);
     const tagged = probeOpts.tags?.result;
-    if (tags !== null && tagged) {
+    if (tags !== null && tagged && tagged.styledBy.length) {
+      notes.push(`--tags not set: the page's CSS selects on data-dt-node (${tagged.styledBy.join(" · ")}), so tagging it would change what it draws — matched by the probe's own rules`);
+    } else if (tags !== null && tagged) {
       notes.push(`--tags ${(path.relative(process.cwd(), path.resolve(f.tags ?? "")) || f.tags || "").split(path.sep).join("/")}: ${tagged.set} of ${tags.length} element(s) tagged by the probe from the capture's page map, not by the code` +
-        (tagged.missing.length ? ` — ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : ""));
+        (tagged.missing.length ? ` — ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : "") +
+        (tagged.unreadSheets ? ` (${tagged.unreadSheets} style sheet(s) from another origin could not be read for rules on data-dt-node)` : ""));
     }
     // the browser phases share one session: each unit reached like the measurement pass, each phase its share of --max-time
     const session = openSession(browser, { viewport, timeout, initScript: INIT_SCRIPT, deadline: runDeadline,

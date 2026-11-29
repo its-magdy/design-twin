@@ -93,12 +93,24 @@ console.log("\npairing the written screen with the page:");
   added.children?.[0]?.children?.push(ir("1:9", "FRAME", [ir("1:10", "TEXT")]));
   const a = tagsFor(added, tree);
   check(`a layer the designer added: that frame's layers are not paired, and said where (${a.partings.join("; ")})`,
-    a.tags.some((x) => x.nodeId === "1:2") && !a.tags.some((x) => x.nodeId === "1:3") && a.unmapped === 5 && /1:2: the spec has 2 layers inside, the file 3/.test(a.partings[0] ?? "") && a.tags.some((x) => x.nodeId === "1:5"));
+    a.tags.some((x) => x.nodeId === "1:2") && !a.tags.some((x) => x.nodeId === "1:3") && a.unmapped === 5 && a.missing === 2 && /1:2: the spec has 2 layers inside, the file 3/.test(a.partings[0] ?? "") && a.tags.some((x) => x.nodeId === "1:5"));
   const retyped = file();
   const main = retyped.children?.[1];
   if (main) main.children = [ir("1:6", "RECTANGLE")];
   const rt = tagsFor(retyped, tree);
   check(`a layer of another kind: not paired, its parent still is (${rt.partings.join("; ")})`, rt.tags.some((x) => x.nodeId === "1:5") && rt.unmapped === 1 && /the spec has a text here, the file a RECTANGLE/.test(rt.partings[0] ?? ""));
+  // the designer removed a frame's only layer: no layer of the file is left unpaired, but the capture's is missing
+  const gone = file();
+  const g5 = gone.children?.[1];
+  if (g5) g5.children = [];
+  const gn = tagsFor(gone, tree);
+  check(`a layer the designer removed (the last inside its frame): counted missing, said where (${gn.partings.join("; ")})`, gn.missing === 1 && gn.unmapped === 0 && /1:5: the spec has 1 layer inside, the file 0/.test(gn.partings[0] ?? ""));
+  // two frames of other names swapped, or one renamed: not paired by order
+  const named: PageMapNode = { kind: "frame", path: "html", name: "root", children: [{ kind: "frame", path: "a", name: "header" }, { kind: "frame", path: "b", name: "main" }] };
+  const sw = tagsFor(ir("1:1", "FRAME", [{ ...ir("1:3", "FRAME"), name: "main" }, { ...ir("1:2", "FRAME"), name: "header" }]), named);
+  check(`two frames swapped (other names): neither paired by order, both said (${sw.partings.join("; ")})`, sw.tags.length === 1 && sw.missing === 2 && sw.unmapped === 2 && sw.partings.length === 2 && /the spec's 'header' is 'main' in the file/.test(sw.partings[0] ?? ""));
+  const rootRenamed = tagsFor({ ...ir("1:1", "FRAME", [{ ...ir("1:2", "FRAME"), name: "header" }, { ...ir("1:3", "FRAME"), name: "main" }]), name: "Settings" }, named);
+  check("the root renamed: still paired (it is found by --name)", rootRenamed.tags.length === 3 && rootRenamed.partings.length === 0);
   const pm = { schema: PAGE_MAP_SCHEMA, name: "t", width: 400, spec: "design/capture/t@400.json", url: "http://x/", root: null, ready: null, viewport: { w: 400, h: 800 }, tree };
   check("a page map is read back; a wrong schema or a bad node is not one", isPageMap(pm) && !isPageMap({ ...pm, schema: "x" }) && !isPageMap({ ...pm, tree: { kind: "rect", path: null } }) && !isPageMap({ ...pm, tree: { kind: "frame", path: 3 } }));
 }
@@ -115,8 +127,8 @@ console.log("\nthe CLI:");
 {
   const help = await bun("capture-page", ["--help"], project);
   check("--help names --verify", help.status === 0 && /--verify <the written screen's export\.json>/.test(help.stdout) && /paths\.json/.test(help.stdout));
-  const both = await bun("capture-page", ["--verify", "x.json", "--width", "390"], project);
-  check(`--verify with a capture flag: exit 2 (${both.stderr.split("\n")[0] ?? ""})`, both.status === 2 && /--width does not apply to --verify/.test(both.stderr));
+  const both = await bun("capture-page", ["--verify", "x.json", "--height", "900"], project);
+  check(`--verify with a capture flag: exit 2 (${both.stderr.split("\n")[0] ?? ""})`, both.status === 2 && /--height does not apply to --verify/.test(both.stderr));
   const check2 = await bun("capture-page", ["--check", "--verify", "x.json"], project);
   check("--check with --verify: exit 2", check2.status === 2 && /--verify does not apply to --check/.test(check2.stderr));
   fs.mkdirSync(path.join(project, "design", "export"), { recursive: true });
@@ -128,6 +140,14 @@ console.log("\nthe CLI:");
   fs.writeFileSync(path.join(project, "design", "export", "renamed.json"), JSON.stringify(renamed));
   const ren = await bun("capture-page", ["--verify", "design/export/renamed.json"], project);
   check(`a root renamed since: exit 2, pass --name (${ren.stderr.trim()})`, ren.status === 2 && /pass --name/.test(ren.stderr));
+  const badW = await bun("capture-page", ["--verify", "x.json", "--width", "390,1280"], project);
+  check("--verify --width takes one width", badW.status === 2 && /--width with --verify is the one width/.test(badW.stderr));
+  const away = path.join(tmp, "away");
+  fs.mkdirSync(away, { recursive: true });
+  fs.symlinkSync(away, path.join(project, "out-link"), "dir");
+  fs.writeFileSync(path.join(away, "nomap@1280.paths.json"), "{}");
+  const linked = await bun("capture-page", ["--verify", "design/export/nomap.json", "--out", "out-link"], project);
+  check(`an --out that is a symlink out of the project: exit 2, nothing written there (${linked.stderr.trim()})`, linked.status === 2 && /must stay inside --project on disk/.test(linked.stderr) && !fs.existsSync(path.join(away, "nomap@1280.verify-tags.json")));
   const outside = await bun("capture-page", ["--verify", path.join(tmp, "elsewhere.json")], project);
   check("an export outside the project: exit 2", outside.status === 2 && /is not inside --project/.test(outside.stderr));
   fs.writeFileSync(path.join(project, "bad-tags.json"), JSON.stringify({ tags: [{ nodeId: 1, path: "html" }] }));
@@ -151,7 +171,10 @@ const pageHtml = `<!doctype html><html><head><style>
 // the same page taller than the viewport (<html>'s box is the document's), with the default <body> margin (its box is not
 // the document's origin)
 const tallHtml = pageHtml.replace("main { display: flex;", "main { min-height: 1400px; display: flex;").replace("body { margin: 0; ", "body { ");
-const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(new URL(req.url).pathname === "/tall" ? tallHtml : pageHtml, { headers: { "content-type": "text/html" } }) });
+// a page whose CSS selects on data-dt-node (a tagged <html> would turn red)
+const styledHtml = pageHtml.replace("</style>", "html[data-dt-node] { background: #ff0000; }\n</style>");
+const pages: Record<string, string> = { "/tall": tallHtml, "/styled": styledHtml };
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? pageHtml, { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
 /** The export Figma gives of the written screen: the spec's nodes with ids, their page-space box (x/y only where no
@@ -225,6 +248,9 @@ async function e2e(): Promise<void> {
     m !== null && frames.every((id) => m.nodes.some((x) => x.nodeId === id && x.matchedBy === "tag")));
   check("…the measured file says the tags came from the page map, not the code", m !== null && (m.notes ?? []).some((x) => /tagged by the probe from the capture's page map, not by the code/.test(x)));
 
+  const again = await bun("capture-page", ["--verify", rel], project);
+  check(`the same export checked again (the expectation kept as it is): passes again (exit ${again.status}; ${again.stderr.slice(0, 300)})`, again.status === 0 && /^PASS/m.test(again.stdout));
+
   // a page taller than the viewport: the root is <html>, by its tag
   const capTall = await bun("capture-page", ["--url", base + "tall", "--name", "tall", "--no-bind"], project);
   const tallSpec = capTall.status === 0 ? readJson(path.join(project, "design", "capture", "tall@1280.json")) as TreeNodeSpec : {};
@@ -262,7 +288,37 @@ async function e2e(): Promise<void> {
   if (card) { card.fills = [{ type: "solid", color: "#ffffff" }]; card.children?.push({ id: "9:999", type: "FRAME", name: "Extra", box: { w: 10, h: 10 } }); }
   fs.writeFileSync(expFile, JSON.stringify(exp));
   const extra = await bun("capture-page", ["--verify", rel], project);
-  check(`a layer added in the file: its frame's layers not paired, named in the summary (${extra.stdout.split("\n")[0] ?? ""})`, /layer\(s\) not paired \(the file and the capture part: .*the spec has 1 layer inside, the file 2/.test(extra.stdout));
+  check(`a layer added in the file: its frame's layers not paired, named in the summary, no pass (exit ${extra.status}; ${extra.stdout.split("\n")[0] ?? ""})`,
+    extra.status === 1 && /not paired: 2 layer\(s\) of the file, 1 of the capture \(they part at .*the spec has 1 layer inside, the file 2/.test(extra.stdout) && /^NOT A PASS/m.test(extra.stdout));
+  // a layer the designer removed (a card's only text): the compare has no row for it — still no pass
+  if (card) card.children = [];
+  fs.writeFileSync(expFile, JSON.stringify(exp));
+  const removed = await bun("capture-page", ["--verify", rel], project);
+  check(`a layer removed in the file: no pass, said where (exit ${removed.status}; ${removed.stdout.split("\n")[0] ?? ""})`, removed.status === 1 && /the spec has 1 layer inside, the file 0/.test(removed.stdout) && /^NOT A PASS/m.test(removed.stdout));
+
+  // the screen renamed in the file, captured at a --root: --name alone cannot know its width, --name and --width find it
+  const renamedPart = writtenExport(partSpec, { x: 7000, y: 0 }, "6:");
+  const rp = renamedPart.nodes[0];
+  if (rp) rp.name = "Orders list";
+  const rpFile = path.join(dir, "Orders list__6_1.json");
+  fs.writeFileSync(rpFile, JSON.stringify(renamedPart));
+  const noWidth = await bun("capture-page", ["--verify", path.relative(project, rpFile), "--name", "part", "--width", "390"], project);
+  const withWidth = await bun("capture-page", ["--verify", path.relative(project, rpFile), "--name", "part", "--width", "1280"], project);
+  check(`a renamed --root screen: --width names the capture's width (390: no such map, exit ${noWidth.status}); --name and --width 1280 find it and pass (exit ${withWidth.status}; ${withWidth.stderr.slice(0, 200)})`,
+    noWidth.status === 2 && /no page map design\/capture\/part@390\.paths\.json/.test(noWidth.stderr) && withWidth.status === 0 && /^PASS/m.test(withWidth.stdout));
+
+  // a page whose CSS selects on data-dt-node: tagging would change what it draws, so nothing is tagged, and said so
+  const capStyled = await bun("capture-page", ["--url", base + "styled", "--name", "styled", "--no-bind"], project);
+  const styledSpec = capStyled.status === 0 ? readJson(path.join(project, "design", "capture", "styled@1280.json")) as TreeNodeSpec : {};
+  const styledExp = writtenExport(styledSpec, { x: 9000, y: 0 }, "5:");
+  const sr = styledExp.nodes[0];
+  if (sr) sr.fills = [{ type: "solid", color: "#ff0000" }];
+  const styledFile = path.join(dir, "styled @1280__5_1.json");
+  fs.writeFileSync(styledFile, JSON.stringify(styledExp));
+  const styled = await bun("capture-page", ["--verify", path.relative(project, styledFile)], project);
+  const styledR = reportOf(path.join(project, "design", "verify"), "styled__1280__5_1");
+  check(`a page whose CSS selects on data-dt-node: no tag set (it would turn the page red), the red frame not passed (exit ${styled.status}; ${styled.stdout.split("\n").slice(0, 2).join(" / ")})`,
+    styled.status === 1 && /--tags not set: the page's CSS selects on data-dt-node/.test(styled.stdout) && styledR !== null && styledR.verdict !== "pass");
 }
 
 void (async () => {

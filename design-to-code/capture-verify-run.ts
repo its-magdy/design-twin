@@ -13,6 +13,7 @@ import { writeFileAtomic } from "../bridge/src/atomic-write.ts";
 import { siblingScript } from "./cli-args.ts";
 import { screenRoots } from "./export-shape.ts";
 import { runSync, type ProcResult } from "./proc.ts";
+import { isJsonObject } from "./types.ts";
 import { captureOfRoot, isPageMap, tagsFor } from "./capture-verify.ts";
 
 export interface VerifyCaptureOptions {
@@ -23,6 +24,10 @@ export interface VerifyCaptureOptions {
   outRel: string;
   /** --name: the capture's slug when the root no longer carries it */
   name?: string | undefined;
+  /** --width: the capture's width when the root no longer carries it (default: the root's name, else its width) */
+  width?: number | undefined;
+  /** why a file the check reads or writes under the capture's dir leads out of the project on disk (null: it does not) */
+  escapes: (files: string[]) => string | null;
   /** --url: where the page is now, when not where it was captured */
   url?: string | undefined;
   timeout: number;
@@ -44,18 +49,21 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   const root = roots[0];
   if (roots.length !== 1 || !root) return fail(`--verify ${o.exportFile} holds ${roots.length} screens: read the one written root (figma_export_url {url: "<root id>", writeToDisk: true})`);
   const named = captureOfRoot(root.name);
-  const width = named ? named.width : root.box ? Math.round(root.box.w) : NaN;
+  const width = o.width ?? (named ? named.width : root.box ? Math.round(root.box.w) : NaN);
   const name = o.name ?? (named ? named.name : null);
-  if (name === null || !Number.isFinite(width)) return fail(`the screen '${root.name}' is not named as a capture names it ('<name> @<width>'): pass --name <the capture's name>`);
+  if (name === null || !Number.isFinite(width)) return fail(`the screen '${root.name}' is not named as a capture names it ('<name> @<width>'): pass --name <the capture's name> (and --width <the width it was captured at>)`);
   const mapRel = `${o.outRel}/${name}@${width}.paths.json`;
   const mapAbs = path.join(o.project, ...mapRel.split("/"));
-  if (!fs.existsSync(mapAbs)) return fail(`no page map ${mapRel}: capture the page again (a capture writes one per width), then write and read it back`);
+  const tagsRel = `${o.outRel}/${name}@${width}.verify-tags.json`;
+  const tagsAbs = path.join(o.project, ...tagsRel.split("/"));
+  const escaped = o.escapes([mapAbs, tagsAbs]);
+  if (escaped !== null) return fail(`the capture's files must stay inside --project on disk: ${escaped} — nothing checked`);
+  if (!fs.existsSync(mapAbs)) return fail(`no page map ${mapRel}: capture the page again (a capture writes one per width; --name and --width name a renamed one), then write and read it back`);
   const m = readJson(mapAbs, isPageMap);
   if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
   const map = m.doc;
   const tagging = tagsFor(root, map.tree);
-  const tagsRel = `${o.outRel}/${name}@${width}.verify-tags.json`;
-  writeFileAtomic(path.join(o.project, ...tagsRel.split("/")), JSON.stringify({ screen: root.id, tags: tagging.tags }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, tags: tagging.tags }, null, 1) + "\n");
   const url = o.url ?? map.url;
 
   const bun = (script: string, args: string[], timeoutMs: number): ProcResult =>
@@ -67,22 +75,32 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   };
 
   const expect = bun("verify-screen", ["--expect", exportRel], SCRIPT_MS);
-  // the verify scripts print to stderr
-  const expected = /^wrote (.+\.expected\.json)$/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
+  // the verify scripts print to stderr; an expectation kept as it was (the same export re-read) is named by its note
+  const expected = /^(?:wrote |note {2})(.+?\.expected\.json)(?:$| is byte-identical|: only exportedAt changed)/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
   if (expect.status !== 0 || expected === undefined) return stopped("verify-screen --expect", expect);
   const probe = bun("verify-probe", ["--expected", expected, "--url", url, "--viewport", `${map.viewport.w}x${map.viewport.h}`, "--ready", map.ready ?? "none",
     "--tags", tagsRel, "--project", o.project, "--timeout", String(o.timeout), ...(o.browserPath !== undefined ? ["--browser-path", o.browserPath] : [])], PROBE_MS);
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
+  // the page's CSS selects on data-dt-node: the probe set no tag (it would have changed what the page draws)
+  const mDoc = readJson(path.join(o.project, ...measured.split("/")), anyJson);
+  const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n): n is string => typeof n === "string") : [];
+  const untagged = mNotes.find((n) => n.startsWith("--tags not set"));
   const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
 
-  const parted = tagging.unmapped ? ` · ${tagging.unmapped} layer(s) not paired (the file and the capture part: ${tagging.partings.join("; ")})` : "";
-  console.log(`${o.tool}: verify '${root.name}' (${root.id}) against ${url} — ${tagging.tagged} layer(s) paired with their element by the capture's page map, ` +
+  const parted = tagging.partings.length ? ` · not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")})` : "";
+  console.log(`${o.tool}: verify '${root.name}' (${root.id}) against ${url} — ${untagged ? 0 : tagging.tagged} layer(s) paired with their element by the capture's page map, ` +
     `${tagging.noElement} with no element of their own (matched by the probe's text rule)${parted}`);
+  if (untagged) console.log(untagged);
   if (measuredLine) console.log(measuredLine);
   // the compare's own lines (its headline, the probe, behaviour and visual lines, where the report went), not its notes
   for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(line);
+  // where the shapes part, a layer the file no longer has leaves no row to fail: never a pass
+  if (tagging.partings.length) {
+    console.log(`NOT A PASS — the screen in the file and the capture's spec part (above): compare those layers by hand, or capture again and write it again`);
+    return 1;
+  }
   return compare.status;
 }

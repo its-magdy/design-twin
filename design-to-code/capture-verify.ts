@@ -9,8 +9,11 @@
 // element: the probe sets data-dt-node="<id>" on that element after every page load (verify-probe --tags), so each node
 // is matched by its tag, never guessed by text or position.
 //
-// A layer the designer has since added, removed or retyped is not guessed at either: where the two shapes part, that
-// subtree is left untagged (the probe's own text and position rules still try it) and counted in `unmapped`.
+// A layer the designer has since added, removed, retyped, renamed or reordered among siblings of other names is not
+// guessed at either: where the two shapes part, that subtree is left untagged (the probe's own text and position rules
+// still try it), counted (`unmapped` on the file's side, `missing` on the spec's) and named in `partings` — and the check
+// is then no pass (capture-verify-run.ts), since a layer of the spec the file no longer has leaves no row to fail.
+// Two siblings of the same kind and name swapped are not told apart (nothing in the read says which was which).
 //
 // Pure: no filesystem, no browser.
 import type { IrNode } from "../bridge/src/doc-types.ts";
@@ -73,24 +76,26 @@ export interface Tagging {
   noElement: number;
   /** layers of the export where its shape and the spec's part, and their subtrees: not tagged */
   unmapped: number;
+  /** nodes of the spec below where the shapes part: what the file may no longer have */
+  missing: number;
   /** where they part (at most 10), e.g. "Card/span: the spec has 2 layers inside, the file 3" */
   partings: string[];
 }
 
 const KIND_TYPES: Record<PageMapNode["kind"], readonly string[]> = { frame: ["FRAME"], text: ["TEXT"], instance: ["INSTANCE"] };
 const countIr = (n: IrNode): number => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
+const countMap = (n: PageMapNode): number => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
 
 /** Pair each layer of the written screen (`root`, its export) with the element of the page its spec node was made from. */
 export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
-  const out: Tagging = { tags: [], tagged: 0, noElement: 0, unmapped: 0, partings: [] };
+  const out: Tagging = { tags: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at: string, why: string): void => { if (out.partings.length < 10) out.partings.push(`${at}: ${why}`); };
   const seen = new Set<string>();
-  const walk = (e: IrNode, s: PageMapNode, at: string): void => {
-    if (!KIND_TYPES[s.kind].includes(e.type)) {
-      out.unmapped += countIr(e);
-      part(at, `the spec has a ${s.kind} here, the file a ${e.type}`);
-      return;
-    }
+  const walk = (e: IrNode, s: PageMapNode, at: string, isRoot: boolean): void => {
+    const away = (why: string): void => { out.unmapped += countIr(e); out.missing += countMap(s); part(at, why); };
+    if (!KIND_TYPES[s.kind].includes(e.type)) return away(`the spec has a ${s.kind} here, the file a ${e.type}`);
+    // a frame's or instance's name is the capture's (a text's is Figma's, from its characters); the root's may be renamed
+    if (!isRoot && s.kind !== "text" && s.name !== undefined && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
     if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
       seen.add(s.path);
       out.tags.push({ nodeId: e.id, path: s.path });
@@ -100,14 +105,14 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
     if (ek.length !== sk.length) {
-      const below = ek.reduce((n, c) => n + countIr(c), 0);
-      out.unmapped += below;
-      if (below) part(at, `the spec has ${sk.length} layer${sk.length === 1 ? "" : "s"} inside, the file ${ek.length}`);
+      out.unmapped += ek.reduce((n, c) => n + countIr(c), 0);
+      out.missing += sk.reduce((n, c) => n + countMap(c), 0);
+      part(at, `the spec has ${sk.length} layer${sk.length === 1 ? "" : "s"} inside, the file ${ek.length}`);
       return;
     }
-    ek.forEach((c, i) => { const sc = sk[i]; if (sc) walk(c, sc, at + "/" + (c.name || c.type)); });
+    ek.forEach((c, i) => { const sc = sk[i]; if (sc) walk(c, sc, at + "/" + (c.name || c.type), false); });
   };
-  walk(root, tree, root.name || root.type);
+  walk(root, tree, root.name || root.type, true);
   return out;
 }
 

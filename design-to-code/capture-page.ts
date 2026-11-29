@@ -83,16 +83,18 @@ const USAGE =
   "      Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).\n" +
   `      A capture over ${MAX_TREE_NODES} nodes is refused (exit 5): capture part of the page with --root <selector>.\n` +
   "      --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser).\n" +
-  `  ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug>] [--url <url>] [--out design/capture]\n` +
+  `  ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug> [--width <px>]] [--url <url>] [--out design/capture]\n` +
   "      [--project <dir>] [--timeout <ms>] [--browser-path <executable>]\n" +
   "      verify after write: checks a captured screen, written to Figma and read back to disk (figma_export_url {url: \"<root\n" +
   "      id>\", writeToDisk: true}), against the page it was captured from, with the verify step's own scripts: verify-screen\n" +
   "      --expect on the export, verify-probe on the page (each layer matched by its element: the capture's page map,\n" +
   "      <name>@<width>.paths.json, which every capture writes beside its spec), verify-screen --compare. It prints how the\n" +
   "      layers were paired and the compare's headline; the report is design/verify/<Layer>__<id>.report.json (+ .md).\n" +
-  "      The capture is found by the root's name ('<name> @<width>'; --name when it was renamed); --url when the page has\n" +
-  "      moved since. Layers the designer has added or removed since are not paired, and said so. Exit: the compare's (0 the\n" +
-  "      verdict passes, 1 it does not), 2 usage or no page map, or the exit of the step that stopped it (3 renderer, 4 page).\n" +
+  "      The capture is found by the root's name ('<name> @<width>'; --name and --width when it was renamed); --url when the\n" +
+  "      page has moved since. Layers the designer has added, removed, retyped or renamed since are not paired, and said so:\n" +
+  "      then it is no pass. A page whose CSS selects on data-dt-node is not tagged (it would draw otherwise). Exit: the\n" +
+  "      compare's (0 the verdict passes, 1 it does not or the shapes part), 2 usage or no page map, or the exit of the step\n" +
+  "      that stopped it (3 renderer, 4 page).\n" +
   `  ${scriptCmd(TOOL)} --check [--project <dir>] [--browser-path <executable>]\n` +
   "      resolves the project's Playwright and launches chromium once — nothing captured, nothing written.\n" +
   "exit: 0 wrote · 2 usage · 3 renderer unavailable (ask the user to install; never installed here) · 4 the page could\n" +
@@ -575,13 +577,16 @@ export async function main(argv: string[]): Promise<number> {
   if (f.check) {
     for (const k of ["url", "width", "height", "root", "name", "out", "ready", "map", "no-instances", "no-bind", "verify"] as const) if (f[k] !== undefined) return usage(`--${k} does not apply to --check`);
   } else if (f.verify !== undefined) {
-    for (const k of ["width", "height", "root", "ready", "map", "no-instances", "no-bind"] as const) if (f[k] !== undefined) return usage(`--${k} does not apply to --verify (the capture's page map says how the page was opened)`);
+    for (const k of ["height", "root", "ready", "map", "no-instances", "no-bind"] as const) if (f[k] !== undefined) return usage(`--${k} does not apply to --verify (the capture's page map says how the page was opened)`);
+    const vWidth = f.width === undefined ? undefined : Number(f.width);
+    if (vWidth !== undefined && !(f.width !== undefined && /^\d+$/.test(f.width) && vWidth >= 100 && vWidth <= 4096)) return usage(`--width with --verify is the one width the screen was captured at (100 to 4096 px), got '${f.width ?? ""}'`);
     if (f.verify.trim() === "") return usage("--verify must name the written screen's export");
     if (f.name !== undefined && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(f.name)) return usage(`--name must be letters, digits, . _ - (at most 80, starting with a letter or digit), got '${f.name}'`);
     const vOut = path.resolve(project, f.out ?? path.join("design", "capture"));
     const vOutRel = path.relative(project, vOut).split(path.sep).join("/");
     if (vOutRel === "" || vOutRel.startsWith("..") || path.isAbsolute(vOutRel)) return usage(`--out must be a directory inside --project (${project})`);
-    return verifyCapture({ project, exportFile: f.verify, outRel: vOutRel, name: f.name, url: f.url, timeout, browserPath: f["browser-path"], tool: TOOL });
+    return verifyCapture({ project, exportFile: f.verify, outRel: vOutRel, name: f.name, width: vWidth, url: f.url, timeout, browserPath: f["browser-path"], tool: TOOL,
+      escapes: (files) => outputEscape(project, [vOut], files) });
   } else if (!f.url) return usage("--url is required");
   const widths = (f.width ?? "1280").split(",").map((w) => w.trim());
   if (!widths.every((w) => /^\d+$/.test(w) && Number(w) >= 100 && Number(w) <= 4096)) return usage(`--width must be one width or a comma list, each a whole number of px from 100 to 4096 (got '${f.width ?? ""}')`);

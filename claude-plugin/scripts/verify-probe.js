@@ -20,6 +20,25 @@ function tagElements(input) {
   const dt = window.__dt;
   let set = 0;
   const missing = [];
+  const styledBy = [];
+  let unreadSheets = 0;
+  const scan = (rules) => {
+    for (const r of Array.from(rules)) {
+      const sel = typeof r.selectorText === "string" ? r.selectorText : "";
+      if (/data-dt-node/i.test(sel) && styledBy.length < 3) styledBy.push(sel.slice(0, 120));
+      if (r.cssRules) scan(r.cssRules);
+    }
+  };
+  for (const sh of Array.from(document.styleSheets)) {
+    let rules = null;
+    try {
+      rules = sh.cssRules;
+    } catch {
+      unreadSheets++;
+    }
+    if (rules) scan(rules);
+  }
+  if (styledBy.length) return { set: 0, missing: [], styledBy, unreadSheets };
   for (const t of input.tags) {
     const el = dt.find(t.path);
     if (!el) {
@@ -29,7 +48,7 @@ function tagElements(input) {
     if (el.getAttribute("data-dt-node") !== t.nodeId) el.setAttribute("data-dt-node", t.nodeId);
     set++;
   }
-  return { set, missing };
+  return { set, missing, styledBy, unreadSheets };
 }
 function collectCandidates(input) {
   const dt = window.__dt;
@@ -350,7 +369,8 @@ function measureElements(input) {
     };
     const paintedBy = () => {
       const near = (a, b) => Math.abs(a - b) <= 1;
-      if (el === document.documentElement && document.body) {
+      const contained = (e) => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
+      if (input.canvas && el === document.documentElement && document.body && !paintOf(el).image && !contained(el) && !contained(document.body)) {
         const p = paintOf(document.body);
         if (p.image) return null;
         if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
@@ -555,8 +575,9 @@ function measureElements(input) {
             put(k, null, `shares the element of data-dt-node="${item.sharesWith}"; wrap the label in a tagged <span> to measure its box`);
             break;
           }
-          const de = document.documentElement, canvas = el === de;
-          const w = canvas ? Math.max(rect.w, de.clientWidth) : rect.w, h = canvas ? Math.max(rect.h, de.clientHeight) : rect.h;
+          const de = document.documentElement, canvas = input.canvas === true && el === de;
+          const w = canvas ? Math.max(rect.w, de.scrollWidth, de.clientWidth) : rect.w;
+          const h = canvas ? Math.max(rect.h, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) : rect.h;
           put(k, r2(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
@@ -7839,7 +7860,7 @@ async function pass(page, log, o) {
       const f = frameOf(spec);
       return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h };
     };
-    const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items });
+    const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags ? { canvas: true } : {} });
     const nodes = /* @__PURE__ */ new Map();
     const byFrame = /* @__PURE__ */ new Map();
     for (const { spec, m } of matches) if (isMatch(m)) {
@@ -8460,8 +8481,10 @@ ${USAGE}`);
     const gateNote = gate?.note(run2.kind === "ok" ? run2.result.frames[0]?.via : void 0) ?? null;
     if (gateNote !== null) notes.push(gateNote);
     const tagged = probeOpts.tags?.result;
-    if (tags !== null && tagged) {
-      notes.push(`--tags ${(path13.relative(process.cwd(), path13.resolve(f.tags ?? "")) || f.tags || "").split(path13.sep).join("/")}: ${tagged.set} of ${tags.length} element(s) tagged by the probe from the capture's page map, not by the code` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : ""));
+    if (tags !== null && tagged && tagged.styledBy.length) {
+      notes.push(`--tags not set: the page's CSS selects on data-dt-node (${tagged.styledBy.join(" \xB7 ")}), so tagging it would change what it draws \u2014 matched by the probe's own rules`);
+    } else if (tags !== null && tagged) {
+      notes.push(`--tags ${(path13.relative(process.cwd(), path13.resolve(f.tags ?? "")) || f.tags || "").split(path13.sep).join("/")}: ${tagged.set} of ${tags.length} element(s) tagged by the probe from the capture's page map, not by the code` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now (first: ${tagged.missing.slice(0, 3).join(", ")})` : "") + (tagged.unreadSheets ? ` (${tagged.unreadSheets} style sheet(s) from another origin could not be read for rules on data-dt-node)` : ""));
     }
     const session = openSession(browser, {
       viewport,

@@ -651,19 +651,24 @@ screens.
       spec's nodes in order) and the file's ids, so `tagsFor` pairs them; `verify-probe --tags` sets
       `data-dt-node="<id>"` on each element after every page load, and the probe and the compare run unchanged: every
       paired layer is matched by its tag. The measured file's notes say the tags came from the page map, not the code.
-    - **What the shapes no longer agree on is not paired**, and said so: where a layer's kind or its number of children
-      differs (the designer added, removed or retyped a layer since), that subtree is left to the probe's own rules and
-      counted ("3 layer(s) not paired … the spec has 2 layers inside, the file 3"). An instance's own layers are its
-      component's: never paired.
+    - **What the shapes no longer agree on is not paired**, and said so: where a layer's kind, a frame's name or the
+      number of children differs (the designer added, removed, retyped, renamed or moved a layer since), that subtree is
+      left to the probe's own rules and counted on both sides ("not paired: 3 layer(s) of the file, 2 of the capture …
+      the spec has 2 layers inside, the file 3"), and the check is no pass whatever the compare says (exit 1): a layer the
+      file no longer has leaves no row in the expectation to fail. Two siblings of the same kind and name swapped are not
+      told apart. An instance's own layers are its component's: never paired.
+    - **The tags never change the page.** A page whose CSS selects on `data-dt-node` would draw otherwise once tagged, so
+      then the probe sets none (its own rules match, and the line says so); a sheet from another origin cannot be read and
+      is counted in the measured notes.
     - **The document's root is the canvas.** A whole-page capture's root is the document (`<html>`, at the page's
-      origin), at least the viewport tall. The probe now measures `<html>` as CSS paints the canvas: its size at least
-      the viewport's, and a transparent `<html>` painted by `<body>`'s background (`probe-page.ts`) — before, a page
-      shorter than the window, or one whose background is on `<body>`, read as the wrong size or transparent. A `--root`
-      capture's root is that element.
+      origin), its scroll extent and at least the viewport. With `--tags` the probe measures `<html>` so (`probe-page.ts`
+      `canvas`): its size as the capture's walker sizes the document, and a transparent `<html>` with no image painted by
+      `<body>`'s background when CSS propagates it there (not when either contains its paint or layout). A design→code
+      check is measured as before. A `--root` capture's root is that element.
     - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:
       true}`, whose index names the screen file): `capture-page --verify <export>`. It finds the capture by the root's
-      name (`<name> @<width>`; `--name` when renamed, `--url` when the page has moved), writes the tags beside the page
-      map, runs the three scripts and prints one line of how the layers were paired, the probe's match counts and the
+      name (`<name> @<width>`; `--name` and `--width` when renamed, `--url` when the page has moved), writes the tags
+      beside the page map (inside the project on disk), runs the three scripts and prints one line of how the layers were paired, the probe's match counts and the
       compare's headline (its notes left out); the report is the verify set's, `design/verify/<Layer>__<id>.report.json`.
       Its exit is the compare's (0 the verdict passes, 1 not), or the step's that stopped it. It writes nothing to Figma.
     - **Cost.** Nothing goes through `figma_write`: the export is written to disk and the check's answer is about ten

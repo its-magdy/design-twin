@@ -11,9 +11,6 @@ list of merged PRs.
 
 ### Changed
 
-- The verify probe measures a screen whose root is the page itself (`<html>`) as the browser paints it: at least the
-  window's size, and with `<body>`'s background when `<html>` has none. Before, a page shorter than the window, or one
-  whose background is set on `<body>`, read as the wrong size or as transparent.
 - `figma_export_url` and `figma_export_selection` now answer inline with a screen outline: one line per node, with
   repeated styles hoisted into tables (about a third of the compact JSON on the real screens in the test fixtures).
   When it is too big it falls back to layout only, then a list of sections, and the first line says which level came
@@ -38,7 +35,8 @@ list of merged PRs.
 - `capture-page --verify <export>` checks a captured screen, once written to Figma and read back to disk, against the
   page it came from, with the verify step's own expect, probe and compare: each layer is matched to the element it was
   made from (every capture now writes a page map, `<name>@<width>.paths.json`, beside its spec), and the compare's
-  verdict and report say what differs. `verify-probe` takes `--tags` for it.
+  verdict and report say what differs. A layer added, removed or renamed in the file since is said, and the check is then
+  no pass. `verify-probe` takes `--tags` for it.
 
 - `figma_write`'s `move` and `delete` now take any layer of the file, not only one the plugin session created. A
   delete that takes a layer the session did not create always waits for the designer's review, whatever "Review each

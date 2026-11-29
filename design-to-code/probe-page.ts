@@ -17,7 +17,7 @@
 // Every decision — which element is a spec's, which frame root wins, what a null means — is in
 // probe-match.ts, which is pure and unit-tested without a browser.
 
-import type { PageCanvasContext, PageDocument, PageElement, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
+import type { PageCanvasContext, PageCssRule, PageDocument, PageElement, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- the page, as far as these functions use it (page-dom.ts)
 declare const document: PageDocument;
@@ -95,17 +95,34 @@ export interface CollectOutput {
  * is left as it is. Returns how many were set and the paths that name no element now.
  * SELF-CONTAINED — see the file header.
  */
-export function tagElements(input: { tags: Array<{ nodeId: string; path: string }> }): { set: number; missing: string[] } {
+export function tagElements(input: { tags: Array<{ nodeId: string; path: string }> }): { set: number; missing: string[]; styledBy: string[]; unreadSheets: number } {
   const dt = window.__dt;
   let set = 0;
   const missing: string[] = [];
+  // a page whose CSS selects on data-dt-node would draw otherwise once tagged: then nothing is set (the check would
+  // measure what the tags made, not the page). A sheet from another origin cannot be read: counted.
+  const styledBy: string[] = [];
+  let unreadSheets = 0;
+  const scan = (rules: ArrayLike<PageCssRule>): void => {
+    for (const r of Array.from(rules)) {
+      const sel = typeof r.selectorText === "string" ? r.selectorText : "";
+      if (/data-dt-node/i.test(sel) && styledBy.length < 3) styledBy.push(sel.slice(0, 120));
+      if (r.cssRules) scan(r.cssRules);
+    }
+  };
+  for (const sh of Array.from(document.styleSheets)) {
+    let rules: ArrayLike<PageCssRule> | null = null;
+    try { rules = sh.cssRules; } catch { unreadSheets++; }
+    if (rules) scan(rules);
+  }
+  if (styledBy.length) return { set: 0, missing: [], styledBy, unreadSheets };
   for (const t of input.tags) {
     const el = dt.find(t.path);
     if (!el) { missing.push(t.path); continue; }
     if (el.getAttribute("data-dt-node") !== t.nodeId) el.setAttribute("data-dt-node", t.nodeId);
     set++;
   }
-  return { set, missing };
+  return { set, missing, styledBy, unreadSheets };
 }
 
 /**
@@ -263,6 +280,10 @@ export interface MeasureInput {
   /** the page capture (capture-page.ts) asks for the text style bits a Figma text needs beyond its font: optional keys
    *  `fontStyle`, `textDecoration`, `textTransform` on every item, read on the text's owner (never set by verify) */
   capture?: boolean;
+  /** verify after write (verify-probe --tags): a frame root that is <html> is the canvas — the document's scroll extent,
+   *  at least the viewport, as capture-page sizes a whole-page capture — painted by <body>'s background when it
+   *  propagates there (CSS backgrounds, "the canvas background") */
+  canvas?: boolean;
 }
 export type PValue = string | number | boolean | null | PValue[] | { [k: string]: PValue };
 export interface MeasureResult {
@@ -467,9 +488,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     };
     const paintedBy = (): PValue | null => {
       const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1;
-      // the document root: a transparent <html> takes <body>'s background for the whole canvas (CSS backgrounds, "the
-      // canvas background"), whatever <body>'s own box is
-      if (el === document.documentElement && document.body) {
+      // verify after write: a transparent <html> with no image of its own takes <body>'s background for the whole canvas
+      // (CSS backgrounds, "the canvas background"), whatever <body>'s own box is — unless either contains its paint or
+      // layout (CSS containment: then nothing propagates)
+      const contained = (e: PageElement): boolean => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
+      if (input.canvas && el === document.documentElement && document.body && !paintOf(el).image && !contained(el) && !contained(document.body)) {
         const p = paintOf(document.body);
         if (p.image) return null;
         if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
@@ -631,10 +654,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         }
         case "width": case "height": case "x": case "y": {
           if (item.sharesWith !== null) { put(k, null, `shares the element of data-dt-node="${item.sharesWith}"; wrap the label in a tagged <span> to measure its box`); break; }
-          // <html> is the canvas: at least the viewport, which its background covers however short the page (CSS
-          // backgrounds, "the canvas background") — a screen shorter than the window is the window's height
-          const de = document.documentElement, canvas = el === de;
-          const w = canvas ? Math.max(rect.w, de.clientWidth) : rect.w, h = canvas ? Math.max(rect.h, de.clientHeight) : rect.h;
+          // verify after write: <html> is the canvas — the document's scroll extent, at least the viewport, the size a
+          // whole-page capture gives its root (probe-capture.ts) — however short the page
+          const de = document.documentElement, canvas = input.canvas === true && el === de;
+          const w = canvas ? Math.max(rect.w, de.scrollWidth, de.clientWidth) : rect.w;
+          const h = canvas ? Math.max(rect.h, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) : rect.h;
           put(k, r2(k === "width" ? w : k === "height" ? h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
