@@ -4,7 +4,7 @@ Status: **accepted, partly built** (the four ops `figma_write` started with are 
 node's variable mode by name, `setVariableMode` / `clearVariableMode`, is built; the tree spec, `createTree` — frames,
 auto-layout and text, placement, checked whole — is built; design-system references in it — instances of a named
 component with property values, variables, text styles, library imports under the consent gate — are built; patch by
-id — `patch` with one row per field, `move` and `delete` of the session's own nodes, the batch put back when an
+id — `patch` with one row per field, `move` and `delete` (of the session's own nodes at first; of any layer within limits since decision 24), the batch put back when an
 op fails (as far as it can be: not once Allow edits is turned off, and what stays, bar imported library items, is reported in `applied`), one undo per batch — is built; a spec from disk (`treeFile`) and a root `key` whose re-send updates the
 result in place and replies with only what changed are built; source edits — `setVariable` and `setStyle` on this
 file's own variables and paint, text and effect styles, a `patch` of a main component, a library's refused naming the
@@ -607,7 +607,12 @@ screens.
       left out), and a move counts its one layer. A move is never forced to wait by itself, except one into, out of or within a main component
       (any layer below one, not a set's variants reordered): that changes its instances, so it is a source edit, as a
       patch of a layer in one is ("Main component 'Button': moves 'Icon' into 'Row' — 12 layers follow"). Put back, such
-      a move returns the layer, but not overrides the instances had on it. No preview is offered (a
+      a move returns the layer, but not overrides the instances had on it. A move between two main components counts
+      both components' instances, each once; a delete of a layer inside a main component is a source edit too.
+      A batch that did not wait (its deletes took only the session's layers when it resolved) is checked again right
+      before the deletes: a layer of the designer's put inside a node about to go while the batch ran refuses it, and
+      the batch is put back. A move's checks that no op can change (the node, a locked or instance parent, a set, a
+      section) are made up front always. No preview is offered (a
       delete cannot be put back). A delete of only the session's own layers does not wait. On Apply the batch is resolved
       again, as every approved batch is; a layer the designer added inside the deleted one while the card was up goes
       with it.
@@ -623,6 +628,7 @@ screens.
     - **Cost.** A delete is `{op: "delete", nodeId}` and a move `{op: "move", nodeId, parentId, index?}`, whatever the
       layer holds; the reply is one `{id, deleted: true}` or `{id, parentId}` row each. The tool's description grew from
       1,533 to 1,557 tokens (`toolDefinition`).
+    - A `createTree` that lands in a section the batch deletes is refused up front.
     - Not built: deleting or moving a page; a delete that keeps the layer's children; telling the agent which prototype
       links point at a deleted frame (Figma leaves them pointing at nothing); refusing a delete whose node the designer
       added layers to while the card was up.

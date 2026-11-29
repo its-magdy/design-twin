@@ -279,7 +279,10 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         // (not this session's) is said to be theirs.
         const inside = r && r.inside !== undefined ? (r.inside ? " and the " + plural(r.inside, "layer") + " inside it" : "") : " and everything inside it";
         const theirs = r && r.existing ? " (" + (r.existing === 1 ? "an existing layer" : plural(r.existing, "existing layer")) + ")" : "";
-        lines.push({ head: "Deletes " + (r && r.name ? "'" + r.name + "'" : "a layer") + inside + theirs, rows: [], tail: "cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
+        // Inside a main component: its instances change too (a source edit), said first.
+        const follows = r && r.component !== undefined ? followTail(r) : undefined;
+        lines.push({ head: (r && r.component !== undefined ? "Main component '" + r.component + "': deletes " : "Deletes ") + (r && r.name ? "'" + r.name + "'" : "a layer") + inside + theirs, rows: [],
+          tail: (follows ? follows + "; " : "") + "cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
         return;
       }
       case "createVariables": {

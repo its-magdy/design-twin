@@ -173,6 +173,14 @@ export const cases: Case[] = [{
     await refused([{ op: "move", nodeId: id(n.row), parentId: id(n.toggle) }], /parent 'Toggle' \(.*\) is a component set; a set takes no layer from outside it/, "a set takes no layer from outside");
     await refused([{ op: "move", nodeId: id(n.area), parentId: id(n.keep) }], /node 'Area' \(.*\) is a section, which goes only onto a page or into another section/, "a section goes only onto a page or into a section");
     await refused([{ op: "delete", nodeId: "0:2" }], /'Screens' \(0:2\) is a PAGE; a write moves or deletes layers, never a page or the document/, "a page is never deleted");
+    // A move's checks no op can change are made up front even after another op: no card, nothing run.
+    const patchFirst: WriteOp = { op: "patch", nodeId: id(n.keep), set: { name: "Renamed" } };
+    await refused([patchFirst, { op: "move", nodeId: id(n.row), parentId: id(n.pinned) }], /ops\[1\] \(move\): parent 'Pinned' .* is locked/, "after a patch: a move into a locked layer, refused up front");
+    await refused([patchFirst, { op: "move", nodeId: id(n.off), parentId: id(n.keep) }], /ops\[1\] \(move\): .*a variant moves only within its set/, "…a variant leaving its set");
+    await refused([patchFirst, { op: "move", nodeId: id(n.row), parentId: id(n.toggle) }], /ops\[1\] \(move\): .*a set takes no layer from outside it/, "…a layer into a set");
+    await refused([patchFirst, { op: "move", nodeId: id(n.area), parentId: id(n.keep) }], /ops\[1\] \(move\): .*is a section, which goes only onto a page/, "…a section into a frame");
+    await refused([patchFirst, { op: "move", nodeId: id(n.row), parentId: id(n.inst) }], /ops\[1\] \(move\): parent 'Badge copy' .* is an instance/, "…a move into an instance");
+    await refused([{ op: "createTree", section: id(n.area), tree: { name: "Lands" } }, { op: "delete", nodeId: id(n.area) }], /ops\[0\] \(createTree\): it lands in section 'Area' .* which ops\[1\] of this batch deletes/, "a createTree into a section the batch deletes");
     // What a delete takes is checked up front even after a patch (only a move could change it): no card, nothing run.
     await refused([{ op: "patch", nodeId: id(n.keep), set: { name: "Renamed" } }, { op: "delete", nodeId: id(n.kit) }], /ops\[1\] \(delete\): node 'Kit' .* holds the main component 'Chip'/, "a frame holding a main component, after a patch: refused up front, no card");
     await refused([{ op: "delete", nodeId: id(n.row) }, { op: "delete", nodeId: id(n.old) }], /ops\[0\] \(delete\): `nodeId` '.*' is deleted with .* by ops\[1\] of this batch too/, "a delete of a layer a later delete takes too");
@@ -200,6 +208,44 @@ export const cases: Case[] = [{
     const into = await write(w, [{ op: "move", nodeId: id(n.chip), parentId: id(n.row) }, { op: "delete", nodeId: id(n.body) }]);
     ok("[EXISTING-REFUSE] a main component moved into a frame the batch deletes: refused before anything runs (" + (into.error ?? "").split("\n")[0] + ")",
       into.ok === false && /holds the main component 'Chip'/.test(into.error ?? "") && /Nothing was changed/.test(into.error ?? "") && parentOf(n.chip)?.id === id(n.keep) && (await w.figma.getNodeByIdAsync(id(n.body))) !== null);
+  },
+}, {
+  name: "a move between two main components, and a delete inside one: source edits, counting every instance that follows",
+  async run() {
+    const w = await designerWorld();
+    const src = make(w, "createComponent", "Source");
+    const part = make(w, "createFrame", "Part", src);
+    const target = make(w, "createComponent", "Target");
+    const spot = make(w, "createFrame", "Spot", target);
+    for (let i = 0; i < 3; i++) if (typeof target.createInstance === "function") (target.createInstance as () => FakeNode)();
+    const before = cards(w).length;
+    const r = await write(w, [{ op: "move", nodeId: String(part.id), parentId: String(target.id) }]);
+    const card = cards(w)[before];
+    ok("[EXISTING-SRC] a layer moved from a component with no instances into one with 3: waits, and the card counts the 3 (" + cardText(card).slice(0, 220) + ")",
+      r.ok === true && /"head":"Main component 'Source' and 'Target': moves 'Part' into 'Target'"/.test(cardText(card)) && /3 layers follow/.test(cardText(card)) && parentOf(part)?.id === String(target.id));
+    const dry = await impact(w, [{ op: "move", nodeId: String(part.id), parentId: String(src.id) }]);
+    ok("[EXISTING-SRC] …the dry run counts them too", dry?.steps.find((x) => x.index === 0 && x.affects !== undefined)?.affects?.instances === 3);
+    const del = await write(w, [{ op: "delete", nodeId: String(spot.id) }]);
+    const delCard = cards(w)[before + 1];
+    ok("[EXISTING-SRC] a layer deleted from inside a main component: its card says the instances follow",
+      del.ok === true && /"head":"Main component 'Target': deletes 'Spot' \(an existing layer\)"/.test(cardText(delCard)) && /"tail":"3 layers follow; cannot be put back/.test(cardText(delCard)));
+  },
+}, {
+  name: "a delete that did not wait: a designer's layer put inside it while the batch ran refuses it",
+  async run() {
+    const w = await designerWorld();
+    const { n } = w;
+    const made = await write(w, [{ op: "createTree", tree: { name: "Mine", handle: "m" } }, { op: "createTree", tree: { name: "Other", children: [{ text: "Hello", handle: "t" }] } }]);
+    const m = { ...made.applied[0]?.handles, ...made.applied[1]?.handles };
+    const mine = w.made.find((x) => x.id === m.m);
+    // While the patch's text style is set (an await), the designer drags their frame into the session's frame.
+    w.hooks.onStyle = async () => { if (mine && typeof mine.appendChild === "function") (mine.appendChild as (c: FakeNode) => void)(n.keep); };
+    const count = cards(w).length;
+    const r = await write(w, [{ op: "patch", nodeId: m.t ?? "?", set: { styles: { text: "Body" } } }, { op: "delete", nodeId: m.m ?? "?" }]);
+    w.hooks.onStyle = undefined;
+    ok("[EXISTING-RACE] refused before any delete, the patch put back, no card (" + (r.error ?? "").split("\n")[0] + ")",
+      r.ok === false && /was put inside a node the batch deletes while it ran/.test(r.error ?? "") && (r.restored ?? []).length === 1 && cards(w).length === count
+      && (await w.figma.getNodeByIdAsync(m.m ?? "?")) !== null && parentOf(n.keep)?.id === m.m);
   },
 }, {
   name: "a batch's deletes take at most 500 existing layers",

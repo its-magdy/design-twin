@@ -18,7 +18,7 @@ import type { ModeTarget } from "./variable-modes";
 import type { ProtoTarget } from "./reactions";
 import type { DeleteTarget, MoveTarget } from "./structure";
 import { createdThisSession } from "./session";
-import { layersDeletedWith, movedComponent } from "./structure";
+import { componentHolding, layersDeletedWith, movedComponents } from "./structure";
 import { errMsg } from "./util";
 import { nodeById } from "./node-lookup";
 
@@ -145,11 +145,13 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     let source = false;
     let spot: Spot | undefined;
     let counted: string[] | undefined;
+    // Each source it follows adds its followers (a move between two main components follows both), each once.
+    const followed = new Set<string>();
     const follow = async (from: Parameters<typeof followersOf>[0]): Promise<void> => {
       source = true;
       const f = await followersOf(from, warn);
-      read.follows = countLayers(f, createdThisSession);
-      for (const id of f) { ids.push(id); if (counted) counted.push(id); }
+      for (const id of f) { if (followed.has(id)) continue; followed.add(id); ids.push(id); if (counted) counted.push(id); }
+      read.follows = countLayers(followed, createdThisSession);
     };
     try {
       switch (op.op) {
@@ -302,8 +304,9 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           if (m) {
             read.name = m.node.name; read.parent = m.parent.name; ids.push(m.node.id);
             // A layer moved into, out of or within a main component changes its instances: a source edit (decision 24).
-            const main = movedComponent(m);
-            if (main) { read.component = main.name; await follow({ component: main }); }
+            const mains = movedComponents(m);
+            if (mains.length) read.component = mains.map((c) => c.name).join("' and '");
+            for (const c of mains) await follow({ component: c });
             if (treeAfter(i)) {
               await loaded(m.node);
               await loaded(m.parent);
@@ -324,6 +327,9 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             read.inside = taken.length - 1;
             const theirs = taken.filter((id) => !createdThisSession(id)).length;
             if (theirs) read.existing = theirs;
+            // A layer deleted from inside a main component changes its instances: a source edit, as a patch there is.
+            const main = componentHolding(d.node.parent);
+            if (main) { read.component = main.name; await follow({ component: main }); }
           }
           break;
         }

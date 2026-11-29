@@ -734,7 +734,7 @@ export const cases: Case[] = [{
       variables: { [surface.id]: surface }, localStyles: { paint: [surfaceStyle] } } });
     const { api } = w;
     const created = { get length() { return w.alive().length; } };
-    // A move and a delete need nodes this session created: a frame holding two.
+    // A move and a delete of this session's own nodes (the designer's: test/harness/structure.ts): a frame holding two.
     const made = await api.applyWrites([{ op: "createTree", tree: { handle: "a", children: [{ handle: "b" }, { handle: "c" }] } }]);
     const h = made.applied[0]?.handles ?? {};
     const complete: { [K in WriteOpName]: WriteOp } = {

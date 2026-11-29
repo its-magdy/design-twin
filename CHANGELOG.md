@@ -243,9 +243,8 @@ list of merged PRs.
   anything runs, the plugin checks that each node has each field, and every problem in the batch is listed at once.
   The dry run shows one row per field. On the write-cost suite's fix-one-node job, the patch route costs 777 tokens
   against 775 for `setText`: the job is the same size, and `patch` reaches the fields `setText`/`setFill` cannot.
-- `move` and `delete` reparent or remove a node, but only one this plugin session created (since the plugin window
-  was opened). A delete is refused if anything below the node is not the session's own. Deletes run after every
-  other op of the batch.
+- `move` and `delete` reparent or remove a node (at first only one this plugin session created; see the entry above for
+  the designer's own layers). Deletes run after every other op of the batch.
 - A `createTree` spec can name the file's design system instead of raw values: an `INSTANCE` node names a component
   (by exact name, key or id) with its property values, a paint or a spacing, radius or stroke field names a variable,
   and a text names a text style. Every name is resolved before anything runs; one that matches nothing or several

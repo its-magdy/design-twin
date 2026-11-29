@@ -540,7 +540,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // A variable or style edit, and a patch's library check (a library's component cannot be changed here).
     const sources = await resolveSourceOps(list);
     const problems = [...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
-      ...removalConflicts(list, trees.targets, structure.moves, protos.targets), ...moveConflicts(list, protos.targets, structure.moves), ...keyedDeleteConflicts(trees.targets, structure.deletes, structure.moves),
+      ...removalConflicts(list, trees.targets, structure.moves, protos.targets), ...moveConflicts(list, protos.targets, structure.moves), ...keyedDeleteConflicts(trees.targets, structure.deletes, structure.moves), ...sectionDeleteConflicts(trees.targets, structure.deletes, structure.moves),
       ...ruleConflicts(rules.targets, trees.targets, structure.deletes, structure.moves)].sort((a, b) => a.index - b.index);
     return { creates, modes, protos, trees, patches, rules, structure, sources, problems };
   };
@@ -731,6 +731,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (!op) continue;
     try { checkDelete(t); } catch (e) { return fail(i, op, e); }
   }
+  // A batch that did not wait for the designer (its deletes took only this session's layers when it resolved) must
+  // still take none of theirs now: one they put into a node about to go while the batch ran is never deleted unseen.
+  if (mode === "submit" && firstDeleteIndex(structure.deletes) !== undefined && existingDeleteCount(structure.deletes.values()) > 0) {
+    const at = firstDeleteIndex(structure.deletes);
+    const op = at === undefined ? undefined : list[at];
+    if (at !== undefined && op) return fail(at, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran — send the batch again (it will wait for their review)"));
+  }
   // …and the deletes whole: the layers the session did not create they take, counted once the other ops have landed.
   const firstDelete = [...structure.deletes.keys()][0];
   const firstDeleteOp = firstDelete === undefined ? undefined : list[firstDelete];
@@ -874,6 +881,26 @@ function keyedDeleteConflicts(targets: ReadonlyMap<number, TreeTarget>, deletes:
         break;
       }
     }
+  }
+  return out;
+}
+
+/** The first delete of a batch, by op index (undefined when it has none). */
+function firstDeleteIndex(deletes: ReadonlyMap<number, DeleteTarget>): number | undefined {
+  return [...deletes.keys()].sort((a, b) => a - b)[0];
+}
+
+/** A createTree placed in a section a delete of the same batch removes (it, or a section above it): deletes run last,
+ *  so the new frame would land and then go with it, the reply listing it as made. Refused up front. */
+function sectionDeleteConflicts(targets: ReadonlyMap<number, TreeTarget>, deletes: ReadonlyMap<number, DeleteTarget>, moves: ReadonlyMap<number, MoveTarget>): OpProblem[] {
+  const out: OpProblem[] = [];
+  if (!deletes.size) return out;
+  const gone = new Map<string, number>();
+  for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
+  for (const [i, t] of targets) {
+    const sec = t.dest.section ? t.dest.section.node : null;
+    const by = sec ? gone.get(sec.id) : undefined;
+    if (sec && by !== undefined) out.push({ index: i, op: "createTree", message: "it lands in section '" + sec.name + "' (" + sec.id + "), which ops[" + by + "] of this batch deletes (deletes run after every other op); drop one of the two" });
   }
   return out;
 }

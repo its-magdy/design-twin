@@ -412,7 +412,10 @@ void (async () => {
       writeImpact: (a): WriteImpactReply => (a.ops[0]?.op === "delete"
         // A delete: what it takes, and how many of those layers the session did not create (figma-plugin/src/structure.ts
         // structureImpact): "9:1" is the session's own, anything else the designer's.
-        ? { steps: [{ index: 0, op: "delete", deletes: a.ops[0].nodeId === "9:1" ? { layers: 2, existing: 0 } : { layers: 3, existing: 3 } }] }
+        ? { steps: a.ops[0].nodeId === "8:8" ? [] : [{ index: 0, op: "delete", deletes: a.ops[0].nodeId === "9:1" ? { layers: 2, existing: 0 } : { layers: 3, existing: 3 } }] }
+        : a.ops[0]?.op === "move"
+        // A move out of a main component: what follows it (figma-plugin/src/sources.ts writeImpact's move case).
+        ? { steps: [{ index: 0, op: "move", affects: { instances: 4 } }] }
         : a.ops[0]?.op === "createTree"
         // A component spec: whether the file makes it or updates its own (figma-plugin/src/component-build.ts componentImpact).
         ? { steps: [{ index: 0, op: "createTree", plan: { create: [], update: ["component set 'Button'"] }, affects: { instances: 3 }, change: "would update component set 'Button' in place (3 instances follow)" }] }
@@ -530,6 +533,12 @@ void (async () => {
       dryDelete.wouldWait === true && dryDelete.waitReason === "it deletes 3 existing layers (only Undo in Figma brings them back)" && JSON.stringify(dryDelete.steps[0]?.deletes) === JSON.stringify({ layers: 3, existing: 3 }));
     const dryOwnDelete = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "delete", nodeId: "9:1" }] } }))) as WritePreview;
     ok("[REVIEW] …not a delete of the session's own layers", dryOwnDelete.wouldWait === false);
+    const dryUncounted = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "delete", nodeId: "8:8" }] } }))) as WritePreview;
+    ok(`[REVIEW] …a delete the plugin did not count is taken as one existing layer, so it waits (${String(dryUncounted.waitReason)})`, dryUncounted.wouldWait === true && /it deletes 1 existing layer/.test(dryUncounted.waitReason ?? ""));
+    const asksBefore = editsPlugin.commands("writeImpact").length;
+    const dryMove = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "move", nodeId: "1:2", parentId: "1:3" }] } }))) as WritePreview;
+    ok(`[REVIEW] …a move alone asks the plugin, and one out of a main component waits as a source edit (${String(dryMove.waitReason)})`,
+      editsPlugin.commands("writeImpact").length === asksBefore + 1 && dryMove.wouldWait === true && /other layers follow/.test(dryMove.waitReason ?? ""));
     reviewLayers = 20;
     const sixFills = Array.from({ length: 6 }, (_, i) => ({ op: "setFill", nodeId: "5:" + (i + 1), color: "#ff0000" }));
     const dryCount = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: sixFills } }))) as WritePreview;

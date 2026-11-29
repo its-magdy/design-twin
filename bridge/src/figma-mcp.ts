@@ -811,7 +811,7 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
   const wait = review ? (() => {
     // A source edit: a variable or style edit, a patch or a move the plugin counted followers for (a layer in a main
     // component), a component re-sent in place.
-    const sourceEdits = steps.filter((s, i) => { const o = ops[i]; return !!o && (o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "move" || o.op === "createTree"))); }).length;
+    const sourceEdits = steps.filter((s, i) => { const o = ops[i]; return !!o && (o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "move" || o.op === "delete" || o.op === "createTree"))); }).length;
     const ids = new Set<string>();
     let follows = 0;
     // A delete the plugin counted: the layers it takes that this session did not create (each counts, and any makes the
@@ -824,6 +824,8 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
         const n = s.deletes ? s.deletes.existing : 1;
         existingDeletes += n;
         follows += n;
+        // A delete inside a main component: its instances follow too.
+        if (s.affects) follows += (s.affects.nodes || 0) + (s.affects.instances || 0);
         return;
       }
       if (o && o.nodeId && s.effect !== "creates") ids.add(o.nodeId); if (s.affects) follows += (s.affects.nodes || 0) + (s.affects.instances || 0); if (s.changedLayers) follows += s.changedLayers; if (s.match) follows += s.match.total;

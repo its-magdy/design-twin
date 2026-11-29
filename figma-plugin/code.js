@@ -6999,7 +6999,13 @@
         case "delete": {
           const inside = r && r.inside !== void 0 ? r.inside ? " and the " + plural2(r.inside, "layer") + " inside it" : "" : " and everything inside it";
           const theirs = r && r.existing ? " (" + (r.existing === 1 ? "an existing layer" : plural2(r.existing, "existing layer")) + ")" : "";
-          lines.push({ head: "Deletes " + (r && r.name ? "'" + r.name + "'" : "a layer") + inside + theirs, rows: [], tail: "cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
+          const follows = r && r.component !== void 0 ? followTail(r) : void 0;
+          lines.push({
+            head: (r && r.component !== void 0 ? "Main component '" + r.component + "': deletes " : "Deletes ") + (r && r.name ? "'" + r.name + "'" : "a layer") + inside + theirs,
+            rows: [],
+            tail: (follows ? follows + "; " : "") + "cannot be put back from here; only Undo in Figma brings it back",
+            ops: [i]
+          });
           return;
         }
         case "createVariables": {
@@ -11357,11 +11363,19 @@
     return null;
   }
   function placeProblem(node, parent, index) {
+    const kind = moveProblem(node, parent);
+    if (kind) return kind;
+    if (within(parent, node)) return "parent " + label4(parent) + " is " + (parent.id === node.id ? "the node itself" : "inside the node") + "; a node cannot move into itself";
+    const same3 = !!node.parent && node.parent.id === parent.id;
+    const room = parent.children.length - (same3 ? 1 : 0);
+    if (index !== void 0 && index > room) return "index " + index + " is past the end: " + label4(parent) + " would have " + room + " other child" + (room === 1 ? "" : "ren") + " (0 is first; leave `index` out for last)";
+    return null;
+  }
+  function moveProblem(node, parent) {
     const own4 = nodeProblem(node, "moved");
     if (own4) return own4;
     const inst = instanceAround(parent);
     if (inst) return "parent " + label4(parent) + " is " + (inst === parent ? "an instance" : "inside the instance " + label4(inst)) + ", which cannot take new children";
-    if (within(parent, node)) return "parent " + label4(parent) + " is " + (parent.id === node.id ? "the node itself" : "inside the node") + "; a node cannot move into itself";
     const lock = lockedAround(parent);
     if (lock) return "parent " + label4(parent) + (lock === parent ? " is locked" : " is inside the locked layer " + label4(lock)) + ": the designer locked it, so a write puts nothing into it (unlock it in Figma first)";
     const from = node.parent;
@@ -11369,8 +11383,6 @@
     if (from && from.type === "COMPONENT_SET" && !same3) return "node " + label4(node) + " is a variant of the set " + label4(from) + "; a variant moves only within its set (a set's variants come from its variant table: re-send the set's spec without it)";
     if (parent.type === "COMPONENT_SET" && !same3) return "parent " + label4(parent) + " is a component set; a set takes no layer from outside it (its variants come from its variant table)";
     if (node.type === "SECTION" && parent.type !== "PAGE" && parent.type !== "SECTION") return "node " + label4(node) + " is a section, which goes only onto a page or into another section; parent " + label4(parent) + " is a " + parent.type;
-    const room = parent.children.length - (same3 ? 1 : 0);
-    if (index !== void 0 && index > room) return "index " + index + " is past the end: " + label4(parent) + " would have " + room + " other child" + (room === 1 ? "" : "ren") + " (0 is first; leave `index` out for last)";
     return null;
   }
   var NO_MOVES = /* @__PURE__ */ new Map();
@@ -11379,16 +11391,18 @@
     for (const t of deletes) for (const id of layersDeletedWith(t.node, moves)) if (!createdThisSession(id)) ids.add(id);
     return ids;
   }
-  function movedComponent(t) {
-    const of = (n) => {
-      for (let p = n; p; p = p.parent) {
-        if (p.type === "COMPONENT_SET") return null;
-        if (p.type === "COMPONENT") return p;
-        if (p.type === "PAGE" || p.type === "DOCUMENT") return null;
-      }
-      return null;
-    };
-    return of(t.node.parent) || of(t.parent);
+  function componentHolding(n) {
+    for (let p = n; p; p = p.parent) {
+      if (p.type === "COMPONENT_SET") return null;
+      if (p.type === "COMPONENT") return p;
+      if (p.type === "PAGE" || p.type === "DOCUMENT") return null;
+    }
+    return null;
+  }
+  function movedComponents(t) {
+    const out = [];
+    for (const c of [componentHolding(t.node.parent), componentHolding(t.parent)]) if (c && out.indexOf(c) < 0) out.push(c);
+    return out;
   }
   function nestedDeletes(list, deletes, moves) {
     const out = [];
@@ -11463,7 +11477,7 @@
       const into = pd.type === "PAGE" ? pd : pageHolding(pd);
       if (into) await into.loadAsync();
       if (goneFrom(node, bad) || goneFrom(pd, bad, "parent")) continue;
-      const own4 = nodeProblem(node, "moved");
+      const own4 = moveProblem(node, pd);
       if (own4) {
         bad(own4);
         continue;
@@ -12393,17 +12407,20 @@
           steps2.push(lib ? { index, op: op.op, problem: lib } : { index, op: op.op, affects: { instances: await instancesOf(c, warn) } });
           continue;
         }
-        if (op.op === "move") {
+        if (op.op === "move" || op.op === "delete") {
           let nd = null, pd = null;
           try {
             nd = op.nodeId ? await nodeById(op.nodeId) : null;
-            pd = op.parentId ? await nodeById(op.parentId) : null;
+            pd = op.op === "move" && op.parentId ? await nodeById(op.parentId) : null;
           } catch {
             nd = null;
           }
-          if (!nd || !pd || nd.type === "PAGE" || nd.type === "DOCUMENT" || !("insertChild" in pd) || pd.type === "DOCUMENT") continue;
-          const c = movedComponent({ node: nd, parent: pd, index: void 0 });
-          if (c) steps2.push({ index, op: op.op, affects: { instances: await instancesOf(c, warn) } });
+          if (!nd || nd.type === "PAGE" || nd.type === "DOCUMENT") continue;
+          const mains = op.op === "move" ? pd ? movedComponents({ node: nd, parent: pd }) : [] : [componentHolding(nd.parent)].filter((c) => c !== null);
+          if (!mains.length) continue;
+          const keep2 = /* @__PURE__ */ new Set();
+          for (const c of mains) await instancesOf(c, warn, keep2);
+          steps2.push({ index, op: op.op, affects: { instances: keep2.size } });
           continue;
         }
         if (op.op === "setVariable" && op.variable) {
@@ -12994,14 +13011,17 @@
       let source = false;
       let spot;
       let counted;
+      const followed = /* @__PURE__ */ new Set();
       const follow = async (from) => {
         source = true;
         const f = await followersOf(from, warn);
-        read.follows = countLayers(f, createdThisSession);
         for (const id of f) {
+          if (followed.has(id)) continue;
+          followed.add(id);
           ids.push(id);
           if (counted) counted.push(id);
         }
+        read.follows = countLayers(followed, createdThisSession);
       };
       try {
         switch (op.op) {
@@ -13180,11 +13200,9 @@
               read.name = m.node.name;
               read.parent = m.parent.name;
               ids.push(m.node.id);
-              const main = movedComponent(m);
-              if (main) {
-                read.component = main.name;
-                await follow({ component: main });
-              }
+              const mains = movedComponents(m);
+              if (mains.length) read.component = mains.map((c) => c.name).join("' and '");
+              for (const c of mains) await follow({ component: c });
               if (treeAfter(i)) {
                 await loaded3(m.node);
                 await loaded3(m.parent);
@@ -13204,6 +13222,11 @@
               read.inside = taken.length - 1;
               const theirs = taken.filter((id) => !createdThisSession(id)).length;
               if (theirs) read.existing = theirs;
+              const main = componentHolding(d.node.parent);
+              if (main) {
+                read.component = main.name;
+                await follow({ component: main });
+              }
             }
             break;
           }
@@ -15659,6 +15682,7 @@
         ...removalConflicts(list, trees2.targets, structure2.moves, protos2.targets),
         ...moveConflicts(list, protos2.targets, structure2.moves),
         ...keyedDeleteConflicts(trees2.targets, structure2.deletes, structure2.moves),
+        ...sectionDeleteConflicts(trees2.targets, structure2.deletes, structure2.moves),
         ...ruleConflicts(rules2.targets, trees2.targets, structure2.deletes, structure2.moves)
       ].sort((a, b) => a.index - b.index);
       return { creates: creates2, modes: modes2, protos: protos2, trees: trees2, patches: patches2, rules: rules2, structure: structure2, sources: sources2, problems: problems2 };
@@ -15833,6 +15857,11 @@
         return fail(i, op, e);
       }
     }
+    if (mode === "submit" && firstDeleteIndex(structure.deletes) !== void 0 && existingDeleteCount(structure.deletes.values()) > 0) {
+      const at3 = firstDeleteIndex(structure.deletes);
+      const op = at3 === void 0 ? void 0 : list[at3];
+      if (at3 !== void 0 && op) return fail(at3, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
+    }
     const firstDelete = [...structure.deletes.keys()][0];
     const firstDeleteOp = firstDelete === void 0 ? void 0 : list[firstDelete];
     if (firstDelete !== void 0 && firstDeleteOp) {
@@ -15969,6 +15998,21 @@
           break;
         }
       }
+    }
+    return out;
+  }
+  function firstDeleteIndex(deletes) {
+    return [...deletes.keys()].sort((a, b) => a - b)[0];
+  }
+  function sectionDeleteConflicts(targets, deletes, moves) {
+    const out = [];
+    if (!deletes.size) return out;
+    const gone = /* @__PURE__ */ new Map();
+    for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
+    for (const [i, t] of targets) {
+      const sec = t.dest.section ? t.dest.section.node : null;
+      const by = sec ? gone.get(sec.id) : void 0;
+      if (sec && by !== void 0) out.push({ index: i, op: "createTree", message: "it lands in section '" + sec.name + "' (" + sec.id + "), which ops[" + by + "] of this batch deletes (deletes run after every other op); drop one of the two" });
     }
     return out;
   }

@@ -89,11 +89,23 @@ function deleteProblemOver(node: SceneNode, layers: readonly BaseNode[]): string
  *  not in an instance, not locked, not the node or below it; a variant stays in its set, a set takes nothing from
  *  outside it, a section goes onto a page or into a section; and the index fits its children. */
 function placeProblem(node: SceneNode, parent: BaseNode & ChildrenMixin, index: number | undefined): string | null {
+  const kind = moveProblem(node, parent);
+  if (kind) return kind;
+  if (within(parent, node)) return "parent " + label(parent) + " is " + (parent.id === node.id ? "the node itself" : "inside the node") + "; a node cannot move into itself";
+  const same = !!node.parent && node.parent.id === parent.id;
+  const room = parent.children.length - (same ? 1 : 0);
+  if (index !== undefined && index > room) return "index " + index + " is past the end: " + label(parent) + " would have " + room + " other child" + (room === 1 ? "" : "ren") + " (0 is first; leave `index` out for last)";
+  return null;
+}
+/** What is wrong with moving `node` into `parent` that no op of the batch can change (a write sets no lock and changes
+ *  no node's type; a variant's set and an instance are what they are): the node itself, the parent in an instance or
+ *  locked, a variant leaving its set, a layer into a set, a section into a frame. Checked up front always, so such a
+ *  move is refused before anything runs, and again right before it runs. */
+function moveProblem(node: SceneNode, parent: BaseNode & ChildrenMixin): string | null {
   const own = nodeProblem(node, "moved");
   if (own) return own;
   const inst = instanceAround(parent);
   if (inst) return "parent " + label(parent) + " is " + (inst === parent ? "an instance" : "inside the instance " + label(inst)) + ", which cannot take new children";
-  if (within(parent, node)) return "parent " + label(parent) + " is " + (parent.id === node.id ? "the node itself" : "inside the node") + "; a node cannot move into itself";
   const lock = lockedAround(parent);
   if (lock) return "parent " + label(parent) + (lock === parent ? " is locked" : " is inside the locked layer " + label(lock)) + ": the designer locked it, so a write puts nothing into it (unlock it in Figma first)";
   const from = node.parent;
@@ -101,8 +113,6 @@ function placeProblem(node: SceneNode, parent: BaseNode & ChildrenMixin, index: 
   if (from && from.type === "COMPONENT_SET" && !same) return "node " + label(node) + " is a variant of the set " + label(from) + "; a variant moves only within its set (a set's variants come from its variant table: re-send the set's spec without it)";
   if (parent.type === "COMPONENT_SET" && !same) return "parent " + label(parent) + " is a component set; a set takes no layer from outside it (its variants come from its variant table)";
   if (node.type === "SECTION" && parent.type !== "PAGE" && parent.type !== "SECTION") return "node " + label(node) + " is a section, which goes only onto a page or into another section; parent " + label(parent) + " is a " + parent.type;
-  const room = parent.children.length - (same ? 1 : 0);
-  if (index !== undefined && index > room) return "index " + index + " is past the end: " + label(parent) + " would have " + room + " other child" + (room === 1 ? "" : "ren") + " (0 is first; leave `index` out for last)";
   return null;
 }
 const NO_MOVES: ReadonlyMap<number, MoveTarget> = new Map();
@@ -113,19 +123,23 @@ function existingOfDeletes(deletes: Iterable<DeleteTarget>, moves: ReadonlyMap<n
   for (const t of deletes) for (const id of layersDeletedWith(t.node, moves)) if (!createdThisSession(id)) ids.add(id);
   return ids;
 }
-/** The main component a move changes, or null: the one the layer leaves or the one it joins (its parent's, up the
- *  chain), not a set's own variants being reordered — a layer moved into, out of or within a main component changes
- *  its instances, so it is a source edit (decision 24), as a patch of a layer in one is. */
-export function movedComponent(t: MoveTarget): ComponentNode | ComponentSetNode | null {
-  const of = (n: BaseNode | null): ComponentNode | ComponentSetNode | null => {
-    for (let p: BaseNode | null = n; p; p = p.parent) {
-      if (p.type === "COMPONENT_SET") return null; // a variant reordered in its set: no instance changes
-      if (p.type === "COMPONENT") return p;
-      if (p.type === "PAGE" || p.type === "DOCUMENT") return null;
-    }
-    return null;
-  };
-  return of(t.node.parent) || of(t.parent);
+/** The main component `n` is in (itself or up the chain), or null — not a set: a set's own variants reordered, or one
+ *  deleted, changes no instance's layers. */
+export function componentHolding(n: BaseNode | null): ComponentNode | null {
+  for (let p: BaseNode | null = n; p; p = p.parent) {
+    if (p.type === "COMPONENT_SET") return null;
+    if (p.type === "COMPONENT") return p;
+    if (p.type === "PAGE" || p.type === "DOCUMENT") return null;
+  }
+  return null;
+}
+/** The main components a move changes: the one the layer leaves and the one it joins (each once) — a layer moved
+ *  into, out of or within a main component changes its instances, so it is a source edit (decision 24), as a patch of
+ *  a layer in one is. */
+export function movedComponents(t: { node: BaseNode; parent: BaseNode }): ComponentNode[] {
+  const out: ComponentNode[] = [];
+  for (const c of [componentHolding(t.node.parent), componentHolding(t.parent)]) if (c && out.indexOf(c) < 0) out.push(c);
+  return out;
 }
 
 /** A delete whose node a later delete of the same batch takes too (below it, once the batch's moves have run): refused,
@@ -203,7 +217,7 @@ export async function resolveStructureOps(ops: readonly WriteOp[], changesBefore
     if (into) await into.loadAsync();
     // Both held across the lookup and the page load (node-lookup.ts): gone by then, missing, as their lookups would say.
     if (goneFrom(node, bad) || goneFrom(pd, bad, "parent")) continue;
-    const own = nodeProblem(node, "moved");
+    const own = moveProblem(node, pd);
     if (own) { bad(own); continue; }
     if (!changesBefore(index)) {
       const wrong = placeProblem(node, pd, op.index);
