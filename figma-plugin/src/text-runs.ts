@@ -112,8 +112,10 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
         said.push("'" + t.name + "' runs[" + index + "]: `font.weight` '" + f.weight + "' over the text style '" + style.name + "' took those characters out of the style (Figma keeps no weight override a plugin sets); to keep them in the design system, give the run a text style with that weight (`textStyle`)");
       }
       // A run with a `font` says its decoration whole, as the read writes it (none left out): one it leaves out is the
-      // style's, so a patch's first-character underline does not carry onto it.
-      const deco = f.decoration !== undefined ? DECORATION(f.decoration) : run.font ? style.textDecoration : undefined;
+      // style's, so a patch's first-character underline does not carry onto it — or none when the run's read
+      // `textStyleOverrides` names TEXT_DECORATION (the read leaves a cleared underline out and marks the override).
+      const cleared = (run.textStyleOverrides || []).some((o) => o.toUpperCase() === "TEXT_DECORATION");
+      const deco = f.decoration !== undefined ? DECORATION(f.decoration) : !run.font ? undefined : cleared ? "NONE" : style.textDecoration;
       if (deco !== undefined && t.getRangeTextDecoration(start, end) !== deco) t.setRangeTextDecoration(start, end, deco);
     } else {
       if (f.family !== undefined || f.weight !== undefined || f.variationSettings !== undefined) {

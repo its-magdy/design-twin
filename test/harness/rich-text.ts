@@ -264,6 +264,16 @@ export const cases: Case[] = [{
     const b2 = await write(w, [both(true)]);
     ok("[RICH-KEY] the read's `text` added beside the same runs: the text is kept, its bold run too",
       b2.ok === true && kids(broot)[0] === bt && json(segs(bt, ["fontName"]).map((x) => x.fontName)) === json([INTER, BOLD]));
+    // A uniform link or list has its words only in `text`: a re-send changing them changes the characters, link and list kept.
+    const uni = (word: string) => ({ op: "createTree" as const, tree: { name: "U", key: "rich-uniform", children: [
+      { name: "L", text: word, href: "https://example.com" }, { name: "B", text: word + "\nTwo", list: "unordered" as const }] } });
+    const u1 = await write(w, [uni("Hello")]);
+    const uroot = w.alive().find((n) => n.id === u1.applied[0]?.id);
+    const [ul, ub] = kids(uroot);
+    const u2 = await write(w, [uni("Goodbye")]);
+    ok("[RICH-KEY] a uniform link's and list's words changed: patched in place, the link and list kept",
+      u2.ok === true && kids(uroot)[0] === ul && kids(uroot)[1] === ub && ul?.characters === "Goodbye" && json(ul?.hyperlink) === json({ type: "URL", value: "https://example.com" })
+      && ub?.characters === "Goodbye\nTwo" && json(segs(ub, ["listOptions"]).map((x) => x.listOptions)) === json([{ type: "UNORDERED" }]));
   },
 }, {
   name: "rich text (read round-trip): a run's font says its spacing, case and decoration whole; warnings reach a copy's edits and a patchWhere dry run",
@@ -290,6 +300,16 @@ export const cases: Case[] = [{
     const p = await write(w, [{ op: "patch", nodeId: ur.applied[0]?.handles?.u ?? "", set: { runs: [{ text: "Link", font: LINK }, { text: " rest", font: PLAIN }] } }]);
     ok("[RICH-READ] a patch with the read's runs: the run leaving decoration out is not underlined by the first character's",
       p.ok === true && json(segs(u, ["textDecoration"]).map((x) => x.textDecoration)) === json(["UNDERLINE", "NONE"]));
+    // Over a style that underlines: the read leaves a cleared underline out of the run's font and marks the override
+    // (`textStyleOverrides: ["text_decoration"]`), so it comes back cleared; a run marking none keeps the style's.
+    const FACE = { family: "Inter", weight: "Regular", size: 16 };
+    const sty = await write(w, [{ op: "createStyles", styles: [{ name: "LinkFace", kind: "text", set: { font: "Inter", weight: "Regular", size: 16, decoration: "underline" } }] },
+      { op: "createTree", tree: { name: "S", children: [{ styles: { text: "LinkFace" }, text: "plain link styled",
+        runs: [{ text: "plain", font: FACE, textStyleOverrides: ["text_decoration"] }, { text: " link", font: { ...FACE, decoration: "underline" as const } }, { text: " styled", font: FACE }] }] } }]);
+    const sroot = w.alive().find((n) => n.id === sty.applied[1]?.id);
+    ok("[RICH-READ] over an underlining style: the read's cleared underline (override, no decoration) is none; a run marking none keeps the style's",
+      sty.ok === true && json(segs(kids(sroot)[0], ["textDecoration"])) === json([
+        { characters: "plain", textDecoration: "NONE" }, { characters: " link styled", textDecoration: "UNDERLINE" }]));
     // Warnings of a run over a text style: a copy's edits and a patchWhere dry run say them as a patch does.
     const edit = { runs: [{ text: "Hi", font: { size: 40 } }], styles: { text: "Body" } };
     const tree = checkTree({ name: "S", children: [{ clone: "1:2", edits: { Title: edit } }] });

@@ -359,7 +359,8 @@ A TEXT's `runs` are the read's own: each run is `{text}` and what differs on tho
   run sets `decoration`, `color` and `href` and keeps the style. A `weight` that differs from the style's is set too,
   but Figma then takes those characters out of the style (a warning says so): for a bold word in a styled text, give
   the run a bold text style in `textStyle`. Its other font fields are accepted and not set (a warning).
-- `decoration: "none"` clears a decoration (a patch's text takes its first character's).
+- `decoration: "none"` clears a decoration. On a styled run, the read's `textStyleOverrides: ["text_decoration"]` with no
+  `decoration` is a cleared one too.
 - `tokens: {fills: "<colour variable>"}` binds the run's colour. `fillStyle` cannot be written; `textStyleOverrides` (on a
   run or the node), `font.weightValue` and `font.fontStyle: "italic"` are read-export compatibility only (accepted,
   set nothing).
@@ -381,7 +382,7 @@ rule for that field.
 | `name`, `hidden` | `hidden: true` hides, `false` shows |
 | `opacity` | 0–1 |
 | `text`, `styles` | a TEXT's characters; `{text: style}` |
-| `runs` | a TEXT's characters in styled runs, as in a tree spec: the whole text is replaced (each run over the formatting of its first character as it is now, or over its text style; a link or list a run leaves out is cleared) |
+| `runs` | a TEXT's characters in styled runs, as in a tree spec: the whole text is replaced (each run over the formatting of its first character as it is now, or over its text style — a run with a `font` sets its letter spacing, case and decoration whole; a link or list a run leaves out is cleared) |
 | `autoResize` | `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | replaces the paints (`[]` for none); paints as in a tree spec |
 | `strokes` | any of `colors`, `weight`, `weights`, `align` (as in a tree spec); only those change (`colors: []` removes them) |

@@ -7074,7 +7074,8 @@
           t.setRangeFontName(start, end2, font);
           said.push("'" + t.name + "' runs[" + index + "]: `font.weight` '" + f.weight + "' over the text style '" + style.name + "' took those characters out of the style (Figma keeps no weight override a plugin sets); to keep them in the design system, give the run a text style with that weight (`textStyle`)");
         }
-        const deco = f.decoration !== void 0 ? DECORATION(f.decoration) : run2.font ? style.textDecoration : void 0;
+        const cleared = (run2.textStyleOverrides || []).some((o) => o.toUpperCase() === "TEXT_DECORATION");
+        const deco = f.decoration !== void 0 ? DECORATION(f.decoration) : !run2.font ? void 0 : cleared ? "NONE" : style.textDecoration;
         if (deco !== void 0 && t.getRangeTextDecoration(start, end2) !== deco) t.setRangeTextDecoration(start, end2, deco);
       } else {
         if (f.family !== void 0 || f.weight !== void 0 || f.variationSettings !== void 0) {
@@ -7351,7 +7352,7 @@
       const v = s[k];
       if (v === void 0 || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "key" || k === "propRefs" || k === "textStyleOverrides") continue;
       if (k === "props" && (s.type === "COMPONENT" || s.type === "COMPONENT_SET")) continue;
-      if (k === "text" && kind === "TEXT" && runsOf(s)) continue;
+      if (k === "text" && kind === "TEXT" && Array.isArray(s.runs) && s.runs.length) continue;
       if (k === "box") {
         out.box = without(v, ["x", "y"]);
         continue;

@@ -522,7 +522,8 @@ screens.
     - **Fields.** A run's `font` (family, weight, size, colour, line height, letter spacing, case, decoration, axes) is
       over the node's: a family or weight left out is the node's. Its letter spacing, case and decoration are the
       run's whole, as the read writes them (each left out at its default): one a run with a `font` leaves out is the
-      default (over a text style, the style's decoration), not the node's, since the read's node `font` is its first
+      default (over a text style, the style's decoration, or none when the run's
+      `textStyleOverrides` names `text_decoration`, as the read marks a cleared underline), not the node's, since the read's node `font` is its first
       run's; a run with no `font` keeps the node's. The node-wide font fields are refused on a run by
       name, pointing at the node's `font`. `href` is a URL; `list` (`ordered` | `unordered`) and `indent` are a
       paragraph's (a blank line too), so the runs with characters in one paragraph must agree on them (a line break,
@@ -553,11 +554,14 @@ screens.
       back only under the override the run had, since setting one would take the run out of its style.
     - **Patch.** A patch's `runs` replace the text whole: the characters take the first character's formatting (as
       Figma's `characters` does), then the runs apply over it (or over its text style). A link, list or nesting the old
-      text had is cleared first: the runs say all of them. A decoration is formatting, taken from the first character
-      like the font: `decoration: "none"` clears it. A run's font is loaded and its axes checked before the batch
+      text had is cleared first: the runs say all of them. A run with a `font` says its letter spacing, case and
+      decoration whole (one left out is the default, or the style's decoration), so the first character's do not carry
+      onto it; a run with no `font` keeps them, and `decoration: "none"` clears one. A run's font is loaded and its axes checked before the batch
       runs, as a tree spec's are. Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
       are warned about. The text is kept run by run before (keepText), so a later failure puts its old formatting back.
     - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one whose `font` did.
+      The `text` beside `runs` is not compared (it is the runs joined); the words of a uniform link or list are, and
+      a change of them alone is patched in place (the characters keep the first character's link and list).
     - **Review.** A patch's row shows the new characters and the number of runs.
 
 ## Build order
