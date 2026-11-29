@@ -32,6 +32,16 @@ list of merged PRs.
 
 ### Added
 
+- `figma_write`'s `move` and `delete` now take any layer of the file, not only one the plugin session created. A
+  delete that takes a layer the session did not create always waits for the designer's review, whatever "Review each
+  change first" says: the card says how many layers go and how many are theirs, and only the designer's Undo in Figma
+  brings them back. Refused before anything runs: a page, a layer inside an instance, a locked layer (or a move into
+  one, or a delete of a layer holding one), a delete of a main component, set or variant the session did not create
+  (or a layer holding one), a variant moved out of its set or a layer moved into a set, a section moved into a frame,
+  and deletes taking more than 500 of the designer's layers in one batch. A move is put back if a later op fails, as
+  before. A dry run a plugin answers gives each delete's `deletes: {layers, existing}` and any refusal the file gives,
+  and its `wouldWait` holds a delete of existing layers. `figma_write`'s definition grew from 1,533 to 1,557 estimated
+  tokens.
 - `figma_write` can write mixed formatting inside one text: a `createTree` TEXT node, or a `patch`, takes `runs` in the
   read export's own form — bold or coloured words, a size or case on a few characters, links (`href`), ordered and
   unordered lists with nesting, a run's own text style, and a run's colour bound to a variable. A run's family or

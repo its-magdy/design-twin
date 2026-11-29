@@ -565,9 +565,24 @@ batch deletes, moves or removes from a keyed re-send is refused (wire it in a la
 
 ## Move and delete
 
-Only for nodes this plugin session created (`createFrame`, `createText`, `createTree`, with everything below them).
-A delete takes everything below the node and is refused when any of it is not the session's; deletes run last. A move
-is refused into the node itself, into an instance, or past the end of the new parent's children.
+`{op: "move", nodeId, parentId, index?}` and `{op: "delete", nodeId}` take any layer, the designer's own included. A
+delete takes everything below the node and runs after every other op. A delete that takes a layer this plugin session
+did not create (since its window opened) **always waits for the designer's review** and cannot be put back by the
+batch (only their Undo in Figma): dry-run it first, tell the user what goes, and send it on its own. A dry run a plugin
+answers gives each delete's `deletes: {layers, existing}`. A move is put back if a later op fails.
+
+Refused before anything runs, every problem listed:
+- a page, or a layer inside an instance (hide it with a patch `hidden: true`, or patch the main component). An
+  instance itself moves and deletes whole.
+- a locked layer, one inside a locked layer, a move into one, and a delete of a layer that holds one: ask the designer
+  to unlock it in Figma.
+- a delete of a main component, set or variant this session did not create, or of a layer that holds one (its instances
+  would lose it). Moving one is fine.
+- a variant moved out of its set, or a layer moved into a set (reordering a variant within its set is fine); a section
+  moved into anything but a page or a section.
+- deletes that take more than 500 layers this session did not create in one batch.
+- a move into the node itself, into an instance, or past the end of the new parent's children; an op that names a node
+  a delete of the same batch removes.
 
 ## What a write cannot set yet
 
