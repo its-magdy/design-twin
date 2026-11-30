@@ -124,10 +124,8 @@ export const cases: Case[] = [{
   name: "svg (createTree): drawn by Figma's import, recoloured, scaled to its box, its handle and count in the reply",
   async run() {
     const w = await treeWorld({ kit: true });
-    // The brand colour as a purple of this world's own (not the placeholder black a bound paint is made with), so a paint
-    // assigned fresh is told from one read back (fake-figma.ts assignedPaints).
-    const brandVar = w.scene.variables["VariableID:30:1"];
-    if (brandVar) w.scene.variables["VariableID:30:1"] = { ...brandVar, valuesByMode: { "30:0": { r: 0.49, g: 0.23, b: 0.93, a: 1 } } };
+    // The kit's brand colour is black, the colour a bound paint is made with: a fresh paint is still told from one read back
+    // (fake-figma.ts assignedPaints tracks the copies paintBound handed out, not their colour).
     const r = await write(w, [{ op: "createTree", tree: { name: "Screen", children: [
       { type: "SVG", svg: CHECK, name: "Check", handle: "check", box: { w: 48, h: 48 }, x: 10, y: 20 },
       { svg: ARROW, name: "Arrow", color: "#00ff00" },
@@ -167,6 +165,23 @@ export const cases: Case[] = [{
     const before = w.alive().length;
     const bad = await write(w, [{ op: "createTree", tree: { name: "S", children: [{ svg: CHECK, tokens: { color: "space/md" } }] } }]);
     ok("[SVG-BUILD] `tokens.color` naming a number variable: refused, nothing made", bad.ok === false && /space\/md/.test(String(bad.error)) && w.alive().length === before);
+  },
+}, {
+  name: "bound paint opacity: a batch's put-back of a text keeps its bound fill's own opacity",
+  async run() {
+    const w = await treeWorld({ kit: true, rich: true });
+    // A text in two font runs sharing one bound fill at 40%.
+    const made = await write(w, [{ op: "createTree", tree: { name: "Holder", children: [{ name: "T", handle: "t", fills: [{ type: "solid", color: "#000000", opacity: 0.4, tokens: { color: "color/brand" } }],
+      runs: [{ text: "Bold", font: { weight: "Bold" } }, { text: " plain" }] }] } }]);
+    const tid = made.applied[0]?.handles?.t ?? "";
+    const text = w.alive().find((n) => n.id === tid);
+    const fill = (): unknown => json(solid(text, "fills").map((p) => [p.bound, p.opacity]));
+    ok("[BOUND-PUTBACK] the text's bound fill is at 40% across its runs", made.ok === true && fill() === json([["VariableID:30:1", 0.4]]));
+    // A batch that changes its text and fill and then fails: the text is put back, its fill's 40% too.
+    w.trap.add("opacity");
+    const failed = await write(w, [{ op: "patch", nodeId: tid, set: { text: "Changed words", fills: [{ type: "solid", color: "#ff0000" }] } }, { op: "patch", nodeId: String(made.applied[0]?.id), set: { opacity: 0.5 } }]);
+    w.trap.delete("opacity");
+    ok("[BOUND-PUTBACK] the batch failed and put the text back, its bound fill still at 40%", failed.ok === false && text?.characters === "Bold plain" && fill() === json([["VariableID:30:1", 0.4]]));
   },
 }, {
   name: "svg (all or nothing): Figma refusing the markup takes the whole batch back",

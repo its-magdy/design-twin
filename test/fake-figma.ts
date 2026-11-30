@@ -585,7 +585,13 @@ function designSystemWrites(scene: ResolvedScene, modeLimit: number | undefined)
     return st;
   };
   return {
-    createPaintStyle: () => style("PAINT", { paints: [] }, () => scene.localStyles.paint),
+    createPaintStyle: () => {
+      const st = style("PAINT", {}, () => scene.localStyles.paint);
+      // Assigned as Figma does it: a freshly bound paint's opacity is reset (assignedPaints).
+      let paints: unknown = [];
+      Object.defineProperty(st, "paints", { enumerable: true, configurable: true, get: () => paints, set: (v: unknown) => { paints = assignedPaints(v, variableColor(scene.variables)); } });
+      return st;
+    },
     createEffectStyle: () => style("EFFECT", { effects: [] }, () => scene.localStyles.effect),
     createTextStyle: () => {
       const st = style("TEXT", {
@@ -955,23 +961,33 @@ export function fakeSvgImport(svg: string): { w: number; h: number; shapes: Fake
 /** Figma's figma.variables.setBoundVariableForPaint: a copy bound to the variable (or unbound by null), its own
  *  opacity kept (seen live, #177; it is assigning the copy that drops it: assignedPaints). */
 export function paintBound(p: FakeNode, field: string, v: FakeVariable | null): FakeNode {
-  return { ...p, boundVariables: v ? { [field]: { type: "VARIABLE_ALIAS", id: v.id } } : {} };
+  const out: FakeNode = { ...p, boundVariables: v ? { [field]: { type: "VARIABLE_ALIAS", id: v.id } } : {} };
+  if (v) FRESH.add(out);
+  return out;
 }
-/** What a node holds once `list` is assigned as its fills or strokes, as Figma does it (seen live, #177): a freshly bound
- *  SOLID paint (its colour not yet the variable's) takes the variable's colour and opacity 1; a bound paint read back
- *  from a node (its colour already the variable's) keeps the opacity it is given. `valueOf` gives a variable's colour. */
+/** A colour variable's value in `vars` (its first mode's, an alias left unresolved: null), for assignedPaints. */
+export function variableColor(vars: Readonly<Record<string, FakeVariable>>): (id: string) => { r: number; g: number; b: number } | null {
+  return (id) => {
+    const v = vars[id];
+    const x: unknown = v ? Object.values(v.valuesByMode)[0] : undefined;
+    return typeof x === "object" && x !== null && "r" in x && "g" in x && "b" in x && typeof x.r === "number" && typeof x.g === "number" && typeof x.b === "number" ? { r: x.r, g: x.g, b: x.b } : null;
+  };
+}
+/** The bound copies paintBound handed out and no node holds yet: Figma resets the opacity of exactly these when they are
+ *  assigned (a copy of one, a paint read back from a node, is not fresh). */
+const FRESH = new WeakSet<object>();
+/** What a node (or a paint style) holds once `list` is assigned as its fills, strokes or paints, as Figma does it (seen
+ *  live, #177): a freshly bound SOLID paint (one paintBound returned) takes the variable's colour and opacity 1; a bound
+ *  paint read back from a node, or a copy of one, keeps the opacity it is given. `valueOf` gives a variable's colour. */
 export function assignedPaints(list: unknown, valueOf: (id: string) => { r: number; g: number; b: number } | null): unknown {
   if (!Array.isArray(list)) return list;
-  const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-6;
   return list.map((p: unknown) => {
     if (typeof p !== "object" || p === null) return p;
     const paint = p as FakeNode;
     const bv = paint.boundVariables as { color?: { id?: unknown } } | undefined;
     const id = bv && bv.color && typeof bv.color.id === "string" ? bv.color.id : null;
     const want = id === null ? null : valueOf(id);
-    const c = paint.color as { r: number; g: number; b: number } | undefined;
-    if (paint.type !== "SOLID" || want === null || !c) return paint;
-    if (near(c.r, want.r) && near(c.g, want.g) && near(c.b, want.b)) return paint;
+    if (paint.type !== "SOLID" || want === null || !FRESH.has(paint) || paint.opacity === undefined) return paint;
     return { ...paint, color: { r: want.r, g: want.g, b: want.b }, opacity: 1 };
   });
 }

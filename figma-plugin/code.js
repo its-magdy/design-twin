@@ -9192,6 +9192,12 @@
         for (const [k, v] of nodeProps) putBack(t, k, v);
         return;
       }
+      const first2 = runs[0];
+      const fills0 = first2 ? getF(first2, "fills") : void 0;
+      if (isList(fills0) && runs.every((r) => same2(getF(r, "fills"), fills0))) {
+        const now = t.fills;
+        if (!same2(now, fills0)) setFills(t, fills0.slice());
+      }
       for (const r of runs) {
         const s = r.start, e = r.end;
         const all = s === 0 && e === t.characters.length;
