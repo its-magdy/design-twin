@@ -30,7 +30,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
  *  copied, the rest shared. A path is the spec's own (`.children[1]`, `.rows[2][1]`, `.edits["Icon"]`). */
 /** A node's fields whose values are never a node nor a node's fields: not walked (a property named `svg` is a value). */
 const VALUE_FIELDS = ["props", "tokens", "styles", "font", "runs", "fills", "strokes", "layout", "box", "renderBox", "sizeLimits", "radius", "propRefs", "columns"];
-function mapNodes(v: unknown, at: string, fn: (n: Record<string, unknown>, path: string) => Record<string, unknown> | null): unknown {
+function mapNodes(v: unknown, at: string, fn: (n: Record<string, unknown>, path: string) => Record<string, unknown> | null, dict = false): unknown {
   if (Array.isArray(v)) {
     let list: unknown[] | null = null;
     v.forEach((c, i) => {
@@ -40,13 +40,16 @@ function mapNodes(v: unknown, at: string, fn: (n: Record<string, unknown>, path:
     return list || v;
   }
   if (!isObj(v)) return v;
-  const self = fn(v, at);
+  // A dictionary (`edits`: a layer name → its fields; `fragments`: a name → a node): its keys are names, not fields, so
+  // every entry is walked whatever its name ("layout" may be a layer's).
+  const self = dict ? null : fn(v, at);
   const base = self || v;
   let out: Record<string, unknown> | null = self;
   for (const k of Object.keys(base)) {
     const f = base[k];
-    if ((!isObj(f) && !Array.isArray(f)) || VALUE_FIELDS.indexOf(k) >= 0) continue;
-    const next = mapNodes(f, at + (/^[A-Za-z_$][\w$]*$/.test(k) ? "." + k : "[" + JSON.stringify(k) + "]"), fn);
+    if (!isObj(f) && !Array.isArray(f)) continue;
+    if (!dict && VALUE_FIELDS.indexOf(k) >= 0) continue;
+    const next = mapNodes(f, at + (!dict && /^[A-Za-z_$][\w$]*$/.test(k) ? "." + k : "[" + JSON.stringify(k) + "]"), fn, !dict && (k === "edits" || k === "fragments"));
     if (next === f) continue;
     if (!out) out = { ...base };
     // Own properties, whatever the key ("__proto__" is the check's to refuse, not a prototype here).
@@ -81,13 +84,14 @@ export function loadSvgFiles<T extends { op: string }>(
     const tree = mapNodes(rec.tree, `ops[${label(i)}].tree`, (n, p) => {
       if (state.failed !== null) return null;
       if (typeof n.svg === "string") {
-        if (n.svgFile !== undefined) { state.failed = `${p}: gives both \`svg\` and \`svgFile\`; a drawing is one of them`; return null; }
+        if (n.svgFile !== undefined && n.svgFile !== null) { state.failed = `${p}: gives both \`svg\` and \`svgFile\`; a drawing is one of them`; return null; }
         total += n.svg.length;
         if (total > MAX_BATCH_SVG_CHARS) state.failed = `${p}: the batch's SVG markup is more than ${MAX_BATCH_SVG_CHARS} characters together; send the rest in another call`;
         return null;
       }
       if (typeof n.svgFile !== "string" || !n.svgFile.trim()) return null; // the check refuses it, by path
-      if (n.svg !== undefined) { state.failed = `${p}: gives both \`svg\` and \`svgFile\`; a drawing is one of them`; return null; }
+      // `null` drops a field in an edit (tree-expand.ts): an edit from inline markup to a file gives `svg: null`.
+      if (n.svg !== undefined && n.svg !== null) { state.failed = `${p}: gives both \`svg\` and \`svgFile\`; a drawing is one of them`; return null; }
       const given = n.svgFile;
       let file: string;
       try { file = resolve(given, `${p}.svgFile`); } catch (e) { state.failed = e instanceof Error ? e.message : String(e); return null; }

@@ -775,7 +775,8 @@ function recolour(f: FrameNode, color: string | undefined, ref: string | undefin
     return bindPaint(next, ref, made);
   });
   for (const n of f.findAll(() => true)) {
-    // A text the markup made keeps its colour: its paints can be set only with its font loaded.
+    // A text the markup made keeps its colour (as the grammar says): its font is the import's, which the batch neither
+    // checked nor loaded, and a text's paints are text properties.
     if (n.type === "TEXT") continue;
     if ("fills" in n && isList(n.fills) && n.fills.length) n.fills = swap(n.fills);
     if ("strokes" in n && n.strokes.length) n.strokes = swap(n.strokes);

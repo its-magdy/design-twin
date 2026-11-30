@@ -50,29 +50,46 @@ export const cases: Case[] = [{
       ['<svg><style>@import "x.css";</style></svg>', "@import"],
       ['<svg><rect style="fill:u\\72l(http://x)"/></svg>', "CSS escape"],
       ['<svg><style>.a{background:url(http://x)}</style></svg>', "outside the drawing"],
-      ['<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>', "does not start"],
+      ['<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>', "DOCTYPE"],
       ['<svg><!DOCTYPE x><path d="M0 0"/></svg>', "DOCTYPE"],
       ['<svg><?xml-stylesheet href="x.css"?><path/></svg>', "processing instruction"],
       ['<svg><path d=M0/></svg>', "unquoted"],
       ['<svg><path d="M0 0"/>', "does not end"],
       ['<svg><g><path d="M0 0"/></svg>', "closes the wrong element"], ['<svg><g>', "does not end"],
       ['<svg></svg><svg></svg>', "after the root"],
-      ['<svg><g></svg></g>', "does not end"],
+      ['<svg><g></svg></g>', "closes the wrong element"],
+      // XML is case sensitive; an attribute is given once; a value holds no raw `<`.
+      ['<svg><G></g></svg>', "closes the wrong element"],
+      ['<SVG></SVG>', "does not start"],
+      ['<svg><path d="M0 0" d="M1 1"/></svg>', "twice"],
+      ['<svg><path d="M0 0"fill="red"/></svg>', "separated by white space"],
+      // A style's text is checked whole: an import split across a CDATA boundary is still one.
+      ['<svg><style>@im<![CDATA[port "x.css";]]></style></svg>', "@import"],
+      ['<svg><style>.a{fill:u<![CDATA[rl(http://x)}]]></style></svg>', "outside the drawing"],
+      // A presentation attribute is CSS: an escape in it is refused too.
+      ['<svg><rect fill="u\\72l(http://x)"/></svg>', "CSS escape"],
+      ['<svg/>trailing', "text after the root"],
       ['<div><svg/></div>', "does not start"],
       ['<svg><set attributeName="href" to="javascript:x"/></svg>', "animation"],
       ['<svg><feImage href="#a"/></svg>', "filter picture"],
-      ['<svg><path d="1 < 2"/>3 < 4</svg>', "starts no tag"],
+      ['<svg><path d="1 < 2"/></svg>', "`<` in the value"], ['<svg><text>3 < 4</text></svg>', "starts no tag"],
       ['<svg><!-- open </svg>', "never closed"],
     ];
     for (const [svg, want] of bad) {
       const p = svgProblem(svg);
       ok("[SVG-CHECK] refused: " + svg.slice(0, 60) + " — " + want, p !== null && p.includes(want));
     }
+    ok("[SVG-CHECK] a trailing comment, a title that reads like a link, white space around: accepted",
+      svgProblem('\n<svg viewBox="0 0 2 2"><title>JavaScript: logo</title><desc>see url(http://example.com)</desc></svg>\n<!-- export metadata -->\n') === null && svgProblem("<svg/><!-- x -->") === null);
+    const t0 = Date.now();
+    const slow = svgProblem("<!---->".repeat(30) + "<div/>" + "<!-- a -->".repeat(2000));
+    ok("[SVG-CHECK] many comments before a wrong root: refused at once (no backtracking pattern)", slow !== null && slow.includes("does not start") && Date.now() - t0 < 200);
     ok("[SVG-CHECK] too long: refused with the cap", (svgProblem("<svg>" + " ".repeat(MAX_SVG_CHARS) + "</svg>") ?? "").includes(String(MAX_SVG_CHARS)));
     ok("[SVG-CHECK] too many elements: refused with the cap", (svgProblem("<svg>" + "<path/>".repeat(MAX_SVG_ELEMENTS) + "</svg>") ?? "").includes(String(MAX_SVG_ELEMENTS)));
     ok("[SVG-CHECK] not a string, empty", svgProblem(42) !== null && svgProblem("  ") === "is empty");
     ok("[SVG-CHECK] its size: width/height, else the viewBox, one side by the viewBox's aspect",
-      json(svgSize(CHECK)) === json({ w: 24, h: 24 }) && json(svgSize(ARROW)) === json({ w: 24, h: 24 }) && json(svgSize('<svg width="48" viewBox="0 0 24 12"/>')) === json({ w: 48, h: 24 }) && svgSize("<svg/>") === null);
+      json(svgSize(CHECK)) === json({ w: 24, h: 24 }) && json(svgSize(ARROW)) === json({ w: 24, h: 24 }) && json(svgSize('<svg width="48" viewBox="0 0 24 12"/>')) === json({ w: 48, h: 24 }) && svgSize("<svg/>") === null
+      && json(svgSize('<!-- was <svg width="16" height="16"/> --><svg data-x="a>b" width="24" height="24"/>')) === json({ w: 24, h: 24 }));
     ok("[SVG-CHECK] the digest: same markup same digest, one character apart differs", svgDigest(CHECK) === svgDigest(CHECK) && svgDigest(CHECK) !== svgDigest(CHECK.replace("M4", "M5")));
   },
 }, {
@@ -168,6 +185,16 @@ export const cases: Case[] = [{
     ok("[SVG-KEY] new markup: drawn anew, the old drawing and its vectors gone",
       r4.ok === true && now !== first && kids(root).length === 1 && first?.removed === true && kids(now).length === 1 && kids(now)[0]?.name === "path" && now?.width === 32);
     ok("[SVG-KEY] its vectors carry the key, so the next re-send is unchanged", (await write(w, [spec(ARROW, "Done")])).applied[0]?.unchanged === true && kids(root)[0] === now);
+    // A colour alone, then a size alone: each draws it anew (a patch cannot recolour or scale a drawing).
+    const tinted = (color: string, w: number) => ({ op: "createTree" as const, tree: { name: "Icons", key: "svg-key", children: [{ svg: ARROW, name: "Done", handle: "icon", color, box: { w, h: w } }] } });
+    const c1 = await write(w, [tinted("#00ff00", 32)]);
+    const green = kids(root)[0];
+    ok("[SVG-KEY] a colour added: drawn anew, in that colour", c1.ok === true && green !== now && json(solid(kids(green)[0], "strokes").map((p) => p.hex)) === json(["#00ff00"]));
+    const c2 = await write(w, [tinted("#00ff00", 64)]);
+    const big = kids(root)[0];
+    ok("[SVG-KEY] a size alone changed: drawn anew at that size, its layers scaled", c2.ok === true && big !== green && big?.width === 64 && kids(big)[0]?.width === 64 && green?.removed === true);
+    const c3 = await write(w, [tinted("#00ff00", 64)]);
+    ok("[SVG-KEY] the same again: unchanged", c3.applied[0]?.unchanged === true && kids(root)[0] === big);
     // An icon component: a COMPONENT root holding the drawing, shown by a boolean property.
     const c = await write(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Icon/Check", box: { w: 24, h: 24 }, props: { Show: { type: "BOOLEAN", default: true } },
       children: [{ svg: CHECK, name: "Glyph", propRefs: { visible: "Show" } }] } }]);

@@ -69,6 +69,12 @@ function loaderCases(): void {
   const use = load([{ op: "createTree", tree: { name: "S", fragments: { card: { children: [{ name: "Icon", svg: ICON }] } }, children: [{ use: "card", edits: { Icon: { svg: undefined, svgFile: "icons/check.svg" } } }] } }]);
   const ue = "error" in use ? null : (use.ops[0]?.tree as { children: Array<{ edits: { Icon: { svg?: string } } }> });
   check("a fragment use's `edits` are read", ue !== null && ue.children[0]?.edits.Icon.svg === ICON);
+  // An edit's keys are layer names, whatever they read like; `null` drops a field, so an edit may switch inline ↔ file.
+  const named = load([{ op: "createTree", tree: { type: "COMPONENT_SET", name: "B", columns: ["Size"], variant: { children: [{ name: "layout", svg: ICON }] },
+    rows: [["md"], ["sm", { edits: { layout: { svg: null, svgFile: "icons/check.svg" } } }]] } }]);
+  const nr = "error" in named ? null : ((named.ops[0]?.tree as { rows: unknown[][] }).rows[1]?.[1] as { edits: { layout: { svg?: string } } } | undefined);
+  check(`a layer named like a field ("layout") in an edit is read, and \`svg: null\` beside the file is no clash (${err(named)})`, nr?.edits.layout.svg === ICON);
+  check("inline markup with `svgFile: null` (an edit back to markup) is no clash", !("error" in load([tree({ svg: ICON, svgFile: null })])));
   check("a bad file in a set's template is refused by its path", err(load([{ op: "createTree", tree: { type: "COMPONENT_SET", name: "B", variant: { children: [{ svgFile: "icons/none.svg" }] } } }])).includes("ops[0].tree.variant.children[0].svgFile: no file"));
   check("both `svg` and `svgFile`: refused by path", err(load([tree({ svg: ICON, svgFile: "icons/check.svg" })])).includes("ops[0].tree.children[0]: gives both `svg` and `svgFile`"));
   check("a missing file: refused", /ops\[0\]\.tree\.children\[0\]\.svgFile: no file at .*none\.svg/.test(err(load([tree({ svgFile: "icons/none.svg" })]))));

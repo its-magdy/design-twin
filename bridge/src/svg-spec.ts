@@ -54,7 +54,7 @@ function cssProblem(css: string): string | null {
   return null;
 }
 
-/** What text holds that reaches outside the drawing, or null: a `url()` to anything but `#id`, a `javascript:` link. */
+/** What CSS or an attribute value holds that reaches outside the drawing, or null: a `url()` to anything but `#id`. */
 function linkProblem(text: string): string | null {
   const re = /url\s*\(\s*(['"]?)\s*([^'")\s]*)/gi;
   let m: RegExpExecArray | null;
@@ -62,11 +62,11 @@ function linkProblem(text: string): string | null {
     const target = m[2] || "";
     if (target.charAt(0) !== "#") return "a `url(" + (target.length > 40 ? target.slice(0, 40) + "…" : target) + ")` outside the drawing (only `url(#id)` of an element in it)";
   }
-  if (/javascript\s*:/i.test(text)) return "a `javascript:` link";
   return null;
 }
 
-/** One attribute's problem (`name` as written, `value` decoded), or null. */
+/** One attribute's problem (`name` as written, `value` decoded), or null. Every value is read as CSS may read it (a
+ *  presentation attribute is CSS), so an escape or an import is refused in any of them. */
 function attrProblem(name: string, value: string): string | null {
   const colon = name.lastIndexOf(":");
   const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
@@ -75,119 +75,140 @@ function attrProblem(name: string, value: string): string | null {
     const v = value.trim();
     if (v.charAt(0) !== "#") return "`" + name + "` to " + (/^data:/i.test(v) ? "a data: URI" : v.length > 40 ? "'" + v.slice(0, 40) + "…'" : "'" + v + "'") + ", outside the drawing (only `#id` of an element in it)";
   }
-  if (local === "style") { const c = cssProblem(value); if (c !== null) return c; }
-  return linkProblem(value);
+  return cssProblem(value) || linkProblem(value);
 }
 
+const isSpace = (c: string): boolean => c === " " || c === "\t" || c === "\n" || c === "\r";
+const NAME = /^[A-Za-z_][\w:.-]*/;
+
 /**
- * What is wrong with SVG markup, or null when it may be drawn. `svg` is the whole document: optional `<?xml …?>` and
- * comments, then one `<svg>` element to the end. Read with a small tokenizer (quoted attribute values may hold `>`), so
- * no attribute or element is missed; anything the tokenizer cannot read as XML is refused, never guessed.
+ * The markup read with a small XML tokenizer, or what is wrong with it. The document is: an optional `<?xml …?>` first,
+ * comments and white space, one `<svg>` element, comments and white space. Element names match exactly (XML is case
+ * sensitive), every attribute is quoted and given once, no raw `<` is in a value; anything the tokenizer cannot read
+ * as XML is refused, never guessed. Each comment, tag and value is scanned once (no backtracking pattern over the
+ * document). A `<style>` element's text is checked whole, its text and CDATA sections joined.
  */
-export function svgProblem(svg: unknown): string | null {
-  if (typeof svg !== "string") return "must be SVG markup (a string starting `<svg`)";
-  if (!svg.trim()) return "is empty";
-  if (svg.length > MAX_SVG_CHARS) return "is " + svg.length + " characters; an SVG node takes at most " + MAX_SVG_CHARS + " (simplify the drawing, or split it)";
-  const s = svg.replace(/^\uFEFF/, "");
-  if (!/^\s*(<\?xml\s[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>/]/i.test(s)) return "does not start with an `<svg>` element (optionally after `<?xml …?>` and comments)";
-  if (!/(<\/svg\s*>|\/>)\s*$/i.test(s)) return "does not end with `</svg>`";
-  let elements = 0;
-  /** the open elements, by local name (the root first); `done` once the root has closed */
-  const open: string[] = [];
-  let done = false;
-  let styleFrom = -1; // where a <style> element's text starts, while inside one
+function parseSvg(svg: unknown): { problem: string } | { root: Record<string, string> } {
+  const bad = (problem: string): { problem: string } => ({ problem });
+  if (typeof svg !== "string") return bad("must be SVG markup (a string starting `<svg`)");
+  if (!svg.trim()) return bad("is empty");
+  if (svg.length > MAX_SVG_CHARS) return bad("is " + svg.length + " characters; an SVG node takes at most " + MAX_SVG_CHARS + " (simplify the drawing, or split it)");
+  const s = svg.charAt(0) === "\uFEFF" ? svg.slice(1) : svg;
   let i = 0;
-  let textFrom = 0;
-  const textProblem = (to: number): string | null => {
-    const text = decodeEntities(s.slice(textFrom, to));
-    return styleFrom >= 0 ? cssProblem(text) || linkProblem(text) : linkProblem(text);
-  };
+  while (i < s.length && isSpace(s.charAt(i))) i++;
+  if (s.startsWith("<?xml", i) && isSpace(s.charAt(i + 5))) {
+    const end = s.indexOf("?>", i + 5);
+    if (end < 0) return bad("has an XML declaration that is never closed");
+    i = end + 2;
+  }
+  const open: string[] = []; // the open elements, by name as written (the root first)
+  const root: Record<string, string> = Object.create(null) as Record<string, string>;
+  let sawRoot = false;
+  let elements = 0;
+  let style: string | null = null; // a <style> element's text so far, while inside one
+  let textFrom = i;
   for (;;) {
     const lt = s.indexOf("<", i);
+    const text = s.slice(textFrom, lt < 0 ? s.length : lt);
+    if (!open.length) {
+      for (let k = 0; k < text.length; k++) if (!isSpace(text.charAt(k))) return bad(sawRoot ? "holds text after the root `</svg>`" : "does not start with an `<svg>` element (optionally after `<?xml …?>` and comments)");
+    } else if (style !== null) style += decodeEntities(text);
     if (lt < 0) break;
-    const t = textProblem(lt);
-    if (t !== null) return "holds " + t;
     if (s.startsWith("<!--", lt)) {
       const end = s.indexOf("-->", lt + 4);
-      if (end < 0) return "has a comment that is never closed";
+      if (end < 0) return bad("has a comment that is never closed");
       i = textFrom = end + 3;
       continue;
     }
     if (s.startsWith("<![CDATA[", lt)) {
+      if (!open.length) return bad("has a CDATA section outside the `<svg>` element");
       const end = s.indexOf("]]>", lt + 9);
-      if (end < 0) return "has a CDATA section that is never closed";
-      const body = s.slice(lt + 9, end); // not entity-decoded: CDATA is literal
-      const c = styleFrom >= 0 ? cssProblem(body) || linkProblem(body) : linkProblem(body);
-      if (c !== null) return "holds " + c;
+      if (end < 0) return bad("has a CDATA section that is never closed");
+      if (style !== null) style += s.slice(lt + 9, end); // literal: not entity-decoded
       i = textFrom = end + 3;
       continue;
     }
-    if (s.startsWith("<?", lt)) {
-      // Only the XML declaration, before the root (checked above); `<?xml-stylesheet …?>` would load a file.
-      if (lt !== s.search(/<\?xml\s/i) || elements > 0) return "holds a processing instruction (only a leading `<?xml …?>` is taken)";
-      const end = s.indexOf("?>", lt + 2);
-      if (end < 0) return "has an XML declaration that is never closed";
-      i = textFrom = end + 2;
-      continue;
-    }
-    if (s.startsWith("<!", lt)) return "holds a DOCTYPE or ENTITY declaration (refused: an entity can expand without end or name a file)";
+    if (s.startsWith("<?", lt)) return bad("holds a processing instruction (only a leading `<?xml …?>` is taken)");
+    if (s.startsWith("<!", lt)) return bad("holds a DOCTYPE or ENTITY declaration (refused: an entity can expand without end or name a file)");
     if (s.charAt(lt + 1) === "/") {
       const end = s.indexOf(">", lt + 2);
-      if (end < 0) return "has a closing tag that is never closed";
+      if (end < 0) return bad("has a closing tag that is never closed");
       const name = s.slice(lt + 2, end).trim();
-      const cl = name.lastIndexOf(":");
-      const closes = (cl >= 0 ? name.slice(cl + 1) : name).toLowerCase();
       const top = open.pop();
-      if (top !== closes) return "has `</" + name + ">` where " + (top === undefined ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)";
-      if (closes === "style") styleFrom = -1;
-      if (!open.length) done = true;
+      if (top !== name) return bad("has `</" + name + ">` where " + (top === undefined ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)");
+      if (style !== null && /(^|:)style$/i.test(name)) {
+        const c = cssProblem(style) || linkProblem(style);
+        if (c !== null) return bad("holds " + c);
+        style = null;
+      }
       i = textFrom = end + 1;
       continue;
     }
-    const nm = /^[A-Za-z_][\w:.-]*/.exec(s.slice(lt + 1, lt + 201));
-    if (!nm) return "has a `<` that starts no tag (write it `&lt;`)";
+    const nm = NAME.exec(s.slice(lt + 1, lt + 201));
+    if (!nm) return bad("has a `<` that starts no tag (write it `&lt;`)");
     const name = nm[0];
+    if (sawRoot && !open.length) return bad("holds content after the root `</svg>`");
+    if (!sawRoot && name !== "svg") return bad("does not start with an `<svg>` element (optionally after `<?xml …?>` and comments)");
     const colon = name.lastIndexOf(":");
     const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
-    if (done) return "holds content after the root `</svg>`";
-    if (++elements > MAX_SVG_ELEMENTS) return "has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)";
+    if (++elements > MAX_SVG_ELEMENTS) return bad("has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)");
     const why = Object.prototype.hasOwnProperty.call(REFUSED_ELEMENTS, local) ? REFUSED_ELEMENTS[local] : undefined;
-    if (why !== undefined) return "holds `<" + name + ">`: " + why;
+    if (why !== undefined) return bad("holds `<" + name + ">`: " + why);
     // Its attributes, one by one, to the end of the tag.
+    const seen: Record<string, true> = Object.create(null) as Record<string, true>;
     let j = lt + 1 + name.length;
     let closed = false;
     let selfClosed = false;
     while (j < s.length) {
-      while (j < s.length && /\s/.test(s.charAt(j))) j++;
+      const before = j;
+      while (j < s.length && isSpace(s.charAt(j))) j++;
       const c = s.charAt(j);
       if (c === ">") { closed = true; j++; break; }
       if (c === "/" && s.charAt(j + 1) === ">") { closed = true; selfClosed = true; j += 2; break; }
-      const an = /^[A-Za-z_:][\w:.-]*/.exec(s.slice(j, j + 201));
-      if (!an) return "has a tag `<" + name + ">` that is not well-formed XML near character " + j;
+      if (j === before) return bad("has a tag `<" + name + ">` that is not well-formed XML near character " + j + " (attributes are separated by white space)");
+      const an = NAME.exec(s.slice(j, j + 201));
+      if (!an) return bad("has a tag `<" + name + ">` that is not well-formed XML near character " + j);
       const attr = an[0];
       j += attr.length;
-      while (j < s.length && /\s/.test(s.charAt(j))) j++;
-      if (s.charAt(j) !== "=") return "has an attribute `" + attr + "` on `<" + name + ">` with no value (XML gives every attribute a quoted value)";
+      while (j < s.length && isSpace(s.charAt(j))) j++;
+      if (s.charAt(j) !== "=") return bad("has an attribute `" + attr + "` on `<" + name + ">` with no value (XML gives every attribute a quoted value)");
       j++;
-      while (j < s.length && /\s/.test(s.charAt(j))) j++;
+      while (j < s.length && isSpace(s.charAt(j))) j++;
       const q = s.charAt(j);
-      if (q !== "\"" && q !== "'") return "has an unquoted value for `" + attr + "` on `<" + name + ">` (XML quotes every value)";
+      if (q !== "\"" && q !== "'") return bad("has an unquoted value for `" + attr + "` on `<" + name + ">` (XML quotes every value)");
       const endQ = s.indexOf(q, j + 1);
-      if (endQ < 0) return "has a value for `" + attr + "` that is never closed";
-      const bad = attrProblem(attr, decodeEntities(s.slice(j + 1, endQ)));
-      if (bad !== null) return "holds " + bad + " on `<" + name + ">`";
+      if (endQ < 0) return bad("has a value for `" + attr + "` that is never closed");
+      const raw = s.slice(j + 1, endQ);
+      if (raw.indexOf("<") >= 0) return bad("has a `<` in the value of `" + attr + "` on `<" + name + ">` (write it `&lt;`)");
+      if (seen[attr]) return bad("gives `" + attr + "` twice on `<" + name + ">`");
+      seen[attr] = true;
+      const value = decodeEntities(raw);
+      const p = attrProblem(attr, value);
+      if (p !== null) return bad("holds " + p + " on `<" + name + ">`");
+      if (!sawRoot) Object.defineProperty(root, attr, { value, enumerable: true, writable: true, configurable: true });
       j = endQ + 1;
     }
-    if (!closed) return "has a tag `<" + name + ">` that is never closed";
-    if (local === "style" && !selfClosed) styleFrom = j;
-    if (!selfClosed) open.push(local);
-    else if (!open.length) done = true;
+    if (!closed) return bad("has a tag `<" + name + ">` that is never closed");
+    sawRoot = true;
+    if (!selfClosed) {
+      open.push(name);
+      if (local === "style") style = "";
+    }
     i = textFrom = j;
   }
-  const tail = textProblem(s.length);
-  if (tail !== null) return "holds " + tail;
-  if (open.length) return "has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)";
-  return null;
+  if (!sawRoot) return bad("does not start with an `<svg>` element (optionally after `<?xml …?>` and comments)");
+  if (open.length) return bad("has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)");
+  return { root };
+}
+
+/**
+ * What is wrong with SVG markup, or null when it may be drawn (parseSvg: one well-formed `<svg>` document; no script,
+ * event handler, foreign content, picture, animation, DOCTYPE or entity, other processing instruction, link or `url()`
+ * outside the drawing, CSS import, escape or expression; within MAX_SVG_CHARS and MAX_SVG_ELEMENTS).
+ */
+export function svgProblem(svg: unknown): string | null {
+  const r = parseSvg(svg);
+  return "problem" in r ? r.problem : null;
 }
 
 /** A short digest of markup (its length and a 53-bit hash), stored by a keyed spec in place of the markup itself (a
@@ -204,12 +225,12 @@ export function svgDigest(svg: string): string {
   return svg.length + ":" + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
 }
 
-/** The size the markup gives its drawing (the root's `width`/`height` in px or unitless, else its `viewBox`), or null. */
+/** The size the markup gives its drawing (the root's `width`/`height` in px or unitless, else its `viewBox`; one side
+ *  given keeps the viewBox's aspect), or null (also for markup svgProblem refuses). */
 export function svgSize(svg: string): { w: number; h: number } | null {
-  const m = /<svg\b([^>]*)>/i.exec(svg);
-  if (!m) return null;
-  const attrs = m[1] || "";
-  const attr = (n: string): string | null => { const a = new RegExp("\\s" + n + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", "i").exec(attrs); return a ? (a[2] !== undefined ? a[2] : a[3] || "") : null; };
+  const r = parseSvg(svg);
+  if ("problem" in r) return null;
+  const attr = (n: string): string | null => (Object.prototype.hasOwnProperty.call(r.root, n) ? r.root[n] || "" : null);
   const len = (v: string | null): number | null => { if (v === null) return null; const x = /^\s*([0-9]*\.?[0-9]+)\s*(px)?\s*$/i.exec(v); return x ? Number(x[1]) : null; };
   const w = len(attr("width")), h = len(attr("height"));
   if (w !== null && h !== null && w > 0 && h > 0) return { w, h };
@@ -217,7 +238,6 @@ export function svgSize(svg: string): { w: number; h: number } | null {
   const p = vb ? vb.trim().split(/[\s,]+/).map(Number) : [];
   const vw = p[2], vh = p[3];
   if (p.length === 4 && vw !== undefined && vh !== undefined && vw > 0 && vh > 0) {
-    // One side given: the other keeps the viewBox's aspect.
     if (w !== null && w > 0) return { w, h: (w * vh) / vw };
     if (h !== null && h > 0) return { w: (h * vw) / vh, h };
     return { w: vw, h: vh };

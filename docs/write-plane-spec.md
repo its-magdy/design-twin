@@ -218,7 +218,8 @@ screens.
     `<foreignObject>`, `<image>` (a picture is an image paint), animation, DOCTYPE or entity, processing instruction
     other than the leading `<?xml …?>`, link or `url()` to anything but an `#id` in the drawing (entities decoded first),
     CSS `@import` or escape. The plugin never runs it: Figma's importer parses it. Its one `color` recolours every solid
-    fill and stroke (each keeping its opacity), bound to a colour variable by `tokens.color`; `box` (or a `fill` sizing)
+    fill and stroke of its vectors (each keeping its opacity; a text the markup holds keeps its own, its font being the
+    import's), bound to a colour variable by `tokens.color`; `box` (or a `fill` sizing)
     scales it, every layer set to SCALE first. It is a leaf, never the root (an icon component is a COMPONENT root
     holding one), and takes `propRefs.visible` inside a component. A keyed re-send stores a digest of the markup in place
     of it (plugin data is capped at 100 kB), its layers stamped as the key's: the same markup is unchanged, new markup,

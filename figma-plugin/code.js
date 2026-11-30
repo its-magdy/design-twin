@@ -1478,7 +1478,6 @@
       const target = m[2] || "";
       if (target.charAt(0) !== "#") return "a `url(" + (target.length > 40 ? target.slice(0, 40) + "\u2026" : target) + ")` outside the drawing (only `url(#id)` of an element in it)";
     }
-    if (/javascript\s*:/i.test(text)) return "a `javascript:` link";
     return null;
   }
   function attrProblem(name, value) {
@@ -1489,84 +1488,83 @@
       const v = value.trim();
       if (v.charAt(0) !== "#") return "`" + name + "` to " + (/^data:/i.test(v) ? "a data: URI" : v.length > 40 ? "'" + v.slice(0, 40) + "\u2026'" : "'" + v + "'") + ", outside the drawing (only `#id` of an element in it)";
     }
-    if (local === "style") {
-      const c = cssProblem(value);
-      if (c !== null) return c;
-    }
-    return linkProblem(value);
+    return cssProblem(value) || linkProblem(value);
   }
-  function svgProblem(svg) {
-    if (typeof svg !== "string") return "must be SVG markup (a string starting `<svg`)";
-    if (!svg.trim()) return "is empty";
-    if (svg.length > MAX_SVG_CHARS) return "is " + svg.length + " characters; an SVG node takes at most " + MAX_SVG_CHARS + " (simplify the drawing, or split it)";
-    const s = svg.replace(/^\uFEFF/, "");
-    if (!/^\s*(<\?xml\s[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>/]/i.test(s)) return "does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)";
-    if (!/(<\/svg\s*>|\/>)\s*$/i.test(s)) return "does not end with `</svg>`";
-    let elements = 0;
-    const open = [];
-    let done = false;
-    let styleFrom = -1;
+  var isSpace = (c) => c === " " || c === "	" || c === "\n" || c === "\r";
+  var NAME = /^[A-Za-z_][\w:.-]*/;
+  function parseSvg(svg) {
+    const bad = (problem) => ({ problem });
+    if (typeof svg !== "string") return bad("must be SVG markup (a string starting `<svg`)");
+    if (!svg.trim()) return bad("is empty");
+    if (svg.length > MAX_SVG_CHARS) return bad("is " + svg.length + " characters; an SVG node takes at most " + MAX_SVG_CHARS + " (simplify the drawing, or split it)");
+    const s = svg.charAt(0) === "\uFEFF" ? svg.slice(1) : svg;
     let i = 0;
-    let textFrom = 0;
-    const textProblem = (to) => {
-      const text = decodeEntities(s.slice(textFrom, to));
-      return styleFrom >= 0 ? cssProblem(text) || linkProblem(text) : linkProblem(text);
-    };
+    while (i < s.length && isSpace(s.charAt(i))) i++;
+    if (s.startsWith("<?xml", i) && isSpace(s.charAt(i + 5))) {
+      const end2 = s.indexOf("?>", i + 5);
+      if (end2 < 0) return bad("has an XML declaration that is never closed");
+      i = end2 + 2;
+    }
+    const open = [];
+    const root = /* @__PURE__ */ Object.create(null);
+    let sawRoot = false;
+    let elements = 0;
+    let style = null;
+    let textFrom = i;
     for (; ; ) {
       const lt = s.indexOf("<", i);
+      const text = s.slice(textFrom, lt < 0 ? s.length : lt);
+      if (!open.length) {
+        for (let k = 0; k < text.length; k++) if (!isSpace(text.charAt(k))) return bad(sawRoot ? "holds text after the root `</svg>`" : "does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
+      } else if (style !== null) style += decodeEntities(text);
       if (lt < 0) break;
-      const t = textProblem(lt);
-      if (t !== null) return "holds " + t;
       if (s.startsWith("<!--", lt)) {
         const end2 = s.indexOf("-->", lt + 4);
-        if (end2 < 0) return "has a comment that is never closed";
+        if (end2 < 0) return bad("has a comment that is never closed");
         i = textFrom = end2 + 3;
         continue;
       }
       if (s.startsWith("<![CDATA[", lt)) {
+        if (!open.length) return bad("has a CDATA section outside the `<svg>` element");
         const end2 = s.indexOf("]]>", lt + 9);
-        if (end2 < 0) return "has a CDATA section that is never closed";
-        const body = s.slice(lt + 9, end2);
-        const c = styleFrom >= 0 ? cssProblem(body) || linkProblem(body) : linkProblem(body);
-        if (c !== null) return "holds " + c;
+        if (end2 < 0) return bad("has a CDATA section that is never closed");
+        if (style !== null) style += s.slice(lt + 9, end2);
         i = textFrom = end2 + 3;
         continue;
       }
-      if (s.startsWith("<?", lt)) {
-        if (lt !== s.search(/<\?xml\s/i) || elements > 0) return "holds a processing instruction (only a leading `<?xml \u2026?>` is taken)";
-        const end2 = s.indexOf("?>", lt + 2);
-        if (end2 < 0) return "has an XML declaration that is never closed";
-        i = textFrom = end2 + 2;
-        continue;
-      }
-      if (s.startsWith("<!", lt)) return "holds a DOCTYPE or ENTITY declaration (refused: an entity can expand without end or name a file)";
+      if (s.startsWith("<?", lt)) return bad("holds a processing instruction (only a leading `<?xml \u2026?>` is taken)");
+      if (s.startsWith("<!", lt)) return bad("holds a DOCTYPE or ENTITY declaration (refused: an entity can expand without end or name a file)");
       if (s.charAt(lt + 1) === "/") {
         const end2 = s.indexOf(">", lt + 2);
-        if (end2 < 0) return "has a closing tag that is never closed";
+        if (end2 < 0) return bad("has a closing tag that is never closed");
         const name2 = s.slice(lt + 2, end2).trim();
-        const cl = name2.lastIndexOf(":");
-        const closes = (cl >= 0 ? name2.slice(cl + 1) : name2).toLowerCase();
         const top = open.pop();
-        if (top !== closes) return "has `</" + name2 + ">` where " + (top === void 0 ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)";
-        if (closes === "style") styleFrom = -1;
-        if (!open.length) done = true;
+        if (top !== name2) return bad("has `</" + name2 + ">` where " + (top === void 0 ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)");
+        if (style !== null && /(^|:)style$/i.test(name2)) {
+          const c = cssProblem(style) || linkProblem(style);
+          if (c !== null) return bad("holds " + c);
+          style = null;
+        }
         i = textFrom = end2 + 1;
         continue;
       }
-      const nm = /^[A-Za-z_][\w:.-]*/.exec(s.slice(lt + 1, lt + 201));
-      if (!nm) return "has a `<` that starts no tag (write it `&lt;`)";
+      const nm = NAME.exec(s.slice(lt + 1, lt + 201));
+      if (!nm) return bad("has a `<` that starts no tag (write it `&lt;`)");
       const name = nm[0];
+      if (sawRoot && !open.length) return bad("holds content after the root `</svg>`");
+      if (!sawRoot && name !== "svg") return bad("does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
       const colon = name.lastIndexOf(":");
       const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
-      if (done) return "holds content after the root `</svg>`";
-      if (++elements > MAX_SVG_ELEMENTS) return "has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)";
+      if (++elements > MAX_SVG_ELEMENTS) return bad("has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)");
       const why = Object.prototype.hasOwnProperty.call(REFUSED_ELEMENTS, local) ? REFUSED_ELEMENTS[local] : void 0;
-      if (why !== void 0) return "holds `<" + name + ">`: " + why;
+      if (why !== void 0) return bad("holds `<" + name + ">`: " + why);
+      const seen = /* @__PURE__ */ Object.create(null);
       let j = lt + 1 + name.length;
       let closed = false;
       let selfClosed = false;
       while (j < s.length) {
-        while (j < s.length && /\s/.test(s.charAt(j))) j++;
+        const before = j;
+        while (j < s.length && isSpace(s.charAt(j))) j++;
         const c = s.charAt(j);
         if (c === ">") {
           closed = true;
@@ -1579,32 +1577,44 @@
           j += 2;
           break;
         }
-        const an = /^[A-Za-z_:][\w:.-]*/.exec(s.slice(j, j + 201));
-        if (!an) return "has a tag `<" + name + ">` that is not well-formed XML near character " + j;
+        if (j === before) return bad("has a tag `<" + name + ">` that is not well-formed XML near character " + j + " (attributes are separated by white space)");
+        const an = NAME.exec(s.slice(j, j + 201));
+        if (!an) return bad("has a tag `<" + name + ">` that is not well-formed XML near character " + j);
         const attr = an[0];
         j += attr.length;
-        while (j < s.length && /\s/.test(s.charAt(j))) j++;
-        if (s.charAt(j) !== "=") return "has an attribute `" + attr + "` on `<" + name + ">` with no value (XML gives every attribute a quoted value)";
+        while (j < s.length && isSpace(s.charAt(j))) j++;
+        if (s.charAt(j) !== "=") return bad("has an attribute `" + attr + "` on `<" + name + ">` with no value (XML gives every attribute a quoted value)");
         j++;
-        while (j < s.length && /\s/.test(s.charAt(j))) j++;
+        while (j < s.length && isSpace(s.charAt(j))) j++;
         const q = s.charAt(j);
-        if (q !== '"' && q !== "'") return "has an unquoted value for `" + attr + "` on `<" + name + ">` (XML quotes every value)";
+        if (q !== '"' && q !== "'") return bad("has an unquoted value for `" + attr + "` on `<" + name + ">` (XML quotes every value)");
         const endQ = s.indexOf(q, j + 1);
-        if (endQ < 0) return "has a value for `" + attr + "` that is never closed";
-        const bad = attrProblem(attr, decodeEntities(s.slice(j + 1, endQ)));
-        if (bad !== null) return "holds " + bad + " on `<" + name + ">`";
+        if (endQ < 0) return bad("has a value for `" + attr + "` that is never closed");
+        const raw = s.slice(j + 1, endQ);
+        if (raw.indexOf("<") >= 0) return bad("has a `<` in the value of `" + attr + "` on `<" + name + ">` (write it `&lt;`)");
+        if (seen[attr]) return bad("gives `" + attr + "` twice on `<" + name + ">`");
+        seen[attr] = true;
+        const value = decodeEntities(raw);
+        const p = attrProblem(attr, value);
+        if (p !== null) return bad("holds " + p + " on `<" + name + ">`");
+        if (!sawRoot) Object.defineProperty(root, attr, { value, enumerable: true, writable: true, configurable: true });
         j = endQ + 1;
       }
-      if (!closed) return "has a tag `<" + name + ">` that is never closed";
-      if (local === "style" && !selfClosed) styleFrom = j;
-      if (!selfClosed) open.push(local);
-      else if (!open.length) done = true;
+      if (!closed) return bad("has a tag `<" + name + ">` that is never closed");
+      sawRoot = true;
+      if (!selfClosed) {
+        open.push(name);
+        if (local === "style") style = "";
+      }
       i = textFrom = j;
     }
-    const tail = textProblem(s.length);
-    if (tail !== null) return "holds " + tail;
-    if (open.length) return "has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)";
-    return null;
+    if (!sawRoot) return bad("does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
+    if (open.length) return bad("has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)");
+    return { root };
+  }
+  function svgProblem(svg) {
+    const r = parseSvg(svg);
+    return "problem" in r ? r.problem : null;
   }
   function svgDigest(svg) {
     let h1 = 3735928559, h2 = 1103547991;
