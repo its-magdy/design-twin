@@ -138,8 +138,8 @@ export const cases: Case[] = [{
     const fin = lastPicture(w, from);
     const sides = (fin?.rows ?? []).map((r) => (r.before.png ? "png" : r.before.note ?? "?"));
     ok(`[PICTURE] 30 screens: 4 pictured, 26 counted (${fin?.rows?.length} + ${fin?.more})`, fin?.rows?.length === 4 && fin.more === 26);
-    ok(`[PICTURE] …three drawn, the fourth not, said over the limit (${sides.join(" | ")})`,
-      sides.slice(0, 3).every((x) => x === "png") && /limit/.test(sides[3] ?? "") && draws.length === 6);
+    ok(`[PICTURE] …two kept; a third would pass 8 MB and is dropped, said over the limit (${sides.join(" | ")})`,
+      sides[0] === "png" && sides[1] === "png" && /limit/.test(sides[2] ?? "") && /limit/.test(sides[3] ?? "") && draws.length === 8);
     answer(w, card, "reject");
     await reply;
   },
@@ -171,5 +171,134 @@ export const cases: Case[] = [{
     await tick(() => false);
     ok("[PICTURE-GOES] rejected while drawing: the answer did not wait for it, and nothing is posted for the ended card",
       r.refused === "rejected" && pictures(w2, ended).length === 0 && (await w2.figma.getNodeByIdAsync(id(old2))) !== null);
+  },
+}, {
+  name: "Picture: a withdrawal while the before draws puts nothing on the canvas",
+  async run() {
+    const w = await reviewed();
+    const screen = make(w, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+    const g = gate();
+    const { draws } = drawable(w, { wait: () => g.p });
+    const from = w.posted.length;
+    const sent = w.send({ type: "bridge", id: "wd1", cmd: "write", args: { ops: rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), holdMs: 0 } });
+    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "wd1"));
+    await sent;
+    const card = w.posted.slice(from).find((m) => m.type === "review");
+    const commits = w.undo.commits;
+    answer(w, card, "preview");
+    await tick(() => draws.length > 0);
+    const cancel = w.send({ type: "bridge", id: "wd2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
+    await tick(() => false);
+    g.open();
+    await cancel;
+    await tick(() => w.posted.some((m) => m.type === "bridge-result" && m.id === "wd2"));
+    const r = w.posted.find((m) => m.type === "bridge-result" && m.id === "wd2");
+    ok(`[PICTURE] withdrawn while the before drew: refused unreviewed, no layer changed, no undo entry (${JSON.stringify(r?.result).slice(0, 120)})`,
+      /unreviewed/.test(JSON.stringify(r?.result)) && rows.every((x) => x.opacity === 1 || x.opacity === undefined) && w.undo.commits === commits);
+  },
+}, {
+  name: "Picture: Put back while an after export is still running is done at once, not after it",
+  async run() {
+    const w = await reviewed();
+    const screen = make(w, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+    // The before's export waits on `first`; once it started, the next one (the after's) waits on `second`, never opened.
+    const first = gate(), second = gate();
+    let holding = first;
+    const { draws } = drawable(w, { wait: () => holding.p });
+    const { reply, card, from } = await carded(w, rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })));
+    answer(w, card, "preview");
+    await tick(() => draws.length === 1);
+    holding = second;
+    first.open();
+    await tick(() => draws.length === 2);
+    ok("[PICTURE] (the after's export is running: the preview is on the canvas)", rows.every((x) => x.opacity === 0.5) && w.posted.slice(from).some((m) => m.type === "review-state" && m.state === "previewing"));
+    answer(w, card, "put-back");
+    for (let i = 0; i < 40 && !rows.every((x) => x.opacity === 1); i++) await new Promise((res) => setTimeout(res, 25));
+    ok("[PICTURE] the preview is put back while the after's export still runs", rows.every((x) => x.opacity === 1 || x.opacity === undefined));
+    second.open();
+    answer(w, card, "reject");
+    await reply;
+  },
+}, {
+  name: "Picture: a move into an existing screen pictures that screen's before; a selection cap does not hide the most-changed screen",
+  async run() {
+    const w = await reviewed();
+    const a = make(w, "Screen A", [375, 812]);
+    const b = make(w, "Screen B", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], a));
+    drawable(w);
+    const mover = rows[0];
+    const ops: WriteOp[] = [...rows.slice(1).map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), { op: "move", nodeId: id(mover as FakeNode), parentId: id(b) }];
+    const { reply, card, from } = await carded(w, ops);
+    answer(w, card, "preview");
+    await tick(() => lastPicture(w, from)?.drawing === false);
+    const fin = lastPicture(w, from);
+    const rowB = fin?.rows?.find((r) => r.name === "Screen B");
+    ok(`[PICTURE] the screen a layer moves into is drawn before and after, never called new (${JSON.stringify(rowB?.before.note ?? read(rowB?.before).slice(0, 20))})`,
+      !!rowB && /^Screen B:1\[\]/.test(read(rowB.before)) && /Row 1/.test(read(rowB.after)));
+    answer(w, card, "reject");
+    await reply;
+    // 201 screens with one changed layer each come first; a screen with 10 comes last, past Show me's 200.
+    const w2 = await reviewed();
+    const singles = Array.from({ length: 201 }, (_, i) => make(w2, "One " + (i + 1), [100, 100]));
+    const big = make(w2, "Big", [375, 812]);
+    const kids = [...singles.map((x, i) => make(w2, "Kid " + i, [10, 10], x)), ...Array.from({ length: 10 }, (_, i) => make(w2, "Big kid " + i, [10, 10], big))];
+    drawable(w2);
+    const two = await carded(w2, kids.map((k): WriteOp => ({ op: "patch", nodeId: id(k), set: { opacity: 0.5 } })));
+    answer(w2, two.card, "preview");
+    await tick(() => lastPicture(w2, two.from)?.drawing === false);
+    const fin2 = lastPicture(w2, two.from);
+    ok(`[PICTURE] the screen holding the most changed layers is first, wherever its layers are in the batch (${fin2?.rows?.[0]?.name}, +${fin2?.more})`,
+      fin2?.rows?.[0]?.name === "Big" && fin2.more === 198);
+    answer(w2, two.card, "reject");
+    await two.reply;
+  },
+}, {
+  name: "Picture: a line (no height, a stroke) is drawn by its render bounds; Preview, Put back, Preview: the first after never writes into the second picture",
+  async run() {
+    const w = await reviewed();
+    const line = make(w, "Rule", [200, 0]);
+    line.absoluteRenderBounds = { x: 0, y: 0, width: 200, height: 2 };
+    drawable(w);
+    const one = await carded(w, [{ op: "delete", nodeId: id(line) }]);
+    await tick(() => lastPicture(w, one.from)?.drawing === false);
+    ok(`[PICTURE-GOES] a zero-height line with a stroke is drawn (${JSON.stringify(lastPicture(w, one.from)?.rows?.[0]?.before.note ?? "png")})`, /^Rule:/.test(read(lastPicture(w, one.from)?.rows?.[0]?.before)));
+    answer(w, one.card, "reject");
+    await one.reply;
+    const w2 = await reviewed();
+    const screen = make(w2, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w2, "Row " + (i + 1), [375, 20], screen));
+    drawable(w2);
+    const two = await carded(w2, rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })));
+    answer(w2, two.card, "preview");
+    answer(w2, two.card, "put-back");
+    answer(w2, two.card, "preview");
+    await tick(() => w2.posted.slice(two.from).filter((m) => m.type === "review-state" && m.state === "previewing").length === 2 && lastPicture(w2, two.from)?.drawing === false);
+    const all = pictures(w2, two.from);
+    const fin = all[all.length - 1];
+    const movedOn = all.filter((m) => (m.rows ?? []).some((r) => /moved on/.test(r.after.note ?? ""))).length;
+    ok(`[PICTURE] the second preview's after is its own, and the first's after never posts into it (${JSON.stringify(fin?.rows?.[0]?.after.note ?? read(fin?.rows?.[0]?.after).slice(0, 18))}, ${movedOn} 'moved on')`,
+      /Row 1:0\.5/.test(read(fin?.rows?.[0]?.after)) && fin?.putBack === false && movedOn === 0);
+    answer(w2, two.card, "reject");
+    await two.reply;
+  },
+}, {
+  name: "Picture: Apply on a delete card while what goes still draws posts nothing more for the card",
+  async run() {
+    const w = await reviewed();
+    const old = make(w, "Old screen", [375, 812]);
+    const g = gate();
+    const { draws } = drawable(w, { wait: () => g.p });
+    const one = await carded(w, [{ op: "delete", nodeId: id(old) }]);
+    await tick(() => draws.length > 0);
+    answer(w, one.card, "apply");
+    await tick(() => w.posted.slice(one.from).some((m) => m.type === "review-end"));
+    const ended = w.posted.length;
+    g.open();
+    const r = await one.reply;
+    await tick(() => false);
+    ok("[PICTURE-GOES] applied while drawing: the delete ran, and no picture is posted after the card went", r.ok === true && pictures(w, ended).length === 0);
   },
 }];

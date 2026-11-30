@@ -13626,6 +13626,8 @@
   var TALL_RATIO = 3;
   var PICTURE_BUDGET_MS = 8e3;
   var PICTURE_BYTES_MAX = 8 * 1024 * 1024;
+  var PICTURE_EXPORT_MS = 4e3;
+  var PICTURE_POLL_MS = 50;
   function pictureScale(w, h) {
     if (!(w >= 1) || !(h >= 1)) return 0;
     return Math.min(PICTURE_W / w, PICTURE_H / h, PICTURE_UPSCALE);
@@ -13640,6 +13642,7 @@
   }
   var NO_PICTURE = {
     new: "New \u2014 not in the file before",
+    unplanned: "Not drawn before the preview",
     deleted: "Deleted \u2014 only Undo in Figma brings it back",
     removed: "Removed by the re-send",
     gone: "Not in the file any more",
@@ -13651,7 +13654,7 @@
   };
 
   // src/review-picture.ts
-  var LOOK_CAP = 400;
+  var LOOK_CAP = 2e3;
   var isScene = (n) => !!n && n.type !== "PAGE" && n.type !== "DOCUMENT";
   function screenOf(n) {
     const chain = [n];
@@ -13668,7 +13671,11 @@
   }
   async function screensOf(ids) {
     const hits = [];
-    for (const id of ids.slice(0, LOOK_CAP)) {
+    const looked = /* @__PURE__ */ new Set();
+    for (const id of ids) {
+      if (looked.has(id)) continue;
+      if (looked.size >= LOOK_CAP) break;
+      looked.add(id);
       let n = null;
       try {
         n = await nodeById(id);
@@ -13712,55 +13719,109 @@
     }
     return false;
   }
+  function within2(p, stop, ms) {
+    return new Promise((resolve, reject) => {
+      let over = false;
+      const started = Date.now();
+      const done = () => {
+        over = true;
+      };
+      const look = () => {
+        if (over) return;
+        if (stop() || Date.now() - started >= ms) {
+          done();
+          resolve(null);
+          return;
+        }
+        setTimeout(look, PICTURE_POLL_MS);
+      };
+      p.then((v) => {
+        if (!over) {
+          done();
+          resolve(v);
+        }
+      }, (e) => {
+        if (!over) {
+          done();
+          reject(e);
+        }
+      });
+      setTimeout(look, PICTURE_POLL_MS);
+    });
+  }
+  function drawnSize(n) {
+    const b = "absoluteRenderBounds" in n ? n.absoluteRenderBounds : null;
+    return b ? { w: b.width, h: b.height } : { w: n.width, h: n.height };
+  }
   async function drawLayers(ids, stop, names = /* @__PURE__ */ new Map()) {
     const out = [];
     const start = Date.now();
     let bytes = 0;
-    for (const id of ids) {
+    const look = async (id) => {
       let n = null;
       try {
         n = await nodeById(id);
       } catch {
         n = null;
       }
-      const name = isScene(n) ? n.name : names.get(id) || "";
+      return isScene(n) ? n : null;
+    };
+    for (const id of ids) {
+      let n = await look(id);
+      const name = n ? n.name : names.get(id) || "";
       const no = (note) => {
         out.push({ id, name, note });
       };
-      if (stop()) {
-        no("stopped");
-        continue;
-      }
-      if (Date.now() - start > PICTURE_BUDGET_MS || bytes > PICTURE_BYTES_MAX) {
-        no("over-budget");
-        continue;
-      }
-      if (!isScene(n) || !("exportAsync" in n)) {
-        no("gone");
-        continue;
-      }
-      if (hidden(n)) {
-        no("hidden");
-        continue;
-      }
-      const scale = pictureScale(n.width, n.height);
-      if (!scale) {
-        no("empty");
+      const why = () => stop() ? "stopped" : Date.now() - start > PICTURE_BUDGET_MS || bytes >= PICTURE_BYTES_MAX ? "over-budget" : null;
+      let w = why();
+      if (w) {
+        no(w);
         continue;
       }
       try {
-        const page = pageHolding(n);
-        if (page) await page.loadAsync();
-        const png = await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } });
+        const page = n ? pageHolding(n) : null;
+        if (page && await within2(page.loadAsync().then(() => true), stop, PICTURE_EXPORT_MS) === null) {
+          no(stop() ? "stopped" : "over-budget");
+          continue;
+        }
+        n = await look(id);
+        w = why();
+        if (w) {
+          no(w);
+          continue;
+        }
+        if (!n || !("exportAsync" in n)) {
+          no("gone");
+          continue;
+        }
+        if (hidden(n)) {
+          no("hidden");
+          continue;
+        }
+        const size2 = drawnSize(n);
+        const scale = pictureScale(size2.w, size2.h);
+        if (!scale) {
+          no("empty");
+          continue;
+        }
+        const png = await within2(n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }), stop, PICTURE_EXPORT_MS);
+        if (png === null) {
+          no(stop() ? "stopped" : "over-budget");
+          continue;
+        }
         if (n.removed) {
           no("gone");
+          continue;
+        }
+        if (bytes + png.byteLength > PICTURE_BYTES_MAX) {
+          no("over-budget");
           continue;
         }
         bytes += png.byteLength;
         out.push({ id, name, png });
       } catch (e) {
         console.error("[export] could not draw '" + name + "' for the review picture:", e);
-        no(n.removed ? "gone" : "failed");
+        no(n && n.removed ? "gone" : "failed");
       }
     }
     return out;
@@ -13880,9 +13941,9 @@
     const outcome = new Promise((res) => {
       settle = res;
     });
-    const card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, outcome, settle, done: false, waiters: [], idle: void 0, cap: void 0, opened: Date.now() };
+    const card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, ending: false, closed: false, outcome, settle, done: false, waiters: [], idle: void 0, cap: void 0, opened: Date.now() };
     current3 = card;
-    card.cap = setTimeout(() => act(card, () => end(card, { end: "timed-out" })), REVIEW_CARD_MAX_MS);
+    card.cap = setTimeout(() => endLater(card, { end: "timed-out" }), REVIEW_CARD_MAX_MS);
     const lines = input.lines.map((l, i) => {
       const s = input.shows[i];
       return { head: l.head, rows: l.rows, ...l.tail !== void 0 ? { tail: l.tail } : {}, ...s && s.ids.length ? { show: { n: s.ids.length, total: s.total } } : s && s.spot ? { show: { n: 0, total: 0, spot: true } } : {} };
@@ -13907,6 +13968,14 @@
     });
     return card.chain;
   }
+  function endLater(card, e) {
+    card.ending = true;
+    return act(card, () => end(card, e));
+  }
+  function postEnd(card, e) {
+    card.closed = true;
+    post2({ type: "review-end", id: card.ticket, end: e });
+  }
   function setState(card, state, note) {
     card.state = state;
     post2({ type: "review-state", id: card.ticket, state, ...note ? { note } : {} });
@@ -13924,9 +13993,9 @@
   }
   async function end(card, e) {
     if (card.done) return;
-    const msg = { type: "review-end", id: card.ticket, end: e.end };
+    const msg = () => postEnd(card, e.end);
     if (e.end === "approved" || e.end === "kept") {
-      post2(msg);
+      msg();
       sinceApproval = 0;
       let r2;
       if (e.end === "kept" && card.previewed) {
@@ -13947,7 +14016,7 @@
     const p = card.previewed;
     if (p) {
       if (e.end === "edits-off" || !editsAllowedNow()) {
-        post2(msg);
+        msg();
         const r3 = landedResult({ ok: false, applied: p.result.applied, refused: "edits-off", error: "'Allow edits' was turned off while a preview of this write was on the canvas, so the preview stays applied (listed in `applied`); nothing was put back." }, card.landed);
         card.input.announce(r3, card.landed);
         finish2(card, r3);
@@ -13956,7 +14025,7 @@
       setState(card, "busy", "Putting the preview back\u2026");
       const back = await p.putBack();
       card.previewed = null;
-      post2(msg);
+      msg();
       if (back.failed) {
         const f = backFailed(back.failed, card);
         card.input.announce(f, card.landed);
@@ -13968,7 +14037,7 @@
       finish2(card, r2);
       return;
     }
-    post2(msg);
+    msg();
     const earlier = card.back && card.back.gone.length ? { ...refusal, error: (refusal.error || "") + " (A preview of it was on the canvas; " + backNote(card.back) + ".)" } : refusal;
     const r = landedResult(earlier, card.landed);
     card.input.announce(r, card.landed);
@@ -13982,6 +14051,7 @@
   function answerReview(id, action, reason) {
     const card = current3;
     if (!card || card.ticket !== id) return;
+    if (action === "apply" || action === "keep" || action === "reject") card.ending = true;
     void act(card, async () => {
       if (action === "apply" || action === "keep") {
         await end(card, card.previewed ? { end: "kept" } : { end: "approved" });
@@ -14003,12 +14073,15 @@
         }
         setState(card, "busy", "Drawing the before picture\u2026");
         const first2 = async () => {
+          if (card.ending || card.done) return false;
           try {
             await beforePicture(card);
           } catch (e) {
             console.error("[export] could not draw the before picture:", e);
           }
+          if (card.ending || card.done) return false;
           setState(card, "busy", "Putting it on the canvas\u2026");
+          return true;
         };
         let p;
         try {
@@ -14016,8 +14089,13 @@
         } catch (e2) {
           p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed };
         }
+        if (p === null) {
+          card.picture = null;
+          setState(card, "waiting");
+          return;
+        }
         if (!p.result.ok) {
-          post2({ type: "review-end", id: card.ticket, end: "failed" });
+          postEnd(card, "failed");
           const r = carryKept(p.result, { ...p.result, error: "The designer asked to preview this write on the canvas, and it failed: " + (p.result.error || "unknown error") });
           card.input.announce(r, p.landed);
           finish2(card, r);
@@ -14034,8 +14112,9 @@
           console.error("[export] could not select the preview:", e);
         }
         setState(card, "previewing", "On the canvas now \u2014 everyone in this file can see it. Keep it, or put it back.");
-        const made2 = p.result.applied.map((a) => a.id).filter((x) => typeof x === "string");
-        void act(card, () => afterPicture(card, made2, p));
+        const preview = p;
+        const pic = card.picture;
+        void act(card, () => afterPicture(card, preview.made || [], preview, pic));
         return;
       }
       if (!card.previewed) {
@@ -14046,7 +14125,7 @@
       const back = await card.previewed.putBack();
       card.previewed = null;
       if (back.failed) {
-        post2({ type: "review-end", id: card.ticket, end: "failed" });
+        postEnd(card, "failed");
         const f = backFailed(back.failed, card);
         card.input.announce(f, card.landed);
         finish2(card, f);
@@ -14081,7 +14160,7 @@
   }
   function endReviews(e) {
     const card = current3;
-    if (card) void act(card, () => end(card, { end: e }));
+    if (card) void endLater(card, { end: e });
   }
   function holdOf(holdMs) {
     return typeof holdMs === "number" && Number.isFinite(holdMs) ? Math.max(0, Math.min(REVIEW_HOLD_MAX_MS, holdMs)) : REVIEW_HOLD_MS;
@@ -14108,7 +14187,7 @@
       timer = setTimeout(() => {
         const i = card.waiters.indexOf(got);
         if (i >= 0) card.waiters.splice(i, 1);
-        if (!card.done && !card.waiters.length) card.idle = setTimeout(() => act(card, () => end(card, { end: "expired" })), REVIEW_IDLE_MS);
+        if (!card.done && !card.waiters.length) card.idle = setTimeout(() => endLater(card, { end: "expired" }), REVIEW_IDLE_MS);
         resolve(pending(card));
       }, holdMs);
     });
@@ -14122,7 +14201,7 @@
   async function answerTicket(ticket, holdMs, cancel) {
     const card = current3 && current3.ticket === ticket ? current3 : null;
     if (card && !card.done) {
-      if (cancel) void act(card, () => end(card, { end: "withdrawn" }));
+      if (cancel) void endLater(card, { end: "withdrawn" });
       return hold(card, holdMs);
     }
     const f = finished.get(ticket);
@@ -14137,30 +14216,29 @@
     throw new Error("No write is waiting under ticket '" + ticket + "' in this file: it ended more than " + Math.round(FINISHED_MS / 6e4) + " min ago, or the plugin window was closed or reloaded since (that drops a waiting card and applies nothing \u2014 a preview that was on the canvas stays). Read the file before sending the ops again.");
   }
   var side = (d) => d.png ? { png: d.png } : { note: NO_PICTURE[d.note || "failed"] };
-  function postPicture(card) {
-    const pic = card.picture;
-    if (!pic || card.done || current3 !== card) return;
+  function postPicture(card, pic = card.picture) {
+    if (!pic || pic !== card.picture || card.done || card.closed || current3 !== card) return;
     const rows = pic.ids.map((id) => ({ name: pic.names.get(id) || "", before: pic.before.get(id) || {}, after: pic.after.get(id) || {} }));
     const m = { type: "review-picture", id: card.ticket, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
     post2(m);
   }
   async function beforePicture(card) {
-    const ids = [];
-    for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
+    const ids = card.input.pictureIds ? card.input.pictureIds.slice() : [];
+    if (!card.input.pictureIds) for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
     const screens = await screensOf(ids);
     const pic = { kind: "preview", ids: screens.ids, names: /* @__PURE__ */ new Map(), before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: screens.more, seen: screens.all, drawing: true, putBack: false };
     card.picture = pic;
-    const drawn = await drawLayers(screens.ids, () => card.done);
+    const drawn = await drawLayers(screens.ids, () => card.done || card.ending);
     for (const d of drawn) {
       pic.names.set(d.id, d.name);
       pic.before.set(d.id, side(d));
     }
-    postPicture(card);
+    postPicture(card, pic);
   }
-  async function afterPicture(card, made2, preview) {
-    const pic = card.picture;
-    if (!pic || pic.kind !== "preview") return;
-    const moved = () => card.done || card.queued > 0 || card.previewed !== preview;
+  async function afterPicture(card, made2, preview, pic) {
+    if (!pic || pic.kind !== "preview" || card.picture !== pic) return;
+    const moved = () => card.done || card.queued > 0 || card.previewed !== preview || card.picture !== pic;
+    const own4 = new Set(made2);
     for (const id of made2) {
       let n = null;
       try {
@@ -14177,15 +14255,16 @@
         continue;
       }
       pic.ids.push(screen);
-      pic.before.set(screen, { note: NO_PICTURE.new });
+      pic.before.set(screen, { note: NO_PICTURE[own4.has(screen) ? "new" : "unplanned"] });
     }
     const drawn = await drawLayers(pic.ids, moved, pic.names);
+    if (card.picture !== pic) return;
     for (const d of drawn) {
       if (d.name) pic.names.set(d.id, d.name);
       pic.after.set(d.id, side(d));
     }
     pic.drawing = false;
-    postPicture(card);
+    postPicture(card, pic);
   }
   async function drawGoes(card, goes) {
     try {
@@ -14194,14 +14273,14 @@
       const pic = { kind: "goes", ids: picked.ids, names: picked.names, before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
       for (const id of picked.ids) pic.after.set(id, { note: goes.deleted.indexOf(id) >= 0 ? NO_PICTURE.deleted : NO_PICTURE.removed });
       card.picture = pic;
-      postPicture(card);
-      const drawn = await drawLayers(picked.ids, () => card.done || current3 !== card);
+      postPicture(card, pic);
+      const drawn = await drawLayers(picked.ids, () => card.done || card.closed || card.ending || current3 !== card);
       for (const d of drawn) {
         pic.names.set(d.id, d.name);
         pic.before.set(d.id, side(d));
       }
       pic.drawing = false;
-      postPicture(card);
+      postPicture(card, pic);
     } catch (e) {
       console.error("[export] could not draw what the write deletes:", e);
     }
@@ -16292,6 +16371,8 @@
           why: decision.reason,
           previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
           // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
+          // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
+          pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],
           goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => t.update ? removalsOf(t.update).map((n) => n.id) : []) },
           // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
           apply: (prior) => queueWork(async () => {
@@ -16299,11 +16380,13 @@
             return "card" in r ? notApplied() : r.result;
           }),
           preview: (prior, first2) => queueWork(async () => {
-            if (first2) await first2();
+            if (first2 && !await first2()) return null;
             const r = await runBatch(list, images, "preview", shown4, prior);
             if ("card" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }) };
             const changes2 = r.changes;
-            return { result: r.result, putBack: () => queueWork(() => putBack3(changes2)), landed: r.landed };
+            const made2 = [];
+            for (const c of changes2) if (c.owns) for (const n of c.owns) made2.push(n.id);
+            return { result: r.result, putBack: () => queueWork(() => putBack3(changes2)), landed: r.landed, made: made2 };
           }),
           announce
         });

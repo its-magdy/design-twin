@@ -407,6 +407,19 @@ check("a preview's picture: a row per screen, its before and after side by side 
   const freed = w.urls.freed.length === 3 && w.el("review-picture").hidden;
   return hiddenFirst && drawing && replaced && ignored && freed;
 })());
+check("the picture sits below the card's buttons (it never pushes Apply / Keep / Put back out of the window), with no scroll of its own", (() => {
+  const at = (x: string): number => html.indexOf('id="' + x + '"');
+  return at("review-picture") > at("review-putback") && at("review-picture") > at("review-apply") && at("review-picture") < html.indexOf("</div>\n<div id=\"progress\"")
+    && !/#review-picture-rows\s*\{[^}]*overflow/.test(html);
+})());
+check("while previewing, the card no longer says nothing changes until Apply; waiting again, it does", (() => {
+  const w = boot();
+  w.msg(card("rv-w-a", true));
+  w.msg({ type: "review-state", id: "rv-w-a", state: "previewing" });
+  const hid = w.el("review-wait").hidden;
+  w.msg({ type: "review-state", id: "rv-w-a", state: "waiting" });
+  return hid && !w.el("review-wait").hidden;
+})());
 check("what a delete takes: titled so, its after says it goes", (() => {
   const w = boot();
   w.msg(card("rv-g-a"));

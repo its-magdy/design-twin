@@ -82,9 +82,8 @@
   #review-details ol { margin: 4px 0 0 18px; padding: 0; max-height: 100px; overflow-y: auto; }
   #review-details summary { cursor: pointer; }
   /* The before/after picture (review.ts, decision 26): a row per screen, its before and after side by side. */
-  #review-picture { margin-bottom: 8px; }
+  #review-picture { margin-top: 8px; }
   #review-picture-title { font-size: 11px; font-weight: 600; margin-bottom: 4px; }
-  #review-picture-rows { max-height: 220px; overflow-y: auto; }
   .rv-pic { margin-bottom: 6px; }
   .rv-pic-name { display: block; font-size: 11px; overflow-wrap: anywhere; }
   .rv-pic-pair { display: flex; gap: 6px; }
@@ -119,7 +118,6 @@
   <ol id="review-lines"></ol>
   <button id="review-show-all" class="rv-show" hidden>Show all</button>
   <div id="review-shown" aria-live="polite"></div>
-  <div id="review-picture" hidden><div id="review-picture-title"></div><div id="review-picture-rows"></div></div>
   <details id="review-details"><summary>Details</summary><ol id="review-detail-lines"></ol></details>
   <div id="review-note" aria-live="polite"></div>
   <div id="review-wait"></div>
@@ -133,6 +131,8 @@
     <button id="review-keep" class="primary">Keep</button>
     <button id="review-putback">Put back</button>
   </div>
+  <!-- Below the buttons: a picture never pushes Apply / Keep / Put back out of the window. -->
+  <div id="review-picture" hidden><div id="review-picture-title"></div><div id="review-picture-rows"></div></div>
 </div>
 <div id="progress" hidden><div id="bar"></div></div>
 
@@ -417,6 +417,8 @@
       var pv = $("review-preview"); if (pv) pv.hidden = previewing || !reviewPreviewable;
       var pr = $("review-previewing"); if (pr) pr.hidden = !previewing;
       var rr = $("review-reason"); if (rr) rr.hidden = previewing;
+      // "Nothing changes until you apply it" is not true while a preview is in the file.
+      var rw2 = $("review-wait"); if (rw2) rw2.hidden = previewing;
       setReviewButtons(busy);
       var n = $("review-note"); if (n) n.textContent = note || "";
     }

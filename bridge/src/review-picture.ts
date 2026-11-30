@@ -21,6 +21,10 @@ export const TALL_RATIO = 3;
  *  many bytes: exportAsync cannot be cancelled, so the limits are checked between exports. */
 export const PICTURE_BUDGET_MS = 8000;
 export const PICTURE_BYTES_MAX = 8 * 1024 * 1024;
+/** The longest the drawing waits on one export (or its page loading); a later one is dropped when it comes. */
+export const PICTURE_EXPORT_MS = 4000;
+/** How often a wait on an export looks whether the card moved on (a Put back clicked): it stops waiting then. */
+export const PICTURE_POLL_MS = 50;
 
 /** The scale a `w`×`h` layer is exported at to fit the box; 0 when it has no area to draw. */
 export function pictureScale(w: number, h: number): number {
@@ -42,9 +46,10 @@ export function rankScreens(hits: readonly string[]): { ids: string[]; more: num
 }
 
 /** Why a side of a screen has no picture, in the card's words. */
-export type NoPicture = "new" | "deleted" | "removed" | "gone" | "hidden" | "empty" | "failed" | "over-budget" | "stopped";
+export type NoPicture = "new" | "unplanned" | "deleted" | "removed" | "gone" | "hidden" | "empty" | "failed" | "over-budget" | "stopped";
 export const NO_PICTURE: Record<NoPicture, string> = {
   new: "New — not in the file before",
+  unplanned: "Not drawn before the preview",
   deleted: "Deleted — only Undo in Figma brings it back",
   removed: "Removed by the re-send",
   gone: "Not in the file any more",

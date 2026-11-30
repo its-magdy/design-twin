@@ -733,28 +733,41 @@ screens.
     are drawn, `figma-plugin/src/review.ts`.
     - **What is pictured: screens.** A changed layer is drawn as the screen it is on, the top layer holding it on its page
       or in its section, so the change is seen in place. A scrolling page (more than 3 times as tall as wide) is drawn
-      by the largest layer within it that holds the change and is not. The screens holding the most changed layers come
-      first (a source edit's: the most following layers), at most 4; the rest are counted ("+26 more not pictured").
+      by the largest layer within it that holds the change and is not. The layers counted are every existing layer the
+      batch changes (a source edit's: every following layer) and the layer each move lands in, not only the ones Show me
+      selects (it keeps 200 a line); the screens holding the most of them come first, at most 4, and the rest are
+      counted ("+26 more not pictured").
     - **A preview is drawn twice.** When the designer clicks Preview on canvas, the before is drawn inside the preview's
       own run, right before the batch applies (the card says "Drawing the before picture…"). Once the card shows Keep /
       Put back, the same screens are drawn again as the preview landed, as an action of the card's own: Keep and Put back
       are live while it draws, and a click stops it from starting another export (exportAsync cannot be cancelled), so
-      an after never shows the file put back. Each side is a row per screen, Before | After. A new frame has no before
-      ("New — not in the file before"); its screen is added after the ones the before found. The pair stays after Put
+      an after never shows the file put back. A preview not yet on the canvas when an answer, a withdrawal or an
+      expiry is queued is not put there at all: the before stops, nothing lands, and the card ends as asked. Each side is
+      a row per screen, Before | After. A new frame has no before ("New — not in the file before"); its screen is added
+      after the ones the before found. Only a screen the preview made is called new; one it did not make that the before
+      missed says "Not drawn before the preview". Each preview's after belongs to it: one still queued when a second
+      preview has begun draws nothing. The pair stays after Put
       back, titled as previewed: Apply resolves the batch again against the file as it is then, so the picture is what
       the preview was, not a promise. A second preview draws a new pair.
     - **What goes.** A card that offers no preview because the batch deletes layers or a keyed re-send removes them draws
       each delete's layer (the deletes first, then the removals; at most 4, the rest counted) as it is now when the card
       opens, its after "Deleted — only Undo in Figma brings it back" ("Removed by the re-send"). It is drawn beside the
-      card's actions, never before them: an Apply or Reject is not held up, and once the card ends nothing more of it is
-      posted.
-    - **Limits.** Each layer is exported to fit 560×800 px (shown at half that), never more than twice its size. One
-      side stops starting exports after 8 s or 8 MB; what is left says it is over the limit. Each layer is looked up
-      again right before it is drawn: one the designer deleted meanwhile says "Not in the file any more", a hidden one
+      card's actions, never before them: an Apply or Reject is not held up, and once the window is told the card ended
+      (an Apply says so before the batch has run) nothing more of it is drawn or posted.
+    - **Limits.** Each layer is exported to fit 560×800 px (shown at half that) by the size it draws at (its render
+      bounds when Figma has them: a line's stroke, a shadow), never more than twice its size. One side stops starting
+      exports after 8 s, and keeps no picture that would take it past 8 MB; what is left says it is over the limit.
+      exportAsync cannot be cancelled, so the drawing waits on one export (or its page loading) at most 4 s, and stops
+      waiting within 50 ms once the card moves on (a Put back clicked): the export left running is dropped when it ends,
+      and the Put back is not held up by it. Each layer is looked up again right before it is drawn, and again once its
+      page is loaded: one the designer deleted meanwhile says "Not in the file any more", a hidden one
       "Hidden", one with no area "Too small to draw", one Figma refuses "Figma could not draw it"; a layer on another page
       is drawn once its page is loaded, without switching pages.
     - **The window closing mid-drawing** leaves nothing behind: drawing reads only. A preview already in the file then
       stays as applied, as decision 18 says; one whose before was still being drawn had not been applied yet.
+    - **In the window** the picture sits below the card's buttons, so it never pushes Apply, Keep or Put back out of
+      view, and scrolls with the window. While a preview is on the canvas the card no longer says nothing changes
+      until Apply (found live).
     - **Cost.** The PNGs go from the plugin's main thread to its window only, through `postMessage` (shown through
       `blob:` URLs, freed when the picture is replaced or the card ends). Nothing reaches the agent: the reply, the
       ticket and the tool's description are unchanged, so the write-cost baseline is too.
