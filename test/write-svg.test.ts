@@ -58,6 +58,18 @@ function loaderCases(): void {
   const frag = load([{ op: "createTree", tree: { name: "S", fragments: { icon: { svgFile: "icons/check.svg" } }, children: [{ use: "icon" }, { name: "F", children: [{ svgFile: "icons/check.svg" }] }] } }]);
   const ft = "error" in frag ? null : (frag.ops[0]?.tree as { fragments: { icon: { svg?: string } }; children: Array<{ children?: Array<{ svg?: string }> }> });
   check("a fragment's node and a nested one are read too", ft !== null && ft.fragments.icon.svg === ICON && ft.children[1]?.children?.[0]?.svg === ICON);
+  // A component set's template, a row's edits and a fragment use's edits hold node fields too.
+  const set = load([{ op: "createTree", tree: { type: "COMPONENT_SET", name: "B", columns: ["Size"],
+    variant: { children: [{ name: "Icon", svgFile: "icons/check.svg" }] },
+    rows: [["md"], ["sm", { edits: { Icon: { svgFile: "icons/check.svg" } } }]],
+    props: { svgFile: "a property, not a node" } } }]);
+  const st = "error" in set ? null : (set.ops[0]?.tree as { variant: { children: Array<{ svg?: string }> }; rows: unknown[][]; props: Record<string, unknown> });
+  const rowEdit = st ? (st.rows[1]?.[1] as { edits: { Icon: { svg?: string } } } | undefined) : undefined;
+  check("a set's `variant` template and a row's `edits` are read; a property is left alone", st !== null && st.variant.children[0]?.svg === ICON && rowEdit?.edits.Icon.svg === ICON && st.props.svg === undefined);
+  const use = load([{ op: "createTree", tree: { name: "S", fragments: { card: { children: [{ name: "Icon", svg: ICON }] } }, children: [{ use: "card", edits: { Icon: { svg: undefined, svgFile: "icons/check.svg" } } }] } }]);
+  const ue = "error" in use ? null : (use.ops[0]?.tree as { children: Array<{ edits: { Icon: { svg?: string } } }> });
+  check("a fragment use's `edits` are read", ue !== null && ue.children[0]?.edits.Icon.svg === ICON);
+  check("a bad file in a set's template is refused by its path", err(load([{ op: "createTree", tree: { type: "COMPONENT_SET", name: "B", variant: { children: [{ svgFile: "icons/none.svg" }] } } }])).includes("ops[0].tree.variant.children[0].svgFile: no file"));
   check("both `svg` and `svgFile`: refused by path", err(load([tree({ svg: ICON, svgFile: "icons/check.svg" })])).includes("ops[0].tree.children[0]: gives both `svg` and `svgFile`"));
   check("a missing file: refused", /ops\[0\]\.tree\.children\[0\]\.svgFile: no file at .*none\.svg/.test(err(load([tree({ svgFile: "icons/none.svg" })]))));
   check("a path outside the directory: refused", err(load([tree({ svgFile: "../x.svg" })])).includes("must stay inside the directory"));

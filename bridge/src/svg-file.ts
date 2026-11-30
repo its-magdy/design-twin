@@ -24,40 +24,35 @@ export interface SvgRecord { file: string; w: number | null; h: number | null; c
 const SVG_WORDS = { noun: "an SVG file", inside: "an SVG file", retry: "write again" };
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** `node` with every SVG node at or below it (its `children`, a root's `fragments`) that `fn` gives a new node for
- *  replaced; the objects and lists on the way are copied, the rest shared. */
-function mapNodes(node: unknown, at: string, fn: (n: Record<string, unknown>, path: string) => Record<string, unknown> | null): unknown {
-  if (!isObj(node)) return node;
-  let out: Record<string, unknown> | null = fn(node, at);
-  const base = out || node;
-  const put = (k: string, v: unknown): void => {
+/** `v` with every object at or below it that `fn` gives a new object for replaced (each object is offered, then its
+ *  fields are walked: a node's `children`, a root's `fragments` and a set's `variant`, a row of a variant table, a
+ *  fragment use's or a row's `edits` — wherever a node or a node's fields can be); the objects and lists on the way are
+ *  copied, the rest shared. A path is the spec's own (`.children[1]`, `.rows[2][1]`, `.edits["Icon"]`). */
+/** A node's fields whose values are never a node nor a node's fields: not walked (a property named `svg` is a value). */
+const VALUE_FIELDS = ["props", "tokens", "styles", "font", "runs", "fills", "strokes", "layout", "box", "renderBox", "sizeLimits", "radius", "propRefs", "columns"];
+function mapNodes(v: unknown, at: string, fn: (n: Record<string, unknown>, path: string) => Record<string, unknown> | null): unknown {
+  if (Array.isArray(v)) {
+    let list: unknown[] | null = null;
+    v.forEach((c, i) => {
+      const next = mapNodes(c, at + "[" + i + "]", fn);
+      if (next !== c) { if (!list) list = v.slice(); list[i] = next; }
+    });
+    return list || v;
+  }
+  if (!isObj(v)) return v;
+  const self = fn(v, at);
+  const base = self || v;
+  let out: Record<string, unknown> | null = self;
+  for (const k of Object.keys(base)) {
+    const f = base[k];
+    if ((!isObj(f) && !Array.isArray(f)) || VALUE_FIELDS.indexOf(k) >= 0) continue;
+    const next = mapNodes(f, at + (/^[A-Za-z_$][\w$]*$/.test(k) ? "." + k : "[" + JSON.stringify(k) + "]"), fn);
+    if (next === f) continue;
     if (!out) out = { ...base };
     // Own properties, whatever the key ("__proto__" is the check's to refuse, not a prototype here).
-    Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
-  };
-  const kids = base.children;
-  if (Array.isArray(kids)) {
-    let list: unknown[] | null = null;
-    kids.forEach((c, i) => {
-      const next = mapNodes(c, at + ".children[" + i + "]", fn);
-      if (next !== c) { if (!list) list = kids.slice(); list[i] = next; }
-    });
-    if (list) put("children", list);
+    Object.defineProperty(out, k, { value: next, enumerable: true, writable: true, configurable: true });
   }
-  const frags = base.fragments;
-  if (isObj(frags)) {
-    let copy: Record<string, unknown> | null = null;
-    for (const k of Object.keys(frags)) {
-      const f = frags[k];
-      const next = mapNodes(f, at + ".fragments[" + JSON.stringify(k) + "]", fn);
-      if (next !== f) {
-        if (!copy) copy = { ...frags };
-        Object.defineProperty(copy, k, { value: next, enumerable: true, writable: true, configurable: true });
-      }
-    }
-    if (copy) put("fragments", copy);
-  }
-  return out || node;
+  return out || v;
 }
 
 /**
