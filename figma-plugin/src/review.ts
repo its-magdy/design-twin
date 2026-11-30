@@ -151,13 +151,18 @@ export interface CardInput {
   goes?: { deleted: string[]; removed: string[] };
   /** every existing layer the batch changes or moves into (uncapped, unlike `shows`): a preview pictures their screens */
   pictureIds?: string[];
+  /** every layer the batch moves; `pictureOwn`, the ones it moves onto a page or into a section (a screen of their own
+   *  after: pictured as one before too) */
+  moved?: string[];
+  pictureOwn?: string[];
   /** apply the batch, resolved again against the file as it is now (a scheduled run of its own). `prior`: what the
    *  card's previews landed (Card.landed), which a refusal or failure of this run says too */
   apply(prior: Landed): Promise<WriteResult>;
   /** apply it as a preview: the result, how to put it back, and what it and the previews before it added that nothing
    *  puts back (`prior`, as for apply). `first` runs in the preview's own run, before anything of it lands (the before
-   *  picture); when it answers false nothing runs, and the answer is null. `made`: the ids of every layer it made */
-  preview(prior: Landed, first?: () => Promise<boolean>): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed; made?: string[] } | null>;
+   *  picture); when it answers false nothing runs, and the answer is null — as when `go` answers false once the batch
+   *  resolved again, before anything of it touches the file. `made`: the ids of every layer it made */
+  preview(prior: Landed, hooks?: { first: () => Promise<boolean>; go: () => boolean }): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed; made?: string[] } | null>;
   /** say what a batch came to (writes.ts announce: Figma's toast and the window's status line) */
   announce(r: WriteResult, landed?: Landed): void;
 }
@@ -382,7 +387,7 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
       // One that throws ends the card as a failed preview (else the card stayed on "Putting it on the canvas…").
       let p: Awaited<ReturnType<CardInput["preview"]>>;
       // It is given what the card's earlier previews landed (their put-backs left it): a refusal of this one says it too.
-      try { p = await card.input.preview(card.landed, first); } catch (e2) { p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed }; }
+      try { p = await card.input.preview(card.landed, { first, go: () => !card.ending && !card.done }); } catch (e2) { p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed }; }
       // Not run: the card ends with the action queued behind this one.
       if (p === null) { card.picture = null; setState(card, "waiting"); return; }
       if (!p.result.ok) {
@@ -548,7 +553,7 @@ function postPicture(card: Card, pic: Picture | null = card.picture): void {
 async function beforePicture(card: Card): Promise<void> {
   const ids: string[] = card.input.pictureIds ? card.input.pictureIds.slice() : [];
   if (!card.input.pictureIds) for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
-  const screens = await screensOf(ids);
+  const screens = await screensOf(ids, () => card.done || card.ending, card.input.pictureOwn || []);
   const pic: Picture = { kind: "preview", ids: screens.ids, names: new Map(), before: new Map(), after: new Map(), more: screens.more, seen: screens.all, drawing: true, putBack: false };
   card.picture = pic;
   const drawn = await drawLayers(screens.ids, () => card.done || card.ending);
@@ -564,7 +569,9 @@ async function afterPicture(card: Card, made: readonly string[], preview: Card["
   // A Put back (or a second preview) that ran before this: the file is no longer as that preview left it.
   const moved = (): boolean => card.done || card.queued > 0 || card.previewed !== preview || card.picture !== pic;
   const own = new Set(made);
-  for (const id of made) {
+  // What it made, and what it moved (a layer moved onto a page is a screen of its own now).
+  for (const id of [...made, ...(card.input.moved || [])]) {
+    if (moved()) break;
     let n: BaseNode | null = null;
     try { n = await nodeById(id); } catch { n = null; }
     if (!n || n.type === "PAGE" || n.type === "DOCUMENT") continue;

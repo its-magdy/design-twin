@@ -412,13 +412,16 @@ check("the picture sits below the card's buttons (it never pushes Apply / Keep /
   return at("review-picture") > at("review-putback") && at("review-picture") > at("review-apply") && at("review-picture") < html.indexOf("</div>\n<div id=\"progress\"")
     && !/#review-picture-rows\s*\{[^}]*overflow/.test(html);
 })());
-check("while previewing, the card no longer says nothing changes until Apply; waiting again, it does", (() => {
+check("while previewing or being put back, the card no longer says nothing changes until Apply; waiting again, it does", (() => {
   const w = boot();
   w.msg(card("rv-w-a", true));
   w.msg({ type: "review-state", id: "rv-w-a", state: "previewing" });
   const hid = w.el("review-wait").hidden;
+  // Put back clicked: busy while the preview is still in the file.
+  w.msg({ type: "review-state", id: "rv-w-a", state: "busy" });
+  const busy = w.el("review-wait").hidden;
   w.msg({ type: "review-state", id: "rv-w-a", state: "waiting" });
-  return hid && !w.el("review-wait").hidden;
+  return hid && busy && !w.el("review-wait").hidden;
 })());
 check("what a delete takes: titled so, its after says it goes", (() => {
   const w = boot();

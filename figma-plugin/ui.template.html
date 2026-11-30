@@ -417,8 +417,9 @@
       var pv = $("review-preview"); if (pv) pv.hidden = previewing || !reviewPreviewable;
       var pr = $("review-previewing"); if (pr) pr.hidden = !previewing;
       var rr = $("review-reason"); if (rr) rr.hidden = previewing;
-      // "Nothing changes until you apply it" is not true while a preview is in the file.
-      var rw2 = $("review-wait"); if (rw2) rw2.hidden = previewing;
+      // "Nothing changes until you apply it" holds only while the card waits: not while a preview is in the file, nor
+      // while it is being put back or applied.
+      var rw2 = $("review-wait"); if (rw2) rw2.hidden = state !== "waiting";
       setReviewButtons(busy);
       var n = $("review-note"); if (n) n.textContent = note || "";
     }

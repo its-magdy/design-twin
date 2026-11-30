@@ -13626,6 +13626,7 @@
   var TALL_RATIO = 3;
   var PICTURE_BUDGET_MS = 8e3;
   var PICTURE_BYTES_MAX = 8 * 1024 * 1024;
+  var PICTURE_SCAN_MS = 4e3;
   var PICTURE_EXPORT_MS = 4e3;
   var PICTURE_POLL_MS = 50;
   function pictureScale(w, h) {
@@ -13654,7 +13655,6 @@
   };
 
   // src/review-picture.ts
-  var LOOK_CAP = 2e3;
   var isScene = (n) => !!n && n.type !== "PAGE" && n.type !== "DOCUMENT";
   function screenOf(n) {
     const chain = [n];
@@ -13669,23 +13669,36 @@
     }
     return n;
   }
-  async function screensOf(ids) {
+  async function screensOf(ids, stop, own4 = []) {
     const hits = [];
     const looked = /* @__PURE__ */ new Set();
-    for (const id of ids) {
-      if (looked.has(id)) continue;
-      if (looked.size >= LOOK_CAP) break;
-      looked.add(id);
+    const start = Date.now();
+    const look = async (id) => {
       let n = null;
       try {
         n = await nodeById(id);
       } catch {
         n = null;
       }
-      if (isScene(n)) hits.push(screenOf(n).id);
+      return isScene(n) ? n : null;
+    };
+    for (const id of ids) {
+      if (looked.has(id)) continue;
+      if (stop() || Date.now() - start > PICTURE_SCAN_MS) break;
+      looked.add(id);
+      const n = await look(id);
+      if (n) hits.push(screenOf(n).id);
+    }
+    for (const id of own4) {
+      if (stop()) break;
+      if (await look(id)) hits.push(id);
     }
     const all = [];
-    for (const h of hits) if (all.indexOf(h) < 0) all.push(h);
+    const seen = /* @__PURE__ */ new Set();
+    for (const h of hits) if (!seen.has(h)) {
+      seen.add(h);
+      all.push(h);
+    }
     return { ...rankScreens(hits), all };
   }
   async function layersOf2(ids) {
@@ -13722,31 +13735,33 @@
   function within2(p, stop, ms) {
     return new Promise((resolve, reject) => {
       let over = false;
+      let timer;
       const started = Date.now();
-      const done = () => {
+      const late = () => stop() || Date.now() - started >= ms;
+      const settle = () => {
         over = true;
+        if (timer !== void 0) clearTimeout(timer);
       };
       const look = () => {
+        timer = void 0;
         if (over) return;
-        if (stop() || Date.now() - started >= ms) {
-          done();
+        if (late()) {
+          settle();
           resolve(null);
           return;
         }
-        setTimeout(look, PICTURE_POLL_MS);
+        timer = setTimeout(look, PICTURE_POLL_MS);
       };
       p.then((v) => {
-        if (!over) {
-          done();
-          resolve(v);
-        }
+        if (over) return;
+        settle();
+        resolve(late() ? null : v);
       }, (e) => {
-        if (!over) {
-          done();
-          reject(e);
-        }
+        if (over) return;
+        settle();
+        reject(e);
       });
-      setTimeout(look, PICTURE_POLL_MS);
+      timer = setTimeout(look, PICTURE_POLL_MS);
     });
   }
   function drawnSize(n) {
@@ -13760,13 +13775,17 @@
     const look = async (id) => {
       let n = null;
       try {
-        n = await nodeById(id);
+        n = await within2(nodeById(id), stop, PICTURE_EXPORT_MS);
       } catch {
         n = null;
       }
       return isScene(n) ? n : null;
     };
     for (const id of ids) {
+      if (stop()) {
+        out.push({ id, name: names.get(id) || "", note: "stopped" });
+        continue;
+      }
       let n = await look(id);
       const name = n ? n.name : names.get(id) || "";
       const no = (note) => {
@@ -14085,7 +14104,7 @@
         };
         let p;
         try {
-          p = await card.input.preview(card.landed, first2);
+          p = await card.input.preview(card.landed, { first: first2, go: () => !card.ending && !card.done });
         } catch (e2) {
           p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed };
         }
@@ -14225,7 +14244,7 @@
   async function beforePicture(card) {
     const ids = card.input.pictureIds ? card.input.pictureIds.slice() : [];
     if (!card.input.pictureIds) for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
-    const screens = await screensOf(ids);
+    const screens = await screensOf(ids, () => card.done || card.ending, card.input.pictureOwn || []);
     const pic = { kind: "preview", ids: screens.ids, names: /* @__PURE__ */ new Map(), before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: screens.more, seen: screens.all, drawing: true, putBack: false };
     card.picture = pic;
     const drawn = await drawLayers(screens.ids, () => card.done || card.ending);
@@ -14239,7 +14258,8 @@
     if (!pic || pic.kind !== "preview" || card.picture !== pic) return;
     const moved = () => card.done || card.queued > 0 || card.previewed !== preview || card.picture !== pic;
     const own4 = new Set(made2);
-    for (const id of made2) {
+    for (const id of [...made2, ...card.input.moved || []]) {
+      if (moved()) break;
       let n = null;
       try {
         n = await nodeById(id);
@@ -16198,12 +16218,13 @@
   async function submitWrites(ops, images) {
     const list = Array.isArray(ops) ? ops : [];
     const r = await runBatch(list, images, "submit", NO_EXPECT);
+    if ("skipped" in r) return { done: notApplied() };
     return "card" in r ? r : { done: r.result };
   }
   var landedOf = (out) => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
   var NO_EXPECT = /* @__PURE__ */ new Map();
-  async function runBatch(list, images, mode, expect, prior) {
-    const out = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
+  async function runBatch(list, images, mode, expect, prior, go) {
+    const out = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior, go };
     const landed = () => landedOf(out);
     if (list.length) commitUndo();
     let r;
@@ -16215,6 +16236,7 @@
     }
     if (list.length) commitUndo();
     if ("card" in r) return r;
+    if (out.skipped) return { skipped: true };
     const all = landed();
     r = landedResult(r, all);
     if (mode !== "preview" && list.length) announce(r, all);
@@ -16373,15 +16395,18 @@
           // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
           // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
           pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],
+          moved: [...structure.moves.values()].map((m) => m.node.id),
+          pictureOwn: [...structure.moves.values()].filter((m) => m.parent.type === "PAGE" || m.parent.type === "SECTION").map((m) => m.node.id),
           goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => t.update ? removalsOf(t.update).map((n) => n.id) : []) },
           // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
           apply: (prior) => queueWork(async () => {
             const r = await runBatch(list, images, "approved", shown4, prior);
-            return "card" in r ? notApplied() : r.result;
+            return "card" in r || "skipped" in r ? notApplied() : r.result;
           }),
-          preview: (prior, first2) => queueWork(async () => {
-            if (first2 && !await first2()) return null;
-            const r = await runBatch(list, images, "preview", shown4, prior);
+          preview: (prior, hooks) => queueWork(async () => {
+            if (hooks && !await hooks.first()) return null;
+            const r = await runBatch(list, images, "preview", shown4, prior, hooks ? hooks.go : void 0);
+            if ("skipped" in r) return null;
             if ("card" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }) };
             const changes2 = r.changes;
             const made2 = [];
@@ -16392,6 +16417,10 @@
         });
         return { card };
       }
+    }
+    if (out.go && !out.go()) {
+      out.skipped = true;
+      return { ok: false, applied, error: "not previewed: the review ended first" };
     }
     let madeImages = [];
     if (imgs.pending.length) {

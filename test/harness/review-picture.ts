@@ -31,10 +31,12 @@ function describe(n: FakeNode): string {
 }
 /** Give every layer looked up an exportAsync (the fake has none): it records the call and "draws" the layer, padded to
  *  `bytes` when asked, after `wait` when given. */
-function drawable(w: World, opts: { bytes?: number; wait?: () => Promise<void> } = {}): { draws: Array<{ name: string; scale: number }> } {
+function drawable(w: World, opts: { bytes?: number; wait?: () => Promise<void>; lookup?: (id: string) => Promise<void> | undefined } = {}): { draws: Array<{ name: string; scale: number }> } {
   const draws: Array<{ name: string; scale: number }> = [];
   const orig = w.figma.getNodeByIdAsync.bind(w.figma);
   w.figma.getNodeByIdAsync = async (x: string) => {
+    const held = opts.lookup ? opts.lookup(x) : undefined;
+    if (held) await held;
     const n = await orig(x);
     if (n && typeof n.exportAsync !== "function") {
       n.exportAsync = async (s: { constraint?: { value?: number } }) => {
@@ -300,5 +302,88 @@ export const cases: Case[] = [{
     const r = await one.reply;
     await tick(() => false);
     ok("[PICTURE-GOES] applied while drawing: the delete ran, and no picture is posted after the card went", r.ok === true && pictures(w, ended).length === 0);
+  },
+}, {
+  name: "Picture: a withdrawal while the batch resolves again for its preview (the before drawn) still lands nothing",
+  async run() {
+    const w = await reviewed();
+    const screen = make(w, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+    // Once the before is drawn, the next lookup of a row (the batch resolving again) is held.
+    const g = gate(), g0 = gate();
+    let drawn = false, held = false;
+    const { draws } = drawable(w, { wait: () => g0.p, lookup: (x) => (drawn && x === id(rows[0] as FakeNode) ? ((held = true), g.p) : undefined) });
+    const from = w.posted.length;
+    const sent = w.send({ type: "bridge", id: "wr1", cmd: "write", args: { ops: rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), holdMs: 0 } });
+    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "wr1"));
+    await sent;
+    const card = w.posted.slice(from).find((m) => m.type === "review");
+    answer(w, card, "preview");
+    await tick(() => draws.length === 1);
+    drawn = true;
+    g0.open();
+    await tick(() => held);
+    const cancel = w.send({ type: "bridge", id: "wr2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
+    await tick(() => false);
+    g.open();
+    await cancel;
+    await tick(() => w.posted.some((m) => m.type === "bridge-result" && m.id === "wr2"));
+    const r = w.posted.find((m) => m.type === "bridge-result" && m.id === "wr2");
+    const said = JSON.stringify(r?.result);
+    ok(`[PICTURE] withdrawn while it resolved: refused unreviewed, nothing landed, nothing to put back (${said.slice(0, 140)})`,
+      held && /unreviewed/.test(said) && !/put back|preview of it/i.test(said) && rows.every((x) => x.opacity === 1 || x.opacity === undefined));
+  },
+}, {
+  name: "Picture: a slow lookup of a screen for the after does not hold up Put back; a layer moved onto the page is pictured as its own screen",
+  async run() {
+    const w = await reviewed();
+    const screen = make(w, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+    const g = gate(), g0 = gate();
+    let after = false;
+    const { draws } = drawable(w, { wait: () => g0.p, lookup: (x) => (after && x === id(screen) ? g.p : undefined) });
+    const { reply, card, from } = await carded(w, rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })));
+    answer(w, card, "preview");
+    await tick(() => draws.length === 1);
+    after = true;
+    g0.open();
+    await tick(() => w.posted.slice(from).some((m) => m.type === "review-state" && m.state === "previewing"));
+    answer(w, card, "put-back");
+    for (let i = 0; i < 40 && !rows.every((x) => x.opacity === 1); i++) await new Promise((res) => setTimeout(res, 25));
+    ok("[PICTURE] Put back is done while the after's lookup of its screen still waits", rows.every((x) => x.opacity === 1 || x.opacity === undefined));
+    g.open();
+    answer(w, card, "reject");
+    await reply;
+    // A row moved out of its screen onto the page: drawn before (inside the screen) and after (on its own).
+    const w2 = await reviewed();
+    const s2 = make(w2, "Screen", [375, 812]);
+    const rows2 = Array.from({ length: 27 }, (_, i) => make(w2, "Row " + (i + 1), [375, 20], s2));
+    drawable(w2);
+    const mover = rows2[26] as FakeNode;
+    const two = await carded(w2, [...rows2.slice(0, 26).map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), { op: "move", nodeId: id(mover), parentId: String(w2.figma.currentPage.id) }]);
+    answer(w2, two.card, "preview");
+    await tick(() => lastPicture(w2, two.from)?.drawing === false);
+    const fin = lastPicture(w2, two.from);
+    const row = fin?.rows?.find((r) => r.name === "Row 27");
+    ok(`[PICTURE] the layer moved onto the page has its own row, drawn before and after (${JSON.stringify((fin?.rows ?? []).map((r) => r.name))})`,
+      !!row && /^Row 27:/.test(read(row.before)) && /^Row 27:/.test(read(row.after)));
+    answer(w2, two.card, "reject");
+    await two.reply;
+  },
+}, {
+  name: "Picture: every changed layer is ranked, however many (2,001 screens of one, then one of 10)",
+  async run() {
+    const w = await reviewed();
+    const singles = Array.from({ length: 2001 }, (_, i) => make(w, "One " + (i + 1), [100, 100]));
+    const big = make(w, "Big", [375, 812]);
+    const kids = [...singles.map((x, i) => make(w, "Kid " + i, [10, 10], x)), ...Array.from({ length: 10 }, (_, i) => make(w, "Big kid " + i, [10, 10], big))];
+    drawable(w);
+    const two = await carded(w, kids.map((k): WriteOp => ({ op: "patch", nodeId: id(k), set: { opacity: 0.5 } })));
+    answer(w, two.card, "preview");
+    await tick(() => lastPicture(w, two.from)?.drawing === false);
+    const fin = lastPicture(w, two.from);
+    ok(`[PICTURE] the screen with the most changed layers is first past 2,000 layers (${fin?.rows?.[0]?.name}, +${fin?.more})`, fin?.rows?.[0]?.name === "Big" && fin.more === 1998);
+    answer(w, two.card, "reject");
+    await two.reply;
   },
 }];

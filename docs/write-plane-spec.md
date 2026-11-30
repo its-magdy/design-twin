@@ -735,14 +735,16 @@ screens.
       or in its section, so the change is seen in place. A scrolling page (more than 3 times as tall as wide) is drawn
       by the largest layer within it that holds the change and is not. The layers counted are every existing layer the
       batch changes (a source edit's: every following layer) and the layer each move lands in, not only the ones Show me
-      selects (it keeps 200 a line); the screens holding the most of them come first, at most 4, and the rest are
-      counted ("+26 more not pictured").
+      selects (it keeps 200 a line), each looked up once, for at most 4 s; the screens holding the most of them come
+      first, at most 4, and the rest are counted ("+26 more not pictured"). A layer moved onto a page or into a section
+      is a screen of its own after the move, so it is pictured as one before it too.
     - **A preview is drawn twice.** When the designer clicks Preview on canvas, the before is drawn inside the preview's
       own run, right before the batch applies (the card says "Drawing the before picture…"). Once the card shows Keep /
       Put back, the same screens are drawn again as the preview landed, as an action of the card's own: Keep and Put back
       are live while it draws, and a click stops it from starting another export (exportAsync cannot be cancelled), so
       an after never shows the file put back. A preview not yet on the canvas when an answer, a withdrawal or an
-      expiry is queued is not put there at all: the before stops, nothing lands, and the card ends as asked. Each side is
+      expiry is queued is not put there at all: the before stops, and the preview's run asks again once the batch has
+      resolved, right before its first change to the file; nothing lands, and the card ends as asked. Each side is
       a row per screen, Before | After. A new frame has no before ("New — not in the file before"); its screen is added
       after the ones the before found. Only a screen the preview made is called new; one it did not make that the before
       missed says "Not drawn before the preview". Each preview's after belongs to it: one still queued when a second
@@ -759,15 +761,15 @@ screens.
       exports after 8 s, and keeps no picture that would take it past 8 MB; what is left says it is over the limit.
       exportAsync cannot be cancelled, so the drawing waits on one export (or its page loading) at most 4 s, and stops
       waiting within 50 ms once the card moves on (a Put back clicked): the export left running is dropped when it ends,
-      and the Put back is not held up by it. Each layer is looked up again right before it is drawn, and again once its
+      and the Put back is not held up by it. A layer's lookup is waited on the same way. Each layer is looked up again right before it is drawn, and again once its
       page is loaded: one the designer deleted meanwhile says "Not in the file any more", a hidden one
       "Hidden", one with no area "Too small to draw", one Figma refuses "Figma could not draw it"; a layer on another page
       is drawn once its page is loaded, without switching pages.
     - **The window closing mid-drawing** leaves nothing behind: drawing reads only. A preview already in the file then
       stays as applied, as decision 18 says; one whose before was still being drawn had not been applied yet.
     - **In the window** the picture sits below the card's buttons, so it never pushes Apply, Keep or Put back out of
-      view, and scrolls with the window. While a preview is on the canvas the card no longer says nothing changes
-      until Apply (found live).
+      view, and scrolls with the window. The card says nothing changes until Apply only while it waits: not while a
+      preview is on the canvas, being put back, or applied (found live).
     - **Cost.** The PNGs go from the plugin's main thread to its window only, through `postMessage` (shown through
       `blob:` URLs, freed when the picture is replaced or the card ends). Nothing reaches the agent: the reply, the
       ticket and the tool's description are unchanged, so the write-cost baseline is too.

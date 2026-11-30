@@ -21,6 +21,8 @@ export const TALL_RATIO = 3;
  *  many bytes: exportAsync cannot be cancelled, so the limits are checked between exports. */
 export const PICTURE_BUDGET_MS = 8000;
 export const PICTURE_BYTES_MAX = 8 * 1024 * 1024;
+/** The longest a preview's before looks for the screens its layers are on (each layer looked up once). */
+export const PICTURE_SCAN_MS = 4000;
 /** The longest the drawing waits on one export (or its page loading); a later one is dropped when it comes. */
 export const PICTURE_EXPORT_MS = 4000;
 /** How often a wait on an export looks whether the card moved on (a Put back clicked): it stops waiting then. */

@@ -347,6 +347,7 @@ export type Submitted = { done: WriteResult } | { card: Card };
 export async function submitWrites(ops: WriteOp[], images?: ImageTable): Promise<Submitted> {
   const list = Array.isArray(ops) ? ops : [];
   const r = await runBatch(list, images, "submit", NO_EXPECT);
+  if ("skipped" in r) return { done: notApplied() };
   return "card" in r ? r : { done: r.result };
 }
 
@@ -354,7 +355,7 @@ export async function submitWrites(ops: WriteOp[], images?: ImageTable): Promise
 type Mode = "submit" | "approved" | "preview";
 /** What a run leaves beside its result: the changes it made (a preview puts them back) and the existing layers it
  *  counted for the review (review-policy.ts); what it landed, and what the card's earlier previews had (`prior`). */
-interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: Landed | undefined }
+interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: Landed | undefined; go?: (() => boolean) | undefined; skipped?: boolean }
 /** What is in the file from this batch besides its changes: what its run landed, and what earlier previews of it had. */
 const landedOf = (out: RunOut): Landed => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
 /** What a card showed of each patchWhere op's matches (op index → its token and the selection it looked in, rules.ts): on
@@ -364,12 +365,14 @@ const NO_EXPECT: Expect = new Map();
 
 // `prior`: what the card's earlier previews of this batch landed (review.ts card.landed), which their put-backs left in
 // the file: a refusal or failure of this run says it, as it says what this run landed itself.
-async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: Mode, expect: Expect, prior?: Landed): Promise<{ result: WriteResult; changes: Change[]; landed: Landed } | { card: Card }> {
+// `go`: a preview still wanted (review.ts): asked once the batch has resolved, before anything of it touches the file;
+// false runs nothing ({skipped}).
+async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: Mode, expect: Expect, prior?: Landed, go?: () => boolean): Promise<{ result: WriteResult; changes: Change[]; landed: Landed } | { card: Card } | { skipped: true }> {
   // One batch is one Cmd-Z step. Figma keeps every plugin action in a single undo step until commitUndo(), so
   // without these the designer's first Cmd-Z undid every batch since the plugin started (seen live: it removed a
   // frame an earlier batch had created). Commit before, so the batch never joins earlier work, and after, so
   // the next one never joins it. Committing with nothing pending is a no-op.
-  const out: RunOut = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
+  const out: RunOut = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior, go };
   const landed = (): Landed => landedOf(out);
   if (list.length) commitUndo();
   let r: WriteResult | { card: Card };
@@ -382,6 +385,7 @@ async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: M
   }
   if (list.length) commitUndo();
   if ("card" in r) return r;
+  if (out.skipped) return { skipped: true };
   // A refusal after an import or an image landed tells the agent so, as the designer is told (write-batch.ts).
   const all = landed();
   r = landedResult(r, all);
@@ -588,14 +592,18 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
         // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
         // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
         pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],
+        moved: [...structure.moves.values()].map((m) => m.node.id),
+        pictureOwn: [...structure.moves.values()].filter((m) => m.parent.type === "PAGE" || m.parent.type === "SECTION").map((m) => m.node.id),
         goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => (t.update ? removalsOf(t.update).map((n) => n.id) : [])) },
         // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
-        apply: (prior) => queueWork(async () => { const r = await runBatch(list, images, "approved", shown, prior); return "card" in r ? notApplied() : r.result; }),
-        preview: (prior, first) => queueWork(async () => {
+        apply: (prior) => queueWork(async () => { const r = await runBatch(list, images, "approved", shown, prior); return "card" in r || "skipped" in r ? notApplied() : r.result; }),
+        preview: (prior, hooks) => queueWork(async () => {
           // The before picture is drawn here, in the preview's own run, before anything of it lands (review.ts); the
-          // card ending meanwhile (an answer, a withdrawal) runs nothing.
-          if (first && !(await first())) return null;
-          const r = await runBatch(list, images, "preview", shown, prior);
+          // card ending meanwhile (an answer, a withdrawal) runs nothing — checked again once the batch has resolved,
+          // right before its first change to the file.
+          if (hooks && !(await hooks.first())) return null;
+          const r = await runBatch(list, images, "preview", shown, prior, hooks ? hooks.go : undefined);
+          if ("skipped" in r) return null;
           if ("card" in r) return { result: notApplied(), putBack: async (): Promise<PutBack> => ({ failed: null, gone: [], restored: 0 }) };
           const changes = r.changes;
           // What it made (the after picture's new screens): every node a change of it made.
@@ -608,6 +616,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       return { card };
     }
   }
+  // A preview the card no longer wants (an answer or a withdrawal queued while it resolved): nothing of it runs.
+  if (out.go && !out.go()) { out.skipped = true; return { ok: false, applied, error: "not previewed: the review ended first" }; }
   // The images from disk are made only now (images.ts makeImages): the whole batch resolved, and a batch that waits for
   // the designer was approved (resolved again then, against the file as it is) or is being previewed — so a batch
   // refused, rejected or withdrawn before it runs loads none. Making one hands its bytes to Figma (no node), so "Allow
