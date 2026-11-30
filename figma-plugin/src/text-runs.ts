@@ -19,6 +19,7 @@
 //     styled range it is (seen live), which is what a link on part of a styled text is.
 //   * A list item's nesting starts at 1 (seen live: no indent, 0 and 1 render alike); 2 nests it one level.
 import { placeRuns, runParagraphs, fontOf, type TreeFont, type TreeRun, type TreeRunFont } from "../../bridge/src/tree-spec.ts";
+import { setFills } from "./util";
 
 /** What applying runs said that the reply's warnings carry (a weight that took a run out of its text style), until the
  *  batch takes them (writes.ts, after each op). */
@@ -143,7 +144,10 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
       }
     }
     const p = runPaint(run, d);
-    if (p) t.setRangeFills(start, end, [p]);
+    // A run over the whole text sets the node's own fills: a bound colour keeps its opacity only there (seen live, #177:
+    // every range setter drops it; checkTree warns about a part-text run that has one).
+    if (p && start === 0 && end === len) setFills(t, [p]);
+    else if (p) t.setRangeFills(start, end, [p]);
     if (run.href !== undefined) {
       const link: HyperlinkTarget = { type: "URL", value: run.href };
       // The whole text: the node's own setter (no override of its style), as the read's uniform `href` is.

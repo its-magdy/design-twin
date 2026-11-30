@@ -300,6 +300,10 @@ list of merged PRs.
 
 ### Fixed
 
+- A colour bound to a variable keeps its own opacity in `figma_write` (a fill at 40% bound to a colour variable, in a
+  tree spec, a patch, a paint style or a recoloured SVG). Before, Figma set it to 100% when it was applied. A text run's
+  colour keeps it only when the run is the whole text (Figma drops it on part of a text); the check warns about one that
+  is not.
 - Reading a node by id (`dtwin pull --node`, `figma_export_url`) no longer selects it, scrolls to it or switches pages.
   Before, an agent's read between two writes left a selection-only undo step, so the first Cmd-Z didn't undo the
   second write. To see the node, open its link or select it yourself.

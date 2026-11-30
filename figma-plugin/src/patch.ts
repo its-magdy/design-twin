@@ -29,7 +29,7 @@ import { NUMBER_TOKEN_FIELDS, runSummary, textOf, type NumberTokenField, type Tr
 import { axisProblem, runDeps, solid } from "./tree";
 import { applyRuns, runFontName } from "./text-runs";
 import { mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
-import { errMsg } from "./util";
+import { errMsg, setFills, setStrokes } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { goneFrom, holding, nodeById, stillInDocument, stillToRestore } from "./node-lookup";
 
@@ -718,16 +718,16 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
     if (r.bl !== undefined) setF(n, "bottomLeftRadius", r.bl);
   }
   if ("fills" in n) {
-    if (set.fills) n.fills = fillPaints(t, set.fills);
+    if (set.fills) setFills(n, fillPaints(t, set.fills));
     else if (tok.fills === null && n.fills !== figma.mixed) n.fills = unbindPaints(n.fills);
-    else if (tok.fills !== undefined && tok.fills !== null) n.fills = nameList(tok.fills).map((ref) => bindPaint(t, solid("#000000"), ref));
+    else if (tok.fills !== undefined && tok.fills !== null) setFills(n, nameList(tok.fills).map((ref) => bindPaint(t, solid("#000000"), ref)));
   }
   const st = set.strokes;
   if ("strokes" in n) {
     const strokeNames = nameList(tok.strokes);
-    if (st && st.colors) n.strokes = st.colors.map((c, i) => bindPaint(t, solid(c), strokeNames[i]));
+    if (st && st.colors) setStrokes(n, st.colors.map((c, i) => bindPaint(t, solid(c), strokeNames[i])));
     else if (tok.strokes === null) n.strokes = unbindPaints(n.strokes);
-    else if (strokeNames.length) n.strokes = strokeNames.map((ref) => bindPaint(t, solid("#000000"), ref));
+    else if (strokeNames.length) setStrokes(n, strokeNames.map((ref) => bindPaint(t, solid("#000000"), ref)));
     if (st) {
       if (st.weight !== undefined) setF(n, "strokeWeight", st.weight);
       const w = st.weights;

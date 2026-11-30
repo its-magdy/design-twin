@@ -16,7 +16,7 @@
 import type { RadiusCorners } from "./doc-types.ts";
 import { nearestNames, quoteList } from "./name-match.ts";
 import {
-  LAYOUT_RULES, NODE_RULES, NUMBER_TOKEN_FIELDS, SIDES, STYLE_RULES, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf,
+  FADED_RUN, LAYOUT_RULES, NODE_RULES, NUMBER_TOKEN_FIELDS, SIDES, STYLE_RULES, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf,
   propsCheck, ref, refuse, runFieldProblems, runProblems, runSummary, size, str, unit, type Check, type Rule, type TreeFill, type TreeRun,
 } from "./tree-spec.ts";
 
@@ -223,6 +223,7 @@ export function checkPatch(set: unknown, path = "set"): { problems: string[]; su
     for (const x of r.textStyles) add(summary.refs.textStyles, x);
     for (const x of r.variables) add(summary.refs.variables, x);
     summary.unbound += r.unbound;
+    if (r.faded.length) summary.warnings.push(path + ": " + r.faded.join(", ") + FADED_RUN(r.faded.length));
     if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
   }
   return { problems, summary };

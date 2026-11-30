@@ -601,7 +601,7 @@ function designSystemWrites(scene: ResolvedScene, modeLimit: number | undefined)
     },
     variables: {
       createVariableAlias: (v) => alias(v.id),
-      setBoundVariableForPaint: (p, field, v) => ({ ...p, boundVariables: v ? { [field]: alias(v.id) } : {} }),
+      setBoundVariableForPaint: paintBound,
       setBoundVariableForEffect: (e, field, v) => {
         const b: Record<string, unknown> = isObj(e.boundVariables) ? { ...e.boundVariables } : {};
         if (v === null) delete b[field]; else b[field] = alias(v.id);
@@ -672,6 +672,16 @@ export const TEXT_RANGE_DEFAULTS: Readonly<Record<string, unknown>> = {
   textDecorationStyle: null, textDecorationOffset: null, textDecorationThickness: null, textDecorationColor: null, textDecorationSkipInk: null,
   paragraphSpacing: 0, paragraphIndent: 0, listOptions: { type: "NONE" }, listSpacing: 0, indentation: 0, hyperlink: null, textWrapStyle: "NONE",
 };
+/** What a text range holds once `list` is set as its fills (setRangeFills), as Figma does it (seen live, #177): a SOLID
+ *  paint bound to a colour variable at opacity 1, however it was given (fresh, read back, set twice). */
+export function rangePaints(list: unknown): unknown {
+  if (!Array.isArray(list)) return list;
+  return list.map((p: unknown) => {
+    const paint = typeof p === "object" && p !== null ? (p as FakeNode) : null;
+    const bv = paint ? (paint.boundVariables as { color?: unknown } | undefined) : undefined;
+    return paint && paint.type === "SOLID" && bv && bv.color && paint.opacity !== undefined ? { ...paint, opacity: 1 } : p;
+  });
+}
 /** The suffixes of the getRange* / setRange* methods a fake text answers. */
 export const TEXT_RANGE_METHODS = ["FontName", "FontSize", "LineHeight", "LetterSpacing", "TextCase", "TextDecoration", "TextDecorationStyle", "TextDecorationOffset",
   "TextDecorationThickness", "TextDecorationColor", "TextDecorationSkipInk", "ParagraphSpacing", "ParagraphIndent", "ListOptions", "ListSpacing", "Indentation",
@@ -717,7 +727,7 @@ export function textRuns<T extends FakeNode>(node: T): T {
     }])),
     // Setting a property on styled text makes it an override of the style, even to the value it had (as in Figma).
     ...Object.fromEntries(RANGE.map((f) => ["setRange" + f, (_s: number, _e: number, v: unknown) => {
-      n[field(f)] = v;
+      n[field(f)] = f === "Fills" ? rangePaints(v) : v;
       if (n.textStyleId) n.textStyleOverrides = [...new Set([...(Array.isArray(n.textStyleOverrides) ? n.textStyleOverrides as string[] : []), field(f)])];
     }])),
   });
@@ -795,7 +805,7 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
       if (f === "fontName" && !o.fontLoaded(v)) throw new Error("in Figma: font " + JSON.stringify(v) + " is not loaded (setRangeFontName)");
       calls.push([f, s, e, v]);
       const [ps, pe] = f === "listOptions" || f === "indentation" ? paragraph(s, e) : [s, e];
-      set(f, ps, pe, v);
+      set(f, ps, pe, f === "fills" ? rangePaints(v) : v);
     };
   }
   n.getRangeTextStyleId = (s: number, e: number) => uniform("textStyleId", s, e);
@@ -940,6 +950,30 @@ export function fakeSvgImport(svg: string): { w: number; h: number; shapes: Fake
     shapes.push({ tag: (m[1] ?? "").toLowerCase(), fill: attr(a, "fill") === null ? { r: 0, g: 0, b: 0 } : hex(attr(a, "fill")), stroke: hex(attr(a, "stroke")), ...(op !== null ? { opacity: Number(op) } : {}) });
   }
   return { w, h, shapes };
+}
+
+/** Figma's figma.variables.setBoundVariableForPaint: a copy bound to the variable (or unbound by null), its own
+ *  opacity kept (seen live, #177; it is assigning the copy that drops it: assignedPaints). */
+export function paintBound(p: FakeNode, field: string, v: FakeVariable | null): FakeNode {
+  return { ...p, boundVariables: v ? { [field]: { type: "VARIABLE_ALIAS", id: v.id } } : {} };
+}
+/** What a node holds once `list` is assigned as its fills or strokes, as Figma does it (seen live, #177): a freshly bound
+ *  SOLID paint (its colour not yet the variable's) takes the variable's colour and opacity 1; a bound paint read back
+ *  from a node (its colour already the variable's) keeps the opacity it is given. `valueOf` gives a variable's colour. */
+export function assignedPaints(list: unknown, valueOf: (id: string) => { r: number; g: number; b: number } | null): unknown {
+  if (!Array.isArray(list)) return list;
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-6;
+  return list.map((p: unknown) => {
+    if (typeof p !== "object" || p === null) return p;
+    const paint = p as FakeNode;
+    const bv = paint.boundVariables as { color?: { id?: unknown } } | undefined;
+    const id = bv && bv.color && typeof bv.color.id === "string" ? bv.color.id : null;
+    const want = id === null ? null : valueOf(id);
+    const c = paint.color as { r: number; g: number; b: number } | undefined;
+    if (paint.type !== "SOLID" || want === null || !c) return paint;
+    if (near(c.r, want.r) && near(c.g, want.g) && near(c.b, want.b)) return paint;
+    return { ...paint, color: { r: want.r, g: want.g, b: want.b }, opacity: 1 };
+  });
 }
 
 /** A variant's VARIANT property values, from its name as Figma reads it ("Size=md, State=default"). */

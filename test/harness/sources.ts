@@ -3,7 +3,7 @@
 // The dry run's file-side half (writeImpact) counts what follows.
 import { argsShapeError, writeOpPreview, type WriteImpactReply, type WriteOp, type WriteResult } from "../../bridge/src/commands.ts";
 import { ok } from "../assert.ts";
-import { textRuns, type FakeCollection, type FakeNode, type FakeVariable } from "../fake-figma.ts";
+import { paintBound, textRuns, type FakeCollection, type FakeNode, type FakeVariable } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -158,7 +158,7 @@ function sourceWorld() {
     loadFontAsync: async (f: { family: string; style: string }) => { if (!(f.family === "Inter" ? ["Regular", "Bold", "Semi Bold"] : f.family === "Inter Display" ? ["Regular", "Semi Bold"] : []).includes(f.style)) throw new Error("font not found"); loaded.add(fontKey(f)); },
     variables: {
       createVariableAlias: (v: FakeVariable) => alias(v.id),
-      setBoundVariableForPaint: (p: FakeNode, field: string, v: FakeVariable | null) => ({ ...p, boundVariables: v ? { [field]: alias(v.id) } : {} }),
+      setBoundVariableForPaint: paintBound,
     },
   });
   return { ...w, loadedFonts: () => loaded, caption, spare, primary, accent, gap, cta, beta, paintStyle, textStyle, effectStyle, divider, row, avatarDot, stuck, brand };

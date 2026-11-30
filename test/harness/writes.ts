@@ -4,7 +4,7 @@ import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { MAX_TREE_NODES, NUMBER_TOKEN_FIELDS } from "../../bridge/src/tree-spec.ts";
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
-import { charText, componentApi, fakeSvgImport, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
+import { assignedPaints, charText, componentApi, fakeSvgImport, paintBound, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -125,7 +125,13 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   const fonts: ReadonlyArray<readonly [string, string]> = [...AVAILABLE_FONTS, ...(opts.fonts ?? [])];
   let seq = 0;
   // getNodeByIdAsync's live table (the world's own): every node made here is found by id until it is removed.
-  const reg: { nodes: Record<string, FakeNode> | null; styles: Record<string, unknown> | null } = { nodes: null, styles: null };
+  const reg: { nodes: Record<string, FakeNode> | null; styles: Record<string, unknown> | null; vars: Record<string, FakeVariable> | null } = { nodes: null, styles: null, vars: null };
+  /** A colour variable's value (its first mode's), for a bound paint assigned to a node (fake-figma.ts assignedPaints). */
+  const varColor = (id: string): { r: number; g: number; b: number } | null => {
+    const v = reg.vars ? reg.vars[id] : undefined;
+    const x = v && isNode(v.valuesByMode) ? Object.values(v.valuesByMode)[0] : undefined;
+    return isNode(x) && typeof x.r === "number" && typeof x.g === "number" && typeof x.b === "number" ? { r: x.r, g: x.g, b: x.b } : null;
+  };
   const register = (n: FakeNode): void => { if (reg.nodes && typeof n.id === "string") reg.nodes[n.id] = n; };
   const unregister = (n: FakeNode): void => { if (reg.nodes && typeof n.id === "string") delete reg.nodes[n.id]; for (const c of kids(n)) unregister(c); };
   const made: FakeNode[] = [];
@@ -351,7 +357,8 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
           if (v === "FILL" && (!parent || parent.layoutMode === "NONE" || parent.layoutMode === undefined)) throw new Error("in Figma: FILL can only be set on children of auto-layout frames");
           if (v === "HUG" && type !== "TEXT" && t.layoutMode === "NONE") throw new Error("in Figma: HUG can only be set on auto-layout frames and text");
         }
-        t[key] = v;
+        // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
+        t[key] = key === "fills" || key === "strokes" ? assignedPaints(v, varColor) : v;
         return true;
       },
     });
@@ -518,13 +525,14 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       importStyleByKeyAsync: async (key: string) => { imports.push("style " + key); const st = kit.library.styles[key]; if (!st) throw new Error("not published"); imported.push(st); return st; },
       variables: {
         importVariableByKeyAsync: async (key: string) => { imports.push("variable " + key); if (hooks.onImport) await hooks.onImport(); const v = kit.library.variables[key]; if (!v) throw new Error("not published"); return v; },
-        setBoundVariableForPaint: (paint: FakeNode, field: string, v: FakeVariable | null) => ({ ...paint, boundVariables: v ? { [field]: { type: "VARIABLE_ALIAS", id: v.id } } : {} }),
+        setBoundVariableForPaint: paintBound,
       },
     } : {}),
   });
   live = w;
   reg.nodes = w.scene.nodes;
   reg.styles = w.scene.styles;
+  reg.vars = w.scene.variables;
   doc.figma = w.figma;
   const registerAll = (n: FakeNode): void => { register(n); for (const k of kids(n)) registerAll(k); };
   for (const pg of pages) registerAll(pg);
