@@ -392,7 +392,7 @@ screens.
     - **The card** lists the batch in plain words, grouped: "30 layers: radius 6 → 20, opacity 100% → 80%", "Variable
       'color/accent': #3b82f6 → #16a34a — 40 layers follow", "New frame 'Settings card', 320 wide, height hugs content —
       lands right of the existing frames". Old → new values, with a colour swatch for a colour; no node ids, no
-      schematic or thumbnail. The lines come from `bridge/src/review-card.ts` (pure) over what the plugin reads of the
+      schematic (a rendered before/after picture is decision 26). The lines come from `bridge/src/review-card.ts` (pure) over what the plugin reads of the
       resolved batch (`figma-plugin/src/review-reads.ts`: names, current values, followers, landing spot); the dry run's
       `change` sentences (`commands.ts` `reviewLines`) sit behind a collapsed **Details**. The card says why the batch
       waited. **Show me** on a line selects and zooms to its layers (or pans to where a new frame lands), **Show all**
@@ -713,6 +713,54 @@ screens.
       text and position rules apply when the verify step is run on it directly); a check after every write by default;
       fixing what the compare finds (the agent patches the layers the report names, or captures again).
 
+### Review picture
+
+26. **A rendered before/after picture (#180).** The card's words say what changes; for what is hard to judge from words
+    the designer sees it drawn. A picture is drawn only from the file as it is — a plugin cannot draw a change it has not
+    made — so the "after" of a change exists only once it is in the file. The picture therefore rides on **Preview on
+    canvas** (decision 18), which already puts the batch in the file on the designer's click, and on nothing else: it
+    adds no write, no undo step and no put-back of its own. The one kind of change shown without a preview is the one a
+    preview cannot take: what a delete (or a keyed re-send's removal) takes away, drawn as it is now.
+
+    Rejected: drawing an after for every card by applying the batch, drawing it and putting it back unasked (the file
+    changes before the designer approved anything, everyone in it sees it, every card leaves two undo entries, and a
+    window closed mid-drawing leaves the change applied); offering a preview for every batch so any card can get a
+    picture (the same costs, for the small batches whose old → new words already say enough); a before alone for every
+    card (an export on every card, for a picture of what the canvas already shows).
+
+    As built (#180): the pure half (which screens, the scale, the limits, the words where there is no picture) is
+    `bridge/src/review-picture.ts`; finding the screens and drawing them, `figma-plugin/src/review-picture.ts`; when they
+    are drawn, `figma-plugin/src/review.ts`.
+    - **What is pictured: screens.** A changed layer is drawn as the screen it is on, the top layer holding it on its page
+      or in its section, so the change is seen in place. A scrolling page (more than 3 times as tall as wide) is drawn
+      by the largest layer within it that holds the change and is not. The screens holding the most changed layers come
+      first (a source edit's: the most following layers), at most 4; the rest are counted ("+26 more not pictured").
+    - **A preview is drawn twice.** When the designer clicks Preview on canvas, the before is drawn inside the preview's
+      own run, right before the batch applies (the card says "Drawing the before picture…"). Once the card shows Keep /
+      Put back, the same screens are drawn again as the preview landed, as an action of the card's own: Keep and Put back
+      are live while it draws, and a click stops it from starting another export (exportAsync cannot be cancelled), so
+      an after never shows the file put back. Each side is a row per screen, Before | After. A new frame has no before
+      ("New — not in the file before"); its screen is added after the ones the before found. The pair stays after Put
+      back, titled as previewed: Apply resolves the batch again against the file as it is then, so the picture is what
+      the preview was, not a promise. A second preview draws a new pair.
+    - **What goes.** A card that offers no preview because the batch deletes layers or a keyed re-send removes them draws
+      each delete's layer (the deletes first, then the removals; at most 4, the rest counted) as it is now when the card
+      opens, its after "Deleted — only Undo in Figma brings it back" ("Removed by the re-send"). It is drawn beside the
+      card's actions, never before them: an Apply or Reject is not held up, and once the card ends nothing more of it is
+      posted.
+    - **Limits.** Each layer is exported to fit 560×800 px (shown at half that), never more than twice its size. One
+      side stops starting exports after 8 s or 8 MB; what is left says it is over the limit. Each layer is looked up
+      again right before it is drawn: one the designer deleted meanwhile says "Not in the file any more", a hidden one
+      "Hidden", one with no area "Too small to draw", one Figma refuses "Figma could not draw it"; a layer on another page
+      is drawn once its page is loaded, without switching pages.
+    - **The window closing mid-drawing** leaves nothing behind: drawing reads only. A preview already in the file then
+      stays as applied, as decision 18 says; one whose before was still being drawn had not been applied yet.
+    - **Cost.** The PNGs go from the plugin's main thread to its window only, through `postMessage` (shown through
+      `blob:` URLs, freed when the picture is replaced or the card ends). Nothing reaches the agent: the reply, the
+      ticket and the tool's description are unchanged, so the write-cost baseline is too.
+    - Not built: a picture for a card that offers no preview and deletes nothing (its words, Show me and the canvas
+      say it); a larger view of one picture; an after picture for a write that did not wait.
+
 ## Build order
 
 Each piece is its own pull request into the write-plane base branch and is usable on its own. Pieces in
@@ -734,5 +782,6 @@ is new TypeScript on the current op table, the consent gate and the whole-batch 
 
 ## Out of scope for now
 
-A rendered before/after picture. (Deleting or moving nodes the agent did not create is built: decision
-24; verify after write against code, for a captured page, is built: decision 25; raw SVG input is built: decision 12.)
+Nothing listed. (Deleting or moving nodes the agent did not create is built: decision 24; verify after write against
+code, for a captured page, is built: decision 25; raw SVG input is built: decision 12; a rendered before/after picture
+in review is built: decision 26.)

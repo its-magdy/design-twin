@@ -32,6 +32,10 @@ list of merged PRs.
 
 ### Added
 
+- The review card draws a change. **Preview on canvas** now pictures each changed screen before and as it landed, side
+  by side (up to 4 screens, the rest counted; a new frame shows no before), and the pair stays on the card after **Put
+  back**. A card for a delete, which cannot be previewed, pictures what it takes away. Drawing only reads the file, adds
+  no undo step, and never holds up Apply or Reject. Pictures appear only in the plugin window, never in the agent's reply.
 - `figma_write` can draw SVG: a `createTree` node `{type: "SVG", svg}` (the markup) or `{type: "SVG", svgFile}` (an .svg
   file in the project, read by the MCP server) lands as Figma's own SVG import of it, inside a frame or a component (an
   icon component is a `COMPONENT` holding one). `color` recolours the whole drawing, `tokens.color` binds it to a colour

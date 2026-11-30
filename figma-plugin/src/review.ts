@@ -22,6 +22,13 @@
 // A card that ends while previewing (withdrawn, expired, out of time) puts the preview back first; with "Allow edits"
 // turned off it stays, and the reply says so. Not offered with a delete or a keyed re-send, which cannot be put back.
 // What a closed plugin window or a reloaded Figma leaves on the canvas nobody can put back: the plugin is gone.
+//
+// THE PICTURE (decision 26, review-picture.ts): a preview is drawn before and after. The screens its lines' layers are on
+// (at most PICTURE_MAX) are drawn as they are inside the preview's own run, right before the batch applies, and again
+// as it landed, as an action of their own once the card shows Keep / Put back — one that stops starting exports when
+// another action is queued behind it, so Put back never waits long on it. The pair stays on the card after Put back
+// ("as previewed"). A card that cannot preview because it deletes, or a keyed re-send removes, layers draws what goes
+// when it opens (read-only, beside the card's actions, never delaying them). Pictures go to the window only.
 // Every action on a card runs after the one before it (Card.chain), and the window enables its buttons again only when
 // told the card's state: so a Put back clicked while the preview is still landing is done, never dropped.
 //
@@ -37,9 +44,12 @@ import { rejectedMessage, reviewReason, unreviewedMessage, EDITS_OFF_MESSAGE, pe
 import { lineText, type CardLine } from "../../bridge/src/review-card.ts";
 import { REVIEW_CARD_MAX_MS, REVIEW_HOLD_MAX_MS, REVIEW_HOLD_MS, REVIEW_IDLE_MS } from "../../bridge/src/timeouts.ts";
 import { panTo, selectAndZoom, SHOW_CAP, type Spot } from "./review-reads";
+import { drawLayers, layersOf, screenOf, screensOf, type Drawn } from "./review-picture";
+import { NO_PICTURE, PICTURE_MAX } from "../../bridge/src/review-picture.ts";
+import { nodeById } from "./node-lookup";
 import { editsAllowedNow } from "./edits";
 import { clearErrorToast, toast } from "./toast";
-import type { ReviewCardLine, ReviewEnd, ReviewEndMsg, ReviewMsg, ReviewState, ReviewStateMsg } from "./messages";
+import type { PictureSide, ReviewCardLine, ReviewEnd, ReviewEndMsg, ReviewMsg, ReviewPictureMsg, ReviewState, ReviewStateMsg } from "./messages";
 import { errMsg } from "./util";
 import { carryKept, landedResult, mergeLanded, type Landed } from "./write-batch";
 
@@ -137,12 +147,15 @@ export interface CardInput {
   details: string[];
   why: string;
   previewable: boolean;
+  /** what the batch's deletes take, and a keyed re-send's removals (layer ids, the deletes' first): drawn as what goes */
+  goes?: { deleted: string[]; removed: string[] };
   /** apply the batch, resolved again against the file as it is now (a scheduled run of its own). `prior`: what the
    *  card's previews landed (Card.landed), which a refusal or failure of this run says too */
   apply(prior: Landed): Promise<WriteResult>;
   /** apply it as a preview: the result, how to put it back, and what it and the previews before it added that nothing
-   *  puts back (`prior`, as for apply) */
-  preview(prior: Landed): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed }>;
+   *  puts back (`prior`, as for apply). `first` runs in the preview's own run, before anything of it lands (the before
+   *  picture) */
+  preview(prior: Landed, first?: () => Promise<void>): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed }>;
   /** say what a batch came to (writes.ts announce: Figma's toast and the window's status line) */
   announce(r: WriteResult, landed?: Landed): void;
 }
@@ -159,8 +172,11 @@ export interface Card {
   /** what its Put back button put back so far (null before one), so a refusal after it still says what went with a
    *  deleted layer, and that nothing of it went back when none did */
   back: PutBack | null;
-  /** every action on the card, one after another */
+  /** every action on the card, one after another; `queued`, how many have not started yet */
   chain: Promise<void>;
+  queued: number;
+  /** its before/after picture, once one is being drawn */
+  picture: Picture | null;
   /** settles once, with the batch's outcome */
   outcome: Promise<WriteResult>;
   settle(r: WriteResult): void;
@@ -197,14 +213,14 @@ function remember(ticket: string | undefined, r: WriteResult, unseen: boolean): 
 /** The outcome of a write that did not wait (writes.ts): figma_status reports it too. */
 export function rememberWrite(r: WriteResult): void { remember(undefined, r, false); }
 
-const post = (m: ReviewMsg | ReviewEndMsg | ReviewStateMsg): void => { try { figma.ui.postMessage(m); } catch (e) { console.error("[export] could not post to the window:", e); } };
+const post = (m: ReviewMsg | ReviewEndMsg | ReviewStateMsg | ReviewPictureMsg): void => { try { figma.ui.postMessage(m); } catch (e) { console.error("[export] could not post to the window:", e); } };
 
 /** Put a card up for a batch that waits. Refused by the caller first when one is already up (waitingTicket). */
 export function openCard(input: CardInput): Card {
   const ticket = "rv-" + (++seq) + "-" + Math.random().toString(36).slice(2, 7);
   let settle: (r: WriteResult) => void = () => {};
   const outcome = new Promise<WriteResult>((res) => { settle = res; });
-  const card: Card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), outcome, settle, done: false, waiters: [], idle: undefined, cap: undefined, opened: Date.now() };
+  const card: Card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, outcome, settle, done: false, waiters: [], idle: undefined, cap: undefined, opened: Date.now() };
   current = card;
   card.cap = setTimeout(() => act(card, () => end(card, { end: "timed-out" })), REVIEW_CARD_MAX_MS);
   const lines: ReviewCardLine[] = input.lines.map((l, i) => {
@@ -215,12 +231,15 @@ export function openCard(input: CardInput): Card {
   clearErrorToast();
   toast("Design Twin: Claude Code wants to change this file — review it in the plugin window.");
   last = { ticket, at: new Date().toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
+  if (input.goes && (input.goes.deleted.length || input.goes.removed.length)) void drawGoes(card, input.goes);
   return card;
 }
 
 /** Run `step` on `card` after every action before it. A step that throws ends nothing: it is logged. */
 function act(card: Card, step: () => Promise<void> | void): Promise<void> {
+  card.queued++;
   card.chain = card.chain.then(async () => {
+    card.queued--;
     if (card.done) return;
     try { await step(); } catch (e) { console.error("[export] a review step failed:", e); }
   });
@@ -330,11 +349,16 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
     if (action === "preview") {
       if (card.previewed || !card.input.previewable) { setState(card, card.state); return; }
       if (!editsAllowedNow()) { await end(card, { end: "edits-off" }); return; }
-      setState(card, "busy", "Putting it on the canvas…");
+      setState(card, "busy", "Drawing the before picture…");
+      // The screens its lines' layers are on, drawn in the preview's run before it lands (beforePicture).
+      const first = async (): Promise<void> => {
+        try { await beforePicture(card); } catch (e) { console.error("[export] could not draw the before picture:", e); }
+        setState(card, "busy", "Putting it on the canvas…");
+      };
       // One that throws ends the card as a failed preview (else the card stayed on "Putting it on the canvas…").
       let p: Awaited<ReturnType<CardInput["preview"]>>;
       // It is given what the card's earlier previews landed (their put-backs left it): a refusal of this one says it too.
-      try { p = await card.input.preview(card.landed); } catch (e2) { p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed }; }
+      try { p = await card.input.preview(card.landed, first); } catch (e2) { p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed }; }
       if (!p.result.ok) {
         // It could not land whole (what it did was put back, as for any failed batch): the card ends with that result.
         post({ type: "review-end", id: card.ticket, end: "failed" });
@@ -353,6 +377,9 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
       for (const a of p.result.applied) if (a.id && ids.length < SHOW_CAP) ids.push(a.id);
       try { await selectAndZoom(ids); } catch (e) { console.error("[export] could not select the preview:", e); }
       setState(card, "previewing", "On the canvas now — everyone in this file can see it. Keep it, or put it back.");
+      // The after picture: an action of its own, so Keep / Put back are live while it draws (and stop it).
+      const made = p.result.applied.map((a) => a.id).filter((x): x is string => typeof x === "string");
+      void act(card, () => afterPicture(card, made, p));
       return;
     }
     // put-back
@@ -369,6 +396,8 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
     }
     // Kept for the answer that ends the card: a refusal says what went with a deleted layer too.
     card.back = card.back ? bothBack(card.back, back) : back;
+    // The picture stays, said to be as previewed: Apply resolves the batch again against the file as it is then.
+    if (card.picture) { card.picture.putBack = true; postPicture(card); }
     setState(card, "waiting", backState(back) + " It still waits for your answer.");
   });
 }
@@ -459,4 +488,87 @@ export async function answerTicket(ticket: string, holdMs: number, cancel: boole
   }
   throw new Error("No write is waiting under ticket '" + ticket + "' in this file: it ended more than " + Math.round(FINISHED_MS / 60000) +
     " min ago, or the plugin window was closed or reloaded since (that drops a waiting card and applies nothing — a preview that was on the canvas stays). Read the file before sending the ops again.");
+}
+
+// ---------------------------------------------------------------- the before/after picture (decision 26)
+
+interface Picture {
+  kind: "preview" | "goes";
+  /** the screens (or, for "goes", the layers) pictured, in order */
+  ids: string[];
+  names: Map<string, string>;
+  before: Map<string, PictureSide>;
+  after: Map<string, PictureSide>;
+  more: number;
+  /** every screen the before found, pictured or counted in `more` */
+  seen: string[];
+  drawing: boolean;
+  putBack: boolean;
+}
+
+const side = (d: Drawn): PictureSide => (d.png ? { png: d.png } : { note: NO_PICTURE[d.note || "failed"] });
+
+function postPicture(card: Card): void {
+  const pic = card.picture;
+  if (!pic || card.done || current !== card) return;
+  const rows = pic.ids.map((id) => ({ name: pic.names.get(id) || "", before: pic.before.get(id) || {}, after: pic.after.get(id) || {} }));
+  const m: ReviewPictureMsg = { type: "review-picture", id: card.ticket, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
+  post(m);
+}
+
+/** A preview's before: the screens its lines' layers are on, drawn as they are (a new picture: an earlier preview's
+ *  is replaced). Runs inside the preview's run, before anything of it lands. */
+async function beforePicture(card: Card): Promise<void> {
+  const ids: string[] = [];
+  for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
+  const screens = await screensOf(ids);
+  const pic: Picture = { kind: "preview", ids: screens.ids, names: new Map(), before: new Map(), after: new Map(), more: screens.more, seen: screens.all, drawing: true, putBack: false };
+  card.picture = pic;
+  const drawn = await drawLayers(screens.ids, () => card.done);
+  for (const d of drawn) { pic.names.set(d.id, d.name); pic.before.set(d.id, side(d)); }
+  postPicture(card);
+}
+
+/** A preview's after: the same screens as it landed, and the screens of what it made (their before: "new"). Stops
+ *  starting exports once another action waits behind it (a Put back, Keep, Reject, a withdrawal) or one ran before it. */
+async function afterPicture(card: Card, made: readonly string[], preview: Card["previewed"]): Promise<void> {
+  const pic = card.picture;
+  if (!pic || pic.kind !== "preview") return;
+  // A Put back (or a second preview) that ran before this: the file is no longer as that preview left it.
+  const moved = (): boolean => card.done || card.queued > 0 || card.previewed !== preview;
+  for (const id of made) {
+    let n: BaseNode | null = null;
+    try { n = await nodeById(id); } catch { n = null; }
+    if (!n || n.type === "PAGE" || n.type === "DOCUMENT") continue;
+    const screen = screenOf(n).id;
+    // A screen the before found is pictured already, or counted in `more`.
+    if (pic.seen.indexOf(screen) >= 0) continue;
+    pic.seen.push(screen);
+    if (pic.ids.length >= PICTURE_MAX) { pic.more++; continue; }
+    pic.ids.push(screen);
+    pic.before.set(screen, { note: NO_PICTURE.new });
+  }
+  const drawn = await drawLayers(pic.ids, moved, pic.names);
+  for (const d of drawn) { if (d.name) pic.names.set(d.id, d.name); pic.after.set(d.id, side(d)); }
+  pic.drawing = false;
+  postPicture(card);
+}
+
+/** A card that cannot preview, drawn as what goes: the layers its deletes take and a keyed re-send removes, as they are
+ *  now; their after says they go. Read-only, beside the card's actions: an answer is never held up by it. */
+async function drawGoes(card: Card, goes: { deleted: string[]; removed: string[] }): Promise<void> {
+  try {
+    const all = [...goes.deleted, ...goes.removed];
+    const picked = await layersOf(all);
+    const pic: Picture = { kind: "goes", ids: picked.ids, names: picked.names, before: new Map(), after: new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
+    for (const id of picked.ids) pic.after.set(id, { note: goes.deleted.indexOf(id) >= 0 ? NO_PICTURE.deleted : NO_PICTURE.removed });
+    card.picture = pic;
+    postPicture(card);
+    const drawn = await drawLayers(picked.ids, () => card.done || current !== card);
+    for (const d of drawn) { pic.names.set(d.id, d.name); pic.before.set(d.id, side(d)); }
+    pic.drawing = false;
+    postPicture(card);
+  } catch (e) {
+    console.error("[export] could not draw what the write deletes:", e);
+  }
 }

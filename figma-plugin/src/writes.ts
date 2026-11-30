@@ -585,9 +585,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       const card = openCard({
         ops: list, lines, shows, details: reviewLines(list), why: decision.reason,
         previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
+        // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
+        goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => (t.update ? removalsOf(t.update).map((n) => n.id) : [])) },
         // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
         apply: (prior) => queueWork(async () => { const r = await runBatch(list, images, "approved", shown, prior); return "card" in r ? notApplied() : r.result; }),
-        preview: (prior) => queueWork(async () => {
+        preview: (prior, first) => queueWork(async () => {
+          // The before picture is drawn here, in the preview's own run, before anything of it lands (review.ts).
+          if (first) await first();
           const r = await runBatch(list, images, "preview", shown, prior);
           if ("card" in r) return { result: notApplied(), putBack: async (): Promise<PutBack> => ({ failed: null, gone: [], restored: 0 }) };
           const changes = r.changes;

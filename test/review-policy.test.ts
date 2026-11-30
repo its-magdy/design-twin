@@ -4,6 +4,7 @@
 import { check, report } from "./assert.ts";
 import { countLayers, previewOffered, REVIEW_LAYER_LIMIT, reviewDecision, type ReviewFacts } from "../bridge/src/review-policy.ts";
 import { cardLines, lineText, valueText, type CardLine } from "../bridge/src/review-card.ts";
+import { NO_PICTURE, PICTURE_H, PICTURE_MAX, PICTURE_W, pictureScale, rankScreens, tooTall } from "../bridge/src/review-picture.ts";
 import { describeTree, sizePhrase } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { writeOpPreview, type WriteOp } from "../bridge/src/commands.ts";
@@ -89,5 +90,14 @@ check("a width only never reads '×undefined'", sizePhrase({ layout: { width: 32
 const spec = { name: "Card", layout: { display: "flex" as const, width: 320 }, heightMode: "hug" as const };
 const { summary } = checkTree(spec);
 check("the dry run's sentence says it the same way", /creates frame 'Card' 320 wide, height hugs content, horizontal auto-layout with/.test(describeTree(spec, undefined, summary)) && !/undefined/.test(String(writeOpPreview({ op: "createTree", tree: spec }, 0).change)));
+
+console.log("\nthe before/after picture (decision 26):");
+check("a screen is scaled to fit the 560×800 box", pictureScale(375, 812) === 800 / 812 && pictureScale(1440, 900) === 560 / 1440 && PICTURE_W === 560 && PICTURE_H === 800);
+check("a small layer is drawn at most twice its size; one with no area is not drawn", pictureScale(24, 24) === 2 && pictureScale(0, 10) === 0 && pictureScale(10, 0.5) === 0 && pictureScale(Number.NaN, 10) === 0);
+check("a page more than 3 times as tall as wide is a scrolling page (pictured by a layer within it)", tooTall(375, 1126) && !tooTall(375, 1125) && !tooTall(0, 100));
+const ranked = rankScreens(["a", "b", "b", "c", "c", "c", "d", "e", "f"]);
+check("screens are pictured by how many changed layers they hold, ties by first seen, at most 4; the rest counted",
+  PICTURE_MAX === 4 && ranked.ids.join(",") === "c,b,a,d" && ranked.more === 2 && rankScreens([]).ids.length === 0 && rankScreens([]).more === 0);
+check("every side with no picture says why in plain words", Object.values(NO_PICTURE).every((t) => t.length > 0 && !/undefined|null/.test(t)) && /^New/.test(NO_PICTURE.new) && /Undo/.test(NO_PICTURE.deleted));
 
 report();

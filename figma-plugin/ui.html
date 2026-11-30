@@ -82,6 +82,18 @@
   #review-details { font-size: 11px; margin-bottom: 6px; color: var(--figma-color-text-secondary, #555); }
   #review-details ol { margin: 4px 0 0 18px; padding: 0; max-height: 100px; overflow-y: auto; }
   #review-details summary { cursor: pointer; }
+  /* The before/after picture (review.ts, decision 26): a row per screen, its before and after side by side. */
+  #review-picture { margin-bottom: 8px; }
+  #review-picture-title { font-size: 11px; font-weight: 600; margin-bottom: 4px; }
+  #review-picture-rows { max-height: 220px; overflow-y: auto; }
+  .rv-pic { margin-bottom: 6px; }
+  .rv-pic-name { display: block; font-size: 11px; overflow-wrap: anywhere; }
+  .rv-pic-pair { display: flex; gap: 6px; }
+  .rv-pic-side { flex: 1 1 0; min-width: 0; margin: 0; }
+  .rv-pic-label { display: block; font-size: 10px; color: var(--figma-color-text-secondary, #555); }
+  .rv-pic-side img { display: block; max-width: 100%; max-height: 160px; border: 1px solid var(--figma-color-border, #ddd);
+                     background: var(--figma-color-bg, #fff); }
+  .rv-pic-note { display: block; font-size: 10px; color: var(--figma-color-text-secondary, #555); padding: 6px 0; }
   .rv-show { font-size: 10px; padding: 0 6px; margin: 0 0 0 6px; width: auto; display: inline-block; }
   .rv-row { white-space: nowrap; }
   /* A colour in a value row: a small square of it beside its hex. */
@@ -108,6 +120,7 @@
   <ol id="review-lines"></ol>
   <button id="review-show-all" class="rv-show" hidden>Show all</button>
   <div id="review-shown" aria-live="polite"></div>
+  <div id="review-picture" hidden><div id="review-picture-title"></div><div id="review-picture-rows"></div></div>
   <details id="review-details"><summary>Details</summary><ol id="review-detail-lines"></ol></details>
   <div id="review-note" aria-live="polite"></div>
   <div id="review-wait"></div>
@@ -440,6 +453,7 @@ var DesignTwinRelay = (() => {
       parent.postMessage({ pluginMessage: { type: "review-show", id: reviewId, index: index } }, "*");
     }
     function showReview(m) {
+      clearPicture();
       reviewId = m.id;
       reviewPreviewable = !!m.previewable;
       var list = $("review-lines");
@@ -472,7 +486,51 @@ var DesignTwinRelay = (() => {
     }
     function hideReview() {
       reviewId = null;
+      clearPicture();
       var card = $("review"); if (card) card.hidden = true;
+    }
+    // The card's before/after picture (review-picture, sent whole each time it changes). Each PNG is shown through a
+    // blob: URL, freed when the picture is replaced or the card goes.
+    var pictureUrls = [];
+    function clearPicture() {
+      pictureUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+      pictureUrls = [];
+      var rows = $("review-picture-rows"); if (rows) rows.innerHTML = "";
+      var box = $("review-picture"); if (box) box.hidden = true;
+    }
+    function pictureSide(label, s, drawing) {
+      var f = document.createElement("figure");
+      f.className = "rv-pic-side";
+      f.appendChild(span(label, "rv-pic-label"));
+      if (s && s.png) {
+        var img = document.createElement("img");
+        var url = URL.createObjectURL(new Blob([s.png], { type: "image/png" }));
+        pictureUrls.push(url);
+        img.src = url;
+        img.alt = label;
+        f.appendChild(img);
+      } else f.appendChild(span(s && s.note ? s.note : drawing ? "Drawing…" : "No picture", "rv-pic-note"));
+      return f;
+    }
+    function showPicture(m) {
+      clearPicture();
+      var rows = $("review-picture-rows"), box = $("review-picture"), title = $("review-picture-title");
+      if (!rows || !box) return;
+      if (title) title.textContent = m.kind === "goes" ? "What it takes away"
+        : m.putBack ? "Before, and as previewed (put back now: Apply runs it on the file as it is then)" : "Before, and as previewed";
+      (m.rows || []).forEach(function (r) {
+        var row = document.createElement("div");
+        row.className = "rv-pic";
+        row.appendChild(span(r.name || "A layer", "rv-pic-name"));
+        var pair = document.createElement("div");
+        pair.className = "rv-pic-pair";
+        pair.appendChild(pictureSide("Before", r.before, m.drawing));
+        pair.appendChild(pictureSide("After", r.after, m.drawing));
+        row.appendChild(pair);
+        rows.appendChild(row);
+      });
+      if (m.more) rows.appendChild(span("+" + m.more + " more not pictured", "rv-pic-note"));
+      box.hidden = !((m.rows && m.rows.length) || m.more);
     }
     // The card's buttons follow the main thread's word on where the card is (review-state): never a guess of this
     // window's, so a click is never lost between two states — every click is sent, and the main thread does them in order.
@@ -649,6 +707,10 @@ var DesignTwinRelay = (() => {
       }
       if (m.type === "review-state") {
         if (reviewId === m.id) setReviewState(m.state, m.note);
+        return;
+      }
+      if (m.type === "review-picture") {
+        if (reviewId === m.id) showPicture(m);
         return;
       }
       if (m.type === "review-shown") {

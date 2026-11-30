@@ -2207,7 +2207,7 @@
       if (Array.isArray(st.colors) && !has2("strokes")) c += st.colors.length;
       if (st.weight !== void 0 && !has2("strokeWeight")) c++;
       if (isObj4(st.weights)) {
-        for (const [side, field] of STROKE_SIDES) if (st.weights[side] !== void 0 && !has2(field)) c++;
+        for (const [side2, field] of STROKE_SIDES) if (st.weights[side2] !== void 0 && !has2(field)) c++;
       }
     }
     const l = isObj4(n.layout) ? n.layout : null;
@@ -2634,7 +2634,7 @@
   }
   function sizePhrase(spec) {
     const { w, h } = givenSize(spec);
-    const other = (mode, side) => side + (mode === "hug" ? " hugs content" : mode === "fill" ? " fills its parent" : " left at Figma's default");
+    const other = (mode, side2) => side2 + (mode === "hug" ? " hugs content" : mode === "fill" ? " fills its parent" : " left at Figma's default");
     if (typeof w === "number" && typeof h === "number") return w + "\xD7" + h;
     if (typeof w === "number") return w + " wide, " + other(spec.heightMode, "height");
     if (typeof h === "number") return h + " tall, " + other(spec.widthMode, "width");
@@ -2855,7 +2855,7 @@
       if (Array.isArray(st.colors) && !has2("strokes")) c += st.colors.length;
       if (st.weight !== void 0 && !has2("strokeWeight")) c++;
       if (isObj4(st.weights)) {
-        for (const [side, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side] !== void 0 && !has2(f)) c++;
+        for (const [side2, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side2] !== void 0 && !has2(f)) c++;
       }
     }
     const l = isObj4(set.layout) ? set.layout : null;
@@ -4568,7 +4568,7 @@
     }
     return out;
   }
-  async function collectAsset(node, hidden, policy) {
+  async function collectAsset(node, hidden2, policy) {
     const r = run();
     const stats = r.stats;
     const isVector = VECTOR_TYPES.has(node.type);
@@ -4595,7 +4595,7 @@
       if (policy !== "none") stats.assetsSkipped++;
       return { skipped: true };
     }
-    if (hidden && (isVector || iconLike || hasImage)) {
+    if (hidden2 && (isVector || iconLike || hasImage)) {
       if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
         stats.assetsSkippedInvisible++;
         return void 0;
@@ -5649,8 +5649,8 @@
     stats.nodes++;
     const out = { type: node.type, name: node.name, id: node.id };
     if ("visible" in node && node.visible === false) out.hidden = true;
-    const hidden = !!out.hidden || !!underHidden;
-    if (hidden) stats.hiddenNodes++;
+    const hidden2 = !!out.hidden || !!underHidden;
+    if (hidden2) stats.hiddenNodes++;
     if (node.type === "INSTANCE" && node.componentProperties) {
       const props = {};
       const propTokens = {};
@@ -5832,7 +5832,7 @@
       instanceComponentRef(node),
       boundTokens(node),
       nodeStyles(node),
-      collectAsset(node, hidden, assets),
+      collectAsset(node, hidden2, assets),
       simplifyReactions(node),
       variableModes(node),
       r.reads.css ? nodeCss(node) : Promise.resolve(void 0)
@@ -5890,7 +5890,7 @@
       for (let i = 0; i < children.length; i++) {
         const c = children[i];
         if (!c) continue;
-        const s = await serialize(c, depth + 1, controlsChildren && !(nFixed > 0 && i >= pinnedFrom), hidden, grid, assets);
+        const s = await serialize(c, depth + 1, controlsChildren && !(nFixed > 0 && i >= pinnedFrom), hidden2, grid, assets);
         if (s) kids.push(s);
       }
       if (kids.length) out.children = kids;
@@ -6766,9 +6766,9 @@
       try {
         const ms = page.getMeasurements();
         if (!Array.isArray(ms) || !ms.length) continue;
-        const side = (e) => e ? { nodeId: e.node && e.node.id, side: e.side } : void 0;
+        const side2 = (e) => e ? { nodeId: e.node && e.node.id, side: e.side } : void 0;
         for (const m of ms) {
-          const o = { page: page.name, pageId: page.id, ...ifDefined("start", side(m.start)), ...ifDefined("end", side(m.end)) };
+          const o = { page: page.name, pageId: page.id, ...ifDefined("start", side2(m.start)), ...ifDefined("end", side2(m.end)) };
           if (m.freeText) o.text = m.freeText;
           if (m.offset != null) o.offset = m.offset;
           out.push(o);
@@ -7785,10 +7785,10 @@
       else if (sa.weight !== void 0) st.weight = 1;
       if (kind === "FRAME" && (sb.weights !== void 0 || sa.weights !== void 0)) {
         const w = {};
-        for (const side of SIDES2) {
-          const v = sb.weights && sb.weights[side];
-          if (v !== void 0) w[side] = v;
-          else if (sa.weights && sa.weights[side] !== void 0) w[side] = sb.weight !== void 0 ? sb.weight : 1;
+        for (const side2 of SIDES2) {
+          const v = sb.weights && sb.weights[side2];
+          if (v !== void 0) w[side2] = v;
+          else if (sa.weights && sa.weights[side2] !== void 0) w[side2] = sb.weight !== void 0 ? sb.weight : 1;
         }
         if (Object.keys(w).length) st.weights = w;
       }
@@ -10347,12 +10347,12 @@
             }
           }
           const pad = l.padding;
-          if (pad) SIDES3.forEach((side, i) => {
+          if (pad) SIDES3.forEach((side2, i) => {
             const v = pad[i];
-            if (v === void 0 || t[side] !== void 0) return;
-            const ref2 = bindOne(number, v, "spacing", path, side);
+            if (v === void 0 || t[side2] !== void 0) return;
+            const ref2 = bindOne(number, v, "spacing", path, side2);
             if (ref2 !== null) {
-              tokensOf(n)[side] = ref2;
+              tokensOf(n)[side2] = ref2;
               outcome.bound++;
             }
           });
@@ -13618,6 +13618,154 @@
     figma.viewport.center = { x: spot.x + 200, y: spot.y + 200 };
   }
 
+  // ../bridge/src/review-picture.ts
+  var PICTURE_MAX = 4;
+  var PICTURE_W = 560;
+  var PICTURE_H = 800;
+  var PICTURE_UPSCALE = 2;
+  var TALL_RATIO = 3;
+  var PICTURE_BUDGET_MS = 8e3;
+  var PICTURE_BYTES_MAX = 8 * 1024 * 1024;
+  function pictureScale(w, h) {
+    if (!(w >= 1) || !(h >= 1)) return 0;
+    return Math.min(PICTURE_W / w, PICTURE_H / h, PICTURE_UPSCALE);
+  }
+  var tooTall = (w, h) => w > 0 && h > TALL_RATIO * w;
+  function rankScreens(hits) {
+    const count2 = /* @__PURE__ */ new Map();
+    for (const id of hits) count2.set(id, (count2.get(id) || 0) + 1);
+    const order = [...count2.keys()];
+    const ranked = order.slice().sort((a, b) => (count2.get(b) || 0) - (count2.get(a) || 0) || order.indexOf(a) - order.indexOf(b));
+    return { ids: ranked.slice(0, PICTURE_MAX), more: Math.max(0, ranked.length - PICTURE_MAX) };
+  }
+  var NO_PICTURE = {
+    new: "New \u2014 not in the file before",
+    deleted: "Deleted \u2014 only Undo in Figma brings it back",
+    removed: "Removed by the re-send",
+    gone: "Not in the file any more",
+    hidden: "Hidden \u2014 nothing to draw",
+    empty: "Too small to draw",
+    failed: "Figma could not draw it",
+    "over-budget": "Not drawn: over the picture's time or size limit",
+    stopped: "Not drawn: the card moved on"
+  };
+
+  // src/review-picture.ts
+  var LOOK_CAP = 400;
+  var isScene = (n) => !!n && n.type !== "PAGE" && n.type !== "DOCUMENT";
+  function screenOf(n) {
+    const chain = [n];
+    let p = n.parent;
+    while (isScene(p) && p.type !== "SECTION") {
+      chain.push(p);
+      p = p.parent;
+    }
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const c = chain[i];
+      if (c && !tooTall(c.width, c.height)) return c;
+    }
+    return n;
+  }
+  async function screensOf(ids) {
+    const hits = [];
+    for (const id of ids.slice(0, LOOK_CAP)) {
+      let n = null;
+      try {
+        n = await nodeById(id);
+      } catch {
+        n = null;
+      }
+      if (isScene(n)) hits.push(screenOf(n).id);
+    }
+    const all = [];
+    for (const h of hits) if (all.indexOf(h) < 0) all.push(h);
+    return { ...rankScreens(hits), all };
+  }
+  async function layersOf2(ids) {
+    const out = [];
+    const names = /* @__PURE__ */ new Map();
+    let more = 0;
+    for (const id of ids) {
+      if (out.indexOf(id) >= 0) continue;
+      if (out.length >= PICTURE_MAX) {
+        more++;
+        continue;
+      }
+      let n = null;
+      try {
+        n = await nodeById(id);
+      } catch {
+        n = null;
+      }
+      if (isScene(n)) {
+        out.push(id);
+        names.set(id, n.name);
+      }
+    }
+    return { ids: out, names, more };
+  }
+  function hidden(n) {
+    let x = n;
+    while (isScene(x)) {
+      if (x.visible === false) return true;
+      x = x.parent;
+    }
+    return false;
+  }
+  async function drawLayers(ids, stop, names = /* @__PURE__ */ new Map()) {
+    const out = [];
+    const start = Date.now();
+    let bytes = 0;
+    for (const id of ids) {
+      let n = null;
+      try {
+        n = await nodeById(id);
+      } catch {
+        n = null;
+      }
+      const name = isScene(n) ? n.name : names.get(id) || "";
+      const no = (note) => {
+        out.push({ id, name, note });
+      };
+      if (stop()) {
+        no("stopped");
+        continue;
+      }
+      if (Date.now() - start > PICTURE_BUDGET_MS || bytes > PICTURE_BYTES_MAX) {
+        no("over-budget");
+        continue;
+      }
+      if (!isScene(n) || !("exportAsync" in n)) {
+        no("gone");
+        continue;
+      }
+      if (hidden(n)) {
+        no("hidden");
+        continue;
+      }
+      const scale = pictureScale(n.width, n.height);
+      if (!scale) {
+        no("empty");
+        continue;
+      }
+      try {
+        const page = pageHolding(n);
+        if (page) await page.loadAsync();
+        const png = await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } });
+        if (n.removed) {
+          no("gone");
+          continue;
+        }
+        bytes += png.byteLength;
+        out.push({ id, name, png });
+      } catch (e) {
+        console.error("[export] could not draw '" + name + "' for the review picture:", e);
+        no(n.removed ? "gone" : "failed");
+      }
+    }
+    return out;
+  }
+
   // src/toast.ts
   var lastError = null;
   function toast(text, error) {
@@ -13732,7 +13880,7 @@
     const outcome = new Promise((res) => {
       settle = res;
     });
-    const card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), outcome, settle, done: false, waiters: [], idle: void 0, cap: void 0, opened: Date.now() };
+    const card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, outcome, settle, done: false, waiters: [], idle: void 0, cap: void 0, opened: Date.now() };
     current3 = card;
     card.cap = setTimeout(() => act(card, () => end(card, { end: "timed-out" })), REVIEW_CARD_MAX_MS);
     const lines = input.lines.map((l, i) => {
@@ -13743,10 +13891,13 @@
     clearErrorToast();
     toast("Design Twin: Claude Code wants to change this file \u2014 review it in the plugin window.");
     last2 = { ticket, at: (/* @__PURE__ */ new Date()).toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
+    if (input.goes && (input.goes.deleted.length || input.goes.removed.length)) void drawGoes(card, input.goes);
     return card;
   }
   function act(card, step) {
+    card.queued++;
     card.chain = card.chain.then(async () => {
+      card.queued--;
       if (card.done) return;
       try {
         await step();
@@ -13850,10 +14001,18 @@
           await end(card, { end: "edits-off" });
           return;
         }
-        setState(card, "busy", "Putting it on the canvas\u2026");
+        setState(card, "busy", "Drawing the before picture\u2026");
+        const first2 = async () => {
+          try {
+            await beforePicture(card);
+          } catch (e) {
+            console.error("[export] could not draw the before picture:", e);
+          }
+          setState(card, "busy", "Putting it on the canvas\u2026");
+        };
         let p;
         try {
-          p = await card.input.preview(card.landed);
+          p = await card.input.preview(card.landed, first2);
         } catch (e2) {
           p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed };
         }
@@ -13875,6 +14034,8 @@
           console.error("[export] could not select the preview:", e);
         }
         setState(card, "previewing", "On the canvas now \u2014 everyone in this file can see it. Keep it, or put it back.");
+        const made2 = p.result.applied.map((a) => a.id).filter((x) => typeof x === "string");
+        void act(card, () => afterPicture(card, made2, p));
         return;
       }
       if (!card.previewed) {
@@ -13892,6 +14053,10 @@
         return;
       }
       card.back = card.back ? bothBack(card.back, back) : back;
+      if (card.picture) {
+        card.picture.putBack = true;
+        postPicture(card);
+      }
       setState(card, "waiting", backState(back) + " It still waits for your answer.");
     });
   }
@@ -13970,6 +14135,76 @@
       return f.result;
     }
     throw new Error("No write is waiting under ticket '" + ticket + "' in this file: it ended more than " + Math.round(FINISHED_MS / 6e4) + " min ago, or the plugin window was closed or reloaded since (that drops a waiting card and applies nothing \u2014 a preview that was on the canvas stays). Read the file before sending the ops again.");
+  }
+  var side = (d) => d.png ? { png: d.png } : { note: NO_PICTURE[d.note || "failed"] };
+  function postPicture(card) {
+    const pic = card.picture;
+    if (!pic || card.done || current3 !== card) return;
+    const rows = pic.ids.map((id) => ({ name: pic.names.get(id) || "", before: pic.before.get(id) || {}, after: pic.after.get(id) || {} }));
+    const m = { type: "review-picture", id: card.ticket, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
+    post2(m);
+  }
+  async function beforePicture(card) {
+    const ids = [];
+    for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
+    const screens = await screensOf(ids);
+    const pic = { kind: "preview", ids: screens.ids, names: /* @__PURE__ */ new Map(), before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: screens.more, seen: screens.all, drawing: true, putBack: false };
+    card.picture = pic;
+    const drawn = await drawLayers(screens.ids, () => card.done);
+    for (const d of drawn) {
+      pic.names.set(d.id, d.name);
+      pic.before.set(d.id, side(d));
+    }
+    postPicture(card);
+  }
+  async function afterPicture(card, made2, preview) {
+    const pic = card.picture;
+    if (!pic || pic.kind !== "preview") return;
+    const moved = () => card.done || card.queued > 0 || card.previewed !== preview;
+    for (const id of made2) {
+      let n = null;
+      try {
+        n = await nodeById(id);
+      } catch {
+        n = null;
+      }
+      if (!n || n.type === "PAGE" || n.type === "DOCUMENT") continue;
+      const screen = screenOf(n).id;
+      if (pic.seen.indexOf(screen) >= 0) continue;
+      pic.seen.push(screen);
+      if (pic.ids.length >= PICTURE_MAX) {
+        pic.more++;
+        continue;
+      }
+      pic.ids.push(screen);
+      pic.before.set(screen, { note: NO_PICTURE.new });
+    }
+    const drawn = await drawLayers(pic.ids, moved, pic.names);
+    for (const d of drawn) {
+      if (d.name) pic.names.set(d.id, d.name);
+      pic.after.set(d.id, side(d));
+    }
+    pic.drawing = false;
+    postPicture(card);
+  }
+  async function drawGoes(card, goes) {
+    try {
+      const all = [...goes.deleted, ...goes.removed];
+      const picked = await layersOf2(all);
+      const pic = { kind: "goes", ids: picked.ids, names: picked.names, before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
+      for (const id of picked.ids) pic.after.set(id, { note: goes.deleted.indexOf(id) >= 0 ? NO_PICTURE.deleted : NO_PICTURE.removed });
+      card.picture = pic;
+      postPicture(card);
+      const drawn = await drawLayers(picked.ids, () => card.done || current3 !== card);
+      for (const d of drawn) {
+        pic.names.set(d.id, d.name);
+        pic.before.set(d.id, side(d));
+      }
+      pic.drawing = false;
+      postPicture(card);
+    } catch (e) {
+      console.error("[export] could not draw what the write deletes:", e);
+    }
   }
 
   // src/variable-modes.ts
@@ -16056,12 +16291,15 @@
           details: reviewLines(list),
           why: decision.reason,
           previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
+          // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
+          goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => t.update ? removalsOf(t.update).map((n) => n.id) : []) },
           // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
           apply: (prior) => queueWork(async () => {
             const r = await runBatch(list, images, "approved", shown4, prior);
             return "card" in r ? notApplied() : r.result;
           }),
-          preview: (prior) => queueWork(async () => {
+          preview: (prior, first2) => queueWork(async () => {
+            if (first2) await first2();
             const r = await runBatch(list, images, "preview", shown4, prior);
             if ("card" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }) };
             const changes2 = r.changes;
