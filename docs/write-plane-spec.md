@@ -745,10 +745,11 @@ screens.
       are live while it draws, and a click stops it from starting another export (exportAsync cannot be cancelled), so
       an after never shows the file put back. A preview not yet on the canvas when an answer, a withdrawal or an
       expiry is queued is not put there: the before stops; the preview's run asks again once the batch has resolved and
-      before every change it makes to the file (the "Allow edits" check each op already makes), and stops there. What
-      it did is put back as for any failed batch, and a run that leaves nothing — refused on the way (a layer the
-      designer deleted meanwhile), or stopped and put back whole — counts as not run: the card ends as asked, not as a
-      failed preview. Each side is
+      before every change it makes to the file (the "Allow edits" check each op already makes, again after a new text's
+      font loads, and before each image made or library item imported), and stops there. What it did is put back as for
+      any failed batch, and a run that leaves nothing — refused on the way (a layer the designer deleted meanwhile), or
+      stopped and put back whole, nothing kept (a section it grew stays the size the designer gave it, say) — counts as
+      not run: the card ends as asked, not as a failed preview; anything else is said as a failed preview's result. Each side is
       a row per screen, Before | After. A new frame has no before ("New — not in the file before"); its screen is added
       after the ones the before found. Only a screen the preview made is called new; one it did not make that the before
       missed says "Not drawn before the preview". Each preview's after belongs to it: one still queued when a second
@@ -767,7 +768,8 @@ screens.
       waiting within 50 ms once the card moves on (a Put back clicked): the export left running is dropped when it ends,
       and the Put back is not held up by it. Every lookup the picture makes (the before's scan, the after's look for what
       the preview made or moved, each layer before it is drawn) is waited on the same way; one that runs out of time
-      says the limit, never that the layer is gone. Each layer is looked up again right before it is drawn, and again once its
+      says the limit, never that the layer is gone. A side's waits share its 8 s, and the after's look for what the
+      preview made or moved has one 4 s limit in all: what it has not found by then is counted as not pictured. Each layer is looked up again right before it is drawn, and again once its
       page is loaded: one the designer deleted meanwhile says "Not in the file any more", a hidden one
       "Hidden", one with no area "Too small to draw", one Figma refuses "Figma could not draw it"; a layer on another page
       is drawn once its page is loaded, without switching pages.

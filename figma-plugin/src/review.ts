@@ -45,7 +45,7 @@ import { lineText, type CardLine } from "../../bridge/src/review-card.ts";
 import { REVIEW_CARD_MAX_MS, REVIEW_HOLD_MAX_MS, REVIEW_HOLD_MS, REVIEW_IDLE_MS } from "../../bridge/src/timeouts.ts";
 import { panTo, selectAndZoom, SHOW_CAP, type Spot } from "./review-reads";
 import { drawLayers, layersOf, lookUp, screenOf, screensOf, type Drawn } from "./review-picture";
-import { NO_PICTURE, PICTURE_MAX } from "../../bridge/src/review-picture.ts";
+import { NO_PICTURE, PICTURE_EXPORT_MS, PICTURE_MAX } from "../../bridge/src/review-picture.ts";
 import { editsAllowedNow } from "./edits";
 import { clearErrorToast, toast } from "./toast";
 import type { PictureSide, ReviewCardLine, ReviewEnd, ReviewEndMsg, ReviewMsg, ReviewPictureMsg, ReviewState, ReviewStateMsg } from "./messages";
@@ -574,12 +574,19 @@ async function afterPicture(card: Card, made: readonly string[], preview: Card["
   // A Put back (or a second preview) that ran before this: the file is no longer as that preview left it.
   const moved = (): boolean => card.done || card.queued > 0 || card.previewed !== preview || card.picture !== pic;
   const own = new Set(made);
-  // What it made, and what it moved (a layer moved onto a page is a screen of its own now).
-  for (const id of [...made, ...(card.input.moved || [])]) {
-    if (moved()) break;
-    // Waited on as the drawing's lookups are: a Put back clicked meanwhile is not held up by it.
-    const got = await lookUp(id, moved);
-    const n = got ? got.node : null;
+  // What it made, and what it moved (a layer moved onto a page is a screen of its own now). Waited on as the drawing's
+  // lookups are (a Put back clicked meanwhile is not held up), within one deadline for all of them: what is left when it
+  // passes is counted as not pictured, and the screens known are drawn.
+  const candidates = [...made, ...(card.input.moved || [])];
+  const until = Date.now() + PICTURE_EXPORT_MS;
+  for (let i = 0; i < candidates.length; i++) {
+    const id = candidates[i];
+    if (id === undefined || moved()) break;
+    // One the before pictured as a screen of its own (moved onto a page) needs no look.
+    if (pic.seen.indexOf(id) >= 0) continue;
+    const got = await lookUp(id, moved, until - Date.now());
+    if (!got) { if (!moved()) pic.more += candidates.length - i; break; }
+    const n = got.node;
     if (!n) continue;
     const screen = screenOf(n).id;
     // A screen the before found is pictured already, or counted in `more`. One it did not find is new only when this
@@ -603,12 +610,13 @@ async function afterPicture(card: Card, made: readonly string[], preview: Card["
 async function drawGoes(card: Card, goes: { deleted: string[]; removed: string[] }): Promise<void> {
   try {
     const all = [...goes.deleted, ...goes.removed];
-    const picked = await layersOf(all);
+    const stop = (): boolean => card.done || card.closed || card.ending || current !== card;
+    const picked = await layersOf(all, stop);
     const pic: Picture = { kind: "goes", ids: picked.ids, names: picked.names, before: new Map(), after: new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
     for (const id of picked.ids) pic.after.set(id, { note: goes.deleted.indexOf(id) >= 0 ? NO_PICTURE.deleted : NO_PICTURE.removed });
     card.picture = pic;
     postPicture(card, pic);
-    const drawn = await drawLayers(picked.ids, () => card.done || card.closed || card.ending || current !== card);
+    const drawn = await drawLayers(picked.ids, stop);
     for (const d of drawn) { pic.names.set(d.id, d.name); pic.before.set(d.id, side(d)); }
     pic.drawing = false;
     postPicture(card, pic);

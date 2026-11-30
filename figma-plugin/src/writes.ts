@@ -92,8 +92,11 @@ class EditsRevoked extends Error {}
  *  expiry queued). Asked by consent() too, so a preview stops at its next change to the file once its card is ending:
  *  what it did is put back, as for any failed batch, and a run that leaves nothing is skipped (runBatch). */
 let previewWanted: (() => boolean) | null = null;
+const cardStopped = (): boolean => !!previewWanted && !previewWanted();
+/** "Allow edits", and in a preview its card still wanting it: what an image made or a library import asks before each. */
+const previewAllowed = (): boolean => !cardStopped() && editsAllowedNow();
 function consent(): void {
-  if (previewWanted && !previewWanted()) throw new Error("the review ended before this preview landed");
+  if (cardStopped()) throw new Error("the review ended before this preview landed");
   if (!editsAllowedNow()) throw new EditsRevoked("'Allow edits' was turned off in the Design Twin plugin partway through this batch — the ops before this one were applied. Tick 'Allow edits' in the plugin window, then retry the rest.");
 }
 
@@ -151,6 +154,8 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       }
       // Revoked during the font load: take back the empty node this op just made, so it leaves nothing.
       if (!editsAllowedNow()) { takeBack([t]); changes.pop(); consent(); }
+      // A preview whose card started ending during it: stopped here (the text is on the list: put back with the rest).
+      if (previewWanted) consent();
       // The parent deleted during it (node-lookup.ts): likewise, and the op fails as its lookup would have. The current
       // page too, when no parent was named: the text was made on it, and it is not one the designer can see any more.
       if (!inDocument(parent)) { takeBack([t]); changes.pop(); throw new Error(op.parentId ? parentGone(op.parentId) : noNode(parent.id, "page")); }
@@ -360,7 +365,7 @@ export async function submitWrites(ops: WriteOp[], images?: ImageTable): Promise
 type Mode = "submit" | "approved" | "preview";
 /** What a run leaves beside its result: the changes it made (a preview puts them back) and the existing layers it
  *  counted for the review (review-policy.ts); what it landed, and what the card's earlier previews had (`prior`). */
-interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: Landed | undefined; go?: (() => boolean) | undefined; skipped?: boolean }
+interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: Landed | undefined }
 /** What is in the file from this batch besides its changes: what its run landed, and what earlier previews of it had. */
 const landedOf = (out: RunOut): Landed => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
 /** What a card showed of each patchWhere op's matches (op index → its token and the selection it looked in, rules.ts): on
@@ -377,7 +382,7 @@ async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: M
   // without these the designer's first Cmd-Z undid every batch since the plugin started (seen live: it removed a
   // frame an earlier batch had created). Commit before, so the batch never joins earlier work, and after, so
   // the next one never joins it. Committing with nothing pending is a no-op.
-  const out: RunOut = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior, go };
+  const out: RunOut = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
   const landed = (): Landed => landedOf(out);
   if (list.length) commitUndo();
   let r: WriteResult | { card: Card };
@@ -393,10 +398,11 @@ async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: M
   }
   if (list.length) commitUndo();
   if ("card" in r) return r;
-  // A preview its card stopped wanting while it ran (resolving, or at its next change) that left nothing in the file —
-  // refused on the way, or stopped and put back whole: skipped, so the end queued on the card settles it (what it loaded
-  // or imported is kept for the card to say).
-  if (go && !go() && (out.skipped || (!r.ok && !r.applied.length))) return { skipped: landed() };
+  // A preview its card stopped wanting while it ran (resolving, or at its next change, image or import) that left
+  // nothing in the file — refused on the way, or stopped and put back whole, nothing kept (keptLine: a section it grew,
+  // say): skipped, so the end queued on the card settles it (what it loaded or imported is kept for the card to say).
+  // Anything else is its result, said as a failed preview's is.
+  if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r)) return { skipped: landed() };
   // A refusal after an import or an image landed tells the agent so, as the designer is told (write-batch.ts).
   const all = landed();
   r = landedResult(r, all);
@@ -628,7 +634,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     }
   }
   // A preview the card no longer wants (an answer or a withdrawal queued while it resolved): nothing of it runs.
-  if (out.go && !out.go()) { out.skipped = true; return { ok: false, applied, error: "not previewed: the review ended first" }; }
+  if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
   // The images from disk are made only now (images.ts makeImages): the whole batch resolved, and a batch that waits for
   // the designer was approved (resolved again then, against the file as it is) or is being previewed — so a batch
   // refused, rejected or withdrawn before it runs loads none. Making one hands its bytes to Figma (no node), so "Allow
@@ -638,7 +644,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // them loaded, with no layer of the batch using them (review.ts says so if the card then ends unapplied).
   let madeImages: MadeImage[] = [];
   if (imgs.pending.length) {
-    const m = await makeImages(imgs.pending, editsAllowedNow);
+    const m = await makeImages(imgs.pending, previewAllowed);
     out.landed.images += m.loaded;
     if (m.revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
     setBatchImages(m.made);
@@ -704,7 +710,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   if (creates.targets.size) {
     if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
     if (creates.importCount) {
-      const { problems: late, revoked, imported } = await creates.imports(editsAllowedNow);
+      const { problems: late, revoked, imported } = await creates.imports(previewAllowed);
       out.landed.imported += imported || 0;
       if (revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       const firstLate = late[0];
@@ -726,7 +732,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   for (const step of [trees, patches, rules, sources]) {
     if (!step.importCount) continue;
     if (!editsAllowedNow()) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-    const { problems: late, revoked, imported } = await step.imports(editsAllowedNow);
+    const { problems: late, revoked, imported } = await step.imports(previewAllowed);
     out.landed.imported += imported || 0;
     // Unticked between imports: the ones before stay (an import cannot be put back, and it only makes the item
     // available), nothing else runs.

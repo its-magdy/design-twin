@@ -520,4 +520,71 @@ export const cases: Case[] = [{
     answer(w2, two.card, "reject");
     await two.reply;
   },
+}, {
+  name: "Picture: a withdrawal during a new text's font load (its last op) stops the preview there; nothing of it stays",
+  async run() {
+    const w = await reviewed();
+    const screen = make(w, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+    drawable(w);
+    const kids = (screen.children as FakeNode[]).length;
+    const g = gate();
+    let held = false;
+    const load = w.figma.loadFontAsync;
+    if (typeof load !== "function") throw new Error("fake: no loadFontAsync");
+    const from = w.posted.length;
+    const sent = w.send({ type: "bridge", id: "f1", cmd: "write", args: { ops: [...rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), { op: "createText", text: "Hi", parentId: id(screen) }], holdMs: 0 } });
+    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "f1"));
+    await sent;
+    const card = w.posted.slice(from).find((m) => m.type === "review");
+    // Font loads are held once the preview runs (the card's own resolve has loaded what it needs).
+    w.figma.loadFontAsync = async (f: unknown) => { held = true; await g.p; return (load as (x: unknown) => Promise<void>)(f); };
+    answer(w, card, "preview");
+    await tick(() => held);
+    const cancel = w.send({ type: "bridge", id: "f2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
+    await tick(() => false);
+    g.open();
+    await cancel;
+    await tick(() => w.posted.some((m) => m.type === "bridge-result" && m.id === "f2"));
+    const said = JSON.stringify(w.posted.find((m) => m.type === "bridge-result" && m.id === "f2")?.result);
+    ok(`[PICTURE] withdrawn during the font load: no text stays, no patch landed, the card ended withdrawn (${said.slice(0, 150)})`,
+      held && /unreviewed/.test(said) && !/preview of it/i.test(said) && (screen.children as FakeNode[]).length === kids && rows.every((x) => x.opacity === 1 || x.opacity === undefined));
+  },
+}, {
+  name: "Picture: a held lookup does not keep what goes, or the after, waiting forever (each gives up after 4 s)",
+  async run() {
+    // What goes: its first lookup never answers; after 4 s the layer is drawn anyway.
+    const w = await reviewed();
+    const old = make(w, "Old screen", [375, 812]);
+    let n = 0;
+    const never = new Promise<void>(() => {});
+    // Armed once the card is up: the first lookup of the layer after that (what goes) never answers.
+    const carding = (): boolean => w.posted.some((m) => m.type === "review");
+    drawable(w, { lookup: (x) => (carding() && x === id(old) && ++n === 1 ? never : undefined) });
+    const one = await carded(w, [{ op: "delete", nodeId: id(old) }]);
+    for (let i = 0; i < 120 && lastPicture(w, one.from)?.drawing !== false; i++) await new Promise((res) => setTimeout(res, 50));
+    const fin = lastPicture(w, one.from);
+    ok(`[PICTURE-GOES] its first lookup held: the picture still comes, after the limit (${fin?.rows?.length} row, ${fin?.rows?.[0]?.before.png ? "png" : fin?.rows?.[0]?.before.note})`,
+      fin?.drawing === false && fin.rows?.length === 1 && !!fin.rows[0]?.before.png);
+    answer(w, one.card, "reject");
+    await one.reply;
+    // The after: three layers moved onto the page, each lookup held once the preview is up: one 4 s limit for all three.
+    const w2 = await reviewed();
+    const s2 = make(w2, "Screen", [375, 812]);
+    const rows2 = Array.from({ length: 26 }, (_, i) => make(w2, "Row " + (i + 1), [375, 20], s2));
+    const movers = [1, 2, 3].map((k) => make(w2, "Mover " + k, [50, 50], s2));
+    const ids = new Set(movers.map(id));
+    const previewing = (): boolean => w2.posted.some((m) => m.type === "review-state" && m.state === "previewing");
+    drawable(w2, { lookup: (x) => (ids.has(x) && previewing() ? never : undefined) });
+    const two = await carded(w2, [...rows2.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), ...movers.map((m): WriteOp => ({ op: "move", nodeId: id(m), parentId: String(w2.figma.currentPage.id) }))]);
+    answer(w2, two.card, "preview");
+    const t0 = Date.now();
+    for (let i = 0; i < 200 && !(previewing() && lastPicture(w2, two.from)?.drawing === false); i++) await new Promise((res) => setTimeout(res, 50));
+    const took = Date.now() - t0;
+    const fin2 = lastPicture(w2, two.from);
+    ok(`[PICTURE] three held looks for moved layers stay within the side's 8 s: the after comes in ${Math.round(took / 100) / 10} s, its known screen drawn`,
+      fin2?.drawing === false && took < 9500 && /Row 1:0\.5/.test(read(fin2.rows?.find((r) => r.name === "Screen")?.after)));
+    answer(w2, two.card, "reject");
+    await two.reply;
+  },
 }];

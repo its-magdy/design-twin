@@ -57,17 +57,19 @@ export async function screensOf(ids: readonly string[], stop: () => boolean, own
   return { ...rankScreens(hits), all };
 }
 
-/** The first PICTURE_MAX of `ids` that are layers of the file, as they are (a delete's: what goes), and how many more. */
-export async function layersOf(ids: readonly string[]): Promise<{ ids: string[]; names: Map<string, string>; more: number }> {
+/** The first PICTURE_MAX of `ids` that are layers of the file, as they are (a delete's: what goes), and how many more.
+ *  Looked up as the drawing looks (lookUp, until `stop()`): one not answered in time is kept, for the drawing to say. */
+export async function layersOf(ids: readonly string[], stop: () => boolean): Promise<{ ids: string[]; names: Map<string, string>; more: number }> {
   const out: string[] = [];
   const names = new Map<string, string>();
   let more = 0;
   for (const id of ids) {
     if (out.indexOf(id) >= 0) continue;
     if (out.length >= PICTURE_MAX) { more++; continue; }
-    let n: BaseNode | null = null;
-    try { n = await nodeById(id); } catch { n = null; }
-    if (isScene(n)) { out.push(id); names.set(id, n.name); }
+    if (stop()) break;
+    const got = await lookUp(id, stop);
+    if (!got) { if (stop()) break; out.push(id); continue; }
+    if (got.node) { out.push(id); names.set(id, got.node.name); }
   }
   return { ids: out, names, more };
 }
@@ -120,7 +122,9 @@ export async function drawLayers(ids: readonly string[], stop: () => boolean, na
   // says so, never that the layer is gone.
   for (const id of ids) {
     if (stop()) { out.push({ id, name: names.get(id) || "", note: "stopped" }); continue; }
-    const first = await lookUp(id, stop);
+    // Each wait is cut to what is left of the side's time.
+    const left = (): number => Math.min(PICTURE_EXPORT_MS, PICTURE_BUDGET_MS - (Date.now() - start));
+    const first = await lookUp(id, stop, left());
     if (!first) { out.push({ id, name: names.get(id) || "", note: stop() ? "stopped" : "over-budget" }); continue; }
     let n = first.node;
     const name = n ? n.name : names.get(id) || "";
@@ -132,7 +136,7 @@ export async function drawLayers(ids: readonly string[], stop: () => boolean, na
       // dynamic-page: a layer on another page is drawn once its page is loaded (the current page is not switched).
       const page = n ? pageHolding(n) : null;
       if (page && (await within(page.loadAsync().then(() => true), stop, PICTURE_EXPORT_MS)) === null) { no(stop() ? "stopped" : "over-budget"); continue; }
-      const again = await lookUp(id, stop);
+      const again = await lookUp(id, stop, left());
       if (!again) { no(stop() ? "stopped" : "over-budget"); continue; }
       n = again.node;
       w = why();

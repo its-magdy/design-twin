@@ -13703,7 +13703,7 @@
     }
     return { ...rankScreens(hits), all };
   }
-  async function layersOf2(ids) {
+  async function layersOf2(ids, stop) {
     const out = [];
     const names = /* @__PURE__ */ new Map();
     let more = 0;
@@ -13713,15 +13713,16 @@
         more++;
         continue;
       }
-      let n = null;
-      try {
-        n = await nodeById(id);
-      } catch {
-        n = null;
-      }
-      if (isScene(n)) {
+      if (stop()) break;
+      const got = await lookUp(id, stop);
+      if (!got) {
+        if (stop()) break;
         out.push(id);
-        names.set(id, n.name);
+        continue;
+      }
+      if (got.node) {
+        out.push(id);
+        names.set(id, got.node.name);
       }
     }
     return { ids: out, names, more };
@@ -13780,7 +13781,8 @@
         out.push({ id, name: names.get(id) || "", note: "stopped" });
         continue;
       }
-      const first2 = await lookUp(id, stop);
+      const left = () => Math.min(PICTURE_EXPORT_MS, PICTURE_BUDGET_MS - (Date.now() - start));
+      const first2 = await lookUp(id, stop, left());
       if (!first2) {
         out.push({ id, name: names.get(id) || "", note: stop() ? "stopped" : "over-budget" });
         continue;
@@ -13802,7 +13804,7 @@
           no(stop() ? "stopped" : "over-budget");
           continue;
         }
-        const again = await lookUp(id, stop);
+        const again = await lookUp(id, stop, left());
         if (!again) {
           no(stop() ? "stopped" : "over-budget");
           continue;
@@ -14263,10 +14265,18 @@
     if (!pic || pic.kind !== "preview" || card.picture !== pic) return;
     const moved = () => card.done || card.queued > 0 || card.previewed !== preview || card.picture !== pic;
     const own4 = new Set(made2);
-    for (const id of [...made2, ...card.input.moved || []]) {
-      if (moved()) break;
-      const got = await lookUp(id, moved);
-      const n = got ? got.node : null;
+    const candidates = [...made2, ...card.input.moved || []];
+    const until = Date.now() + PICTURE_EXPORT_MS;
+    for (let i = 0; i < candidates.length; i++) {
+      const id = candidates[i];
+      if (id === void 0 || moved()) break;
+      if (pic.seen.indexOf(id) >= 0) continue;
+      const got = await lookUp(id, moved, until - Date.now());
+      if (!got) {
+        if (!moved()) pic.more += candidates.length - i;
+        break;
+      }
+      const n = got.node;
       if (!n) continue;
       const screen = screenOf(n).id;
       if (pic.seen.indexOf(screen) >= 0) continue;
@@ -14290,12 +14300,13 @@
   async function drawGoes(card, goes) {
     try {
       const all = [...goes.deleted, ...goes.removed];
-      const picked = await layersOf2(all);
+      const stop = () => card.done || card.closed || card.ending || current3 !== card;
+      const picked = await layersOf2(all, stop);
       const pic = { kind: "goes", ids: picked.ids, names: picked.names, before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
       for (const id of picked.ids) pic.after.set(id, { note: goes.deleted.indexOf(id) >= 0 ? NO_PICTURE.deleted : NO_PICTURE.removed });
       card.picture = pic;
       postPicture(card, pic);
-      const drawn = await drawLayers(picked.ids, () => card.done || card.closed || card.ending || current3 !== card);
+      const drawn = await drawLayers(picked.ids, stop);
       for (const d of drawn) {
         pic.names.set(d.id, d.name);
         pic.before.set(d.id, side(d));
@@ -15982,8 +15993,10 @@
   var EditsRevoked = class extends Error {
   };
   var previewWanted = null;
+  var cardStopped = () => !!previewWanted && !previewWanted();
+  var previewAllowed = () => !cardStopped() && editsAllowedNow();
   function consent() {
-    if (previewWanted && !previewWanted()) throw new Error("the review ended before this preview landed");
+    if (cardStopped()) throw new Error("the review ended before this preview landed");
     if (!editsAllowedNow()) throw new EditsRevoked("'Allow edits' was turned off in the Design Twin plugin partway through this batch \u2014 the ops before this one were applied. Tick 'Allow edits' in the plugin window, then retry the rest.");
   }
   function createdNode(n) {
@@ -16036,6 +16049,7 @@
           changes.pop();
           consent();
         }
+        if (previewWanted) consent();
         if (!inDocument(parent)) {
           takeBack([t]);
           changes.pop();
@@ -16227,7 +16241,7 @@
   var landedOf = (out) => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
   var NO_EXPECT = /* @__PURE__ */ new Map();
   async function runBatch(list, images, mode, expect, prior, go) {
-    const out = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior, go };
+    const out = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
     const landed = () => landedOf(out);
     if (list.length) commitUndo();
     let r;
@@ -16242,7 +16256,7 @@
     }
     if (list.length) commitUndo();
     if ("card" in r) return r;
-    if (go && !go() && (out.skipped || !r.ok && !r.applied.length)) return { skipped: landed() };
+    if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r)) return { skipped: landed() };
     const all = landed();
     r = landedResult(r, all);
     if (mode !== "preview" && list.length) announce(r, all);
@@ -16424,13 +16438,10 @@
         return { card };
       }
     }
-    if (out.go && !out.go()) {
-      out.skipped = true;
-      return { ok: false, applied, error: "not previewed: the review ended first" };
-    }
+    if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
     let madeImages = [];
     if (imgs.pending.length) {
-      const m = await makeImages(imgs.pending, editsAllowedNow);
+      const m = await makeImages(imgs.pending, previewAllowed);
       out.landed.images += m.loaded;
       if (m.revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       setBatchImages(m.made);
@@ -16485,7 +16496,7 @@
     if (creates.targets.size) {
       if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       if (creates.importCount) {
-        const { problems: late, revoked, imported } = await creates.imports(editsAllowedNow);
+        const { problems: late, revoked, imported } = await creates.imports(previewAllowed);
         out.landed.imported += imported || 0;
         if (revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
         const firstLate = late[0];
@@ -16503,7 +16514,7 @@
     for (const step of [trees, patches, rules, sources]) {
       if (!step.importCount) continue;
       if (!editsAllowedNow()) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-      const { problems: late, revoked, imported } = await step.imports(editsAllowedNow);
+      const { problems: late, revoked, imported } = await step.imports(previewAllowed);
       out.landed.imported += imported || 0;
       if (revoked) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       if (late.length) return refuseLate(late);
