@@ -588,6 +588,35 @@ export const cases: Case[] = [{
     await two.reply;
   },
 }, {
+  name: "Picture: the after's look for what a preview made shares the side's 8 s with its drawing",
+  async run() {
+    // A made screen's look is held (4 s), then the known screen's lookup (3 s) and export (3 s) are slow: 10 s in all,
+    // past the side's 8 s, so the screen says the limit instead of a picture kept at 10 s.
+    const w = await reviewed();
+    const screen = make(w, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+    const known = new Set([id(screen), ...rows.map(id)]);
+    const never = new Promise<void>(() => {});
+    const sleep = (ms: number): Promise<void> => new Promise((res) => setTimeout(res, ms));
+    const previewing = (): boolean => w.posted.some((m) => m.type === "review-state" && m.state === "previewing");
+    let screenLooks = 0;
+    drawable(w, {
+      lookup: (x) => (!previewing() ? undefined : !known.has(x) ? never : x === id(screen) && ++screenLooks === 1 ? sleep(3000) : undefined),
+      wait: () => (previewing() ? sleep(3000) : Promise.resolve()),
+    });
+    const one = await carded(w, [...rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), { op: "createTree", tree: { name: "Added" } }]);
+    answer(w, one.card, "preview");
+    const t0 = Date.now();
+    for (let i = 0; i < 260 && !(previewing() && lastPicture(w, one.from)?.drawing === false); i++) await sleep(50);
+    const took = Date.now() - t0;
+    const fin = lastPicture(w, one.from);
+    const after = fin?.rows?.find((r) => r.name === "Screen")?.after;
+    ok(`[PICTURE] the after's look and drawing share one 8 s: done in ${Math.round(took / 100) / 10} s, the screen says the limit (${after?.png ? "png" : after?.note})`,
+      fin?.drawing === false && took < 9000 && !after?.png && /limit/i.test(String(after?.note)));
+    answer(w, one.card, "reject");
+    await one.reply;
+  },
+}, {
   name: "Picture: a withdrawal between a preview's create table and its library imports puts the table back, and says withdrawn (not 'Allow edits')",
   async run() {
     const w = await treeWorld({ kit: true, extra: { reviewer: "real", clientStorage: { reviewWrites: false } } });

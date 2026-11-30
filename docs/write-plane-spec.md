@@ -769,7 +769,7 @@ screens.
       waiting within 50 ms once the card moves on (a Put back clicked): the export left running is dropped when it ends,
       and the Put back is not held up by it. Every lookup the picture makes (the before's scan, the after's look for what
       the preview made or moved, each layer before it is drawn) is waited on the same way; one that runs out of time
-      says the limit, never that the layer is gone. A side's waits (lookups, page loads, exports) share its 8 s, and the after's
+      says the limit, never that the layer is gone. A side's waits (lookups, page loads, exports, the before's scan and the after's look included) share its 8 s, and the after's
       look for what the preview made or moved has one 4 s limit in all: what it has not found by then is not looked for. Each layer is looked up again right before it is drawn, and again once its
       page is loaded: one the designer deleted meanwhile says "Not in the file any more", a hidden one
       "Hidden", one with no area "Too small to draw", one Figma refuses "Figma could not draw it"; a layer on another page

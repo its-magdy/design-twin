@@ -556,12 +556,13 @@ function postPicture(card: Card, pic: Picture | null = card.picture): void {
 /** A preview's before: the screens of the layers it changes or moves into, drawn as they are (a new picture: an earlier
  *  preview's is replaced). Runs inside the preview's run, before anything of it lands; stops once the card is ending. */
 async function beforePicture(card: Card): Promise<void> {
+  const start = Date.now();
   const ids: string[] = card.input.pictureIds ? card.input.pictureIds.slice() : [];
   if (!card.input.pictureIds) for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
   const screens = await screensOf(ids, () => card.done || card.ending, card.input.pictureOwn || []);
   const pic: Picture = { kind: "preview", ids: screens.ids, names: new Map(), before: new Map(), after: new Map(), more: screens.more, seen: screens.all, drawing: true, putBack: false };
   card.picture = pic;
-  const drawn = await drawLayers(screens.ids, () => card.done || card.ending);
+  const drawn = await drawLayers(screens.ids, () => card.done || card.ending, new Map(), start);
   for (const d of drawn) { pic.names.set(d.id, d.name); pic.before.set(d.id, side(d)); }
   postPicture(card, pic);
 }
@@ -578,7 +579,8 @@ async function afterPicture(card: Card, made: readonly string[], preview: Card["
   // lookups are (a Put back clicked meanwhile is not held up), within one deadline for all of them: what is left when it
   // passes is not looked for, and the screens known are drawn.
   const candidates = [...made, ...(card.input.moved || [])];
-  const until = Date.now() + PICTURE_EXPORT_MS;
+  const start = Date.now();
+  const until = start + PICTURE_EXPORT_MS;
   for (let i = 0; i < candidates.length; i++) {
     const id = candidates[i];
     if (id === undefined || moved()) break;
@@ -598,7 +600,7 @@ async function afterPicture(card: Card, made: readonly string[], preview: Card["
     pic.ids.push(screen);
     pic.before.set(screen, { note: NO_PICTURE[own.has(screen) ? "new" : "unplanned"] });
   }
-  const drawn = await drawLayers(pic.ids, moved, pic.names);
+  const drawn = await drawLayers(pic.ids, moved, pic.names, start);
   if (card.picture !== pic) return;
   for (const d of drawn) { if (d.name) pic.names.set(d.id, d.name); pic.after.set(d.id, side(d)); }
   pic.drawing = false;
@@ -612,12 +614,13 @@ async function drawGoes(card: Card, goes: { deleted: string[]; removed: string[]
   try {
     const all = [...goes.deleted, ...goes.removed];
     const stop = (): boolean => card.done || card.closed || card.ending || current !== card;
-    const picked = await layersOf(all, stop);
+    const start = Date.now();
+    const picked = await layersOf(all, stop, start);
     const pic: Picture = { kind: "goes", ids: picked.ids, names: picked.names, before: new Map(), after: new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
     for (const id of picked.ids) pic.after.set(id, { note: goes.deleted.indexOf(id) >= 0 ? NO_PICTURE.deleted : NO_PICTURE.removed });
     card.picture = pic;
     postPicture(card, pic);
-    const drawn = await drawLayers(picked.ids, stop);
+    const drawn = await drawLayers(picked.ids, stop, new Map(), start);
     for (const d of drawn) { pic.names.set(d.id, d.name); pic.before.set(d.id, side(d)); }
     pic.drawing = false;
     postPicture(card, pic);

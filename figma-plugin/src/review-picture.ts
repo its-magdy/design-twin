@@ -58,8 +58,9 @@ export async function screensOf(ids: readonly string[], stop: () => boolean, own
 }
 
 /** The first PICTURE_MAX of `ids` that are layers of the file, as they are (a delete's: what goes), and how many more.
- *  Looked up as the drawing looks (lookUp, until `stop()`): one not answered in time is kept, for the drawing to say. */
-export async function layersOf(ids: readonly string[], stop: () => boolean): Promise<{ ids: string[]; names: Map<string, string>; more: number }> {
+ *  Looked up as the drawing looks (lookUp, until `stop()`), within what is left of the side's time from `start`: one
+ *  not answered in time is kept, for the drawing to say. */
+export async function layersOf(ids: readonly string[], stop: () => boolean, start: number = Date.now()): Promise<{ ids: string[]; names: Map<string, string>; more: number }> {
   const out: string[] = [];
   const names = new Map<string, string>();
   let more = 0;
@@ -67,7 +68,7 @@ export async function layersOf(ids: readonly string[], stop: () => boolean): Pro
     if (out.indexOf(id) >= 0) continue;
     if (out.length >= PICTURE_MAX) { more++; continue; }
     if (stop()) break;
-    const got = await lookUp(id, stop);
+    const got = await lookUp(id, stop, Math.min(PICTURE_EXPORT_MS, PICTURE_BUDGET_MS - (Date.now() - start)));
     if (!got) { if (stop()) break; out.push(id); continue; }
     if (got.node) { out.push(id); names.set(id, got.node.name); }
   }
@@ -112,11 +113,11 @@ function drawnSize(n: SceneNode): { w: number; h: number } {
 
 /** Draw each of `ids` as it is now, in order. Each is looked up again right before it is drawn, and again once its page
  *  is loaded (the designer may have changed the file since). Stops starting exports, and waiting on one, once `stop()`
- *  holds; stops starting them after PICTURE_BUDGET_MS, and keeps none that would pass PICTURE_BYTES_MAX: the rest are
- *  said, not drawn. `names` gives a name for a layer no longer in the file. Never throws. */
-export async function drawLayers(ids: readonly string[], stop: () => boolean, names: ReadonlyMap<string, string> = new Map()): Promise<Drawn[]> {
+ *  holds; stops starting them PICTURE_BUDGET_MS after `start` (when the side began: its scan or look for screens shares
+ *  the time), and keeps none that would pass PICTURE_BYTES_MAX: the rest are said, not drawn. `names` gives a name for a
+ *  layer no longer in the file. Never throws. */
+export async function drawLayers(ids: readonly string[], stop: () => boolean, names: ReadonlyMap<string, string> = new Map(), start: number = Date.now()): Promise<Drawn[]> {
   const out: Drawn[] = [];
-  const start = Date.now();
   let bytes = 0;
   // A lookup waits as an export does (lookUp): a Put back clicked meanwhile is not held up by it, and one not waited for
   // says so, never that the layer is gone.

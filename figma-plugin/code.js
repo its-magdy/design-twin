@@ -13703,7 +13703,7 @@
     }
     return { ...rankScreens(hits), all };
   }
-  async function layersOf2(ids, stop) {
+  async function layersOf2(ids, stop, start = Date.now()) {
     const out = [];
     const names = /* @__PURE__ */ new Map();
     let more = 0;
@@ -13714,7 +13714,7 @@
         continue;
       }
       if (stop()) break;
-      const got = await lookUp(id, stop);
+      const got = await lookUp(id, stop, Math.min(PICTURE_EXPORT_MS, PICTURE_BUDGET_MS - (Date.now() - start)));
       if (!got) {
         if (stop()) break;
         out.push(id);
@@ -13772,9 +13772,8 @@
     const b = "absoluteRenderBounds" in n ? n.absoluteRenderBounds : null;
     return b ? { w: b.width, h: b.height } : { w: n.width, h: n.height };
   }
-  async function drawLayers(ids, stop, names = /* @__PURE__ */ new Map()) {
+  async function drawLayers(ids, stop, names = /* @__PURE__ */ new Map(), start = Date.now()) {
     const out = [];
-    const start = Date.now();
     let bytes = 0;
     for (const id of ids) {
       if (stop()) {
@@ -14249,12 +14248,13 @@
     post2(m);
   }
   async function beforePicture(card) {
+    const start = Date.now();
     const ids = card.input.pictureIds ? card.input.pictureIds.slice() : [];
     if (!card.input.pictureIds) for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
     const screens = await screensOf(ids, () => card.done || card.ending, card.input.pictureOwn || []);
     const pic = { kind: "preview", ids: screens.ids, names: /* @__PURE__ */ new Map(), before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: screens.more, seen: screens.all, drawing: true, putBack: false };
     card.picture = pic;
-    const drawn = await drawLayers(screens.ids, () => card.done || card.ending);
+    const drawn = await drawLayers(screens.ids, () => card.done || card.ending, /* @__PURE__ */ new Map(), start);
     for (const d of drawn) {
       pic.names.set(d.id, d.name);
       pic.before.set(d.id, side(d));
@@ -14266,7 +14266,8 @@
     const moved = () => card.done || card.queued > 0 || card.previewed !== preview || card.picture !== pic;
     const own4 = new Set(made2);
     const candidates = [...made2, ...card.input.moved || []];
-    const until = Date.now() + PICTURE_EXPORT_MS;
+    const start = Date.now();
+    const until = start + PICTURE_EXPORT_MS;
     for (let i = 0; i < candidates.length; i++) {
       const id = candidates[i];
       if (id === void 0 || moved()) break;
@@ -14285,7 +14286,7 @@
       pic.ids.push(screen);
       pic.before.set(screen, { note: NO_PICTURE[own4.has(screen) ? "new" : "unplanned"] });
     }
-    const drawn = await drawLayers(pic.ids, moved, pic.names);
+    const drawn = await drawLayers(pic.ids, moved, pic.names, start);
     if (card.picture !== pic) return;
     for (const d of drawn) {
       if (d.name) pic.names.set(d.id, d.name);
@@ -14298,12 +14299,13 @@
     try {
       const all = [...goes.deleted, ...goes.removed];
       const stop = () => card.done || card.closed || card.ending || current3 !== card;
-      const picked = await layersOf2(all, stop);
+      const start = Date.now();
+      const picked = await layersOf2(all, stop, start);
       const pic = { kind: "goes", ids: picked.ids, names: picked.names, before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
       for (const id of picked.ids) pic.after.set(id, { note: goes.deleted.indexOf(id) >= 0 ? NO_PICTURE.deleted : NO_PICTURE.removed });
       card.picture = pic;
       postPicture(card, pic);
-      const drawn = await drawLayers(picked.ids, stop);
+      const drawn = await drawLayers(picked.ids, stop, /* @__PURE__ */ new Map(), start);
       for (const d of drawn) {
         pic.names.set(d.id, d.name);
         pic.before.set(d.id, side(d));
