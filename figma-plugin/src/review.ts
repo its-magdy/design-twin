@@ -44,9 +44,8 @@ import { rejectedMessage, reviewReason, unreviewedMessage, EDITS_OFF_MESSAGE, pe
 import { lineText, type CardLine } from "../../bridge/src/review-card.ts";
 import { REVIEW_CARD_MAX_MS, REVIEW_HOLD_MAX_MS, REVIEW_HOLD_MS, REVIEW_IDLE_MS } from "../../bridge/src/timeouts.ts";
 import { panTo, selectAndZoom, SHOW_CAP, type Spot } from "./review-reads";
-import { drawLayers, layersOf, screenOf, screensOf, type Drawn } from "./review-picture";
+import { drawLayers, layersOf, lookUp, screenOf, screensOf, type Drawn } from "./review-picture";
 import { NO_PICTURE, PICTURE_MAX } from "../../bridge/src/review-picture.ts";
-import { nodeById } from "./node-lookup";
 import { editsAllowedNow } from "./edits";
 import { clearErrorToast, toast } from "./toast";
 import type { PictureSide, ReviewCardLine, ReviewEnd, ReviewEndMsg, ReviewMsg, ReviewPictureMsg, ReviewState, ReviewStateMsg } from "./messages";
@@ -162,7 +161,7 @@ export interface CardInput {
    *  puts back (`prior`, as for apply). `first` runs in the preview's own run, before anything of it lands (the before
    *  picture); when it answers false nothing runs, and the answer is null — as when `go` answers false once the batch
    *  resolved again, before anything of it touches the file. `made`: the ids of every layer it made */
-  preview(prior: Landed, hooks?: { first: () => Promise<boolean>; go: () => boolean }): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed; made?: string[] } | null>;
+  preview(prior: Landed, hooks?: { first: () => Promise<boolean>; go: () => boolean }): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed; made?: string[]; skipped?: true } | null>;
   /** say what a batch came to (writes.ts announce: Figma's toast and the window's status line) */
   announce(r: WriteResult, landed?: Landed): void;
 }
@@ -389,7 +388,13 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
       // It is given what the card's earlier previews landed (their put-backs left it): a refusal of this one says it too.
       try { p = await card.input.preview(card.landed, { first, go: () => !card.ending && !card.done }); } catch (e2) { p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed }; }
       // Not run: the card ends with the action queued behind this one.
-      if (p === null) { card.picture = null; setState(card, "waiting"); return; }
+      // Stopped, leaving nothing (`skipped`: what it loaded is still said when the card ends).
+      if (p === null || p.skipped) {
+        if (p && p.landed) card.landed = mergeLanded(card.landed, p.landed);
+        card.picture = null;
+        setState(card, "waiting");
+        return;
+      }
       if (!p.result.ok) {
         // It could not land whole (what it did was put back, as for any failed batch): the card ends with that result.
         postEnd(card, "failed");
@@ -572,9 +577,10 @@ async function afterPicture(card: Card, made: readonly string[], preview: Card["
   // What it made, and what it moved (a layer moved onto a page is a screen of its own now).
   for (const id of [...made, ...(card.input.moved || [])]) {
     if (moved()) break;
-    let n: BaseNode | null = null;
-    try { n = await nodeById(id); } catch { n = null; }
-    if (!n || n.type === "PAGE" || n.type === "DOCUMENT") continue;
+    // Waited on as the drawing's lookups are: a Put back clicked meanwhile is not held up by it.
+    const got = await lookUp(id, moved);
+    const n = got ? got.node : null;
+    if (!n) continue;
     const screen = screenOf(n).id;
     // A screen the before found is pictured already, or counted in `more`. One it did not find is new only when this
     // preview made it; an existing one it missed has no before to show.

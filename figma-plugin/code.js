@@ -13669,29 +13669,31 @@
     }
     return n;
   }
+  async function lookUp(id, stop, ms = PICTURE_EXPORT_MS) {
+    if (stop() || ms <= 0) return null;
+    let n = null;
+    try {
+      const got = await within2(nodeById(id).then((x) => ({ x })), stop, ms);
+      if (!got) return null;
+      n = got.x;
+    } catch {
+      n = null;
+    }
+    return { node: isScene(n) ? n : null };
+  }
   async function screensOf(ids, stop, own4 = []) {
     const hits = [];
+    const mine = new Set(own4);
     const looked = /* @__PURE__ */ new Set();
-    const start = Date.now();
-    const look = async (id) => {
-      let n = null;
-      try {
-        n = await nodeById(id);
-      } catch {
-        n = null;
-      }
-      return isScene(n) ? n : null;
-    };
-    for (const id of ids) {
+    const end2 = Date.now() + PICTURE_SCAN_MS;
+    const over = () => stop() || Date.now() >= end2;
+    for (const id of [...own4, ...ids]) {
       if (looked.has(id)) continue;
-      if (stop() || Date.now() - start > PICTURE_SCAN_MS) break;
+      if (over()) break;
       looked.add(id);
-      const n = await look(id);
-      if (n) hits.push(screenOf(n).id);
-    }
-    for (const id of own4) {
-      if (stop()) break;
-      if (await look(id)) hits.push(id);
+      const got = await lookUp(id, over, end2 - Date.now());
+      const n = got ? got.node : null;
+      if (n) hits.push(mine.has(id) ? id : screenOf(n).id);
     }
     const all = [];
     const seen = /* @__PURE__ */ new Set();
@@ -13759,7 +13761,8 @@
       }, (e) => {
         if (over) return;
         settle();
-        reject(e);
+        if (late()) resolve(null);
+        else reject(e);
       });
       timer = setTimeout(look, PICTURE_POLL_MS);
     });
@@ -13772,21 +13775,17 @@
     const out = [];
     const start = Date.now();
     let bytes = 0;
-    const look = async (id) => {
-      let n = null;
-      try {
-        n = await within2(nodeById(id), stop, PICTURE_EXPORT_MS);
-      } catch {
-        n = null;
-      }
-      return isScene(n) ? n : null;
-    };
     for (const id of ids) {
       if (stop()) {
         out.push({ id, name: names.get(id) || "", note: "stopped" });
         continue;
       }
-      let n = await look(id);
+      const first2 = await lookUp(id, stop);
+      if (!first2) {
+        out.push({ id, name: names.get(id) || "", note: stop() ? "stopped" : "over-budget" });
+        continue;
+      }
+      let n = first2.node;
       const name = n ? n.name : names.get(id) || "";
       const no = (note) => {
         out.push({ id, name, note });
@@ -13803,7 +13802,12 @@
           no(stop() ? "stopped" : "over-budget");
           continue;
         }
-        n = await look(id);
+        const again = await lookUp(id, stop);
+        if (!again) {
+          no(stop() ? "stopped" : "over-budget");
+          continue;
+        }
+        n = again.node;
         w = why();
         if (w) {
           no(w);
@@ -14108,7 +14112,8 @@
         } catch (e2) {
           p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed };
         }
-        if (p === null) {
+        if (p === null || p.skipped) {
+          if (p && p.landed) card.landed = mergeLanded(card.landed, p.landed);
           card.picture = null;
           setState(card, "waiting");
           return;
@@ -14260,13 +14265,9 @@
     const own4 = new Set(made2);
     for (const id of [...made2, ...card.input.moved || []]) {
       if (moved()) break;
-      let n = null;
-      try {
-        n = await nodeById(id);
-      } catch {
-        n = null;
-      }
-      if (!n || n.type === "PAGE" || n.type === "DOCUMENT") continue;
+      const got = await lookUp(id, moved);
+      const n = got ? got.node : null;
+      if (!n) continue;
       const screen = screenOf(n).id;
       if (pic.seen.indexOf(screen) >= 0) continue;
       pic.seen.push(screen);
@@ -15980,7 +15981,9 @@
   }
   var EditsRevoked = class extends Error {
   };
+  var previewWanted = null;
   function consent() {
+    if (previewWanted && !previewWanted()) throw new Error("the review ended before this preview landed");
     if (!editsAllowedNow()) throw new EditsRevoked("'Allow edits' was turned off in the Design Twin plugin partway through this batch \u2014 the ops before this one were applied. Tick 'Allow edits' in the plugin window, then retry the rest.");
   }
   function createdNode(n) {
@@ -16228,15 +16231,18 @@
     const landed = () => landedOf(out);
     if (list.length) commitUndo();
     let r;
+    previewWanted = mode === "preview" && go ? go : null;
     try {
       r = await gatedWrites(list, images, mode, out, expect);
     } catch (e) {
       if (mode !== "preview" && list.length) announceThrown(e, out.changes.length > 0 || hasLanded(landed()));
       throw e;
+    } finally {
+      previewWanted = null;
     }
     if (list.length) commitUndo();
     if ("card" in r) return r;
-    if (out.skipped) return { skipped: true };
+    if (go && !go() && (out.skipped || !r.ok && !r.applied.length)) return { skipped: landed() };
     const all = landed();
     r = landedResult(r, all);
     if (mode !== "preview" && list.length) announce(r, all);
@@ -16406,7 +16412,7 @@
           preview: (prior, hooks) => queueWork(async () => {
             if (hooks && !await hooks.first()) return null;
             const r = await runBatch(list, images, "preview", shown4, prior, hooks ? hooks.go : void 0);
-            if ("skipped" in r) return null;
+            if ("skipped" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }), landed: r.skipped, skipped: true };
             if ("card" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }) };
             const changes2 = r.changes;
             const made2 = [];

@@ -386,4 +386,138 @@ export const cases: Case[] = [{
     answer(w, two.card, "reject");
     await two.reply;
   },
+}, {
+  name: "Picture: a withdrawal queued while the preview runs stops it at its next change, or while it resolves a layer since deleted: nothing lands, the card ends withdrawn",
+  async run() {
+    /** A world of one screen with 26 rows; `ops` sent through the bridge with no hold; returns the card. */
+    const setUp = async (lookup: (x: string) => Promise<void> | undefined, wait?: () => Promise<void>) => {
+      const w = await reviewed();
+      const screen = make(w, "Screen", [375, 812]);
+      const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+      const { draws } = drawable(w, { lookup, ...(wait ? { wait } : {}) });
+      return { w, screen, rows, draws };
+    };
+    const send = async (w: World, ops: WriteOp[]) => {
+      const from = w.posted.length;
+      const sent = w.send({ type: "bridge", id: "q1", cmd: "write", args: { ops, holdMs: 0 } });
+      await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "q1"));
+      await sent;
+      return w.posted.slice(from).find((m) => m.type === "review");
+    };
+    const withdraw = async (w: World, card: PostedMessage | undefined, release: () => void): Promise<string> => {
+      const cancel = w.send({ type: "bridge", id: "q2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
+      await tick(() => false);
+      release();
+      await cancel;
+      await tick(() => w.posted.some((m) => m.type === "bridge-result" && m.id === "q2"));
+      return JSON.stringify(w.posted.find((m) => m.type === "bridge-result" && m.id === "q2")?.result);
+    };
+    // The createFrame's parent lookup (its op running) is held: the withdrawal lands then.
+    const g = gate(), g0 = gate();
+    let armed = false, held = false;
+    let screenId = "";
+    const one = await setUp((x) => (armed && x === screenId ? ((held = true), g.p) : undefined), () => g0.p);
+    screenId = id(one.screen);
+    const kids = (one.screen.children as FakeNode[]).length;
+    const card = await send(one.w, [{ op: "createFrame", name: "Extra", parentId: screenId }, ...one.rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } }))]);
+    answer(one.w, card, "preview");
+    await tick(() => one.draws.length === 1);
+    armed = true;
+    g0.open();
+    await tick(() => held);
+    const said = await withdraw(one.w, card, () => g.open());
+    ok(`[PICTURE] withdrawn while its first op ran: nothing landed, the card ended withdrawn (${said.slice(0, 160)})`,
+      held && /unreviewed/.test(said) && !/preview of it|could not/i.test(said) && (one.screen.children as FakeNode[]).length === kids && one.rows.every((x) => x.opacity === 1 || x.opacity === undefined));
+    // While it resolves again, the designer deletes a layer it patches: withdrawn, not a failed preview.
+    const h = gate(), h0 = gate();
+    let armed2 = false, held2 = false;
+    let rowId = "";
+    const two = await setUp((x) => (armed2 && x === rowId ? ((held2 = true), h.p) : undefined), () => h0.p);
+    rowId = id(two.rows[3] as FakeNode);
+    const card2 = await send(two.w, two.rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })));
+    answer(two.w, card2, "preview");
+    await tick(() => two.draws.length === 1);
+    armed2 = true;
+    h0.open();
+    await tick(() => held2);
+    const r3 = two.rows[3] as FakeNode;
+    if (typeof r3.remove === "function") (r3.remove as () => void)();
+    const said2 = await withdraw(two.w, card2, () => h.open());
+    ok(`[PICTURE] withdrawn while it resolved a layer since deleted: the card ended withdrawn, not a failed preview (${said2.slice(0, 160)})`,
+      held2 && /unreviewed/.test(said2) && !/failed|preview of it/i.test(said2));
+  },
+}, {
+  name: "Picture: a held lookup never holds up the card — the before's scan (a withdrawal), the after's look for a moved layer (Put back)",
+  async run() {
+    // The before's scan: a row's lookup never answers; the withdrawal still ends the card.
+    const w = await reviewed();
+    const screen = make(w, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+    const g = gate();
+    let armed = false, held = false;
+    drawable(w, { lookup: (x) => (armed && x === id(rows[5] as FakeNode) ? ((held = true), g.p) : undefined) });
+    const from = w.posted.length;
+    const sent = w.send({ type: "bridge", id: "s1", cmd: "write", args: { ops: rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), holdMs: 0 } });
+    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "s1"));
+    await sent;
+    const card = w.posted.slice(from).find((m) => m.type === "review");
+    armed = true;
+    answer(w, card, "preview");
+    await tick(() => held);
+    void w.send({ type: "bridge", id: "s2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
+    for (let i = 0; i < 40 && !w.posted.some((m) => m.type === "bridge-result" && m.id === "s2"); i++) await new Promise((res) => setTimeout(res, 25));
+    const said = JSON.stringify(w.posted.find((m) => m.type === "bridge-result" && m.id === "s2")?.result);
+    ok(`[PICTURE] withdrawn while the before's scan waits on a lookup: answered within a second, nothing landed (${String(said).slice(0, 100)})`,
+      held && /unreviewed/.test(said) && rows.every((x) => x.opacity === 1 || x.opacity === undefined));
+    g.open();
+    // The after's look for a layer moved onto the page is held: Put back is done meanwhile.
+    const w2 = await reviewed();
+    const s2 = make(w2, "Screen", [375, 812]);
+    const rows2 = Array.from({ length: 27 }, (_, i) => make(w2, "Row " + (i + 1), [375, 20], s2));
+    const mover = rows2[26] as FakeNode;
+    // Held: the mover's lookups once the preview is on the canvas (the after's look for what it moved).
+    const h = gate();
+    let held2 = false;
+    const previewing = (): boolean => w2.posted.some((m) => m.type === "review-state" && m.state === "previewing");
+    drawable(w2, { lookup: (x) => (x === id(mover) && previewing() ? ((held2 = true), h.p) : undefined) });
+    const two = await carded(w2, [...rows2.slice(0, 26).map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), { op: "move", nodeId: id(mover), parentId: String(w2.figma.currentPage.id) }]);
+    answer(w2, two.card, "preview");
+    await tick(() => held2);
+    ok("[PICTURE] (the after's look for the moved layer is held, the preview on the canvas)", held2 && rows2.slice(0, 26).every((x) => x.opacity === 0.5));
+    answer(w2, two.card, "put-back");
+    for (let i = 0; i < 40 && !rows2.every((x) => x.opacity === 1); i++) await new Promise((res) => setTimeout(res, 25));
+    ok("[PICTURE] Put back is done while the after's look for the moved layer waits", rows2.every((x) => x.opacity === 1 || x.opacity === undefined));
+    h.open();
+    answer(w2, two.card, "reject");
+    await two.reply;
+  },
+}, {
+  name: "Picture: a layer moved onto the page wins its slot over the screen it leaves; a lookup that runs out of time is not called deleted",
+  async run() {
+    const w = await reviewed();
+    const screens = [1, 2, 3].map((n) => make(w, "S" + n, [375, 812]));
+    const rows = screens.flatMap((sc, n) => Array.from({ length: 9 }, (_, i) => make(w, "Row " + n + "." + i, [375, 20], sc)));
+    const src = make(w, "Src", [375, 812]);
+    const mover = make(w, "Mover", [100, 40], src);
+    drawable(w);
+    const one = await carded(w, [...rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), { op: "move", nodeId: id(mover), parentId: String(w.figma.currentPage.id) }]);
+    answer(w, one.card, "preview");
+    await tick(() => lastPicture(w, one.from)?.drawing === false);
+    const names = (lastPicture(w, one.from)?.rows ?? []).map((r) => r.name);
+    ok(`[PICTURE] the moved layer has the fourth slot, not the screen it left (${names.join(",")})`, names.indexOf("Mover") >= 0 && names.indexOf("Src") < 0);
+    answer(w, one.card, "reject");
+    await one.reply;
+    // What goes: its layer's last lookup before drawing never answers: after 4 s it is said over the limit, not gone.
+    const w2 = await reviewed();
+    const old = make(w2, "Old screen", [375, 812]);
+    let n = 0;
+    const never = new Promise<void>(() => {});
+    drawable(w2, { lookup: (x) => (x === id(old) && ++n === 4 ? never : undefined) });
+    const two = await carded(w2, [{ op: "delete", nodeId: id(old) }]);
+    for (let i = 0; i < 120 && lastPicture(w2, two.from)?.drawing !== false; i++) await new Promise((res) => setTimeout(res, 50));
+    const note = lastPicture(w2, two.from)?.rows?.[0]?.before.note ?? "";
+    ok(`[PICTURE-GOES] a lookup that ran out of time says the limit, never that the layer is gone (${note})`, /limit/.test(note) && !/any more/.test(note));
+    answer(w2, two.card, "reject");
+    await two.reply;
+  },
 }];

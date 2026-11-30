@@ -88,7 +88,12 @@ async function resolveParent(parentId?: string): Promise<ChildrenMixin & BaseNod
 // below (a node lookup, a font load). So consent is re-checked right before each mutation, not only once per
 // batch, and a revoked one stops the batch there (gatedWrites reports the applied prefix as refused).
 class EditsRevoked extends Error {}
+/** A preview's run (runBatch, mode "preview"): whether its card still wants it (review.ts: no answer, withdrawal or
+ *  expiry queued). Asked by consent() too, so a preview stops at its next change to the file once its card is ending:
+ *  what it did is put back, as for any failed batch, and a run that leaves nothing is skipped (runBatch). */
+let previewWanted: (() => boolean) | null = null;
 function consent(): void {
+  if (previewWanted && !previewWanted()) throw new Error("the review ended before this preview landed");
   if (!editsAllowedNow()) throw new EditsRevoked("'Allow edits' was turned off in the Design Twin plugin partway through this batch — the ops before this one were applied. Tick 'Allow edits' in the plugin window, then retry the rest.");
 }
 
@@ -367,7 +372,7 @@ const NO_EXPECT: Expect = new Map();
 // the file: a refusal or failure of this run says it, as it says what this run landed itself.
 // `go`: a preview still wanted (review.ts): asked once the batch has resolved, before anything of it touches the file;
 // false runs nothing ({skipped}).
-async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: Mode, expect: Expect, prior?: Landed, go?: () => boolean): Promise<{ result: WriteResult; changes: Change[]; landed: Landed } | { card: Card } | { skipped: true }> {
+async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: Mode, expect: Expect, prior?: Landed, go?: () => boolean): Promise<{ result: WriteResult; changes: Change[]; landed: Landed } | { card: Card } | { skipped: Landed }> {
   // One batch is one Cmd-Z step. Figma keeps every plugin action in a single undo step until commitUndo(), so
   // without these the designer's first Cmd-Z undid every batch since the plugin started (seen live: it removed a
   // frame an earlier batch had created). Commit before, so the batch never joins earlier work, and after, so
@@ -376,16 +381,22 @@ async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: M
   const landed = (): Landed => landedOf(out);
   if (list.length) commitUndo();
   let r: WriteResult | { card: Card };
+  previewWanted = mode === "preview" && go ? go : null;
   try {
     r = await gatedWrites(list, images, mode, out, expect);
   } catch (e) {
     // A write that throws is said too (its run's "Applying edits…" line must not stay up), then fails as it did.
     if (mode !== "preview" && list.length) announceThrown(e, out.changes.length > 0 || hasLanded(landed()));
     throw e;
+  } finally {
+    previewWanted = null;
   }
   if (list.length) commitUndo();
   if ("card" in r) return r;
-  if (out.skipped) return { skipped: true };
+  // A preview its card stopped wanting while it ran (resolving, or at its next change) that left nothing in the file —
+  // refused on the way, or stopped and put back whole: skipped, so the end queued on the card settles it (what it loaded
+  // or imported is kept for the card to say).
+  if (go && !go() && (out.skipped || (!r.ok && !r.applied.length))) return { skipped: landed() };
   // A refusal after an import or an image landed tells the agent so, as the designer is told (write-batch.ts).
   const all = landed();
   r = landedResult(r, all);
@@ -603,7 +614,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
           // right before its first change to the file.
           if (hooks && !(await hooks.first())) return null;
           const r = await runBatch(list, images, "preview", shown, prior, hooks ? hooks.go : undefined);
-          if ("skipped" in r) return null;
+          if ("skipped" in r) return { result: notApplied(), putBack: async (): Promise<PutBack> => ({ failed: null, gone: [], restored: 0 }), landed: r.skipped, skipped: true as const };
           if ("card" in r) return { result: notApplied(), putBack: async (): Promise<PutBack> => ({ failed: null, gone: [], restored: 0 }) };
           const changes = r.changes;
           // What it made (the after picture's new screens): every node a change of it made.

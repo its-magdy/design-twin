@@ -20,28 +20,36 @@ export function screenOf(n: SceneNode): SceneNode {
   return n;
 }
 
+/** Look a layer up, waiting at most `ms` and no longer once `stop()` holds: `{node}` (null when the file has no such
+ *  layer), or null when it was not waited for. */
+export async function lookUp(id: string, stop: () => boolean, ms: number = PICTURE_EXPORT_MS): Promise<{ node: SceneNode | null } | null> {
+  if (stop() || ms <= 0) return null;
+  let n: BaseNode | null = null;
+  try {
+    const got = await within(nodeById(id).then((x) => ({ x })), stop, ms);
+    if (!got) return null;
+    n = got.x;
+  } catch { n = null; }
+  return { node: isScene(n) ? n : null };
+}
+
 /** The screens holding the layers of `ids` (rankScreens: most changed first, at most PICTURE_MAX), how many more, and
- *  every one of them (`all`). Every layer is looked at, each once, until `stop()` holds or PICTURE_SCAN_MS have passed.
- *  `own`: layers pictured as screens of their own (one a move takes onto a page or into a section). */
+ *  every one of them (`all`). Every layer is looked at, each once, until `stop()` holds or PICTURE_SCAN_MS have passed
+ *  (one deadline for the whole look, a pending lookup included). `own`: layers pictured as screens of their own (one a
+ *  move takes onto a page or into a section): counted once, as themselves, never by the screen they are leaving. */
 export async function screensOf(ids: readonly string[], stop: () => boolean, own: readonly string[] = []): Promise<{ ids: string[]; more: number; all: string[] }> {
   const hits: string[] = [];
+  const mine = new Set(own);
   const looked = new Set<string>();
-  const start = Date.now();
-  const look = async (id: string): Promise<SceneNode | null> => {
-    let n: BaseNode | null = null;
-    try { n = await nodeById(id); } catch { n = null; }
-    return isScene(n) ? n : null;
-  };
-  for (const id of ids) {
+  const end = Date.now() + PICTURE_SCAN_MS;
+  const over = (): boolean => stop() || Date.now() >= end;
+  for (const id of [...own, ...ids]) {
     if (looked.has(id)) continue;
-    if (stop() || Date.now() - start > PICTURE_SCAN_MS) break;
+    if (over()) break;
     looked.add(id);
-    const n = await look(id);
-    if (n) hits.push(screenOf(n).id);
-  }
-  for (const id of own) {
-    if (stop()) break;
-    if (await look(id)) hits.push(id);
+    const got = await lookUp(id, over, end - Date.now());
+    const n = got ? got.node : null;
+    if (n) hits.push(mine.has(id) ? id : screenOf(n).id);
   }
   const all: string[] = [];
   const seen = new Set<string>();
@@ -75,7 +83,7 @@ function hidden(n: SceneNode): boolean {
 }
 
 /** What `p` comes to, or null once `stop()` holds or `ms` have passed (exportAsync cannot be cancelled: one still
- *  running is left to finish, and its result dropped). A rejection is thrown; a late one is dropped too. */
+ *  running is left to finish, and its result dropped). A rejection is thrown; a late result or rejection is null. */
 function within<T>(p: Promise<T>, stop: () => boolean, ms: number): Promise<T | null> {
   return new Promise<T | null>((resolve, reject) => {
     let over = false;
@@ -89,7 +97,7 @@ function within<T>(p: Promise<T>, stop: () => boolean, ms: number): Promise<T | 
       if (late()) { settle(); resolve(null); return; }
       timer = setTimeout(look, PICTURE_POLL_MS);
     };
-    p.then((v) => { if (over) return; settle(); resolve(late() ? null : v); }, (e: unknown) => { if (over) return; settle(); reject(e); });
+    p.then((v) => { if (over) return; settle(); resolve(late() ? null : v); }, (e: unknown) => { if (over) return; settle(); if (late()) resolve(null); else reject(e); });
     timer = setTimeout(look, PICTURE_POLL_MS);
   });
 }
@@ -108,15 +116,13 @@ export async function drawLayers(ids: readonly string[], stop: () => boolean, na
   const out: Drawn[] = [];
   const start = Date.now();
   let bytes = 0;
-  // A lookup waits as an export does: a Put back clicked meanwhile is not held up by it.
-  const look = async (id: string): Promise<SceneNode | null> => {
-    let n: BaseNode | null = null;
-    try { n = await within(nodeById(id), stop, PICTURE_EXPORT_MS); } catch { n = null; }
-    return isScene(n) ? n : null;
-  };
+  // A lookup waits as an export does (lookUp): a Put back clicked meanwhile is not held up by it, and one not waited for
+  // says so, never that the layer is gone.
   for (const id of ids) {
     if (stop()) { out.push({ id, name: names.get(id) || "", note: "stopped" }); continue; }
-    let n = await look(id);
+    const first = await lookUp(id, stop);
+    if (!first) { out.push({ id, name: names.get(id) || "", note: stop() ? "stopped" : "over-budget" }); continue; }
+    let n = first.node;
     const name = n ? n.name : names.get(id) || "";
     const no = (note: NoPicture): void => { out.push({ id, name, note }); };
     const why = (): NoPicture | null => (stop() ? "stopped" : Date.now() - start > PICTURE_BUDGET_MS || bytes >= PICTURE_BYTES_MAX ? "over-budget" : null);
@@ -126,7 +132,9 @@ export async function drawLayers(ids: readonly string[], stop: () => boolean, na
       // dynamic-page: a layer on another page is drawn once its page is loaded (the current page is not switched).
       const page = n ? pageHolding(n) : null;
       if (page && (await within(page.loadAsync().then(() => true), stop, PICTURE_EXPORT_MS)) === null) { no(stop() ? "stopped" : "over-budget"); continue; }
-      n = await look(id);
+      const again = await lookUp(id, stop);
+      if (!again) { no(stop() ? "stopped" : "over-budget"); continue; }
+      n = again.node;
       w = why();
       if (w) { no(w); continue; }
       if (!n || !("exportAsync" in n)) { no("gone"); continue; }
