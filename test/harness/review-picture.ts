@@ -587,4 +587,38 @@ export const cases: Case[] = [{
     answer(w2, two.card, "reject");
     await two.reply;
   },
+}, {
+  name: "Picture: a withdrawal between a preview's create table and its library imports puts the table back, and says withdrawn (not 'Allow edits')",
+  async run() {
+    const w = await treeWorld({ kit: true, extra: { reviewer: "real", clientStorage: { reviewWrites: false } } });
+    w.figma.viewport = { scrollAndZoomIntoView: () => {} };
+    const screen = make(w, "Screen", [375, 812]);
+    const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
+    drawable(w);
+    const from = w.posted.length;
+    const ops: WriteOp[] = [
+      { op: "createVariables", collection: "Local", variables: [["local/bg", "color", "#ffffff"]] },
+      { op: "createTree", tree: { name: "Card", fills: [{ type: "solid", tokens: { color: "c".repeat(40) } }], tokens: { itemSpacing: "d".repeat(40) }, layout: { display: "flex" } } },
+      ...rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })),
+    ];
+    const sent = w.send({ type: "bridge", id: "i1", cmd: "write", args: { ops, holdMs: 0 } });
+    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "i1"));
+    await sent;
+    const card = w.posted.slice(from).find((m) => m.type === "review");
+    let fired = false;
+    // At the preview's first import (its create table already made): the agent withdraws.
+    w.hooks.onImport = async () => {
+      if (fired) return;
+      fired = true;
+      void w.send({ type: "bridge", id: "i2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
+      await tick(() => false);
+    };
+    answer(w, card, "preview");
+    for (let i = 0; i < 100 && !w.posted.some((m) => m.type === "bridge-result" && m.id === "i2"); i++) await new Promise((res) => setTimeout(res, 20));
+    w.hooks.onImport = undefined;
+    const said = JSON.stringify(w.posted.find((m) => m.type === "bridge-result" && m.id === "i2")?.result);
+    ok(`[PICTURE] withdrawn at an import: the table is put back, the card ended withdrawn, never 'Allow edits' (${said.slice(0, 160)})`,
+      fired && /unreviewed/.test(said) && !/Allow edits/.test(said) && !Object.values(w.scene.variables).some((v) => v.name === "local/bg")
+      && !w.alive().some((n) => n.name === "Card") && rows.every((x) => x.opacity === 1 || x.opacity === undefined));
+  },
 }];

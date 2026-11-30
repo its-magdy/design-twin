@@ -93,6 +93,9 @@ class EditsRevoked extends Error {}
  *  what it did is put back, as for any failed batch, and a run that leaves nothing is skipped (runBatch). */
 let previewWanted: (() => boolean) | null = null;
 const cardStopped = (): boolean => !!previewWanted && !previewWanted();
+/** A failed batch whose put-back was not whole (a change kept, a part the designer changed since left as they made it,
+ *  what a deleted layer grew): never taken for a preview that left nothing (runBatch). */
+const notWhole = new WeakSet<WriteResult>();
 /** "Allow edits", and in a preview its card still wanting it: what an image made or a library import asks before each. */
 const previewAllowed = (): boolean => !cardStopped() && editsAllowedNow();
 function consent(): void {
@@ -399,10 +402,10 @@ async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: M
   if (list.length) commitUndo();
   if ("card" in r) return r;
   // A preview its card stopped wanting while it ran (resolving, or at its next change, image or import) that left
-  // nothing in the file — refused on the way, or stopped and put back whole, nothing kept (keptLine: a section it grew,
-  // say): skipped, so the end queued on the card settles it (what it loaded or imported is kept for the card to say).
+  // nothing in the file — refused on the way, or stopped and put back whole, nothing kept (notWhole, keptLine: a part the
+  // designer changed since, a section a deleted layer grew): skipped, so the end queued on the card settles it (what it loaded or imported is kept for the card to say).
   // Anything else is its result, said as a failed preview's is.
-  if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r)) return { skipped: landed() };
+  if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r) && !notWhole.has(r)) return { skipped: landed() };
   // A refusal after an import or an image landed tells the agent so, as the designer is told (write-batch.ts).
   const all = landed();
   r = landedResult(r, all);
@@ -680,6 +683,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // Nothing listed as applied or put back, but a layer the designer deleted left what it grew (a section, still that
     // size): the designer is told so, never "nothing changed" (announce).
     const left = gone.filter(leftSomething).map(goneSentence);
+    if (failed.length || stays.length || left.length || kept) notWhole.add(r);
     if (left.length && !r.applied.length && !restored.length) {
       keptLine.set(r, {
         text: (revoked ? "Design Twin stopped — 'Allow edits' was turned off" : "Design Twin could not apply an edit request (" + errMsg(e) + ")") + ", and not all of it could be put back: " + left.join("; ") + ".",
@@ -693,12 +697,26 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const refuseLate = async (late: OpProblem[]): Promise<WriteResult> => {
     const firstLate = late[0];
     const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
-    return {
+    const r: WriteResult = {
       ok: false, applied: stays.map((c) => c.applied),
       ...(firstLate ? { failedAt: firstLate.index, failedOp: firstLate.op } : {}),
       error: batchRefusal(late, { landed: landedOf(out), failed }),
       ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}),
     };
+    if (failed.length || stays.length) notWhole.add(r);
+    return r;
+  };
+  // A preview its card stopped wanting between its create tables and an import: what the tables made is put back, as a
+  // failed batch's is ("Allow edits" is still on: this is no edits-off refusal).
+  const stoppedByCard = async (): Promise<WriteResult> => {
+    const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
+    const r: WriteResult = {
+      ok: false, applied: stays.map((c) => c.applied),
+      error: "the review ended before this preview landed" + failed.map((f) => "; " + f).join(""),
+      ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}),
+    };
+    if (failed.length || stays.length) notWhole.add(r);
+    return r;
   };
   // Unticked once the create tables ran: nothing more changes, not even to put them back, and the reply says what stays.
   const revokedAfterCreates = (): WriteResult => ({
@@ -731,11 +749,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // (A name a create table made resolves here too, as an import: tree-refs.ts.)
   for (const step of [trees, patches, rules, sources]) {
     if (!step.importCount) continue;
+    if (cardStopped()) return stoppedByCard();
     if (!editsAllowedNow()) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
     const { problems: late, revoked, imported } = await step.imports(previewAllowed);
     out.landed.imported += imported || 0;
     // Unticked between imports: the ones before stay (an import cannot be put back, and it only makes the item
     // available), nothing else runs.
+    if (revoked && cardStopped() && editsAllowedNow()) return stoppedByCard();
     if (revoked) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
     if (late.length) return refuseLate(late);
   }

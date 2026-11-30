@@ -576,7 +576,7 @@ async function afterPicture(card: Card, made: readonly string[], preview: Card["
   const own = new Set(made);
   // What it made, and what it moved (a layer moved onto a page is a screen of its own now). Waited on as the drawing's
   // lookups are (a Put back clicked meanwhile is not held up), within one deadline for all of them: what is left when it
-  // passes is counted as not pictured, and the screens known are drawn.
+  // passes is not looked for, and the screens known are drawn.
   const candidates = [...made, ...(card.input.moved || [])];
   const until = Date.now() + PICTURE_EXPORT_MS;
   for (let i = 0; i < candidates.length; i++) {
@@ -585,7 +585,8 @@ async function afterPicture(card: Card, made: readonly string[], preview: Card["
     // One the before pictured as a screen of its own (moved onto a page) needs no look.
     if (pic.seen.indexOf(id) >= 0) continue;
     const got = await lookUp(id, moved, until - Date.now());
-    if (!got) { if (!moved()) pic.more += candidates.length - i; break; }
+    // Not found in time: what is left is not looked for (it may be on a screen already pictured).
+    if (!got) break;
     const n = got.node;
     if (!n) continue;
     const screen = screenOf(n).id;

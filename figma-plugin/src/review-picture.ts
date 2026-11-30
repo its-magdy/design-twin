@@ -135,7 +135,7 @@ export async function drawLayers(ids: readonly string[], stop: () => boolean, na
     try {
       // dynamic-page: a layer on another page is drawn once its page is loaded (the current page is not switched).
       const page = n ? pageHolding(n) : null;
-      if (page && (await within(page.loadAsync().then(() => true), stop, PICTURE_EXPORT_MS)) === null) { no(stop() ? "stopped" : "over-budget"); continue; }
+      if (page && (await within(page.loadAsync().then(() => true), stop, left())) === null) { no(stop() ? "stopped" : "over-budget"); continue; }
       const again = await lookUp(id, stop, left());
       if (!again) { no(stop() ? "stopped" : "over-budget"); continue; }
       n = again.node;
@@ -146,7 +146,7 @@ export async function drawLayers(ids: readonly string[], stop: () => boolean, na
       const size = drawnSize(n);
       const scale = pictureScale(size.w, size.h);
       if (!scale) { no("empty"); continue; }
-      const png = await within(n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }), stop, PICTURE_EXPORT_MS);
+      const png = await within(n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }), stop, left());
       if (png === null) { no(stop() ? "stopped" : "over-budget"); continue; }
       if (n.removed) { no("gone"); continue; }
       if (bytes + png.byteLength > PICTURE_BYTES_MAX) { no("over-budget"); continue; }

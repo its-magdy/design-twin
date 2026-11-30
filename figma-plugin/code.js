@@ -13800,7 +13800,7 @@
       }
       try {
         const page = n ? pageHolding(n) : null;
-        if (page && await within2(page.loadAsync().then(() => true), stop, PICTURE_EXPORT_MS) === null) {
+        if (page && await within2(page.loadAsync().then(() => true), stop, left()) === null) {
           no(stop() ? "stopped" : "over-budget");
           continue;
         }
@@ -13829,7 +13829,7 @@
           no("empty");
           continue;
         }
-        const png = await within2(n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }), stop, PICTURE_EXPORT_MS);
+        const png = await within2(n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }), stop, left());
         if (png === null) {
           no(stop() ? "stopped" : "over-budget");
           continue;
@@ -14272,10 +14272,7 @@
       if (id === void 0 || moved()) break;
       if (pic.seen.indexOf(id) >= 0) continue;
       const got = await lookUp(id, moved, until - Date.now());
-      if (!got) {
-        if (!moved()) pic.more += candidates.length - i;
-        break;
-      }
+      if (!got) break;
       const n = got.node;
       if (!n) continue;
       const screen = screenOf(n).id;
@@ -15994,6 +15991,7 @@
   };
   var previewWanted = null;
   var cardStopped = () => !!previewWanted && !previewWanted();
+  var notWhole = /* @__PURE__ */ new WeakSet();
   var previewAllowed = () => !cardStopped() && editsAllowedNow();
   function consent() {
     if (cardStopped()) throw new Error("the review ended before this preview landed");
@@ -16256,7 +16254,7 @@
     }
     if (list.length) commitUndo();
     if ("card" in r) return r;
-    if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r)) return { skipped: landed() };
+    if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r) && !notWhole.has(r)) return { skipped: landed() };
     const all = landed();
     r = landedResult(r, all);
     if (mode !== "preview" && list.length) announce(r, all);
@@ -16468,6 +16466,7 @@
         ...restored.length ? { restored: restoredRows(restored.slice().reverse()) } : {}
       };
       const left = gone2.filter(leftSomething).map(goneSentence);
+      if (failed.length || stays.length || left.length || kept) notWhole.add(r);
       if (left.length && !r.applied.length && !restored.length) {
         keptLine.set(r, {
           text: (revoked ? "Design Twin stopped \u2014 'Allow edits' was turned off" : "Design Twin could not apply an edit request (" + errMsg(e) + ")") + ", and not all of it could be put back: " + left.join("; ") + ".",
@@ -16479,13 +16478,26 @@
     const refuseLate = async (late) => {
       const firstLate = late[0];
       const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
-      return {
+      const r = {
         ok: false,
         applied: stays.map((c) => c.applied),
         ...firstLate ? { failedAt: firstLate.index, failedOp: firstLate.op } : {},
         error: batchRefusal(late, { landed: landedOf(out), failed }),
         ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
       };
+      if (failed.length || stays.length) notWhole.add(r);
+      return r;
+    };
+    const stoppedByCard = async () => {
+      const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
+      const r = {
+        ok: false,
+        applied: stays.map((c) => c.applied),
+        error: "the review ended before this preview landed" + failed.map((f) => "; " + f).join(""),
+        ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
+      };
+      if (failed.length || stays.length) notWhole.add(r);
+      return r;
     };
     const revokedAfterCreates = () => ({
       ok: false,
@@ -16513,9 +16525,11 @@
     }
     for (const step of [trees, patches, rules, sources]) {
       if (!step.importCount) continue;
+      if (cardStopped()) return stoppedByCard();
       if (!editsAllowedNow()) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       const { problems: late, revoked, imported } = await step.imports(previewAllowed);
       out.landed.imported += imported || 0;
+      if (revoked && cardStopped() && editsAllowedNow()) return stoppedByCard();
       if (revoked) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       if (late.length) return refuseLate(late);
     }
