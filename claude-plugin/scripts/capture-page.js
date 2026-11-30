@@ -2643,6 +2643,184 @@ function inlineImageProblem(p) {
   return null;
 }
 
+// bridge/src/svg-spec.ts
+var MAX_SVG_CHARS = 256 * 1024;
+var MAX_SVG_ELEMENTS = 5e3;
+var MAX_BATCH_SVG_CHARS = 2 * 1024 * 1024;
+var REFUSED_ELEMENTS = {
+  script: "a script (a write never runs code)",
+  foreignobject: "foreign content (HTML inside an SVG)",
+  image: 'a picture inside the SVG (a picture is an image paint: `fills: [{type: "image", file}]`)',
+  feimage: "a filter picture (it can load a file or a link)",
+  iframe: "an embedded page",
+  embed: "embedded content",
+  object: "embedded content",
+  audio: "media",
+  video: "media",
+  canvas: "a canvas",
+  handler: "an event handler",
+  listener: "an event listener",
+  set: "an animation (Figma draws one still frame; an animation can also set a link)",
+  animate: "an animation (Figma draws one still frame; an animation can also set a link)",
+  animatemotion: "an animation (Figma draws one still frame)",
+  animatetransform: "an animation (Figma draws one still frame)",
+  animatecolor: "an animation (Figma draws one still frame)",
+  discard: "an animation element"
+};
+function decodeEntities(s) {
+  return s.replace(/&(#x[0-9a-f]+|#[0-9]+|lt|gt|amp|quot|apos);?/gi, (m, e) => {
+    const k = e.toLowerCase();
+    if (k === "lt") return "<";
+    if (k === "gt") return ">";
+    if (k === "amp") return "&";
+    if (k === "quot") return '"';
+    if (k === "apos") return "'";
+    const code = k.charAt(1) === "x" ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+    return isFinite(code) && code > 0 && code <= 1114111 ? String.fromCharCode(code > 65535 ? 65533 : code) : m;
+  });
+}
+function cssProblem(css) {
+  if (css.indexOf("\\") >= 0) return "a CSS escape (`\\`) in a style (it can hide a link)";
+  if (/@import/i.test(css)) return "a CSS `@import` (it loads another file)";
+  if (/expression\s*\(|-moz-binding|behavior\s*:/i.test(css)) return "a CSS expression or binding (code)";
+  return null;
+}
+function linkProblem(text) {
+  const re = /url\s*\(\s*(['"]?)\s*([^'")\s]*)/gi;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const target = m[2] || "";
+    if (target.charAt(0) !== "#") return "a `url(" + (target.length > 40 ? target.slice(0, 40) + "\u2026" : target) + ")` outside the drawing (only `url(#id)` of an element in it)";
+  }
+  if (/javascript\s*:/i.test(text)) return "a `javascript:` link";
+  return null;
+}
+function attrProblem(name, value) {
+  const colon = name.lastIndexOf(":");
+  const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
+  if (local.indexOf("on") === 0) return "an event handler (`" + name + "`)";
+  if (local === "href" || local === "src") {
+    const v = value.trim();
+    if (v.charAt(0) !== "#") return "`" + name + "` to " + (/^data:/i.test(v) ? "a data: URI" : v.length > 40 ? "'" + v.slice(0, 40) + "\u2026'" : "'" + v + "'") + ", outside the drawing (only `#id` of an element in it)";
+  }
+  if (local === "style") {
+    const c = cssProblem(value);
+    if (c !== null) return c;
+  }
+  return linkProblem(value);
+}
+function svgProblem(svg) {
+  if (typeof svg !== "string") return "must be SVG markup (a string starting `<svg`)";
+  if (!svg.trim()) return "is empty";
+  if (svg.length > MAX_SVG_CHARS) return "is " + svg.length + " characters; an SVG node takes at most " + MAX_SVG_CHARS + " (simplify the drawing, or split it)";
+  const s = svg.replace(/^\uFEFF/, "");
+  if (!/^\s*(<\?xml\s[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>/]/i.test(s)) return "does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)";
+  if (!/(<\/svg\s*>|\/>)\s*$/i.test(s)) return "does not end with `</svg>`";
+  let elements = 0;
+  const open = [];
+  let done = false;
+  let styleFrom = -1;
+  let i = 0;
+  let textFrom = 0;
+  const textProblem = (to) => {
+    const text = decodeEntities(s.slice(textFrom, to));
+    return styleFrom >= 0 ? cssProblem(text) || linkProblem(text) : linkProblem(text);
+  };
+  for (; ; ) {
+    const lt = s.indexOf("<", i);
+    if (lt < 0) break;
+    const t = textProblem(lt);
+    if (t !== null) return "holds " + t;
+    if (s.startsWith("<!--", lt)) {
+      const end = s.indexOf("-->", lt + 4);
+      if (end < 0) return "has a comment that is never closed";
+      i = textFrom = end + 3;
+      continue;
+    }
+    if (s.startsWith("<![CDATA[", lt)) {
+      const end = s.indexOf("]]>", lt + 9);
+      if (end < 0) return "has a CDATA section that is never closed";
+      const body = s.slice(lt + 9, end);
+      const c = styleFrom >= 0 ? cssProblem(body) || linkProblem(body) : linkProblem(body);
+      if (c !== null) return "holds " + c;
+      i = textFrom = end + 3;
+      continue;
+    }
+    if (s.startsWith("<?", lt)) {
+      if (lt !== s.search(/<\?xml\s/i) || elements > 0) return "holds a processing instruction (only a leading `<?xml \u2026?>` is taken)";
+      const end = s.indexOf("?>", lt + 2);
+      if (end < 0) return "has an XML declaration that is never closed";
+      i = textFrom = end + 2;
+      continue;
+    }
+    if (s.startsWith("<!", lt)) return "holds a DOCTYPE or ENTITY declaration (refused: an entity can expand without end or name a file)";
+    if (s.charAt(lt + 1) === "/") {
+      const end = s.indexOf(">", lt + 2);
+      if (end < 0) return "has a closing tag that is never closed";
+      const name2 = s.slice(lt + 2, end).trim();
+      const cl = name2.lastIndexOf(":");
+      const closes = (cl >= 0 ? name2.slice(cl + 1) : name2).toLowerCase();
+      const top = open.pop();
+      if (top !== closes) return "has `</" + name2 + ">` where " + (top === void 0 ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)";
+      if (closes === "style") styleFrom = -1;
+      if (!open.length) done = true;
+      i = textFrom = end + 1;
+      continue;
+    }
+    const nm = /^[A-Za-z_][\w:.-]*/.exec(s.slice(lt + 1, lt + 201));
+    if (!nm) return "has a `<` that starts no tag (write it `&lt;`)";
+    const name = nm[0];
+    const colon = name.lastIndexOf(":");
+    const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
+    if (done) return "holds content after the root `</svg>`";
+    if (++elements > MAX_SVG_ELEMENTS) return "has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)";
+    const why = Object.prototype.hasOwnProperty.call(REFUSED_ELEMENTS, local) ? REFUSED_ELEMENTS[local] : void 0;
+    if (why !== void 0) return "holds `<" + name + ">`: " + why;
+    let j = lt + 1 + name.length;
+    let closed = false;
+    let selfClosed = false;
+    while (j < s.length) {
+      while (j < s.length && /\s/.test(s.charAt(j))) j++;
+      const c = s.charAt(j);
+      if (c === ">") {
+        closed = true;
+        j++;
+        break;
+      }
+      if (c === "/" && s.charAt(j + 1) === ">") {
+        closed = true;
+        selfClosed = true;
+        j += 2;
+        break;
+      }
+      const an = /^[A-Za-z_:][\w:.-]*/.exec(s.slice(j, j + 201));
+      if (!an) return "has a tag `<" + name + ">` that is not well-formed XML near character " + j;
+      const attr = an[0];
+      j += attr.length;
+      while (j < s.length && /\s/.test(s.charAt(j))) j++;
+      if (s.charAt(j) !== "=") return "has an attribute `" + attr + "` on `<" + name + ">` with no value (XML gives every attribute a quoted value)";
+      j++;
+      while (j < s.length && /\s/.test(s.charAt(j))) j++;
+      const q = s.charAt(j);
+      if (q !== '"' && q !== "'") return "has an unquoted value for `" + attr + "` on `<" + name + ">` (XML quotes every value)";
+      const endQ = s.indexOf(q, j + 1);
+      if (endQ < 0) return "has a value for `" + attr + "` that is never closed";
+      const bad = attrProblem(attr, decodeEntities(s.slice(j + 1, endQ)));
+      if (bad !== null) return "holds " + bad + " on `<" + name + ">`";
+      j = endQ + 1;
+    }
+    if (!closed) return "has a tag `<" + name + ">` that is never closed";
+    if (local === "style" && !selfClosed) styleFrom = j;
+    if (!selfClosed) open.push(local);
+    else if (!open.length) done = true;
+    i = textFrom = j;
+  }
+  const tail = textProblem(s.length);
+  if (tail !== null) return "holds " + tail;
+  if (open.length) return "has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)";
+  return null;
+}
+
 // bridge/src/tree-spec.ts
 var NUMBER_TOKEN_FIELDS = [
   "itemSpacing",
@@ -2955,6 +3133,8 @@ var TOKEN_RULES = {
   ...Object.fromEntries(NUMBER_TOKEN_FIELDS.map((k) => [k, ref])),
   fills: refs,
   strokes: refs,
+  // An SVG node's one colour (`color`), bound: every solid paint of the drawing.
+  color: ref,
   characters: refuse("a text's content cannot be bound to a variable yet; give `text`"),
   visible: refuse("visibility cannot be bound to a variable yet; give `hidden`"),
   cornerRadius: refuse("bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius")
@@ -2962,6 +3142,7 @@ var TOKEN_RULES = {
 var FRAME_TOKENS = [...NUMBER_TOKEN_FIELDS, "fills", "strokes"];
 var TEXT_TOKENS = ["width", "height", "opacity", "strokeWeight", "fills", "strokes"];
 var INSTANCE_TOKENS = ["width", "height", "opacity"];
+var SVG_TOKENS = ["opacity", "color"];
 var STYLE_RULES = {
   text: ref,
   fill: refuse("bind the paint to a colour variable instead: `fills[].tokens.color`"),
@@ -3013,6 +3194,10 @@ var NODE_RULES = {
   props: propsCheck,
   tokens: objOf(TOKEN_RULES),
   styles: objOf(STYLE_RULES),
+  // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
+  svg: (v) => svgProblem(v),
+  svgFile: (v) => typeof v !== "string" || !v.trim() ? "must be the path of an .svg file in the project" : v.length > 1024 ? "is " + v.length + " characters, longer than a path (1024)" : /^\s*(data:|[a-z][a-z0-9+.-]*:\/\/)/i.test(v) ? "must be a path on disk, not a URL or data: URI" : /^\s*</.test(v) ? "is markup, not a path: give it as `svg`" : null,
+  color: hex,
   // Read fields a write does not set (yet). Each is refused by name.
   propTokens: refuse("a property bound to a variable cannot be written yet; give its value in `props`"),
   mainComponent: refuse("name the component in `component` (its name, key or id)"),
@@ -3059,7 +3244,7 @@ var NODE_RULES = {
   pluginData: NOT_YET,
   sharedData: NOT_YET,
   motion: NOT_YET,
-  asset: refuse('an image is a fill: `fills: [{type: "image", file}]` (a path on disk) or `{type: "image", hash}` (one already in the file)'),
+  asset: refuse('a vector drawing goes back as an SVG node, `{type: "SVG", svgFile: "<the asset\'s path>"}`; an image is a fill: `fills: [{type: "image", file}]` (a path on disk) or `{type: "image", hash}` (one already in the file)'),
   assetSkipped: refuse("it is read-only"),
   assetFrom: refuse("it is read-only"),
   sourceTransform: refuse("it is read-only"),
@@ -3106,14 +3291,36 @@ function objectProblems(o, rules, path8) {
 }
 function nodeKind(n) {
   if (n.clone !== void 0) return n.type === void 0 ? "CLONE" : null;
-  if (n.type === void 0) return n.component !== void 0 ? "INSTANCE" : n.text !== void 0 || n.runs !== void 0 ? "TEXT" : "FRAME";
+  if (n.type === void 0) return n.component !== void 0 ? "INSTANCE" : n.text !== void 0 || n.runs !== void 0 ? "TEXT" : n.svg !== void 0 || n.svgFile !== void 0 ? "SVG" : "FRAME";
   if (n.type === "COMPONENT" || n.type === "COMPONENT_SET") return "FRAME";
-  return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" ? n.type : null;
+  return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" || n.type === "SVG" ? n.type : null;
 }
 var INSTANCE_FIELDS = /* @__PURE__ */ new Set([
   "type",
   "component",
   "props",
+  "name",
+  "handle",
+  "hidden",
+  "x",
+  "y",
+  "box",
+  "renderBox",
+  "reference",
+  "absolute",
+  "grow",
+  "alignSelf",
+  "widthMode",
+  "heightMode",
+  "opacity",
+  "tokens",
+  "propRefs"
+]);
+var SVG_FIELDS = /* @__PURE__ */ new Set([
+  "type",
+  "svg",
+  "svgFile",
+  "color",
   "name",
   "handle",
   "hidden",
@@ -3143,6 +3350,7 @@ function unboundOf(n, kind) {
   if (Array.isArray(n.fills)) {
     for (const p of n.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
   }
+  if (kind === "SVG") return has("color") ? 0 : 1;
   if (kind === "TEXT") {
     const styled = isObj4(n.styles) && n.styles.text !== void 0;
     if (!styled) c++;
@@ -3177,13 +3385,13 @@ function fontOf(font) {
   return { family: font && font.family !== void 0 ? font.family : DEFAULT_FONT.family, weight: font && font.weight !== void 0 ? font.weight : DEFAULT_FONT.weight };
 }
 function tokenProblems(n, t, kind, flex, inFlex, say) {
-  const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : INSTANCE_TOKENS;
+  const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : kind === "SVG" ? SVG_TOKENS : INSTANCE_TOKENS;
   const l = isObj4(n.layout) ? n.layout : {};
   for (const k of Object.keys(t)) {
     if (t[k] === void 0 || !settable(TOKEN_RULES, k)) continue;
     const at2 = "`tokens." + k + "`";
     if (fits.indexOf(k) < 0) {
-      say(at2 + " is not on a" + (kind === "INSTANCE" ? "n " : " ") + kind + " node" + (kind === "INSTANCE" ? " (its content comes from its component)" : ""));
+      say(at2 + " is not on a" + (kind === "INSTANCE" || kind === "SVG" ? "n " : " ") + kind + " node" + (kind === "INSTANCE" ? " (its content comes from its component)" : kind === "SVG" ? " (its layers come from the markup: it binds `opacity`, and `color` for the drawing)" : ""));
       continue;
     }
     if ((k === "itemSpacing" || k.startsWith("padding")) && !flex) say(at2 + ' needs auto-layout on the node (layout.display "flex")');
@@ -3278,7 +3486,7 @@ function placeProblems(n, parentFlex, say, warn) {
 }
 function checkTreeWith(spec, patch) {
   const problems = [];
-  const summary = { frames: 0, texts: 0, instances: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
+  const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
   const ex = expandTree(spec, MAX_TREE_NODES);
   if (ex.problems.length) return { problems: ex.problems, summary, expanded: null, labels: ex.labels };
   summary.warnings.push(...ex.warnings);
@@ -3379,7 +3587,7 @@ function checkTreeWith(spec, patch) {
     for (const k of Object.keys(n)) if (!(isCompRoot && k === "props")) Object.defineProperty(fields, k, { value: n[k], enumerable: true, writable: true, configurable: true });
     problems.push(...objectProblems(fields, NODE_RULES, path8));
     const kind = nodeKind(n);
-    if (kind === null) problems.push(path8 + ".type: '" + String(n.type) + "' cannot be written yet (FRAME, TEXT and INSTANCE can; COMPONENT and COMPONENT_SET on the root)");
+    if (kind === null) problems.push(path8 + ".type: '" + String(n.type) + "' cannot be written yet (FRAME, TEXT, INSTANCE and SVG can; COMPONENT and COMPONENT_SET on the root)");
     const flex = isFlex(n);
     const say = (msg) => {
       problems.push(path8 + ": " + msg);
@@ -3430,9 +3638,16 @@ function checkTreeWith(spec, patch) {
         if (!bad.length) runProblems(n, n.runs, say);
       }
       for (const k of ["children", "layout", "clip", "radius", "sizeLimits", "strokesInLayout"]) if (n[k] !== void 0) say("`" + k + "` is not on a TEXT node");
+      for (const k of ["svg", "svgFile", "color"]) if (n[k] !== void 0) say("`" + k + "` is only on an SVG node");
       if (n.maxLines !== void 0 && n.truncate !== true) summary.warnings.push(path8 + ": `maxLines` has no effect without `truncate: true`, so it is not set");
     } else if (kind === "FRAME") {
       for (const k of ["text", "font", "runs", "href", "list", "indent", "autoResize", "truncate", "maxLines"]) if (n[k] !== void 0) say("`" + k + "` is only on a TEXT node (give the node `text`)");
+      for (const k of ["svg", "svgFile", "color"]) if (n[k] !== void 0) say("`" + k + "` is only on an SVG node");
+    } else if (kind === "SVG") {
+      if (n.svg === void 0 && n.svgFile === void 0) say("an SVG node needs `svg` (its markup) or `svgFile` (a path to an .svg file, read by the server)");
+      for (const k of Object.keys(n)) if (n[k] !== void 0 && !SVG_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an SVG node (its layers come from the markup; recolour it with `color`)");
+      for (const axis of ["widthMode", "heightMode"]) if (n[axis] === "hug") say("`" + axis + ': "hug"` is not on an SVG node (it has no auto-layout; give `box`, or `fill` in an auto-layout parent)');
+      if (isObj4(n.propRefs) && (n.propRefs.characters !== void 0 || n.propRefs.mainComponent !== void 0)) say("an SVG node follows only a boolean property (`propRefs.visible`)");
     } else if (kind === "INSTANCE") {
       if (n.component === void 0) say("an INSTANCE node needs `component` (a component's name, key or id)");
       for (const k of Object.keys(n)) if (n[k] !== void 0 && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -3502,6 +3717,7 @@ function checkTreeWith(spec, patch) {
           if (r.unset.length) summary.warnings.push(path8 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
+      else if (kind === "SVG") summary.svgs++;
       else if (compType === null) summary.frames++;
       if (typeof n.handle === "string" && n.handle) summary.handles.push(n.handle);
       if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
@@ -3523,7 +3739,7 @@ function checkTreeWith(spec, patch) {
       summary.component = { type: comp2.type, name: comp2.name, variants: comp2.type === "COMPONENT_SET" && Array.isArray(tree.children) ? tree.children.length : 0, props: [...comp2.defs.keys()] };
     }
     const k = nodeKind(tree);
-    if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" ? "; put the " + (k === "INSTANCE" ? "instance" : "text") + " inside one" : ""));
+    if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" || k === "SVG" ? "; put the " + (k === "INSTANCE" ? "instance" : k === "SVG" ? "drawing (an icon: inside a COMPONENT root)" : "text") + " inside one" : ""));
     if (tooMany) problems.push("tree: more than " + MAX_TREE_NODES + " nodes \u2014 send a large screen as several trees");
   }
   return { problems, summary, expanded: problems.length || !isObj4(tree) ? null : tree, labels: ex.labels };
@@ -3614,7 +3830,10 @@ var NOT_PATCHED = {
   reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}",
   href: "a link is set with the text: give `runs` (one run of the whole text, with its `href`, for a uniform link)",
   list: "a list is set with the text: give `runs` (each run with its `list`)",
-  indent: "a list's nesting is set with the text: give `runs` (each run with its `list` and `indent`)"
+  indent: "a list's nesting is set with the text: give `runs` (each run with its `list` and `indent`)",
+  svg: "a drawing is made whole from its markup by a createTree SVG node; send its keyed spec again with the new markup (it is drawn anew), or delete it and create another",
+  svgFile: "a drawing is made whole from its markup by a createTree SVG node; send its keyed spec again with the new file (it is drawn anew), or delete it and create another",
+  color: "a drawing's one colour is set when it is made (a createTree SVG node's `color`); patch a vector's `fills` by its id, or send the keyed spec again"
 };
 var settableIn = (rules) => Object.keys(rules).filter((k) => {
   const r = rules[k];

@@ -219,8 +219,8 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
 
   const walk = (n: TreeNodeSpec, path: string): void => {
     const kind = nodeKind(n);
-    // A copy's fields are a patch of it, and an instance shows its component: neither is bound here.
-    if (kind === "CLONE" || kind === "INSTANCE" || kind === null) return;
+    // A copy's fields are a patch of it, an instance shows its component, and a drawing's colours are its markup's: none is bound here.
+    if (kind === "CLONE" || kind === "INSTANCE" || kind === "SVG" || kind === null) return;
     const t: TreeTokens = n.tokens ? n.tokens : {};
     // Paints: each solid paint without a variable and without an opacity of its own.
     (n.fills || []).forEach((p, i) => {

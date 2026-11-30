@@ -49,6 +49,7 @@ import type { BoundSpec } from "./bind";
 import { bindCounts, type BindCounts } from "../../bridge/src/bind-values.ts";
 import { destGone, holdingDest, land, resolveDests, type Dest, type Landed } from "./places";
 import { holding, idsOf, inDocument, noNode, removedWith, stillInDocument, takeBack } from "./node-lookup";
+import { isList } from "./util";
 
 /** A createTree op whose page (and section) resolved, whose fonts loaded and whose design-system names resolved. */
 export interface TreeTarget {
@@ -387,16 +388,17 @@ function below(n: BaseNode, of: BaseNode): boolean {
 }
 
 /** What a build made, as the reply counts it (`instances` and `clones` only when it made any). */
-export function createdCount(made: Made): { frames: number; texts: number; instances?: number; clones?: number; variants?: number } {
-  const out: { frames: number; texts: number; instances?: number; clones?: number; variants?: number } = { frames: made.frames, texts: made.texts };
+export function createdCount(made: Made): { frames: number; texts: number; instances?: number; svgs?: number; clones?: number; variants?: number } {
+  const out: { frames: number; texts: number; instances?: number; svgs?: number; clones?: number; variants?: number } = { frames: made.frames, texts: made.texts };
   if (made.instances) out.instances = made.instances;
+  if (made.svgs) out.svgs = made.svgs;
   if (made.clones) out.clones = made.clones;
   return out;
 }
 
 /** An empty build record over the resolved names `refs` and copies `clones`. */
 export function newMade(refs: ResolvedRefs, clones: ReadonlyMap<TreeNodeSpec, CloneTarget>): Made {
-  return { frames: 0, texts: 0, instances: 0, clones: 0, handles: new Map<string, string>(), refs, copies: clones, styled: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
+  return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: new Map<string, string>(), refs, copies: clones, styled: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
 }
 
 /** Where a build's own entries start in `made` (a keyed re-send builds several subtrees into one record). */
@@ -447,7 +449,8 @@ export function stampAll(made: Made, key: string, from = 0): void {
   const ours = idsOf(madeNodes(made));
   for (const [n, s] of made.pairs.slice(from)) {
     stampNode(n, key, s);
-    if (nodeKind(s) === "CLONE") restamp(n, key, true, ours);
+    // A copy's layers, and the layers Figma's SVG import drew, are the key's, with no spec of their own.
+    if (nodeKind(s) === "CLONE" || nodeKind(s) === "SVG") restamp(n, key, true, ours);
   }
 }
 
@@ -493,6 +496,7 @@ export async function buildSubtree(spec: TreeNodeSpec, parent: Parent, made: Mad
     if (kind === "TEXT") { const t = figma.createText(); node = t; applyText(t, spec, parent, made); }
     else if (kind === "INSTANCE") node = applyInstance(spec, parent, made);
     else if (kind === "CLONE") node = applyClone(spec, parent, made);
+    else if (kind === "SVG") node = applySvg(spec, parent, made);
     // A new variant of a set a re-send updates: a component, appended to the set.
     else if (spec.type === "COMPONENT") { const c = figma.createComponent(); node = c; applyFrame(c, spec, parent, made); }
     else { const f = figma.createFrame(); node = f; applyFrame(f, spec, parent, made); }
@@ -535,6 +539,8 @@ export interface Made {
   frames: number;
   texts: number;
   instances: number;
+  /** SVG drawings (each a frame Figma's SVG import made) */
+  svgs: number;
   /** copies of existing nodes */
   clones: number;
   handles: Map<string, string>;
@@ -550,8 +556,8 @@ export interface Made {
   patches: CopyPatch[];
   /** every node made, with the spec it was made from (a keyed spec stamps each with its own fields) */
   pairs: Array<[SceneNode, TreeNodeSpec]>;
-  /** every layer below each copy made (clones.ts copiedLayers), outer ones first: made with it, so a build's cleanup and
-   *  a put-back take back one the designer moved out of the copy */
+  /** every layer below each copy made (clones.ts copiedLayers), and below each SVG drawing, outer ones first: made with
+   *  it, so a build's cleanup and a put-back take back one the designer moved out of it */
   layers: SceneNode[];
   /** a copy that failed before it was put in its parent and that Figma would not remove: taken back (discard) with the
    *  build it was for */
@@ -721,11 +727,59 @@ function applyFrame(f: FrameNode | ComponentNode | ComponentSetNode, s: TreeNode
     if (kind === "TEXT") applyText(figma.createText(), c, f, made);
     else if (kind === "INSTANCE") applyInstance(c, f, made);
     else if (kind === "CLONE") applyClone(c, f, made);
+    else if (kind === "SVG") applySvg(c, f, made);
     else applyFrame(figma.createFrame(), c, f, made);
   }
   // After the children: a hugging frame sizes to them, and a fill needs the parent's layout in place (it is).
   sizing(f, s);
   bindNumbers(f, s, made);
+}
+
+/**
+ * An SVG drawing (#177): the markup (checked whole by checkTree: svg-spec.ts) drawn by Figma's own SVG import, a frame of
+ * vectors, in `parent`. Its one `color` (bound to `tokens.color` when given) goes on every solid paint of the drawing; a
+ * `box` (or a `fill` sizing) scales it, every layer of it set to scale with the frame first.
+ */
+function applySvg(s: TreeNodeSpec, parent: Parent, made: Made): FrameNode {
+  // An `svgFile` is read into `svg` by the MCP server before the batch is sent: without it, nothing was read.
+  if (typeof s.svg !== "string") throw new Error("the SVG of '" + String(s.svgFile !== undefined ? s.svgFile : s.name) + "' was not read before the batch ran (an `svgFile` is read by the MCP server)");
+  let f: FrameNode;
+  try { f = figma.createNodeFromSvg(s.svg); } catch (e) {
+    throw new Error("Figma could not draw the SVG" + (s.name !== undefined ? " '" + s.name + "'" : "") + ": " + (e instanceof Error ? e.message : String(e)));
+  }
+  made.svgs++;
+  made.pairs.push([f, s]);
+  copiedLayers(f, made.layers);
+  parent.appendChild(f);
+  const ref = s.tokens && s.tokens.color;
+  if (s.color !== undefined || ref !== undefined) recolour(f, s.color, ref, made);
+  if (s.box || s.widthMode || s.heightMode) {
+    // Scaled, not cropped: resize moves each layer by its constraints.
+    for (const n of f.findAll(() => true)) if ("constraints" in n) n.constraints = { horizontal: "SCALE", vertical: "SCALE" };
+    if (s.box) f.resize(s.box.w, s.box.h);
+  }
+  common(f, s, parent, made);
+  sizing(f, s);
+  bindNumbers(f, s, made);
+  return f;
+}
+/** Every solid fill and stroke of the drawing below `f` in `color` (each keeping its own opacity and visibility), bound to
+ *  the variable `ref` resolved to when given (a raw black under it when no colour is). Gradients and pictures stay. */
+function recolour(f: FrameNode, color: string | undefined, ref: string | undefined, made: Made): void {
+  const raw = solid(color === undefined ? "#000000" : color);
+  const alpha = raw.opacity === undefined ? 1 : raw.opacity;
+  const swap = (list: readonly Paint[]): Paint[] => list.map((p) => {
+    if (p.type !== "SOLID") return p;
+    const own = p.opacity === undefined ? 1 : p.opacity;
+    const next: SolidPaint = { type: "SOLID", color: raw.color, opacity: own * alpha, visible: p.visible !== false, blendMode: p.blendMode === undefined ? "NORMAL" : p.blendMode };
+    return bindPaint(next, ref, made);
+  });
+  for (const n of f.findAll(() => true)) {
+    // A text the markup made keeps its colour: its paints can be set only with its font loaded.
+    if (n.type === "TEXT") continue;
+    if ("fills" in n && isList(n.fills) && n.fills.length) n.fills = swap(n.fills);
+    if ("strokes" in n && n.strokes.length) n.strokes = swap(n.strokes);
+  }
 }
 
 /** An instance of the component the spec named (resolved by tree-refs.ts), with its property values. */

@@ -134,6 +134,9 @@ const NOT_PATCHED: Readonly<Record<string, string>> = {
   href: "a link is set with the text: give `runs` (one run of the whole text, with its `href`, for a uniform link)",
   list: "a list is set with the text: give `runs` (each run with its `list`)",
   indent: "a list's nesting is set with the text: give `runs` (each run with its `list` and `indent`)",
+  svg: "a drawing is made whole from its markup by a createTree SVG node; send its keyed spec again with the new markup (it is drawn anew), or delete it and create another",
+  svgFile: "a drawing is made whole from its markup by a createTree SVG node; send its keyed spec again with the new file (it is drawn anew), or delete it and create another",
+  color: "a drawing's one colour is set when it is made (a createTree SVG node's `color`); patch a vector's `fills` by its id, or send the keyed spec again",
 };
 
 const settableIn = (rules: Readonly<Record<string, Rule>>): string[] => Object.keys(rules).filter((k) => { const r = rules[k]; return r !== undefined && !isRefuse(r); });

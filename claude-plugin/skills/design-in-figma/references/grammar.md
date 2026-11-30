@@ -107,12 +107,12 @@ calls and can bind variables. A create with no `parentId` lands on the current p
 
 A spec is the root frame of a screen, written the way the read export writes a node: the same field names and values,
 defaults left out, no ids, no parent references. A read node can be fed back in. A node is an `INSTANCE` when it names
-a `component`, a `TEXT` when it has `text`, else a `FRAME`; the root is a frame (or a copy, below), or a
-[component](#components).
+a `component`, a `TEXT` when it has `text`, an `SVG` when it has `svg` or `svgFile` ([SVG drawings](#svg-drawings)),
+else a `FRAME`; the root is a frame (or a copy, below), or a [component](#components).
 
 | Field | Value |
 |---|---|
-| `type` | `FRAME` \| `TEXT` \| `INSTANCE` (optional: inferred as above); on the root also `COMPONENT` \| `COMPONENT_SET` ([Components](#components)) |
+| `type` | `FRAME` \| `TEXT` \| `INSTANCE` \| `SVG` (optional: inferred as above); on the root also `COMPONENT` \| `COMPONENT_SET` ([Components](#components)) |
 | `name`, `hidden` | the layer name; `hidden: true` builds it hidden |
 | `handle` | your own name for the node; the reply returns its id. Unique in the spec; not `__proto__` |
 | `key` | the root only: a stable name for the result (≤ 200 characters) — see [Keyed re-send](#keyed-re-send) |
@@ -132,7 +132,8 @@ a `component`, a `TEXT` when it has `text`, else a `FRAME`; the root is a frame 
 | `runs` | mixed formatting in one TEXT, the read's own form: `[{text, font?, href?, list?, indent?, textStyle?, tokens?: {fills}}]`, in order ([Rich text](#rich-text)) |
 | `href`, `list`, `indent` | a TEXT without `runs`: the link the whole text opens (a URL), the list every paragraph is in (`ordered` \| `unordered`), its nesting level |
 | `autoResize` (`width_and_height` \| `height` \| `truncate`), `truncate: true`, `maxLines` | a text with `box` and no `autoResize` keeps a fixed box; `maxLines` needs `truncate: true` |
-| `children` | the child nodes, in order (not on a TEXT, an INSTANCE or a copy) |
+| `children` | the child nodes, in order (not on a TEXT, an INSTANCE, an SVG or a copy) |
+| `svg`, `svgFile`, `color` | an SVG node's drawing: its markup, or the path of an .svg file in the project; and one colour for it ([SVG drawings](#svg-drawings)) |
 
 Placement: the root lands on `page`, 100 px right of the rightmost frame there and level with the topmost, unless it
 has `x`/`y`. With only one, it is kept and the other avoids overlap: only `y` goes right of everything; only `x` stays
@@ -586,6 +587,35 @@ Refused before anything runs, every problem listed:
 - a move into the node itself, into an instance, or past the end of the new parent's children; an op that names a node
   a delete of the same batch removes.
 
+## SVG drawings
+
+An icon or a small illustration that is not in the file's components is an `SVG` node: Figma's own SVG import draws
+it as a frame of vectors, inside the frame (or the component) the node is in.
+
+```json
+{"type": "SVG", "name": "Check", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path d=\"M4 12l5 5L20 6\" fill=\"none\" stroke=\"#000\" stroke-width=\"2\"/></svg>", "tokens": {"color": "color/icon"}}
+```
+
+- `svg` is the whole document (`<svg …>…</svg>`, optionally after `<?xml …?>` and comments); `svgFile` is a path to an
+  `.svg` file in the project, read by the server (inside its directory, by real path, UTF-8), so its markup costs no
+  tokens. One of the two. A drawing the read exported as an asset goes back as `{"type": "SVG", "svgFile": "<the asset's path>"}`.
+- The markup is checked before anything runs, and refused (by path, with the reason) when it holds a script, an event
+  handler (`on…`), `<foreignObject>`, a picture (`<image>`: a picture is an image fill), an animation, a DOCTYPE or an
+  entity, a processing instruction other than the leading `<?xml …?>`, a link or `url()` to anything but an `#id` in the
+  drawing, a CSS `@import` or escape, or anything that is not well-formed XML (every value quoted).
+- `color` (a hex colour) recolours every solid fill and stroke of the drawing, each keeping its own opacity;
+  `tokens.color` binds them all to a colour variable (with no `color`, the variable's value). Gradients, and any text
+  the markup holds, keep their own. Without either, the markup's colours stay (counted as one raw value).
+- Its size is the markup's (`width`/`height`, else the `viewBox`); `box: {w, h}` scales it (every layer set to scale
+  with the frame), as does `widthMode`/`heightMode: "fill"` in an auto-layout parent (no `hug`). A stroke keeps its
+  weight when scaled.
+- It takes `name`, `handle`, `hidden`, `opacity` (and `tokens.opacity`), `x`/`y`, `absolute`, `grow`, `alignSelf`, and
+  inside a component `propRefs: {visible}`; not `fills`, `strokes`, `radius`, `layout` or `children` (its layers come
+  from the markup). It is never the root: an icon component is a `COMPONENT` root holding one SVG node.
+- A keyed re-send compares the markup (by a digest the plugin stores): the same markup is unchanged, a rename or move is
+  patched in place, and new markup, a new colour or a new size draws it anew. A patch does not change a drawing.
+- The dry run counts the drawings and lists each file read (`svgs`); the reply counts them in `created.svgs`.
+
 ## What a write cannot set yet
 
 Refused by name, each with the reason: grid layout, effects on a node, an image's crop, rotation or filters (an image is a fill, above),
@@ -602,6 +632,8 @@ mode inside a spec (`variableModes`) is a `setVariableMode` op after the tree la
   trees.
 - `treeFile` at most 2 MB; `key` at most 200 characters.
 - An image file at most 8 MB and 4096 px a side (PNG, JPEG or GIF); a batch's images at most 32 MB together.
+- An SVG node's markup at most 262,144 characters and 5,000 elements (an `svgFile` at most 1 MB); a batch's markup at
+  most 2,097,152 characters together.
 - A call holds 45 s for the designer; a waiting card is withdrawn 2 min after the last poll, 15 min at most; a
   rejection reason is cut at 500 characters.
 - Names resolve against the file as it was before the batch, except what the batch's create tables make (a component

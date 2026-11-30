@@ -155,6 +155,7 @@ import { findMapFile } from "./project-layout.ts";
 import { loadSpecFiles } from "./spec-file.ts";
 import { inputIndex, loadSeedTokens, MAX_WRITE_OPS, seededPreview, seededReply } from "./seed-file.ts";
 import { imagePreview, loadImageFiles } from "./image-file.ts";
+import { loadSvgFiles, svgPreview } from "./svg-file.ts";
 import { reviewDecision } from "./review-policy.ts";
 import type { SeedRecord } from "./seed-file.ts";
 import { installOf } from "./install-layout.ts";
@@ -974,7 +975,7 @@ registerTool(
       // fields, the replies and the limits are the designtwin plugin's design-in-figma skill (references/grammar.md),
       // and a field this summary leaves out is still checked: the refusal names it by path.
       "Apply a batch of typed ops to the open Figma file (≤50, in order). Checked whole before anything runs; one Cmd-Z undoes a batch, but each component property it declares, edits or deletes ends a step (the reply's `undoSteps`); a failure partway lists what was put back (`restored`) and what stays (`applied`). Ops: " +
-      "createTree {tree|treeFile, page?, section?, createPage?, createSection?, bind?}: a whole screen as one nested spec in the read export's field names (component+props, variables, text styles; a root `key` makes a re-send update it in place; bind:true binds raw values to the one variable or text style equal to each); createPage/createSection make a page or section the file lacks; a root of type COMPONENT, or COMPONENT_SET with a variant table, makes a local component that later specs use by name, updated in place when its name is sent again | " +
+      "createTree {tree|treeFile, page?, section?, createPage?, createSection?, bind?}: a whole screen as one nested spec in the read export's field names (component+props, variables, text styles; a root `key` makes a re-send update it in place; bind:true binds raw values to the one variable or text style equal to each; a node {type:\"SVG\", svg|svgFile, color?} draws an icon from SVG markup); createPage/createSection make a page or section the file lacks; a root of type COMPONENT, or COMPONENT_SET with a variant table, makes a local component that later specs use by name, updated in place when its name is sent again | " +
       "patch {nodeId, set}: change the given fields of an existing node. An image is a fill {type:\"image\", file|hash}: a PNG/JPEG/GIF path, or a hash the file has | " +
       "patchWhere {where:{text|fill|variable|instanceOf|name}, scope?, set, token?}: the same patch on every layer a rule matches (scope selection|page|file|[pages]); its dry run counts per page and gives a token, needed over " + RULE_TOKEN_MIN + " matches | " +
       "setVariable {variable, values|value} / setStyle {style, set}: change a local variable or style once; everything bound to it follows | " +
@@ -1026,11 +1027,15 @@ registerTool(
     // id of its bytes, the bytes sent once each beside the ops. They are never in a reply or the dry run.
     const imaged = loadImageFiles(seeded.ops, (p, what) => assertInsideCwd(p, what), { label: (i) => inputIndex(seeds, i) });
     if ("error" in imaged) return errorResult(imaged.error + ". Nothing was changed.");
-    const ops = imaged.ops.filter((o): o is typeof o & { op: WriteOpName } => o.op !== "seedTokens");
+    // …and so is every SVG drawing a node names on disk (svg-file.ts): each file read, checked and given to its node as
+    // `svg`, so it meets the tree check exactly as the same markup inline.
+    const drawn = loadSvgFiles(imaged.ops, (p, what) => assertInsideCwd(p, what), { label: (i) => inputIndex(seeds, i) });
+    if ("error" in drawn) return errorResult(drawn.error + ". Nothing was changed.");
+    const ops = drawn.ops.filter((o): o is typeof o & { op: WriteOpName } => o.op !== "seedTokens");
     const images = Object.keys(imaged.images).length ? imaged.images : undefined;
     // The preview is built HERE, not plugin-side: it must work before a connection exists, and the
     // annotations above are only a hint — not every MCP client turns destructiveHint into a prompt.
-    if (a.dryRun) return textResult(seededPreview(imagePreview(previewWrites(ops, await readWriteSettings(a), await readImpact(ops, a, extra)), imaged.records, imaged.hashes), seeds));
+    if (a.dryRun) return textResult(seededPreview(svgPreview(imagePreview(previewWrites(ops, await readWriteSettings(a), await readImpact(ops, a, extra)), imaged.records, imaged.hashes), drawn.records), seeds));
     // The write's own budget (TIMEOUTS.write): the hold for the designer's review plus the batch itself. The plugin
     // answers within the hold either way — the result, or `{pending, ticket}` with the card still up — so ending this
     // call (the agent's cancel) does not withdraw the card: only {ticket, cancel} does, or the agent not asking again.

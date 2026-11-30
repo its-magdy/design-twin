@@ -29,6 +29,7 @@ import { expandTree, type TreeRow } from "./tree-expand.ts";
 import { IMAGE_HASH, IMAGE_ID, IMAGE_BYTES_REASON, inlineImageProblem } from "./image-spec.ts";
 import { componentRootOf, PROP_REF_FIELDS, PROP_REF_TYPES, propDefComponents, propDefsOf, propDefsProblems, propRefsShape, RESERVED_KEY_PREFIX, variantColumns, type ComponentRootType, type PropDefType, type TreePropDef } from "./component-spec.ts";
 import { describePlace, type Place } from "./place-spec.ts";
+import { svgProblem } from "./svg-spec.ts";
 
 /** A solid paint as the read export writes it (paint.ts): `#rrggbb[aa]`, an optional paint opacity, and the colour
  *  variable it is bound to (`tokens.color`: a variable's name, key or id; the colour may then be left out). */
@@ -60,7 +61,7 @@ export const NUMBER_TOKEN_FIELDS = [
 export type NumberTokenField = (typeof NUMBER_TOKEN_FIELDS)[number];
 /** A node's variable bindings, as the read writes them: a number field → a variable's name, key or id, and
  *  `fills` / `strokes` → the colour variable(s) of its paints. */
-export type TreeTokens = { [K in NumberTokenField]?: string } & { fills?: string | string[]; strokes?: string | string[] };
+export type TreeTokens = { [K in NumberTokenField]?: string } & { fills?: string | string[]; strokes?: string | string[]; color?: string };
 /** The writable slice of `layout` (LayoutSpec): flex only. */
 export interface TreeLayout {
   display?: "flex";
@@ -145,11 +146,17 @@ export interface TreeStrokes {
   /** Only the read's default, `{ profile: "uniform" }` (an even stroke), which sets nothing. */
   variableWidth?: { profile: "uniform" };
 }
-/** One node of a tree spec. `type` defaults to INSTANCE when the node names a `component`, TEXT when it has `text`,
- *  else FRAME; a node with `clone` is a copy of an existing node. The root may be a COMPONENT (a main component) or a
+/** One node of a tree spec. `type` defaults to INSTANCE when the node names a `component`, TEXT when it has `text`, SVG
+ *  when it has `svg` or `svgFile`, else FRAME; a node with `clone` is a copy of an existing node. The root may be a COMPONENT (a main component) or a
  *  COMPONENT_SET (its variants, the COMPONENT children, made from a variant table: tree-expand.ts). */
 export interface TreeNodeSpec {
-  type?: "FRAME" | "TEXT" | "INSTANCE" | ComponentRootType;
+  type?: "FRAME" | "TEXT" | "INSTANCE" | "SVG" | ComponentRootType;
+  /** SVG: the drawing's markup (svg-spec.ts svgProblem), drawn by Figma's SVG import as a frame of vectors. */
+  svg?: string;
+  /** SVG: a path to an .svg file in the project, which the MCP server reads into `svg` (svg-file.ts). */
+  svgFile?: string;
+  /** SVG: one colour every solid paint of the drawing takes (an icon's colour); `tokens.color` binds it to a variable. */
+  color?: string;
   /** A copy of the existing node with this id (decision 6). Its own fields are a patch of the copy (patch-spec.ts
    *  PatchSet, checked by checkPatch), and its place (`x`, `y`, `absolute`, `grow`, `alignSelf`, `handle`). */
   clone?: string;
@@ -243,6 +250,8 @@ export interface TreeSummary {
   frames: number;
   texts: number;
   instances: number;
+  /** SVG drawings (each one node of the spec, however many layers its markup makes) */
+  svgs: number;
   /** copies of existing nodes (`clone`), each one node of the spec however many layers it copies */
   clones: number;
   /** the ids the copies copy, first-use order */
@@ -543,6 +552,8 @@ const PAINT_TOKEN_RULES: Readonly<Record<string, Rule>> = { color: ref };
 const TOKEN_RULES: Readonly<Record<string, Rule>> = {
   ...Object.fromEntries(NUMBER_TOKEN_FIELDS.map((k) => [k, ref])),
   fills: refs, strokes: refs,
+  // An SVG node's one colour (`color`), bound: every solid paint of the drawing.
+  color: ref,
   characters: refuse("a text's content cannot be bound to a variable yet; give `text`"),
   visible: refuse("visibility cannot be bound to a variable yet; give `hidden`"),
   cornerRadius: refuse("bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius"),
@@ -551,6 +562,7 @@ const TOKEN_RULES: Readonly<Record<string, Rule>> = {
 const FRAME_TOKENS: readonly string[] = [...NUMBER_TOKEN_FIELDS, "fills", "strokes"];
 const TEXT_TOKENS: readonly string[] = ["width", "height", "opacity", "strokeWeight", "fills", "strokes"];
 const INSTANCE_TOKENS: readonly string[] = ["width", "height", "opacity"];
+const SVG_TOKENS: readonly string[] = ["opacity", "color"];
 const STYLE_RULES: Record<keyof StyleRefs, Rule> = {
   text: ref,
   fill: refuse("bind the paint to a colour variable instead: `fills[].tokens.color`"),
@@ -568,7 +580,7 @@ const propsCheck: Check = (v) => {
 const DS_REF = "binding a text field to a variable cannot be written yet; name a text style in `styles.text`";
 
 /** Every IrNode field, and whether a tree spec may carry it. `children` and `type` are checked by the walk. */
-const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule } = {
+const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: Rule; svgFile: Rule; color: Rule } = {
   type: str, children: (v) => (Array.isArray(v) ? null : "must be a list of nodes"),
   name: str,
   // "__proto__" is refused: Figma's own main-thread → UI message copy drops a key of that name (seen live), so the
@@ -602,6 +614,11 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule } = {
   props: propsCheck,
   tokens: objOf(TOKEN_RULES),
   styles: objOf(STYLE_RULES),
+  // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
+  svg: (v) => svgProblem(v),
+  svgFile: (v) => (typeof v !== "string" || !v.trim() ? "must be the path of an .svg file in the project" : v.length > 1024 ? "is " + v.length + " characters, longer than a path (1024)"
+    : /^\s*(data:|[a-z][a-z0-9+.-]*:\/\/)/i.test(v) ? "must be a path on disk, not a URL or data: URI" : /^\s*</.test(v) ? "is markup, not a path: give it as `svg`" : null),
+  color: hex,
   // Read fields a write does not set (yet). Each is refused by name.
   propTokens: refuse("a property bound to a variable cannot be written yet; give its value in `props`"),
   mainComponent: refuse("name the component in `component` (its name, key or id)"),
@@ -618,7 +635,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule } = {
   reactions: refuse("wire a layer's prototype with a setReactions op once the tree lands (the reply's `handles` give the ids)"), variableModes: refuse("set a frame's mode with a setVariableMode op after the tree lands"),
   resolvedModes: refuse("it is read-only (what the frame inherits)"), annotations: NOT_YET, devStatus: NOT_YET,
   devStatusNote: NOT_YET, css: refuse("it is read-only"), pluginData: NOT_YET, sharedData: NOT_YET, motion: NOT_YET,
-  asset: refuse("an image is a fill: `fills: [{type: \"image\", file}]` (a path on disk) or `{type: \"image\", hash}` (one already in the file)"), assetSkipped: refuse("it is read-only"), assetFrom: refuse("it is read-only"),
+  asset: refuse("a vector drawing goes back as an SVG node, `{type: \"SVG\", svgFile: \"<the asset's path>\"}`; an image is a fill: `fills: [{type: \"image\", file}]` (a path on disk) or `{type: \"image\", hash}` (one already in the file)"), assetSkipped: refuse("it is read-only"), assetFrom: refuse("it is read-only"),
   sourceTransform: refuse("it is read-only"), geometry: NOT_YET, tableCells: NOT_YET, reference: str, // the read's path to its reference PNG: accepted, sets nothing
   devResources: NOT_YET,
   // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
@@ -656,19 +673,22 @@ function objectProblems(o: Record<string, unknown>, rules: Readonly<Record<strin
   return out;
 }
 
-export type NodeKind = "FRAME" | "TEXT" | "INSTANCE" | "CLONE";
+export type NodeKind = "FRAME" | "TEXT" | "INSTANCE" | "SVG" | "CLONE";
 /** The kind a node spec is: CLONE when it names a node to copy, else its `type`, else INSTANCE when it names a
- *  `component`, TEXT when it has `text`, else FRAME. */
-export function nodeKind(n: { type?: unknown; text?: unknown; runs?: unknown; component?: unknown; clone?: unknown }): NodeKind | null {
+ *  `component`, TEXT when it has `text`, SVG when it has `svg` or `svgFile`, else FRAME. */
+export function nodeKind(n: { type?: unknown; text?: unknown; runs?: unknown; component?: unknown; clone?: unknown; svg?: unknown; svgFile?: unknown }): NodeKind | null {
   if (n.clone !== undefined) return n.type === undefined ? "CLONE" : null;
-  if (n.type === undefined) return n.component !== undefined ? "INSTANCE" : n.text !== undefined || n.runs !== undefined ? "TEXT" : "FRAME";
+  if (n.type === undefined) return n.component !== undefined ? "INSTANCE" : n.text !== undefined || n.runs !== undefined ? "TEXT" : n.svg !== undefined || n.svgFile !== undefined ? "SVG" : "FRAME";
   // A component and a component set are frames with more to them (component-spec.ts): every frame field applies.
   if (n.type === "COMPONENT" || n.type === "COMPONENT_SET") return "FRAME";
-  return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" ? n.type : null;
+  return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" || n.type === "SVG" ? n.type : null;
 }
 /** The fields an INSTANCE node may carry: its place and size, and the component with its property values. Its
  *  content comes from the component, so everything else is refused on it. */
 const INSTANCE_FIELDS = new Set(["type", "component", "props", "name", "handle", "hidden", "x", "y", "box", "renderBox", "reference",
+  "absolute", "grow", "alignSelf", "widthMode", "heightMode", "opacity", "tokens", "propRefs"]);
+/** The fields an SVG node may carry: its drawing, its one colour, its place and size. Its layers come from the markup. */
+const SVG_FIELDS = new Set(["type", "svg", "svgFile", "color", "name", "handle", "hidden", "x", "y", "box", "renderBox", "reference",
   "absolute", "grow", "alignSelf", "widthMode", "heightMode", "opacity", "tokens", "propRefs"]);
 /** The font fields a text style sets: on a styled text they are accepted and set nothing. */
 const STYLE_FONT_FIELDS = ["family", "weight", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"] as const;
@@ -684,6 +704,8 @@ function unboundOf(n: Record<string, unknown>, kind: NodeKind): number {
   const has = (k: string): boolean => t[k] !== undefined;
   let c = 0;
   if (Array.isArray(n.fills)) for (const p of n.fills) if (isObj(p) && p.type !== "image" && p.tokens === undefined) c++;
+  // A drawing's colour (its one `color`, or the markup's own) without a variable.
+  if (kind === "SVG") return has("color") ? 0 : 1;
   if (kind === "TEXT") {
     const styled = isObj(n.styles) && n.styles.text !== undefined;
     if (!styled) c++;
@@ -718,12 +740,12 @@ export function fontOf(font: TreeFont | undefined): { family: string; weight: st
  *  has, a spacing field sits on an auto-layout frame, a size is not also `fill`/`hug`, and `fills`/`strokes` name the
  *  node's paints. */
 function tokenProblems(n: Record<string, unknown>, t: Record<string, unknown>, kind: NodeKind, flex: boolean, inFlex: boolean, say: (m: string) => void): void {
-  const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : INSTANCE_TOKENS;
+  const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : kind === "SVG" ? SVG_TOKENS : INSTANCE_TOKENS;
   const l = isObj(n.layout) ? n.layout : {};
   for (const k of Object.keys(t)) {
     if (t[k] === undefined || !settable(TOKEN_RULES, k)) continue;
     const at = "`tokens." + k + "`";
-    if (fits.indexOf(k) < 0) { say(at + " is not on a" + (kind === "INSTANCE" ? "n " : " ") + kind + " node" + (kind === "INSTANCE" ? " (its content comes from its component)" : "")); continue; }
+    if (fits.indexOf(k) < 0) { say(at + " is not on a" + (kind === "INSTANCE" || kind === "SVG" ? "n " : " ") + kind + " node" + (kind === "INSTANCE" ? " (its content comes from its component)" : kind === "SVG" ? " (its layers come from the markup: it binds `opacity`, and `color` for the drawing)" : "")); continue; }
     if ((k === "itemSpacing" || k.startsWith("padding")) && !flex) say(at + " needs auto-layout on the node (layout.display \"flex\")");
     if (k === "counterAxisSpacing" && (!flex || l.flexWrap === undefined)) say(at + " is the gap between wrapped tracks: it needs `layout.flexWrap: \"wrap\"`");
     if (k === "width" && n.widthMode !== undefined) say(at + " sizes the node, which `widthMode` already does; leave one out");
@@ -848,7 +870,7 @@ export interface TreeCheck {
  */
 export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
   const problems: string[] = [];
-  const summary: TreeSummary = { frames: 0, texts: 0, instances: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
+  const summary: TreeSummary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
   const ex = expandTree(spec, MAX_TREE_NODES);
   if (ex.problems.length) return { problems: ex.problems, summary, expanded: null, labels: ex.labels };
   summary.warnings.push(...ex.warnings);
@@ -934,7 +956,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
     for (const k of Object.keys(n)) if (!(isCompRoot && k === "props")) Object.defineProperty(fields, k, { value: n[k], enumerable: true, writable: true, configurable: true });
     problems.push(...objectProblems(fields, NODE_RULES, path));
     const kind = nodeKind(n);
-    if (kind === null) problems.push(path + ".type: '" + String(n.type) + "' cannot be written yet (FRAME, TEXT and INSTANCE can; COMPONENT and COMPONENT_SET on the root)");
+    if (kind === null) problems.push(path + ".type: '" + String(n.type) + "' cannot be written yet (FRAME, TEXT, INSTANCE and SVG can; COMPONENT and COMPONENT_SET on the root)");
     const flex = isFlex(n);
     const say = (msg: string): void => { problems.push(path + ": " + msg); };
     if (compType !== null && !isRoot && !(isVariant && compType === "COMPONENT")) {
@@ -985,9 +1007,16 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
         if (!bad.length) runProblems(n, n.runs as TreeRun[], say);
       }
       for (const k of ["children", "layout", "clip", "radius", "sizeLimits", "strokesInLayout"]) if (n[k] !== undefined) say("`" + k + "` is not on a TEXT node");
+      for (const k of ["svg", "svgFile", "color"]) if (n[k] !== undefined) say("`" + k + "` is only on an SVG node");
       if (n.maxLines !== undefined && n.truncate !== true) summary.warnings.push(path + ": `maxLines` has no effect without `truncate: true`, so it is not set");
     } else if (kind === "FRAME") {
       for (const k of ["text", "font", "runs", "href", "list", "indent", "autoResize", "truncate", "maxLines"]) if (n[k] !== undefined) say("`" + k + "` is only on a TEXT node (give the node `text`)");
+      for (const k of ["svg", "svgFile", "color"]) if (n[k] !== undefined) say("`" + k + "` is only on an SVG node");
+    } else if (kind === "SVG") {
+      if (n.svg === undefined && n.svgFile === undefined) say("an SVG node needs `svg` (its markup) or `svgFile` (a path to an .svg file, read by the server)");
+      for (const k of Object.keys(n)) if (n[k] !== undefined && !SVG_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an SVG node (its layers come from the markup; recolour it with `color`)");
+      for (const axis of ["widthMode", "heightMode"] as const) if (n[axis] === "hug") say("`" + axis + ": \"hug\"` is not on an SVG node (it has no auto-layout; give `box`, or `fill` in an auto-layout parent)");
+      if (isObj(n.propRefs) && (n.propRefs.characters !== undefined || n.propRefs.mainComponent !== undefined)) say("an SVG node follows only a boolean property (`propRefs.visible`)");
     } else if (kind === "INSTANCE") {
       if (n.component === undefined) say("an INSTANCE node needs `component` (a component's name, key or id)");
       for (const k of Object.keys(n)) if (n[k] !== undefined && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -1047,6 +1076,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
           if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
+      else if (kind === "SVG") summary.svgs++;
       else if (compType === null) summary.frames++;
       if (typeof n.handle === "string" && n.handle) summary.handles.push(n.handle);
       if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
@@ -1066,7 +1096,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
       summary.component = { type: comp.type, name: comp.name, variants: comp.type === "COMPONENT_SET" && Array.isArray(tree.children) ? tree.children.length : 0, props: [...comp.defs.keys()] };
     }
     const k = nodeKind(tree);
-    if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" ? "; put the " + (k === "INSTANCE" ? "instance" : "text") + " inside one" : ""));
+    if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" || k === "SVG" ? "; put the " + (k === "INSTANCE" ? "instance" : k === "SVG" ? "drawing (an icon: inside a COMPONENT root)" : "text") + " inside one" : ""));
     if (tooMany) problems.push("tree: more than " + MAX_TREE_NODES + " nodes — send a large screen as several trees");
   }
   return { problems, summary, expanded: problems.length || !isObj(tree) ? null : tree, labels: ex.labels };
@@ -1145,7 +1175,7 @@ export function describeTree(spec: TreeNodeSpec, place: Place | undefined, s: Tr
   const sized = sizePhrase(spec);
   const size = sized ? " " + sized : "";
   const al = spec.layout && spec.layout.display === "flex" ? ", " + (spec.layout.flexDirection === "column" ? "vertical" : "horizontal") + " auto-layout" : "";
-  const nodes = s.frames + s.texts + s.instances + s.clones;
+  const nodes = s.frames + s.texts + s.instances + s.svgs + s.clones;
   const plural = (n: number, one: string): string => n + " " + one + (n === 1 ? "" : "s");
   const p: Place = place || {};
   const at = spec.x !== undefined || spec.y !== undefined ? " at " + (spec.x !== undefined ? spec.x : "auto") + "," + (spec.y !== undefined ? spec.y : "auto") : "";
@@ -1161,7 +1191,7 @@ export function describeTree(spec: TreeNodeSpec, place: Place | undefined, s: Tr
   const parts = [spec.clone !== undefined
     ? "creates a copy of node " + spec.clone + (spec.name !== undefined ? " named '" + spec.name + "'" : "") + edited(spec) + " " + where
     : "creates " + what + size + al + " with " + nodes + " node" + (nodes === 1 ? "" : "s") + (c ? " inside" : "") +
-      " (" + plural(s.frames, "frame") + ", " + plural(s.texts, "text") + (s.instances ? ", " + plural(s.instances, "instance") : "") +
+      " (" + plural(s.frames, "frame") + ", " + plural(s.texts, "text") + (s.instances ? ", " + plural(s.instances, "instance") : "") + (s.svgs ? ", " + plural(s.svgs, "SVG drawing") : "") +
       (s.clones ? ", " + s.clones + (s.clones === 1 ? " copy" : " copies") : "") + ") " + where,
   ];
   if (s.clones > (spec.clone !== undefined ? 1 : 0)) parts.push("copies node" + (s.sources.length === 1 ? " " : "s ") + quoteList(s.sources) + " (each copy with its layers and their values; a source stays as it is)");

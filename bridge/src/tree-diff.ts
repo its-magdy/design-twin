@@ -24,6 +24,7 @@
 // figma-plugin/tsconfig.json (ES2019 lib, no Node types).
 import type { PatchLayout, PatchSet, PatchStrokes, PatchTokens } from "./patch-spec.ts";
 import { nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type NodeKind, type TreeNodeSpec } from "./tree-spec.ts";
+import { svgDigest } from "./svg-spec.ts";
 
 /** A node of the earlier result: its own spec fields as last applied (no `children`), the file's node, its children
  *  (the ones the same key built, in the file's order). */
@@ -85,12 +86,17 @@ export function valueProps(p: Readonly<Record<string, unknown>>): Record<string,
   return out;
 }
 
-/** A spec node's own fields: without `children`. */
+/** How a stored spec says an SVG node's markup: its digest (svg-spec.ts), as the markup may be past a plugin data entry's
+ *  100 kB. A re-send compares the digests, so the same markup is the same drawing. */
+const STORED_SVG = "digest:";
+const svgSaid = (v: unknown): unknown => (typeof v === "string" && v.indexOf(STORED_SVG) !== 0 ? STORED_SVG + svgDigest(v) : v);
+
+/** A spec node's own fields: without `children`, an SVG's markup as its digest. */
 export function ownSpec(s: TreeNodeSpec): TreeNodeSpec {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(s)) {
     const v = (s as Record<string, unknown>)[k];
-    if (k !== "children" && v !== undefined) out[k] = v;
+    if (k !== "children" && v !== undefined) out[k] = k === "svg" ? svgSaid(v) : v;
   }
   return out;
 }
@@ -129,6 +135,9 @@ function compared(s: TreeNodeSpec, kind: NodeKind): Record<string, unknown> {
     // place (the characters setter keeps the first character's link and list).
     if (k === "text" && kind === "TEXT" && Array.isArray(s.runs) && s.runs.length) continue;
     if (k === "box") { out.box = without(v, ["x", "y"]); continue; }
+    // An SVG: the drawing is its markup, compared by digest; the file it was read from is only where it came from.
+    if (k === "svg") { out.svg = svgSaid(v); continue; }
+    if (k === "svgFile") continue;
     if (k === "font") { out.font = without(v, ["weightValue"]); continue; }
     if (k === "layout") { out.layout = without(v, ["width", "height"]); continue; }
     out[k] = v;
@@ -161,6 +170,11 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
     const bp = b.props;
     const gone = Object.keys(a.props || {}).filter((k) => !bp || !Object.prototype.hasOwnProperty.call(bp, k));
     if (gone.length) return "a property it set was dropped";
+  }
+  // A drawing is made whole by Figma's SVG import: new markup, a new colour or a new size is a new drawing.
+  if (kind === "SVG") {
+    for (const f of ["svg", "color", "tokens", "box", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "its `" + f + "` changed";
+    if (changed.indexOf("name") >= 0 && b.name === undefined) return "its name was dropped";
   }
   if (kind === "TEXT") {
     // Mixed formatting (runs, a uniform link or list) is not a field a patch puts back as it was: built anew.

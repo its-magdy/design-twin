@@ -254,8 +254,9 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
           : c ? (c.type === "COMPONENT_SET" ? "New component set '" + c.name + "' (" + plural(c.variants, "variant") + ")" : "New component '" + c.name + "'")
           : "New frame '" + (spec && spec.name ? spec.name : "Frame") + "'";
         const size = spec ? sizePhrase(spec) : "";
-        const inside = summary.frames + summary.texts + summary.instances + summary.clones - (c ? 0 : 1);
-        const head = what + (size ? ", " + size : "") + (inside > 0 ? ", " + plural(inside, "layer") + " inside" : "");
+        const inside = summary.frames + summary.texts + summary.instances + summary.svgs + summary.clones - (c ? 0 : 1);
+        // A drawing is said as one: its markup's layers are Figma's import of it.
+        const head = what + (size ? ", " + size : "") + (inside > 0 ? ", " + plural(inside, "layer") + " inside" : "") + (summary.svgs ? " (" + plural(summary.svgs, "SVG drawing") + ")" : "");
         const lands = r && r.lands ? "lands " + r.lands : undefined;
         lines.push({ head, rows: [], ...(lands ? { tail: lands } : {}), ops: [i] });
         return;

@@ -1429,6 +1429,195 @@
     return p.section !== void 0 ? "in section '" + p.section + "'" + (p.createSection === true ? " (made when the page has none)" : "") + " " + page : page;
   }
 
+  // ../bridge/src/svg-spec.ts
+  var MAX_SVG_CHARS = 256 * 1024;
+  var MAX_SVG_ELEMENTS = 5e3;
+  var MAX_BATCH_SVG_CHARS = 2 * 1024 * 1024;
+  var REFUSED_ELEMENTS = {
+    script: "a script (a write never runs code)",
+    foreignobject: "foreign content (HTML inside an SVG)",
+    image: 'a picture inside the SVG (a picture is an image paint: `fills: [{type: "image", file}]`)',
+    feimage: "a filter picture (it can load a file or a link)",
+    iframe: "an embedded page",
+    embed: "embedded content",
+    object: "embedded content",
+    audio: "media",
+    video: "media",
+    canvas: "a canvas",
+    handler: "an event handler",
+    listener: "an event listener",
+    set: "an animation (Figma draws one still frame; an animation can also set a link)",
+    animate: "an animation (Figma draws one still frame; an animation can also set a link)",
+    animatemotion: "an animation (Figma draws one still frame)",
+    animatetransform: "an animation (Figma draws one still frame)",
+    animatecolor: "an animation (Figma draws one still frame)",
+    discard: "an animation element"
+  };
+  function decodeEntities(s) {
+    return s.replace(/&(#x[0-9a-f]+|#[0-9]+|lt|gt|amp|quot|apos);?/gi, (m, e) => {
+      const k = e.toLowerCase();
+      if (k === "lt") return "<";
+      if (k === "gt") return ">";
+      if (k === "amp") return "&";
+      if (k === "quot") return '"';
+      if (k === "apos") return "'";
+      const code = k.charAt(1) === "x" ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+      return isFinite(code) && code > 0 && code <= 1114111 ? String.fromCharCode(code > 65535 ? 65533 : code) : m;
+    });
+  }
+  function cssProblem(css) {
+    if (css.indexOf("\\") >= 0) return "a CSS escape (`\\`) in a style (it can hide a link)";
+    if (/@import/i.test(css)) return "a CSS `@import` (it loads another file)";
+    if (/expression\s*\(|-moz-binding|behavior\s*:/i.test(css)) return "a CSS expression or binding (code)";
+    return null;
+  }
+  function linkProblem(text) {
+    const re = /url\s*\(\s*(['"]?)\s*([^'")\s]*)/gi;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const target = m[2] || "";
+      if (target.charAt(0) !== "#") return "a `url(" + (target.length > 40 ? target.slice(0, 40) + "\u2026" : target) + ")` outside the drawing (only `url(#id)` of an element in it)";
+    }
+    if (/javascript\s*:/i.test(text)) return "a `javascript:` link";
+    return null;
+  }
+  function attrProblem(name, value) {
+    const colon = name.lastIndexOf(":");
+    const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
+    if (local.indexOf("on") === 0) return "an event handler (`" + name + "`)";
+    if (local === "href" || local === "src") {
+      const v = value.trim();
+      if (v.charAt(0) !== "#") return "`" + name + "` to " + (/^data:/i.test(v) ? "a data: URI" : v.length > 40 ? "'" + v.slice(0, 40) + "\u2026'" : "'" + v + "'") + ", outside the drawing (only `#id` of an element in it)";
+    }
+    if (local === "style") {
+      const c = cssProblem(value);
+      if (c !== null) return c;
+    }
+    return linkProblem(value);
+  }
+  function svgProblem(svg) {
+    if (typeof svg !== "string") return "must be SVG markup (a string starting `<svg`)";
+    if (!svg.trim()) return "is empty";
+    if (svg.length > MAX_SVG_CHARS) return "is " + svg.length + " characters; an SVG node takes at most " + MAX_SVG_CHARS + " (simplify the drawing, or split it)";
+    const s = svg.replace(/^\uFEFF/, "");
+    if (!/^\s*(<\?xml\s[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>/]/i.test(s)) return "does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)";
+    if (!/(<\/svg\s*>|\/>)\s*$/i.test(s)) return "does not end with `</svg>`";
+    let elements = 0;
+    const open = [];
+    let done = false;
+    let styleFrom = -1;
+    let i = 0;
+    let textFrom = 0;
+    const textProblem = (to) => {
+      const text = decodeEntities(s.slice(textFrom, to));
+      return styleFrom >= 0 ? cssProblem(text) || linkProblem(text) : linkProblem(text);
+    };
+    for (; ; ) {
+      const lt = s.indexOf("<", i);
+      if (lt < 0) break;
+      const t = textProblem(lt);
+      if (t !== null) return "holds " + t;
+      if (s.startsWith("<!--", lt)) {
+        const end2 = s.indexOf("-->", lt + 4);
+        if (end2 < 0) return "has a comment that is never closed";
+        i = textFrom = end2 + 3;
+        continue;
+      }
+      if (s.startsWith("<![CDATA[", lt)) {
+        const end2 = s.indexOf("]]>", lt + 9);
+        if (end2 < 0) return "has a CDATA section that is never closed";
+        const body = s.slice(lt + 9, end2);
+        const c = styleFrom >= 0 ? cssProblem(body) || linkProblem(body) : linkProblem(body);
+        if (c !== null) return "holds " + c;
+        i = textFrom = end2 + 3;
+        continue;
+      }
+      if (s.startsWith("<?", lt)) {
+        if (lt !== s.search(/<\?xml\s/i) || elements > 0) return "holds a processing instruction (only a leading `<?xml \u2026?>` is taken)";
+        const end2 = s.indexOf("?>", lt + 2);
+        if (end2 < 0) return "has an XML declaration that is never closed";
+        i = textFrom = end2 + 2;
+        continue;
+      }
+      if (s.startsWith("<!", lt)) return "holds a DOCTYPE or ENTITY declaration (refused: an entity can expand without end or name a file)";
+      if (s.charAt(lt + 1) === "/") {
+        const end2 = s.indexOf(">", lt + 2);
+        if (end2 < 0) return "has a closing tag that is never closed";
+        const name2 = s.slice(lt + 2, end2).trim();
+        const cl = name2.lastIndexOf(":");
+        const closes = (cl >= 0 ? name2.slice(cl + 1) : name2).toLowerCase();
+        const top = open.pop();
+        if (top !== closes) return "has `</" + name2 + ">` where " + (top === void 0 ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)";
+        if (closes === "style") styleFrom = -1;
+        if (!open.length) done = true;
+        i = textFrom = end2 + 1;
+        continue;
+      }
+      const nm = /^[A-Za-z_][\w:.-]*/.exec(s.slice(lt + 1, lt + 201));
+      if (!nm) return "has a `<` that starts no tag (write it `&lt;`)";
+      const name = nm[0];
+      const colon = name.lastIndexOf(":");
+      const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
+      if (done) return "holds content after the root `</svg>`";
+      if (++elements > MAX_SVG_ELEMENTS) return "has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)";
+      const why = Object.prototype.hasOwnProperty.call(REFUSED_ELEMENTS, local) ? REFUSED_ELEMENTS[local] : void 0;
+      if (why !== void 0) return "holds `<" + name + ">`: " + why;
+      let j = lt + 1 + name.length;
+      let closed = false;
+      let selfClosed = false;
+      while (j < s.length) {
+        while (j < s.length && /\s/.test(s.charAt(j))) j++;
+        const c = s.charAt(j);
+        if (c === ">") {
+          closed = true;
+          j++;
+          break;
+        }
+        if (c === "/" && s.charAt(j + 1) === ">") {
+          closed = true;
+          selfClosed = true;
+          j += 2;
+          break;
+        }
+        const an = /^[A-Za-z_:][\w:.-]*/.exec(s.slice(j, j + 201));
+        if (!an) return "has a tag `<" + name + ">` that is not well-formed XML near character " + j;
+        const attr = an[0];
+        j += attr.length;
+        while (j < s.length && /\s/.test(s.charAt(j))) j++;
+        if (s.charAt(j) !== "=") return "has an attribute `" + attr + "` on `<" + name + ">` with no value (XML gives every attribute a quoted value)";
+        j++;
+        while (j < s.length && /\s/.test(s.charAt(j))) j++;
+        const q = s.charAt(j);
+        if (q !== '"' && q !== "'") return "has an unquoted value for `" + attr + "` on `<" + name + ">` (XML quotes every value)";
+        const endQ = s.indexOf(q, j + 1);
+        if (endQ < 0) return "has a value for `" + attr + "` that is never closed";
+        const bad = attrProblem(attr, decodeEntities(s.slice(j + 1, endQ)));
+        if (bad !== null) return "holds " + bad + " on `<" + name + ">`";
+        j = endQ + 1;
+      }
+      if (!closed) return "has a tag `<" + name + ">` that is never closed";
+      if (local === "style" && !selfClosed) styleFrom = j;
+      if (!selfClosed) open.push(local);
+      else if (!open.length) done = true;
+      i = textFrom = j;
+    }
+    const tail = textProblem(s.length);
+    if (tail !== null) return "holds " + tail;
+    if (open.length) return "has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)";
+    return null;
+  }
+  function svgDigest(svg) {
+    let h1 = 3735928559, h2 = 1103547991;
+    for (let i = 0; i < svg.length; i++) {
+      const c = svg.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761);
+      h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507) ^ Math.imul(h2 ^ h2 >>> 13, 3266489909);
+    h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
+    return svg.length + ":" + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+  }
+
   // ../bridge/src/tree-spec.ts
   var NUMBER_TOKEN_FIELDS = [
     "itemSpacing",
@@ -1756,6 +1945,8 @@
     ...Object.fromEntries(NUMBER_TOKEN_FIELDS.map((k) => [k, ref])),
     fills: refs,
     strokes: refs,
+    // An SVG node's one colour (`color`), bound: every solid paint of the drawing.
+    color: ref,
     characters: refuse("a text's content cannot be bound to a variable yet; give `text`"),
     visible: refuse("visibility cannot be bound to a variable yet; give `hidden`"),
     cornerRadius: refuse("bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius")
@@ -1763,6 +1954,7 @@
   var FRAME_TOKENS = [...NUMBER_TOKEN_FIELDS, "fills", "strokes"];
   var TEXT_TOKENS = ["width", "height", "opacity", "strokeWeight", "fills", "strokes"];
   var INSTANCE_TOKENS = ["width", "height", "opacity"];
+  var SVG_TOKENS = ["opacity", "color"];
   var STYLE_RULES = {
     text: ref,
     fill: refuse("bind the paint to a colour variable instead: `fills[].tokens.color`"),
@@ -1814,6 +2006,10 @@
     props: propsCheck,
     tokens: objOf(TOKEN_RULES),
     styles: objOf(STYLE_RULES),
+    // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
+    svg: (v) => svgProblem(v),
+    svgFile: (v) => typeof v !== "string" || !v.trim() ? "must be the path of an .svg file in the project" : v.length > 1024 ? "is " + v.length + " characters, longer than a path (1024)" : /^\s*(data:|[a-z][a-z0-9+.-]*:\/\/)/i.test(v) ? "must be a path on disk, not a URL or data: URI" : /^\s*</.test(v) ? "is markup, not a path: give it as `svg`" : null,
+    color: hex,
     // Read fields a write does not set (yet). Each is refused by name.
     propTokens: refuse("a property bound to a variable cannot be written yet; give its value in `props`"),
     mainComponent: refuse("name the component in `component` (its name, key or id)"),
@@ -1860,7 +2056,7 @@
     pluginData: NOT_YET,
     sharedData: NOT_YET,
     motion: NOT_YET,
-    asset: refuse('an image is a fill: `fills: [{type: "image", file}]` (a path on disk) or `{type: "image", hash}` (one already in the file)'),
+    asset: refuse('a vector drawing goes back as an SVG node, `{type: "SVG", svgFile: "<the asset\'s path>"}`; an image is a fill: `fills: [{type: "image", file}]` (a path on disk) or `{type: "image", hash}` (one already in the file)'),
     assetSkipped: refuse("it is read-only"),
     assetFrom: refuse("it is read-only"),
     sourceTransform: refuse("it is read-only"),
@@ -1907,14 +2103,36 @@
   }
   function nodeKind(n) {
     if (n.clone !== void 0) return n.type === void 0 ? "CLONE" : null;
-    if (n.type === void 0) return n.component !== void 0 ? "INSTANCE" : n.text !== void 0 || n.runs !== void 0 ? "TEXT" : "FRAME";
+    if (n.type === void 0) return n.component !== void 0 ? "INSTANCE" : n.text !== void 0 || n.runs !== void 0 ? "TEXT" : n.svg !== void 0 || n.svgFile !== void 0 ? "SVG" : "FRAME";
     if (n.type === "COMPONENT" || n.type === "COMPONENT_SET") return "FRAME";
-    return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" ? n.type : null;
+    return n.type === "FRAME" || n.type === "TEXT" || n.type === "INSTANCE" || n.type === "SVG" ? n.type : null;
   }
   var INSTANCE_FIELDS = /* @__PURE__ */ new Set([
     "type",
     "component",
     "props",
+    "name",
+    "handle",
+    "hidden",
+    "x",
+    "y",
+    "box",
+    "renderBox",
+    "reference",
+    "absolute",
+    "grow",
+    "alignSelf",
+    "widthMode",
+    "heightMode",
+    "opacity",
+    "tokens",
+    "propRefs"
+  ]);
+  var SVG_FIELDS = /* @__PURE__ */ new Set([
+    "type",
+    "svg",
+    "svgFile",
+    "color",
     "name",
     "handle",
     "hidden",
@@ -1944,6 +2162,7 @@
     if (Array.isArray(n.fills)) {
       for (const p of n.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
     }
+    if (kind === "SVG") return has2("color") ? 0 : 1;
     if (kind === "TEXT") {
       const styled = isObj4(n.styles) && n.styles.text !== void 0;
       if (!styled) c++;
@@ -1978,13 +2197,13 @@
     return { family: font && font.family !== void 0 ? font.family : DEFAULT_FONT.family, weight: font && font.weight !== void 0 ? font.weight : DEFAULT_FONT.weight };
   }
   function tokenProblems(n, t, kind, flex, inFlex, say2) {
-    const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : INSTANCE_TOKENS;
+    const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : kind === "SVG" ? SVG_TOKENS : INSTANCE_TOKENS;
     const l = isObj4(n.layout) ? n.layout : {};
     for (const k of Object.keys(t)) {
       if (t[k] === void 0 || !settable(TOKEN_RULES, k)) continue;
       const at3 = "`tokens." + k + "`";
       if (fits.indexOf(k) < 0) {
-        say2(at3 + " is not on a" + (kind === "INSTANCE" ? "n " : " ") + kind + " node" + (kind === "INSTANCE" ? " (its content comes from its component)" : ""));
+        say2(at3 + " is not on a" + (kind === "INSTANCE" || kind === "SVG" ? "n " : " ") + kind + " node" + (kind === "INSTANCE" ? " (its content comes from its component)" : kind === "SVG" ? " (its layers come from the markup: it binds `opacity`, and `color` for the drawing)" : ""));
         continue;
       }
       if ((k === "itemSpacing" || k.startsWith("padding")) && !flex) say2(at3 + ' needs auto-layout on the node (layout.display "flex")');
@@ -2079,7 +2298,7 @@
   }
   function checkTreeWith(spec, patch) {
     const problems = [];
-    const summary = { frames: 0, texts: 0, instances: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
+    const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
     const ex = expandTree(spec, MAX_TREE_NODES);
     if (ex.problems.length) return { problems: ex.problems, summary, expanded: null, labels: ex.labels };
     summary.warnings.push(...ex.warnings);
@@ -2180,7 +2399,7 @@
       for (const k of Object.keys(n)) if (!(isCompRoot && k === "props")) Object.defineProperty(fields2, k, { value: n[k], enumerable: true, writable: true, configurable: true });
       problems.push(...objectProblems(fields2, NODE_RULES, path));
       const kind = nodeKind(n);
-      if (kind === null) problems.push(path + ".type: '" + String(n.type) + "' cannot be written yet (FRAME, TEXT and INSTANCE can; COMPONENT and COMPONENT_SET on the root)");
+      if (kind === null) problems.push(path + ".type: '" + String(n.type) + "' cannot be written yet (FRAME, TEXT, INSTANCE and SVG can; COMPONENT and COMPONENT_SET on the root)");
       const flex = isFlex(n);
       const say2 = (msg) => {
         problems.push(path + ": " + msg);
@@ -2231,9 +2450,16 @@
           if (!bad.length) runProblems(n, n.runs, say2);
         }
         for (const k of ["children", "layout", "clip", "radius", "sizeLimits", "strokesInLayout"]) if (n[k] !== void 0) say2("`" + k + "` is not on a TEXT node");
+        for (const k of ["svg", "svgFile", "color"]) if (n[k] !== void 0) say2("`" + k + "` is only on an SVG node");
         if (n.maxLines !== void 0 && n.truncate !== true) summary.warnings.push(path + ": `maxLines` has no effect without `truncate: true`, so it is not set");
       } else if (kind === "FRAME") {
         for (const k of ["text", "font", "runs", "href", "list", "indent", "autoResize", "truncate", "maxLines"]) if (n[k] !== void 0) say2("`" + k + "` is only on a TEXT node (give the node `text`)");
+        for (const k of ["svg", "svgFile", "color"]) if (n[k] !== void 0) say2("`" + k + "` is only on an SVG node");
+      } else if (kind === "SVG") {
+        if (n.svg === void 0 && n.svgFile === void 0) say2("an SVG node needs `svg` (its markup) or `svgFile` (a path to an .svg file, read by the server)");
+        for (const k of Object.keys(n)) if (n[k] !== void 0 && !SVG_FIELDS.has(k) && settable(NODE_RULES, k)) say2("`" + k + "` is not on an SVG node (its layers come from the markup; recolour it with `color`)");
+        for (const axis of ["widthMode", "heightMode"]) if (n[axis] === "hug") say2("`" + axis + ': "hug"` is not on an SVG node (it has no auto-layout; give `box`, or `fill` in an auto-layout parent)');
+        if (isObj4(n.propRefs) && (n.propRefs.characters !== void 0 || n.propRefs.mainComponent !== void 0)) say2("an SVG node follows only a boolean property (`propRefs.visible`)");
       } else if (kind === "INSTANCE") {
         if (n.component === void 0) say2("an INSTANCE node needs `component` (a component's name, key or id)");
         for (const k of Object.keys(n)) if (n[k] !== void 0 && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say2("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -2303,6 +2529,7 @@
             if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
           }
         } else if (kind === "INSTANCE") summary.instances++;
+        else if (kind === "SVG") summary.svgs++;
         else if (compType === null) summary.frames++;
         if (typeof n.handle === "string" && n.handle) summary.handles.push(n.handle);
         if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
@@ -2324,7 +2551,7 @@
         summary.component = { type: comp.type, name: comp.name, variants: comp.type === "COMPONENT_SET" && Array.isArray(tree.children) ? tree.children.length : 0, props: [...comp.defs.keys()] };
       }
       const k = nodeKind(tree);
-      if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" ? "; put the " + (k === "INSTANCE" ? "instance" : "text") + " inside one" : ""));
+      if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" || k === "SVG" ? "; put the " + (k === "INSTANCE" ? "instance" : k === "SVG" ? "drawing (an icon: inside a COMPONENT root)" : "text") + " inside one" : ""));
       if (tooMany) problems.push("tree: more than " + MAX_TREE_NODES + " nodes \u2014 send a large screen as several trees");
     }
     return { problems, summary, expanded: problems.length || !isObj4(tree) ? null : tree, labels: ex.labels };
@@ -2378,7 +2605,7 @@
     const sized = sizePhrase(spec);
     const size2 = sized ? " " + sized : "";
     const al = spec.layout && spec.layout.display === "flex" ? ", " + (spec.layout.flexDirection === "column" ? "vertical" : "horizontal") + " auto-layout" : "";
-    const nodes = s.frames + s.texts + s.instances + s.clones;
+    const nodes = s.frames + s.texts + s.instances + s.svgs + s.clones;
     const plural6 = (n, one) => n + " " + one + (n === 1 ? "" : "s");
     const p = place2 || {};
     const at3 = spec.x !== void 0 || spec.y !== void 0 ? " at " + (spec.x !== void 0 ? spec.x : "auto") + "," + (spec.y !== void 0 ? spec.y : "auto") : "";
@@ -2390,7 +2617,7 @@
     const c = s.component;
     const what = c ? c.type === "COMPONENT_SET" ? "component set '" + c.name + "' of " + plural6(c.variants, "variant") : "component '" + c.name + "'" : "frame '" + (spec.name || "Frame") + "'";
     const parts = [
-      spec.clone !== void 0 ? "creates a copy of node " + spec.clone + (spec.name !== void 0 ? " named '" + spec.name + "'" : "") + edited(spec) + " " + where : "creates " + what + size2 + al + " with " + nodes + " node" + (nodes === 1 ? "" : "s") + (c ? " inside" : "") + " (" + plural6(s.frames, "frame") + ", " + plural6(s.texts, "text") + (s.instances ? ", " + plural6(s.instances, "instance") : "") + (s.clones ? ", " + s.clones + (s.clones === 1 ? " copy" : " copies") : "") + ") " + where
+      spec.clone !== void 0 ? "creates a copy of node " + spec.clone + (spec.name !== void 0 ? " named '" + spec.name + "'" : "") + edited(spec) + " " + where : "creates " + what + size2 + al + " with " + nodes + " node" + (nodes === 1 ? "" : "s") + (c ? " inside" : "") + " (" + plural6(s.frames, "frame") + ", " + plural6(s.texts, "text") + (s.instances ? ", " + plural6(s.instances, "instance") : "") + (s.svgs ? ", " + plural6(s.svgs, "SVG drawing") : "") + (s.clones ? ", " + s.clones + (s.clones === 1 ? " copy" : " copies") : "") + ") " + where
     ];
     if (s.clones > (spec.clone !== void 0 ? 1 : 0)) parts.push("copies node" + (s.sources.length === 1 ? " " : "s ") + quoteList(s.sources) + " (each copy with its layers and their values; a source stays as it is)");
     if (c && c.props.length) parts.push("properties " + quoteList(c.props));
@@ -2492,7 +2719,10 @@
     reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}",
     href: "a link is set with the text: give `runs` (one run of the whole text, with its `href`, for a uniform link)",
     list: "a list is set with the text: give `runs` (each run with its `list`)",
-    indent: "a list's nesting is set with the text: give `runs` (each run with its `list` and `indent`)"
+    indent: "a list's nesting is set with the text: give `runs` (each run with its `list` and `indent`)",
+    svg: "a drawing is made whole from its markup by a createTree SVG node; send its keyed spec again with the new markup (it is drawn anew), or delete it and create another",
+    svgFile: "a drawing is made whole from its markup by a createTree SVG node; send its keyed spec again with the new file (it is drawn anew), or delete it and create another",
+    color: "a drawing's one colour is set when it is made (a createTree SVG node's `color`); patch a vector's `fills` by its id, or send the keyed spec again"
   };
   var settableIn = (rules) => Object.keys(rules).filter((k) => {
     const r = rules[k];
@@ -6977,8 +7207,8 @@
           const c = summary.component;
           const what = spec && spec.clone !== void 0 ? "New copy of a layer" + (spec.name !== void 0 ? " named '" + spec.name + "'" : "") : c ? c.type === "COMPONENT_SET" ? "New component set '" + c.name + "' (" + plural2(c.variants, "variant") + ")" : "New component '" + c.name + "'" : "New frame '" + (spec && spec.name ? spec.name : "Frame") + "'";
           const size2 = spec ? sizePhrase(spec) : "";
-          const inside = summary.frames + summary.texts + summary.instances + summary.clones - (c ? 0 : 1);
-          const head = what + (size2 ? ", " + size2 : "") + (inside > 0 ? ", " + plural2(inside, "layer") + " inside" : "");
+          const inside = summary.frames + summary.texts + summary.instances + summary.svgs + summary.clones - (c ? 0 : 1);
+          const head = what + (size2 ? ", " + size2 : "") + (inside > 0 ? ", " + plural2(inside, "layer") + " inside" : "") + (summary.svgs ? " (" + plural2(summary.svgs, "SVG drawing") + ")" : "");
           const lands = r && r.lands ? "lands " + r.lands : void 0;
           lines.push({ head, rows: [], ...lands ? { tail: lands } : {}, ops: [i] });
           return;
@@ -7335,11 +7565,13 @@
     }
     return out;
   }
+  var STORED_SVG = "digest:";
+  var svgSaid = (v) => typeof v === "string" && v.indexOf(STORED_SVG) !== 0 ? STORED_SVG + svgDigest(v) : v;
   function ownSpec(s) {
     const out = {};
     for (const k of Object.keys(s)) {
       const v = s[k];
-      if (k !== "children" && v !== void 0) out[k] = v;
+      if (k !== "children" && v !== void 0) out[k] = k === "svg" ? svgSaid(v) : v;
     }
     return out;
   }
@@ -7369,6 +7601,11 @@
         out.box = without(v, ["x", "y"]);
         continue;
       }
+      if (k === "svg") {
+        out.svg = svgSaid(v);
+        continue;
+      }
+      if (k === "svgFile") continue;
       if (k === "font") {
         out.font = without(v, ["weightValue"]);
         continue;
@@ -7401,6 +7638,10 @@
       const bp = b.props;
       const gone = Object.keys(a.props || {}).filter((k) => !bp || !Object.prototype.hasOwnProperty.call(bp, k));
       if (gone.length) return "a property it set was dropped";
+    }
+    if (kind === "SVG") {
+      for (const f of ["svg", "color", "tokens", "box", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "its `" + f + "` changed";
+      if (changed.indexOf("name") >= 0 && b.name === void 0) return "its name was dropped";
     }
     if (kind === "TEXT") {
       for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
@@ -7789,7 +8030,7 @@
       const v = t[k];
       if (v === void 0) continue;
       const names = typeof v === "string" ? [v] : v;
-      const type = k === "fills" || k === "strokes" ? "COLOR" : "FLOAT";
+      const type = k === "fills" || k === "strokes" || k === "color" ? "COLOR" : "FLOAT";
       if (k === "fills" && s.fills) continue;
       names.forEach((ref2, i) => out.push({ index, op, path: path + ".tokens." + k + (names.length > 1 ? "[" + i + "]" : ""), kind: "variable", ref: ref2, type }));
     }
@@ -9988,7 +10229,7 @@
     };
     const walk = (n, path) => {
       const kind = nodeKind(n);
-      if (kind === "CLONE" || kind === "INSTANCE" || kind === null) return;
+      if (kind === "CLONE" || kind === "INSTANCE" || kind === "SVG" || kind === null) return;
       const t = n.tokens ? n.tokens : {};
       (n.fills || []).forEach((p, i) => {
         if (p.type !== "solid" || p.tokens !== void 0 || p.opacity !== void 0 && p.opacity !== 1) return;
@@ -11013,11 +11254,12 @@
   function createdCount(made2) {
     const out = { frames: made2.frames, texts: made2.texts };
     if (made2.instances) out.instances = made2.instances;
+    if (made2.svgs) out.svgs = made2.svgs;
     if (made2.clones) out.clones = made2.clones;
     return out;
   }
   function newMade(refs2, clones) {
-    return { frames: 0, texts: 0, instances: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
+    return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
   }
   var START = { styled: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
   var madeFrom = (made2) => ({ styled: made2.styled.length, rich: made2.rich.length, patches: made2.patches.length, pairs: made2.pairs.length, layers: made2.layers.length, strays: made2.strays.length });
@@ -11048,7 +11290,7 @@
     const ours = idsOf(madeNodes(made2));
     for (const [n, s] of made2.pairs.slice(from)) {
       stampNode(n, key, s);
-      if (nodeKind(s) === "CLONE") restamp(n, key, true, ours);
+      if (nodeKind(s) === "CLONE" || nodeKind(s) === "SVG") restamp(n, key, true, ours);
     }
   }
   function copyOf(r, s, made2) {
@@ -11088,6 +11330,7 @@
         applyText(t, spec, parent, made2);
       } else if (kind === "INSTANCE") node = applyInstance(spec, parent, made2);
       else if (kind === "CLONE") node = applyClone(spec, parent, made2);
+      else if (kind === "SVG") node = applySvg(spec, parent, made2);
       else if (spec.type === "COMPONENT") {
         const c = figma.createComponent();
         node = c;
@@ -11266,10 +11509,49 @@
       if (kind === "TEXT") applyText(figma.createText(), c, f, made2);
       else if (kind === "INSTANCE") applyInstance(c, f, made2);
       else if (kind === "CLONE") applyClone(c, f, made2);
+      else if (kind === "SVG") applySvg(c, f, made2);
       else applyFrame(figma.createFrame(), c, f, made2);
     }
     sizing(f, s);
     bindNumbers(f, s, made2);
+  }
+  function applySvg(s, parent, made2) {
+    if (typeof s.svg !== "string") throw new Error("the SVG of '" + String(s.svgFile !== void 0 ? s.svgFile : s.name) + "' was not read before the batch ran (an `svgFile` is read by the MCP server)");
+    let f;
+    try {
+      f = figma.createNodeFromSvg(s.svg);
+    } catch (e) {
+      throw new Error("Figma could not draw the SVG" + (s.name !== void 0 ? " '" + s.name + "'" : "") + ": " + (e instanceof Error ? e.message : String(e)));
+    }
+    made2.svgs++;
+    made2.pairs.push([f, s]);
+    copiedLayers(f, made2.layers);
+    parent.appendChild(f);
+    const ref2 = s.tokens && s.tokens.color;
+    if (s.color !== void 0 || ref2 !== void 0) recolour(f, s.color, ref2, made2);
+    if (s.box || s.widthMode || s.heightMode) {
+      for (const n of f.findAll(() => true)) if ("constraints" in n) n.constraints = { horizontal: "SCALE", vertical: "SCALE" };
+      if (s.box) f.resize(s.box.w, s.box.h);
+    }
+    common(f, s, parent, made2);
+    sizing(f, s);
+    bindNumbers(f, s, made2);
+    return f;
+  }
+  function recolour(f, color, ref2, made2) {
+    const raw = solid(color === void 0 ? "#000000" : color);
+    const alpha = raw.opacity === void 0 ? 1 : raw.opacity;
+    const swap = (list) => list.map((p) => {
+      if (p.type !== "SOLID") return p;
+      const own4 = p.opacity === void 0 ? 1 : p.opacity;
+      const next = { type: "SOLID", color: raw.color, opacity: own4 * alpha, visible: p.visible !== false, blendMode: p.blendMode === void 0 ? "NORMAL" : p.blendMode };
+      return bindPaint2(next, ref2, made2);
+    });
+    for (const n of f.findAll(() => true)) {
+      if (n.type === "TEXT") continue;
+      if ("fills" in n && isList(n.fills) && n.fills.length) n.fills = swap(n.fills);
+      if ("strokes" in n && n.strokes.length) n.strokes = swap(n.strokes);
+    }
   }
   function applyInstance(s, parent, made2) {
     const r = made2.refs.instances.get(s);

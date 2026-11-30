@@ -268,6 +268,9 @@ export interface WritePreviewStep {
   /** the images its paints use, one line each: a file the server read ("photo.png: PNG 800×600, 41 kB"), or a hash the
    *  file must have (checked when the write runs) — figma_write's dry run (image-file.ts imagePreview) */
   images?: string[];
+  /** the SVG files its drawings read, one line each ("icons/check.svg: SVG 24×24, 812 characters") — figma_write's dry
+   *  run (svg-file.ts svgPreview) */
+  svgs?: string[];
 }
 /** One op of figma_write's dry run. It refuses what the write refuses: an op the wire check (writeOpError, which the
  *  plugin runs on every op before anything) refuses is `invalid` here too, in its words, where the op's own preview
@@ -574,7 +577,7 @@ export interface AppliedWrite {
   id?: string;
   /** createTree: how many nodes the tree made (`instances` and `clones`, the copies of existing nodes, only when it made any;
    *  `variants`, a component set's, only for a set). A component and its variants are not counted as frames. */
-  created?: { frames: number; texts: number; instances?: number; clones?: number; variants?: number };
+  created?: { frames: number; texts: number; instances?: number; svgs?: number; clones?: number; variants?: number };
   /** createTree with a COMPONENT or COMPONENT_SET root: the component's name (its key: the same name sent again updates it) */
   component?: string;
   /** createTree with a component root: each property it declared, bare name → the key Figma gave it ("Label#12:0"); a

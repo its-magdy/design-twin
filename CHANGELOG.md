@@ -32,6 +32,12 @@ list of merged PRs.
 
 ### Added
 
+- `figma_write` can draw SVG: a `createTree` node `{type: "SVG", svg}` (the markup) or `{type: "SVG", svgFile}` (an .svg
+  file in the project, read by the MCP server) lands as Figma's own SVG import of it, inside a frame or a component (an
+  icon component is a `COMPONENT` holding one). `color` recolours the whole drawing, `tokens.color` binds it to a colour
+  variable, and `box` scales it. The markup is checked before anything runs: a script, an event handler, foreign
+  content, a picture, an entity, or a link or `url()` that leaves the drawing refuses the batch, by path. A keyed re-send
+  redraws it only when its markup, colour or size changed.
 - `capture-page --verify <export>` checks a captured screen, once written to Figma and read back to disk, against the
   page it came from, with the verify step's own expect, probe and compare: each layer is matched to the element it was
   made from (every capture now writes a page map, `<name>@<width>.paths.json`, beside its spec), and the compare's
