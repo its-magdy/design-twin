@@ -21,7 +21,7 @@
 // A component a write makes (figma.createComponent, figma.combineAsVariants) has Figma's property API (fake-figma.ts
 // componentApi): its instances' TEXT and BOOLEAN properties drive the sublayers wired to them, and a VARIANT value
 // switches the instance to that variant.
-import { componentApi, fakeWorld, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene, type World } from "../fake-figma.ts";
+import { componentApi, fakeSvgImport, fakeWorld, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene, type World } from "../fake-figma.ts";
 
 export interface Rgb { r: number; g: number; b: number }
 interface Alias { type: "VARIABLE_ALIAS"; id: string }
@@ -331,6 +331,23 @@ export function canvas(): Canvas {
       const scene: Scene = { file: { name: "Sample App" }, pages, currentPage: first, nodes, variables, collections: { [COLLECTION.id]: COLLECTION } };
       current = fakeWorld(scene, {}, {
         createFrame: () => onPage(frameLike("FRAME", { name: "Frame" })),
+        // Figma's SVG import (fake-figma.ts fakeSvgImport): a frame of the markup's size, a vector per shape.
+        createNodeFromSvg: (svg: string) => {
+          const d = fakeSvgImport(svg);
+          const f = onPage(frameLike("FRAME", { name: "svg", w: d.w, h: d.h }));
+          f.clipsContent = false;
+          for (const sh of d.shapes) {
+            const v = frameLike("VECTOR", { name: sh.tag, w: d.w, h: d.h });
+            const paint = (x: Rgb | null): Paint[] => (x ? [{ type: "SOLID", visible: true, color: x, opacity: sh.opacity ?? 1 }] : []);
+            v.fills = paint(sh.fill);
+            v.strokes = paint(sh.stroke);
+            v.constraints = { horizontal: "MIN", vertical: "MIN" };
+            adopt(f, v);
+          }
+          const all = (n: CNode): CNode[] => (n.children ?? []).flatMap((k) => [k, ...all(k)]);
+          f.findAll = (pred: (n: CNode) => boolean) => all(f).filter(pred);
+          return f;
+        },
         createText: () => onPage(textNode({ text: "" })),
         createComponent: () => onPage(writtenComponent("COMPONENT")),
         combineAsVariants: (list: FakeNode[], parent: FakeNode) => {

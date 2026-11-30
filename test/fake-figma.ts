@@ -131,6 +131,7 @@ export interface FakeFigma {
   teamLibrary?: FakeTeamLibrary;
   skipInvisibleInstanceChildren?: boolean;
   createFrame?: () => FakeNode;
+  createNodeFromSvg?: (svg: string) => FakeNode;
   createText?: () => FakeNode;
   createComponent?: () => FakeNode;
   createSection?: () => FakeNode;
@@ -912,6 +913,33 @@ export function componentApi(node: FakeNode, layers: () => readonly FakeNode[], 
     }
     ended("deleteComponentProperty");
   };
+}
+
+/** What Figma's SVG import (figma.createNodeFromSvg) makes of markup, as the fakes model it: a frame the size the root
+ *  gives (its width/height, else its viewBox; 100×100 without), holding one vector per shape element, each with the
+ *  solid fill and stroke its attributes give (a shape with no `fill` is black; `none` is no paint). Markup that does
+ *  not start with `<svg` throws, as Figma's import refuses what it cannot parse. Not a parser: just enough for tests. */
+export interface FakeSvgShape { tag: string; fill: { r: number; g: number; b: number } | null; stroke: { r: number; g: number; b: number } | null; opacity?: number }
+export function fakeSvgImport(svg: string): { w: number; h: number; shapes: FakeSvgShape[] } {
+  if (!/^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>/]/i.test(svg)) throw new Error("in Figma: Failed to import SVG");
+  const root = /<svg\b([^>]*)>/i.exec(svg)?.[1] ?? "";
+  const attr = (attrs: string, n: string): string | null => new RegExp("\\s" + n + "\\s*=\\s*\"([^\"]*)\"", "i").exec(attrs)?.[1] ?? null;
+  const vb = (attr(root, "viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+  const w = Number(attr(root, "width") ?? vb[2] ?? 100) || 100, h = Number(attr(root, "height") ?? vb[3] ?? 100) || 100;
+  const hex = (v: string | null): { r: number; g: number; b: number } | null => {
+    if (v === null || v === "none") return null;
+    const m = /^#([0-9a-f]{6})$/i.exec(v.trim());
+    if (!m || !m[1]) return { r: 0, g: 0, b: 0 }; // currentColor and names: black, as Figma reads them
+    const x = m[1];
+    return { r: parseInt(x.slice(0, 2), 16) / 255, g: parseInt(x.slice(2, 4), 16) / 255, b: parseInt(x.slice(4, 6), 16) / 255 };
+  };
+  const shapes: FakeSvgShape[] = [];
+  for (const m of svg.matchAll(/<(path|rect|circle|ellipse|polygon|polyline|line)\b([^>]*)>/gi)) {
+    const a = m[2] ?? "";
+    const op = attr(a, "fill-opacity");
+    shapes.push({ tag: (m[1] ?? "").toLowerCase(), fill: attr(a, "fill") === null ? { r: 0, g: 0, b: 0 } : hex(attr(a, "fill")), stroke: hex(attr(a, "stroke")), ...(op !== null ? { opacity: Number(op) } : {}) });
+  }
+  return { w, h, shapes };
 }
 
 /** A variant's VARIANT property values, from its name as Figma reads it ("Size=md, State=default"). */

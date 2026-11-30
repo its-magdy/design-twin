@@ -4,7 +4,7 @@ import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { MAX_TREE_NODES, NUMBER_TOKEN_FIELDS } from "../../bridge/src/tree-spec.ts";
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
-import { charText, componentApi, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
+import { charText, componentApi, fakeSvgImport, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -195,7 +195,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   ]);
   const screens = page("0:2", "Screens");
   let propSeq = 0;
-  const node = (type: "FRAME" | "TEXT" | "INSTANCE" | "COMPONENT" | "COMPONENT_SET" | "SECTION", main?: FakeNode): FakeNode => {
+  const node = (type: "FRAME" | "TEXT" | "INSTANCE" | "COMPONENT" | "COMPONENT_SET" | "SECTION" | "VECTOR", main?: FakeNode): FakeNode => {
     // What each kind has (a text has no auto-layout or corner radius, as in Figma), so a write that names a field
     // the node lacks is caught as it would be there.
     const box: FakeNode = type === "TEXT"
@@ -453,6 +453,35 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   let pageSeq = 0;
   const w = world({ ...opts.extra, pages, currentPage: current, ...(kit ? kit.scene : {}), ...(opts.extra?.nodes ? { nodes: opts.extra.nodes } : {}) }, {
     createFrame: () => node("FRAME"),
+    // Figma's SVG import (fake-figma.ts fakeSvgImport): a frame of the markup's size, no fill, a vector per shape, each
+    // pinned top-left; resized, a layer set to SCALE scales with it (as Figma's resize applies constraints).
+    createNodeFromSvg: (svg: string) => {
+      if (trap.has("createNodeFromSvg")) throw new Error("in Figma: cannot import this SVG");
+      const d = fakeSvgImport(svg);
+      const f = node("FRAME");
+      Object.assign(f, { name: "svg", fills: [], clipsContent: false, width: d.w, height: d.h });
+      for (const sh of d.shapes) {
+        const v = node("VECTOR");
+        const paint = (c: { r: number; g: number; b: number } | null) => (c ? [{ type: "SOLID", visible: true, opacity: sh.opacity ?? 1, blendMode: "NORMAL", color: c }] : []);
+        Object.assign(v, { name: sh.tag, fills: paint(sh.fill), strokes: paint(sh.stroke), constraints: { horizontal: "MIN", vertical: "MIN" }, width: d.w, height: d.h });
+        appendTo(f)(v);
+      }
+      const all = (n: FakeNode): FakeNode[] => kids(n).flatMap((k) => [k, ...all(k)]);
+      const rf = raw.get(f);
+      if (!rf) throw new Error("fake: no fields for the drawing");
+      rf.findAll = (pred: (n: FakeNode) => boolean) => all(f).filter(pred);
+      rf.resize = (w: number, h: number) => {
+        if (trap.has("resize")) throw new Error("in Figma: cannot resize to " + w + "×" + h);
+        const sx = w / num(rf, "width"), sy = h / num(rf, "height");
+        for (const k of all(f)) {
+          const c = isNode(k.constraints) ? k.constraints : {};
+          if (c.horizontal === "SCALE") { k.x = num(k, "x") * sx; k.width = num(k, "width") * sx; }
+          if (c.vertical === "SCALE") { k.y = num(k, "y") * sy; k.height = num(k, "height") * sy; }
+        }
+        rf.width = w; rf.height = h;
+      };
+      return f;
+    },
     createText: () => node("TEXT"),
     createComponent: () => node("COMPONENT"),
     createSection: () => node("SECTION"),
@@ -1092,7 +1121,7 @@ export const cases: Case[] = [{
     ok("[TREE-REFUSE] …each named by its path, read fields with the reason",
       many.includes("ops[0].tree.effects: a read field a write cannot set yet")
       && many.includes("ops[0].tree.children[0].font.colour: not a field the write accepts; closest: 'color'")
-      && many.includes("ops[0].tree.children[1].type: 'RECTANGLE' cannot be written yet (FRAME, TEXT and INSTANCE can; COMPONENT and COMPONENT_SET on the root)")
+      && many.includes("ops[0].tree.children[1].type: 'RECTANGLE' cannot be written yet (FRAME, TEXT, INSTANCE and SVG can; COMPONENT and COMPONENT_SET on the root)")
       && many.includes("ops[0].tree.children[2].mainComponent: a read field a write cannot set yet — name the component in `component`")
       && many.includes("ops[0].tree.children[2]: `widthMode: \"hug\"` needs the node itself to have auto-layout")
       && many.includes("ops[0].tree.children[3].runs must be a non-empty list of runs"));

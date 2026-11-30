@@ -30,7 +30,8 @@ the read form with destinations by exact name or id, and `setFlowStart` / `clear
 TEXT node's or a patch's `runs` in the read form (decision 23) — is built; moving and deleting layers the agent did not
 create, within limits and with a delete of one always reviewed (decision 24), is built; checking a captured screen once
 written against the page it came from — `capture-page --verify`, the verify step's own expect, probe and compare
-(decision 25) — is built)
+(decision 25) — is built; raw SVG input — a tree spec node `{type: "SVG", svg | svgFile}` drawn by Figma's SVG import,
+its markup checked as untrusted (decision 12) — is built)
 Date: 2026-11-11
 
 This document records the design agreed for letting an agent write to a Figma file at the lowest token
@@ -207,6 +208,22 @@ screens.
     refused or rejected first loads no image; one refused after an image loaded says so to the designer and the agent,
     as does an op that failed and put its layers back, and a card's later refusal after a preview it put back.
     The reply lists each made image's Figma hash for reuse. A crop, rotation and filters are not written yet.
+
+    As built (#177), a drawing that is no component of the file is an SVG node: `{type: "SVG", svg}` (the markup inline)
+    or `{type: "SVG", svgFile}` (an .svg file in the project, read by the MCP server as an image file is: inside its
+    directory, by real path; UTF-8; ≤ 1 MB), drawn by Figma's own SVG import (`figma.createNodeFromSvg`) as a frame of
+    vectors. The markup is untrusted input, checked whole before anything runs (`bridge/src/svg-spec.ts`, shared by the
+    server and the plugin): one `<svg>` document of well-formed XML (a small tokenizer: every value quoted, every element
+    closed), at most 262,144 characters and 5,000 elements (2,097,152 characters a batch), with no script, event handler,
+    `<foreignObject>`, `<image>` (a picture is an image paint), animation, DOCTYPE or entity, processing instruction
+    other than the leading `<?xml …?>`, link or `url()` to anything but an `#id` in the drawing (entities decoded first),
+    CSS `@import` or escape. The plugin never runs it: Figma's importer parses it. Its one `color` recolours every solid
+    fill and stroke of its vectors (each keeping its opacity; a text the markup holds keeps its own, its font being the
+    import's), bound to a colour variable by `tokens.color`; `box` (or a `fill` sizing)
+    scales it, every layer set to SCALE first. It is a leaf, never the root (an icon component is a COMPONENT root
+    holding one), and takes `propRefs.visible` inside a component. A keyed re-send stores a digest of the markup in place
+    of it (plugin data is capped at 100 kB), its layers stamped as the key's: the same markup is unchanged, new markup,
+    colour or size draws it anew. A patch does not change a drawing. A failure takes it and its layers back with the batch.
 13. **Placement.** The spec names a target page (the current one by default) and optionally a section on it, either
     of which it may ask to make; the plugin places a new frame beside what is there without overlap. Explicit
     coordinates are optional.
@@ -717,5 +734,5 @@ is new TypeScript on the current op table, the consent gate and the whole-batch 
 
 ## Out of scope for now
 
-Raw SVG input; a rendered before/after picture. (Deleting or moving nodes the agent did not create is built: decision
-24; verify after write against code, for a captured page, is built: decision 25.)
+A rendered before/after picture. (Deleting or moving nodes the agent did not create is built: decision
+24; verify after write against code, for a captured page, is built: decision 25; raw SVG input is built: decision 12.)

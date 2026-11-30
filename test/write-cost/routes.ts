@@ -495,8 +495,14 @@ export const seedTokens: Route = {
 // so it is made in a later call — in the second, and the screen, composed of the kit's instances by name, in the third.
 // Then the outline read of the screen.
 const fill = (token: string): Record<string, unknown> => ({ fills: [{ type: "solid", tokens: { color: token } }] });
+/** A plus and an arrow, as an icon set's SVG files hold them (24×24, one stroked path). */
+const ICONS = [
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round"/></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+];
 function kitOps(k: StarterKit): { first: Array<Record<string, unknown>>; button: Record<string, unknown> } {
-  const icon = (name: string): Record<string, unknown> => ({ op: "createTree", tree: { type: "COMPONENT", name, box: { w: 24, h: 24 }, children: [{ name: "Glyph", box: { w: 16, h: 16 }, x: 4, y: 4, radius: 2, ...fill("color/text") }] } });
+  // Each icon a real drawing (#177): its SVG markup, every paint of it bound to the text colour.
+  const icon = (name: string, i: number): Record<string, unknown> => ({ op: "createTree", tree: { type: "COMPONENT", name, box: { w: 24, h: 24 }, children: [{ name: "Glyph", svg: ICONS[i % ICONS.length], tokens: { color: "color/text" } }] } });
   const input = { op: "createTree", tree: {
     type: "COMPONENT", name: k.input.name, box: { w: 342, h: 44 }, radius: 8, ...fill("color/bg"), strokes: { colors: ["#d4d4d8"], weight: 1 }, tokens: { strokes: "color/border" },
     layout: { display: "flex", alignItems: "center", padding: [0, 12, 0, 12] }, props: { Placeholder: { type: "TEXT", default: k.input.placeholder } },
@@ -529,7 +535,7 @@ function kitOps(k: StarterKit): { first: Array<Record<string, unknown>>; button:
     },
     columns: ["Size", "State"], rows,
   } };
-  return { first: [...k.icons.map(icon), input, card], button };
+  return { first: [...k.icons.map((n, i) => icon(n, i)), input, card], button };
 }
 function kitScreen(k: StarterKit, s: KitScreen): Record<string, unknown> {
   return {

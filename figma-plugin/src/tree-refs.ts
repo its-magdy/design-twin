@@ -97,7 +97,7 @@ function usesOf(index: number, s: TreeNodeSpec, at: string, out: Use[], labels: 
     const v = t[k];
     if (v === undefined) continue;
     const names = typeof v === "string" ? [v] : v;
-    const type: VariableResolvedDataType = k === "fills" || k === "strokes" ? "COLOR" : "FLOAT";
+    const type: VariableResolvedDataType = k === "fills" || k === "strokes" || k === "color" ? "COLOR" : "FLOAT";
     // `tokens.fills` beside `fills` repeats what the paints name (checkTree made sure): resolved once, from the paints.
     if (k === "fills" && s.fills) continue;
     names.forEach((ref, i) => out.push({ index, op, path: path + ".tokens." + k + (names.length > 1 ? "[" + i + "]" : ""), kind: "variable", ref, type }));
