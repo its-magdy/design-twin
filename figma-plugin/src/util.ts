@@ -3,6 +3,39 @@ import type { JsonObject, JsonValue, XY, CubicBezier, ComponentPropType } from "
 import { ifDefined } from "../../bridge/src/json-util.ts";
 import { formatHex } from "../../bridge/src/hex-color.ts";
 
+/**
+ * The paints Figma holds after `wanted` was assigned (`now`, read back), with each colour-bound SOLID paint's own
+ * opacity set again — or null when nothing needs it. Figma resets a freshly bound paint's opacity to 1 when it is
+ * assigned (seen live, #177: a bound fill at 40% landed solid; binding keeps the opacity, assigning drops it), and keeps
+ * one set on the paint read back after binding. So a caller assigns, reads back, and assigns this again.
+ */
+export function boundOpacityAgain(wanted: ReadonlyArray<Paint>, now: ReadonlyArray<Paint>): Paint[] | null {
+  let again = false;
+  const out = now.map((p, i): Paint => {
+    const w = wanted[i];
+    if (!w || w.type !== "SOLID" || p.type !== "SOLID" || !p.boundVariables || !p.boundVariables.color) return p;
+    const want = w.opacity === undefined ? 1 : w.opacity;
+    const has = p.opacity === undefined ? 1 : p.opacity;
+    if (Math.abs(want - has) < 1e-6) return p;
+    again = true;
+    return Object.assign({}, p, { opacity: want });
+  });
+  return again ? out : null;
+}
+/** Assign `paints` as `n`'s fills, a bound paint's own opacity kept (boundOpacityAgain). */
+export function setFills(n: MinimalFillsMixin, paints: Paint[]): void {
+  n.fills = paints;
+  const now = n.fills;
+  const again = isList(now) ? boundOpacityAgain(paints, now) : null;
+  if (again) n.fills = again;
+}
+/** Assign `paints` as `n`'s strokes, a bound paint's own opacity kept (boundOpacityAgain). */
+export function setStrokes(n: MinimalStrokesMixin, paints: Paint[]): void {
+  n.strokes = paints;
+  const again = boundOpacityAgain(paints, n.strokes);
+  if (again) n.strokes = again;
+}
+
 // The filesystem-boundary sanitiser lives in pages-layout.ts, which names the page dirs and layer
 // files this plugin's own download path writes — esbuild inlines that module into the bundle (main.ts
 // already imports it), so re-export rather than keeping a byte-identical second copy that could

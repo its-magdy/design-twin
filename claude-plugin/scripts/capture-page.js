@@ -3453,7 +3453,8 @@ function runProblems(n, runs, say) {
   }
 }
 function runSummary(runs, nodeFont, styled) {
-  const out = { fonts: [], textStyles: [], variables: [], unbound: 0, unset: [] };
+  const out = { fonts: [], textStyles: [], variables: [], unbound: 0, unset: [], faded: [] };
+  const partial = runs.filter((r) => r.text.length > 0).length > 1;
   const add = (list, v) => {
     if (list.indexOf(v) < 0) list.push(v);
   };
@@ -3466,6 +3467,8 @@ function runSummary(runs, nodeFont, styled) {
     const fill = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
     if (fill !== void 0) add(out.variables, fill);
     else if (f.color !== void 0) out.unbound++;
+    const c = fill !== void 0 && partial ? parseHexColor(f.color) : null;
+    if (c && c.a !== void 0 && c.a < 1) out.faded.push("`runs[" + i + "].font.color` " + JSON.stringify(f.color) + " bound to '" + fill + "'");
     if (overStyle) {
       for (const k of RUN_STYLE_FONT_FIELDS) if (f[k] !== void 0) out.unset.push("`runs[" + i + "].font." + k + "`");
     } else if (f.family !== void 0 || f.weight !== void 0) {
@@ -3477,6 +3480,7 @@ function runSummary(runs, nodeFont, styled) {
   });
   return out;
 }
+var FADED_RUN = (n) => " " + (n === 1 ? "lands" : "land") + " at full strength: Figma keeps no opacity of its own on a colour variable bound to part of a text (only on the whole text's); give the run a variable whose colour has that alpha, or make it one run for the whole text";
 function placeProblems(n, parentFlex, say, warn) {
   const isRoot = parentFlex === null;
   for (const axis of ["widthMode", "heightMode"]) {
@@ -3724,6 +3728,7 @@ function checkTreeWith(spec, patch) {
           for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
           for (const v of r.variables) addRef(summary.refs.variables, v);
           summary.unbound += r.unbound;
+          if (r.faded.length) summary.warnings.push(path8 + ": " + r.faded.join(", ") + FADED_RUN(r.faded.length));
           if (r.unset.length) summary.warnings.push(path8 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;
@@ -3921,6 +3926,7 @@ function checkPatch(set, path8 = "set") {
     for (const x of r.textStyles) add(summary.refs.textStyles, x);
     for (const x of r.variables) add(summary.refs.variables, x);
     summary.unbound += r.unbound;
+    if (r.faded.length) summary.warnings.push(path8 + ": " + r.faded.join(", ") + FADED_RUN(r.faded.length));
     if (r.unset.length) summary.warnings.push(path8 + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
   }
   return { problems, summary };

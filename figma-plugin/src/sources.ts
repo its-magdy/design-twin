@@ -29,7 +29,7 @@ import { registeredLibrary } from "./libraries";
 import { solid } from "./tree";
 import { imagePaint } from "./images";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
-import { errMsg } from "./util";
+import { boundOpacityAgain, errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { nodeById } from "./node-lookup";
 import { componentHolding, movedComponents } from "./structure";
@@ -554,7 +554,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
     if (set.name !== undefined) st.name = set.name;
     if (set.description !== undefined) st.description = set.description;
     if (st.type === "PAINT" && set.paints) {
-      st.paints = set.paints.map((p): Paint => {
+      const wanted = set.paints.map((p): Paint => {
         if (p.type === "image") return imagePaint(p);
         const paint = solid(p.color === undefined ? "#000000" : p.color, p.opacity);
         const ref = p.tokens && p.tokens.color;
@@ -563,6 +563,10 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
         if (!v) throw new Error("variable '" + ref + "' was not resolved before the batch ran");
         return figma.variables.setBoundVariableForPaint(paint, "color", v);
       });
+      st.paints = wanted;
+      // A bound paint's own opacity is reset when it is set (util.ts boundOpacityAgain): set it again on what Figma holds.
+      const again = boundOpacityAgain(wanted, st.paints);
+      if (again) st.paints = again;
     }
     if (st.type === "EFFECT" && set.effects) st.effects = set.effects.map((e) => boundEffect(e, t.refs));
     if (st.type === "TEXT") {

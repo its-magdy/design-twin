@@ -165,6 +165,30 @@
   }
 
   // src/util.ts
+  function boundOpacityAgain(wanted2, now) {
+    let again = false;
+    const out = now.map((p, i) => {
+      const w = wanted2[i];
+      if (!w || w.type !== "SOLID" || p.type !== "SOLID" || !p.boundVariables || !p.boundVariables.color) return p;
+      const want = w.opacity === void 0 ? 1 : w.opacity;
+      const has2 = p.opacity === void 0 ? 1 : p.opacity;
+      if (Math.abs(want - has2) < 1e-6) return p;
+      again = true;
+      return Object.assign({}, p, { opacity: want });
+    });
+    return again ? out : null;
+  }
+  function setFills(n, paints3) {
+    n.fills = paints3;
+    const now = n.fills;
+    const again = isList(now) ? boundOpacityAgain(paints3, now) : null;
+    if (again) n.fills = again;
+  }
+  function setStrokes(n, paints3) {
+    n.strokes = paints3;
+    const again = boundOpacityAgain(paints3, n.strokes);
+    if (again) n.strokes = again;
+  }
   var exportedAt = () => (/* @__PURE__ */ new Date()).toISOString();
   function round(n) {
     return typeof n === "number" ? Math.round(n * 100) / 100 : n;
@@ -2265,7 +2289,8 @@
     }
   }
   function runSummary(runs, nodeFont, styled) {
-    const out = { fonts: [], textStyles: [], variables: [], unbound: 0, unset: [] };
+    const out = { fonts: [], textStyles: [], variables: [], unbound: 0, unset: [], faded: [] };
+    const partial = runs.filter((r) => r.text.length > 0).length > 1;
     const add = (list, v) => {
       if (list.indexOf(v) < 0) list.push(v);
     };
@@ -2278,6 +2303,8 @@
       const fill = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
       if (fill !== void 0) add(out.variables, fill);
       else if (f.color !== void 0) out.unbound++;
+      const c = fill !== void 0 && partial ? parseHexColor(f.color) : null;
+      if (c && c.a !== void 0 && c.a < 1) out.faded.push("`runs[" + i + "].font.color` " + JSON.stringify(f.color) + " bound to '" + fill + "'");
       if (overStyle) {
         for (const k of RUN_STYLE_FONT_FIELDS) if (f[k] !== void 0) out.unset.push("`runs[" + i + "].font." + k + "`");
       } else if (f.family !== void 0 || f.weight !== void 0) {
@@ -2289,6 +2316,7 @@
     });
     return out;
   }
+  var FADED_RUN = (n) => " " + (n === 1 ? "lands" : "land") + " at full strength: Figma keeps no opacity of its own on a colour variable bound to part of a text (only on the whole text's); give the run a variable whose colour has that alpha, or make it one run for the whole text";
   function placeProblems(n, parentFlex, say2, warn) {
     const isRoot = parentFlex === null;
     for (const axis of ["widthMode", "heightMode"]) {
@@ -2536,6 +2564,7 @@
             for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
             for (const v of r.variables) addRef(summary.refs.variables, v);
             summary.unbound += r.unbound;
+            if (r.faded.length) summary.warnings.push(path + ": " + r.faded.join(", ") + FADED_RUN(r.faded.length));
             if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
           }
         } else if (kind === "INSTANCE") summary.instances++;
@@ -2810,6 +2839,7 @@
       for (const x of r.textStyles) add(summary.refs.textStyles, x);
       for (const x of r.variables) add(summary.refs.variables, x);
       summary.unbound += r.unbound;
+      if (r.faded.length) summary.warnings.push(path + ": " + r.faded.join(", ") + FADED_RUN(r.faded.length));
       if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
     }
     return { problems, summary };
@@ -7349,7 +7379,8 @@
         }
       }
       const p = runPaint(run2, d);
-      if (p) t.setRangeFills(start, end2, [p]);
+      if (p && start === 0 && end2 === len) setFills(t, [p]);
+      else if (p) t.setRangeFills(start, end2, [p]);
       if (run2.href !== void 0) {
         const link = { type: "URL", value: run2.href };
         if (start === 0 && end2 === len) t.hyperlink = link;
@@ -9161,6 +9192,12 @@
         for (const [k, v] of nodeProps) putBack(t, k, v);
         return;
       }
+      const first2 = runs[0];
+      const fills0 = first2 ? getF(first2, "fills") : void 0;
+      if (isList(fills0) && runs.every((r) => same2(getF(r, "fills"), fills0))) {
+        const now = t.fills;
+        if (!same2(now, fills0)) setFills(t, fills0.slice());
+      }
       for (const r of runs) {
         const s = r.start, e = r.end;
         const all = s === 0 && e === t.characters.length;
@@ -9400,16 +9437,16 @@
       if (r.bl !== void 0) setF(n, "bottomLeftRadius", r.bl);
     }
     if ("fills" in n) {
-      if (set.fills) n.fills = fillPaints(t, set.fills);
+      if (set.fills) setFills(n, fillPaints(t, set.fills));
       else if (tok.fills === null && n.fills !== figma.mixed) n.fills = unbindPaints(n.fills);
-      else if (tok.fills !== void 0 && tok.fills !== null) n.fills = nameList2(tok.fills).map((ref2) => bindPaint(t, solid("#000000"), ref2));
+      else if (tok.fills !== void 0 && tok.fills !== null) setFills(n, nameList2(tok.fills).map((ref2) => bindPaint(t, solid("#000000"), ref2)));
     }
     const st = set.strokes;
     if ("strokes" in n) {
       const strokeNames = nameList2(tok.strokes);
-      if (st && st.colors) n.strokes = st.colors.map((c, i) => bindPaint(t, solid(c), strokeNames[i]));
+      if (st && st.colors) setStrokes(n, st.colors.map((c, i) => bindPaint(t, solid(c), strokeNames[i])));
       else if (tok.strokes === null) n.strokes = unbindPaints(n.strokes);
-      else if (strokeNames.length) n.strokes = strokeNames.map((ref2) => bindPaint(t, solid("#000000"), ref2));
+      else if (strokeNames.length) setStrokes(n, strokeNames.map((ref2) => bindPaint(t, solid("#000000"), ref2)));
       if (st) {
         if (st.weight !== void 0) setF(n, "strokeWeight", st.weight);
         const w = st.weights;
@@ -11430,8 +11467,8 @@
     if (s.opacity !== void 0) n.opacity = s.opacity;
     const strokeNames = nameList3(s.tokens && s.tokens.strokes);
     if (s.strokes || strokeNames.length) {
-      if (s.strokes && s.strokes.colors) n.strokes = s.strokes.colors.map((c, i) => bindPaint2(solid(c), strokeNames[i], made2));
-      else if (strokeNames.length) n.strokes = paints2(void 0, strokeNames, made2);
+      if (s.strokes && s.strokes.colors) setStrokes(n, s.strokes.colors.map((c, i) => bindPaint2(solid(c), strokeNames[i], made2)));
+      else if (strokeNames.length) setStrokes(n, paints2(void 0, strokeNames, made2));
     }
     if (s.strokes) {
       if (s.strokes.weight !== void 0) n.strokeWeight = s.strokes.weight;
@@ -11470,7 +11507,7 @@
     if (f.type === "FRAME") made2.frames++;
     made2.pairs.push([f, s]);
     if (parent) parent.appendChild(f);
-    f.fills = paints2(s.fills, s.tokens && s.tokens.fills, made2);
+    setFills(f, paints2(s.fills, s.tokens && s.tokens.fills, made2));
     f.clipsContent = s.clip === true;
     if (typeof s.radius === "number") f.cornerRadius = s.radius;
     else if (s.radius) {
@@ -11559,8 +11596,8 @@
     });
     for (const n of f.findAll(() => true)) {
       if (n.type === "TEXT") continue;
-      if ("fills" in n && isList(n.fills) && n.fills.length) n.fills = swap(n.fills);
-      if ("strokes" in n && n.strokes.length) n.strokes = swap(n.strokes);
+      if ("fills" in n && isList(n.fills) && n.fills.length) setFills(n, swap(n.fills));
+      if ("strokes" in n && n.strokes.length) setStrokes(n, swap(n.strokes));
     }
   }
   function applyInstance(s, parent, made2) {
@@ -11597,7 +11634,7 @@
     }
     t.characters = textOf(s);
     const fillNames = s.tokens && s.tokens.fills;
-    if (s.fills || fillNames !== void 0) t.fills = paints2(s.fills, fillNames, made2);
+    if (s.fills || fillNames !== void 0) setFills(t, paints2(s.fills, fillNames, made2));
     else if (font.color) t.fills = [solid(font.color)];
     if (font.align) t.textAlignHorizontal = font.align === "justified" ? "JUSTIFIED" : font.align === "center" ? "CENTER" : font.align === "right" ? "RIGHT" : "LEFT";
     if (font.valign) t.textAlignVertical = font.valign === "center" ? "CENTER" : "BOTTOM";
@@ -12456,7 +12493,7 @@
       if (set.name !== void 0) st.name = set.name;
       if (set.description !== void 0) st.description = set.description;
       if (st.type === "PAINT" && set.paints) {
-        st.paints = set.paints.map((p) => {
+        const wanted2 = set.paints.map((p) => {
           if (p.type === "image") return imagePaint(p);
           const paint = solid(p.color === void 0 ? "#000000" : p.color, p.opacity);
           const ref2 = p.tokens && p.tokens.color;
@@ -12465,6 +12502,9 @@
           if (!v) throw new Error("variable '" + ref2 + "' was not resolved before the batch ran");
           return figma.variables.setBoundVariableForPaint(paint, "color", v);
         });
+        st.paints = wanted2;
+        const again = boundOpacityAgain(wanted2, st.paints);
+        if (again) st.paints = again;
       }
       if (st.type === "EFFECT" && set.effects) st.effects = set.effects.map((e) => boundEffect(e, t.refs));
       if (st.type === "TEXT") {

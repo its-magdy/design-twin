@@ -49,7 +49,7 @@ import type { BoundSpec } from "./bind";
 import { bindCounts, type BindCounts } from "../../bridge/src/bind-values.ts";
 import { destGone, holdingDest, land, resolveDests, type Dest, type Landed } from "./places";
 import { holding, idsOf, inDocument, noNode, removedWith, stillInDocument, takeBack } from "./node-lookup";
-import { isList } from "./util";
+import { isList, setFills, setStrokes } from "./util";
 
 /** A createTree op whose page (and section) resolved, whose fonts loaded and whose design-system names resolved. */
 export interface TreeTarget {
@@ -629,8 +629,8 @@ function common(n: Built, s: TreeNodeSpec, parent: Parent | null, made: Made): v
   const strokeNames = nameList(s.tokens && s.tokens.strokes);
   if (s.strokes || strokeNames.length) {
     // Each colour bound to the variable at its place (checkTree made the counts match), or one bound paint per name.
-    if (s.strokes && s.strokes.colors) n.strokes = s.strokes.colors.map((c, i) => bindPaint(solid(c), strokeNames[i], made));
-    else if (strokeNames.length) n.strokes = paints(undefined, strokeNames, made);
+    if (s.strokes && s.strokes.colors) setStrokes(n, s.strokes.colors.map((c, i) => bindPaint(solid(c), strokeNames[i], made)));
+    else if (strokeNames.length) setStrokes(n, paints(undefined, strokeNames, made));
   }
   if (s.strokes) {
     if (s.strokes.weight !== undefined) n.strokeWeight = s.strokes.weight;
@@ -677,7 +677,7 @@ function applyFrame(f: FrameNode | ComponentNode | ComponentSetNode, s: TreeNode
   if (f.type === "FRAME") made.frames++;
   made.pairs.push([f, s]);
   if (parent) parent.appendChild(f);
-  f.fills = paints(s.fills, s.tokens && s.tokens.fills, made);
+  setFills(f, paints(s.fills, s.tokens && s.tokens.fills, made));
   f.clipsContent = s.clip === true;
   if (typeof s.radius === "number") f.cornerRadius = s.radius;
   else if (s.radius) {
@@ -778,8 +778,8 @@ function recolour(f: FrameNode, color: string | undefined, ref: string | undefin
     // A text the markup made keeps its colour (as the grammar says): its font is the import's, which the batch neither
     // checked nor loaded, and a text's paints are text properties.
     if (n.type === "TEXT") continue;
-    if ("fills" in n && isList(n.fills) && n.fills.length) n.fills = swap(n.fills);
-    if ("strokes" in n && n.strokes.length) n.strokes = swap(n.strokes);
+    if ("fills" in n && isList(n.fills) && n.fills.length) setFills(n, swap(n.fills));
+    if ("strokes" in n && n.strokes.length) setStrokes(n, swap(n.strokes));
   }
 }
 
@@ -822,7 +822,7 @@ function applyText(t: TextNode, s: TreeNodeSpec, parent: Parent, made: Made): vo
   }
   t.characters = textOf(s);
   const fillNames = s.tokens && s.tokens.fills;
-  if (s.fills || fillNames !== undefined) t.fills = paints(s.fills, fillNames, made);
+  if (s.fills || fillNames !== undefined) setFills(t, paints(s.fills, fillNames, made));
   else if (font.color) t.fills = [solid(font.color)];
   if (font.align) t.textAlignHorizontal = font.align === "justified" ? "JUSTIFIED" : font.align === "center" ? "CENTER" : font.align === "right" ? "RIGHT" : "LEFT";
   if (font.valign) t.textAlignVertical = font.valign === "center" ? "CENTER" : "BOTTOM";

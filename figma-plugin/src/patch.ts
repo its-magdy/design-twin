@@ -29,7 +29,7 @@ import { NUMBER_TOKEN_FIELDS, runSummary, textOf, type NumberTokenField, type Tr
 import { axisProblem, runDeps, solid } from "./tree";
 import { applyRuns, runFontName } from "./text-runs";
 import { mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
-import { errMsg } from "./util";
+import { errMsg, isList, setFills, setStrokes } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { goneFrom, holding, nodeById, stillInDocument, stillToRestore } from "./node-lookup";
 
@@ -456,6 +456,16 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
       return;
     }
     if (same(t.getStyledTextSegments([...SEGMENT_FIELDS]), runs)) { for (const [k, v] of nodeProps) putBack(t, k, v); return; }
+    // Runs that share one fill (a text split only by its fonts, or one run): put back through the text's own fills, which
+    // keep a bound paint's own opacity; every range setter drops it (seen live, #177). The ranges then match, so the loop
+    // below leaves them. Runs of different bound translucent fills cannot be put back as they were (the same range limit;
+    // a write warns before making one).
+    const first = runs[0];
+    const fills0: unknown = first ? getF(first, "fills") : undefined;
+    if (isList<Paint>(fills0 as ReadonlyArray<Paint> | undefined) && runs.every((r) => same(getF(r, "fills"), fills0))) {
+      const now: unknown = t.fills;
+      if (!same(now, fills0)) setFills(t, (fills0 as ReadonlyArray<Paint>).slice());
+    }
     for (const r of runs) {
       const s = r.start, e = r.end;
       // A run that is the whole text takes its style through the node's own setter: the range setter marks the link
@@ -718,16 +728,16 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
     if (r.bl !== undefined) setF(n, "bottomLeftRadius", r.bl);
   }
   if ("fills" in n) {
-    if (set.fills) n.fills = fillPaints(t, set.fills);
+    if (set.fills) setFills(n, fillPaints(t, set.fills));
     else if (tok.fills === null && n.fills !== figma.mixed) n.fills = unbindPaints(n.fills);
-    else if (tok.fills !== undefined && tok.fills !== null) n.fills = nameList(tok.fills).map((ref) => bindPaint(t, solid("#000000"), ref));
+    else if (tok.fills !== undefined && tok.fills !== null) setFills(n, nameList(tok.fills).map((ref) => bindPaint(t, solid("#000000"), ref)));
   }
   const st = set.strokes;
   if ("strokes" in n) {
     const strokeNames = nameList(tok.strokes);
-    if (st && st.colors) n.strokes = st.colors.map((c, i) => bindPaint(t, solid(c), strokeNames[i]));
+    if (st && st.colors) setStrokes(n, st.colors.map((c, i) => bindPaint(t, solid(c), strokeNames[i])));
     else if (tok.strokes === null) n.strokes = unbindPaints(n.strokes);
-    else if (strokeNames.length) n.strokes = strokeNames.map((ref) => bindPaint(t, solid("#000000"), ref));
+    else if (strokeNames.length) setStrokes(n, strokeNames.map((ref) => bindPaint(t, solid("#000000"), ref)));
     if (st) {
       if (st.weight !== undefined) setF(n, "strokeWeight", st.weight);
       const w = st.weights;

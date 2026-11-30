@@ -363,7 +363,9 @@ A TEXT's `runs` are the read's own: each run is `{text}` and what differs on tho
   the run a bold text style in `textStyle`. Its other font fields are accepted and not set (a warning).
 - `decoration: "none"` clears a decoration. On a styled run, the read's `textStyleOverrides: ["text_decoration"]` with no
   `decoration` is a cleared one too.
-- `tokens: {fills: "<colour variable>"}` binds the run's colour. `fillStyle` cannot be written; `textStyleOverrides` (on a
+- `tokens: {fills: "<colour variable>"}` binds the run's colour. A bound colour keeps an alpha of its own (`#00000066`)
+  only on a run over the whole text: Figma drops it on part of a text, so such a run lands at full strength (warned) —
+  give it a variable whose colour has that alpha. `fillStyle` cannot be written; `textStyleOverrides` (on a
   run or the node), `font.weightValue` and `font.fontStyle: "italic"` are read-export compatibility only (accepted,
   set nothing).
 - A text that follows a component property (`propRefs.characters`) has one style: no `runs`. A keyed re-send whose
@@ -606,6 +608,7 @@ it as a frame of vectors, inside the frame (or the component) the node is in.
 - `color` (a hex colour) recolours every solid fill and stroke of the drawing, each keeping its own opacity;
   `tokens.color` binds them all to a colour variable (with no `color`, the variable's value). Gradients, and any text
   the markup holds, keep their own. Without either, the markup's colours stay (counted as one raw value).
+- The frame Figma's import makes has no fill and clips its content (as the import in the editor does).
 - Its size is the markup's (`width`/`height`, else the `viewBox`); `box: {w, h}` scales it (every layer set to scale
   with the frame), as does `widthMode`/`heightMode: "fill"` in an auto-layout parent (no `hug`). A stroke keeps its
   weight when scaled.

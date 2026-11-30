@@ -3,7 +3,7 @@
 // The dry run's file-side half (writeImpact) counts what follows.
 import { argsShapeError, writeOpPreview, type WriteImpactReply, type WriteOp, type WriteResult } from "../../bridge/src/commands.ts";
 import { ok } from "../assert.ts";
-import { textRuns, type FakeCollection, type FakeNode, type FakeVariable } from "../fake-figma.ts";
+import { assignedPaints, paintBound, textRuns, variableColor, type FakeCollection, type FakeNode, type FakeVariable } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -73,8 +73,11 @@ function sourceWorld() {
 
   // ---- styles
   const paintStyle: FakeNode = { id: "S:primary,", key: "key-primary-style", type: "PAINT", name: "Brand/Primary", description: "", remote: false,
-    paints: Object.freeze([{ type: "SOLID", color: { r: 1, g: 0, b: 0 } }]),
     getStyleConsumersAsync: async () => [{ node: plain, fields: ["fills"] }, { node: styled, fields: ["fills"] }] };
+  // Assigned as Figma does it: a freshly bound paint's opacity is reset (fake-figma.ts assignedPaints).
+  let stylePaints: unknown = Object.freeze([{ type: "SOLID", color: { r: 1, g: 0, b: 0 } }]);
+  const colorOf = variableColor({ [primary.id]: primary, [spare.id]: spare });
+  Object.defineProperty(paintStyle, "paints", { enumerable: true, configurable: true, get: () => stylePaints, set: (v: unknown) => { stylePaints = assignedPaints(v, colorOf); } });
   const loaded = new Set<string>();
   const fontKey = (f: unknown): string => (isObj(f) ? String(f.family) + "|" + String(f.style) : "?");
   const textFields: FakeNode = { id: "S:body,", key: "key-body", type: "TEXT", name: "Body", description: "Running text", remote: false,
@@ -158,7 +161,7 @@ function sourceWorld() {
     loadFontAsync: async (f: { family: string; style: string }) => { if (!(f.family === "Inter" ? ["Regular", "Bold", "Semi Bold"] : f.family === "Inter Display" ? ["Regular", "Semi Bold"] : []).includes(f.style)) throw new Error("font not found"); loaded.add(fontKey(f)); },
     variables: {
       createVariableAlias: (v: FakeVariable) => alias(v.id),
-      setBoundVariableForPaint: (p: FakeNode, field: string, v: FakeVariable | null) => ({ ...p, boundVariables: v ? { [field]: alias(v.id) } : {} }),
+      setBoundVariableForPaint: paintBound,
     },
   });
   return { ...w, loadedFonts: () => loaded, caption, spare, primary, accent, gap, cta, beta, paintStyle, textStyle, effectStyle, divider, row, avatarDot, stuck, brand };
@@ -255,6 +258,10 @@ export const cases: Case[] = [{
     const paint = await write(w, [{ op: "setStyle", style: "Brand/Primary", set: { paints: [{ type: "solid", tokens: { color: "brand/accent" } }], description: "Main brand" } }]);
     const p0 = (w.paintStyle.paints as FakeNode[])[0];
     ok("[SOURCE] a paint style's paints, bound to a variable, and its description", paint.ok && same(paint.applied, [{ id: "S:primary," }]) && isObj(p0) && same(p0.boundVariables, { color: alias(w.accent.id) }) && w.paintStyle.description === "Main brand");
+    // A bound paint at 40%: kept (Figma resets a freshly bound paint's opacity when it is assigned; it is set again).
+    const faded = await write(w, [{ op: "setStyle", style: "Brand/Primary", set: { paints: [{ type: "solid", color: "#000000", opacity: 0.4, tokens: { color: "brand/spare" } }] } }]);
+    const f0 = (w.paintStyle.paints as FakeNode[])[0];
+    ok("[SOURCE] a paint style's bound paint keeps its own opacity", faded.ok && isObj(f0) && same(f0.boundVariables, { color: alias(w.spare.id) }) && f0.opacity === 0.4);
     const text = await write(w, [{ op: "setStyle", style: "Body", set: { weight: "Bold", size: 18, lineHeight: { unit: "percent", value: 140 }, letterSpacing: { unit: "px", value: -0.2 }, case: "upper" } }]);
     ok("[SOURCE] a text style's font, size, line height, letter spacing and case", text.ok && same(w.textStyle.fontName, { family: "Inter", style: "Bold" }) && w.textStyle.fontSize === 18
       && same(w.textStyle.lineHeight, { unit: "PERCENT", value: 140 }) && same(w.textStyle.letterSpacing, { unit: "PIXELS", value: -0.2 }) && w.textStyle.textCase === "UPPER");

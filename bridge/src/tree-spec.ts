@@ -808,8 +808,10 @@ export function runProblems(n: { text?: unknown; href?: unknown; list?: unknown;
 /** What a text's (valid) runs need from the file and leave raw: the fonts its runs without a text style use (a family or
  *  weight left out is the node's), the text styles and variables they name, their colours without a variable, and the
  *  font fields a styled run gives that its style sets (`unset`, by path). `styled`: the node names a text style. */
-export function runSummary(runs: readonly TreeRun[], nodeFont: { family?: unknown; weight?: unknown } | undefined, styled: boolean): { fonts: Array<{ family: string; weight: string }>; textStyles: string[]; variables: string[]; unbound: number; unset: string[] } {
-  const out = { fonts: [] as Array<{ family: string; weight: string }>, textStyles: [] as string[], variables: [] as string[], unbound: 0, unset: [] as string[] };
+export function runSummary(runs: readonly TreeRun[], nodeFont: { family?: unknown; weight?: unknown } | undefined, styled: boolean): { fonts: Array<{ family: string; weight: string }>; textStyles: string[]; variables: string[]; unbound: number; unset: string[]; faded: string[] } {
+  const out = { fonts: [] as Array<{ family: string; weight: string }>, textStyles: [] as string[], variables: [] as string[], unbound: 0, unset: [] as string[], faded: [] as string[] };
+  // A run with characters that is not the whole text: Figma drops the opacity of a colour variable bound to a range.
+  const partial = runs.filter((r) => r.text.length > 0).length > 1;
   const add = (list: string[], v: string): void => { if (list.indexOf(v) < 0) list.push(v); };
   const base = { family: typeof (nodeFont && nodeFont.family) === "string" ? String(nodeFont && nodeFont.family) : undefined, weight: typeof (nodeFont && nodeFont.weight) === "string" ? String(nodeFont && nodeFont.weight) : undefined };
   runs.forEach((r, i) => {
@@ -820,6 +822,9 @@ export function runSummary(runs: readonly TreeRun[], nodeFont: { family?: unknow
     const fill = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : undefined;
     if (fill !== undefined) add(out.variables, fill);
     else if (f.color !== undefined) out.unbound++;
+    // A bound colour with an alpha of its own, on part of the text, lands opaque (seen live, #177): said, not refused.
+    const c = fill !== undefined && partial ? parseHexColor(f.color) : null;
+    if (c && c.a !== undefined && c.a < 1) out.faded.push("`runs[" + i + "].font.color` " + JSON.stringify(f.color) + " bound to '" + fill + "'");
     if (overStyle) {
       for (const k of RUN_STYLE_FONT_FIELDS) if (f[k] !== undefined) out.unset.push("`runs[" + i + "].font." + k + "`");
     } else if (f.family !== undefined || f.weight !== undefined) {
@@ -831,6 +836,9 @@ export function runSummary(runs: readonly TreeRun[], nodeFont: { family?: unknow
   });
   return out;
 }
+
+/** The end of the warning for runs whose bound colour has an alpha (runSummary `faded`). */
+export const FADED_RUN = (n: number): string => " " + (n === 1 ? "lands" : "land") + " at full strength: Figma keeps no opacity of its own on a colour variable bound to part of a text (only on the whole text's); give the run a variable whose colour has that alpha, or make it one run for the whole text";
 
 /** The context a node's place needs, shared by built nodes and copies: a fill, `absolute`, `grow` and `alignSelf` need a
  *  parent with auto-layout, and an `absolute` child is out of the flow. */
@@ -1073,6 +1081,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
           for (const t of r.textStyles) addRef(summary.refs.textStyles, t);
           for (const v of r.variables) addRef(summary.refs.variables, v);
           summary.unbound += r.unbound;
+          if (r.faded.length) summary.warnings.push(path + ": " + r.faded.join(", ") + FADED_RUN(r.faded.length));
           if (r.unset.length) summary.warnings.push(path + ": " + r.unset.join(", ") + " " + (r.unset.length === 1 ? "is" : "are") + " set by the text style, so " + (r.unset.length === 1 ? "it is" : "they are") + " not set (over a text style a run sets only `weight`, `decoration`, `color` and `href`; a weight that differs from the style's takes its characters out of the style)");
         }
       } else if (kind === "INSTANCE") summary.instances++;

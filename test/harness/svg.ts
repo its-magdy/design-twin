@@ -124,6 +124,8 @@ export const cases: Case[] = [{
   name: "svg (createTree): drawn by Figma's import, recoloured, scaled to its box, its handle and count in the reply",
   async run() {
     const w = await treeWorld({ kit: true });
+    // The kit's brand colour is black, the colour a bound paint is made with: a fresh paint is still told from one read back
+    // (fake-figma.ts assignedPaints tracks the copies paintBound handed out, not their colour).
     const r = await write(w, [{ op: "createTree", tree: { name: "Screen", children: [
       { type: "SVG", svg: CHECK, name: "Check", handle: "check", box: { w: 48, h: 48 }, x: 10, y: 20 },
       { svg: ARROW, name: "Arrow", color: "#00ff00" },
@@ -142,10 +144,44 @@ export const cases: Case[] = [{
     ok("[SVG-BUILD] `tokens.color` binds every paint to the variable, keeping each paint's opacity; the node's opacity set",
       json(solid(kids(brand)[0], "fills").map((p) => p.bound)) === json(["VariableID:30:1"]) && json(solid(kids(brand)[1], "fills").map((p) => [p.bound, p.opacity])) === json([["VariableID:30:1", 0.4]]) && brand?.opacity === 0.5);
     ok("[SVG-BUILD] the reply counts the raw colours (two drawings without a variable)", r.applied[0]?.unbound === 2);
+    // Any bound solid paint keeps its own opacity (Figma's bound copy drops it: put back), in a spec and in a patch.
+    const f = await write(w, [{ op: "createTree", tree: { name: "Tinted", fills: [{ type: "solid", color: "#000000", opacity: 0.4, tokens: { color: "color/brand" } }] } }]);
+    const tinted = w.alive().find((n) => n.id === f.applied[0]?.id);
+    ok("[BOUND-OPACITY] a spec's bound fill keeps its opacity", json(solid(tinted, "fills").map((p) => [p.bound, p.opacity])) === json([["VariableID:30:1", 0.4]]));
+    const pt = await write(w, [{ op: "patch", nodeId: String(tinted?.id), set: { fills: [{ type: "solid", color: "#000000", opacity: 0.25, tokens: { color: "color/brand" } }] } }]);
+    ok("[BOUND-OPACITY] a patch's bound fill keeps its opacity", pt.ok === true && json(solid(tinted, "fills").map((p) => [p.bound, p.opacity])) === json([["VariableID:30:1", 0.25]]));
+    // A text: one run over the whole text keeps its bound colour's alpha (the node's fills); a run over part of a text cannot
+    // (Figma drops it on every range setter), so the check warns, in a spec and in a patch.
+    const one = await write(w, [{ op: "createTree", tree: { name: "Run", children: [{ runs: [{ text: "Whole", font: { color: "#00000066" }, tokens: { fills: "color/brand" } }] }] } }]);
+    const oneText = kids(w.alive().find((n) => n.id === one.applied[0]?.id))[0];
+    ok("[BOUND-OPACITY] a run over the whole text keeps its bound colour's alpha", one.ok === true && json(solid(oneText, "fills").map((p) => [p.bound, p.opacity])) === json([["VariableID:30:1", 0.4]]));
+    const partTree = { name: "Run", children: [{ runs: [{ text: "Part", font: { color: "#00000066" }, tokens: { fills: "color/brand" } }, { text: " rest" }] }] };
+    ok("[BOUND-OPACITY] a run over part of a text with a bound colour's alpha: warned, not refused",
+      checkTree(partTree).problems.length === 0 && checkTree(partTree).summary.warnings.some((x) => x.includes("`runs[0].font.color` \"#00000066\" bound to 'color/brand' lands at full strength")));
+    ok("[BOUND-OPACITY] the same in a patch: warned", checkPatch({ runs: partTree.children[0]?.runs }).summary.warnings.some((x) => x.includes("lands at full strength")));
+    ok("[BOUND-OPACITY] no warning for an opaque bound run, or an alpha with no variable",
+      !checkTree({ name: "R", children: [{ runs: [{ text: "A", font: { color: "#000000" }, tokens: { fills: "color/brand" } }, { text: " b", font: { color: "#00000066" } }] }] }).summary.warnings.some((x) => x.includes("full strength")));
     // A colour variable that is not one: refused before anything runs.
     const before = w.alive().length;
     const bad = await write(w, [{ op: "createTree", tree: { name: "S", children: [{ svg: CHECK, tokens: { color: "space/md" } }] } }]);
     ok("[SVG-BUILD] `tokens.color` naming a number variable: refused, nothing made", bad.ok === false && /space\/md/.test(String(bad.error)) && w.alive().length === before);
+  },
+}, {
+  name: "bound paint opacity: a batch's put-back of a text keeps its bound fill's own opacity",
+  async run() {
+    const w = await treeWorld({ kit: true, rich: true });
+    // A text in two font runs sharing one bound fill at 40%.
+    const made = await write(w, [{ op: "createTree", tree: { name: "Holder", children: [{ name: "T", handle: "t", fills: [{ type: "solid", color: "#000000", opacity: 0.4, tokens: { color: "color/brand" } }],
+      runs: [{ text: "Bold", font: { weight: "Bold" } }, { text: " plain" }] }] } }]);
+    const tid = made.applied[0]?.handles?.t ?? "";
+    const text = w.alive().find((n) => n.id === tid);
+    const fill = (): unknown => json(solid(text, "fills").map((p) => [p.bound, p.opacity]));
+    ok("[BOUND-PUTBACK] the text's bound fill is at 40% across its runs", made.ok === true && fill() === json([["VariableID:30:1", 0.4]]));
+    // A batch that changes its text and fill and then fails: the text is put back, its fill's 40% too.
+    w.trap.add("opacity");
+    const failed = await write(w, [{ op: "patch", nodeId: tid, set: { text: "Changed words", fills: [{ type: "solid", color: "#ff0000" }] } }, { op: "patch", nodeId: String(made.applied[0]?.id), set: { opacity: 0.5 } }]);
+    w.trap.delete("opacity");
+    ok("[BOUND-PUTBACK] the batch failed and put the text back, its bound fill still at 40%", failed.ok === false && text?.characters === "Bold plain" && fill() === json([["VariableID:30:1", 0.4]]));
   },
 }, {
   name: "svg (all or nothing): Figma refusing the markup takes the whole batch back",

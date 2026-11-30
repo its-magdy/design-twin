@@ -314,6 +314,11 @@ export const cases: Case[] = [{
       && same(body.lineHeight, { unit: "PERCENT", value: 150 }) && same(body.boundVariables, { fontSize: alias(space?.id ?? "") }));
     const fx = Array.isArray(card?.effects) ? card.effects as FakeNode[] : [];
     ok("[STYLES] an effect's colour and radius bound to variables, as the read writes an effect's tokens", fx[0]?.type === "DROP_SHADOW" && same(fx[0]?.boundVariables, { color: alias(w.byName("gray/900")?.id ?? ""), radius: alias(space?.id ?? "") }));
+    // A bound paint at 40% keeps it (Figma resets a freshly bound paint's opacity when it is assigned; it is set again).
+    const faded = await write(w, [{ op: "createStyles", styles: [{ name: "Faded", kind: "paint", set: { paints: [{ type: "solid", color: "#000000", opacity: 0.4, tokens: { color: "color/brand" } }] } }] }]);
+    const fadedStyle = styleOf(faded.applied[0]?.rows?.[0]?.[0]);
+    const fp = Array.isArray(fadedStyle?.paints) ? fadedStyle.paints as FakeNode[] : [];
+    ok("[STYLES] a paint style's bound paint keeps its own opacity", faded.ok && same(fp[0]?.boundVariables, { color: alias(brandVar?.id ?? "") }) && fp[0]?.opacity === 0.4);
     ok("[STYLES] the existing paint style changed in place (one style named Primary of each kind)", w.paint.description === "The main colour" && w.scene.localStyles.paint.filter((s) => s.name === "Primary").length === 1);
     const again = await write(w, [{ op: "createStyles", styles: [{ name: "Primary", kind: "paint", set: { description: "The main colour", paints: [{ type: "solid", color: "#00ff00" }] } }] }]);
     ok("[STYLES] re-sent as it is: unchanged", again.ok && same(again.applied[0]?.rows, [[w.paint.id, "unchanged"]]));
