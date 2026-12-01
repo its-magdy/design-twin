@@ -13285,14 +13285,17 @@
     }
   }
   function restamp2(stamps, key, changes) {
-    const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA)]);
+    const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(ID_DATA)]);
     changes.push({
       applied: {},
       kind: "stored spec",
       what: "the spec stored on " + stamps.length + " node(s)",
       // A node deleted since took its stored spec with it: nothing to put back on it (its fields throw when read).
       restore() {
-        for (const [n, v] of was) if (!n.removed) n.setPluginData(SPEC_DATA, v);
+        for (const [n, v, id] of was) if (!n.removed) {
+          n.setPluginData(SPEC_DATA, v);
+          n.setPluginData(ID_DATA, id);
+        }
       }
     });
     for (const s of stamps) stampNode(s.ref, key, s.spec);

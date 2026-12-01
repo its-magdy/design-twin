@@ -2094,6 +2094,16 @@ export const cases: Case[] = [{
       legacy.ok === true && note3 !== undefined && !note3.removed && JSON.stringify(legacy.applied[0]?.notRemoved) === JSON.stringify([note3.id]) && legacy.applied[0]?.removed === undefined);
     const card3 = byName(root3, "Card");
     ok("[KEYED-DUP] …and the nodes it kept carry their ids now", dataOf(root3, "dtwin.id") === root3?.id && dataOf(card3, "dtwin.id") === card3?.id && dataOf(byName(card3, "A"), "dtwin.id") === byName(card3, "A")?.id);
+    // The same re-send (with a text that changes, so its spec is stored again) in a batch that fails: put back whole,
+    // the old stamps left as they were, with no id.
+    const w4 = await treeWorld({ kit: true });
+    await w4.api.applyWrites([{ op: "createTree", tree: spec(two) }]);
+    const root4 = kids(w4.pages.current).find((n) => n.name === "Dup");
+    for (const n of all(root4)) (n.setPluginData as (k: string, v: string) => void)("dtwin.id", "");
+    const changedText = [{ ...two[0], children: [{ text: "B", name: "A" }] }, two[1] ?? {}];
+    const failed = await w4.api.applyWrites([{ op: "createTree", tree: spec(changedText) }, { op: "setFill", nodeId: "gone:5", color: "#fff" }]);
+    const ids4 = all(root4).map((n) => dataOf(n, "dtwin.id"));
+    ok(`[KEYED-DUP] a failed batch's put-back leaves an old stamp with no id (${JSON.stringify(ids4)})`, failed.ok === false && ids4.length > 0 && ids4.every((v) => v === ""));
   },
 }, {
   name: "keyed tree spec: a child taken out of auto-layout lands at its spec's x / y, sent unchanged",

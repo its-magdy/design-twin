@@ -532,15 +532,16 @@ function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], repla
   }
 }
 
-/** Store the new own spec on every kept node whose spec changed; its Change (on `changes` first) puts the old back. */
+/** Store the new own spec on every kept node whose spec changed; its Change (on `changes` first) puts the old back
+ *  (the node id stamp too: a node an earlier build stamped without one goes back to having none). */
 function restamp(stamps: Plan<SceneNode>["stamps"], key: string, changes: Change[]): void {
-  const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA)] as const);
+  const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(ID_DATA)] as const);
   changes.push({
     applied: {},
     kind: "stored spec",
     what: "the spec stored on " + stamps.length + " node(s)",
     // A node deleted since took its stored spec with it: nothing to put back on it (its fields throw when read).
-    restore() { for (const [n, v] of was) if (!n.removed) n.setPluginData(SPEC_DATA, v); },
+    restore() { for (const [n, v, id] of was) if (!n.removed) { n.setPluginData(SPEC_DATA, v); n.setPluginData(ID_DATA, id); } },
   });
   for (const s of stamps) stampNode(s.ref, key, s.spec);
 }
