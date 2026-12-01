@@ -90,8 +90,9 @@ const USAGE =
   "      id>\", writeToDisk: true}), against the page it was captured from, with the verify step's own scripts: verify-screen\n" +
   "      --expect on the export, verify-probe on the page (each layer matched by its element: the capture's page map,\n" +
   "      <name>@<width>.paths.json, which every capture writes beside its spec), verify-screen --compare. It prints how the\n" +
-  "      layers were paired (its verdict, also in <name>@<width>.verify.json) and the compare's headline; the compare's report\n" +
-  "      is design/verify/<Layer>__<id>.report.json (+ .md).\n" +
+  "      layers were paired (its verdict, also in <name>@<width>.verify.json) and the compare's headline; the verify set\n" +
+  "      (the compare's report <Layer>__<id>.report.json, + .md) is under <out>/verify/, never design/verify: the report\n" +
+  "      covers the paired layers only, so it is not a screen's verify evidence.\n" +
   "      The capture is found by the root's name ('<name> @<width>'; --name and --width when it was renamed); --url when the\n" +
   "      page has moved since. Layers the designer has added, removed, retyped or renamed since are not paired, and said so:\n" +
   "      then it is no pass. Nothing is set on the page. Exit: 0 it passes, 1 it does not (the compare's verdict, or the\n" +
@@ -560,7 +561,7 @@ export async function main(argv: string[]): Promise<number> {
     const vOutRel = path.relative(project, vOut).split(path.sep).join("/");
     if (vOutRel === "" || vOutRel.startsWith("..") || path.isAbsolute(vOutRel)) return usage(`--out must be a directory inside --project (${project})`);
     return verifyCapture({ project, exportFile: f.verify, outRel: vOutRel, name: f.name, width: vWidth, url: f.url, timeout, browserPath: f["browser-path"], tool: TOOL,
-      escapes: (files) => outputEscape(project, [vOut], files) });
+      escapes: (files, dirs) => outputEscape(project, [vOut, ...(dirs ?? [])], files) });
   } else if (!f.url) return usage("--url is required");
   const widths = (f.width ?? "1280").split(",").map((w) => w.trim());
   if (!widths.every((w) => /^\d+$/.test(w) && Number(w) >= 100 && Number(w) <= 4096)) return usage(`--width must be one width or a comma list, each a whole number of px from 100 to 4096 (got '${f.width ?? ""}')`);

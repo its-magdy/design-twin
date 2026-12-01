@@ -609,6 +609,10 @@ export interface AppliedWrite {
   changed?: Array<{ id: string; handle?: string; fields: string[] }>;
   /** createTree, a keyed re-send: how many nodes the spec no longer has (or built anew) were removed */
   removed?: number;
+  /** createTree, a keyed re-send: the ids of nodes the spec no longer has that were left in place — stamped by an earlier
+   *  version of the plugin that did not record node ids, they cannot be told from a copy the designer made, so only the
+   *  designer removes them */
+  notRemoved?: string[];
   /** createTree, a keyed re-send: how many frames had their layers put in a new order (and gained none) */
   reordered?: number;
   /** createTree, a keyed re-send: the spec is the one sent last time, so nothing changed */
@@ -749,6 +753,9 @@ export interface WriteResult {
   refused?: WriteRefusal;
   /** `rejected` only: the reason the designer typed on the review card, when they typed one. */
   reason?: string;
+  /** `unreviewed` only: how its review card ended — withdrawn at the agent's request, expired (not asked about again),
+   *  or timed out (nobody answered). Only `withdrawn` is a withdrawal that took. */
+  unreviewed?: UnreviewedEnd;
   /** On a failure: the changes earlier in the batch that were undone — values put back as they were, nodes the batch
    *  created removed, moved nodes back where they were (they are not in `applied`). Absent when there were none, and
    *  when the batch stopped because edits were turned off. */

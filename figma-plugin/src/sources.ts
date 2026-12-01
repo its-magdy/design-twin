@@ -472,8 +472,10 @@ export function applyVariable(t: VariableTarget, consent: () => void): Change {
 const LINE_UNIT = { px: "PIXELS", percent: "PERCENT" } as const;
 const CASES = { original: "ORIGINAL", upper: "UPPER", lower: "LOWER", title: "TITLE", small_caps: "SMALL_CAPS", small_caps_forced: "SMALL_CAPS_FORCED" } as const;
 const DECORATIONS = { none: "NONE", underline: "UNDERLINE", strikethrough: "STRIKETHROUGH" } as const;
+/** The spec's units, cases and decorations as Figma names them (creates.ts compares a style row with them). */
+export { LINE_UNIT as LINE_UNITS, CASES as TEXT_CASES, DECORATIONS as TEXT_DECORATIONS };
 
-function effectOf(e: EffectSpec): Effect {
+export function effectOf(e: EffectSpec): Effect {
   if (!("color" in e)) return { type: e.type === "layer_blur" ? "LAYER_BLUR" : "BACKGROUND_BLUR", blurType: "NORMAL", radius: e.radius, visible: true };
   const c = parseHexColor(e.color);
   const color: RGBA = c ? { r: c.r, g: c.g, b: c.b, a: c.a === undefined ? 1 : c.a } : { r: 0, g: 0, b: 0, a: 1 };
@@ -666,34 +668,60 @@ async function consumersOf(style: BaseStyle, nodes: Set<string>, warn: (m: strin
   }
 }
 
-/** What follows a change of the variable `v`: the variables that alias it (through any chain), the local styles bound to
- *  any of those, and every layer bound to one of them or using such a style. `warn` gets pages that could not be read. */
-async function variableImpact(v: Variable, lookups: Lookups, graph: AliasGraph, warn: (m: string) => void, keep?: Set<string>): Promise<WriteImpactCounts> {
-  const ids = new Set<string>([v.id]);
+/** What follows a change of each variable of `vars`: the variables that alias it (through any chain), the local styles
+ *  bound to any of those, and every layer bound to one of them or using such a style. One read of the variable and style
+ *  lists and one walk of each page serve the whole list (a create table changes many variables at once), each variable
+ *  keeping its own count. `warn` gets pages that could not be read. */
+async function variablesImpact(vars: readonly Variable[], lookups: Lookups, graph: AliasGraph, warn: (m: string) => void, keeps?: ReadonlyArray<Set<string>>): Promise<WriteImpactCounts[]> {
+  if (!vars.length) return [];
   const locals = await lookups.localVariables();
   // The aliases as the batch's earlier variable edits leave them (`graph`), else as the file has them.
   const aliasesNow = (x: Variable): string[] => { const modes = aliasesIn(graph, x); return Object.keys(modes).map((k) => modes[k]).filter((id): id is string => !!id); };
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const x of locals) if (!ids.has(x.id) && aliasesNow(x).some((id) => ids.has(id))) { ids.add(x.id); grew = true; }
-  }
-  const styles: BaseStyle[] = [];
+  /** One changed variable: the ids that carry its change, the styles bound to one, the layers that follow. */
+  type Follow = { ids: Set<string>; styles: BaseStyle[]; nodes: Set<string> };
+  const follows: Follow[] = vars.map((v, k) => {
+    const ids = new Set<string>([v.id]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const x of locals) if (!ids.has(x.id) && aliasesNow(x).some((id) => ids.has(id))) { ids.add(x.id); grew = true; }
+    }
+    return { ids, styles: [], nodes: (keeps && keeps[k]) || new Set<string>() };
+  });
+  // Which changed variables each variable id carries.
+  const carriers = new Map<string, Follow[]>();
+  for (const f of follows) for (const id of f.ids) { const at = carriers.get(id); if (at) at.push(f); else carriers.set(id, [f]); }
   const local: BaseStyle[] = [...(await figma.getLocalPaintStylesAsync()), ...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalGridStylesAsync())];
   for (const st of local) {
-    for (const id of styleBoundIds(st)) if (ids.has(id)) { styles.push(st); break; }
+    const hit = new Set<Follow>();
+    for (const id of styleBoundIds(st)) for (const f of carriers.get(id) || []) hit.add(f);
+    for (const f of hit) f.styles.push(st);
   }
-  const nodes = keep || new Set<string>();
   for (const page of figma.root.children) {
     try {
       await page.loadAsync();
-      const hits = page.findAll((n) => { const b = new Set<string>(); boundIds(n, b); for (const id of b) if (ids.has(id)) return true; return false; });
-      for (const n of hits) nodes.add(n.id);
+      page.findAll((n) => {
+        const b = new Set<string>();
+        boundIds(n, b);
+        for (const id of b) for (const f of carriers.get(id) || []) f.nodes.add(n.id);
+        return false;
+      });
     } catch (e) {
       warn("page '" + page.name + "' could not be read (" + errMsg(e) + "), so its layers are not counted");
     }
   }
-  for (const st of styles) await consumersOf(st, nodes, warn);
-  return { nodes: nodes.size, styles: styles.length, variables: ids.size - 1 };
+  // A style bound to several changed variables is asked for its users once.
+  const users = new Map<BaseStyle, Set<string>>();
+  for (const f of follows) for (const st of f.styles) {
+    let u = users.get(st);
+    if (!u) { u = new Set<string>(); await consumersOf(st, u, warn); users.set(st, u); }
+    for (const id of u) f.nodes.add(id);
+  }
+  return follows.map((f) => ({ nodes: f.nodes.size, styles: f.styles.length, variables: f.ids.size - 1 }));
+}
+/** What follows a change of the variable `v` (variablesImpact for one). */
+async function variableImpact(v: Variable, lookups: Lookups, graph: AliasGraph, warn: (m: string) => void): Promise<WriteImpactCounts> {
+  const [counts] = await variablesImpact([v], lookups, graph, warn);
+  return counts || { nodes: 0, styles: 0, variables: 0 };
 }
 
 /** Record in `graph` the aliases a setVariable op leaves on `v` (a mode it sets to a value aliases nothing). */
@@ -723,16 +751,33 @@ async function instancesOf(c: ComponentNode | ComponentSetNode, warn: (m: string
   return n;
 }
 
+/** A source an edit changes: what follows it is counted (followersOf, followersOfMany). */
+export type FollowedSource = { variable: Variable } | { style: BaseStyle } | { component: ComponentNode | ComponentSetNode };
+
 /** The layers that follow a change of one source, by id — writeImpact's own walk with the ids kept: a variable's layers
  *  (directly, through an alias or a style), a style's users, a main component's instances. For the review card's count
  *  and its Show me (figma-plugin/src/review-reads.ts). The batch's earlier alias edits are not projected here (the dry
  *  run's count does that); a page that cannot be read counts low, said by `warn`. */
-export async function followersOf(source: { variable: Variable } | { style: BaseStyle } | { component: ComponentNode | ComponentSetNode }, warn: (m: string) => void): Promise<Set<string>> {
-  const keep = new Set<string>();
-  if ("component" in source) await instancesOf(source.component, warn, keep);
-  else if ("style" in source) await consumersOf(source.style, keep, warn);
-  else await variableImpact(source.variable, sourceLookups(), new Map(), warn, keep);
-  return keep;
+export async function followersOf(source: FollowedSource, warn: (m: string) => void): Promise<Set<string>> {
+  const [f] = await followersOfMany([source], warn);
+  return f || new Set<string>();
+}
+
+/** followersOf for many sources at once, one set per source in order: the variables among them share one read of the
+ *  variable and style lists and one walk of each page (a create table's changed rows), not one per source. */
+export async function followersOfMany(sources: readonly FollowedSource[], warn: (m: string) => void): Promise<Array<Set<string>>> {
+  const out: Array<Set<string>> = [];
+  const vars: Variable[] = [];
+  const keeps: Array<Set<string>> = [];
+  for (const source of sources) {
+    const keep = new Set<string>();
+    out.push(keep);
+    if ("component" in source) await instancesOf(source.component, warn, keep);
+    else if ("style" in source) await consumersOf(source.style, keep, warn);
+    else { vars.push(source.variable); keeps.push(keep); }
+  }
+  if (vars.length) await variablesImpact(vars, sourceLookups(), new Map(), warn, keeps);
+  return out;
 }
 
 /** The main component (or set) a node is, or is inside, or null: a patch of it is a source edit. */
@@ -752,9 +797,12 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
   const graph: AliasGraph = new Map();
   for (const [index, op] of ops.entries()) {
     try {
-      if (op.op === "patch") {
+      // A patch (or a legacy setFill / setText) of a main component or a layer in one, and a legacy createFrame /
+      // createText made inside one: its instances change too.
+      if (op.op === "patch" || op.op === "setFill" || op.op === "setText" || ((op.op === "createFrame" || op.op === "createText") && op.parentId)) {
         let nd: BaseNode | null = null;
-        try { nd = op.nodeId ? await nodeById(op.nodeId) : null; } catch { nd = null; }
+        const at = op.op === "createFrame" || op.op === "createText" ? op.parentId : op.nodeId;
+        try { nd = at ? await nodeById(at) : null; } catch { nd = null; }
         const c = nd ? componentOf(nd) : null;
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)
         const lib = libraryComponentProblem(nd);

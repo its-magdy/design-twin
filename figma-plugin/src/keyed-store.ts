@@ -9,13 +9,33 @@ import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 
 export const KEY_DATA = "dtwin.key";
 export const SPEC_DATA = "dtwin.spec";
+/** The id of the node a stamp was written on. A copy of a node (Duplicate, copy and paste, an Alt-drag) takes its plugin
+ *  data with it, the key included, so the key alone does not say the key built it: the id stamped beside it is the
+ *  original's, not the copy's. */
+export const ID_DATA = "dtwin.id";
 const indexEntry = (key: string): string => "dtwin.key:" + key;
 
+/** Mark `n` as one of `key`'s nodes, bound to its own id (`key` "" clears the mark). */
+export function markNode(n: BaseNode, key: string): void {
+  n.setPluginData(KEY_DATA, key);
+  n.setPluginData(ID_DATA, key ? n.id : "");
+}
 /** Mark `n` as built by the spec with `key` from `spec` (its own fields). */
 export function stampNode(n: BaseNode, key: string, spec: TreeNodeSpec): void {
-  n.setPluginData(KEY_DATA, key);
+  markNode(n, key);
   n.setPluginData(SPEC_DATA, JSON.stringify(ownSpec(spec)));
 }
+
+/** Whose `n` is, for `key`: "ours" (the key built it: its stamp names its own id), "legacy" (stamped with the key by a
+ *  build that did not record ids: it cannot be told from a copy of one, so it is never removed), or "foreign" (another
+ *  key's, nobody's, or a copy of one of the key's nodes — the designer's). */
+export function ownership(n: BaseNode, key: string): "ours" | "legacy" | "foreign" {
+  if (!key || n.getPluginData(KEY_DATA) !== key) return "foreign";
+  const id = n.getPluginData(ID_DATA);
+  return id === n.id ? "ours" : id === "" ? "legacy" : "foreign";
+}
+/** Whether `key` built `n` (or a build that did not record ids stamped it). */
+export const keyBuilt = (n: BaseNode, key: string): boolean => ownership(n, key) !== "foreign";
 /** The id the document holds for `key` ("" when none). */
 export function readIndex(key: string): string {
   return figma.root.getPluginData(indexEntry(key));
@@ -37,7 +57,8 @@ export function readOld(n: SceneNode, key: string): OldNode<SceneNode> | null {
   const children: Array<OldNode<SceneNode>> = [];
   if (holds(n)) {
     for (const c of n.children) {
-      if (c.getPluginData(KEY_DATA) !== key) continue; // a layer the designer added: not part of the spec
+      // A layer the designer added (or a copy they made of one of the key's, which carries its stamp): not the spec's.
+      if (!keyBuilt(c, key)) continue;
       const o = readOld(c, key);
       if (o) children.push(o);
     }

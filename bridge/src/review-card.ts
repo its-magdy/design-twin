@@ -31,11 +31,12 @@ export interface OpRead {
   /** the value each field it sets holds now, in the spec's own vocabulary (a colour as "#rrggbb", fills as the spec's
    *  paints, an opacity as 0–1); a setVariable's by mode name */
   old?: Record<string, unknown>;
-  /** how many existing layers and instances follow a source edit */
+  /** how many layers and instances follow a source edit (the ones this plugin session made included) */
   follows?: number;
   /** a new tree: where it lands ("right of the existing frames", "at 40, 120"), and on which page when not the current */
   lands?: string;
-  /** a keyed createTree re-send or a component re-send: what it updates in place, by name */
+  /** a keyed createTree re-send or a component re-send: what it updates in place, by name; a create table: the existing
+   *  variables or styles it gives another value, by name (a few, then how many more) */
   updates?: string;
   /** move / createFrame / createText: the parent, by name */
   parent?: string;
@@ -129,6 +130,14 @@ const named = (kind: string, r: OpRead | undefined): string => (r && r.name ? ki
 const followTail = (r: OpRead | undefined): string | undefined =>
   r && typeof r.follows === "number" ? (r.follows === 1 ? "1 layer follows" : r.follows ? r.follows + " layers follow" : "nothing uses it yet") : undefined;
 
+/** A createFrame / createText's tail: where it goes, and inside a main component what follows it (a source edit). */
+const createdTail = (r: OpRead | undefined): string =>
+  (r && r.parent ? "inside '" + r.parent + "'" : "on the current page") + (r && r.component !== undefined ? " (main component '" + r.component + "'; " + String(followTail(r)) + ")" : "");
+
+/** A create table's tail: what it changes of what the file has (a source edit, with what follows it), or the rule. */
+const createTail = (r: OpRead | undefined): string =>
+  r && r.updates !== undefined ? "changes " + r.updates + " in place" + (followTail(r) ? "; " + String(followTail(r)) : "") : "new names are created, names the file has are updated";
+
 /** The card's lines for `ops`, `reads[i]` being what the file said about op i (absent: nothing read). */
 export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead | undefined> = []): CardLine[] {
   const lines: CardLine[] = [];
@@ -179,6 +188,13 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         return;
       }
       case "setFill":
+        // A layer inside a main component: a source edit, on a line of its own with what follows it (as a patch's).
+        if (r && r.component !== undefined) {
+          const tail = followTail(r);
+          const from = oldText("fill", [r]);
+          lines.push({ head: "Main component '" + r.component + "'" + (r.name && r.name !== r.component ? ", layer '" + r.name + "'" : ""), rows: [{ field: "fill", to: String(o.color), ...(from !== undefined ? { from } : {}) }], ...(tail ? { tail } : {}), ops: [i] });
+          return;
+        }
         group("fill " + String(o.color), i, (g) => {
           g.head = g.ops.length === 1 ? named("Layer", g.reads[0]) : plural(g.ops.length, "layer");
           const from = oldText("fill", g.reads);
@@ -186,6 +202,12 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         });
         return;
       case "setText":
+        if (r && r.component !== undefined) {
+          const tail = followTail(r);
+          const from = oldText("text", [r]);
+          lines.push({ head: "Main component '" + r.component + "'" + (r.name && r.name !== r.component ? ", text '" + r.name + "'" : ""), rows: [{ field: "text", to: valueText("text", o.text || ""), ...(from !== undefined ? { from } : {}) }], ...(tail ? { tail } : {}), ops: [i] });
+          return;
+        }
         group("text " + JSON.stringify(o.text), i, (g) => {
           g.head = g.ops.length === 1 ? named("Text", g.reads[0]) : plural(g.ops.length, "text");
           const from = oldText("text", g.reads);
@@ -263,11 +285,11 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
       }
       case "createFrame": {
         const size = o.width && o.height ? ", " + o.width + "×" + o.height : "";
-        lines.push({ head: "New frame" + (o.name ? " '" + o.name + "'" : "") + size + (o.fill ? ", fill " + o.fill : ""), rows: [], tail: r && r.parent ? "inside '" + r.parent + "'" : "on the current page", ops: [i] });
+        lines.push({ head: "New frame" + (o.name ? " '" + o.name + "'" : "") + size + (o.fill ? ", fill " + o.fill : ""), rows: [], tail: createdTail(r), ops: [i] });
         return;
       }
       case "createText":
-        lines.push({ head: "New text " + valueText("text", o.text || "") + (o.fontSize ? ", size " + o.fontSize : ""), rows: [], tail: r && r.parent ? "inside '" + r.parent + "'" : "on the current page", ops: [i] });
+        lines.push({ head: "New text " + valueText("text", o.text || "") + (o.fontSize ? ", size " + o.fontSize : ""), rows: [], tail: createdTail(r), ops: [i] });
         return;
       case "move": {
         // Into, out of or within a main component: a source edit, with what follows it (its instances change too).
@@ -288,12 +310,12 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
       }
       case "createVariables": {
         const { summary } = checkCreateVariables(o);
-        lines.push({ head: "Variables in collection '" + summary.collection + "': " + plural(summary.rows.length, "row"), rows: [], tail: "new names are created, names the file has are updated", ops: [i] });
+        lines.push({ head: "Variables in collection '" + summary.collection + "': " + plural(summary.rows.length, "row"), rows: [], tail: createTail(r), ops: [i] });
         return;
       }
       case "createStyles": {
         const { rows } = checkCreateStyles(o);
-        lines.push({ head: "Styles: " + plural(rows.length, "row") + (rows.length ? " (" + rows.slice(0, 3).map((s) => "'" + s.name + "'").join(", ") + (rows.length > 3 ? ", …" : "") + ")" : ""), rows: [], tail: "new names are created, names the file has are updated", ops: [i] });
+        lines.push({ head: "Styles: " + plural(rows.length, "row") + (rows.length ? " (" + rows.slice(0, 3).map((s) => "'" + s.name + "'").join(", ") + (rows.length > 3 ? ", …" : "") + ")" : ""), rows: [], tail: createTail(r), ops: [i] });
         return;
       }
       default: {

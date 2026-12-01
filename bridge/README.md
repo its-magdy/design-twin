@@ -962,7 +962,7 @@ booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVi
 | `figma_export_selection` | — | `format` (`outline` default, `json`), walk options | the selection's outline; with `format: "json"`, its node JSON, variables, assets |
 | `figma_export_url` | `url` (a figma.com URL with `?node-id=`, or a bare id) | `format` (`outline` default, `json`), walk options | that node's outline; with `format: "json"`, its node JSON, variables, assets |
 | `figma_screenshot` | `nodeId` (an id or a URL) | `scale` (> 0) | a PNG of one node (the bytes only with `writeToDisk`) |
-| `figma_write` | `ops` (at most 50, applied in order, checked whole and put back on a failure as far as it can be), or `ticket` (a write waiting for the designer's review) | `dryRun`; with `ticket`, `cancel` | `{pending, ticket}` while the designer has not answered (see the designer's review below), else the ids of applied ops (a `createTree`: the root id, counts, the ids of nodes with a `handle` and the `unbound` count, or with `bind` what was bound, instanced and left raw; a component: its name and its properties' keys; a keyed or component re-send: only what changed), any `warnings`, the images made from files (`images`: file, hash, size); with `dryRun`, a preview, `editsAllowed`, `wouldWait` / `waitReason` (and, with a plugin connected, what a source edit carries to: `affects`, what a create table would make or update: `plan`, and what a `bind` spec would bind: `bind`) |
+| `figma_write` | `ops` (at most 50, applied in order, checked whole and put back on a failure as far as it can be), or `ticket` (a write waiting for the designer's review) | `dryRun` (never with `ticket`: refused, nothing asked); with `ticket`, `cancel` | `{pending, ticket}` while the designer has not answered (see the designer's review below; the hold counts from when the call arrives), `{cancelled: true}` when a `cancel` withdrew it, a refusal `unreviewed` (with `unreviewed`: `withdrawn`, `expired` or `timed-out`) when it had ended unanswered, else the ids of applied ops (a `createTree`: the root id, counts, the ids of nodes with a `handle` and the `unbound` count, or with `bind` what was bound, instanced and left raw; a component: its name and its properties' keys; a keyed or component re-send: only what changed), any `warnings`, the images made from files (`images`: file, hash, size); with `dryRun`, a preview, `editsAllowed`, `wouldWait` / `waitReason` (and, with a plugin connected, what a source edit carries to: `affects`, what a create table would make or update: `plan`, and what a `bind` spec would bind: `bind`) |
 | `design_get_component` | `handle` (publish key, node id or exact name) | `exportDir` | one catalog entry and its variant node trees |
 | `design_drift_lint` | — | `map`, `maxAgeHours`, `catalogs`, `screens`, `exportDir` | drift findings, snapshot age, and `screenCoverage` with `screens` |
 
@@ -1206,7 +1206,8 @@ Each width also gets a page map, `<name>@<width>.paths.json` (which element each
 the screen is written, `capture-page.js --verify <export>` checks it against the page — the export being the root read
 with `figma_export_url {url: "<root id>", writeToDisk: true}` — with the verify step's own `verify-screen --expect`,
 `verify-probe` (each layer matched by its element through the page map) and `verify-screen --compare`, and prints the
-compare's headline; the report is `design/verify/<Layer>__<id>.report.json`.
+compare's headline; the verify set and its report are under `<out>/verify/` (by default
+`design/capture/verify/<Layer>__<id>.report.json`), never in `design/verify/`.
 The design-in-figma skill, Capture a page.
 
 **Re-send updates in place.** A root `key` is stored on the result (as this plugin's own plugin data: the key and each
@@ -1229,8 +1230,10 @@ the batch (move the layer out, or keep the node in the spec). Everything else is
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 
-The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, reordered, handles}`
-(each part only when there is any; `handles` only for nodes built now or newly given a handle), or
+The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, notRemoved, reordered, handles}`
+(each part only when there is any; `handles` only for nodes built now or newly given a handle; `notRemoved`: the ids
+of dropped nodes an earlier plugin version stamped without their own id, left in place since they cannot be told from a
+copy the designer made, for the designer to remove), or
 `{id, key, unchanged: true}` when the spec is the one sent last time. A fix round of one text is a reply of about 25
 tokens.
 
@@ -1521,7 +1524,8 @@ sentences), **Apply**, and **Reject** with an optional reason. For a source edit
 their size, which ends the review, and the window and the agent's reply both say so); a preview left up when the plugin window closes cannot be put
 back. A dry run reports `wouldWait` and `waitReason` (and `waitingTicket` if another write is waiting).
 
-**How the call waits — a ticket.** A call holds at most 45 s (MCP clients time a tool call out at 60 s by default).
+**How the call waits — a ticket.** A call holds at most 45 s, counted from when the call arrives (reading its files and
+resolving the batch come out of it; MCP clients time a tool call out at 60 s by default).
 If the designer has not answered by then, it returns:
 
 ```json
@@ -1530,7 +1534,11 @@ If the designer has not answered by then, it returns:
 
 - Call `figma_write {ticket: "rv-3-k2x9q"}` again — **not** the ops — until it answers with the write's normal
   result (or a refusal). Tell the user the change waits for them in the plugin window.
-- `figma_write {ticket, cancel: true}` withdraws it: the card comes down, nothing is applied (a preview is put back).
+- `figma_write {ticket, cancel: true}` withdraws it: the card comes down, nothing is applied (a preview is put back),
+  and the answer is `{cancelled: true, ticket}`. Only a withdrawal that took answers so: a ticket that had already
+  ended is answered with that end (applied, rejected, or refused `unreviewed` as `expired` / `timed-out`).
+- `dryRun` never acts on a ticket: `figma_write {ticket, dryRun: true}` (with or without `cancel`) is refused and the
+  waiting write is left as it is.
 - If no call asks within **2 min** of the last pending answer, the card is withdrawn ("the agent stopped waiting");
   no card stays up longer than **15 min**. A late poll is answered with that refusal, which says nothing changed.
 - The plugin keeps the ticket and the outcome, so asking again after an answer, or after the MCP server restarted,
@@ -1549,7 +1557,8 @@ How a card ends:
   > The designer rejected this write in the Design Twin plugin window. Nothing in the file was changed. Their reason: "…"
 
   Act on the reason; don't resend the same batch.
-- **Withdrawn, expired or out of time**: refused `unreviewed`, nothing changed.
+- **Withdrawn, expired or out of time**: refused `unreviewed`, nothing changed; the reply's `unreviewed` says which
+  (`withdrawn`, `expired`: no call asked within 2 min, `timed-out`: up 15 min).
 - **"Allow edits" is unticked while the card is up**: refused at once as edits-off. "Allow edits" off is still checked
   first, before any card.
 

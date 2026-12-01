@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AppliedWrite, CreateOutcome, WritePreviewStep, WriteResult } from "./commands.ts";
-import { MAX_SPEC_FILE_BYTES } from "./spec-file.ts";
+import { MAX_SPEC_FILE_BYTES, parseProjectJson } from "./spec-file.ts";
 import { nodeProjectIo, readProjectFile, type ProjectIo } from "./project-file.ts";
 import { isResolverDoc, resolverRefs, SEED_FORMATS, seedFromDtcg, seedFromResolver, type SeedOp, type SeedUnmapped } from "./token-seed.ts";
 
@@ -55,9 +55,8 @@ const SEED_WORDS = { noun: "a token file", inside: "a token file and every $ref 
 export function readSeedJson(file: string, at: string, realRoot: string, io: SeedIo = nodeSeedIo): { json: unknown } | { error: string } {
   const r = readProjectFile(file, at, realRoot, MAX_SPEC_FILE_BYTES, SEED_WORDS, io);
   if ("error" in r) return r;
-  try { return { json: JSON.parse(r.bytes.toString("utf8")) as unknown }; } catch (e) {
-    return { error: `${at}: ${file} is not valid JSON (${e instanceof Error ? e.message : String(e)}); seedTokens reads ${SEED_FORMATS}` };
-  }
+  const parsed = parseProjectJson(r.bytes);
+  return parsed ?? { error: `${at}: ${file} is not valid JSON; seedTokens reads ${SEED_FORMATS}` };
 }
 
 /**

@@ -313,7 +313,13 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
     if (!inDocument(node)) throw new Error(noNode(node.id));
     throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
   }
-  const added = page && inDocument(page) ? page.flowStartingPoints.filter((p) => flowsBefore.indexOf(flowKey(p)) < 0).map((p) => ({ nodeId: p.nodeId, name: p.name })) : [];
+  // Only a flow Figma would start itself is this op's: the page had none, and it starts at the layer or the frame that
+  // holds it. Any other flow new since the await is another editor's (the file is shared), never taken back.
+  const holders = new Set<string>();
+  for (let n: BaseNode | null = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
+  const added = page && inDocument(page) && flowsBefore.length === 0
+    ? page.flowStartingPoints.filter((p) => flowsBefore.indexOf(flowKey(p)) < 0 && holders.has(p.nodeId)).slice(0, 1).map((p) => ({ nodeId: p.nodeId, name: p.name }))
+    : [];
   const applied: AppliedWrite = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
   const firstAdded = added[0];
   if (firstAdded) applied.flowAdded = firstAdded.name;
@@ -325,10 +331,11 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
     async restore(allowed) {
       await node.setReactionsAsync(prev);
       if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
-      // The flow Figma added for this connection goes with it (one the designer renamed since stays).
-      if (page && added.length && inDocument(page)) {
-        const gone = added.map(flowKey);
-        page.flowStartingPoints = page.flowStartingPoints.filter((p) => gone.indexOf(flowKey(p)) < 0).map((p) => ({ nodeId: p.nodeId, name: p.name }));
+      // The flow Figma added for this connection goes with it (one the designer renamed since stays), and nothing else.
+      if (page && firstAdded && inDocument(page)) {
+        const gone = flowKey(firstAdded);
+        const now = page.flowStartingPoints;
+        if (now.some((p) => flowKey(p) === gone)) page.flowStartingPoints = now.filter((p) => flowKey(p) !== gone).map((p) => ({ nodeId: p.nodeId, name: p.name }));
       }
     },
   };
@@ -361,11 +368,31 @@ export function applyFlow(t: FlowTarget): Change {
   const applied: AppliedWrite = { id: node.id };
   if (t.flow !== null) applied.flow = t.flow;
   if (mine) applied.from = mine.name;
+  const wrote = t.flow;
+  const at = mine ? prev.indexOf(mine) : -1;
   return {
     applied,
     kind: "flow change",
     what: "the flow starting points of page '" + page.name + "'",
     on: node,
-    restore() { page.flowStartingPoints = prev; },
+    // Only this frame's entry goes back, and only while it is what the op left: the page's other flows (another
+    // editor's, added or changed since) stay as they are now.
+    restore() {
+      if (page.removed) return;
+      const now = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
+      const entry = now.filter((p) => p.nodeId === node.id)[0];
+      if (wrote === null) {
+        // Cleared: back at its old place, unless the frame starts a flow again or the name is taken since.
+        if (!mine || entry || now.some((p) => p.name === mine.name)) return;
+        now.splice(Math.min(at, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
+      } else {
+        if (!entry || entry.name !== wrote) return;
+        if (mine) {
+          if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return;
+          entry.name = mine.name;
+        } else now.splice(now.indexOf(entry), 1);
+      }
+      page.flowStartingPoints = now;
+    },
   };
 }

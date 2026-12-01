@@ -77,6 +77,9 @@ const isEmptyBatch = (args: unknown): boolean => {
 // gate lives there, not here, so no caller of it can skip it. A batch that waits for review is answered after the hold:
 // its result if the designer answered by then, else `{pending, ticket}` (review.ts).
 async function bridgeWrite(args: WriteArgs, id: string | undefined): Promise<WriteReply> {
+  // The hold is counted from when the write arrived, not from when its run resolved it: the run waits behind the runs
+  // before it and resolves the batch first, and the caller's tool call has a limit of its own (an MCP client's 60 s).
+  const arrived = Date.now();
   // One card at a time: refused before a run starts (the window keeps showing the card that waits), and the designer is
   // told in Figma's toast that another request was refused.
   const waiting = waitingTicket();
@@ -85,7 +88,7 @@ async function bridgeWrite(args: WriteArgs, id: string | undefined): Promise<Wri
     return { ok: false, applied: [], refused: "waiting", error: waitingMessage(waiting) };
   }
   const s = await scheduleRun(runKind("write"), () => submitWrites(args.ops, args.images), bridgeRun("write", id));
-  return "done" in s ? s.done : holdNew(s.card, holdOf(args.holdMs));
+  return "done" in s ? s.done : holdNew(s.card, Math.max(0, holdOf(args.holdMs) - (Date.now() - arrived)));
 }
 
 // The collectors return their own typed envelopes (collect.ts ScreenResult/FullResult/…), which are

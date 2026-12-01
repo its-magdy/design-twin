@@ -197,7 +197,11 @@ screens.
     no model tokens to send, and a corrected one is re-sent without retyping it. Writes stay on the MCP
     server; the CLI gets no write command.
 11. **Re-send updates in place.** The spec root carries a key the plugin stores on the node. The same key
-    sent again updates the earlier result and reports only what changed.
+    sent again updates the earlier result and reports only what changed. Each node a keyed spec builds is stamped
+    with the key and with its own node id: a copy the designer makes of one (Duplicate, copy and paste) carries the
+    stamp but not its own id, so it is the designer's, never matched to the spec nor removed by a re-send. A stamp an
+    earlier build left with no id cannot be told from such a copy: a re-send that drops it leaves it in place and lists
+    it in `notRemoved` (one it would build anew refuses the op), and stamps the ids on the nodes it keeps.
 12. **Images and icons.** An icon is a component instance. An image is a path on disk (the bridge reads
     the bytes) or a reference to an image already in the file. Never base64 in a spec. As built, an image is a
     paint in any `fills` (or a paint style's `paints`): `{type: "image", file}` or `{type: "image", hash}`. The MCP
@@ -411,7 +415,9 @@ screens.
       off, after which the plugin changes nothing and the reply lists the preview as applied.
     - **When a write waits** (`bridge/src/review-policy.ts`, pure): "Review each change first" is ticked — on when
       never set, saved per user, set only from the window — or, whatever the box says, the batch edits a source
-      (setVariable, setStyle, a patch of a main component or a layer in one: a change other layers follow), or it is a
+      (setVariable, setStyle, a patch of a main component or a layer in one — a legacy `setFill` / `setText` of one,
+      or a `createFrame` / `createText` made inside one, too — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
+      has a value other than the one it holds: a change other layers follow), or it is a
       bulk change by rule (a `patchWhere` sets `bulkByRule`), or it deletes a layer this plugin session did not create
       (decision 24), or the existing layers changed since the
       designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a delete:
@@ -424,13 +430,16 @@ screens.
       the spec as sent). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
       and the batch is refused when their token is not the one the card was built from.
     - **How the agent waits — a ticket the plugin owns.** MCP clients built on the TypeScript SDK time a tool call out
-      at 60 s by default, so one call holds at most 45 s (`REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for
+      at 60 s by default, so one call holds at most 45 s from when it arrived (the MCP server sends what is left of it
+      after reading files; `REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for
       tests, within 0…50 s): then the plugin answers `{pending, ticket, why, waited, note}` and keeps the card up.
       `figma_write {ticket}` sends `writeTicket`, which the plugin answers with the result once there is one, or
       pending again after the hold; `{ticket, cancel: true}` withdraws it (card down, nothing applied, a preview put
       back), answered within the same hold: when the card is busy longer (an approved batch applying, a preview being
       put back) it answers pending, and the next `{ticket}` gets the outcome (an approved batch already running is not
-      withdrawn: its result is the outcome). Finished outcomes are kept a while (the newest 20, 30 min), so a repeat answers at once, and an MCP server
+      withdrawn: its result is the outcome). The server answers `{cancelled: true}` only when the withdrawal took; a
+      ticket that had ended another way answers that end, an unanswered one refused `unreviewed` with `unreviewed`:
+      `withdrawn`, `expired` or `timed-out`. `dryRun` with a ticket is refused before the plugin is asked. Finished outcomes are kept a while (the newest 20, 30 min), so a repeat answers at once, and an MCP server
       restart loses nothing. A card whose ticket is not asked about within 2 min of its last pending answer ends
       "withdrawn — the agent stopped waiting"; no card stays up longer than 15 min. One waiting card at a time: a second
       batch is refused at once, naming the waiting ticket (`refused: "waiting"`), and a Figma toast tells the designer
@@ -526,7 +535,9 @@ screens.
     - **Seen live.** Figma refuses the typings' `deprecatedVersion` on a mouse enter or leave trigger (so it is never
       sent: a hover is written with the current behaviour) and an `on_drag` trigger (refused by name). A page with no
       flow gets one ("Flow 1", at the layer's top frame) with its first connection: the reply names it (`flowAdded`)
-      and the op's put-back removes it. One Undo takes back a batch of reactions and flow changes.
+      and the op's put-back removes it. Only that flow is the op's (the page had none, and it starts at the layer's own
+      frame); one another editor adds meanwhile is never taken back. A flow op's put-back undoes only its own frame's
+      entry, and only while it is what the op wrote. One Undo takes back a batch of reactions and flow changes.
     - Not built, each refused by name: `on_drag`, actions that set a variable or a variable mode, conditionals, media actions and
       triggers. A frame's overlay settings (`overlay`: position, background, close on click outside) are read-only to
       plugins in Figma's API, so they stay as the designer sets them.
@@ -635,7 +646,10 @@ screens.
       delete cannot be put back). A delete of only the session's own layers does not wait. On Apply the batch is resolved
       again, as every approved batch is; a layer the designer added inside the deleted one while the card was up goes
       with it.
-    - **Put back (decision 14).** Unchanged: a move is a Change put back with the batch, deletes run last. One Figma
+    - **Put back (decision 14).** Unchanged: a move is a Change put back with the batch, deletes run last, after the
+      batch's last await (a keyed re-send's count of the instances its removals orphan) and every check made after it,
+      the keyed removals' included: a change the designer makes at that await refuses the batch before anything that
+      cannot be brought back runs. One Figma
       refuses partway through the deletes leaves the ones before it gone; the error says so and that the designer's
       Cmd-Z in Figma takes back the whole batch, deletes included (one undo step, decision 16).
     - **Dry run.** The plugin's `writeImpact` answers the batch's moves and deletes against the file as it is, resolved
@@ -705,7 +719,9 @@ screens.
       name (`<name> @<width>`; `--name` and `--width` when renamed, `--url` when the page has moved), writes the tags
       beside the page map (inside the project on disk), runs the three scripts and prints its verdict line (how the
       layers were paired), the probe's match counts and the compare's headline (its notes left out); the compare's report
-      is the verify set's, `design/verify/<Layer>__<id>.report.json`. Its exit is 0 when it passes, 1 when not, or the
+      is the verify set's, `<out>/verify/<Layer>__<id>.report.json` (default `design/capture/verify/`): never in
+      `design/verify`, where a plan's verify reports are found, since it covers only the paired layers and can say pass
+      where the check does not. Its exit is 0 when it passes, 1 when not, or the
       step's that stopped it. It writes nothing to Figma.
     - **Cost.** Nothing goes through `figma_write`: the export is written to disk and the check's answer is about ten
       lines. The schema and the tool's description are unchanged.

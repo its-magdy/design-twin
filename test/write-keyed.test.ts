@@ -23,7 +23,7 @@ console.log("\na spec from disk:");
 {
   const spec = { name: "Card", key: "card", layout: { display: "flex", flexDirection: "column" }, children: [{ text: "Hi", handle: "hi" }] };
   file("card.json", JSON.stringify(spec, null, 2));
-  const r = loadSpecFiles([{ op: "createTree", treeFile: "card.json", page: "Screens" }], inside);
+  const r = loadSpecFiles([{ op: "createTree", treeFile: "card.json", page: "Screens" }], inside, dir);
   check("a path is read into `tree`, and the path is gone", "ops" in r && JSON.stringify(r.ops) === JSON.stringify([{ op: "createTree", page: "Screens", tree: spec }]));
   const inline = [{ op: "createTree" as const, tree: spec, page: "Screens" }];
   const viaPath = "ops" in r ? r.ops : [];
@@ -33,30 +33,49 @@ console.log("\na spec from disk:");
   // The same validation: a bad spec by path is refused with exactly the inline refusal.
   const badSpec = { name: "Card", children: [{ text: "Hi", key: "nested" }], fills: [{ type: "solid", color: "red" }] };
   file("bad.json", JSON.stringify(badSpec));
-  const bad = loadSpecFiles([{ op: "createTree", treeFile: "bad.json" }], inside);
+  const bad = loadSpecFiles([{ op: "createTree", treeFile: "bad.json" }], inside, dir);
   const badOps = "ops" in bad ? bad.ops : [];
   const loadedErr = badOps[0] ? writeOpError(badOps[0], 0) : "not loaded";
   const inlineErr = writeOpError({ op: "createTree", tree: badSpec }, 0);
   check("an invalid spec by path is refused with the inline spec's own refusal", loadedErr !== null && loadedErr === inlineErr && /ops\[0\]\.tree\.fills\[0\]\.color/.test(loadedErr));
 
-  const missing = loadSpecFiles([{ op: "createTree", treeFile: "nope.json" }], inside);
+  const missing = loadSpecFiles([{ op: "createTree", treeFile: "nope.json" }], inside, dir);
   check("a missing file: refused, naming the op and the full path", "error" in missing && missing.error === "ops[0].treeFile: no file at " + path.join(dir, "nope.json"));
   file("broken.json", "{ \"name\": ");
-  const broken = loadSpecFiles([{ op: "createTree", treeFile: "broken.json" }], inside);
-  check("a file that is not JSON: refused, saying so", "error" in broken && broken.error.startsWith("ops[0].treeFile: " + path.join(dir, "broken.json") + " is not valid JSON ("));
-  const both = loadSpecFiles([{ op: "createTree", tree: spec, treeFile: "card.json" }], inside);
+  const broken = loadSpecFiles([{ op: "createTree", treeFile: "broken.json" }], inside, dir);
+  check(`a file that is not JSON: refused, saying so, the parser's text not passed on (${"error" in broken ? broken.error : "read"})`, "error" in broken && broken.error === "ops[0].treeFile: " + path.join(dir, "broken.json") + " is not valid JSON");
+  // A symbolic link inside the directory to a file outside it is refused, nothing of that file read (the server's own
+  // check is by name only); one to a file inside is read. The file outside is not JSON: its text must not come back.
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-keyed-out-"));
+  fs.writeFileSync(path.join(outDir, "secret.txt"), "SECRET_TOKEN=abc123");
+  fs.writeFileSync(path.join(outDir, "outside.json"), JSON.stringify(spec));
+  fs.symlinkSync(path.join(outDir, "secret.txt"), path.join(dir, "leak.json"));
+  fs.symlinkSync(path.join(outDir, "outside.json"), path.join(dir, "outlink.json"));
+  fs.symlinkSync(outDir, path.join(dir, "shared"));
+  fs.symlinkSync(path.join(dir, "card.json"), path.join(dir, "inlink.json"));
+  const leak = loadSpecFiles([{ op: "createTree", treeFile: "leak.json" }], inside, dir);
+  check(`a spec file that is a link to a file outside the directory is refused, nothing of it read (${"error" in leak ? leak.error : "read"})`,
+    "error" in leak && /ops\[0\]\.treeFile: \S*leak\.json leads, through a symbolic link, to .*secret\.txt, outside the directory this server was started in/.test(leak.error) && !leak.error.includes("SECRET"));
+  const outJson = loadSpecFiles([{ op: "createTree", treeFile: "outlink.json" }], inside, dir);
+  check("…and so is one to a valid spec outside (it never reaches the file)", "error" in outJson && /leads, through a symbolic link/.test(outJson.error));
+  const viaDir = loadSpecFiles([{ op: "createTree", treeFile: "shared/outside.json" }], inside, dir);
+  check("…and one under a linked directory", "error" in viaDir && /leads, through a symbolic link, to .*outside\.json/.test(viaDir.error));
+  const inLink = loadSpecFiles([{ op: "createTree", treeFile: "inlink.json" }], inside, dir);
+  check("a link to a file inside the directory is read", "ops" in inLink && JSON.stringify(inLink.ops) === JSON.stringify([{ op: "createTree", tree: spec }]));
+  fs.rmSync(outDir, { recursive: true, force: true });
+  const both = loadSpecFiles([{ op: "createTree", tree: spec, treeFile: "card.json" }], inside, dir);
   check("a path beside an inline spec: refused (one or the other)", "error" in both && /give the spec inline \(`tree`\) or as a path \(`treeFile`\), not both/.test(both.error));
-  const wrongOp = loadSpecFiles([{ op: "patch", nodeId: "1:2", treeFile: "card.json" }], inside);
+  const wrongOp = loadSpecFiles([{ op: "patch", nodeId: "1:2", treeFile: "card.json" }], inside, dir);
   check("a path on an op other than createTree: refused", "error" in wrongOp && /only a createTree op takes a spec from a file/.test(wrongOp.error));
   fs.mkdirSync(path.join(dir, "a-dir"));
-  const isDir = loadSpecFiles([{ op: "createTree", treeFile: "a-dir" }], inside);
+  const isDir = loadSpecFiles([{ op: "createTree", treeFile: "a-dir" }], inside, dir);
   check("a directory: refused", "error" in isDir && /is not a file/.test(isDir.error));
   file("huge.json", " ".repeat(MAX_SPEC_FILE_BYTES + 1));
-  const huge = loadSpecFiles([{ op: "createTree", treeFile: "huge.json" }], inside);
+  const huge = loadSpecFiles([{ op: "createTree", treeFile: "huge.json" }], inside, dir);
   check("a file over the cap: refused before it is read", "error" in huge && /a spec file is at most/.test(huge.error));
   const outside = loadSpecFiles([{ op: "createTree", treeFile: "../x.json" }], (p, what) => { throw new Error(`${what} must stay inside the directory (got ${p})`); });
   check("a path the server refuses (outside its directory): that refusal, verbatim", "error" in outside && outside.error === "ops[0].treeFile must stay inside the directory (got ../x.json)");
-  const untouched = loadSpecFiles([{ op: "createFrame", name: "X" }, { op: "createTree", tree: spec }], inside);
+  const untouched = loadSpecFiles([{ op: "createFrame", name: "X" }, { op: "createTree", tree: spec }], inside, dir);
   check("ops without a path pass through as they are", "ops" in untouched && untouched.ops.length === 2 && untouched.ops[1]?.tree === spec);
   check("over the bridge a path is refused: the MCP server reads it, the plugin never does",
     writeOpError({ op: "createTree", tree: spec, treeFile: "card.json" }, 2) === "`ops[2].treeFile`: a spec path is read by figma_write on the MCP server; send the spec itself as `tree`");
@@ -102,6 +121,23 @@ const at = (s: TreeNodeSpec, ...path: number[]): TreeNodeSpec => {
   for (const i of path) { const c = kidsOf(n)[i]; if (!c) throw new Error("no child " + i); n = c; }
   return n;
 };
+
+console.log("\nx / y that take effect:");
+{
+  const flex = (child: TreeNodeSpec, layout: TreeNodeSpec["layout"] = { display: "flex", flexDirection: "column" }): TreeNodeSpec => ({ key: "p", name: "P", layout, children: [child] });
+  const kid = { name: "Badge", handle: "badge", box: { w: 20, h: 20 }, x: 120, y: 80 } as TreeNodeSpec;
+  const toAbs = planUpdate(old(flex(kid)), flex({ ...kid, absolute: true }));
+  const u = toAbs.updates.find((x) => x.ref === "root/badge");
+  check(`a child taken out of auto-layout (absolute) gets its x / y, unchanged as they are (${JSON.stringify(u?.extras)})`,
+    !!u && ["absolute", "x", "y"].every((f) => u.extras.includes(f as never)));
+  const parentDrop = planUpdate(old(flex(kid)), flex(kid, { mode: "absolute" }));
+  const pu = parentDrop.updates.find((x) => x.ref === "root/badge");
+  check(`a parent's auto-layout dropped: its child's x / y set (${JSON.stringify(pu?.extras)})`, !!pu && pu.extras.includes("x") && pu.extras.includes("y"));
+  const still = planUpdate(old(flex({ ...kid, absolute: true })), flex({ ...kid, absolute: true }));
+  check("x / y that placed the node before and are unchanged: nothing to do", still.updates.length === 0);
+  const noXY = planUpdate(old(flex({ name: "Badge", handle: "badge" })), flex({ name: "Badge", handle: "badge", absolute: true }));
+  check("a node with no x / y taken out of auto-layout: only `absolute`", JSON.stringify(noXY.updates.find((x) => x.ref === "root/badge")?.extras) === JSON.stringify(["absolute"]));
+}
 
 console.log("\nthe plan of a re-send:");
 {

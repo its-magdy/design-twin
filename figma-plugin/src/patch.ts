@@ -26,8 +26,8 @@ import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { checkPatch, isPatchSet, type PatchSet } from "../../bridge/src/patch-spec.ts";
 import { imagePaint } from "./images";
 import { NUMBER_TOKEN_FIELDS, runSummary, textOf, type NumberTokenField, type TreeFill } from "../../bridge/src/tree-spec.ts";
-import { axisProblem, runDeps, solid } from "./tree";
-import { applyRuns, runFontName } from "./text-runs";
+import { runDeps, solid } from "./tree";
+import { applyRuns, axisProblem, runFontName } from "./text-runs";
 import { mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -765,7 +765,7 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
       const style = styleRef !== undefined ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
       consent();
       const f = n.fontName;
-      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, runDeps(t.refs, consent, !t.fontsLater), true);
+      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, { ...runDeps(t.refs, consent, !t.fontsLater), runsAt: "set.runs" }, true);
     }
     if (set.autoResize !== undefined) n.textAutoResize = AUTO_RESIZE[set.autoResize];
   }

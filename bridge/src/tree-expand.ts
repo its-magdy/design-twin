@@ -65,6 +65,14 @@ function copy(v: unknown): unknown {
   return out;
 }
 
+/** The most bytes of fragments (and a component set's base) one spec's expansion copies: far above any screen's
+ *  (500 nodes of a kilobyte each is half a megabyte), far below what would strain the server. */
+export const MAX_EXPANDED_BYTES = 16 * 1024 * 1024;
+/** `v`'s size as JSON, in UTF-16 code units (a bound, not an exact byte count). */
+function jsonBytes(v: unknown): number {
+  try { return JSON.stringify(v).length; } catch { return 0; }
+}
+
 /** `spec` names a fragment or a row table anywhere (a spec without either is passed through untouched). */
 function repeats(v: unknown, depth: number): boolean {
   if (depth > 200) return true; // the walk below reports it
@@ -111,6 +119,25 @@ export function expandTree(spec: unknown, maxNodes: number): Expansion {
   const used = new Set<string>();
   let count = 0;
   let tooMany = false;
+  // What a copy costs, checked BEFORE it is made: its nodes (the cap's) and its bytes. A fragment (or a set's base) is
+  // copied whole each time it is placed, so a big one placed many times would fill memory long before the node cap
+  // stops it (one node of a megabyte placed 500 times is 500 MB).
+  let bytes = 0;
+  let tooBig = false;
+  const sizes = new Map<unknown, { nodes: number; bytes: number }>();
+  const sizeOf = (v: unknown): { nodes: number; bytes: number } => {
+    let got = sizes.get(v);
+    if (!got) { got = { nodes: layersOf(v, []).length, bytes: jsonBytes(v) }; sizes.set(v, got); }
+    return got;
+  };
+  /** Whether copying `v` stays within the caps (it may: nothing is refused yet); sets tooMany / tooBig when not. */
+  const affords = (v: unknown): boolean => {
+    const z = sizeOf(v);
+    if (count + z.nodes > maxNodes) { tooMany = true; return false; }
+    if (bytes + z.bytes > MAX_EXPANDED_BYTES) { tooBig = true; return false; }
+    bytes += z.bytes;
+    return true;
+  };
 
   /** Lay `edits` (a layer name → fields; a null drops the field) over the one layer of `layers` each name matches. */
   const applyEdits = (layers: ReadonlyArray<Record<string, unknown>>, edits: unknown, path: string, of: string, inWhat: string): void => {
@@ -140,7 +167,7 @@ export function expandTree(spec: unknown, maxNodes: number): Expansion {
   /** `n` expanded: the nodes it stands for (a row table stands for several). `path` is where it is in the spec as
    *  written; `stack` the fragments being placed around it (a fragment met again inside itself is a loop). */
   const expand = (n: unknown, path: string, stack: readonly string[], isRoot: boolean): unknown[] => {
-    if (tooMany) return [];
+    if (tooMany || tooBig) return [];
     if (!isObj(n)) return [n];
     if (!isRoot && n.fragments !== undefined) say(path + ".fragments: fragments are defined once, on the spec's root");
     if (isRoot && n.type === "COMPONENT_SET") return variants(n, path, stack);
@@ -177,6 +204,7 @@ export function expandTree(spec: unknown, maxNodes: number): Expansion {
     used.add(name);
     if (n.children !== undefined) say(path + ".children: a fragment's layers come from the fragment; change one with `edits` (its layer name → fields)");
     if (n.rows !== undefined || n.columns !== undefined) say(path + ": `rows` is on an instance (a node with `component`), not on a fragment");
+    if (!affords(fragments[name])) return [];
     const body = copy(fragments[name]);
     if (!isObj(body)) return [];
     if (n.edits !== undefined) applyEdits(layersOf(body, []), n.edits, path + ".edits", "fragment '" + name + "'", "in the fragment");
@@ -249,6 +277,7 @@ export function expandTree(spec: unknown, maxNodes: number): Expansion {
       const dup = seen.get(name);
       if (dup !== undefined) { say(r + ": " + name + " is rows[" + dup + "]'s combination too; each variant needs its own"); return; }
       seen.set(name, i);
+      if (!affords(base)) return;
       const v = copy(base);
       if (!isObj(v)) return;
       put(v, "type", "COMPONENT");
@@ -319,6 +348,7 @@ export function expandTree(spec: unknown, maxNodes: number): Expansion {
 
   const [root] = expand(spec, "tree", [], true);
   if (tooMany) say("tree: more than " + maxNodes + " nodes once its fragments and rows are expanded — send a large screen as several trees");
+  else if (tooBig) say("tree: more than " + MAX_EXPANDED_BYTES + " bytes once its fragments are placed (each place copies the fragment whole) — make the repeated part smaller, or send the screen as several trees");
   for (const name of Object.keys(fragments)) if (!used.has(name)) warnings.push("tree.fragments[" + JSON.stringify(name) + "]: no node uses it, so it is not built");
   return { tree: root === undefined ? {} : root, problems, warnings, labels };
 }

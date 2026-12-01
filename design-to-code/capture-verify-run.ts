@@ -2,7 +2,11 @@
 // decision 25). A captured screen, once written and read back to disk, is checked against the page it was captured from
 // by the verify step's own scripts, run as they are: verify-screen --expect on the export, verify-probe on the page with
 // --tags (each layer's element, from the capture's page map: capture-verify.ts), verify-screen --compare. The report is
-// theirs (design/verify/<Layer>__<id>.report.json); this prints how the layers were paired and the compare's headline.
+// theirs (<out>/verify/<Layer>__<id>.report.json); this prints how the layers were paired and the compare's headline.
+//
+// The verify set is kept under the capture's own --out, never in design/verify: that is where a plan's verify reports are
+// found (verify-locate.ts), and the compare's report of a capture check can say pass where the check does not (a layer
+// the file no longer has leaves the compare no row to fail). The check's own verdict is <out>/<name>@<width>.verify.json.
 //
 // Files: the tags file beside the page map (<out>/<name>@<width>.verify-tags.json); everything else is the verify set's.
 // Writes nothing to Figma.
@@ -26,8 +30,9 @@ export interface VerifyCaptureOptions {
   name?: string | undefined;
   /** --width: the capture's width when the root no longer carries it (default: the root's name, else its width) */
   width?: number | undefined;
-  /** why a file the check reads or writes under the capture's dir leads out of the project on disk (null: it does not) */
-  escapes: (files: string[]) => string | null;
+  /** why a file (or a directory, `dirs`) the check reads or writes under the capture's dir leads out of the project on
+   *  disk (null: it does not) */
+  escapes: (files: string[], dirs?: string[]) => string | null;
   /** --url: where the page is now, when not where it was captured */
   url?: string | undefined;
   timeout: number;
@@ -58,7 +63,10 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   const mapAbs = path.join(o.project, ...mapRel.split("/"));
   const tagsRel = `${o.outRel}/${name}@${width}.verify-tags.json`;
   const tagsAbs = path.join(o.project, ...tagsRel.split("/"));
-  const escaped = o.escapes([mapAbs, tagsAbs]);
+  // the verify set's directory (a new one is named with a trailing "/", as verify-screen --out takes it)
+  const verifyRel = `${o.outRel}/verify/`;
+  const verifyAbs = path.join(o.project, ...o.outRel.split("/"), "verify");
+  const escaped = o.escapes([mapAbs, tagsAbs], [verifyAbs]);
   if (escaped !== null) return fail(`the capture's files must stay inside --project on disk: ${escaped} — nothing checked`);
   if (!fs.existsSync(mapAbs)) return fail(`no page map ${mapRel}: capture the page again (a capture writes one per width; --name and --width name a renamed one), then write and read it back`);
   const m = readJson(mapAbs, isPageMap);
@@ -76,7 +84,7 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
     return p.status !== null && p.status !== 0 ? p.status : 1;
   };
 
-  const expect = bun("verify-screen", ["--expect", exportRel, "--capture"], SCRIPT_MS);
+  const expect = bun("verify-screen", ["--expect", exportRel, "--capture", "--out", verifyRel], SCRIPT_MS);
   // the verify scripts print to stderr; an expectation kept as it was (the same export re-read) is named by its note
   const expected = /^(?:wrote |note {2})(.+?\.expected\.json)(?:$| is byte-identical|: only exportedAt changed)/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
   if (expect.status !== 0 || expected === undefined) return stopped("verify-screen --expect", expect);

@@ -23,7 +23,7 @@ import { cloneEdits, clonePatch } from "../../bridge/src/tree-check.ts";
 import { nearestNames, quoteList } from "../../bridge/src/name-match.ts";
 import { nodeKind, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import type { PatchSet } from "../../bridge/src/patch-spec.ts";
-import { KEY_DATA, SPEC_DATA } from "./keyed-store";
+import { markNode, SPEC_DATA } from "./keyed-store";
 import { resolvePatchNode, type PatchTarget } from "./patch";
 import { patchUses, type Use } from "./tree-refs";
 import { goneFrom, nodeById } from "./node-lookup";
@@ -180,7 +180,7 @@ function at(root: SceneNode, path: readonly number[]): SceneNode | null {
  *  what is in it too: marked as the key's, a re-send that drops the copy would remove it with the copy. */
 export function restamp(n: SceneNode, key: string | null, self: boolean, ours?: ReadonlySet<string>): void {
   if (!self) {
-    n.setPluginData(KEY_DATA, key === null ? "" : key);
+    markNode(n, key === null ? "" : key);
     n.setPluginData(SPEC_DATA, "");
   }
   if (n.type === "INSTANCE" || !("children" in n)) return;
@@ -214,7 +214,7 @@ export function makeCopy(r: CloneTarget, patches: CopyPatch[], strays: SceneNode
   const from = patches.length;
   // Not yet in the tree, so nothing else would take it away: a throw from here on removes it here.
   try {
-    copy.setPluginData(KEY_DATA, "");
+    markNode(copy, "");
     copy.setPluginData(SPEC_DATA, "");
     restamp(copy, null, true);
     if (r.self) patches.push({ target: r.self, node: copy });

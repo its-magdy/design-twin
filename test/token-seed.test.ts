@@ -1014,8 +1014,9 @@ console.log("\nthe files (seed-file.ts):");
   check("a $ref to no file is refused", /\$ref 'nope\.json': no file at/.test(err(load([{ op: "seedTokens", file: "missing.resolver.json" }]))));
   put("tokens.css", ":root { --color-bg: #fff; }");
   check("a CSS file is refused, naming the formats read", /'tokens\.css' is not read \(CSS and native token files lose the '\/' grouping.*tokens\.dtcg\.json.*tokens\.resolver\.json/.test(err(load([{ op: "seedTokens", file: "tokens.css" }]))));
-  put("broken.json", "{");
-  check("a file that is not JSON is refused, naming the formats read", /broken\.json is not valid JSON .*seedTokens reads a DTCG token file/.test(err(load([{ op: "seedTokens", file: "broken.json" }]))));
+  put("broken.json", "SECRET_TOKEN=abc123");
+  check(`a file that is not JSON is refused, naming the formats read, the parser's text (which quotes the file) not passed on (${err(load([{ op: "seedTokens", file: "broken.json" }]))})`,
+    /broken\.json is not valid JSON; seedTokens reads a DTCG token file/.test(err(load([{ op: "seedTokens", file: "broken.json" }]))) && !err(load([{ op: "seedTokens", file: "broken.json" }])).includes("SECRET"));
   put("huge.json", " ".repeat(MAX_SPEC_FILE_BYTES + 1));
   check("a file over the size limit is refused", /huge\.json is \d+ bytes; a token file is at most/.test(err(load([{ op: "seedTokens", file: "huge.json" }]))));
   check("a path outside the directory is refused", /must stay inside the directory/.test(err(load([{ op: "seedTokens", file: "../elsewhere.json" }]))));

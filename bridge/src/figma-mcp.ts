@@ -40,7 +40,7 @@ import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sd
 // The command/reply contract shared with the plugin (commands.ts): every route request below is
 // typed per command from it, so a tool cannot read a reply field the plugin never sends.
 import { componentRootOf } from "./component-spec.ts";
-import { EDITS_OFF_MESSAGE, SOURCE_OPS, WRITE_OP_NAMES, isPending, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
+import { EDITS_OFF_MESSAGE, SOURCE_OPS, WRITE_OP_NAMES, isPending, unreviewedMessage, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
 import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 // TIMEOUTS is the per-command budget table shared with the dtwin CLI. Every EXPORT tool needs a
 // budget well above server-core's 120s default (tuned for ping/getSelection, not for a walk of every
@@ -814,8 +814,14 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
   const review = settings.review;
   const wait = review ? (() => {
     // A source edit: a variable or style edit, a patch or a move the plugin counted followers for (a layer in a main
-    // component), a component re-sent in place.
-    const sourceEdits = steps.filter((s, i) => { const o = ops[i]; return !!o && (o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "move" || o.op === "delete" || o.op === "createTree"))); }).length;
+    // component), a component re-sent in place, a create table that changes a variable or style the file has (the
+    // plugin says which; with no answer from it, any table might).
+    const sourceEdits = steps.filter((s, i) => {
+      const o = ops[i];
+      if (!o) return false;
+      if (o.op === "createVariables" || o.op === "createStyles") return s.invalid === undefined && (!!s.affects || !impact.reply);
+      return o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "setFill" || o.op === "setText" || o.op === "createFrame" || o.op === "createText" || o.op === "move" || o.op === "delete" || o.op === "createTree"));
+    }).length;
     const ids = new Set<string>();
     let follows = 0;
     // A delete the plugin counted: the layers it takes that this session did not create (each counts, and any makes the
@@ -884,8 +890,11 @@ async function readImpact(ops: WriteOp[], a: { client?: string | undefined } | u
   // So does a keyed spec: only the file knows which of its layers a re-send changes (the review's count).
   // So does a rule: only the file knows what it matches.
   // So does a move or a delete: only the file knows whether it may go, and what a delete takes (and whose it is).
-  if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || o.op === "move" || o.op === "delete" || (o.op === "createTree" && (componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string"))))) return { asked: false, reply: null, why: "" };
-  // Only a patch (or a move) that changes a main component is a source edit: the plugin says which, so every patch asks.
+  // So does a legacy setFill / setText, or a createFrame / createText into a parent: only the file knows whether the layer
+  // is in a main component (a source edit, as the same change by patch is).
+  if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || o.op === "move" || o.op === "delete" || o.op === "setFill" || o.op === "setText" || ((o.op === "createFrame" || o.op === "createText") && !!o.parentId)
+    || (o.op === "createTree" && (componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string"))))) return { asked: false, reply: null, why: "" };
+  // Only a patch (or a move, a fill, a text) that changes a main component is a source edit: the plugin says which, so every patch asks.
   try {
     const p = pluginPresence(await route.listClients(), a && a.client);
     if (p.kind !== "one") return { asked: true, reply: null, why: p.kind === "none" ? "no plugin is connected" : "several plugins are connected; name one with `client`" };
@@ -1009,12 +1018,22 @@ registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   },
   guarded(async (a, extra) => {
+    // The hold is the call's, from when it arrived: what this server spends first (reading files, checking the batch)
+    // comes off it, so the first answer stays under the client's own limit for a tool call.
+    const arrived = Date.now();
+    const holdLeft = (): number => Math.max(0, REVIEW_HOLD - (Date.now() - arrived));
     if (a.ticket !== undefined) {
       if (a.ops !== undefined) return errorResult("Send either `ops` (a new batch) or `ticket` (a write already waiting for the designer), not both. Nothing was changed.");
-      const sent = await ask("writeTicket", { ticket: a.ticket, holdMs: REVIEW_HOLD, ...(a.cancel ? { cancel: true } : {}) }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
+      // A dry run previews a batch; it never asks about, or withdraws, a write that waits.
+      if (a.dryRun) return errorResult("`dryRun` previews a batch (`ops`); it does not act on a `ticket`. Leave `dryRun` out to ask about the waiting write (or, with `cancel: true`, to withdraw it). Nothing was changed.");
+      const sent = await ask("writeTicket", { ticket: a.ticket, holdMs: holdLeft(), ...(a.cancel ? { cancel: true } : {}) }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
       const seeds = ticketSeeds.get(a.ticket) || [];
-      // A withdrawal that took: say so plainly (it is what was asked, not a failure).
-      if (a.cancel && !isPending(sent) && sent.refused === "unreviewed") return textResult({ cancelled: true, ticket: a.ticket, note: sent.error || "Withdrawn. Nothing in the file was changed." });
+      // A withdrawal that took: say so plainly (it is what was asked, not a failure). Only a withdrawal: a write that had
+      // ended another way (expired, out of time) is answered as that end. A plugin built before `unreviewed` says it by
+      // its sentence.
+      if (a.cancel && !isPending(sent) && sent.refused === "unreviewed" && (sent.unreviewed === "withdrawn" || (sent.unreviewed === undefined && sent.error === unreviewedMessage("withdrawn", 0)))) {
+        return textResult({ cancelled: true, ticket: a.ticket, note: sent.error || "Withdrawn. Nothing in the file was changed." });
+      }
       return writeAnswer(sent, seeds);
     }
     if (a.cancel) return errorResult("`cancel` withdraws a write waiting for review: send it with that write's `ticket`.");
@@ -1042,7 +1061,7 @@ registerTool(
     // The write's own budget (TIMEOUTS.write): the hold for the designer's review plus the batch itself. The plugin
     // answers within the hold either way — the result, or `{pending, ticket}` with the card still up — so ending this
     // call (the agent's cancel) does not withdraw the card: only {ticket, cancel} does, or the agent not asking again.
-    const sent = await ask("write", { ops, ...(images ? { images } : {}), holdMs: REVIEW_HOLD }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
+    const sent = await ask("write", { ops, ...(images ? { images } : {}), holdMs: holdLeft() }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
     return writeAnswer(sent, seeds);
   })
 );

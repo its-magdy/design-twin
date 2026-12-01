@@ -393,6 +393,22 @@ list of merged PRs.
   the batch with it, and a created layer that is gone by the end of a put-back (taken back with another, or deleted)
   is never listed as applied or said to stay. "Allow edits" turned off before a refused put-back is tried again is said,
   instead of a reason that may no longer be true.
+- Review fixes to the write plane. A `treeFile` spec is read like a token file: a symbolic link out of the project is
+  refused, and neither file's JSON parse error is quoted back. A `createVariables` / `createStyles` row (and a
+  `seedTokens` file) that gives a variable or style the file has another value waits for the designer, as
+  `setVariable` / `setStyle` do, with what follows it counted (one walk of the file for all of a table's changed rows); so do a `setFill` / `setText` of a main component's
+  layer and a `createFrame` / `createText` made inside one, as the same `patch` does. A keyed re-send never matches or
+  removes a copy the designer made of one of its layers (each keyed layer's stamp now records its own node id; one an
+  earlier build stamped without an id is left in place and listed in `notRemoved`, and stays without one when the batch
+  is put back). A failed batch's put-back takes
+  back only its own flow, never one another editor added. A batch runs no delete until every wait and check is done. A
+  keyed child made `absolute` lands at its spec's x and y. A rich-text run's variable-font axes are checked once its
+  font is known, after a variable edit too. `figma_write {ticket, dryRun}` is refused instead of acting on the ticket,
+  and a cancel says it withdrew the write only when it did (the reply carries `unreviewed`: `withdrawn`, `expired` or
+  `timed-out`). A write's ~45 s hold now counts from when the call arrived. The verifier identifies an `<img>` by the
+  bytes the browser painted in the pass it measures. `capture-page --verify` writes its verify set under its `--out`
+  (`design/capture/verify/`), never in `design/verify`. A fragment placed many times is refused before it is copied
+  past the node cap or 16 MB.
 
 ### Deprecated
 

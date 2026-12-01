@@ -8,7 +8,7 @@
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import type { OpRead } from "../../bridge/src/review-card.ts";
 import { countLayers } from "../../bridge/src/review-policy.ts";
-import { followersOf, mainComponentOf, type StyleTarget, type VariableTarget } from "./sources";
+import { followersOf, followersOfMany, mainComponentOf, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
 import type { TreeTarget } from "./tree";
 import { Canvas, landing, pageHolding } from "./places";
 import { changedBy } from "./keyed";
@@ -20,6 +20,7 @@ import type { DeleteTarget, MoveTarget } from "./structure";
 import { createdThisSession } from "./session";
 import { componentHolding, layersDeletedWith, movedComponents } from "./structure";
 import { errMsg } from "./util";
+import { updatedSources, type CreateResolution } from "./creates";
 import { nodeById } from "./node-lookup";
 
 /** The resolved batch, as writes.ts resolveBatch has it. */
@@ -33,6 +34,8 @@ export interface ResolvedTargets {
   deletes: ReadonlyMap<number, DeleteTarget>;
   variables: ReadonlyMap<number, VariableTarget>;
   styles: ReadonlyMap<number, StyleTarget>;
+  /** the create tables (absent: the batch has none) */
+  creates?: Pick<CreateResolution, "targets" | "refs">;
 }
 
 /** The most layer ids one op keeps for Show me (the count beyond is said, not selected). */
@@ -147,12 +150,14 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     let counted: string[] | undefined;
     // Each source it follows adds its followers (a move between two main components follows both), each once.
     const followed = new Set<string>();
-    const follow = async (from: Parameters<typeof followersOf>[0]): Promise<void> => {
+    const add = (f: Set<string>): void => {
       source = true;
-      const f = await followersOf(from, warn);
       for (const id of f) { if (followed.has(id)) continue; followed.add(id); ids.push(id); if (counted) counted.push(id); }
-      read.follows = countLayers(followed, createdThisSession);
+      // Every follower, this session's own included: the line says what uses the source, as the dry run and Show me
+      // do. Only the batch's layer count (`layers`, below) leaves this session's layers out.
+      read.follows = followed.size;
     };
+    const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, warn)); };
     try {
       switch (op.op) {
         case "patch": {
@@ -209,6 +214,10 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             const first = Array.isArray(paints) ? paints[0] as { color?: string } | undefined : undefined;
             read.old = { fill: first && first.color ? first.color : Array.isArray(paints) && !paints.length ? "none" : "mixed" };
           }
+          // A layer of a main component (or the component itself): its instances change too, a source edit as the same
+          // change sent as a patch is.
+          const main = mainComponentOf(n);
+          if (main) { read.component = main.name; await follow({ component: main }); }
           break;
         }
         case "setVariableMode":
@@ -288,7 +297,13 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
         case "createFrame":
         case "createText": {
           const p = op.parentId ? await nodeById(op.parentId) : null;
-          if (p && p.type !== "PAGE" && p.type !== "DOCUMENT") { read.parent = p.name; ids.push(p.id); }
+          if (p && p.type !== "PAGE" && p.type !== "DOCUMENT") {
+            read.parent = p.name; ids.push(p.id);
+            // Made inside a main component: a layer its instances gain too, a source edit (as a move into one is). Only
+            // the followers are counted (the parent itself does not change).
+            const main = mainComponentOf(p);
+            if (main) { read.component = main.name; counted = []; await follow({ component: main }); }
+          }
           // A frame lands at 0,0 in its parent, its size given or Figma's 100 (writes.ts). A text's size is its font's:
           // known only once built, so it is not counted.
           const into = op.parentId ? p : figma.currentPage;
@@ -333,12 +348,20 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           }
           break;
         }
-        // A create table makes new names and updates the ones the file has; its line says so. It reads nothing here: what
-        // follows an updated variable or style is not counted (the policy's source edits are setVariable, setStyle and a
-        // patch of a main component).
+        // A create table makes new names and updates the ones the file has. An existing variable or style it gives
+        // another value is a source edit, as setVariable and setStyle are: its followers are counted, and the batch waits.
+        // A row that only matches what the file has changes nothing and follows nothing.
         case "createVariables":
-        case "createStyles":
+        case "createStyles": {
+          const ct = t.creates ? t.creates.targets.get(i) : undefined;
+          if (!ct || !t.creates) break;
+          const changed = updatedSources(ct, t.creates.refs);
+          if (!changed.length) break;
+          read.updates = changed.slice(0, 3).map((c) => "'" + ("variable" in c ? c.variable.name : c.style.name) + "'").join(", ") + (changed.length > 3 ? " and " + (changed.length - 3) + " more" : "");
+          // One walk of the file for all the changed rows, not one per row.
+          for (const f of await followersOfMany(changed, warn)) add(f);
           break;
+        }
         default: {
           const never: never = op.op;
           void never;
@@ -354,7 +377,8 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
   const changed: string[] = [];
   ops.forEach((o, i) => {
     const op = list[i];
-    if (!op || op.op === "createFrame" || op.op === "createText") return;
+    if (!op) return;
+    if ((op.op === "createFrame" || op.op === "createText") && !o.counted) return;
     for (const id of o.counted || o.ids) changed.push(id);
   });
   return { ops, layers: countLayers(changed, createdThisSession), sourceEdits: ops.filter((o) => o.source).length, warnings };

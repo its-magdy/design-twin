@@ -581,7 +581,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // The designer's review (review.ts, spec decision 18): decided here, once the whole batch resolved (a batch that would
   // be refused never puts a card up) and before anything touches the file (the images and library imports below included).
   if (mode === "submit" && list.length) {
-    const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles });
+    const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates });
     out.layers = reads.layers;
     const bulkByRule = rules.targets.size > 0;
     const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
@@ -781,6 +781,16 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
     for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
   }
+  // A variant dropped from a set's table: its instances lose their main component (said, not refused). Counted for every
+  // re-send first: those are the batch's last awaits, and the designer can change the file at any of them (node-lookup.ts).
+  // So every await comes before every check below, and every check before the first delete or removal: nothing that
+  // cannot be brought back runs until the whole batch has been checked against the file as it is then.
+  const orphans = new Map<number, string[]>();
+  for (const [i, t] of trees.targets) {
+    const op = list[i];
+    if (!op || !t.update) continue;
+    try { orphans.set(i, await orphanWarnings(removalsOf(t.update))); } catch (e) { return fail(i, op, e); }
+  }
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails
   // must fail while the batch can still be put back whole.
   for (const [i, t] of structure.deletes) {
@@ -801,11 +811,15 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   if (firstDelete !== undefined && firstDeleteOp) {
     try { checkDeleteLimit(structure.deletes.values()); } catch (e) { return fail(firstDelete, firstDeleteOp, e); }
   }
-  // …and so is every node a keyed re-send removes (it must still hold only what its key built), before any delete runs.
+  // …and so is every node a keyed re-send removes (the result it updates still in the document, and each node it removes
+  // still holding only what its key built), before any delete runs. Nothing awaits from here to the last removal.
   for (const [i, t] of trees.targets) {
     const op = list[i];
     if (!op || !t.update) continue;
-    try { for (const n of removalsOf(t.update)) checkRemoval(t.update, n); } catch (e) { return fail(i, op, e); }
+    try {
+      stillInDocument(t.update.root);
+      for (const n of removalsOf(t.update)) checkRemoval(t.update, n);
+    } catch (e) { return fail(i, op, e); }
   }
   for (const [i, t] of structure.deletes) {
     const op = list[i];
@@ -831,24 +845,6 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const lost = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
     return lost.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost.join(", ") } : r;
   };
-  // A variant dropped from a set's table: its instances lose their main component (said, not refused). Counted for every
-  // re-send first: those are the batch's last awaits, and the designer can change the file at any of them (node-lookup.ts),
-  // so what the removals hold is checked again after them, right before the first removal: the result each re-send
-  // updates is still in the document, and each node it removes still holds only what its key built.
-  const orphans = new Map<number, string[]>();
-  for (const [i, t] of trees.targets) {
-    const op = list[i];
-    if (!op || !t.update) continue;
-    try { orphans.set(i, await orphanWarnings(removalsOf(t.update))); } catch (e) { return lostWith(i, op, e); }
-  }
-  for (const [i, t] of trees.targets) {
-    const op = list[i];
-    if (!op || !t.update) continue;
-    try {
-      stillInDocument(t.update.root);
-      for (const n of removalsOf(t.update)) checkRemoval(t.update, n);
-    } catch (e) { return lostWith(i, op, e); }
-  }
   for (const [i, t] of trees.targets) {
     const op = list[i];
     if (!op || !t.update) continue;

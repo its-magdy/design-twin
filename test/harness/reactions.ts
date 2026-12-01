@@ -10,6 +10,7 @@ import type { Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
 type World = Awaited<ReturnType<typeof treeWorld>>;
+type ProtoWorld = Awaited<ReturnType<typeof protoWorld>>;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 /** Page 1 (current) holds the fixtures "Existing A" (1:1) and "Existing B" (1:2), then: "Home" (a "Sign in" button, a
@@ -236,5 +237,54 @@ export const cases: Case[] = [{
     w.trap.delete("characters");
     ok(`[PROTO-AUTOFLOW] the batch failed and put back the reactions and the flow Figma added (got ${JSON.stringify(r)}, flows ${JSON.stringify(pageOf(w, "Page 1").flowStartingPoints)})`,
       !r.ok && reactionsOf(w.byId(w.h.btn ?? "")).length === 0 && (pageOf(w, "Page 1").flowStartingPoints as unknown[]).length === 0);
+  },
+}, {
+  name: "a batch put back takes back only its own flows: one another editor added meanwhile stays",
+  async run() {
+    // A flow another editor adds on Page 1 while Figma takes the reactions (the plugin awaits it).
+    const theirs = (w: ProtoWorld): void => {
+      w.hooks.onReactions = async () => {
+        const pg = pageOf(w, "Page 1");
+        pg.flowStartingPoints = Object.freeze([...(pg.flowStartingPoints as Array<{ nodeId: string; name: string }>), { nodeId: w.h.menu ?? "", name: "Theirs" }]);
+        w.hooks.onReactions = undefined;
+      };
+    };
+    const flows = (w: ProtoWorld): string => JSON.stringify(pageOf(w, "Page 1").flowStartingPoints);
+    const link = (w: ProtoWorld): WriteOp => ({ op: "setReactions", nodeId: w.h.btn ?? "", reactions: [{ actions: [{ type: "node", destination: "Details" }] }] });
+    const failing = (w: ProtoWorld): WriteOp => ({ op: "patch", nodeId: w.h.footer ?? "", set: { text: "v2" } });
+
+    const a = await protoWorld();
+    theirs(a);
+    a.trap.add("characters");
+    const ra = await write(a, [link(a), failing(a)]);
+    a.trap.delete("characters");
+    ok(`[PROTO-ROLLBACK] a flow another editor added during setReactions is not taken for Figma's own, and stays when the batch is put back (${flows(a)})`,
+      !ra.ok && reactionsOf(a.byId(a.h.btn ?? "")).length === 0 && flows(a) === JSON.stringify([{ nodeId: a.h.menu, name: "Theirs" }]));
+
+    const b = await protoWorld();
+    theirs(b);
+    b.trap.add("characters");
+    const rb = await write(b, [{ op: "setFlowStart", nodeId: b.h.home ?? "", name: "Main" }, link(b), failing(b)]);
+    b.trap.delete("characters");
+    ok(`[PROTO-ROLLBACK] setFlowStart put back removes only its own flow, not one added after it (${flows(b)})`,
+      !rb.ok && flows(b) === JSON.stringify([{ nodeId: b.h.menu, name: "Theirs" }]));
+
+    const c = await protoWorld();
+    await write(c, [{ op: "setFlowStart", nodeId: c.h.home ?? "", name: "Main" }]);
+    theirs(c);
+    c.trap.add("characters");
+    const rc = await write(c, [{ op: "setFlowStart", nodeId: c.h.home ?? "", name: "Renamed" }, link(c), failing(c)]);
+    c.trap.delete("characters");
+    ok(`[PROTO-ROLLBACK] a rename put back renames only its own flow back (${flows(c)})`,
+      !rc.ok && flows(c) === JSON.stringify([{ nodeId: c.h.home, name: "Main" }, { nodeId: c.h.menu, name: "Theirs" }]));
+
+    const d = await protoWorld();
+    await write(d, [{ op: "setFlowStart", nodeId: d.h.home ?? "", name: "Main" }, { op: "setFlowStart", nodeId: d.h.details ?? "", name: "Browse" }]);
+    theirs(d);
+    d.trap.add("characters");
+    const rd = await write(d, [{ op: "clearFlowStart", nodeId: d.h.home ?? "" }, link(d), failing(d)]);
+    d.trap.delete("characters");
+    ok(`[PROTO-ROLLBACK] a clear put back brings its flow back at its place, the other editor's kept (${flows(d)})`,
+      !rd.ok && flows(d) === JSON.stringify([{ nodeId: d.h.home, name: "Main" }, { nodeId: d.h.details, name: "Browse" }, { nodeId: d.h.menu, name: "Theirs" }]));
   },
 }];

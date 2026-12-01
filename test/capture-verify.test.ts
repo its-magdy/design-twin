@@ -270,9 +270,9 @@ async function e2e(): Promise<void> {
 
   const run = await bun("capture-page", ["--verify", rel], project);
   console.log(run.stdout.trim().split("\n").map((l) => "    | " + l).join("\n"));
-  const first = reportOf(path.join(project, "design", "verify"), "orders__1280__9_1");
+  const first = reportOf(path.join(project, "design", "capture", "verify"), "orders__1280__9_1");
   check(`--verify: a page shorter than the viewport, written as the capture made it, passes: its root is the canvas, the window's height (exit ${run.status}; ${run.stderr.slice(0, 400)}; ${JSON.stringify(first?.deltas)})`, run.status === 0 && /^PASS — 'orders @1280' \(9:1\) against http/m.test(run.stdout) && /^compare: PASS/m.test(run.stdout));
-  const verifyDir = path.join(project, "design", "verify");
+  const verifyDir = path.join(project, "design", "capture", "verify");
   const measured = fs.existsSync(verifyDir) ? fs.readdirSync(verifyDir).find((f) => f.endsWith(".measured.json")) : undefined;
   const m = measured ? readJson(path.join(verifyDir, measured)) as Measured : null;
   const frames = walk(root).filter((x) => x.type === "FRAME").map((x) => x.id);
@@ -290,7 +290,7 @@ async function e2e(): Promise<void> {
   const tallFile = path.join(dir, "tall @1280__8_1.json");
   fs.writeFileSync(tallFile, JSON.stringify(tallExp));
   const tallRun = await bun("capture-page", ["--verify", path.relative(project, tallFile)], project);
-  const tallMFile = path.join(project, "design", "verify", "tall__1280__8_1.measured.json");
+  const tallMFile = path.join(project, "design", "capture", "verify", "tall__1280__8_1.measured.json");
   const tallM = fs.existsSync(tallMFile) ? readJson(tallMFile) as Measured : null;
   check(`a page taller than the viewport, with <body>'s default margin, passes: its root <html> by its tag (exit ${tallRun.status}; ${capTall.stderr.slice(0, 200)}${tallRun.stdout.slice(0, 600)}${tallRun.stderr.slice(0, 600)})`,
     tallRun.status === 0 && tallM !== null && tallM.nodes.some((x) => x.nodeId === "8:1" && x.matchedBy === "tag") && /^PASS — /m.test(tallRun.stdout));
@@ -301,9 +301,9 @@ async function e2e(): Promise<void> {
   const partFile = path.join(dir, "part @1280__7_1.json");
   fs.writeFileSync(partFile, JSON.stringify(writtenExport(partSpec, { x: 7000, y: 0 }, "7:")));
   const partRun = await bun("capture-page", ["--verify", path.relative(project, partFile)], project);
-  const partMFile = path.join(project, "design", "verify", "part__1280__7_1.measured.json");
+  const partMFile = path.join(project, "design", "capture", "verify", "part__1280__7_1.measured.json");
   const partM = fs.existsSync(partMFile) ? readJson(partMFile) as Measured : null;
-  check(`a --root capture passes, its root the element captured, by its tag (exit ${partRun.status}; ${capPart.stderr.slice(0, 200)}${JSON.stringify(reportOf(path.join(project, "design", "verify"), "part__1280__7_1")?.deltas)})`,
+  check(`a --root capture passes, its root the element captured, by its tag (exit ${partRun.status}; ${capPart.stderr.slice(0, 200)}${JSON.stringify(reportOf(path.join(project, "design", "capture", "verify"), "part__1280__7_1")?.deltas)})`,
     partRun.status === 0 && partM !== null && partM.nodes.some((x) => x.nodeId === "7:1" && x.matchedBy === "tag") && /^PASS — /m.test(partRun.stdout));
 
   // the file differs from the page: a card's fill changed after the write
@@ -327,6 +327,11 @@ async function e2e(): Promise<void> {
   fs.writeFileSync(expFile, JSON.stringify(exp));
   const removed = await bun("capture-page", ["--verify", rel], project);
   check(`a layer removed in the file: no pass, said where (exit ${removed.status}; ${removed.stdout.split("\n")[0] ?? ""})`, removed.status === 1 && /the spec has 1 layer inside, the file 0/.test(removed.stdout) && /^NOT A PASS/m.test(removed.stdout));
+  // The compare's report there says pass (it has no row for the layer that went), so a capture check's verify set is kept
+  // out of design/verify, where a plan's verify reports are found (verify-locate.ts): it is never read as a screen's.
+  const planVerify = path.join(project, "design", "verify");
+  check(`a capture check writes no verify set in design/verify (plan evidence): its own is under the capture's --out (${fs.existsSync(planVerify) ? fs.readdirSync(planVerify).join(", ") : "none"})`,
+    !(fs.existsSync(planVerify) && fs.readdirSync(planVerify).some((f) => f.endsWith(".report.json"))) && reportOf(path.join(project, "design", "capture", "verify"), "orders__1280__9_1") !== null);
   const vfile = path.join(project, "design", "capture", "orders@1280.verify.json");
   const vdoc = fs.existsSync(vfile) ? readJson(vfile) as { verdict?: string; compare?: { verdict?: string } } : null;
   check(`…its verdict on disk says so, beside the compare's of the paired layers (${JSON.stringify(vdoc)})`, vdoc !== null && vdoc.verdict === "fail (the file and the capture part)" && typeof vdoc.compare?.verdict === "string");
@@ -351,7 +356,7 @@ async function e2e(): Promise<void> {
   const styledFile = path.join(dir, "styled @1280__5_1.json");
   fs.writeFileSync(styledFile, JSON.stringify(styledExp));
   const styled = await bun("capture-page", ["--verify", path.relative(project, styledFile)], project);
-  const styledR = reportOf(path.join(project, "design", "verify"), "styled__1280__5_1");
+  const styledR = reportOf(path.join(project, "design", "capture", "verify"), "styled__1280__5_1");
   const styledBg = styledR?.deltas?.find((d) => d.nodeId === "5:1" && d.field === "background");
   check(`a page whose CSS selects on data-dt-node is never restyled by the check: the red frame is not passed, the page measured as it draws (exit ${styled.status}; ${JSON.stringify(styledBg)})`,
     styled.status === 1 && styledBg !== undefined && styledBg.actual !== "#ff0000ff");
@@ -363,7 +368,7 @@ async function e2e(): Promise<void> {
   const staleFile = path.join(dir, "stale @1280__4_1.json");
   fs.writeFileSync(staleFile, JSON.stringify(writtenExport(staleSpec, { x: 11000, y: 0 }, "4:")));
   const stale = await bun("capture-page", ["--verify", path.relative(project, staleFile)], project);
-  const staleMFile = path.join(project, "design", "verify", "stale__1280__4_1.measured.json");
+  const staleMFile = path.join(project, "design", "capture", "verify", "stale__1280__4_1.measured.json");
   const staleM = fs.existsSync(staleMFile) ? readJson(staleMFile) as { nodes: Array<{ nodeId: string; matchedBy?: string; selector?: string; styles?: { tag?: string } }> } : null;
   const header = staleM?.nodes.find((x) => x.nodeId === "4:2");
   check(`a page's own tag naming a layer's id on another element is not read: that layer is measured on its own element and passes (exit ${stale.status}; ${JSON.stringify(header)})`,
@@ -372,7 +377,7 @@ async function e2e(): Promise<void> {
   // the page changed since the capture (a card's path names nothing now): those layers are not looked for elsewhere
   fs.writeFileSync(expFile, JSON.stringify(writtenExport(spec)));
   const shifted = await bun("capture-page", ["--verify", rel, "--url", base + "shifted"], project);
-  const shiftedM = readJson(path.join(project, "design", "verify", "orders__1280__9_1.measured.json")) as Measured & { notMeasured?: Array<{ nodeId: string; why: string }> };
+  const shiftedM = readJson(path.join(project, "design", "capture", "verify", "orders__1280__9_1.measured.json")) as Measured & { notMeasured?: Array<{ nodeId: string; why: string }> };
   check(`the page changed since the capture: the layers whose element is gone are not measured, no pass (exit ${shifted.status}; ${shifted.stdout.split("\n")[0] ?? ""})`,
     shifted.status === 1 && /^NOT A PASS/m.test(shifted.stdout) && /whose element the page no longer has/.test(shifted.stdout) &&
     (shiftedM.notMeasured ?? []).some((x) => /names no element on the page now/.test(x.why)));
@@ -383,7 +388,7 @@ async function e2e(): Promise<void> {
   const marginFile = path.join(dir, "margin @1280__2_1.json");
   fs.writeFileSync(marginFile, JSON.stringify(writtenExport(marginSpec, { x: 15000, y: 0 }, "2:")));
   const margin = await bun("capture-page", ["--verify", path.relative(project, marginFile)], project);
-  check(`an <html> with a margin: passes, positions from the document's origin (exit ${margin.status}; ${JSON.stringify(reportOf(path.join(project, "design", "verify"), "margin__1280__2_1")?.deltas)})`,
+  check(`an <html> with a margin: passes, positions from the document's origin (exit ${margin.status}; ${JSON.stringify(reportOf(path.join(project, "design", "capture", "verify"), "margin__1280__2_1")?.deltas)})`,
     margin.status === 0 && /^PASS — /m.test(margin.stdout));
 
   // a CSS family the browser lacks: measured by the font it drew (as the capture wrote it), not the missing one
@@ -392,8 +397,8 @@ async function e2e(): Promise<void> {
   const fontFile = path.join(dir, "font @1280__1_1.json");
   fs.writeFileSync(fontFile, JSON.stringify(writtenExport(fontSpec, { x: 17000, y: 0 }, "1:")));
   const fontRun = await bun("capture-page", ["--verify", path.relative(project, fontFile)], project);
-  const fontM = readJson(path.join(project, "design", "verify", "font__1280__1_1.measured.json")) as Measured;
-  check(`a CSS family the browser lacks: the texts are measured by the font drawn, and pass (exit ${fontRun.status}; ${JSON.stringify(reportOf(path.join(project, "design", "verify"), "font__1280__1_1")?.deltas?.slice(0, 2))})`,
+  const fontM = readJson(path.join(project, "design", "capture", "verify", "font__1280__1_1.measured.json")) as Measured;
+  check(`a CSS family the browser lacks: the texts are measured by the font drawn, and pass (exit ${fontRun.status}; ${JSON.stringify(reportOf(path.join(project, "design", "capture", "verify"), "font__1280__1_1")?.deltas?.slice(0, 2))})`,
     fontRun.status === 0 && (fontM.notes ?? []).some((x) => /measured by the font Chromium drew them with/.test(x)));
 
   // --project through a symlink (the MCP server names the export by its real path: /tmp is /private/tmp on macOS) — a
@@ -412,7 +417,7 @@ async function e2e(): Promise<void> {
   const sizedFile = path.join(dir, "sized @1280__3_1.json");
   fs.writeFileSync(sizedFile, JSON.stringify(writtenExport(sizedSpec, { x: 13000, y: 0 }, "3:")));
   const sized = await bun("capture-page", ["--verify", path.relative(project, sizedFile)], project);
-  check(`--root html on a sized <html>: measured as that element, passes (exit ${sized.status}; ${capHtml.stderr.slice(0, 200)}${JSON.stringify(reportOf(path.join(project, "design", "verify"), "sized__1280__3_1")?.deltas)})`,
+  check(`--root html on a sized <html>: measured as that element, passes (exit ${sized.status}; ${capHtml.stderr.slice(0, 200)}${JSON.stringify(reportOf(path.join(project, "design", "capture", "verify"), "sized__1280__3_1")?.deltas)})`,
     sized.status === 0 && sizedSpec.box?.h === 300);
 }
 

@@ -324,6 +324,26 @@ export const cases: Case[] = [{
     const doubling: Record<string, unknown> = { f0: { text: "leaf" } };
     for (let i = 1; i <= 12; i++) doubling["f" + i] = { children: [{ use: "f" + (i - 1) }, { use: "f" + (i - 1) }] };
     ok("[FRAG] a spec that expands past the node cap is refused", checkTree({ fragments: doubling, children: [{ use: "f12" }] }).problems.some((p) => /more than 500 nodes once its fragments and rows are expanded/.test(p)));
+    // A big fragment placed many times is refused before it is copied past the caps: by its bytes (one node of 1 MB placed
+    // 400 times stays under the node cap, and would copy 400 MB), and by its nodes (a 300-node fragment placed twice).
+    const big = { fragments: { blob: { text: "x".repeat(1_000_000) } }, children: Array.from({ length: 400 }, () => ({ use: "blob" })) };
+    const heapBefore = process.memoryUsage().heapUsed;
+    const t0 = Date.now();
+    const bigCheck = checkTree(big).problems;
+    const grew = process.memoryUsage().heapUsed - heapBefore;
+    ok(`[FRAG] a 1 MB fragment placed 400 times is refused by the bytes it would copy, quickly (${Date.now() - t0} ms, heap +${Math.round(grew / 1e6)} MB; ${JSON.stringify(bigCheck.slice(0, 1)).slice(0, 160)})`,
+      bigCheck.some((p) => /bytes once its fragments are placed/.test(p)) && grew < 200e6);
+    // Each copy of the fragment is counted: one of its layers has a field only a copy reads (its JSON, which sizes the
+    // fragment, comes from a toJSON the copy does not see). Placed twice, a 300-node fragment is copied once: the second
+    // place is refused by the node cap before it is copied, not after.
+    let copies = 0;
+    const counted: Record<string, unknown> = { name: "c0" };
+    Object.defineProperty(counted, "opacity", { enumerable: true, get: () => { copies++; return 0.5; } });
+    Object.defineProperty(counted, "toJSON", { enumerable: false, value: () => ({ name: "c0", opacity: 0.5 }) });
+    const wide = { fragments: { grid: { children: [counted, ...Array.from({ length: 299 }, (_, i) => ({ name: "c" + (i + 1) }))] } }, children: [{ use: "grid" }, { use: "grid" }] };
+    const wideCheck = checkTree(wide).problems;
+    ok(`[FRAG] a 300-node fragment placed twice is refused by the node cap before its second copy (${copies} copies)`,
+      wideCheck.some((p) => /more than 500 nodes once its fragments and rows are expanded/.test(p)) && copies === 1);
 
     // A keyed spec built from fragments re-sends like a spelled-out one: unchanged, then one edit changes one text.
     const keyed = (v: string): Record<string, unknown> => ({ key: "frag", fragments, layout: { display: "flex", flexDirection: "column" }, children: [{ use: "row", edits: { Label: { text: v } } }, { use: "row" }] });

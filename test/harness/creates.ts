@@ -447,4 +447,108 @@ export const cases: Case[] = [{
     ok("[DRY] the preview's sentence names the collection, the modes, the counts and an example row", preview.effect === "creates"
       && /^collection 'Tokens' \(modes 'Light', 'Dark'\): 7 variables \(4 color, 1 number, 1 string, 1 boolean\), e\.g\. 'color\/bg' = alias of 'gray\/0' \/ alias of 'gray\/900'/.test(preview.change ?? ""));
   },
+}, {
+  name: "a create table that gives an existing variable or style another value is a source edit: it waits, its followers counted; one that matches the file does not",
+  async run() {
+    const w = await createWorld();
+    await w.allowEdits();
+    // A layer bound to brand/primary (through brand/accent too) and one using the paint style Primary.
+    const bound: FakeNode = { id: "8:9", type: "RECTANGLE", name: "Bound", boundVariables: { opacity: alias(w.primary.id) } };
+    const pg: FakeNode = { id: "0:99", type: "PAGE", name: "Tokens in use", children: [bound], loadAsync: async () => {}, findAll: (keep: (x: FakeNode) => boolean) => [bound].filter(keep) };
+    bound.parent = pg;
+    w.figma.root.children = [...(w.figma.root.children ?? []), pg];
+    w.paint.getStyleConsumersAsync = async () => [{ node: { id: "8:1" } }];
+    const cards = (from: number) => w.posted.slice(from).filter((m) => m.type === "review");
+    const run = async (ops: WriteOp[]) => { const from = w.posted.length; const r = await write(w, ops); return { r, cards: cards(from) }; };
+    const sameValue = await run([{ op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: [["brand/primary", "color", "#ff0000", "#0000ff"], ["brand/accent", "color", { aliasOf: "brand/primary" }, { aliasOf: "brand/primary" }]] }]);
+    ok(`[SOURCE] a table matching the file's variables (same colours, same aliases) does not wait (${sameValue.cards.length} cards)`, sameValue.r.ok && sameValue.cards.length === 0);
+    const newOnly = await run([{ op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: [["brand/fresh", "color", "#123456", "#123456"]] }]);
+    ok("[SOURCE] …nor does one that only makes new names", newOnly.r.ok && newOnly.cards.length === 0);
+    const changed = await run([{ op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: [["brand/primary", "color", "#00ff00", "#0000ff"]] }]);
+    const why = String(changed.cards[0]?.why);
+    const line = (changed.cards[0]?.lines ?? [])[0];
+    ok(`[SOURCE] a table that changes an existing variable's value waits with the box clear, as setVariable does (${why})`,
+      changed.r.ok && changed.cards.length === 1 && /variable, style or main component/.test(why));
+    ok(`[SOURCE] …its line names the variable it changes and counts what follows (${JSON.stringify(line)})`, !!line && /changes 'brand\/primary' in place; 1 layer follows/.test(String(line.tail)));
+    const retarget = await run([{ op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: [["brand/accent", "color", "#ff0000", { aliasOf: "brand/primary" }]] }]);
+    ok("[SOURCE] …and so does one that turns an alias into a raw value", retarget.r.ok && retarget.cards.length === 1);
+    const styleSame = await run([{ op: "createStyles", styles: [{ name: "Primary", kind: "paint", set: { paints: [{ type: "solid", color: "#ff0000" }] } }] }]);
+    ok(`[SOURCE] a style row matching the file's style does not wait (${styleSame.cards.length} cards)`, styleSame.r.ok && styleSame.cards.length === 0);
+    const styleChanged = await run([{ op: "createStyles", styles: [{ name: "Primary", kind: "paint", set: { paints: [{ type: "solid", color: "#00ff00" }] } }] }]);
+    ok(`[SOURCE] a style row that changes the file's style waits, as setStyle does (${JSON.stringify(styleChanged.cards[0]?.lines)})`,
+      styleChanged.r.ok && styleChanged.cards.length === 1 && /changes 'Primary' in place; 1 layer follows/.test(String((styleChanged.cards[0]?.lines ?? [])[0]?.tail)));
+    const effectChanged = await run([{ op: "createStyles", styles: [{ name: "Card", kind: "effect", set: { effects: [{ type: "layer_blur", radius: 4 }] } }] }]);
+    ok("[SOURCE] …an effect style given effects it does not have too", effectChanged.r.ok && effectChanged.cards.length === 1);
+    const dry = await impact(w, [{ op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: [["brand/primary", "color", "#000000", "#0000ff"]] }, { op: "createStyles", styles: [{ name: "Primary", kind: "paint", set: { paints: [{ type: "solid", color: "#0000ff" }] } }] }]);
+    ok(`[SOURCE] the dry run counts what follows a changed row (\`affects\`), as it does a setVariable's (${JSON.stringify(dry?.steps)})`,
+      same(dry?.steps.find((s) => s.index === 0)?.affects, { nodes: 1 }) && same(dry?.steps.find((s) => s.index === 1)?.affects, { nodes: 1 }));
+    const drySame = await impact(w, [{ op: "createStyles", styles: [{ name: "Primary", kind: "paint", set: { paints: [{ type: "solid", color: "#00ff00" }] } }] }]);
+    ok("[SOURCE] …and none for a row that matches the file", drySame?.steps[0]?.affects === undefined);
+  },
+}, {
+  name: "a create table's changed rows share one walk of the file: each page loaded and searched once per op, not once per row",
+  async run() {
+    const w = await createWorld();
+    await w.allowEdits();
+    // 12 existing number variables, each bound by one layer on each of 3 pages; n/0 is aliased by n/alias, whose own layer
+    // follows n/0 too.
+    const ROWS = 12, PAGES = 3;
+    const nums: FakeVariable[] = [];
+    for (let i = 0; i < ROWS; i++) { const v = variable("VariableID:60:" + (200 + i), "n/" + i, "FLOAT", w.brand, { "60:0": 1, "60:1": 1 }); nums.push(v); w.scene.variables[v.id] = v; }
+    const first = nums[0];
+    if (!first) throw new Error("no rows");
+    const aliased = variable("VariableID:60:299", "n/alias", "FLOAT", w.brand, { "60:0": alias(first.id), "60:1": alias(first.id) });
+    w.scene.variables[aliased.id] = aliased;
+    const scans = { findAll: 0, loads: 0 };
+    for (let p = 0; p < PAGES; p++) {
+      const kids: FakeNode[] = nums.map((v, i) => ({ id: "7" + p + ":" + i, type: "RECTANGLE", name: "R" + i, boundVariables: { opacity: alias(v.id) } }));
+      if (p === 0) kids.push({ id: "70:99", type: "RECTANGLE", name: "Via alias", boundVariables: { opacity: alias(aliased.id) } });
+      const pg: FakeNode = { id: "0:" + (300 + p), type: "PAGE", name: "Scan " + p, children: kids,
+        loadAsync: async () => { scans.loads++; },
+        findAll: (keep: (x: FakeNode) => boolean) => { scans.findAll++; return kids.filter(keep); } };
+      for (const k of kids) k.parent = pg;
+      w.figma.root.children = [...(w.figma.root.children ?? []), pg];
+    }
+    const table: WriteOp = { op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: nums.map((v) => [v.name, "number", 2, 2]) };
+    const dry = await impact(w, [table]);
+    ok(`[SCAN] the dry run walks each page once for all ${ROWS} changed rows (${JSON.stringify(scans)}; ${ROWS * PAGES} before)`, scans.findAll === PAGES && scans.loads === PAGES);
+    // Every row's layers on every page, and the one bound through the alias.
+    ok(`[SCAN] …and still counts every row's followers (${JSON.stringify(dry?.steps[0]?.affects)})`, same(dry?.steps[0]?.affects, { nodes: ROWS * PAGES + 1 }));
+    scans.findAll = 0; scans.loads = 0;
+    const from = w.posted.length;
+    const r = await write(w, [table]);
+    const card = w.posted.slice(from).find((m) => m.type === "review");
+    const tail = String((Array.isArray(card?.lines) ? card.lines as Array<{ tail?: unknown }> : [])[0]?.tail);
+    ok(`[SCAN] the review read walks each page once for the op too (${JSON.stringify(scans)})`, r.ok && scans.findAll === PAGES && scans.loads === PAGES);
+    ok(`[SCAN] …and its card counts every row's followers (${tail})`, new RegExp((ROWS * PAGES + 1) + " layers follow").test(tail));
+  },
+}, {
+  name: "a create table's card counts the followers this plugin session made, as the dry run and Show me do",
+  async run() {
+    const w = await createWorld();
+    await w.allowEdits();
+    // As found live: two frames made by an earlier write of this session, each fill paint bound to brand/primary
+    // (setBoundVariableForPaint, a binding on the paint, not on the node) and using the paint style Primary.
+    const fill = { type: "solid", tokens: { color: "brand/primary" } };
+    const made = await write(w, [{ op: "createTree", tree: { name: "QA Bound", children: [{ name: "One", fills: [fill] }, { name: "Two", fills: [fill] }] } }]);
+    const frames = w.alive().filter((n) => n.name === "One" || n.name === "Two");
+    const paintOf = (n: FakeNode): FakeNode | undefined => (Array.isArray(n.fills) ? n.fills[0] as FakeNode : undefined);
+    ok("[SOURCE-OWN] two frames made this session, their fill paints bound to brand/primary", made.ok && frames.length === 2
+      && frames.every((n) => same(paintOf(n)?.boundVariables, { color: alias(w.primary.id) }) && same(n.boundVariables ?? {}, {})));
+    w.paint.getStyleConsumersAsync = async () => frames.map((n) => ({ node: { id: n.id } }));
+    const cardOf = async (ops: WriteOp[]) => {
+      const from = w.posted.length;
+      const r = await write(w, ops);
+      const card = w.posted.slice(from).find((m) => m.type === "review");
+      const lines = Array.isArray(card?.lines) ? card.lines as Array<{ tail?: unknown; ops?: number[] }> : [];
+      return { r, card, tail: String(lines[0]?.tail) };
+    };
+    const table: WriteOp = { op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: [["brand/primary", "color", "#00ff00", "#0000ff"]] };
+    const dry = await impact(w, [table]);
+    ok(`[SOURCE-OWN] the dry run counts both (${JSON.stringify(dry?.steps[0]?.affects)})`, same(dry?.steps[0]?.affects, { nodes: 2 }));
+    const v = await cardOf([table]);
+    ok(`[SOURCE-OWN] the variable's card line says both follow, not that nothing uses it (${v.tail})`, v.r.ok && !!v.card && /changes 'brand\/primary' in place; 2 layers follow/.test(v.tail));
+    const s = await cardOf([{ op: "createStyles", styles: [{ name: "Primary", kind: "paint", set: { paints: [{ type: "solid", color: "#00ff00" }] } }] }]);
+    ok(`[SOURCE-OWN] …and the paint style's, used by both (${s.tail})`, s.r.ok && !!s.card && /changes 'Primary' in place; 2 layers follow/.test(s.tail));
+  },
 }];

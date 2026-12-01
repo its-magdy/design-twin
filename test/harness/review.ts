@@ -157,6 +157,51 @@ export const cases: Case[] = [{
     ok("[REVIEW] …approved, it lands, and the count starts again", asResult(await third.reply)?.ok === true && (await whoami(w)).reviewLayers === 0);
   },
 }, {
+  name: "Review each change first, cleared: a legacy setFill / setText of a main component's layer, or a frame made in one, waits as the same patch does",
+  async run() {
+    const w = reviewWorld();
+    await w.allowEdits();
+    await w.send({ type: "set-review-writes", on: false });
+    const fill = await writeAwaitingReview(w, "l1", [{ op: "setFill", nodeId: "c:2", color: "#00ff00" }]);
+    const fillLine = fill.card?.lines?.[0];
+    ok(`[REVIEW] a setFill of a layer in a main component waits with the box clear, as a patch of it does (${String(fill.card?.why)})`,
+      fill.card !== undefined && /other layers follow/.test(String(fill.card.why)) && w.divider.fills !== undefined && (w.divider.fills as unknown[]).length === 0);
+    ok(`[REVIEW] …its line names the component and what follows (${fillLine ? lineText({ ...fillLine, ops: [] }) : "none"})`,
+      fillLine !== undefined && lineText({ ...fillLine, ops: [] }) === "Main component 'Row', layer 'Divider': fill none → #00ff00 — 2 layers follow");
+    await answer(w, fill.card, "reject");
+    await fill.reply;
+    const inside = textNode("c:3", "Caption", "x");
+    const row = w.scene.nodes["c:1"];
+    if (row) { inside.parent = row; row.children = [...(row.children ?? []), inside]; w.scene.nodes["c:3"] = inside; }
+    const text = await writeAwaitingReview(w, "l2", [{ op: "setText", nodeId: "c:3", text: "y" }]);
+    ok(`[REVIEW] a setText of a text in a main component waits too (${String(text.card?.why)})`, text.card !== undefined && /other layers follow/.test(String(text.card.why)) && inside.characters === "x");
+    await answer(w, text.card, "reject");
+    await text.reply;
+    const made = await writeAwaitingReview(w, "l3", [{ op: "createFrame", name: "Extra", parentId: "c:1" }]);
+    const madeLine = made.card?.lines?.[0];
+    ok(`[REVIEW] a frame made inside a main component waits: its instances gain a layer (${madeLine ? lineText({ ...madeLine, ops: [] }) : "none"})`,
+      made.card !== undefined && /other layers follow/.test(String(made.card.why)) && w.created.length === 0 && madeLine !== undefined && / \(main component 'Row'; 2 layers follow\)$/.test(lineText({ ...madeLine, ops: [] })));
+    await answer(w, made.card, "reject");
+    await made.reply;
+    const plain = await writeAwaitingReview(w, "l4", [{ op: "setText", nodeId: "t:1", text: "new" }]);
+    ok("[REVIEW] …an ordinary layer's setText still applies at once", plain.card === undefined && asResult(await plain.reply)?.ok === true && w.label.characters === "new");
+  },
+}, {
+  name: "Review: the hold is measured from when the write arrived, not from when its run resolved it (the client's call has a limit)",
+  async run() {
+    const w = reviewWorld();
+    await w.allowEdits();
+    // The write's own run is slow (a node lookup that takes 300 ms): its hold of 200 ms is spent by then.
+    const lookup = w.figma.getNodeByIdAsync;
+    w.figma.getNodeByIdAsync = async (id: string) => { await new Promise((r) => setTimeout(r, 300)); return lookup(id); };
+    const t0 = Date.now();
+    const r = await bridge(w, "slow", "write", { ops: [{ op: "setText", nodeId: "t:1", text: "new" }], holdMs: 200 });
+    const took = Date.now() - t0;
+    ok(`[HOLD] answered pending when the hold from its arrival ran out, not a hold after the run (${took} ms)`, isPending(r.result) && took >= 300 && took < 450);
+    const card = [...w.posted].reverse().find((m) => m.type === "review");
+    await answer(w, card, "reject");
+  },
+}, {
   name: "Review: Preview on canvas — Keep keeps it as an applied write; Put back restores it and the card waits again",
   async run() {
     const w = reviewWorld();
@@ -338,7 +383,7 @@ export const cases: Case[] = [{
     ok("[EXPIRE] then the card ends 'expired' (the window says the agent stopped waiting), nothing applied",
       lastOf(w, "review-end")?.end === "expired" && untouched(w) && clock.armed() === 0);
     const late = asResult((await bridge(w, "e2", "writeTicket", { ticket })).result);
-    ok("[EXPIRE] a late poll gets a rejection that clearly says nothing changed", late?.refused === "unreviewed" && late.error === unreviewedMessage("expired", REVIEW_IDLE_MS) && /Nothing in the file was changed/.test(late.error));
+    ok("[EXPIRE] a late poll gets a rejection that clearly says nothing changed", late?.refused === "unreviewed" && late.unreviewed === "expired" && late.error === unreviewedMessage("expired", REVIEW_IDLE_MS) && /Nothing in the file was changed/.test(late.error));
     // The designer answers after the agent's last pending answer (within the idle time): only figma_status sees it.
     const b = await writeAwaitingReview(w, "e3", BATCH, 0);
     clock.advance(0);
@@ -356,7 +401,7 @@ export const cases: Case[] = [{
     await tick(() => w.posted.filter((m) => m.type === "review").length === 3);
     clock.advance(REVIEW_CARD_MAX_MS);
     const capped = await direct;
-    ok("[EXPIRE] after 15 min in all the card ends timed out, nothing applied", capped.refused === "unreviewed" && capped.error === unreviewedMessage("timed-out", REVIEW_CARD_MAX_MS) && untouched(w) && clock.armed() === 0);
+    ok("[EXPIRE] after 15 min in all the card ends timed out, nothing applied", capped.refused === "unreviewed" && capped.unreviewed === "timed-out" && capped.error === unreviewedMessage("timed-out", REVIEW_CARD_MAX_MS) && untouched(w) && clock.armed() === 0);
   },
 }, {
   name: "Review: withdrawn by the agent (figma_write {ticket, cancel}); Reject passes the reason; Allow edits off ends it",
@@ -366,7 +411,7 @@ export const cases: Case[] = [{
     const a = await writeAwaitingReview(w, "c1", BATCH, 0);
     const pend = await a.reply;
     const res = asResult((await bridge(w, "c2", "writeTicket", { ticket: isPending(pend) ? pend.ticket : "", cancel: true })).result);
-    ok("[CANCEL] withdrawn: refused unreviewed, card down, file untouched", res?.refused === "unreviewed" && res.error === unreviewedMessage("withdrawn", 0) && lastOf(w, "review-end")?.end === "withdrawn" && untouched(w));
+    ok("[CANCEL] withdrawn: refused unreviewed, card down, file untouched", res?.refused === "unreviewed" && res.unreviewed === "withdrawn" && res.error === unreviewedMessage("withdrawn", 0) && lastOf(w, "review-end")?.end === "withdrawn" && untouched(w));
     await answer(w, a.card, "apply");
     ok("[CANCEL] …an Apply on the withdrawn card changes nothing", untouched(w));
 

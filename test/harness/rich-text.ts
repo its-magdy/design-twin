@@ -228,6 +228,12 @@ export const cases: Case[] = [{
       && json(segs(listed, ["listOptions"])) === json([{ characters: "One\n", listOptions: { type: "ORDERED" } }, { characters: "Two", listOptions: { type: "NONE" } }]));
     const axis = await write(w, [{ op: "patch", nodeId: id, set: { runs: [{ text: "Go", font: { variationSettings: { nope: 1 } } }] } }]);
     ok("[RICH-PATCH] a run's axis the family lacks is refused before anything changes", axis.ok === false && /set\.runs\[0\]\.font\.variationSettings: 'Inter' (has no axis|is not a variable font)/.test(axis.error ?? "") && json(segs(t)) === after);
+    // After a createVariables the patch's fonts are left to apply time (fontsLater): the axis is checked then, against
+    // the run's font, before the range is set; the batch fails and is put back, the variables with it.
+    const deferred = await write(w, [{ op: "createVariables", collection: "Axes", variables: [["gap", "number", 4]] }, { op: "patch", nodeId: id, set: { runs: [{ text: "Go", font: { variationSettings: { nope: 1 } } }] } }]);
+    ok(`[RICH-PATCH] …and so is one whose fonts load as it applies (after a createVariables), nothing of it left (${String(deferred.error)})`,
+      deferred.ok === false && /set\.runs\[0\]\.font\.variationSettings: 'Inter' (has no axis|is not a variable font)/.test(deferred.error ?? "") && json(segs(t)) === after
+      && !Object.values(w.scene.collections).some((c) => c.name === "Axes"));
     const { r: ur, texts: [under] } = await built(w, [{ handle: "u", text: "Go", font: { decoration: "underline" } }]);
     const none = await write(w, [{ op: "patch", nodeId: ur.applied[0]?.handles?.u ?? "", set: { runs: [{ text: "Go", font: { decoration: "none" } }] } }]);
     ok("[RICH-PATCH] `decoration: \"none\"` clears the underline the text's first character gave", none.ok === true && under?.textDecoration === "NONE");

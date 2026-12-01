@@ -103,7 +103,8 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   layers paired with an element (texts inside one matched by their words); the compare counts the rows of its
   expectation, which leaves out layers with nothing to compare (an unpainted frame that only holds a text). Exit 0: it
   matches; 1: read
-  `design/verify/<Layer>__<id>.report.md` for what differs (a value the spec could not write — a
+  `design/capture/verify/<Layer>__<id>.report.md` (under the capture's `--out`; never in `design/verify`, so it is no
+  screen's verify evidence) for what differs (a value the spec could not write — a
   shadow, a gradient — is expected there; the capture report lists them), then `patch` those layers by id or capture
   again. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
   A screen renamed since: `--name <the capture's name> --width <its width>`; the page moved: `--url`. Layers the

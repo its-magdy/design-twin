@@ -390,6 +390,10 @@ void (async () => {
     let reviewLayers = 0; // the layers changed since the designer's last approval, as whoami reports them
     let holdWrite = false; // the next write waits for the designer: answered {pending, ticket} (review.ts)
     let lastHold: unknown = undefined; // the holdMs the last write was sent with
+    // The hold a write or a poll is sent with: REVIEW_HOLD_MS less what the server spent on the call before it (counted
+    // from the call's arrival, so the first answer stays under the client's limit).
+    const ticketArgs = (x: unknown): Record<string, unknown> => (typeof x === "object" && x !== null ? { ...x } : {});
+    const holdNear = (h: unknown): boolean => typeof h === "number" && h <= REVIEW_HOLD_MS && h > REVIEW_HOLD_MS - 5000;
     // The plugin's side of the ticket: the write waiting now; its first poll is pending again, the next gets the result.
     const TICKET = "rv-1-abcde";
     let waitingTicket: string | null = null;
@@ -408,7 +412,7 @@ void (async () => {
       writeTicket: (a) => {
         if (a.ticket !== TICKET) return fail("No write is waiting under ticket '" + a.ticket + "' in this file.");
         if (ticketDone) return ticketDone;
-        if (a.cancel) { waitingTicket = null; ticketDone = { ok: false, applied: [], refused: "unreviewed", error: unreviewedMessage("withdrawn", 0) }; return ticketDone; }
+        if (a.cancel) { waitingTicket = null; ticketDone = { ok: false, applied: [], refused: "unreviewed", unreviewed: "withdrawn", error: unreviewedMessage("withdrawn", 0) }; return ticketDone; }
         if (++ticketPolls < 2) return pendingReply();
         waitingTicket = null;
         ticketDone = { ok: true, applied: [{ id: "1:9" }] };
@@ -425,6 +429,9 @@ void (async () => {
         : a.ops[0]?.op === "createTree"
         // A component spec: whether the file makes it or updates its own (figma-plugin/src/component-build.ts componentImpact).
         ? { steps: [{ index: 0, op: "createTree", plan: { create: [], update: ["component set 'Button'"] }, affects: { instances: 3 }, change: "would update component set 'Button' in place (3 instances follow)" }] }
+        : a.ops[0]?.op === "setFill"
+        // A legacy setFill: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
+        ? { steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: "setFill" as const, affects: { instances: 2 } }] : [])) }
         : a.ops[0]?.op === "createVariables"
         // A create table's plan: which names it would make and which the file has (figma-plugin/src/creates.ts createImpact).
         ? { steps: [{ index: 0, op: "createVariables", plan: { create: ["collection 'Tokens'", "color/bg"], update: [] } }, { index: 1, op: "createStyles", plan: { create: [], update: ["Card"] } }] }
@@ -551,6 +558,10 @@ void (async () => {
     ok(`[REVIEW] …and so would one that takes the layers changed since the last approval over 25 (${String(dryCount.waitReason)})`,
       dryCount.wouldWait === true && /26 existing layers would have changed since your last approval \(over 25\)/.test(dryCount.waitReason ?? ""));
     reviewLayers = 0;
+    const asksFill = editsPlugin.commands("writeImpact").length;
+    const dryMainFill = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "setFill", nodeId: "c:2", color: "#ff0000" }] } }))) as WritePreview;
+    ok(`[REVIEW] …a legacy setFill asks the plugin, and one of a main component's layer waits as the same patch does (${String(dryMainFill.waitReason)})`,
+      editsPlugin.commands("writeImpact").length === asksFill + 1 && dryMainFill.wouldWait === true && /other layers follow/.test(dryMainFill.waitReason ?? ""));
     const reason = "Use the spacing token instead.";
     const rejectedText = await failText({ ok: false, applied: [], refused: "rejected", reason, error: rejectedMessage(reason) });
     ok(`[REVIEW] a rejected write is an error carrying the designer's reason, not a generic failure (got ${JSON.stringify(rejectedText)})`,
@@ -564,14 +575,14 @@ void (async () => {
     const held = await client.callTool({ name: "figma_write", arguments: { ops: card } });
     const heldJson = JSON.parse(firstText(held)) as { pending?: boolean; ticket?: string; note?: string };
     ok("[TICKET] a write that waits answers {pending, ticket} with what to do next (not an error), held for the default hold",
-      held.isError !== true && heldJson.pending === true && heldJson.ticket === TICKET && /do not re-send the ops/.test(heldJson.note ?? "") && lastHold === REVIEW_HOLD_MS);
+      held.isError !== true && heldJson.pending === true && heldJson.ticket === TICKET && /do not re-send the ops/.test(heldJson.note ?? "") && holdNear(lastHold));
     const dryWaiting = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
     ok("[TICKET] the dry run names the write waiting now, and says a real write is refused until it ends", dryWaiting.waitingTicket === TICKET && /refused until it ends/.test(dryWaiting.note));
     const second = await client.callTool({ name: "figma_write", arguments: { ops: [{ op: "createFrame", name: "Other" }] } });
     ok("[TICKET] a second batch while one waits is refused at once, naming the waiting ticket", second.isError === true && firstText(second) === waitingMessage(TICKET));
     const poll1 = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { ticket: TICKET } }))) as { pending?: boolean };
     const pollFrame = editsPlugin.commands("writeTicket").at(-1);
-    ok("[TICKET] figma_write {ticket} asks the plugin (writeTicket, the same hold): still pending", poll1.pending === true && JSON.stringify(pollFrame?.args) === JSON.stringify({ ticket: TICKET, holdMs: REVIEW_HOLD_MS }));
+    ok("[TICKET] figma_write {ticket} asks the plugin (writeTicket, the same hold): still pending", poll1.pending === true && ticketArgs(pollFrame?.args).ticket === TICKET && holdNear(ticketArgs(pollFrame?.args).holdMs) && Object.keys(ticketArgs(pollFrame?.args)).length === 2);
     const poll2 = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET } });
     ok("[TICKET] …asked again once the designer applied it: the write's own result", poll2.isError !== true && (JSON.parse(firstText(poll2)) as WriteResult).applied[0]?.id === "1:9");
     const repeat = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET } });
@@ -586,11 +597,24 @@ void (async () => {
     ticketDone = null;
     ticketPolls = 0;
     const heldAgain = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { ops: card } }))) as { pending?: boolean };
+    // A dry run never acts on a ticket: not a poll, not a withdrawal (the plugin is never asked).
+    const asksBeforeDry = editsPlugin.commands("writeTicket").length;
+    const dryCancel = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true, dryRun: true } });
+    const dryPoll = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, dryRun: true } });
+    ok(`[TICKET] dryRun with a ticket (and cancel) is refused before the plugin is asked: nothing withdrawn (${firstText(dryCancel)})`,
+      dryCancel.isError === true && dryPoll.isError === true && /dryRun/.test(firstText(dryCancel)) && editsPlugin.commands("writeTicket").length === asksBeforeDry && waitingTicket === TICKET);
     const cancelled = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true } });
     const cancelledJson = JSON.parse(firstText(cancelled)) as { cancelled?: boolean; note?: string };
     ok("[TICKET] {ticket, cancel:true} withdraws it: said plainly, nothing changed",
       heldAgain.pending === true && cancelled.isError !== true && cancelledJson.cancelled === true && cancelledJson.note === unreviewedMessage("withdrawn", 0)
-      && JSON.stringify(editsPlugin.commands("writeTicket").at(-1)?.args) === JSON.stringify({ ticket: TICKET, holdMs: REVIEW_HOLD_MS, cancel: true }) && waitingTicket === null);
+      && ticketArgs(editsPlugin.commands("writeTicket").at(-1)?.args).cancel === true && holdNear(ticketArgs(editsPlugin.commands("writeTicket").at(-1)?.args).holdMs) && waitingTicket === null);
+    // A ticket that ended another way (it expired, or ran out of time) before the withdrawal: not reported as withdrawn.
+    for (const end of ["expired", "timed-out"] as const) {
+      ticketDone = { ok: false, applied: [], refused: "unreviewed", unreviewed: end, error: unreviewedMessage(end, 60000) };
+      const late = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true } });
+      const lateText = firstText(late);
+      ok(`[TICKET] a cancel of a ticket that had ${end} says so, not that it was withdrawn (${lateText})`, late.isError === true && !/"cancelled":\s*true/.test(lateText) && lateText.includes(unreviewedMessage(end, 60000)));
+    }
     holdWrite = false;
     editsPlugin.close();
     await sleep(200);
