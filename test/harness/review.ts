@@ -157,6 +157,36 @@ export const cases: Case[] = [{
     ok("[REVIEW] …approved, it lands, and the count starts again", asResult(await third.reply)?.ok === true && (await whoami(w)).reviewLayers === 0);
   },
 }, {
+  name: "Review each change first, cleared: a legacy setFill / setText of a main component's layer, or a frame made in one, waits as the same patch does",
+  async run() {
+    const w = reviewWorld();
+    await w.allowEdits();
+    await w.send({ type: "set-review-writes", on: false });
+    const fill = await writeAwaitingReview(w, "l1", [{ op: "setFill", nodeId: "c:2", color: "#00ff00" }]);
+    const fillLine = fill.card?.lines?.[0];
+    ok(`[REVIEW] a setFill of a layer in a main component waits with the box clear, as a patch of it does (${String(fill.card?.why)})`,
+      fill.card !== undefined && /other layers follow/.test(String(fill.card.why)) && w.divider.fills !== undefined && (w.divider.fills as unknown[]).length === 0);
+    ok(`[REVIEW] …its line names the component and what follows (${fillLine ? lineText({ ...fillLine, ops: [] }) : "none"})`,
+      fillLine !== undefined && lineText({ ...fillLine, ops: [] }) === "Main component 'Row', layer 'Divider': fill none → #00ff00 — 2 layers follow");
+    await answer(w, fill.card, "reject");
+    await fill.reply;
+    const inside = textNode("c:3", "Caption", "x");
+    const row = w.scene.nodes["c:1"];
+    if (row) { inside.parent = row; row.children = [...(row.children ?? []), inside]; w.scene.nodes["c:3"] = inside; }
+    const text = await writeAwaitingReview(w, "l2", [{ op: "setText", nodeId: "c:3", text: "y" }]);
+    ok(`[REVIEW] a setText of a text in a main component waits too (${String(text.card?.why)})`, text.card !== undefined && /other layers follow/.test(String(text.card.why)) && inside.characters === "x");
+    await answer(w, text.card, "reject");
+    await text.reply;
+    const made = await writeAwaitingReview(w, "l3", [{ op: "createFrame", name: "Extra", parentId: "c:1" }]);
+    const madeLine = made.card?.lines?.[0];
+    ok(`[REVIEW] a frame made inside a main component waits: its instances gain a layer (${madeLine ? lineText({ ...madeLine, ops: [] }) : "none"})`,
+      made.card !== undefined && /other layers follow/.test(String(made.card.why)) && w.created.length === 0 && madeLine !== undefined && / \(main component 'Row'; 2 layers follow\)$/.test(lineText({ ...madeLine, ops: [] })));
+    await answer(w, made.card, "reject");
+    await made.reply;
+    const plain = await writeAwaitingReview(w, "l4", [{ op: "setText", nodeId: "t:1", text: "new" }]);
+    ok("[REVIEW] …an ordinary layer's setText still applies at once", plain.card === undefined && asResult(await plain.reply)?.ok === true && w.label.characters === "new");
+  },
+}, {
   name: "Review: Preview on canvas — Keep keeps it as an applied write; Put back restores it and the card waits again",
   async run() {
     const w = reviewWorld();

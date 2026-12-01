@@ -472,8 +472,10 @@ export function applyVariable(t: VariableTarget, consent: () => void): Change {
 const LINE_UNIT = { px: "PIXELS", percent: "PERCENT" } as const;
 const CASES = { original: "ORIGINAL", upper: "UPPER", lower: "LOWER", title: "TITLE", small_caps: "SMALL_CAPS", small_caps_forced: "SMALL_CAPS_FORCED" } as const;
 const DECORATIONS = { none: "NONE", underline: "UNDERLINE", strikethrough: "STRIKETHROUGH" } as const;
+/** The spec's units, cases and decorations as Figma names them (creates.ts compares a style row with them). */
+export { LINE_UNIT as LINE_UNITS, CASES as TEXT_CASES, DECORATIONS as TEXT_DECORATIONS };
 
-function effectOf(e: EffectSpec): Effect {
+export function effectOf(e: EffectSpec): Effect {
   if (!("color" in e)) return { type: e.type === "layer_blur" ? "LAYER_BLUR" : "BACKGROUND_BLUR", blurType: "NORMAL", radius: e.radius, visible: true };
   const c = parseHexColor(e.color);
   const color: RGBA = c ? { r: c.r, g: c.g, b: c.b, a: c.a === undefined ? 1 : c.a } : { r: 0, g: 0, b: 0, a: 1 };
@@ -752,9 +754,12 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
   const graph: AliasGraph = new Map();
   for (const [index, op] of ops.entries()) {
     try {
-      if (op.op === "patch") {
+      // A patch (or a legacy setFill / setText) of a main component or a layer in one, and a legacy createFrame /
+      // createText made inside one: its instances change too.
+      if (op.op === "patch" || op.op === "setFill" || op.op === "setText" || ((op.op === "createFrame" || op.op === "createText") && op.parentId)) {
         let nd: BaseNode | null = null;
-        try { nd = op.nodeId ? await nodeById(op.nodeId) : null; } catch { nd = null; }
+        const at = op.op === "createFrame" || op.op === "createText" ? op.parentId : op.nodeId;
+        try { nd = at ? await nodeById(at) : null; } catch { nd = null; }
         const c = nd ? componentOf(nd) : null;
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)
         const lib = libraryComponentProblem(nd);

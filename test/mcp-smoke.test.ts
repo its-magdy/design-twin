@@ -425,6 +425,9 @@ void (async () => {
         : a.ops[0]?.op === "createTree"
         // A component spec: whether the file makes it or updates its own (figma-plugin/src/component-build.ts componentImpact).
         ? { steps: [{ index: 0, op: "createTree", plan: { create: [], update: ["component set 'Button'"] }, affects: { instances: 3 }, change: "would update component set 'Button' in place (3 instances follow)" }] }
+        : a.ops[0]?.op === "setFill"
+        // A legacy setFill: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
+        ? { steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: "setFill" as const, affects: { instances: 2 } }] : [])) }
         : a.ops[0]?.op === "createVariables"
         // A create table's plan: which names it would make and which the file has (figma-plugin/src/creates.ts createImpact).
         ? { steps: [{ index: 0, op: "createVariables", plan: { create: ["collection 'Tokens'", "color/bg"], update: [] } }, { index: 1, op: "createStyles", plan: { create: [], update: ["Card"] } }] }
@@ -551,6 +554,10 @@ void (async () => {
     ok(`[REVIEW] …and so would one that takes the layers changed since the last approval over 25 (${String(dryCount.waitReason)})`,
       dryCount.wouldWait === true && /26 existing layers would have changed since your last approval \(over 25\)/.test(dryCount.waitReason ?? ""));
     reviewLayers = 0;
+    const asksFill = editsPlugin.commands("writeImpact").length;
+    const dryMainFill = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "setFill", nodeId: "c:2", color: "#ff0000" }] } }))) as WritePreview;
+    ok(`[REVIEW] …a legacy setFill asks the plugin, and one of a main component's layer waits as the same patch does (${String(dryMainFill.waitReason)})`,
+      editsPlugin.commands("writeImpact").length === asksFill + 1 && dryMainFill.wouldWait === true && /other layers follow/.test(dryMainFill.waitReason ?? ""));
     const reason = "Use the spacing token instead.";
     const rejectedText = await failText({ ok: false, applied: [], refused: "rejected", reason, error: rejectedMessage(reason) });
     ok(`[REVIEW] a rejected write is an error carrying the designer's reason, not a generic failure (got ${JSON.stringify(rejectedText)})`,

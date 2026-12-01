@@ -411,7 +411,9 @@ screens.
       off, after which the plugin changes nothing and the reply lists the preview as applied.
     - **When a write waits** (`bridge/src/review-policy.ts`, pure): "Review each change first" is ticked — on when
       never set, saved per user, set only from the window — or, whatever the box says, the batch edits a source
-      (setVariable, setStyle, a patch of a main component or a layer in one: a change other layers follow), or it is a
+      (setVariable, setStyle, a patch of a main component or a layer in one — a legacy `setFill` / `setText` of one,
+      or a `createFrame` / `createText` made inside one, too — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
+      has a value other than the one it holds: a change other layers follow), or it is a
       bulk change by rule (a `patchWhere` sets `bulkByRule`), or it deletes a layer this plugin session did not create
       (decision 24), or the existing layers changed since the
       designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a delete:

@@ -26,9 +26,10 @@ import { CREATE_OPS } from "../../bridge/src/commands.ts";
 import { checkCreateStyles, checkCreateVariables, figmaType, type StyleRow } from "../../bridge/src/create-spec.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
-import type { SourceValue } from "../../bridge/src/source-spec.ts";
+import type { SourceValue, TextStyleTokenField } from "../../bridge/src/source-spec.ts";
 import { setBatchPlan, type BatchPlan, type Planned } from "./batch-plan";
-import { applyStyle, fontAfter, styleSnapshot, styleUses, writeImpact, type StyleTarget } from "./sources";
+import { applyStyle, effectOf, fontAfter, followersOf, LINE_UNITS, styleSnapshot, styleUses, TEXT_CASES, TEXT_DECORATIONS, writeImpact, type StyleTarget } from "./sources";
+import { solid } from "./tree";
 import { componentImpact } from "./component-build";
 import { keyedImpact } from "./keyed";
 import { createdThisSession } from "./session";
@@ -608,6 +609,151 @@ function comparableStyle(st: AnyStyle): string {
   return JSON.stringify(parsed);
 }
 
+// ---------------------------------------------------------------- what an update in place changes
+
+/** Two numbers Figma may hold at float32: equal within its rounding. */
+const near = (a: unknown, b: number): boolean => typeof a === "number" && Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(b));
+/** Two colour channels equal to within half a step of 8 bits. */
+const nearChannel = (a: unknown, b: number): boolean => typeof a === "number" && Math.abs(a - b) <= 0.5 / 255;
+
+/** The variable a cell's alias (or a style's token) will point to, when known before the batch runs: an existing row's
+ *  variable, or one the file has. A new row (made by the batch) or a library variable not imported yet is unknown. */
+function knownTarget(target: Target | undefined, refs: ResolvedRefs): Variable | null {
+  if (!target) return null;
+  if ("row" in target) return target.row.existing;
+  return refs.variables.get(target.ref) || null;
+}
+
+/** Whether a variable row of a table changes the existing variable it updates: a cell whose value differs from what the
+ *  variable holds now in that mode. Unknown counts as a change (an alias to a variable the batch makes, a library one). */
+function variableRowChanges(t: VariablesTarget, r: RowTarget, refs: ResolvedRefs): boolean {
+  const v = r.existing;
+  if (!v) return false;
+  for (const [j, m] of t.modes.entries()) {
+    const want = r.values[j];
+    if (want === undefined || m.modeId === null) continue;
+    const now = v.valuesByMode[m.modeId];
+    if (typeof want === "object") {
+      const to = knownTarget(r.targets[j], refs);
+      if (!to || aliasId(now) !== to.id) return true;
+      continue;
+    }
+    if (aliasId(now) !== null) return true;
+    if (r.type === "COLOR") {
+      const c = typeof want === "string" ? parseHexColor(want) : null;
+      if (!c || typeof now !== "object" || now === null) return true;
+      const a = c.a === undefined ? 1 : c.a;
+      if (!nearChannel(getF(now, "r"), c.r) || !nearChannel(getF(now, "g"), c.g) || !nearChannel(getF(now, "b"), c.b) || !nearChannel(getF(now, "a") === undefined ? 1 : getF(now, "a"), a)) return true;
+      continue;
+    }
+    if (typeof want === "number" ? !near(now, want) : now !== want) return true;
+  }
+  return false;
+}
+
+/** A bound field's variable id on a paint, effect or style (null: not bound). */
+const boundId = (o: unknown, field: string): string | null => {
+  const b = o && typeof o === "object" ? getF(o, "boundVariables") : undefined;
+  return b && typeof b === "object" ? aliasId(getF(b, field)) : null;
+};
+
+/** Whether a style row changes the existing style it updates. Each field the row sets is compared with what the style
+ *  holds: equal only when that is certain (a field it cannot compare, a variable not known yet, counts as a change). A
+ *  raw value set on a text field bound to a variable unbinds it: a change. */
+function styleRowChanges(s: StyleRowTarget, refs: ResolvedRefs): boolean {
+  const st = s.existing;
+  if (!st) return false;
+  const set = s.row.set;
+  const varOf = (ref: string): Variable | null => knownTarget(s.refs.get(ref), refs);
+  if (set.name !== undefined && set.name !== st.name) return true;
+  if (set.description !== undefined && set.description !== st.description) return true;
+  if (set.paints !== undefined) {
+    if (st.type !== "PAINT") return true;
+    const now = st.paints.filter((p) => p.visible !== false);
+    if (now.length !== set.paints.length || now.length !== st.paints.length) return true;
+    for (const [i, p] of set.paints.entries()) {
+      const was = now[i];
+      if (!was || was.type !== "SOLID" || p.type !== "solid" || (was.blendMode !== undefined && was.blendMode !== "NORMAL")) return true;
+      const ref = p.tokens && p.tokens.color;
+      const want = solid(p.color === undefined ? "#000000" : p.color, p.opacity);
+      if (ref !== undefined) {
+        const v = varOf(ref);
+        if (!v || boundId(was, "color") !== v.id) return true;
+      } else {
+        if (boundId(was, "color") !== null) return true;
+        if (!nearChannel(was.color.r, want.color.r) || !nearChannel(was.color.g, want.color.g) || !nearChannel(was.color.b, want.color.b)) return true;
+      }
+      if (!nearChannel(was.opacity === undefined ? 1 : was.opacity, want.opacity === undefined ? 1 : want.opacity)) return true;
+    }
+  }
+  if (set.effects !== undefined) {
+    if (st.type !== "EFFECT") return true;
+    if (st.effects.length !== set.effects.length) return true;
+    for (const [i, e] of set.effects.entries()) {
+      const was: Effect | undefined = st.effects[i];
+      // A bound effect, or one bound now: compared only when neither is.
+      if (!was || was.visible === false || (e.tokens && Object.keys(e.tokens).length) || getF(was, "boundVariables") && Object.keys(getF(was, "boundVariables") as object).length) return true;
+      const want = effectOf(e);
+      if (was.type !== want.type || !near(getF(was, "radius"), getF(want, "radius") as number)) return true;
+      if (want.type === "DROP_SHADOW" || want.type === "INNER_SHADOW") {
+        const w = was as DropShadowEffect | InnerShadowEffect;
+        if (!nearChannel(w.color.r, want.color.r) || !nearChannel(w.color.g, want.color.g) || !nearChannel(w.color.b, want.color.b) || !nearChannel(w.color.a, want.color.a)
+          || !near(w.offset.x, want.offset.x) || !near(w.offset.y, want.offset.y) || !near(w.spread === undefined ? 0 : w.spread, want.spread === undefined ? 0 : want.spread)
+          || (w.blendMode !== undefined && w.blendMode !== "NORMAL")) return true;
+        if (want.type === "DROP_SHADOW" && (getF(w, "showShadowBehindNode") === true) !== want.showShadowBehindNode) return true;
+      }
+    }
+  }
+  const text = set.font !== undefined || set.weight !== undefined || set.size !== undefined || set.lineHeight !== undefined || set.letterSpacing !== undefined
+    || set.case !== undefined || set.decoration !== undefined || set.paragraphSpacing !== undefined || set.paragraphIndent !== undefined || set.tokens !== undefined;
+  if (text) {
+    if (st.type !== "TEXT") return true;
+    const bound = st.boundVariables || {};
+    const isBound = (f: VariableBindableTextField): boolean => !!bound[f];
+    if (set.font !== undefined || set.weight !== undefined) {
+      if (isBound("fontFamily") || isBound("fontStyle") || isBound("fontWeight")) return true;
+      const f = fontAfter(st.fontName, set);
+      if (f.family !== st.fontName.family || f.style !== st.fontName.style) return true;
+    }
+    if (set.size !== undefined && (isBound("fontSize") || !near(st.fontSize, set.size))) return true;
+    const lh = set.lineHeight;
+    if (lh) {
+      if (isBound("lineHeight")) return true;
+      const now = st.lineHeight;
+      if (lh.unit === "auto" ? now.unit !== "AUTO" : now.unit !== LINE_UNITS[lh.unit] || !near(now.value, lh.value === undefined ? 0 : lh.value)) return true;
+    }
+    const ls = set.letterSpacing;
+    if (ls && (isBound("letterSpacing") || st.letterSpacing.unit !== LINE_UNITS[ls.unit] || !near(st.letterSpacing.value, ls.value))) return true;
+    if (set.case !== undefined && st.textCase !== TEXT_CASES[set.case]) return true;
+    if (set.decoration !== undefined && st.textDecoration !== TEXT_DECORATIONS[set.decoration]) return true;
+    if (set.paragraphSpacing !== undefined && (isBound("paragraphSpacing") || !near(st.paragraphSpacing, set.paragraphSpacing))) return true;
+    if (set.paragraphIndent !== undefined && (isBound("paragraphIndent") || !near(st.paragraphIndent, set.paragraphIndent))) return true;
+    const tok = set.tokens || {};
+    for (const k of Object.keys(tok) as TextStyleTokenField[]) {
+      const ref = tok[k];
+      if (ref === undefined) continue;
+      const a = bound[k];
+      if (ref === null) { if (a) return true; continue; }
+      const v = varOf(ref);
+      if (!v || !a || a.id !== v.id) return true;
+    }
+  }
+  return false;
+}
+
+/** What one create op updates in place and changes: each existing variable or style a row of it gives a value other
+ *  than the one it holds now. A source edit, as setVariable and setStyle are: what follows it changes (review-reads.ts
+ *  counts the followers, and the batch waits for the designer). A row that only matches what the file has is not one. */
+export function updatedSources(t: CreateTarget, refs: ResolvedRefs): Array<{ variable: Variable } | { style: AnyStyle }> {
+  const out: Array<{ variable: Variable } | { style: AnyStyle }> = [];
+  if (t.kind === "variables") {
+    for (const r of t.rows) if (r.existing && variableRowChanges(t, r, refs)) out.push({ variable: r.existing });
+  } else {
+    for (const s of t.rows) if (s.existing && styleRowChanges(s, refs)) out.push({ style: s.existing });
+  }
+  return out;
+}
+
 /**
  * Run the batch's create ops, in order, before any other op: each pushes its Change onto `changes` before it changes
  * anything, so a failure partway (or a later op's) puts it back with the rest of the batch. Their library imports have
@@ -644,6 +790,8 @@ export async function applyCreates(res: CreateResolution, consent: () => void, c
 export async function createImpact(ops: readonly WriteOp[]): Promise<WriteImpactReply> {
   const res = await resolveCreateOps(ops);
   const steps: WriteImpactReply["steps"] = [];
+  const warnings: string[] = [];
+  const warn = (m: string): void => { if (warnings.indexOf(m) < 0) warnings.push(m); };
   for (const [index, op] of ops.entries()) {
     if (!isCreateOp(op)) continue;
     const mine = res.problems.filter((p) => p.index === index);
@@ -658,9 +806,18 @@ export async function createImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     } else {
       for (const s of t.rows) (s.existing ? plan.update : plan.create).push(s.row.name);
     }
+    // An existing variable or style it changes is a source edit, as a setVariable or setStyle is: what follows it is
+    // counted (`affects`), and the write waits for the designer.
+    const changed = updatedSources(t, res.refs);
+    if (changed.length) {
+      const nodes = new Set<string>();
+      for (const c of changed) for (const id of await followersOf(c, warn)) nodes.add(id);
+      steps.push({ index, op: op.op, plan, affects: { nodes: nodes.size } });
+      continue;
+    }
     steps.push({ index, op: op.op, plan });
   }
-  return { steps };
+  return warnings.length ? { steps, warnings } : { steps };
 }
 
 /** The dry run's whole file-side half (the `writeImpact` command): the source edits' counts and the create ops' plans,
@@ -695,5 +852,6 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     else steps.push(k);
   }
   steps.sort((a, b) => a.index - b.index);
-  return sources.warnings ? { steps, warnings: sources.warnings } : { steps };
+  const warnings = [...(sources.warnings || []), ...(creates.warnings || []).filter((m) => !(sources.warnings || []).includes(m))];
+  return warnings.length ? { steps, warnings } : { steps };
 }

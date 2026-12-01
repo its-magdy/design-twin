@@ -413,6 +413,9 @@ export const cases: Case[] = [{
     const imp = await impact(w, [{ op: "patch", nodeId: "3:2", set: { name: "Rule" } }, { op: "patch", nodeId: "3:1", set: { name: "Row" } }, { op: "patch", nodeId: "2:4", set: { name: "x" } }, { op: "patch", nodeId: "9:3", set: { name: "x" } }]);
     ok("[SOURCE] writeImpact: a layer in the component and the component itself → 3 instances; an ordinary layer has no step; a library one is refused",
       imp !== null && same(imp.steps.map((s) => [s.index, s.affects?.instances ?? null, s.problem ? "problem" : null]), [[0, 3, null], [1, 3, null], [3, null, "problem"]]));
+    const legacy = await impact(w, [{ op: "setFill", nodeId: "3:2", color: "#000000" }, { op: "setText", nodeId: "2:4", text: "x" }, { op: "createFrame", name: "In", parentId: "3:1" }, { op: "createText", text: "t", parentId: "2:4" }]);
+    ok(`[SOURCE] writeImpact: a legacy setFill of the component's layer, a frame made inside it → its 3 instances; an ordinary layer's and parent's have no step (${JSON.stringify(legacy?.steps)})`,
+      legacy !== null && same(legacy.steps.map((s) => [s.index, s.affects?.instances ?? null]), [[0, 3], [2, 3]]));
   },
 }, {
   name: "writeImpact: what a variable or style change carries to, read without changing anything",
