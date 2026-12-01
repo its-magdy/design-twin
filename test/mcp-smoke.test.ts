@@ -408,7 +408,7 @@ void (async () => {
       writeTicket: (a) => {
         if (a.ticket !== TICKET) return fail("No write is waiting under ticket '" + a.ticket + "' in this file.");
         if (ticketDone) return ticketDone;
-        if (a.cancel) { waitingTicket = null; ticketDone = { ok: false, applied: [], refused: "unreviewed", error: unreviewedMessage("withdrawn", 0) }; return ticketDone; }
+        if (a.cancel) { waitingTicket = null; ticketDone = { ok: false, applied: [], refused: "unreviewed", unreviewed: "withdrawn", error: unreviewedMessage("withdrawn", 0) }; return ticketDone; }
         if (++ticketPolls < 2) return pendingReply();
         waitingTicket = null;
         ticketDone = { ok: true, applied: [{ id: "1:9" }] };
@@ -593,11 +593,24 @@ void (async () => {
     ticketDone = null;
     ticketPolls = 0;
     const heldAgain = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { ops: card } }))) as { pending?: boolean };
+    // A dry run never acts on a ticket: not a poll, not a withdrawal (the plugin is never asked).
+    const asksBeforeDry = editsPlugin.commands("writeTicket").length;
+    const dryCancel = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true, dryRun: true } });
+    const dryPoll = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, dryRun: true } });
+    ok(`[TICKET] dryRun with a ticket (and cancel) is refused before the plugin is asked: nothing withdrawn (${firstText(dryCancel)})`,
+      dryCancel.isError === true && dryPoll.isError === true && /dryRun/.test(firstText(dryCancel)) && editsPlugin.commands("writeTicket").length === asksBeforeDry && waitingTicket === TICKET);
     const cancelled = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true } });
     const cancelledJson = JSON.parse(firstText(cancelled)) as { cancelled?: boolean; note?: string };
     ok("[TICKET] {ticket, cancel:true} withdraws it: said plainly, nothing changed",
       heldAgain.pending === true && cancelled.isError !== true && cancelledJson.cancelled === true && cancelledJson.note === unreviewedMessage("withdrawn", 0)
       && JSON.stringify(editsPlugin.commands("writeTicket").at(-1)?.args) === JSON.stringify({ ticket: TICKET, holdMs: REVIEW_HOLD_MS, cancel: true }) && waitingTicket === null);
+    // A ticket that ended another way (it expired, or ran out of time) before the withdrawal: not reported as withdrawn.
+    for (const end of ["expired", "timed-out"] as const) {
+      ticketDone = { ok: false, applied: [], refused: "unreviewed", unreviewed: end, error: unreviewedMessage(end, 60000) };
+      const late = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true } });
+      const lateText = firstText(late);
+      ok(`[TICKET] a cancel of a ticket that had ${end} says so, not that it was withdrawn (${lateText})`, late.isError === true && !/"cancelled":\s*true/.test(lateText) && lateText.includes(unreviewedMessage(end, 60000)));
+    }
     holdWrite = false;
     editsPlugin.close();
     await sleep(200);

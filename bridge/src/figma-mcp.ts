@@ -40,7 +40,7 @@ import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sd
 // The command/reply contract shared with the plugin (commands.ts): every route request below is
 // typed per command from it, so a tool cannot read a reply field the plugin never sends.
 import { componentRootOf } from "./component-spec.ts";
-import { EDITS_OFF_MESSAGE, SOURCE_OPS, WRITE_OP_NAMES, isPending, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
+import { EDITS_OFF_MESSAGE, SOURCE_OPS, WRITE_OP_NAMES, isPending, unreviewedMessage, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
 import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 // TIMEOUTS is the per-command budget table shared with the dtwin CLI. Every EXPORT tool needs a
 // budget well above server-core's 120s default (tuned for ping/getSelection, not for a walk of every
@@ -1020,10 +1020,16 @@ registerTool(
   guarded(async (a, extra) => {
     if (a.ticket !== undefined) {
       if (a.ops !== undefined) return errorResult("Send either `ops` (a new batch) or `ticket` (a write already waiting for the designer), not both. Nothing was changed.");
+      // A dry run previews a batch; it never asks about, or withdraws, a write that waits.
+      if (a.dryRun) return errorResult("`dryRun` previews a batch (`ops`); it does not act on a `ticket`. Leave `dryRun` out to ask about the waiting write (or, with `cancel: true`, to withdraw it). Nothing was changed.");
       const sent = await ask("writeTicket", { ticket: a.ticket, holdMs: REVIEW_HOLD, ...(a.cancel ? { cancel: true } : {}) }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
       const seeds = ticketSeeds.get(a.ticket) || [];
-      // A withdrawal that took: say so plainly (it is what was asked, not a failure).
-      if (a.cancel && !isPending(sent) && sent.refused === "unreviewed") return textResult({ cancelled: true, ticket: a.ticket, note: sent.error || "Withdrawn. Nothing in the file was changed." });
+      // A withdrawal that took: say so plainly (it is what was asked, not a failure). Only a withdrawal: a write that had
+      // ended another way (expired, out of time) is answered as that end. A plugin built before `unreviewed` says it by
+      // its sentence.
+      if (a.cancel && !isPending(sent) && sent.refused === "unreviewed" && (sent.unreviewed === "withdrawn" || (sent.unreviewed === undefined && sent.error === unreviewedMessage("withdrawn", 0)))) {
+        return textResult({ cancelled: true, ticket: a.ticket, note: sent.error || "Withdrawn. Nothing in the file was changed." });
+      }
       return writeAnswer(sent, seeds);
     }
     if (a.cancel) return errorResult("`cancel` withdraws a write waiting for review: send it with that write's `ticket`.");

@@ -15480,7 +15480,7 @@
   function refusalFor(e) {
     if (e.end === "rejected") return { ok: false, applied: [], refused: "rejected", error: rejectedMessage(e.reason), ...e.reason !== void 0 ? { reason: e.reason } : {} };
     if (e.end === "edits-off" || e.end === "approved" || e.end === "kept") return { ok: false, applied: [], refused: "edits-off", error: EDITS_OFF_MESSAGE };
-    return { ok: false, applied: [], refused: "unreviewed", error: unreviewedMessage(e.end, e.end === "expired" ? REVIEW_IDLE_MS : REVIEW_CARD_MAX_MS) };
+    return { ok: false, applied: [], refused: "unreviewed", unreviewed: e.end, error: unreviewedMessage(e.end, e.end === "expired" ? REVIEW_IDLE_MS : REVIEW_CARD_MAX_MS) };
   }
   function answerReview(id, action, reason) {
     const card = current3;

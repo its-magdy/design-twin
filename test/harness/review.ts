@@ -368,7 +368,7 @@ export const cases: Case[] = [{
     ok("[EXPIRE] then the card ends 'expired' (the window says the agent stopped waiting), nothing applied",
       lastOf(w, "review-end")?.end === "expired" && untouched(w) && clock.armed() === 0);
     const late = asResult((await bridge(w, "e2", "writeTicket", { ticket })).result);
-    ok("[EXPIRE] a late poll gets a rejection that clearly says nothing changed", late?.refused === "unreviewed" && late.error === unreviewedMessage("expired", REVIEW_IDLE_MS) && /Nothing in the file was changed/.test(late.error));
+    ok("[EXPIRE] a late poll gets a rejection that clearly says nothing changed", late?.refused === "unreviewed" && late.unreviewed === "expired" && late.error === unreviewedMessage("expired", REVIEW_IDLE_MS) && /Nothing in the file was changed/.test(late.error));
     // The designer answers after the agent's last pending answer (within the idle time): only figma_status sees it.
     const b = await writeAwaitingReview(w, "e3", BATCH, 0);
     clock.advance(0);
@@ -386,7 +386,7 @@ export const cases: Case[] = [{
     await tick(() => w.posted.filter((m) => m.type === "review").length === 3);
     clock.advance(REVIEW_CARD_MAX_MS);
     const capped = await direct;
-    ok("[EXPIRE] after 15 min in all the card ends timed out, nothing applied", capped.refused === "unreviewed" && capped.error === unreviewedMessage("timed-out", REVIEW_CARD_MAX_MS) && untouched(w) && clock.armed() === 0);
+    ok("[EXPIRE] after 15 min in all the card ends timed out, nothing applied", capped.refused === "unreviewed" && capped.unreviewed === "timed-out" && capped.error === unreviewedMessage("timed-out", REVIEW_CARD_MAX_MS) && untouched(w) && clock.armed() === 0);
   },
 }, {
   name: "Review: withdrawn by the agent (figma_write {ticket, cancel}); Reject passes the reason; Allow edits off ends it",
@@ -396,7 +396,7 @@ export const cases: Case[] = [{
     const a = await writeAwaitingReview(w, "c1", BATCH, 0);
     const pend = await a.reply;
     const res = asResult((await bridge(w, "c2", "writeTicket", { ticket: isPending(pend) ? pend.ticket : "", cancel: true })).result);
-    ok("[CANCEL] withdrawn: refused unreviewed, card down, file untouched", res?.refused === "unreviewed" && res.error === unreviewedMessage("withdrawn", 0) && lastOf(w, "review-end")?.end === "withdrawn" && untouched(w));
+    ok("[CANCEL] withdrawn: refused unreviewed, card down, file untouched", res?.refused === "unreviewed" && res.unreviewed === "withdrawn" && res.error === unreviewedMessage("withdrawn", 0) && lastOf(w, "review-end")?.end === "withdrawn" && untouched(w));
     await answer(w, a.card, "apply");
     ok("[CANCEL] …an Apply on the withdrawn card changes nothing", untouched(w));
 

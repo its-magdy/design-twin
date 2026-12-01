@@ -753,6 +753,9 @@ export interface WriteResult {
   refused?: WriteRefusal;
   /** `rejected` only: the reason the designer typed on the review card, when they typed one. */
   reason?: string;
+  /** `unreviewed` only: how its review card ended — withdrawn at the agent's request, expired (not asked about again),
+   *  or timed out (nobody answered). Only `withdrawn` is a withdrawal that took. */
+  unreviewed?: UnreviewedEnd;
   /** On a failure: the changes earlier in the batch that were undone — values put back as they were, nodes the batch
    *  created removed, moved nodes back where they were (they are not in `applied`). Absent when there were none, and
    *  when the batch stopped because edits were turned off. */
