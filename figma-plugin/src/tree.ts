@@ -32,7 +32,7 @@ import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { nearestNames, quoteList } from "../../bridge/src/name-match.ts";
 import { imagePaint } from "./images";
 import { fontOf, givenSize, nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type TreeFill, type TreeNodeSpec, type TreeSummary } from "../../bridge/src/tree-spec.ts";
-import { applyRuns, runFontName, DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE, type RunDeps } from "./text-runs";
+import { applyRuns, axisProblem, runFontName, DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE, type RunDeps } from "./text-runs";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { cloneUses, copiedLayers, copiesOf, makeCopy, resolveClones, restamp, type CloneTarget, type CopyPatch } from "./clones";
 import { patchCopy } from "./patch";
@@ -177,16 +177,6 @@ function variationProblems(spec: TreeNodeSpec, labels: ReadonlyMap<object, strin
     if (!styled) (s.runs || []).forEach((r, i) => { if (r.textStyle === undefined && r.font) check(r.font.variationSettings, runFontName(r.font, s.font).family, path + ".runs[" + i + "]"); });
   }
   return out;
-}
-
-/** An axis of `vs` the family does not define (Figma throws when the font is set), said at `at`; null when none. */
-export function axisProblem(vs: Record<string, number> | undefined, family: string, at: string): string | null {
-  if (!vs || !Object.keys(vs).length) return null;
-  let axes: string[] | null;
-  try { axes = figma.getFontFamilyVariationAxes(family); } catch { axes = null; }
-  const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
-  if (!unknown.length) return null;
-  return at + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set");
 }
 
 /**

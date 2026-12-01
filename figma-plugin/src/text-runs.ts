@@ -20,6 +20,7 @@
 //   * A list item's nesting starts at 1 (seen live: no indent, 0 and 1 render alike); 2 nests it one level.
 import { placeRuns, runParagraphs, fontOf, type TreeFont, type TreeRun, type TreeRunFont } from "../../bridge/src/tree-spec.ts";
 import { setFills } from "./util";
+import { quoteList } from "../../bridge/src/name-match.ts";
 
 /** What applying runs said that the reply's warnings carry (a weight that took a run out of its text style), until the
  *  batch takes them (writes.ts, after each op). */
@@ -40,6 +41,8 @@ export interface RunDeps {
   /** the fonts of the runs without a text style were loaded with the batch (a tree spec's always are; a patch's unless
    *  a variable edit earlier in the batch left them to apply time): no await for them here */
   loaded: boolean;
+  /** how an error names the runs ("set.runs" for a patch; "runs" when absent) */
+  runsAt?: string;
 }
 
 export const LINE_HEIGHT = (v: NonNullable<TreeFont["lineHeight"]>): LineHeight =>
@@ -57,6 +60,16 @@ export function runFontName(f: TreeRunFont, node: TreeFont | undefined): FontNam
   // An axis setting is the run's own: a run naming another family or weight does not take the node's axes along.
   const vs = f.variationSettings;
   return vs && Object.keys(vs).length ? { family: name.family, style: name.weight, variationSettings: vs } : { family: name.family, style: name.weight };
+}
+
+/** An axis of `vs` the family does not define (Figma throws when the font is set), said at `at`; null when none. */
+export function axisProblem(vs: Record<string, number> | undefined, family: string, at: string): string | null {
+  if (!vs || !Object.keys(vs).length) return null;
+  let axes: string[] | null;
+  try { axes = figma.getFontFamilyVariationAxes(family); } catch { axes = null; }
+  const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
+  if (!unknown.length) return null;
+  return at + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set");
 }
 
 /** A run's paint: its colour (raw), bound to its colour variable when it names one. Null when it sets neither. */
@@ -123,6 +136,10 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
         // Loaded with the batch's fonts already, unless a patch's fonts were left to apply time: loaded here then (each
         // await is slow in a background Figma, so none is made for a font the batch has).
         const font = runFontName(f, nodeFont);
+        // Its axes against the family it is set in, before the range is set: checked with the batch already, unless the
+        // fonts were left to apply time (a patch after a variable edit), when the run's family is known only here.
+        const axis = axisProblem(font.variationSettings, font.family, (d.runsAt || "runs") + "[" + index + "]");
+        if (axis !== null) throw new Error(axis);
         const key = font.family + "|" + font.style;
         if (!d.loaded && !loadedHere.has(key)) {
           const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);

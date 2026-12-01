@@ -7330,6 +7330,18 @@
     const vs = f.variationSettings;
     return vs && Object.keys(vs).length ? { family: name.family, style: name.weight, variationSettings: vs } : { family: name.family, style: name.weight };
   }
+  function axisProblem(vs, family, at3) {
+    if (!vs || !Object.keys(vs).length) return null;
+    let axes;
+    try {
+      axes = figma.getFontFamilyVariationAxes(family);
+    } catch {
+      axes = null;
+    }
+    const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
+    if (!unknown.length) return null;
+    return at3 + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set");
+  }
   function runPaint(r, d) {
     const fills = r.tokens && r.tokens.fills;
     const ref2 = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
@@ -7375,6 +7387,8 @@
       } else {
         if (f.family !== void 0 || f.weight !== void 0 || f.variationSettings !== void 0) {
           const font = runFontName(f, nodeFont);
+          const axis = axisProblem(font.variationSettings, font.family, (d.runsAt || "runs") + "[" + index + "]");
+          if (axis !== null) throw new Error(axis);
           const key = font.family + "|" + font.style;
           if (!d.loaded && !loadedHere.has(key)) {
             const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
@@ -9505,7 +9519,7 @@
         const style = styleRef !== void 0 ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
         consent2();
         const f = n.fontName;
-        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, runDeps(t.refs, consent2, !t.fontsLater), true);
+        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, { ...runDeps(t.refs, consent2, !t.fontsLater), runsAt: "set.runs" }, true);
       }
       if (set.autoResize !== void 0) n.textAutoResize = AUTO_RESIZE[set.autoResize];
     }
@@ -11145,18 +11159,6 @@
       });
     }
     return out;
-  }
-  function axisProblem(vs, family, at3) {
-    if (!vs || !Object.keys(vs).length) return null;
-    let axes;
-    try {
-      axes = figma.getFontFamilyVariationAxes(family);
-    } catch {
-      axes = null;
-    }
-    const unknown = Object.keys(vs).filter((k) => !axes || axes.indexOf(k) < 0);
-    if (!unknown.length) return null;
-    return at3 + ".font.variationSettings: " + (axes ? "'" + family + "' has no axis " + quoteList(unknown) + "; its axes are " + quoteList(axes) : "'" + family + "' is not a variable font, so it has no axes to set");
   }
   async function buildTree(t, consent2, changes) {
     const comp = componentRootOf(t.spec);
