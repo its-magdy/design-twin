@@ -204,9 +204,16 @@ const AUTH_TIMEOUT_MS = 5000;
 const MAX_PENDING_AUTH = 8;
 /** RFC 6455 "Try Again Later": the close for a socket over MAX_PENDING_AUTH. The plugin redials as for any close. */
 const CLOSE_TRY_AGAIN = 1013;
-/** The largest first frame read as an auth frame: a token is 48 characters; nothing a plugin authenticates with is
- *  anywhere near this, and a bigger first frame is refused without being parsed. */
+/** The largest first frame read as an auth frame: a minted token is 48 characters, so this is room to spare; a bigger
+ *  first frame is refused without being parsed. A configured token (FIGMA_BRIDGE_TOKEN, --token-file) has no length
+ *  limit, so the bridge raises the cap to fit its own token (authFrameCap). */
 const MAX_AUTH_FRAME = 4096;
+/** The auth-frame cap for a bridge whose token is `token`: MAX_AUTH_FRAME, or room for `{"type":"auth","token":…}` with
+ *  that token in it when it is longer — up to 6 characters each (JSON's `\uXXXX`), so a token the legacy `?token=`
+ *  handshake accepts is never refused here for its length. */
+function authFrameCap(token: string): number {
+  return Math.max(MAX_AUTH_FRAME, token.length * 6 + 64);
+}
 
 // ---- the plugin <-> bridge protocol on the wire: plugin-frames.ts, the one module both sides type against.
 export type { AuthFrame, BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame, ReplyFrame } from "./plugin-frames.ts";
@@ -364,8 +371,8 @@ function admitWith(token: string): (info: HandshakeInfo) => Admission {
 /** The token an auth frame presents, or null when `data` is not an auth frame at all (then "" is what is recorded
  *  as presented: rejectBadToken's "no token presented"). Read defensively: it is the first thing an unauthenticated
  *  peer says. */
-function authFrameToken(data: string | Buffer): string | null {
-  if (typeof data !== "string" || data.length > MAX_AUTH_FRAME) return null;
+function authFrameToken(data: string | Buffer, cap: number): string | null {
+  if (typeof data !== "string" || data.length > cap) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(data) as unknown; } catch { return null; }
   if (!isRecord(parsed) || parsed.type !== "auth" || typeof parsed.token !== "string") return null;
@@ -675,6 +682,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // bridge first binds (settings.ts commitToken, run by the bridge holder), not a side effect of constructing one.
   if (!settings.token.ok) throw settings.token.error;
   const token = settings.token.resolved.token;
+  const authCap = authFrameCap(token);
 
   // The per-frame cap (settings.ts maxPayloadFromEnv): FIGMA_BRIDGE_MAX_PAYLOAD_MB, or 128 MB.
   const payload = settings.maxPayload;
@@ -766,7 +774,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   function authenticate(ws: BridgeSocket, data: string | Buffer): void {
     if (ws.data.authTimer) { clearTimeout(ws.data.authTimer); ws.data.authTimer = null; }
     unauthed.delete(ws);
-    const presented = authFrameToken(data);
+    const presented = authFrameToken(data, authCap);
     if (presented !== null && tokenMatches(presented, token)) return register(ws);
     if (presented === null) rejectBadToken("", token);
     refuse(ws, CLOSE_BAD_TOKEN, "bad token");

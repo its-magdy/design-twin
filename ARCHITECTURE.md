@@ -460,8 +460,13 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   requires a **shared token**, generated on first use and persisted per-user (`bridge/src/token-store.ts`:
   `~/.config/design-twin/bridge-token` / `%APPDATA%`, mode `0600`; `--token-file` and
   `FIGMA_BRIDGE_TOKEN` override it). Pasted into the plugin once and kept in `clientStorage`.
-  Connections without it are rejected at the handshake (401, compared as SHA-256 digests through
-  `timingSafeEqual` so neither content nor length leaks), foreign origins 403.
+  The plugin sends it as the first WebSocket frame (`{type:"auth", token}`), never in the URL: until it
+  checks out the socket is not listed and is sent nothing. A wrong token or any other first frame closes it
+  with 4401, and a socket that sends nothing within 5 seconds is closed with 4408 (tokens are compared as
+  SHA-256 digests through `timingSafeEqual`, so neither content nor length leaks). Foreign origins and
+  non-loopback hosts are refused 403 at the upgrade. The old `?token=` URL handshake is still accepted
+  for one release; a wrong one gets 401 at the upgrade, or 4401 from the plugin's iframe (Origin
+  `null`), which cannot read an HTTP status.
   In-flight requests reject on plugin disconnect; a busy port exits with a clear `EADDRINUSE` message.
 - Daemon socket (`dtwin serve`, and the bridge an MCP server shares): on POSIX a Unix socket in a directory
   only this user can enter (`0700`, refused if anyone else owns or can open it) — the directory is the access
