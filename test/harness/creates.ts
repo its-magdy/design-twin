@@ -522,4 +522,33 @@ export const cases: Case[] = [{
     ok(`[SCAN] the review read walks each page once for the op too (${JSON.stringify(scans)})`, r.ok && scans.findAll === PAGES && scans.loads === PAGES);
     ok(`[SCAN] …and its card counts every row's followers (${tail})`, new RegExp((ROWS * PAGES + 1) + " layers follow").test(tail));
   },
+}, {
+  name: "a create table's card counts the followers this plugin session made, as the dry run and Show me do",
+  async run() {
+    const w = await createWorld();
+    await w.allowEdits();
+    // As found live: two frames made by an earlier write of this session, each fill paint bound to brand/primary
+    // (setBoundVariableForPaint, a binding on the paint, not on the node) and using the paint style Primary.
+    const fill = { type: "solid", tokens: { color: "brand/primary" } };
+    const made = await write(w, [{ op: "createTree", tree: { name: "QA Bound", children: [{ name: "One", fills: [fill] }, { name: "Two", fills: [fill] }] } }]);
+    const frames = w.alive().filter((n) => n.name === "One" || n.name === "Two");
+    const paintOf = (n: FakeNode): FakeNode | undefined => (Array.isArray(n.fills) ? n.fills[0] as FakeNode : undefined);
+    ok("[SOURCE-OWN] two frames made this session, their fill paints bound to brand/primary", made.ok && frames.length === 2
+      && frames.every((n) => same(paintOf(n)?.boundVariables, { color: alias(w.primary.id) }) && same(n.boundVariables ?? {}, {})));
+    w.paint.getStyleConsumersAsync = async () => frames.map((n) => ({ node: { id: n.id } }));
+    const cardOf = async (ops: WriteOp[]) => {
+      const from = w.posted.length;
+      const r = await write(w, ops);
+      const card = w.posted.slice(from).find((m) => m.type === "review");
+      const lines = Array.isArray(card?.lines) ? card.lines as Array<{ tail?: unknown; ops?: number[] }> : [];
+      return { r, card, tail: String(lines[0]?.tail) };
+    };
+    const table: WriteOp = { op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: [["brand/primary", "color", "#00ff00", "#0000ff"]] };
+    const dry = await impact(w, [table]);
+    ok(`[SOURCE-OWN] the dry run counts both (${JSON.stringify(dry?.steps[0]?.affects)})`, same(dry?.steps[0]?.affects, { nodes: 2 }));
+    const v = await cardOf([table]);
+    ok(`[SOURCE-OWN] the variable's card line says both follow, not that nothing uses it (${v.tail})`, v.r.ok && !!v.card && /changes 'brand\/primary' in place; 2 layers follow/.test(v.tail));
+    const s = await cardOf([{ op: "createStyles", styles: [{ name: "Primary", kind: "paint", set: { paints: [{ type: "solid", color: "#00ff00" }] } }] }]);
+    ok(`[SOURCE-OWN] …and the paint style's, used by both (${s.tail})`, s.r.ok && !!s.card && /changes 'Primary' in place; 2 layers follow/.test(s.tail));
+  },
 }];

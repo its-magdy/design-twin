@@ -153,7 +153,9 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     const add = (f: Set<string>): void => {
       source = true;
       for (const id of f) { if (followed.has(id)) continue; followed.add(id); ids.push(id); if (counted) counted.push(id); }
-      read.follows = countLayers(followed, createdThisSession);
+      // Every follower, this session's own included: the line says what uses the source, as the dry run and Show me
+      // do. Only the batch's layer count (`layers`, below) leaves this session's layers out.
+      read.follows = followed.size;
     };
     const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, warn)); };
     try {

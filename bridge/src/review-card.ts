@@ -31,7 +31,7 @@ export interface OpRead {
   /** the value each field it sets holds now, in the spec's own vocabulary (a colour as "#rrggbb", fills as the spec's
    *  paints, an opacity as 0–1); a setVariable's by mode name */
   old?: Record<string, unknown>;
-  /** how many existing layers and instances follow a source edit */
+  /** how many layers and instances follow a source edit (the ones this plugin session made included) */
   follows?: number;
   /** a new tree: where it lands ("right of the existing frames", "at 40, 120"), and on which page when not the current */
   lands?: string;

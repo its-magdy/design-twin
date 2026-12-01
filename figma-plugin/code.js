@@ -14814,7 +14814,7 @@
           ids.push(id);
           if (counted) counted.push(id);
         }
-        read.follows = countLayers(followed, createdThisSession);
+        read.follows = followed.size;
       };
       const follow = async (from) => {
         source = true;

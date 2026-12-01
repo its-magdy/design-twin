@@ -179,6 +179,10 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   const page = (id: string, name: string, existing: FakeNode[] = []): FakeNode & { selection: FakeNode[] } => {
     const pg: FakeNode & { selection: FakeNode[] } = { id, type: "PAGE", name, selection: [], children: [], removed: false, flowStartingPoints: Object.freeze([]), loadAsync: async () => { pageLoads.push(id); } };
     pg.findAllWithCriteria = (c: { types: string[] }) => findAll(pg, c.types);
+    // Figma's page.findAll(callback): every layer below the page the callback keeps (what follows a variable is walked
+    // with it, sources.ts). Without it the walk threw and a layer bound on these pages counted as no follower.
+    const below = (n: FakeNode): FakeNode[] => kids(n).flatMap((k) => [k, ...(k.type === "INSTANCE" ? [] : below(k))]);
+    pg.findAll = (keep: (n: FakeNode) => boolean) => below(pg).filter(keep);
     pg.appendChild = appendTo(pg);
     pg.insertChild = insertInto(pg);
     pg.remove = () => {
