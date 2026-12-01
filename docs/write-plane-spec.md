@@ -643,7 +643,10 @@ screens.
       delete cannot be put back). A delete of only the session's own layers does not wait. On Apply the batch is resolved
       again, as every approved batch is; a layer the designer added inside the deleted one while the card was up goes
       with it.
-    - **Put back (decision 14).** Unchanged: a move is a Change put back with the batch, deletes run last. One Figma
+    - **Put back (decision 14).** Unchanged: a move is a Change put back with the batch, deletes run last, after the
+      batch's last await (a keyed re-send's count of the instances its removals orphan) and every check made after it,
+      the keyed removals' included: a change the designer makes at that await refuses the batch before anything that
+      cannot be brought back runs. One Figma
       refuses partway through the deletes leaves the ones before it gone; the error says so and that the designer's
       Cmd-Z in Figma takes back the whole batch, deletes included (one undo step, decision 16).
     - **Dry run.** The plugin's `writeImpact` answers the batch's moves and deletes against the file as it is, resolved

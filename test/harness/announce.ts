@@ -1503,6 +1503,27 @@ cases.push({
     ok(`[ANNOUNCE] …the designer is told nothing changed, and why (got ${JSON.stringify(text)})`, w.notified.slice(t).at(-1) === text && writesOf(w.posted.slice(p)).length === 1 && text === HEAD + want);
   },
 }, {
+  name: "A keyed variant removal refused after the orphan count runs no delete of the batch first: every await and check comes before the first delete",
+  async run() {
+    const w = await treeWorld();
+    const spec = (names: string[]) => ({ type: "COMPONENT_SET", name: "Button", children: names.map((name) => ({ type: "COMPONENT", name: "Size=" + name })) });
+    const first = await w.api.applyWrites([{ op: "createTree", tree: spec(["S", "M", "L"]) }, { op: "createFrame", name: "Scratch" }]);
+    const root = w.scene.nodes[String(first.applied[0]?.id)];
+    const scratch = w.alive().find((n) => n.name === "Scratch");
+    const doomed = (root?.children ?? []).find((n) => n.name === "Size=L");
+    if (!root || !doomed || !scratch) throw new Error("no set to re-send");
+    const makeFrame = w.figma.createFrame;
+    if (!makeFrame) throw new Error("the world makes no frames");
+    const foreign = makeFrame();
+    foreign.name = "Designer's layer";
+    const realInstances = doomed.getInstancesAsync as () => Promise<unknown[]>;
+    let calls = 0;
+    doomed.getInstancesAsync = async () => { if (new Error().stack?.includes("orphanWarnings") && calls++ === 0) (doomed.appendChild as (n: unknown) => void)(foreign); return realInstances(); };
+    const r = await w.api.applyWrites([{ op: "createTree", tree: spec(["S", "M"]) }, { op: "delete", nodeId: String(scratch.id) }]);
+    ok(`[ANNOUNCE] refused whole: the batch's delete did not run before the removal was refused (got ${JSON.stringify(r)})`,
+      calls >= 1 && r.ok === false && r.applied.length === 0 && /which that key did not build; nothing was removed$/.test(String(r.error)) && scratch.removed !== true && w.alive().includes(scratch) && w.alive().includes(doomed));
+  },
+}, {
   name: "A keyed re-send whose result goes during the orphan count removes nothing from it and fails as missing (#206)",
   async run() {
     for (const [how, out] of OUT) {

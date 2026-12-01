@@ -16803,6 +16803,16 @@
       if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
       for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
     }
+    const orphans = /* @__PURE__ */ new Map();
+    for (const [i, t] of trees.targets) {
+      const op = list[i];
+      if (!op || !t.update) continue;
+      try {
+        orphans.set(i, await orphanWarnings(removalsOf(t.update)));
+      } catch (e) {
+        return fail(i, op, e);
+      }
+    }
     for (const [i, t] of structure.deletes) {
       const op = list[i];
       if (!op) continue;
@@ -16830,6 +16840,7 @@
       const op = list[i];
       if (!op || !t.update) continue;
       try {
+        stillInDocument(t.update.root);
         for (const n of removalsOf(t.update)) checkRemoval(t.update, n);
       } catch (e) {
         return fail(i, op, e);
@@ -16856,26 +16867,6 @@
       const lost = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
       return lost.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost.join(", ") } : r;
     };
-    const orphans = /* @__PURE__ */ new Map();
-    for (const [i, t] of trees.targets) {
-      const op = list[i];
-      if (!op || !t.update) continue;
-      try {
-        orphans.set(i, await orphanWarnings(removalsOf(t.update)));
-      } catch (e) {
-        return lostWith(i, op, e);
-      }
-    }
-    for (const [i, t] of trees.targets) {
-      const op = list[i];
-      if (!op || !t.update) continue;
-      try {
-        stillInDocument(t.update.root);
-        for (const n of removalsOf(t.update)) checkRemoval(t.update, n);
-      } catch (e) {
-        return lostWith(i, op, e);
-      }
-    }
     for (const [i, t] of trees.targets) {
       const op = list[i];
       if (!op || !t.update) continue;
