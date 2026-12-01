@@ -16127,7 +16127,9 @@
       if (!inDocument(node)) throw new Error(noNode(node.id));
       throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
     }
-    const added = page && inDocument(page) ? page.flowStartingPoints.filter((p) => flowsBefore.indexOf(flowKey(p)) < 0).map((p) => ({ nodeId: p.nodeId, name: p.name })) : [];
+    const holders = /* @__PURE__ */ new Set();
+    for (let n = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
+    const added = page && inDocument(page) && flowsBefore.length === 0 ? page.flowStartingPoints.filter((p) => flowsBefore.indexOf(flowKey(p)) < 0 && holders.has(p.nodeId)).slice(0, 1).map((p) => ({ nodeId: p.nodeId, name: p.name })) : [];
     const applied = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
     const firstAdded = added[0];
     if (firstAdded) applied.flowAdded = firstAdded.name;
@@ -16139,9 +16141,10 @@
       async restore(allowed2) {
         await node.setReactionsAsync(prev);
         if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
-        if (page && added.length && inDocument(page)) {
-          const gone = added.map(flowKey);
-          page.flowStartingPoints = page.flowStartingPoints.filter((p) => gone.indexOf(flowKey(p)) < 0).map((p) => ({ nodeId: p.nodeId, name: p.name }));
+        if (page && firstAdded && inDocument(page)) {
+          const gone = flowKey(firstAdded);
+          const now = page.flowStartingPoints;
+          if (now.some((p) => flowKey(p) === gone)) page.flowStartingPoints = now.filter((p) => flowKey(p) !== gone).map((p) => ({ nodeId: p.nodeId, name: p.name }));
         }
       }
     };
@@ -16170,13 +16173,30 @@
     const applied = { id: node.id };
     if (t.flow !== null) applied.flow = t.flow;
     if (mine) applied.from = mine.name;
+    const wrote = t.flow;
+    const at3 = mine ? prev.indexOf(mine) : -1;
     return {
       applied,
       kind: "flow change",
       what: "the flow starting points of page '" + page.name + "'",
       on: node,
+      // Only this frame's entry goes back, and only while it is what the op left: the page's other flows (another
+      // editor's, added or changed since) stay as they are now.
       restore() {
-        page.flowStartingPoints = prev;
+        if (page.removed) return;
+        const now = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
+        const entry = now.filter((p) => p.nodeId === node.id)[0];
+        if (wrote === null) {
+          if (!mine || entry || now.some((p) => p.name === mine.name)) return;
+          now.splice(Math.min(at3, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
+        } else {
+          if (!entry || entry.name !== wrote) return;
+          if (mine) {
+            if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return;
+            entry.name = mine.name;
+          } else now.splice(now.indexOf(entry), 1);
+        }
+        page.flowStartingPoints = now;
       }
     };
   }

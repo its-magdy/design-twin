@@ -532,7 +532,9 @@ screens.
     - **Seen live.** Figma refuses the typings' `deprecatedVersion` on a mouse enter or leave trigger (so it is never
       sent: a hover is written with the current behaviour) and an `on_drag` trigger (refused by name). A page with no
       flow gets one ("Flow 1", at the layer's top frame) with its first connection: the reply names it (`flowAdded`)
-      and the op's put-back removes it. One Undo takes back a batch of reactions and flow changes.
+      and the op's put-back removes it. Only that flow is the op's (the page had none, and it starts at the layer's own
+      frame); one another editor adds meanwhile is never taken back. A flow op's put-back undoes only its own frame's
+      entry, and only while it is what the op wrote. One Undo takes back a batch of reactions and flow changes.
     - Not built, each refused by name: `on_drag`, actions that set a variable or a variable mode, conditionals, media actions and
       triggers. A frame's overlay settings (`overlay`: position, background, close on click outside) are read-only to
       plugins in Figma's API, so they stay as the designer sets them.
