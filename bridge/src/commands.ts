@@ -16,13 +16,24 @@
 //     scheduler orders every run from them, and the bridge side reads `export` for its stall check,
 //     progress ticks and read plans.
 //
-// Dependency-free apart from read-opts.ts (itself dependency-free) and type imports: the plugin bundle imports it too, so it
+// Dependency-free apart from read-opts.ts, tree-spec.ts, patch-spec.ts, rule-spec.ts, source-spec.ts, create-spec.ts and place-spec.ts (all pure) and type imports: the plugin bundle imports it too, so it
 // must type-check under figma-plugin/tsconfig.json (ES2019 lib, no Node types). Reply shapes that ARE
 // documents on disk (ScreenExport, LayersDoc, DesignSystemDoc, VariablesDoc, Manifest, Asset) are
 // referenced from doc-types.ts, never restated.
 import type { Asset, DesignSystemDoc, LayersDoc, Manifest, ScreenExport, VariablesDoc } from "./doc-types.ts";
 import { isRecord } from "./json-util.ts";
 import { READ_OPTS, type ReadOptName } from "./read-opts.ts";
+import { checkPatch, describePatch, isPatchSet, patchRefusal, patchRows, type PatchRow, type PatchSet } from "./patch-spec.ts";
+import { checkRule, describeScope, describeWhere, RULE_TOKEN_MIN, type RuleMatch, type RuleScope, type RuleWhere } from "./rule-spec.ts";
+import { checkCreateStyles, checkCreateVariables, describeCreateStyles, describeCreateVariables } from "./create-spec.ts";
+import { checkStyleSet, checkVariableEdit, describeStyleEdit, describeVariableEdit, isStyleSet, sourceRefusal, styleRows, type SourceValue, type StyleField, type StyleSet } from "./source-spec.ts";
+import { describeTree, treeRefusal, type TreeNodeSpec } from "./tree-spec.ts";
+import { checkTree } from "./tree-check.ts";
+import { componentRootOf } from "./component-spec.ts";
+import { imageTableError, type ImageTable } from "./image-spec.ts";
+import { describePlace, placeError } from "./place-spec.ts";
+import { checkReactions, describeFlow, describeReactions, flowNameError, isReactionList, reactionRefusal, type WriteReaction } from "./reaction-spec.ts";
+import type { BindCounts } from "./bind-values.ts";
 
 // ---------------------------------------------------------------- arguments
 
@@ -67,8 +78,8 @@ export interface ScreenshotArgs extends NodeArgs {
   scale?: number;
 }
 
-/** The four write ops figma-plugin/src/writes.ts implements (figma_write's Zod enum reads this list). */
-export const WRITE_OP_NAMES = ["createFrame", "createText", "setFill", "setText"] as const;
+/** The write ops figma-plugin/src/writes.ts implements (figma_write's Zod enum reads this list). */
+export const WRITE_OP_NAMES = ["createFrame", "createText", "setFill", "setText", "setVariableMode", "clearVariableMode", "setReactions", "setFlowStart", "clearFlowStart", "createTree", "patch", "patchWhere", "move", "delete", "setVariable", "setStyle", "createVariables", "createStyles"] as const;
 export type WriteOpName = (typeof WRITE_OP_NAMES)[number];
 /** One write op (writes.ts applyWrite imports it): only the fields each op actually reads. Every optional
  *  field admits `undefined` because figma_write hands over its Zod-parsed ops as-is, and Zod types an
@@ -87,36 +98,131 @@ export interface WriteOp {
   fontSize?: number | undefined;
   nodeId?: string | undefined;
   color?: string | undefined;
+  /** setVariableMode / clearVariableMode: a variable collection's name, or its exact id or key */
+  collection?: string | undefined;
+  /** setVariableMode: a mode's name within `collection`, or its exact modeId */
+  mode?: string | undefined;
+  /** setReactions: the layer's prototype interactions, in the read export's form (reaction-spec.ts); they replace the ones
+   *  it has, `[]` removes them. Typed loosely on the wire: checkReactions narrows it, at all three readers of WRITE_OPS. */
+  reactions?: readonly WriteReaction[] | readonly unknown[] | undefined;
+  /** createTree: the whole screen, one nested spec in the read export's field names (tree-spec.ts). Typed loosely
+   *  on the wire: tree-spec.ts checkTree is what narrows it, at all three readers of WRITE_OPS. */
+  tree?: TreeNodeSpec | Record<string, unknown> | undefined;
+  /** createTree: the page the new frame lands on — its exact name or id (the current page when absent) */
+  page?: string | undefined;
+  /** createTree: the section on that page the new frame lands in — its exact name or id (place-spec.ts) */
+  section?: string | undefined;
+  /** createTree: make `page` when the file has no page of that name (one it has exactly once is used) */
+  createPage?: boolean | undefined;
+  /** createTree: make `section` on the page when it has no section of that name (one it has exactly once is used) */
+  createSection?: boolean | undefined;
+  /** createTree: bind the spec's raw colours, spacing, radii and text fonts to the file's variables and text styles where
+   *  exactly one equals them (bind-values.ts), before the spec resolves; the reply's `bind` counts what was bound */
+  bind?: boolean | undefined;
+  /** patch: the fields to change on node `nodeId`, in the read export's field names (patch-spec.ts); setStyle: the style's fields (source-spec.ts). Typed loosely on
+   *  the wire, like `tree`: patch-spec.ts checkPatch narrows it, at all three readers of WRITE_OPS. */
+  set?: PatchSet | StyleSet | Record<string, unknown> | undefined;
+  /** move: the place among the new parent's children (0 = first; the end when absent) */
+  index?: number | undefined;
+  /** patchWhere: the rule that picks the layers — every kind given must hold (rule-spec.ts). Typed loosely on the wire:
+   *  rule-spec.ts checkRule narrows it, at all three readers of WRITE_OPS. */
+  where?: RuleWhere | Record<string, unknown> | undefined;
+  /** patchWhere: where the rule looks — "selection", "page" (the current page, the default), "file", or page names */
+  scope?: RuleScope | string | undefined;
+  /** patchWhere: the token its dry run returned for these matches (needed above RULE_TOKEN_MIN of them) */
+  token?: string | undefined;
+  /** setVariable: the local variable to change — its exact name, key or id */
+  variable?: string | undefined;
+  /** setVariable: its new value by mode name (or modeId), as the read export writes a variable's `values`
+   *  (source-spec.ts). Typed loosely on the wire: checkVariableEdit narrows it, at all three readers of WRITE_OPS. */
+  values?: Record<string, SourceValue> | Record<string, unknown> | undefined;
+  /** setVariable: its new value, for a collection with one mode */
+  value?: unknown;
+  /** setStyle: the local paint, text or effect style to change — its exact name, key or id (its fields are in `set`) */
+  style?: string | undefined;
+  /** createVariables: the collection's modes, in the order of each row's value cells (create-spec.ts). Typed loosely on
+   *  the wire, like the tables: checkCreateVariables narrows it, at all three readers of WRITE_OPS. */
+  modes?: readonly unknown[] | undefined;
+  /** createVariables: the table, one row per variable — [name, type, value per mode…] (create-spec.ts) */
+  variables?: readonly unknown[] | undefined;
+  /** createStyles: the table, one row per style — {name, kind, set} (create-spec.ts) */
+  styles?: readonly unknown[] | undefined;
 }
 export interface WriteArgs {
   ops: WriteOp[];
+  /** The bytes of the images the ops' paints read from disk, once each: an image id (the sha-256 of its bytes, the
+   *  paint's `image`) → base64 (image-spec.ts). Put here by figma_write on the MCP server (image-file.ts), never by the
+   *  spec's author; absent when no paint names a file. */
+  images?: ImageTable | undefined;
+  /** How long the plugin holds this request for the designer's review before it answers `{pending, ticket}` instead
+   *  (figma-plugin/src/review.ts): at most REVIEW_HOLD_MAX_MS, REVIEW_HOLD_MS when absent (timeouts.ts). */
+  holdMs?: number | undefined;
+}
+/** `writeTicket`: a write waiting for the designer's review, asked about again by its ticket (figma_write {ticket}). */
+export interface WriteTicketArgs {
+  ticket: string;
+  /** as for `write`: how long to hold for the designer's answer before answering `{pending}` again */
+  holdMs?: number | undefined;
+  /** withdraw the write instead: its card comes down, nothing is applied (a preview on the canvas is put back) */
+  cancel?: boolean | undefined;
 }
 
 /** A WriteOp field that holds a string. */
-type WriteStrField = "parentId" | "name" | "fill" | "text" | "nodeId" | "color";
+type WriteStrField = "parentId" | "name" | "fill" | "text" | "nodeId" | "color" | "collection" | "mode" | "page" | "section" | "variable" | "style";
+/** A WriteOp field an op can require: the string fields, createTree's spec, a patch's fields and the create tables. */
+type WriteField = WriteStrField | "tree" | "set" | "where" | "variables" | "styles" | "reactions";
 /** What each write op IS, in one row — read by figma_write's dry run (writeOpPreview), the wire check
  *  (writeOpError — the gate a `write` command passes in the plugin's handleBridge, via parseCommandRequest, before
  *  writes.ts applyWrites runs; applyWrites repeats it for its direct callers). So a batch the preview calls invalid
  *  is one the plugin refuses before it touches the file, never one it half-applies. */
 interface WriteOpRow {
-  /** creates = additive (a new node); overwrites = replaces a property on a node the user already has (the
-   *  irreversible half). */
-  effect: "creates" | "overwrites";
+  /** creates = additive (a new node); overwrites = replaces a property on a node the user already has; moves =
+   *  reparents a layer; deletes = removes one (docs/write-plane-spec.md decision 24 says which). */
+  effect: WriteEffect;
   /** The fields the op cannot run without. */
-  required: readonly WriteStrField[];
-  /** The new value the preview shows, by preview key, and the op field it is read from. */
-  shows: { newFill?: WriteStrField; newText?: WriteStrField };
+  required: readonly WriteField[];
+  /** The new value the preview shows, by preview key, and the op field it is read from. `newMode: INHERITED` is
+   *  the value itself: the op puts the node back on the mode it inherits. */
+  shows: { newFill?: WriteStrField; newText?: WriteStrField; collection?: WriteStrField; newMode?: WriteStrField | typeof INHERITED };
 }
+/** What an op does to the file, as the dry run counts it. */
+export type WriteEffect = "creates" | "overwrites" | "moves" | "deletes";
+/** What a node's mode for a collection is when none is set on it explicitly: whatever its parent resolves to. */
+export const INHERITED = "inherited";
 // A Record keyed by the union, like COMMAND_SET: an op added to WRITE_OP_NAMES without a row fails to compile.
 export const WRITE_OPS: { readonly [K in WriteOpName]: WriteOpRow } = {
   createFrame: { effect: "creates", required: [], shows: {} },
   createText: { effect: "creates", required: ["text"], shows: { newText: "text" } },
   setFill: { effect: "overwrites", required: ["nodeId", "color"], shows: { newFill: "color" } },
   setText: { effect: "overwrites", required: ["nodeId", "text"], shows: { newText: "text" } },
+  setVariableMode: { effect: "overwrites", required: ["nodeId", "collection", "mode"], shows: { collection: "collection", newMode: "mode" } },
+  clearVariableMode: { effect: "overwrites", required: ["nodeId", "collection"], shows: { collection: "collection", newMode: INHERITED } },
+  // Prototype (reaction-spec.ts): a layer's interactions, replaced whole; a frame a flow starts from (`name`: the flow's).
+  setReactions: { effect: "overwrites", required: ["nodeId", "reactions"], shows: {} },
+  setFlowStart: { effect: "overwrites", required: ["nodeId", "name"], shows: {} },
+  clearFlowStart: { effect: "overwrites", required: ["nodeId"], shows: {} },
+  createTree: { effect: "creates", required: ["tree"], shows: {} },
+  patch: { effect: "overwrites", required: ["nodeId", "set"], shows: {} },
+  // A bulk patch by rule (rule-spec.ts): the same `set` on every layer the rule matches within its scope.
+  patchWhere: { effect: "overwrites", required: ["where", "set"], shows: {} },
+  move: { effect: "moves", required: ["nodeId", "parentId"], shows: {} },
+  delete: { effect: "deletes", required: ["nodeId"], shows: {} },
+  // Source edits (source-spec.ts): one change that every user of the variable or style follows.
+  setVariable: { effect: "overwrites", required: ["variable"], shows: {} },
+  setStyle: { effect: "overwrites", required: ["style", "set"], shows: {} },
+  // A design system from nothing (create-spec.ts): a table of variables or styles. A name the file has is updated in
+  // place, so the dry run asks the plugin which rows it would create and which it would update (writeImpact `plan`).
+  createVariables: { effect: "creates", required: ["collection", "variables"], shows: {} },
+  createStyles: { effect: "creates", required: ["styles"], shows: {} },
 };
+/** The ops whose dry run asks the plugin (the `writeImpact` command): the source edits (a variable, a style, a main
+ *  component through `patch`), for how much follows, and the create tables, for what they would create or update. */
+export const SOURCE_OPS: readonly WriteOpName[] = ["setVariable", "setStyle", "patch", "createVariables", "createStyles"];
+/** The ops that run before the rest of a batch (they must come first in it): what they make, the ops after can name. */
+export const CREATE_OPS: readonly WriteOpName[] = ["createVariables", "createStyles"];
 
 /** The fields op `op` requires that `fields` lacks (an undefined field is absent: see WriteOp). */
-export function missingWriteFields(op: WriteOpName, fields: Partial<Record<WriteStrField, unknown>>): WriteStrField[] {
+export function missingWriteFields(op: WriteOpName, fields: Partial<Record<WriteField, unknown>>): WriteField[] {
   return WRITE_OPS[op].required.filter((k) => fields[k] === undefined);
 }
 
@@ -124,18 +230,68 @@ export function missingWriteFields(op: WriteOpName, fields: Partial<Record<Write
 export interface WritePreviewStep {
   index: number;
   op: WriteOpName;
-  effect: "creates" | "overwrites";
+  effect: WriteEffect;
   /** the node an overwrite changes (null when the op names none); where a create lands */
   target: string | null;
   newFill?: string | undefined;
   newText?: string | undefined;
-  /** "missing <fields>" — the plugin refuses the batch up front for the same reason */
+  /** setVariableMode / clearVariableMode: the collection, the mode it is set to ("inherited" when cleared), and the
+   *  change in one sentence. The current mode is in the file, which the preview does not read: the reply names it. */
+  collection?: string | undefined;
+  newMode?: string | undefined;
+  change?: string;
+  /** createTree: what the spec has no effect on (x/y inside auto-layout, …) */
+  warnings?: string[];
+  /** patch / setStyle: one row per field it sets, with the value it gets */
+  fields?: Array<PatchRow | { field: StyleField; to: string }>;
+  /** a source edit (setVariable, setStyle, a patch inside a main component), when a plugin answered the dry run: what
+   *  follows the change (writeImpact). Absent when no plugin was reachable or the op changes no source. */
+  affects?: WriteImpactCounts;
+  /** a source edit the file refuses as it is now (a library-owned variable, style or component, a name that matches
+   *  nothing): the plugin's reason, from the dry run's writeImpact. A real write would be refused whole. */
+  refusedByFile?: string;
+  /** createVariables / createStyles, when a plugin answered the dry run: what it would create and update (writeImpact) */
+  plan?: CreatePlan;
+  /** "missing <fields>", or every problem with a createTree spec — the plugin refuses the batch up front for the same reason */
   invalid?: string;
+  /** createTree with `bind`, when a plugin answered the dry run: what the file would bind (bind-values.ts) */
+  bind?: BindCounts;
+  /** patchWhere, when a plugin answered the dry run: how many layers the rule matches, per page, a few samples and the
+   *  token a real run sends back (rule-spec.ts) */
+  match?: RuleMatch;
+  /** a keyed createTree re-send, when a plugin answered the dry run: the existing layers it would change (writeImpact),
+   *  the ones this plugin session created left out */
+  changedLayers?: number;
+  /** delete, when a plugin answered the dry run: how many layers it takes and how many of them this plugin session did
+   *  not create (writeImpact) — any makes a real write wait for the designer */
+  deletes?: { layers: number; existing: number };
+  /** the images its paints use, one line each: a file the server read ("photo.png: PNG 800×600, 41 kB"), or a hash the
+   *  file must have (checked when the write runs) — figma_write's dry run (image-file.ts imagePreview) */
+  images?: string[];
+  /** the SVG files its drawings read, one line each ("icons/check.svg: SVG 24×24, 812 characters") — figma_write's dry
+   *  run (svg-file.ts svgPreview) */
+  svgs?: string[];
 }
+/** One op of figma_write's dry run. It refuses what the write refuses: an op the wire check (writeOpError, which the
+ *  plugin runs on every op before anything) refuses is `invalid` here too, in its words, where the op's own preview
+ *  found nothing wrong (a placement field on an op that takes none, a field of the wrong type). */
 export function writeOpPreview(o: WriteOp, index: number): WritePreviewStep {
+  const step = opPreview(o, index);
+  if (step.invalid !== undefined) return step;
+  const refused = writeOpError(o, index);
+  return refused === null ? step : { ...step, invalid: refused };
+}
+function opPreview(o: WriteOp, index: number): WritePreviewStep {
   const row = WRITE_OPS[o.op];
   const creates = row.effect === "creates";
   const missing = missingWriteFields(o.op, o);
+  if (o.op === "createTree") return treePreview(o, index, missing);
+  if (o.op === "patch") return patchPreview(o, index, missing);
+  if (o.op === "patchWhere") return rulePreview(o, index, missing);
+  if (o.op === "move" || o.op === "delete") return structurePreview(o, index, missing);
+  if (o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart") return prototypePreview(o, index, missing);
+  if (o.op === "setVariable" || o.op === "setStyle") return sourcePreview(o, index, missing);
+  if (o.op === "createVariables" || o.op === "createStyles") return createPreview(o, index, missing);
   return {
     index,
     op: o.op,
@@ -143,8 +299,115 @@ export function writeOpPreview(o: WriteOp, index: number): WritePreviewStep {
     target: creates ? (o.parentId ? `new node under ${o.parentId}` : "new node on the current page") : o.nodeId || null,
     ...(row.shows.newFill ? { newFill: o[row.shows.newFill] } : {}),
     ...(row.shows.newText ? { newText: o[row.shows.newText] } : {}),
+    ...(row.shows.collection ? { collection: o[row.shows.collection] } : {}),
+    ...(row.shows.newMode ? modeChange(o, row.shows.newMode) : {}),
     ...(missing.length ? { invalid: `missing ${missing.join(", ")}` } : {}),
   };
+}
+
+/** A createTree op's preview: where the frame lands, what it makes in one sentence, and — for a spec the plugin would
+ *  refuse — every problem (the same list writeOpError refuses with). */
+function treePreview(o: WriteOp, index: number, missing: readonly string[]): WritePreviewStep {
+  const comp = componentRootOf(o.tree);
+  const what = comp ? (comp.type === "COMPONENT_SET" ? "component set" : "component") : "frame";
+  const base = { index, op: o.op, effect: "creates" as const, target: `new ${what} ${describePlace(o)}` };
+  if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+  const badPlace = placeError({ ...o }, `ops[${index}]`);
+  if (badPlace !== null) return { ...base, invalid: badPlace };
+  const { problems, summary, expanded } = checkTree(o.tree);
+  if (problems.length || !expanded) return { ...base, invalid: problems.join("\n") };
+  const bind = o.bind === true ? "; `bind`: its raw colours, spacing, radii and text fonts are bound to the file's variables and text styles where exactly one equals them — decided by the file when it is applied (a dry run a plugin answers counts them)" : "";
+  return { ...base, change: describeTree(expanded, o, summary) + bind, ...(summary.warnings.length ? { warnings: summary.warnings } : {}) };
+}
+
+/** A patch op's preview: the node, one row per field it sets, the change in one sentence — or every problem. */
+function patchPreview(o: WriteOp, index: number, missing: readonly string[]): WritePreviewStep {
+  const base = { index, op: o.op, effect: "overwrites" as const, target: o.nodeId || null };
+  if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+  const { problems, summary } = checkPatch(o.set);
+  if (problems.length || !isPatchSet(o.set)) return { ...base, invalid: problems.join("\n") };
+  return { ...base, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary), ...(summary.warnings.length ? { warnings: summary.warnings } : {}) };
+}
+
+/** A patchWhere op's preview: where it looks, one row per field it sets, the change in one sentence — or every problem.
+ *  How many layers match (per page, with samples and the token) is the plugin's answer (writeImpact `match`). */
+function rulePreview(o: WriteOp, index: number, missing: readonly string[]): WritePreviewStep {
+  const base = { index, op: o.op, effect: "overwrites" as const, target: describeScope(o.scope) };
+  if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+  const r = checkRule({ ...o }, `ops[${index}]`);
+  const { problems, summary } = checkPatch(o.set);
+  if (r.problems.length || !r.rule || problems.length || !isPatchSet(o.set)) return { ...base, invalid: [...r.problems, ...problems].join("\n") };
+  const sets = "sets " + summary.fields.join(", ") + (summary.refs.variables.length ? "; variables " + summary.refs.variables.map((v) => "'" + v + "'").join(", ") : "") +
+    (summary.refs.textStyles.length ? "; text styles " + summary.refs.textStyles.map((v) => "'" + v + "'").join(", ") : "");
+  return {
+    ...base, fields: patchRows(o.set, summary),
+    change: `every layer matching ${describeWhere(r.rule.where)} on ${describeScope(r.rule.scope)}: ${sets} — the plugin counts the matches (a dry run it answers gives \`match\`: per page, samples and a \`token\`); a real run over ${RULE_TOKEN_MIN} matches must carry that token, and is refused when the matches changed since; always waits for the designer's review; one undo step, put back whole if it fails`,
+    ...(summary.warnings.length ? { warnings: summary.warnings } : {}),
+  };
+}
+
+/** A move or delete op's preview: the change in one sentence. What the node is, and whether this session created it,
+ *  is the plugin's to say (the preview reads no file; a dry run it answers gives a delete's `deletes`). */
+function structurePreview(o: WriteOp, index: number, missing: readonly string[]): WritePreviewStep {
+  const base = { index, op: o.op, effect: WRITE_OPS[o.op].effect, target: o.nodeId || null };
+  if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+  const rules = " — never a page, a layer inside an instance or a locked one (checked when applied)";
+  const change = o.op === "delete"
+    ? `deletes node ${o.nodeId} and everything inside it${rules}, nor a main component this plugin session did not create; deletes run after every other op of the batch has landed; one that takes a layer this plugin session did not create always waits for the designer's review, and only their Undo in Figma brings it back`
+    : `moves node ${o.nodeId} into ${o.parentId}${o.index !== undefined ? ` at index ${o.index}` : " as its last child"}${rules}; a variant stays in its set; put back if a later op fails`;
+  return { ...base, change };
+}
+
+/** A prototype op's preview: the change in one sentence, or every problem. Whether the node and its destinations exist
+ *  and are of the right kind is the plugin's to say (the preview reads no file). */
+function prototypePreview(o: WriteOp, index: number, missing: readonly string[]): WritePreviewStep {
+  const base = { index, op: o.op, effect: "overwrites" as const, target: o.nodeId || null };
+  if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+  if (o.op === "setReactions") {
+    const { problems } = checkReactions(o.reactions);
+    if (problems.length || !isReactionList(o.reactions)) return { ...base, invalid: problems.join("\n") };
+    return { ...base, change: describeReactions(o.nodeId, o.reactions) };
+  }
+  return { ...base, change: describeFlow(o.nodeId, o.op === "setFlowStart" ? o.name : undefined) };
+}
+
+/** A setVariable or setStyle op's preview: what it changes in one sentence (and a style's rows), or every problem. How
+ *  much follows is counted by the plugin (figma_write's dry run asks it: writeImpact). */
+function sourcePreview(o: WriteOp, index: number, missing: readonly string[]): WritePreviewStep {
+  const base = { index, op: o.op, effect: "overwrites" as const, target: (o.op === "setVariable" ? o.variable : o.style) || null };
+  if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+  if (o.op === "setVariable") {
+    const { problems } = checkVariableEdit(o);
+    if (problems.length) return { ...base, invalid: problems.join("\n") };
+    return { ...base, change: describeVariableEdit(o.variable, { values: isRecord(o.values) ? o.values : undefined, value: o.value }) };
+  }
+  const { problems, summary } = checkStyleSet(o.set);
+  if (problems.length || !isStyleSet(o.set)) return { ...base, invalid: problems.join("\n") };
+  return { ...base, fields: styleRows(o.set, summary), change: describeStyleEdit(o.style, summary) };
+}
+
+/** A createVariables or createStyles op's preview: what it makes in one sentence, or every problem. Which rows exist
+ *  already (and are updated in place) is the plugin's answer (writeImpact `plan`). */
+function createPreview(o: WriteOp, index: number, missing: readonly string[]): WritePreviewStep {
+  const base = { index, op: o.op, effect: "creates" as const, target: o.op === "createVariables" ? (o.collection ? `collection '${o.collection}'` : null) : "local styles" };
+  if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+  if (o.op === "createVariables") {
+    const { problems, summary } = checkCreateVariables(o);
+    return problems.length ? { ...base, invalid: problems.join("\n") } : { ...base, change: describeCreateVariables(summary) };
+  }
+  const { problems, rows } = checkCreateStyles(o);
+  return problems.length ? { ...base, invalid: problems.join("\n") } : { ...base, change: describeCreateStyles(rows) };
+}
+
+/** A mode op's preview fields: the new mode and the plain sentence of what changes. */
+function modeChange(o: WriteOp, shows: WriteStrField | typeof INHERITED): { newMode: string | undefined; change: string } {
+  const newMode = shows === INHERITED ? INHERITED : o[shows];
+  const node = `node ${o.nodeId || "?"}`, coll = `'${o.collection || "?"}'`;
+  // The op decides (clear vs set), never the mode's name: a mode can itself be called "inherited".
+  const change = shows === INHERITED
+    ? `${node}: the ${coll} variable mode goes from its current mode to inherited (whatever its parent uses)`
+    : `${node}: the ${coll} variable mode goes from its current mode to '${newMode || "?"}'`;
+  return { newMode, change: change + " — the reply names the mode it replaced; the names are checked against the file when applied" };
 }
 
 // ---------------------------------------------------------------- replies
@@ -155,6 +418,22 @@ export interface PingReply {
   file: string;
   /** only when figma.fileKey is readable (private-plugin API) */
   fileKey?: string;
+  /** the last write this plugin session answered (figma-plugin/src/review.ts), or a write waiting for review now */
+  lastFigmaWrite?: LastFigmaWrite;
+}
+/** How the plugin's last write ended, for figma_status: a write the designer answered after its agent stopped asking
+ *  is only ever seen here. */
+export interface LastFigmaWrite {
+  /** the review ticket, when the write waited for the designer */
+  ticket?: string;
+  /** when it ended (ISO), or when it began waiting */
+  at: string;
+  /** "applied", "failed", a refusal (WriteRefusal), or "waiting" (its card is up now) */
+  outcome: "applied" | "failed" | WriteRefusal | "waiting";
+  /** the reply's sentence, or what is applied */
+  text: string;
+  /** it ended after its agent had stopped asking (no reply carried it) */
+  unseen?: true;
 }
 
 /** bridge.ts `whoami`: the plugin instance's identity (see the handler's comment for what each answers). */
@@ -173,6 +452,14 @@ export interface WhoamiReply {
   /** Whether the designer has ticked "Allow edits" in the plugin window (edits.ts). Absent from a plugin
    *  built before the opt-in existed — which applies every write it is sent. */
   editsAllowed?: boolean;
+  /** "Review each change first" in the plugin window (figma-plugin/src/review.ts; on unless the designer cleared it):
+   *  every write then waits for their answer there. Absent from a plugin built before the review card existed. */
+  reviewWrites?: boolean;
+  /** The existing layers changed since the designer last approved a write, this plugin session (review-policy.ts): a
+   *  write that takes the count over REVIEW_LAYER_LIMIT waits even with the box clear. */
+  reviewLayers?: number;
+  /** The ticket of the write waiting for the designer now, if one is (a second write is refused until it ends). */
+  reviewWaiting?: string;
 }
 
 /** One selected node (figma.currentPage.selection, summarised). */
@@ -284,17 +571,176 @@ export interface ScreenshotReply {
  *  they carry (`screen` / `reference` / `layersDoc`), which is what writeAny narrows on. */
 export type ExportReply = FullExportReply | DesignSystemReply | ScreenReply | ScreenshotReply;
 
-/** One applied write op: the id of the node it created or changed (writes.ts applyWrite). */
+/** One applied write op: the id of the node it created, changed, moved or deleted (writes.ts applyWrite). A variable-mode op also
+ *  names the collection and the mode before and after (by name; "inherited" when no mode was set on the node). */
 export interface AppliedWrite {
   id?: string;
+  /** createTree: how many nodes the tree made (`instances` and `clones`, the copies of existing nodes, only when it made any;
+   *  `variants`, a component set's, only for a set). A component and its variants are not counted as frames. */
+  created?: { frames: number; texts: number; instances?: number; svgs?: number; clones?: number; variants?: number };
+  /** createTree with a COMPONENT or COMPONENT_SET root: the component's name (its key: the same name sent again updates it) */
+  component?: string;
+  /** createTree with a component root: each property it declared, bare name → the key Figma gave it ("Label#12:0"); a
+   *  re-send lists only the ones it added or changed */
+  props?: Record<string, string>;
+  /** a component re-send: the properties it deleted (the spec no longer declares them), by name */
+  propsRemoved?: string[];
+  /** a component re-send: how many layers were wired to a property again */
+  rewired?: number;
+  /** createTree / patch: the raw values where a variable or text style could stand (colours, spacing, radii, stroke
+   *  weights, a tree's texts without a style); absent when none */
+  unbound?: number;
+  /** createTree with `bind`: the raw values it bound to the file's variables and text styles, the instances the spec
+   *  places, the raw values left (then not repeated as `unbound`), and the values several candidates matched */
+  bind?: BindCounts;
+  /** patchWhere: how many layers it changed, and on how many pages */
+  matched?: number;
+  pages?: number;
+  /** createTree: the id of each node the spec gave a `handle`, by handle (absent when none did). A keyed re-send lists
+   *  only the handles that are new: on a node it built, or given to a node that had none. */
+  handles?: Record<string, string>;
+  /** createTree with `createPage`: the id of the page it made (on the op that made it; a page the file had is not named) */
+  pageCreated?: string;
+  /** createTree with `createSection`: the id of the section it made (on the op that made it) */
+  sectionCreated?: string;
+  /** createTree with a `key`: the key the result is stored under */
+  key?: string;
+  /** createTree, a keyed re-send: each node updated in place — its id, its handle, the spec fields that changed */
+  changed?: Array<{ id: string; handle?: string; fields: string[] }>;
+  /** createTree, a keyed re-send: how many nodes the spec no longer has (or built anew) were removed */
+  removed?: number;
+  /** createTree, a keyed re-send: the ids of nodes the spec no longer has that were left in place — stamped by an earlier
+   *  version of the plugin that did not record node ids, they cannot be told from a copy the designer made, so only the
+   *  designer removes them */
+  notRemoved?: string[];
+  /** createTree, a keyed re-send: how many frames had their layers put in a new order (and gained none) */
+  reordered?: number;
+  /** createTree, a keyed re-send: the spec is the one sent last time, so nothing changed */
+  unchanged?: true;
+  collection?: string;
+  from?: string;
+  to?: string;
+  /** move: the node's new parent */
+  parentId?: string;
+  /** delete: the node is gone */
+  deleted?: true;
+  /** setReactions: how many reactions the layer has now, and how many it had before */
+  reactions?: number;
+  replaced?: number;
+  /** setReactions: the flow Figma started on its own, the page having none, when the layer got its first connection */
+  flowAdded?: string;
+  /** setFlowStart: the flow the frame starts now (`from`: its old name, when it started one already); clearFlowStart:
+   *  `from` is the flow it no longer starts */
+  flow?: string;
+  /** setVariable: the modes it changed, by name */
+  modes?: string[];
+  /** createVariables: what happened to the collection itself — made, given modes it lacked, or neither */
+  result?: CreateOutcome;
+  /** createVariables: the modes the collection gained, by name */
+  modesAdded?: string[];
+  /** createVariables / createStyles: each row of the table, in order — the id of its variable or style, and what
+   *  happened to it */
+  rows?: Array<[string, CreateOutcome]>;
 }
-/** Why a whole batch was refused before any op ran — the one refusal a caller must hand to the PERSON at
- *  the Figma window rather than fix itself. `edits-off`: the designer has not ticked "Allow edits"
- *  (figma-plugin/src/edits.ts); nothing in the file changed. */
-export type WriteRefusal = "edits-off";
+/** What a create op did with one name: made it, changed the one the file had, or found it already as asked. */
+export type CreateOutcome = "created" | "updated" | "unchanged";
+/** A create op as the dry run's plugin side sees it: the names it would make and the ones it would update in place (a
+ *  createVariables op's collection and modes included, as "collection 'X'" and "mode 'Y'"). */
+export interface CreatePlan {
+  create: string[];
+  update: string[];
+}
+/** Why a whole batch was refused before any op ran — the refusals a caller must hand to the PERSON at the Figma
+ *  window rather than fix itself. Nothing in the file changed (unless `edits-off` also carries `failedAt`, below).
+ *    `edits-off`  — the designer has not ticked "Allow edits" (figma-plugin/src/edits.ts).
+ *    `rejected`   — review was on and the designer pressed Reject on the card (figma-plugin/src/review.ts); their
+ *                   typed reason, if any, is in `reason`.
+ *    `unreviewed` — it waited for review and nobody applied it: the card ran out of time, the agent stopped asking
+ *                   for it, or withdrew it (figma_write {ticket, cancel}).
+ *    `waiting`    — another write is waiting for the designer's review; one card at a time. */
+export type WriteRefusal = "edits-off" | "rejected" | "unreviewed" | "waiting";
 /** The sentence a refused `edits-off` batch carries as `error`, and what figma_write shows the agent. */
 export const EDITS_OFF_MESSAGE =
   "Edits are off in the Design Twin plugin — tick 'Allow edits' in the plugin window, then retry. Nothing in the file was changed.";
+/** The longest rejection reason passed on to the agent: longer text is cut, and says so. */
+export const REVIEW_REASON_MAX = 500;
+/** A rejection reason as the agent gets it: trimmed, cut to REVIEW_REASON_MAX; undefined when there is none. */
+export function reviewReason(raw: unknown): string | undefined {
+  const said = typeof raw === "string" ? raw.trim() : "";
+  if (!said) return undefined;
+  return said.length > REVIEW_REASON_MAX ? said.slice(0, REVIEW_REASON_MAX) + "… (cut)" : said;
+}
+/** The sentence a `rejected` batch carries as `error`: the refusal, then the designer's own reason, quoted so it reads
+ *  as theirs. */
+export function rejectedMessage(reason: string | undefined): string {
+  return "The designer rejected this write in the Design Twin plugin window. Nothing in the file was changed. " +
+    (reason ? "Their reason: \"" + reason + "\"" : "They gave no reason.");
+}
+/** How a waiting write ended without being applied: its card ran out of time (REVIEW_CARD_MAX_MS), its agent stopped
+ *  asking for it (REVIEW_IDLE_MS after the last pending answer), or withdrew it. */
+export type UnreviewedEnd = "timed-out" | "expired" | "withdrawn";
+/** The sentence an `unreviewed` batch carries as `error`, by how its review card ended (figma-plugin/src/review.ts). */
+export function unreviewedMessage(end: UnreviewedEnd, waitMs: number): string {
+  const nothing = " Nothing in the file was changed.";
+  if (end === "timed-out") {
+    return "Nobody applied or rejected this write in the Design Twin plugin window within " + Math.round(waitMs / 60000) +
+      " min, so it was not applied." + nothing + " Ask the designer to watch the plugin window, then send it again.";
+  }
+  if (end === "expired") return "This write was withdrawn: its ticket was not asked about again within " + Math.round(waitMs / 60000) + " min, so the card in the plugin window came down." + nothing;
+  return "This write was withdrawn at the agent's request before the designer answered." + nothing;
+}
+/** The sentence a batch refused because another one waits for review carries as `error`. */
+export function waitingMessage(ticket: string): string {
+  return "Another write is waiting for the designer's review in the Design Twin plugin window (ticket '" + ticket + "'). " +
+    "Call figma_write {ticket: '" + ticket + "'} to wait for its answer (or add cancel: true to withdraw it), then send this batch again. Nothing in the file was changed.";
+}
+/** A write waiting for the designer, answered after the hold (figma-plugin/src/review.ts): call figma_write {ticket}
+ *  again. Small on purpose: the agent may poll it many times. */
+export interface WritePending {
+  pending: true;
+  ticket: string;
+  /** why it waits, in the designer's words (review-policy.ts) */
+  why: string;
+  /** how long it has waited so far, rounded ("2 min", "45 s") */
+  waited: string;
+  note: string;
+}
+/** What a `write` or `writeTicket` answers: the batch's result, or `pending` while the designer has not answered. */
+export type WriteReply = WriteResult | WritePending;
+export function isPending(r: WriteReply): r is WritePending {
+  return (r as { pending?: unknown }).pending === true;
+}
+/** The note every pending answer carries. */
+export function pendingNote(ticket: string, idleMs: number): string {
+  return "The designer has not answered yet. Call figma_write {ticket: '" + ticket + "'} again to keep waiting — do not re-send the ops — and tell the user the change waits for them in the Design Twin plugin window. " +
+    "If no call asks within " + Math.round(idleMs / 60000) + " min, the card is withdrawn and nothing is applied.";
+}
+/** One line of the plugin window's review card for each op: the sentence the dry run gives (`change`) where it has
+ *  one, else one built from the same preview step's fields. So the card shows the data figma_write's dry run returns
+ *  (writeOpPreview), and any later form of the review can show it too (docs/write-plane-spec.md decision 18). */
+export function reviewLines(ops: readonly WriteOp[]): string[] {
+  return ops.map((o, i) => {
+    const s = writeOpPreview(o, i);
+    if (s.change) return s.change;
+    const parts: string[] = [];
+    if (s.op === "createFrame") parts.push("creates a frame" + (o.name ? " '" + o.name + "'" : "") + " — " + s.target);
+    else if (s.op === "createText") parts.push("creates a text" + (s.newText !== undefined ? " \"" + s.newText + "\"" : "") + " — " + s.target);
+    else if (s.op === "setFill") parts.push("node " + (s.target || "?") + ": the fill becomes " + (s.newFill || "?"));
+    else if (s.op === "setText") parts.push("node " + (s.target || "?") + ": the text becomes \"" + (s.newText !== undefined ? s.newText : "") + "\"");
+    else parts.push(s.op + " " + (s.target || ""));
+    // A create's preview step names only where it lands: what it makes is read from the op itself, every field the
+    // plugin sets (writes.ts applyWrite), so the designer sees the whole of what they apply.
+    if (s.op === "createFrame") {
+      if (o.width && o.height) parts.push(o.width + "×" + o.height);
+      if (o.layoutMode) parts.push((o.layoutMode === "HORIZONTAL" ? "row" : "column") + " auto-layout");
+      if (o.itemSpacing != null) parts.push("gap " + o.itemSpacing);
+      if (o.padding) parts.push("padding " + o.padding.join(" "));
+    }
+    if (s.op === "createText" && o.fontSize) parts.push("size " + o.fontSize);
+    if ((s.op === "createFrame" || s.op === "createText") && o.fill) parts.push("fill " + o.fill);
+    return parts.join(", ");
+  });
+}
 /** writes.ts applyWrites' reply: `ok: false` on a partial failure, with what was applied before it. A batch
  *  refused whole carries `refused` (and no `failedAt`: no op was tried); one stopped partway because the designer
  *  unticked "Allow edits" carries `refused` AND `failedAt`, with the applied prefix. */
@@ -305,6 +751,65 @@ export interface WriteResult {
   failedOp?: string;
   error?: string;
   refused?: WriteRefusal;
+  /** `rejected` only: the reason the designer typed on the review card, when they typed one. */
+  reason?: string;
+  /** `unreviewed` only: how its review card ended — withdrawn at the agent's request, expired (not asked about again),
+   *  or timed out (nobody answered). Only `withdrawn` is a withdrawal that took. */
+  unreviewed?: UnreviewedEnd;
+  /** On a failure: the changes earlier in the batch that were undone — values put back as they were, nodes the batch
+   *  created removed, moved nodes back where they were (they are not in `applied`). Absent when there were none, and
+   *  when the batch stopped because edits were turned off. */
+  restored?: AppliedWrite[];
+  /** What the batch accepted but had no effect (a createTree spec's x/y inside auto-layout, …). Absent when none. */
+  warnings?: string[];
+  /** On success, when Figma split the batch into several undo steps: how many Cmd-Z presses take it back. Figma ends a
+   *  step at each component property declared, edited or deleted (the call included), so the count is those calls, plus
+   *  one when the batch changed the file after the last of them. Absent when the batch is one step. */
+  undoSteps?: number;
+  /** With `undoSteps`: what each press takes back, in a sentence to pass on to the designer. */
+  undoNote?: string;
+  /** On success: each image the batch made from a file, with the hash Figma gave it (a later spec can name it by `hash`)
+   *  and its size in pixels. Absent when no paint named a file. */
+  images?: Array<{ file: string; hash: string; w: number; h: number }>;
+}
+
+/** What follows a source edit (writeImpact): the layers that use the variable or style (directly, or through an alias
+ *  or a style bound to the variable), the instances of a main component, the styles bound to a variable and the
+ *  variables that alias it. A count that does not apply is left out. */
+export interface WriteImpactCounts {
+  nodes?: number;
+  instances?: number;
+  styles?: number;
+  variables?: number;
+}
+/** One op of a writeImpact reply: a source edit's counts, or why the file refuses it. Only the source edits of the
+ *  batch get a step (a patch only when it changes a main component or a layer inside one, or is refused for one). */
+export interface WriteImpactStep {
+  index: number;
+  op: WriteOpName;
+  affects?: WriteImpactCounts;
+  /** the file refuses the op as it is now: a library-owned item (naming its file when Figma says which), no such name */
+  problem?: string;
+  /** createVariables / createStyles: what it would create and what it would update in place; a component spec: the
+   *  component, under create or update */
+  plan?: CreatePlan;
+  /** a component spec: what the write would do, in a sentence ("would update component 'Button' in place (3 instances follow)") */
+  change?: string;
+  /** a createTree with `bind`: what the file would bind */
+  bind?: BindCounts;
+  /** a keyed createTree (or component spec) the file has a result for: how many of its existing layers the re-send
+   *  changes, those this plugin session created left out (the review's count, decision 18) */
+  changedLayers?: number;
+  /** patchWhere: what the rule matches (counts per page, samples, the token) */
+  match?: RuleMatch;
+  /** delete: how many layers it takes (the one named included, an instance as one) and how many of them this plugin
+   *  session did not create — a delete that takes one always waits for the designer (decision 24) */
+  deletes?: { layers: number; existing: number };
+}
+/** writeImpact's reply: the dry run's file-side half. `warnings`: pages that could not be read, so a count may be low. */
+export interface WriteImpactReply {
+  steps: WriteImpactStep[];
+  warnings?: string[];
 }
 
 // ---------------------------------------------------------------- the map
@@ -322,7 +827,9 @@ export interface Commands {
   exportSelection: { args: ReadOptArgs; reply: ScreenReply };
   exportNode: { args: ExportNodeArgs; reply: ScreenReply };
   screenshot: { args: ScreenshotArgs; reply: ScreenshotReply };
-  write: { args: WriteArgs; reply: WriteResult };
+  write: { args: WriteArgs; reply: WriteReply };
+  writeTicket: { args: WriteTicketArgs; reply: WriteReply };
+  writeImpact: { args: WriteArgs; reply: WriteImpactReply };
 }
 
 export type Cmd = keyof Commands;
@@ -373,6 +880,11 @@ const COMMAND_TRAITS = {
   exportNode: { run: "exclusive", export: true },
   screenshot: { run: "exclusive", export: true },
   write: { run: "exclusive", export: false },
+  // A write waiting for review, asked about by its ticket: answered at once from the plugin's own record of it (a
+  // document change it leads to — the batch applied on approval, a preview put back — is scheduled as a run of its own).
+  writeTicket: { run: "identity", export: false },
+  // Reads the file to count what a source edit would carry to (figma_write's dry run); changes nothing.
+  writeImpact: { run: "scene", export: false },
 } as const satisfies Record<Cmd, CommandTraits>;
 
 export function isCmd(x: string): x is Cmd {
@@ -429,8 +941,16 @@ const REPLY_CHECKS: { [C in Cmd]: (r: unknown) => string | null } = {
   exportSelection: (r) => fields(r, [["screenName", "string"], ["screen", "object"], ["assets", "array"]]),
   exportNode: (r) => fields(r, [["screenName", "string"], ["screen", "object"], ["assets", "array"]]),
   screenshot: (r) => fields(r, [["id", "string"], ["reference", "string"], ["assets", "array"]]),
-  write: (r) => fields(r, [["ok", "boolean"], ["applied", "array"]]),
+  write: (r) => writeReplyError(r),
+  writeTicket: (r) => writeReplyError(r),
+  writeImpact: (r) => fields(r, [["steps", "array"]]),
 };
+
+/** A write's answer: a result, or a pending ticket. */
+function writeReplyError(r: unknown): string | null {
+  if (isRecord(r) && r.pending === true) return fields(r, [["ticket", "string"]]);
+  return fields(r, [["ok", "boolean"], ["applied", "array"]]);
+}
 
 /** What is structurally wrong with `reply` for `cmd`, or null when it has the shape `Commands[cmd]["reply"]` promises. */
 export function replyShapeError(cmd: Cmd, reply: unknown): string | null {
@@ -479,9 +999,10 @@ const isPageSel = (v: unknown): boolean => isStr(v) || (Array.isArray(v) && v.ev
 
 const isWriteOpName = (v: unknown): v is WriteOpName => isStr(v) && Object.prototype.hasOwnProperty.call(WRITE_OPS, v);
 const isPadding = (v: unknown): boolean => Array.isArray(v) && v.length === 4 && v.every(isNum);
-const WRITE_STR_FIELDS: readonly WriteStrField[] = ["parentId", "name", "fill", "text", "nodeId", "color"];
+const WRITE_STR_FIELDS: readonly WriteStrField[] = ["parentId", "name", "fill", "text", "nodeId", "color", "collection", "mode", "page", "section", "variable", "style"];
 const WRITE_NUM_FIELDS = ["width", "height", "itemSpacing", "fontSize"];
-/** Op `i` of a write batch against WriteOp: `op` names one of the four ops, every other declared field has its
+const isIndex = (v: unknown): boolean => isNum(v) && Number.isInteger(v) && v >= 0;
+/** Op `i` of a write batch against WriteOp: `op` names one of the ops, every other declared field has its
  *  type, and the op's row in WRITE_OPS has every field it requires. The wire check (argsShapeError, which the
  *  plugin's handleBridge applies to every `write` before it runs) is this, and writes.ts applyWrites repeats it. */
 export function writeOpError(o: unknown, i: number): string | null {
@@ -494,15 +1015,69 @@ export function writeOpError(o: unknown, i: number): string | null {
     ...WRITE_NUM_FIELDS.map((k) => opt(o, k, isNum, "a number", `${at}.${k}`)),
     opt(o, "layoutMode", (v) => v === "HORIZONTAL" || v === "VERTICAL", "HORIZONTAL or VERTICAL", `${at}.layoutMode`),
     opt(o, "padding", isPadding, "four numbers", `${at}.padding`),
+    opt(o, "index", isIndex, "a whole number ≥ 0", `${at}.index`),
+    opt(o, "bind", isBool, "a boolean", `${at}.bind`),
+    opt(o, "createPage", isBool, "a boolean", `${at}.createPage`),
+    opt(o, "createSection", isBool, "a boolean", `${at}.createSection`),
   ]);
   if (typeErr !== null) return typeErr;
+  // A spec path is read by figma_write (spec-file.ts), which hands the plugin the spec itself: one that arrives here
+  // came round the MCP server.
+  if (o.treeFile !== undefined) return `\`${at}.treeFile\`: a spec path is read by figma_write on the MCP server; send the spec itself as \`tree\``;
+  if (o.reactions !== undefined && op !== "setReactions") return `\`${at}.reactions\`: only a setReactions op sets a layer's prototype interactions`;
+  if (o.bind !== undefined && op !== "createTree") return `\`${at}.bind\`: only a createTree binds its spec's values to the file's variables and styles`;
+  for (const k of ["where", "scope", "token"]) if (o[k] !== undefined && op !== "patchWhere") return `\`${at}.${k}\`: only patchWhere picks its layers by a rule (\`where\`, \`scope\`, \`token\`)`;
+  const badPlace = placeError(o, at);
+  if (badPlace !== null) return badPlace;
   const missing = missingWriteFields(op, o);
-  return missing.length ? `\`${at}\` (${op}): missing ${missing.join(", ")}` : null;
+  if (missing.length) return `\`${at}\` (${op}): missing ${missing.join(", ")}`;
+  if (op === "createTree") {
+    const { problems } = checkTree(o.tree);
+    if (problems.length) return treeRefusal(problems.map((p) => p.replace(/^tree/, `${at}.tree`)));
+  }
+  if (op === "patch") {
+    const { problems } = checkPatch(o.set, `${at}.set`);
+    if (problems.length) return patchRefusal(problems);
+  }
+  if (op === "patchWhere") {
+    const problems = [...checkRule(o, at).problems, ...checkPatch(o.set, `${at}.set`).problems];
+    if (problems.length) return patchRefusal(problems);
+  }
+  if (op === "setReactions") {
+    const { problems } = checkReactions(o.reactions, `${at}.reactions`);
+    if (problems.length) return reactionRefusal(problems);
+  }
+  if (op === "setFlowStart") {
+    const bad = flowNameError(o.name, at);
+    if (bad !== null) return bad;
+  }
+  if (op === "clearFlowStart" && o.name !== undefined) return `\`${at}.name\`: clearFlowStart takes only the frame's \`nodeId\` (the flow it starts goes with it)`;
+  if (op === "setVariable") {
+    const { problems } = checkVariableEdit(o, at);
+    if (problems.length) return sourceRefusal(problems);
+  }
+  if (op === "setStyle") {
+    const { problems } = checkStyleSet(o.set, `${at}.set`);
+    if (problems.length) return sourceRefusal(problems);
+  }
+  if (op === "createVariables") {
+    const { problems } = checkCreateVariables(o, at);
+    if (problems.length) return sourceRefusal(problems);
+  }
+  if (op === "createStyles") {
+    const { problems } = checkCreateStyles(o, at);
+    if (problems.length) return sourceRefusal(problems);
+  }
+  return null;
 }
 const writeArgs: ArgsCheck = (a) => {
   if (!Array.isArray(a.ops)) return a.ops === undefined ? "`ops` is missing" : "`ops` is not an array";
-  return first(a.ops.map(writeOpError));
+  return first([...a.ops.map(writeOpError), imageTableError(a.images), opt(a, "holdMs", isNum, "a number")]);
 };
+const writeTicketArgs: ArgsCheck = (a) => first([
+  isStr(a.ticket) && a.ticket ? null : a.ticket === undefined ? "`ticket` is missing" : "`ticket` is not a non-empty string",
+  opt(a, "holdMs", isNum, "a number"), opt(a, "cancel", isBool, "a boolean"),
+]);
 
 /** NoArgs: nothing is read, so nothing can be wrong (see the undeclared-key rule above). */
 const noArgs: ArgsCheck = () => null;
@@ -521,6 +1096,8 @@ const ARGS_CHECKS: { [C in Cmd]: ArgsCheck } = {
   exportNode: (a) => first([nodeArgs(a), readOptArgs(a)]),
   screenshot: (a) => first([nodeArgs(a), opt(a, "scale", isNum, "a number")]),
   write: writeArgs,
+  writeTicket: writeTicketArgs,
+  writeImpact: writeArgs,
 };
 
 /** What is wrong with `args` for `cmd` — the text a caller sees — or null when it has the shape
@@ -565,6 +1142,8 @@ export function parseCommandRequest(cmd: string, args: unknown): ParsedRequest {
     case "exportNode": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
     case "screenshot": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
     case "write": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
+    case "writeTicket": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
+    case "writeImpact": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
     default: {
       // Exhaustive: a command added to `Commands` without a case here fails to compile.
       const exhaustive: never = cmd;

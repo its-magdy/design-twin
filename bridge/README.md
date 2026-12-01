@@ -22,7 +22,7 @@ dtwin doctor       # checks everything and names the next step
 dtwin list         # then: dtwin pull --node <id>
 ```
 
-For the Claude Code skills (audit, build, verify, sync), see the
+For the Claude Code skills (audit, build, verify, sync, and designing in Figma through `figma_write`), see the
 [project README](https://github.com/its-magdy/design-twin#readme): its
 [first screen in 5 minutes](https://github.com/its-magdy/design-twin#first-screen-in-5-minutes) goes from install
 to a built screen, and [known limitations](https://github.com/its-magdy/design-twin#known-limitations--platform-support)
@@ -929,12 +929,12 @@ Tools (15): `figma_status`, `figma_list_clients`, `figma_whoami`, `figma_get_sel
 `figma_list_pages`, `figma_list_children`, `figma_export_full`, `figma_export_design_system`, `figma_export_selection`, `figma_export_url`,
 `figma_screenshot` (an on-demand PNG of ONE node — the single-node visual-validation counterpart to the
 export tools' whole-frame reference PNG; see `--screenshot` above),
-`figma_write` (batch of safe ops — createFrame / createText / setFill / setText; **no arbitrary code
+`figma_write` (batch of safe ops — createTree (a whole screen in one op, a copy of one with only its differences, rows of instances, named fragments; or a component, or a set of variants from a table, used by name later and updated in place when sent again) / patch (change an existing node by id) / patchWhere (the same patch on every layer a rule matches) / move / delete / setVariable / setStyle (change a local variable or style once, and everything using it follows) / createVariables / createStyles (a design system from nothing: a table of variables or styles in one op, updated in place when sent again) / seedTokens (those tables read from the project's token file on disk) / createFrame / createText / setFill / setText / setVariableMode / clearVariableMode / setReactions / setFlowStart / clearFlowStart (a prototype: what a layer does when tapped, and where a flow starts); **no arbitrary code
 execution**, unlike some community servers; a `fill` / `color` must be a hex colour — `#rgb`, `#rgba`,
 `#rrggbb` or `#rrggbbaa` with the `#`, never a name like `red` — and anything else is refused (by the
 schema here, and by the plugin for a write from another client) instead of painted as a wrong colour; `dryRun: true` returns a preview of what each op would
-create or overwrite without touching the file — there is no undo from the MCP side, so preview anything
-that overwrites; refused outright when the file is in read-only Dev Mode — and **refused unless the designer has
+create, overwrite, move or delete without touching the file — a batch that fails partway is put back as far as it can be (what stays, bar imported library items, is listed
+in `applied`), but one that landed is undone only by the designer's Cmd-Z, so preview anything that overwrites; refused outright when the file is in read-only Dev Mode — and **refused unless the designer has
 ticked "Allow edits"** in the plugin window, see below), and two that read the export already on disk and
 need no Figma connection — `design_get_component` (one component's variant node trees) and
 `design_drift_lint` (the component map vs the export; see below). The frame-walking export tools accept opt-in read flags
@@ -962,7 +962,7 @@ booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVi
 | `figma_export_selection` | — | `format` (`outline` default, `json`), walk options | the selection's outline; with `format: "json"`, its node JSON, variables, assets |
 | `figma_export_url` | `url` (a figma.com URL with `?node-id=`, or a bare id) | `format` (`outline` default, `json`), walk options | that node's outline; with `format: "json"`, its node JSON, variables, assets |
 | `figma_screenshot` | `nodeId` (an id or a URL) | `scale` (> 0) | a PNG of one node (the bytes only with `writeToDisk`) |
-| `figma_write` | `ops` (at most 50, applied in order) | `dryRun` | the ids of applied ops; with `dryRun`, a preview and `editsAllowed` |
+| `figma_write` | `ops` (at most 50, applied in order, checked whole and put back on a failure as far as it can be), or `ticket` (a write waiting for the designer's review) | `dryRun` (never with `ticket`: refused, nothing asked); with `ticket`, `cancel` | `{pending, ticket}` while the designer has not answered (see the designer's review below; the hold counts from when the call arrives), `{cancelled: true}` when a `cancel` withdrew it, a refusal `unreviewed` (with `unreviewed`: `withdrawn`, `expired` or `timed-out`) when it had ended unanswered, else the ids of applied ops (a `createTree`: the root id, counts, the ids of nodes with a `handle` and the `unbound` count, or with `bind` what was bound, instanced and left raw; a component: its name and its properties' keys; a keyed or component re-send: only what changed), any `warnings`, the images made from files (`images`: file, hash, size); with `dryRun`, a preview, `editsAllowed`, `wouldWait` / `waitReason` (and, with a plugin connected, what a source edit carries to: `affects`, what a create table would make or update: `plan`, and what a `bind` spec would bind: `bind`) |
 | `design_get_component` | `handle` (publish key, node id or exact name) | `exportDir` | one catalog entry and its variant node trees |
 | `design_drift_lint` | — | `map`, `maxAgeHours`, `catalogs`, `screens`, `exportDir` | drift findings, snapshot age, and `screenCoverage` with `screens` |
 
@@ -975,6 +975,510 @@ the current page):
 | `createText` | `text` | `parentId`, `fontSize`, `fill` (hex; `""` is the same as leaving it out: Figma's default fill stays) |
 | `setFill` | `nodeId`, `color` (hex) | — |
 | `setText` | `nodeId`, `text` | — |
+| `setVariableMode` | `nodeId`, `collection`, `mode` | — |
+| `clearVariableMode` | `nodeId`, `collection` | — |
+| `setReactions` | `nodeId`, `reactions` (the layer's prototype interactions in the read export's form, below) | — |
+| `setFlowStart` | `nodeId` (a frame at the top of its page or in a section), `name` (the flow's) | — |
+| `clearFlowStart` | `nodeId` | — |
+| `createTree` | `tree` (one nested node spec, below), or `treeFile` (a path to the same spec as a JSON file) | `page` (a page's exact name or id; the current page when absent), `section` (a section's exact name on that page, or its id: with no `page`, on whichever page holds it), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name; below), `bind` (`true`: the spec's raw values bound to the file's variables and text styles, below) |
+| `patch` | `nodeId`, `set` (the fields to change, below) | — |
+| `patchWhere` | `where` (a rule: `text`, `fill`, `variable`, `instanceOf`, `name`; every one given must hold), `set` (as a patch's) | `scope` (`"selection"`, `"page"` — the current page, the default — `"file"`, or page names or ids), `token` (the dry run's, needed above 25 matches; below) |
+| `move` | `nodeId`, `parentId` (a layer, and its new parent; limits below) | `index` (its place among the new parent's children, 0 first; last when absent) |
+| `delete` | `nodeId` (a layer, with everything inside it; limits below) | — |
+| `setVariable` | `variable` (a local variable's exact name, key or id), and `values` (mode name or modeId → value) or `value` (a collection with one mode) | — |
+| `setStyle` | `style` (a local paint, text or effect style's exact name, key or id), `set` (the fields to change, below) | — |
+| `createVariables` | `collection` (a local collection's exact name or id; made when the file has none), `variables` (rows `[name, type, …a value per mode]`, below) | `modes` (the mode names, in the order of each row's values; leave it out for a collection with one mode) |
+| `createStyles` | `styles` (rows `{name, kind: "paint" \| "text" \| "effect", set}`, below) | — |
+| `seedTokens` | `file` (the project's `tokens.dtcg.json` or `tokens.resolver.json`, below) | `collection` (for a `tokens.dtcg.json`: the collection's name; `Tokens` when absent) |
+
+In Claude Code, the `designtwin` plugin's `design-in-figma` skill tells an agent which op fits which job, the dry-run
+rule, and carries this grammar in a reference file the agent reads only when it is about to write, so the tool's own
+description is only the op names with a line each, the dry-run rule and a pointer to that reference. A refused batch
+names each offending field by path, so a client without the skill can still correct a call.
+
+**A batch is checked whole, and put back on failure as far as it can be.** Every op is checked before the first one runs (names, nodes, fonts, the fields each
+node has), and a batch with any problem is refused whole, every problem listed. Then each op keeps what it replaces:
+if one fails partway, everything the batch already did is put back — values restored, nodes it created removed, moved
+nodes returned to their parent and place — and listed as `restored`. Not all of it always comes back: once the
+designer turns "Allow edits" off the plugin changes nothing more, not even to undo its own work (so putting back can
+also stop partway), a value that cannot be restored is named in the error, and a library item imported for the batch
+stays. Deletes run last, once everything else has landed, because a deleted node cannot be brought back. `applied`
+lists what stays — the changes not put back and the deletes already run — but not imported library items; a batch
+that fails while importing has an empty `applied`. The batch is one Cmd-Z step for the designer, except that Figma
+ends an undo step at each component property a write declares, edits or deletes (the call included): each press takes
+back the part of the batch after the previous property call. The reply then carries
+`undoSteps` (how many presses: the property calls, plus one if the batch changed the file after the last) and
+`undoNote` (a sentence to pass on). A new component still being built when a step ended is left hidden.
+A check that reads the file's current state (a node's or its parent's auto-layout, its variant, its paints, where a node
+sits and what a parent holds) runs up front for an op no earlier op of the batch could affect; after such an op it
+runs right before the op applies, against the file as the earlier ops left it, so a batch that turns a parent's
+auto-layout on and then fills a child is accepted, and one that cannot work fails there and is put back (as above). Names
+(components, variables, text styles, pages, collections) always resolve against the file as it is before the batch:
+renaming a component and naming it by its new name, or changing a component and relying on that change in a
+`createTree` instance, takes two calls. The one exception is what the batch's create tables make (`createVariables`,
+`createStyles`, below): they run before every other op, and the specs and patches after them can name the new
+variables and text styles at once.
+
+`setVariableMode` sets a node's explicit mode for one variable collection, so a dark or brand version of a screen is
+the same frame with one op; `clearVariableMode` puts the node back on the mode it inherits from its parent.
+`collection` is a local collection's exact name, or a collection's exact id or key; `mode` is a mode's exact name
+in that collection, or its modeId. Names are case-sensitive and never guessed: before any op of the batch runs, the
+plugin resolves every one, and a name that matches nothing or more than one thing (or a missing node, or a node
+type that cannot carry a mode) refuses the whole batch, listing every problem with up to three candidates. A
+library collection the file does not use yet is refused by name (using it means importing one of its variables,
+which a write cannot do yet); one the file already uses works by its exact id. The reply names the collection and
+the mode before and after (`inherited` when none was set), and the dry run says the same change in words (it does
+not read the file, so it names the new mode only). If a later op of the batch fails, the mode changes are put back
+with the rest of the batch, as far as it can be (see above).
+
+`setReactions` wires a prototype: what a layer does when it is clicked, hovered, or pressed, after a timeout,
+on a mouse event or a key (`timeout` and `delay` in seconds, as Figma's plugin API takes them; `on_drag` is refused, Figma refusing it from a plugin; a page with no flow gets one from Figma with its first connection, named in the reply as `flowAdded`). `reactions` is the read export's `reactions` list, so a reaction read from a file (bar a reaction with no actions, a node action with no destination, a key trigger with no key codes) is sent back
+as it is. It replaces the layer's reactions (`[]` removes them). Each reaction has a `trigger` (`on_click` when absent)
+and its `actions`: `back`, `close` (the overlay), `url`, or `node`, which goes to a `destination`. Its `navigation` is
+`navigate` (the default), `overlay`, `swap`, `scroll_to` or `change_to`, with an optional `transition` (type, direction,
+duration in seconds, easing). A destination is a node's exact id or an exact name, resolved before the batch runs and
+never guessed:
+- `navigate`, `overlay` and `swap`: a frame, component or instance at the top of the layer's page, or in a section on it.
+- `scroll_to`: another layer of the same top frame (of the same variant, inside a component set).
+- `change_to`: a variant of the same component set.
+
+None or several refuse the batch, with the closest names or the ids. `setFlowStart {nodeId, name}` makes a top frame
+the start of a flow on its page; sent again for that frame, it renames the flow. `clearFlowStart` removes it. A flow
+name another frame's flow has on the page is refused. Each op keeps what it replaces and is put back with the rest of
+a batch that fails; a destination the same batch deletes, moves or drops from a keyed re-send is refused, and the
+flow ops of one batch are checked in order against each other. Not written yet, each refused by name:
+variable, conditional and media actions, and media triggers. A frame's overlay settings (position, background) are
+read-only to plugins in Figma's API. The full grammar is in the skill's `references/grammar.md`, under Prototype.
+
+`createTree` creates a whole screen in one op. `tree` is the root frame, written the way the read export writes a
+node: the same field names and values, defaults left out, no ids and no parent references. A node is a `FRAME`, a
+`TEXT` when it has `text`, or an `INSTANCE` when it names a `component` (`type` may say so). The fields a write sets so far:
+
+| Field | Value |
+|---|---|
+| `type` | `FRAME` \| `TEXT` \| `INSTANCE` (default: `INSTANCE` when the node has `component`, `TEXT` when it has `text`, else `FRAME`; the root is a frame) |
+| `name`, `hidden` | as read; `hidden: true` creates the node hidden |
+| `handle` | a name of your own; the reply maps each handle to the created node's id (unique in the spec; not `__proto__`, which Figma's message passing drops) |
+| `key` | the root only: a stable name for the result (at most 200 characters); the same key sent again updates that result in place (below) |
+| `box` | `{w, h}`: the node's size (the read's page-coordinate `x`/`y` in it are accepted and set nothing) |
+| `layout` | `{display: "flex", flexDirection: "row" \| "column", gap, padding: [t, r, b, l], justifyContent, alignItems, flexWrap: "wrap", rowGap, columnGap, alignContent: "space-between", reverseZ}`, or `{mode: "absolute", width, height}` for none (an auto-layout field beside `mode: "absolute"` is refused) |
+| `widthMode`, `heightMode` | `fill` (in an auto-layout parent) \| `hug` (an auto-layout frame, or text); fixed when left out |
+| `grow`, `alignSelf`, `absolute` | a child's role in its auto-layout parent; an `absolute` child is out of the flow, so it cannot `fill`, `grow: 1` or `alignSelf: "stretch"` |
+| `x`, `y` | the root: page coordinates; a child: its place in a parent without auto-layout, or an `absolute` one |
+| `sizeLimits` | `{minWidth, maxWidth, minHeight, maxHeight}`, each above 0 (leave one out for no limit) |
+| `strokesInLayout` | `true`: the strokes count toward the auto-layout size; on a frame without auto-layout it has no effect (a warning) |
+| `fills` | `[{type: "solid", color: "#hex", opacity?}]`, or an image: `{type: "image", file}` (a path on disk) or `{type: "image", hash}` (below); a frame without `fills` has none (not Figma's white) |
+| `strokes` | `{colors: ["#hex"], weight, weights: {top, right, bottom, left}, align: "inside" \| "outside" \| "center"}`; the read's default `variableWidth: {profile: "uniform"}` is accepted |
+| `radius` | a number, or `{tl, tr, br, bl}` |
+| `opacity`, `clip` | as read; a frame without `clip: true` does not clip |
+| `text` | the characters (a TEXT node only; with `runs` it may be left out, and given it must equal the runs joined) |
+| `runs` | mixed formatting in one TEXT, in the read's form: `[{text, font?, href?, list?, indent?, textStyle?, tokens?: {fills}}]`. A run's `font` (family, weight, size, color, lineHeight, letterSpacing, case, decoration, variationSettings) is over the node's (a family or weight left out is the node's; a letterSpacing, case or decoration left out is the default, as the read writes runs); `href` is a link (a URL); `list` (`ordered` \| `unordered`) and `indent` are a paragraph's, so every run of one paragraph gives the same; `textStyle` is the run's text style; `tokens.fills` binds its colour. Over a text style a run sets `decoration`, `color` and `href` and keeps the style; a `weight` that differs from the style's is set but takes those characters out of the style (a warning; use a run `textStyle` with that weight instead); its other font fields are accepted and not set, with a warning. A list item is at level 1 already (`indent: 2` nests it); `decoration: "none"` clears one. `linkNode` and `fillStyle` are refused by name |
+| `href`, `list`, `indent` | a TEXT without `runs`: the link the whole text opens, the list every paragraph of it is in, its nesting level |
+| `font` | `{family, weight (the style name, e.g. "Semi Bold"), size, color, align, valign, lineHeight: {unit, value} or {unit: "auto"}, letterSpacing: {unit, value}, case, decoration, variationSettings: {wght: 560, …}}`; Inter Regular when left out. A `variationSettings` axis the family lacks is refused before the build; the read's `weightValue` is accepted and follows `weight` |
+| `autoResize`, `truncate`, `maxLines` | as read; a text with `box` and no `autoResize` keeps a fixed box, one with neither grows with its text; `maxLines` needs `truncate: true` (else a warning) |
+| `renderBox`, `reference` | the read's render bounds and its reference-image path: accepted, and they set nothing |
+| `children` | the child nodes, in order |
+| `component`, `props` | an `INSTANCE`: the component (a component set or component by exact name, or a component's key or id) and its property values by name — a variant's value, a text, a boolean (`{Size: "Large", Label: "Pay", Icon: true}`; a property's full `name#id` key works too). An instance takes `name`, `handle`, `hidden`, `box`, `x`/`y`, its place in an auto-layout parent and `opacity`; its content comes from the component, so `children`, `fills` and the rest are refused on it |
+| `svg`, `svgFile`, `color` | an `SVG` node (inferred from either): a drawing by Figma's own SVG import, a frame of vectors. `svg` is the markup, `svgFile` the path of an .svg file in the project (read by the server like an image file: inside its directory, by real path; UTF-8; at most 1 MB). The markup is checked before anything runs (at most 262,144 characters and 5,000 elements; 2,097,152 characters a batch) and refused, by path, when it holds a script, an `on…` handler, `<foreignObject>`, `<image>`, an animation, a DOCTYPE or entity, a processing instruction other than the leading `<?xml …?>`, a link or `url()` to anything but an `#id` of the drawing, a CSS `@import` or escape, or is not well-formed XML. `color` recolours every solid fill and stroke of it (each keeping its opacity), `tokens.color` binds them to a colour variable; `box` (or `fill` sizing) scales it. It takes `name`, `handle`, `hidden`, `opacity`, `x`/`y`, its place in an auto-layout parent and, inside a component, `propRefs.visible`; never the root, and `children`, `fills` and the rest are refused on it. A keyed re-send redraws it when its markup, colour or size changed |
+| `fills[].tokens` | `{color: variable}`: the paint is bound to a colour variable (the raw `color` may then be left out) |
+| `tokens` | Figma's bindable fields → a variable: `itemSpacing`, `counterAxisSpacing`, `paddingTop`/`Right`/`Bottom`/`Left`, `topLeftRadius`/`topRightRadius`/`bottomRightRadius`/`bottomLeftRadius`, `width`, `height`, `minWidth`/`maxWidth`/`minHeight`/`maxHeight`, `strokeWeight` and the per-side stroke weights, `opacity` (a number variable each), and `fills` / `strokes` (colour variables, one per paint; with no raw list, one bound paint each). A text binds `width`, `height`, `opacity`, `strokeWeight`, `fills`, `strokes`; an instance `width`, `height`, `opacity` |
+| `styles` | `{text: style}` on a TEXT: the text style (its font, size, line height, letter spacing, case and decoration; those `font` fields are then accepted and not set, with a warning) |
+| `clone`, `edits` | a copy of an existing node (below): `clone` is its id, `edits` its layers' differences |
+| `fragments`, `use` | the root only: named parts (`fragments`, name → node spec); a node `{use: name}` places one (below) |
+| `rows`, `columns` | an `INSTANCE`: one instance per row (below) |
+
+A variable, component or text style is named by its exact name (case-sensitive, never guessed), or by its exact key or
+id. A variable not in the file but in an enabled library is found by name too; a library component or text style is
+named by its key (the Plugin API lists no library components or styles). A name that matches nothing or more than one
+thing, a variable of the wrong type for its field (a number on a paint), a property the component lacks or a variant
+value it does not have, or an instance that hugs when its component has no auto-layout — every one is listed in one
+refusal, each with up to three candidates, before anything runs. Importing a library item is itself a write: it runs
+only after the whole batch resolved, with "Allow edits" still on, and a key no enabled library publishes refuses the
+batch then (an item already imported stays available in the file; nothing is built). Raw values still work: the reply
+counts them as `unbound` (each raw colour, spacing, radius and stroke weight, and each text without a text style).
+
+Every other field of the read export (`effects`, `textTokens`, `mainComponent`, `runs`, …) is refused by name, saying
+why; a key the read export does not have is refused with the closest field names. Everything is checked before the file
+is touched: the spec itself (by the dry run, the bridge and the plugin alike), then the `page` and `section` names, every font and
+every design-system name against the file, with up to three candidates for each miss — and a bad spec, page, section, font or
+name refuses the whole batch.
+The tree is built hidden, then moved to its page and shown only when every node is in place, so it lands whole or not
+at all; if a later op of the batch fails, the tree is removed and listed as `restored` (as far as the batch can be put back). Without `x`/`y` on the root,
+the new frame goes 100 px right of the rightmost frame on the page, level with the topmost, so it overlaps nothing.
+With only one of them, that one is kept and the other is chosen so the frame overlaps nothing: only `y`, right of
+everything; only `x`, level with the topmost unless that lands on a layer, else 100 px below what is in its column.
+The same holds in a section.
+
+**Pages and sections.** With `section`, the root lands inside that section of the page (a nested one too; a section
+given by id with no `page` is found on whichever page holds it, while one given by name is looked for on `page`, the
+current page by default), and its `x`/`y` are the section's own: 100 px right of what the section holds and level with its top — or on a new row 100 px
+below, when growing right would run the section into a neighbour — and at 80 px from its edges in an empty section. The
+section grows (it never shrinks) to hold the root with that 80 px margin, and so does every section around it; a section
+that then overlaps a neighbour is listed in `warnings`. `createPage: true` makes `page` when the file has no page of that
+name, `createSection: true` makes `section` (beside what the page holds) when the page has none; a name the file has once
+is used, so the same batch sent again lands where the first send did. Nothing is made unless asked: a page or section
+that matches nothing is refused with its closest names and how to make it, and a name that matches several is refused
+with their ids, asked to make it or not. A page or section the batch makes is made once, when the first op landing there
+runs, and every op of the batch naming it lands in that one; a batch makes at most 10 pages and 25 sections. `createPage`
+needs `page` and `createSection` needs `section`; a name to make is not blank, has no spaces at its ends and does not look
+like a node id; only a `createTree` takes them. The op that made a page or section names it in its reply (`pageCreated`,
+`sectionCreated`: the ids). If a later op fails, what the batch made goes back with the rest, newest first — the frames,
+the sections' growth, the section, the page (the designer is moved off it first when it is the current page) — except a
+page or section that holds a layer the batch did not make: it stays, with that layer, and the error says so; and a
+section side the designer resized after the batch grew it keeps their size (through every op of the batch that grew
+that side), said the same way. A file in a
+Starter-plan team holds at most 3 pages (drafts are not held to it); there Figma refuses a fourth, and the batch is put
+back.
+The reply is small: `{id, created: {frames, texts, instances, clones}, handles, unbound}` for the tree (`instances`,
+`clones`, `handles` and `unbound` only when there are any), plus `warnings` for anything that had no effect (an `x`/`y` inside auto-layout,
+`strokesInLayout` without auto-layout, `maxLines` without `truncate`, a `font` field a text style sets). So a
+read node can be fed back in: what the read writes on an ordinary frame or text is accepted. The dry run says the change in one sentence: the frame, its size and layout,
+the node counts, where it lands, the handles, the fonts, the components, variables and text styles it names, and how
+many raw values stay unbound (it does not read the file, so the names are checked when applied). A spec holds at most 500 nodes.
+
+**Binding to the file (`bind: true`).** The plugin rewrites the spec's raw values into references before anything
+resolves (`bridge/src/bind-values.ts`, its table gathered by `figma-plugin/src/bind.ts`), then builds it like any spec: a
+solid paint's colour (a text's `font.color` through `tokens.fills`), the stroke colours (all of a node's or none), the gap,
+the wrapped tracks' gap, each padding side and a radius bind to the one colour or number variable equal to them, and a
+text's font to the one text style whose family, style, size, line height, letter spacing, case and decoration all equal
+it and which sets no paragraph indent, paragraph or list spacing, leading trim or variable-font axis value. A colour is
+equal by its 8-bit RGBA, a number within 0.01; a variable's value is its collection's default mode's, through its
+aliases (a broken or looping chain has none). Candidates are the file's local variables and text styles (by name when
+the name is theirs alone, else by id) and what a create table earlier in the batch makes (by name: `seedTokens` then
+the spec in one call works); a variable or style a `setVariable` or `setStyle` of the batch changes is not one, nor a
+variable aliasing such a variable, nor (when the batch changes a variable) a text style with a field bound to one. Several
+equal: a variable whose `scopes` leave the field out is dropped, then those whose name has no word for the field (fill:
+bg, background, surface, fill; text: text, fg, foreground, content; stroke: border, stroke, outline, divider; spacing:
+space, spacing, gap, padding, inset, gutter; radius: radius, radii, round, corner) when one has, then one another
+candidate aliases; still several, the value stays raw and is listed. Sizes, opacity, stroke weights, pictures, a paint
+with its own opacity and everything inside a copy or an instance stay raw; a paint style is never bound (the spec has no
+fill style: a follow-up). The reply carries `bind: {bound, instanced, unbound, ambiguous?: {count, samples: [{path,
+field, value, candidates}]}}` (at most 5 samples) in place of `unbound`; a dry run with a plugin connected carries the
+same on the step, and without one says the file decides when the write applies. A keyed re-send binds the same way, so
+an unchanged file replies `unchanged`. No Figma call is added, so the batch stays one Undo step.
+
+**Copies, rows and fragments** (all three are checked whole before anything is built, like the rest of a spec):
+
+- **A copy with its differences.** A node `{clone: "12:34", …}` is a copy of the existing node with that id, with every
+  layer and value it has (a nested main component is copied as an instance of it). Its other fields are a `patch` of
+  the copy (`name`, `hidden` (not on a root copy), `opacity`, `text`, `fills`, `strokes`, `radius`, `layout`, `box`, `widthMode`/`heightMode`,
+  `autoResize`, `styles`, `tokens`, `props`), plus its place (`x`, `y`, `absolute`, `grow`, `alignSelf`) and a `handle`.
+  `edits` maps a layer of the source — its id from the read, or its exact name when that is unique in the source — to a
+  patch of the same layer in the copy: `{clone: "12:34", name: "Order 2", edits: {"12:40": {text: "Shipped"}, "Total":
+  {text: "$42.00"}}}`. A copy may be the root (its source must then be a frame; it is placed like a new one) or a child
+  anywhere in a tree; it takes no `children` (its layers are its source's). The source stays as it is. A main component inside the
+  source is an instance of it in the copy, so an edit of it, or of a layer in it, is refused (patch that instance once
+  the copy has landed). A missing
+  source, a page or a main component as one, a layer name that matches nothing or several layers, and a field the layer
+  lacks refuse the whole batch before anything is copied, with candidates; a value Figma refuses on the copy removes
+  the whole tree. A copy as the root cannot carry a `key` yet; inside a keyed spec, a copy is kept while its spec is
+  the same and made again when it changes. The reply counts copies as `created.clones`.
+- **An instance with rows.** `{component: "List item", props: {Size: "md"}, rows: [{Label: "Inbox"}, {Label: "Sent",
+  Size: "sm"}]}` is one instance per row, each with `props` and its row's values (a row's value wins). With
+  `columns: ["Label", "Count"]`, each row is the list of values in that order: `rows: [["Inbox", "4"], ["Sent", "0"]]`.
+  A row table takes no `handle` (it makes several nodes). A problem of one row is named at it (`tree.children[2].rows[1]`).
+- **Fragments.** The root's `fragments` names parts that are not components: `{fragments: {row: {name: "Row", layout:
+  {display: "flex"}, children: [{name: "Label", text: ""}, {name: "Value", text: ""}]}}, …}`. A node `{use: "row", …}`
+  anywhere in the spec is a copy of that fragment, its own fields laid over the fragment's root, and `edits` maps a
+  layer of the fragment (by `name`, unique in it) to the fields it changes there (`null` drops one): `{use: "row",
+  edits: {Label: {text: "Email"}, Value: {text: "jane@example.com"}}}`. A fragment may use another; one that uses
+  itself is refused, and so is a spec that grows past 500 nodes once its fragments and rows are placed. A fragment no
+  node uses is a warning. A handle inside a fragment used twice names two nodes, so it is refused.
+
+**A spec from disk.** `treeFile` names a JSON file holding the spec (the value `tree` would have), relative to the
+directory the MCP server was started in and inside it, at most 2 MB. The server reads it into `tree` before anything
+else looks at the batch, so a spec given by path is checked, previewed and applied exactly like the same spec inline,
+and the plugin never sees the path. A missing file, one that is not JSON, a path outside the project, a `treeFile`
+beside a `tree`, or one on another op refuses the whole call with nothing changed. A spec a script produced costs the
+model nothing to send, and a corrected one is sent again by the same path. The CLI has no write command: writes stay on
+the MCP server. One such script ships with the Claude Code plugin: `<scripts>/capture-page.js --url <url> [--width
+1280,390] [--map <codeconnect.local.json>] [--no-instances] [--no-bind]` renders a page in the project's Playwright and
+writes a spec per width (and its images) under `design/capture/`, printing the `treeFile` ops that land it, each with
+`bind: true` (`--no-bind`: without). An element the component map names (`design/codeconnect.local.json`, a root
+`codeconnect.local.json`, or `--map`; by its `data-component` — `Export` or `module#Export`, its props in `data-props`
+JSON — else the component a React development build rendered it with) is an instance of the map's Figma component (by
+its key, else its id, else its name), its props read back through the map's `props` and `variantOverrides`. The report
+(`<name>.capture.json`) adds per width `instances {count, byComponent, warnings}`, `namedUnmapped` (code components the
+map does not name, with counts) and `candidates [{name, count, nodes, paths, specFile}]`: each part repeated with no
+component, written as a `COMPONENT` spec (a TEXT property per text that differs) under
+`design/capture/<name>@<width>.candidates/`; making one does not replace its occurrences (map it, then capture again).
+Each width also gets a page map, `<name>@<width>.paths.json` (which element each node of the spec was made from). Once
+the screen is written, `capture-page.js --verify <export>` checks it against the page — the export being the root read
+with `figma_export_url {url: "<root id>", writeToDisk: true}` — with the verify step's own `verify-screen --expect`,
+`verify-probe` (each layer matched by its element through the page map) and `verify-screen --compare`, and prints the
+compare's headline; the verify set and its report are under `<out>/verify/` (by default
+`design/capture/verify/<Layer>__<id>.report.json`), never in `design/verify/`.
+The design-in-figma skill, Capture a page.
+
+**Re-send updates in place.** A root `key` is stored on the result (as this plugin's own plugin data: the key and each
+node's own spec fields on every node it builds, and the root's id under the key on the document). When a spec with the
+same key comes back and the result is still in the file, it is updated instead of a second one being built:
+
+- each node is matched to the one built from the spec sent last time — by `handle`, then by a `name` unique among its
+  siblings on both sides, then in order (two named nodes pair only when the names are the same);
+- a matched node keeps its id, and only the fields that differ from the spec sent last time are set (through the same
+  code as `patch`, plus `x`/`y`, `absolute`, `grow`, `alignSelf`, `clip`, `sizeLimits` and `strokesInLayout`), so
+  whatever the designer changed by hand in the meantime stays unless the new spec changes that field; a field the new
+  spec drops goes back to what a fresh build leaves it at (no fills on a frame, opacity 1, no auto-layout, …);
+- a node the new spec adds is built in its frame; one it drops is removed; one that changed type or component, or whose
+  change cannot be made in place (a text's `font`, `truncate`, `maxLines` or sizing mode, a dropped text style, an
+  instance's dropped property, name or size), is built anew in the old one's place, which is removed;
+- a frame whose children change order is reordered, and a layer the designer added inside keeps its place.
+
+Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
+the batch (move the layer out, or keep the node in the spec). Everything else is put back like any op's (as far as it can be) if the batch
+fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
+once per batch. If the result was deleted, the key builds a new one.
+
+The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, notRemoved, reordered, handles}`
+(each part only when there is any; `handles` only for nodes built now or newly given a handle; `notRemoved`: the ids
+of dropped nodes an earlier plugin version stamped without their own id, left in place since they cannot be told from a
+copy the designer made, for the designer to remove), or
+`{id, key, unchanged: true}` when the spec is the one sent last time. A fix round of one text is a reply of about 25
+tokens.
+
+`patch` changes an existing node by id. `set` names the node's fields the way the read export (and a `createTree` spec)
+names them, and only the fields given change; each is checked with the rule the tree spec uses for the same field:
+
+| Field | Value |
+|---|---|
+| `name`, `hidden` | the layer name; `hidden: true` hides it, `false` shows it |
+| `opacity` | 0 to 1 |
+| `text`, `styles` | a TEXT's characters; `{text: style}` sets its text style (by exact name, key or id) |
+| `runs` | a TEXT's characters in styled runs, as in a tree spec: the text is replaced whole, each run over the formatting its first character has now (or its text style), a link or list a run leaves out cleared; put back run by run if a later op fails |
+| `autoResize` | a TEXT: `width_and_height` \| `height` \| `truncate` \| `none` |
+| `fills` | `[{type: "solid", color, opacity?, tokens?: {color: variable}}]`, replacing the paints (`[]` for none) |
+| `strokes` | any of `{colors, weight, weights: {top, right, bottom, left}, align}`; only the parts given change (`colors: []` removes them) |
+| `radius` | a number, or any of `{tl, tr, br, bl}` |
+| `layout` | any of the tree spec's `layout` fields, only those given change (`display: "flex"` turns auto-layout on; on a frame that has it, `{gap: 12}` alone is enough); `flexWrap: "nowrap"`, `alignContent: "auto"` and `reverseZ: false` turn those off; `{mode: "absolute"}` removes auto-layout |
+| `box` | `{w, h}` or either one: a fixed size (a TEXT's box is fixed: its `autoResize` becomes `none`, or `height` when only `w` is given) |
+| `widthMode`, `heightMode` | `fill` (in an auto-layout parent) \| `hug` (with auto-layout, or a TEXT) \| `fixed` |
+| `tokens` | as in a tree spec, a field → a variable; `null` unbinds the field and keeps its value |
+| `props` | an INSTANCE's property values by name, as in a tree spec (a variant's value, a text, a boolean) |
+
+Before anything runs, the plugin checks that the node exists and has each field (a `text` on a frame, `props` on a
+frame, a gap on a frame without auto-layout, `fill` in a parent without auto-layout are refused by name), that every
+variable, text style, property and variant value resolves exactly as in a tree spec (a library variable named in a
+patch is imported only once the whole batch resolved), and that the fonts a text change needs load. Any other field
+(`font`, `x`, `children`, …) is refused by name. The reply is `{id}` per patch (with `unbound` when raw colours,
+spacing, radii or stroke weights were set where a variable could stand). The dry run shows one row per field
+(`fields: [{field, to}]`) and the change in one sentence.
+
+`patchWhere` is a patch by rule: the same `set` on every layer its `where` matches within its `scope`, one op however
+many match. The kinds: `text` (a text's characters equal), `fill` (a visible solid fill of that hex colour, its alpha
+pair the paint's opacity), `variable` (bound to that variable, by name, id or key), `instanceOf` (an instance of that
+component or set) and `name` (`*` is any run of characters). Layers inside an instance, a main component or a set are
+never matched (patch the main component). A page, variable or component name is never guessed. A rule picks from the
+file as it is before the batch runs (an earlier op of the batch does not change its matches). The dry run's step
+carries `match: {total, pages: [{page, count}], samples (3), token, needsToken}`, never the full list; a real run over
+25 matches must carry `token`, and one whose matches changed since is refused, as is one matching nothing or over
+2000. Each match is checked and applied as a patch by id (a misfit refuses the batch, counted with a few named), it
+always waits for the designer's review, and the reply is `{matched, pages}`.
+
+`move` and `delete` take any layer of the file, the designer's own included (one this plugin session did not create
+since its window was opened). A delete takes everything below the node; one that takes a layer this session did not
+create **always waits for the designer's review**, whatever "Review each change first" says, because the batch cannot
+put it back (only the designer's Undo in Figma can). Refused before anything runs, every problem listed: a page; a
+layer inside an instance (hide it with a patch `hidden: true`, or change the main component; an instance itself moves
+and deletes whole); a locked layer, one inside a locked layer, a move into one, and a delete of a layer holding one (a
+plugin could write through Figma's lock; the write keeps it); a delete of a main component, set or variant this session
+did not create, or of a layer holding one (its instances would lose it; moving one is fine); a variant moved out of its
+set, or a layer moved into a set (reordering a variant in its set is fine); a section moved into anything but a page or
+a section; deletes that take more than 500 layers this session did not create in one batch. A move is refused into the
+node itself, into an instance, or past the end of the new parent's children, and is put back if a later op fails. A
+move into, out of or within a main component changes its instances, so it waits as a source edit does. An
+op that names a node a delete of the same batch removes is refused up front; deletes run after every other op. The
+reply is `{id, parentId}` for a move and `{id, deleted: true}` for a delete. A dry run a plugin answers carries each
+delete's `deletes: {layers, existing}` and any refusal the file gives (`refusedByFile`).
+
+**Source edits** change a design-system source once, and Figma carries the change to everything that uses it: one op
+instead of one per node, and the nodes stay bound. Only this file's own sources can be changed: a variable, style or
+component that lives in another library file is refused, naming the library when Figma says which (it does for a
+variable; for a style or a component only the file's library registry, document plugin data `libraryRegistry`, can).
+A library variable the file already uses is found by its key even when its library is no longer enabled (through the
+local variables that alias it and the local styles bound to it): it can be bound in a spec, a patch or a style's
+`tokens` with no import, and a source edit of it is refused as a library's. A file on a Figma plan that allows fewer
+modes than a copied collection has refuses a value for a mode past the limit; the error names the mode and the plan,
+and the batch is put back as far as it can be.
+
+- `setVariable` sets a local variable's value per mode. `values` maps a mode's exact name (or its modeId) to a value as
+  the read export's `values` writes one: a hex colour for a colour variable, a number, a string, `true`/`false`, or
+  `{aliasOf: <variable name, key or id>}` (an alias of the same type; one that would make a loop is refused). `value`
+  sets the only mode of a one-mode collection (refused, listing the modes, when there are several). A composed colour
+  is refused by name. The reply is `{id, modes}`.
+- `setStyle` changes a local style. `set` takes the read export's style field names, and only those given change; a
+  style is one kind, so fields of two kinds are refused:
+
+  | Kind | Fields |
+  |---|---|
+  | paint | `paints`: `[{type: "solid", color, opacity?, tokens?: {color: variable}}]`, replacing the paints |
+  | text | `font` (family), `weight` (style name), `size`, `lineHeight` (`{unit: "px" \| "percent", value}` or `{unit: "auto"}`), `letterSpacing` (`{unit: "px" \| "percent", value}`), `case` (`original` \| `upper` \| `lower` \| `title` \| `small_caps` \| `small_caps_forced`), `decoration` (`none` \| `underline` \| `strikethrough`), `paragraphSpacing`, `paragraphIndent`; `tokens` (a field — `fontFamily`, `fontStyle`, `fontWeight`, `fontSize`, `lineHeight`, `letterSpacing`, `paragraphSpacing`, `paragraphIndent` — → a variable's name, key or id; `null` unbinds and keeps the value; bound after the raw values) |
+  | effect | `effects`: `[{type: "drop_shadow" \| "inner_shadow", color, offset: {x, y}, radius, spread?, behindNode?, tokens?}]` and `[{type: "layer_blur" \| "background_blur", radius, tokens?}]`, replacing the effects; `tokens` binds a shadow's `color`, `radius`, `spread`, `offsetX`, `offsetY` or a blur's `radius` to a variable |
+  | any | `name`, `description` |
+
+  The style's fonts (now and after) must load (when its font is bound to a variable an earlier op of the batch changes,
+  they are checked when the edit applies). The reply is `{id}`.
+- A `patch` of a main component (or of a layer inside one) is a source edit too: every instance follows. A layer
+  inside a library component is refused.
+
+With a plugin connected, the dry run asks it what each source edit carries to (`writeImpact`, a read that needs no
+"Allow edits"): `affects.nodes` counts the layers that use the variable or style (directly, through an alias, or
+through a style bound to the variable), `affects.styles` and `affects.variables` the styles and aliases bound to a
+variable, and `affects.instances` a main component's instances. A source edit the file refuses as it is now shows
+`refusedByFile` with the reason. With no plugin connected the preview says the counts are missing, rather than
+guessing. If a later op of the batch fails, a source edit is put back with the rest, as far as the batch can be (a
+variable's old values and aliases, a style's paints, effects, fonts and its bound variables).
+
+**A design system from nothing** is two tables, each one op: `createVariables` makes a collection, its modes and every
+variable; `createStyles` makes paint, text and effect styles whose values name variables. Both go before every other
+op of a batch (an op before one is refused), and they run first: a `createTree` or a `patch` after them names a new
+variable or text style by name, so tokens and the screen that uses them can land in one call. A name the file already
+has is updated in place, never duplicated — the collection by its exact local name (its modes matched by name, a
+missing one added), a variable by its name within that collection, a style by its name and kind — and the reply says
+so per row. Only this file's own count: a library's collection or style with the same name is not matched, and a local
+one is made beside it. A new variable that another variable of the file shares a name with (in another collection), or
+that two tables make, is refused for the op that names it, since the name would then match two.
+
+- `createVariables` rows are `[name, type, …values]`: `type` is `color`, `number`, `string` or `boolean` (Figma's
+  COLOR, FLOAT, STRING, BOOLEAN), then one value per entry of `modes`, in that order (one value, and no `modes`, for a
+  collection with one mode: a new one keeps Figma's default mode, an existing one must have one mode). A value is the
+  read export's (`values` in variables.json): a hex colour, a number, a string, `true`/`false`, or
+  `{aliasOf: <variable>}` — a row of the same table (before or after it), a row of an earlier `createVariables` of the
+  batch, or a variable the file (or an enabled library) has, by name, key or id. An alias must hold the same type, and
+  a loop of aliases (inside the table, or through the file's own) is refused. A variable's type cannot change: a row
+  whose name the collection has with another type is refused. A new mode beyond the file plan's limit is refused by
+  Figma; the error names the mode and the plan, and the batch is put back. A new variable takes its first value in an
+  existing mode the table leaves out; the variables the table does not list keep their values (and, in an added mode,
+  start with the default mode's, as Figma does). New variables keep Figma's default scopes. The reply is
+  `{id, result, modesAdded?, rows}`: the collection's id, `created` / `updated` (it gained modes) / `unchanged`, the
+  modes it gained, and per row, in table order, `[variable id, "created" | "updated" | "unchanged"]`.
+- `createStyles` rows are `{name, kind, set}`: `set` takes setStyle's fields for that kind (the table under source
+  edits), naming variables in the read export's form — a paint bound to a variable is `{type: "solid", tokens: {color:
+  <variable>}}` (its `color` may be left out), a text style's fields bound through `tokens`, a shadow's `color`,
+  `radius`, `spread`, `offsetX`, `offsetY` and a blur's `radius` through the effect's `tokens`. `set.name` is refused
+  (the row's `name` names it). A variable may be a row of a `createVariables` earlier in the batch. A new text style
+  starts as Inter Regular. The reply is `{rows}`: per row `[style id, "created" | "updated" | "unchanged"]`.
+
+The dry run (with a plugin connected) gives each create op a `plan`: `create` lists what it would make (`collection
+'…'`, `mode '…'` and the new rows' names) and `update` the names the file has already, changed in place. If any op of
+the batch fails, everything the tables made is removed (the collection, its added modes, the variables, the styles)
+and everything they changed is set back, with the rest of the batch.
+
+**Images** are fills. A paint `{type: "image", file: "<path>"}` names a PNG, JPEG or GIF on disk, relative to the
+directory the MCP server was started in; `{type: "image", hash: "<40 hex>"}` names an image the file already has (the
+`hash` of an image fill in the read, or one a write's reply gave). Either takes `scaleMode` (`fill`, the default, \|
+`fit` \| `tile`), `scale` (a tile's) and `opacity`; the read's `intrinsicSize` is accepted and sets nothing; a crop
+(`scaleMode: "crop"`, `transform`), `rotation`, `filters` and `tokens` are refused (not yet). They go wherever paints go:
+a `createTree` node's `fills` (a fragment, a row, a copy's edits), a patch's `set.fills`, a paint style's `paints`.
+
+- An image's bytes never go in a spec: a `data`, `bytes`, `base64`, `src` or `url` key, a `data:` URI or a URL as `file`
+  or `hash`, is refused before anything is read. So is an `image` key: the server sets it.
+- The MCP server reads every file before anything else checks the batch (after a `treeFile` is read in and
+  `seedTokens` became its tables), as safely as a token file: inside its directory by name and, once symbolic links are
+  followed, by real path; a regular file; at most 8 MB. The format is read from the bytes, not the name: PNG, JPEG or
+  GIF (a WebP, an SVG and the rest are refused by what they are), at most 4096 px on either side (Figma's limit). A
+  batch's images are at most 32 MB together; the same file named by many paints is read once. Any problem refuses the
+  call before the plugin is asked.
+- Each paint is sent as `{type: "image", file, image: <sha-256 of the bytes>, …}` and the bytes once per image beside
+  the ops (`images`: id → base64), only on the wire to the plugin: never in a reply, the dry run or the spec a keyed
+  re-send stores. So a re-send of an unchanged file changes nothing, and one whose file changed updates that fill.
+- The plugin looks up each `hash` first, then makes each image (`figma.createImage`) only when the batch runs: once the
+  whole batch resolved and, for a write that waits for the designer's review, once it is approved (or previewed), and
+  before it touches the document. So a batch refused for another reason, or rejected, loads no image. Bytes Figma
+  cannot open, or a hash the file does not have, refuse the whole batch, naming the file or the hash; no image after
+  the bad one is made, and none more once "Allow edits" is turned off. A refusal that comes after an image loaded (or
+  a library item was imported) says so instead of "Nothing was changed.": "No layer was changed, but the batch had
+  already loaded 1 image file into Figma." The
+  reply lists each image made from a file as `images: [{file, hash, w, h}]`, to reuse by `hash` in a later spec.
+- The dry run reads and checks the files too (it needs no plugin) and gives each step's `images` ("photo.png: PNG
+  800×600, 41 kB"); a `hash` is looked up only when the write runs.
+- The bridge's frame cap (`FIGMA_BRIDGE_MAX_PAYLOAD_MB`, 128 MB by default) must hold the batch's images as base64
+  (about 43 MB at the 32 MB cap); a lower cap refuses a batch that does not fit when it is sent.
+
+**Seeding the tables from the project's code tokens** is one op: `seedTokens {file, collection?}`. The MCP server reads
+the file and puts the tables it makes in the batch in its place, before anything else checks the batch. So no token
+value passes through the model, and the dry run, every check, the one undo step and the put-back are the create
+tables' own. It goes first in a batch, like them; the 50-op limit counts the tables it made.
+
+- Files read: a DTCG token file (`tokens.dtcg.json`, as design-to-code writes it, or a hand-written DTCG 2025.10 file)
+  and a DTCG resolver (`tokens.resolver.json` with its set and context files). Which one is told by the content. CSS
+  (`tokens.css`, Tailwind's `theme.css`) and the native token files are refused: a CSS name has lost the `/` grouping.
+  Every file read (the resolver and each `$ref`) stays inside the directory the server was started in, with its
+  symbolic links followed (a link inside the directory to a file outside it is refused; the real path is then opened
+  without following a final link), is a regular file of at most 2 MB, and is JSON. This guards against a link (or
+  `..`) in the project leading out of it, not against a process that rewrites the project directory while it is read. A `$ref` that is a URL, an absolute path, a pointer into the resolver (`#/…`) or
+  has a `#fragment` is refused.
+- Collections and modes: from a resolver, each set is a collection (its `$extensions["figma.com"].collection`, else
+  the set's name), and the modifier of that collection gives its modes, the default first. A context file holds only
+  what differs; the rest comes from the set. A token is typed by its set, else (a token only contexts give) by the
+  default context; a context that gives it a `$type` making another kind of variable is refused. A token only
+  modifiers give, and several collections' modifiers give, is seeded by the first collection whose modifier gives it,
+  or not at all: if it fails there, it is in `unmapped` with that collection's reason. Each other collection's value
+  for it is noted (in `partly` when it is seeded, else beside it in `unmapped`). From a `tokens.dtcg.json`, the modes are each token's
+  `$extensions["figma.com"].modes`, and the collection is `collection`. The default mode goes first (Figma's default):
+  the token's `$extensions["figma.com"].defaultMode` (design-to-code writes it), else the one mode whose value is the
+  `$value`, else the order of the keys. Tokens with different modes go into one collection per set of modes, named
+  `<collection> (<mode> / <mode>)` (a number added when two sets of modes would get the same name); a token with no
+  modes goes into the one-mode collection, and so does a token with one mode, which takes that mode's value for a
+  variable and a style alike (and, for a colour variable, its `modeOpacity`; a style takes no figma.com opacity, which
+  is listed in `partly`). A file is a resolver when it has a `resolutionOrder` list or a set with a
+  `sources` list, so a token tree may have a group or a token named `sets`.
+- Names and values: the path joined with `/` (`color.brand.primary` is `color/brand/primary`), and `{a.b}` is an
+  alias of `a/b`. A colour is a hex (an sRGB colour from its components; another colour space only through its `hex`);
+  a numeric `opacity` in `$extensions["figma.com"]` goes into the alpha. A dimension in px is a number, rem and em
+  count 16 px. `number`, `string`, `fontFamily` (the first of a list), `fontWeight` (a named weight is its number), and
+  a string token whose `$extensions["figma.com"].originalType` is `boolean`. A group's `$type` holds for the tokens
+  in it. A `typography` token is a text style and a `shadow` token an effect style; a `{ref}` in it is bound to that
+  variable. A line height that is a multiple of the font size is set as a percentage, not bound. A style has no
+  modes: it takes the default mode's value, and a mode whose value differs is listed in `partly`.
+- Not seeded, and listed in `unmapped` with the reason: gradient, cubicBezier, duration, border, transition and
+  strokeStyle tokens, an unknown `$type`, a value that cannot be read, an alias to a token that is not in the files
+  (and a token that aliases one that is not seeded), a loop of aliases, a colour alias with an opacity of its own, a
+  token inside another token (a token cannot also be a group; DTCG puts a group's own token in `$root`; a `$root`
+  with no `$value` is read as the group itself), a `$value` on the document root (a token needs a name), a name that is
+  empty or has `.`, `{` or `}` in it, and every token under such a name. A description is not carried. A collection over 1,000 variables is refused.
+- Limits, checked before anything is built (token-seed.ts): a resolver makes at most 50 collections
+  (`MAX_SEED_COLLECTIONS`: one `createVariables` op each, and a batch takes 50 ops) and names at most 200 files
+  (`MAX_SEED_FILES`); a seed reads at most 20,000 tokens (`MAX_SEED_TOKENS`: a `tokens.dtcg.json`'s, or a resolver's
+  across its sets and every context; every token counts, one that is not seeded too, and the read stops once it is
+  past the limit). A resolver's build reads at most 1,500,000 values (`MAX_SEED_WORK`: a value per mode of each name a
+  collection seeds). Past a limit, the seed is refused and the reason says which.
+- Seeded in part, and listed in `partly` with what was left out: a style's other modes, a token's
+  extended-collection overrides, a name two paths make once joined (one value is read for it), a token a second set or
+  another collection's modifier also gives (the first is seeded), a
+  one-mode token whose `$value` differs from its mode's value, a one-mode colour whose mode's opacity differs from its
+  own (the mode's is seeded), a group's `$extends` when the group has its own token. `unmapped` holds only tokens in no table.
+- The reply puts one entry at the op's own index: `{seeded: file, tables, unmapped?, partly?}`. Each table is
+  `{collection, id, result, modesAdded?, created?, updated?, unchanged}` (or `{styles: true, …}`), where `created` and
+  `updated` list `[name, id]` and `unchanged` counts the rest. A second identical seed reports nothing created or
+  updated. A failed write's `applied` is folded the same way (only the tables that stay applied), unless the plugin
+  put changes back. Then `applied` and `restored` are the plugin's own rows, indexed by the expanded ops (the tables
+  the seed became); `failedAt` is still the index of the agent's op. The dry run gives one `seedTokens` step with its
+  tables' steps (and their `plan`) under `tables`, and the `unmapped` and `partly` lists. Its `change` counts them
+  apart, e.g. "1 style; 1 token is seeded in part; 2 tokens are not seeded", each with the list it is in.
+
+**Components** are tree specs too. A `createTree` root with `type: "COMPONENT"` makes a local main component instead of
+a frame (every frame field of a root applies); `type: "COMPONENT_SET"` makes a set of variants from a table: `variant`
+(the spec every variant starts from), `columns` (its VARIANT properties) and `rows` (each the values of one variant,
+then optionally an object of what that variant changes, with `edits` by layer name), expanded before the spec is checked
+into one COMPONENT per row named `"Size=md, State=default"`, the first row the default variant. On a component root
+`props` declares its properties — `{"Label": {type: "TEXT", default: "Button"}, "Show icon": {type: "BOOLEAN", default:
+false}, "Icon": {type: "INSTANCE_SWAP", default: "Icon/Plus", preferredValues: [...]}}` — and a layer inside is wired to
+one with the read's own `propRefs` (`characters` on a TEXT, `visible` on any layer, `mainComponent` on an INSTANCE);
+an undeclared or mistyped reference is refused with its path, a declared property no layer uses is a warning. A
+component's name is its key: a later spec uses it by name (an INSTANCE's `props` may now give a swap property a
+component by name, key or id), and sending the same name again updates the one component of that name a write made in
+place, through the keyed re-send (same ids, so its instances follow): variants pair with the old ones by a row's
+`handle`, then exact name, then order, so a changed value or a column added, renamed or dropped renames them in place;
+only a dropped row's variant is removed (the reply's `warnings` and the dry run say how many instances it leaves
+without a main component). Property definitions are added, edited or deleted to match, and layers whose wiring changed
+are wired again. A wired text's `text` (or a wired layer's `hidden`) must match its property's default, and
+`__proto__` names no property or column.
+One made by hand, two of a name, or a component sent as a set (or back) is refused before anything runs. A spec cannot
+use a component another op of the same batch makes (every name resolves before the batch runs): it is refused with
+"create it in an earlier call". The reply is `{id, component, created: {…, variants?}, props: {name: "name#id"}}`;
+the dry run asks the plugin whether it would create the component or update it in place (and how many instances
+follow).
 
 ### "Allow edits" — the plugin changes nothing until the designer opts in
 The plugin window has an **Allow edits** checkbox, **off by default**. While it is off the plugin only reads:
@@ -996,8 +1500,70 @@ the bridge side can turn it on.
   to one user and this plugin. It is not per file: the plugin cannot reliably name a file (`fileKey` is only for
   private plugins, and file names repeat), and a per-file flag stored in the document would itself be an edit.
   Untick it when you are done.
+
+### The designer's review — a write may wait for the designer
+Under **Allow edits** the plugin window has a second checkbox, **Review each change first**, **on by default** (on until
+the designer clears it; saved per user like Allow edits, and only the window can set it). A `figma_write` batch that
+resolves against the file then waits on a card in the window instead of running. Even with the box clear, a batch
+**always** waits when it:
+
+- edits a source — `setVariable`, `setStyle`, or a `patch` of a main component (or a layer inside one): other layers follow it;
+- is a bulk change by rule (`patchWhere`); on Apply its matches are counted again, and the batch is refused when they
+  are not the ones the card showed;
+- deletes a layer this plugin session did not create (with everything inside it): only the designer's Undo in Figma
+  brings it back, so the card says how many layers go and how many are theirs;
+- takes the existing layers changed since the designer's last approval over **25** (patched, moved or deleted — a delete counts every layer it takes — plus the
+  layers and instances that follow a source edit; layers this plugin session created do not count; an approval starts
+  the count again).
+
+The card lists the batch in plain words with old → new values ("30 layers: radius 6 → 20", "Variable 'color/accent':
+#3b82f6 → #16a34a — 40 layers follow"), says why it waited, and has **Show me** per line, **Details** (the dry run's
+sentences), **Apply**, and **Reject** with an optional reason. For a source edit or a large batch it also offers
+**Preview on canvas**: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
+**Put back** restores it (that leaves two undo entries; a section side the designer resized while the preview was up keeps
+their size, which ends the review, and the window and the agent's reply both say so); a preview left up when the plugin window closes cannot be put
+back. A dry run reports `wouldWait` and `waitReason` (and `waitingTicket` if another write is waiting).
+
+**How the call waits — a ticket.** A call holds at most 45 s, counted from when the call arrives (reading its files and
+resolving the batch come out of it; MCP clients time a tool call out at 60 s by default).
+If the designer has not answered by then, it returns:
+
+```json
+{ "pending": true, "ticket": "rv-3-k2x9q", "why": "'Review each change first' is on", "waited": "45 s", "note": "…" }
+```
+
+- Call `figma_write {ticket: "rv-3-k2x9q"}` again — **not** the ops — until it answers with the write's normal
+  result (or a refusal). Tell the user the change waits for them in the plugin window.
+- `figma_write {ticket, cancel: true}` withdraws it: the card comes down, nothing is applied (a preview is put back),
+  and the answer is `{cancelled: true, ticket}`. Only a withdrawal that took answers so: a ticket that had already
+  ended is answered with that end (applied, rejected, or refused `unreviewed` as `expired` / `timed-out`).
+- `dryRun` never acts on a ticket: `figma_write {ticket, dryRun: true}` (with or without `cancel`) is refused and the
+  waiting write is left as it is.
+- If no call asks within **2 min** of the last pending answer, the card is withdrawn ("the agent stopped waiting");
+  no card stays up longer than **15 min**. A late poll is answered with that refusal, which says nothing changed.
+- The plugin keeps the ticket and the outcome, so asking again after an answer, or after the MCP server restarted,
+  answers at once. An unknown ticket is an error (closing the plugin window or reloading Figma drops a waiting card
+  and applies nothing).
+- One card at a time: a new batch while one waits is refused at once (`refused: "waiting"`), naming its ticket; a
+  Figma toast tells the designer, and the waiting card stays as it is.
+- `figma_status` reports `lastFigmaWrite`: how the last write ended, or the ticket waiting now; `unseen: true` when the
+  designer answered after the agent stopped asking.
+
+How a card ends:
+
+- **Apply** (or **Keep** on a preview) runs the batch as usual (one Cmd-Z step), resolved again against the file as it is then.
+- **Reject** refuses it with nothing changed. The error carries the reason the designer typed (up to 500 characters):
+
+  > The designer rejected this write in the Design Twin plugin window. Nothing in the file was changed. Their reason: "…"
+
+  Act on the reason; don't resend the same batch.
+- **Withdrawn, expired or out of time**: refused `unreviewed`, nothing changed; the reply's `unreviewed` says which
+  (`withdrawn`, `expired`: no call asked within 2 min, `timed-out`: up 15 min).
+- **"Allow edits" is unticked while the card is up**: refused at once as edits-off. "Allow edits" off is still checked
+  first, before any card.
+
 - **No write is silent.** Each applied batch (and each refused one) shows a Figma toast and a line in the plugin
-  window, e.g. "Design Twin applied 3 edits to this file."
+  window, e.g. "Design Twin applied 3 edits to this file."; a new card takes a stale red toast down.
 - `dtwin whoami` prints the state (`edits: off — …` / `edits: ALLOWED — …`) and `editsAllowed` is in its JSON.
 
 ### The screen outline — the default inline answer for one screen
@@ -1055,7 +1621,8 @@ with its warnings, `catalogs: string[]` (the CLI's `--catalog`) adds catalogs th
 working directory. A file the CLI would refuse (exit 2: a missing or non-catalog file, a broken `catalogs` entry, a
 non-screen) is a tool error with the CLI's message; an unreadable discovered catalog is a `catalog-unreadable` warning. An interrupted tool call (Claude Code's cancel,
 or the session ending) cancels the in-flight read in the plugin; `figma_write` is never cancelled, since a
-write cannot be un-applied.
+write cannot be un-applied (a write waiting for the designer is withdrawn only by `figma_write {ticket, cancel: true}`, or
+by nobody asking about its ticket for 2 min).
 
 `outDir` resolves against **the directory the MCP server was started in** — i.e. the project you're
 building, not this repo. Default `FIGMA_EXPORT_DIR` or `design/export/`, the same var `figma_status` reads. The `design_*` tools'
@@ -1110,12 +1677,13 @@ open file. Then just paste a Figma link and ask — Claude pulls the node the li
 answers from live data, as many times as you like (free, no per-request cap):
 ```
 you: here's the header — https://figma.com/design/KEY/App?node-id=123-456 — what spacing does it use?
-→ Claude calls figma_export_url(url); the plugin selects node 123:456 and exports it live.
+→ Claude calls figma_export_url(url); the plugin exports node 123:456 live.
 ```
 It reads the **live open file** — it can't fetch a link cold. The file the link points to must be
 open in the Figma desktop app with the plugin running. A URL carries `node-id` in dash form
-(`123-456`); the plugin normalises it to Plugin-API colon form (`123:456`) and switches pages /
-scrolls the node into view so you can see what's being read.
+(`123-456`); the plugin normalises it to Plugin-API colon form (`123:456`). A read by id leaves your
+selection, viewport and current page alone (so an agent reading between two of its writes adds no undo step);
+to see the node, open the link or select it yourself.
 
 Pre-approve tools in `.claude/settings.json`:
 ```

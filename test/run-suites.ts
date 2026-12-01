@@ -98,6 +98,30 @@ const SUITE_FILES: readonly string[] = [
   "visual-diff.test.ts", "verify-visual.test.ts", "verify-probe-visual-e2e.test.ts", "cross-check.test.ts", "visible-tree.test.ts",
   "design-diff.test.ts", "identity.test.ts", "plan-skeleton.test.ts", "code-usage.test.ts", "resolve-screen.test.ts", "export-reader.test.ts", "export-verdict.test.ts", "screen-inputs.test.ts", "node-artefacts.test.ts", "audit-gate.test.ts", "report-freshness.test.ts", "plan-binding.test.ts", "session-claim.test.ts", "verification-evidence.test.ts", "plan-status.test.ts", "verify-sets.test.ts", "compare-run.test.ts", "token-naming.test.ts", "variable-class.test.ts", "variable-resolve.test.ts", "drift-lint-run.test.ts", "code-scanner.test.ts", "screen-key.test.ts", "ui.test.ts", "plugin-relay.test.ts", "plugin-es2019.test.ts",
   "daemon-auth.test.ts", "daemon-sock.test.ts", "mcp-share.test.ts", "mcp-smoke.test.ts", "mcp-tools.test.ts", "client-presence.test.ts", "mcp-lifecycle.test.ts", "mcp-delivery.test.ts", "json-size.test.ts", "outline.test.ts",
+  // the write plane's cost meter (boots the MCP server; no live Figma)
+  "write-cost.test.ts",
+  // a tree spec from disk and a keyed re-send's plan (pure)
+  "write-keyed.test.ts",
+  // code tokens read back into the create tables (pure), and seedTokens through the MCP server (no live Figma)
+  "token-seed.test.ts", "write-seed.test.ts",
+  // images in a write: the reader, the loader, the plugin on a fake file, figma_write end to end (no live Figma)
+  "write-images.test.ts",
+  // SVG drawings from disk in a write (#177): the loader, figma_write end to end (no live Figma)
+  "write-svg.test.ts",
+  // a rendered page captured to a tree spec (the converter, pure; the built script in chromium; the spec landed by treeFile)
+  "capture-page.test.ts",
+  // verify after write, against code (#179): the page map, pairing an export with it (pure), capture-page --verify in chromium
+  "capture-verify.test.ts",
+  // a captured page bound to the file: the binder and the map's write direction (pure), the plugin on a fake file
+  "write-bind.test.ts",
+  // PROTOTYPE (#174): when a write waits for the designer (pure)
+  "review-policy.test.ts",
+  // a bulk patch by rule (#171): the rule's check, words and token, its wire row, preview and card line (pure)
+  "write-rules.test.ts",
+  // where a new screen lands (#184): a page or section to use or make — the check, the dry run's words, the card (pure)
+  "write-places.test.ts",
+  // prototype interactions and flows (#183): the reactions' check, the flow ops, the dry run's and the card's words (pure)
+  "write-reactions.test.ts",
   // this runner's own self-test (fast, so early)
   "run-suites.test.ts",
 ];

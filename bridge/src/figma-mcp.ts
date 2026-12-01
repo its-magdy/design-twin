@@ -30,7 +30,7 @@ import { z } from "zod";
 import { createBridge } from "./server-core.ts";
 import { createRoute } from "./route.ts";
 import type { RouteRequest, Upstream } from "./route.ts";
-import { TIMEOUTS, NAMED_CLIENT_WAIT_MS } from "./timeouts.ts";
+import { TIMEOUTS, NAMED_CLIENT_WAIT_MS, REVIEW_HOLD_MAX_MS, REVIEW_HOLD_MS } from "./timeouts.ts";
 import { errMsg } from "./errmsg.ts";
 import { runRead, tickMessage } from "./read-run.ts";
 import type { ReadRun } from "./read-run.ts";
@@ -39,7 +39,9 @@ import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/proto
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 // The command/reply contract shared with the plugin (commands.ts): every route request below is
 // typed per command from it, so a tool cannot read a reply field the plugin never sends.
-import { EDITS_OFF_MESSAGE, WRITE_OP_NAMES, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteOp } from "./commands.ts";
+import { componentRootOf } from "./component-spec.ts";
+import { EDITS_OFF_MESSAGE, SOURCE_OPS, WRITE_OP_NAMES, isPending, unreviewedMessage, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
+import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 // TIMEOUTS is the per-command budget table shared with the dtwin CLI. Every EXPORT tool needs a
 // budget well above server-core's 120s default (tuned for ping/getSelection, not for a walk of every
 // node on a page) — a whole-file walk is the slow case, but a single big frame is the same shape of
@@ -151,6 +153,12 @@ import { compactJsonWithin } from "./json-size.ts";
 import { screenOutline } from "./outline.ts";
 import type { OutlineLevel, OutlineSource } from "./outline.ts";
 import { findMapFile } from "./project-layout.ts";
+import { loadSpecFiles } from "./spec-file.ts";
+import { inputIndex, loadSeedTokens, MAX_WRITE_OPS, seededPreview, seededReply } from "./seed-file.ts";
+import { imagePreview, loadImageFiles } from "./image-file.ts";
+import { loadSvgFiles, svgPreview } from "./svg-file.ts";
+import { reviewDecision } from "./review-policy.ts";
+import type { SeedRecord } from "./seed-file.ts";
 import { installOf } from "./install-layout.ts";
 import { exportRoot, readComponentCatalog } from "./export-reader.ts";
 import type { Stamped } from "./write-out.ts";
@@ -655,8 +663,8 @@ registerTool(
   "figma_export_url",
   {
     description:
-      "Given a Figma design URL (containing ?node-id=...) or a bare node id, select that node in the " +
-      "open file and read it. Inline it answers with an outline: one line per node, repeated styles hoisted; " +
+      "Given a Figma design URL (containing ?node-id=...) or a bare node id, read that node from the " +
+      "open file (it leaves the designer's selection, viewport and page alone). Inline it answers with an outline: one line per node, repeated styles hoisted; " +
       "layout only or a list of sections when too big, and the first line says which. format:\"json\" returns the raw " +
       "node JSON; writeToDisk:true writes the full JSON export, variables and assets. This is the " +
       "'paste a link and ask about it' path. Requires the file the link points to be OPEN in the Figma " +
@@ -706,10 +714,10 @@ registerTool(
   })
 );
 
-// What a figma_write batch WOULD do, without doing it. creates = additive; overwrites = replaces a
-// property on a node the user already has (the irreversible half).
+// What a figma_write batch WOULD do, without doing it. creates = additive; overwrites = replaces a property on a node
+// the user already has; moves / deletes = reparents / removes a layer (docs/write-plane-spec.md decision 24).
 // The op schema is the wire contract (commands.ts WriteOp) spelled in Zod: `op` is constrained to the
-// four ops the plugin implements — rejected at the boundary rather than round-tripped — and the fields
+// ops the plugin implements — rejected at the boundary rather than round-tripped — and the fields
 // each op reads are typed. `.passthrough()` keeps a stray extra field flowing (the plugin ignores it).
 // A fill/color is a hex colour: "red" or "#12" is refused here rather than painted as a wrong colour.
 const hexColor = z.string().regex(HEX_COLOR_RE, `must be ${HEX_COLOR_HINT}`);
@@ -717,7 +725,8 @@ const hexColor = z.string().regex(HEX_COLOR_RE, `must be ${HEX_COLOR_HINT}`);
 // published JSON schema keeps a single `pattern`. setFill's `color` stays strict: it has no "none".
 const hexColorOrEmpty = z.string().regex(new RegExp(`^(?:${HEX_COLOR_RE.source.slice(1, -1)}|)$`), `must be ${HEX_COLOR_HINT}, or "" for no fill`);
 const writeOpShape = z.object({
-  op: z.enum(WRITE_OP_NAMES),
+  // seedTokens is read by this server into create tables (seed-file.ts): the plugin never sees it.
+  op: z.enum([...WRITE_OP_NAMES, "seedTokens"]),
   parentId: z.string().optional(),
   name: z.string().optional(),
   width: z.number().optional(),
@@ -730,24 +739,134 @@ const writeOpShape = z.object({
   fontSize: z.number().optional(),
   nodeId: z.string().optional(),
   color: hexColor.optional(),
+  collection: z.string().optional(),
+  mode: z.string().optional(),
+  // setReactions: a layer's prototype interactions in the read export's form, checked by reaction-spec.ts checkReactions
+  // (the same three places as a tree spec), not spelled out here (spec decision 19).
+  reactions: z.array(z.record(z.string(), z.unknown())).optional(),
+  // createTree: the spec is checked by tree-spec.ts checkTree (the dry run, the wire check and the plugin all run it),
+  // not spelled out here — a recursive schema would cost every tool listing its size (spec decision 19).
+  tree: z.record(z.string(), z.unknown()).optional(),
+  // createTree: the same spec as a JSON file, read by this server into `tree` before anything else (spec-file.ts).
+  treeFile: z.string().optional(),
+  page: z.string().optional(),
+  // createTree: the section on that page it lands in, and whether to make the page or section when the file has none of
+  // that name (place-spec.ts checks them at the same three places as a tree spec).
+  section: z.string().optional(),
+  createPage: z.boolean().optional(),
+  createSection: z.boolean().optional(),
+  // createTree: bind its raw values to the file's variables and text styles where exactly one equals them (bind-values.ts).
+  bind: z.boolean().optional(),
+  // patch: the fields to change, checked by patch-spec.ts checkPatch at the same three places as a tree spec.
+  set: z.record(z.string(), z.unknown()).optional(),
+  // patchWhere: the rule, where it looks and the dry run's token, checked by rule-spec.ts checkRule (same three places).
+  where: z.record(z.string(), z.unknown()).optional(),
+  scope: z.union([z.string(), z.array(z.string())]).optional(),
+  token: z.string().optional(),
+  index: z.number().int().min(0).optional(),
+  // setVariable / setStyle (source-spec.ts): the local variable or style, by exact name, key or id. A style's fields go
+  // in `set`; a variable's values in `values` (by mode) or `value` (one mode), checked by checkVariableEdit.
+  variable: z.string().optional(),
+  values: z.record(z.string(), z.unknown()).optional(),
+  value: z.unknown().optional(),
+  style: z.string().optional(),
+  // createVariables / createStyles (create-spec.ts): a table of variables (rows [name, type, value per mode…], one cell
+  // per entry of `modes`) or of styles ({name, kind, set}), checked by checkCreateVariables / checkCreateStyles.
+  modes: z.array(z.string()).optional(),
+  variables: z.array(z.array(z.unknown())).optional(),
+  styles: z.array(z.record(z.string(), z.unknown())).optional(),
+  // seedTokens: a project's token file (DTCG, or a DTCG resolver), read by this server into the create tables above.
+  file: z.string().optional(),
 }).passthrough();
 
 // Each step is commands.ts writeOpPreview — the op's WRITE_OPS row, which the plugin's wire check (writeOpError) reads too.
 // `editsAllowed` is the plugin's "Allow edits" checkbox as its whoami reports it: false => a real write would be
 // refused (and `wouldRefuse` says what to ask the designer); null => unknown (no plugin reachable, or one built
 // before the opt-in).
-function previewWrites(ops: WriteOp[], editsAllowed: boolean | null) {
+// `wouldWait` / `waitReason`: whether a real write would wait for the designer's review, by review-policy.ts — the rule
+// the plugin applies — over what the dry run can see (only with a plugin that reports its review state). It cannot
+// tell the layers this plugin session created (the plugin does not count them), so it may say a write waits that the
+// plugin then applies at once; never the other way round. A keyed re-send counts the existing layers the plugin says it
+// changes (writeImpact `changedLayers`, the session's own already left out), planned against the spec as sent.
+function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: ImpactRead) {
+  const { editsAllowed } = settings;
   const steps = ops.map(writeOpPreview);
+  // A source edit's counts (and a refusal only the file can give) come from the plugin, when one answered.
+  if (impact.reply) {
+    for (const s of impact.reply.steps) {
+      const step = steps[s.index];
+      if (!step || step.invalid !== undefined) continue;
+      if (s.affects) step.affects = s.affects;
+      if (s.problem) step.refusedByFile = step.refusedByFile ? step.refusedByFile + "; " + s.problem : s.problem;
+      if (s.plan) step.plan = s.plan;
+      // A `bind: true` spec: what the file would bind, instance and leave raw.
+      if (s.bind) step.bind = s.bind;
+      // A component spec: the file says whether it is made or updated in place (with how many instances follow).
+      if (s.change) step.change = s.change + (step.change ? "; " + step.change : "");
+      // A keyed re-send: the existing layers it changes, for wouldWait.
+      if (s.changedLayers !== undefined) step.changedLayers = s.changedLayers;
+      // A rule: what it matches (per page, samples, the token a real run sends back).
+      if (s.match) step.match = s.match;
+      // A delete: what it takes, and how many of those layers this plugin session did not create.
+      if (s.deletes) step.deletes = s.deletes;
+    }
+  }
+  const review = settings.review;
+  const wait = review ? (() => {
+    // A source edit: a variable or style edit, a patch or a move the plugin counted followers for (a layer in a main
+    // component), a component re-sent in place, a create table that changes a variable or style the file has (the
+    // plugin says which; with no answer from it, any table might).
+    const sourceEdits = steps.filter((s, i) => {
+      const o = ops[i];
+      if (!o) return false;
+      if (o.op === "createVariables" || o.op === "createStyles") return s.invalid === undefined && (!!s.affects || !impact.reply);
+      return o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "setFill" || o.op === "setText" || o.op === "createFrame" || o.op === "createText" || o.op === "move" || o.op === "delete" || o.op === "createTree"));
+    }).length;
+    const ids = new Set<string>();
+    let follows = 0;
+    // A delete the plugin counted: the layers it takes that this session did not create (each counts, and any makes the
+    // write wait). One it did not count is taken as one existing layer, so the dry run never says a delete goes straight
+    // through that the plugin would hold.
+    let existingDeletes = 0;
+    steps.forEach((s, i) => {
+      const o = ops[i];
+      if (o && o.op === "delete" && s.invalid === undefined && s.refusedByFile === undefined) {
+        const n = s.deletes ? s.deletes.existing : 1;
+        existingDeletes += n;
+        follows += n;
+        // A delete inside a main component: its instances follow too.
+        if (s.affects) follows += (s.affects.nodes || 0) + (s.affects.instances || 0);
+        return;
+      }
+      if (o && o.nodeId && s.effect !== "creates") ids.add(o.nodeId); if (s.affects) follows += (s.affects.nodes || 0) + (s.affects.instances || 0); if (s.changedLayers) follows += s.changedLayers; if (s.match) follows += s.match.total;
+    });
+    // A bulk change by rule always waits, whatever it matches.
+    const bulkByRule = ops.some((o) => o.op === "patchWhere");
+    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
+  })() : null;
+  const sourceNote = impact.asked
+    ? impact.reply
+      ? "A patchWhere's `match` counts what its rule matches per page, with a few samples and the `token` a real run over " + RULE_TOKEN_MIN + " matches must send back. A source edit's `affects` counts what follows it: the layers that use the variable or style (directly or through an alias or a style), the instances of a main component; a create table's `plan` lists the names it would create and the ones the file has, updated in place; a `bind: true` spec's `bind` counts what the file would bind; a keyed re-send's `changedLayers` counts the existing layers it would change. " +
+        (impact.reply.warnings && impact.reply.warnings.length ? "Some pages could not be read, so a count may be low: " + impact.reply.warnings.join("; ") + ". " : "")
+      : "How much a source edit carries to (which names of a create table the file has already, what a `bind: true` spec binds) is read by the plugin, and none answered (" + impact.why + "); connect it and dry-run again to see it. "
+    : "";
   return {
     dryRun: true,
     applied: false,
     creates: steps.filter((s) => s.effect === "creates").length,
     overwrites: steps.filter((s) => s.effect === "overwrites").length,
+    ...counted(steps, "moves"),
+    ...counted(steps, "deletes"),
     invalid: steps.filter((s) => "invalid" in s).length,
+    ...(steps.some((s) => s.refusedByFile !== undefined) ? { refusedByFile: steps.filter((s) => s.refusedByFile !== undefined).length } : {}),
     steps,
     editsAllowed,
     ...(editsAllowed === false ? { wouldRefuse: EDITS_OFF_MESSAGE } : {}),
-    note: "Nothing was changed. Overwrites cannot be undone from here (only Cmd-Z in Figma). " +
+    ...(wait ? { wouldWait: wait.wait, ...(wait.wait ? { waitReason: wait.reason } : {}) } : {}),
+    ...(review && review.waiting ? { waitingTicket: review.waiting } : {}),
+    note: "Nothing was changed. Once applied, a batch is undone only by the designer's Cmd-Z in Figma (one step per batch, except that each component property it declares, edits or deletes ends a step: the reply's undoSteps says how many). " + sourceNote +
+      (wait && wait.wait ? "A real write WAITS for the designer's answer in the plugin window (" + wait.reason + "): the call returns {pending, ticket} if they have not answered within " + Math.round(REVIEW_HOLD / 1000) + " s — then call figma_write {ticket} until it answers, and tell the user it waits for them. " : "") +
+      (review && review.waiting ? "Another write is waiting for the designer now (ticket '" + review.waiting + "'): a real write is refused until it ends. " : "") +
       (editsAllowed === false
         ? "A real write would be REFUSED right now: 'Allow edits' is off in the Design Twin plugin window — ask the designer to tick it, then re-call without dryRun."
         : editsAllowed === null
@@ -756,75 +875,194 @@ function previewWrites(ops: WriteOp[], editsAllowed: boolean | null) {
   };
 }
 
-// The dry run's read of the "Allow edits" checkbox. Never waits for a plugin to connect (the preview must answer
-// with none): no connected file that `client` names (or none at all), several it could mean, or any failure, is
-// `null` (unknown) — so a named file not connected yet is not waited for.
-async function readEditsAllowed(a: { client?: string | undefined } | undefined): Promise<boolean | null> {
+/** `{moves: n}` / `{deletes: n}` when n > 0 (left out otherwise: most batches move and delete nothing). */
+function counted(steps: ReadonlyArray<{ effect: WriteEffect }>, effect: "moves" | "deletes"): Partial<Record<"moves" | "deletes", number>> {
+  const n = steps.filter((s) => s.effect === effect).length;
+  return n ? { [effect]: n } : {};
+}
+
+// The dry run's count of what a source edit carries to (writeImpact): asked only when the batch has a source edit and
+// one plugin is reachable, never waited for; `asked` false when the batch has none, `reply` null when nothing answered.
+interface ImpactRead { asked: boolean; reply: WriteImpactReply | null; why: string }
+async function readImpact(ops: WriteOp[], a: { client?: string | undefined } | undefined, extra: ToolExtra): Promise<ImpactRead> {
+  // A component spec asks too: only the file knows whether it makes the component or updates the one it has.
+  // So does a `bind: true` spec: only the file knows what its values bind to.
+  // So does a keyed spec: only the file knows which of its layers a re-send changes (the review's count).
+  // So does a rule: only the file knows what it matches.
+  // So does a move or a delete: only the file knows whether it may go, and what a delete takes (and whose it is).
+  // So does a legacy setFill / setText, or a createFrame / createText into a parent: only the file knows whether the layer
+  // is in a main component (a source edit, as the same change by patch is).
+  if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || o.op === "move" || o.op === "delete" || o.op === "setFill" || o.op === "setText" || ((o.op === "createFrame" || o.op === "createText") && !!o.parentId)
+    || (o.op === "createTree" && (componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string"))))) return { asked: false, reply: null, why: "" };
+  // Only a patch (or a move, a fill, a text) that changes a main component is a source edit: the plugin says which, so every patch asks.
   try {
     const p = pluginPresence(await route.listClients(), a && a.client);
-    if (p.kind !== "one") return null;
-    const who = await ask("whoami", {}, { timeoutMs: TIMEOUTS.command, target: a && a.client });
-    return typeof who.editsAllowed === "boolean" ? who.editsAllowed : null;
-  } catch {
-    return null;
+    if (p.kind !== "one") return { asked: true, reply: null, why: p.kind === "none" ? "no plugin is connected" : "several plugins are connected; name one with `client`" };
+    return { asked: true, reply: await ask("writeImpact", { ops }, { timeoutMs: TIMEOUTS.list, target: a && a.client, signal: callSignal(extra) }), why: "" };
+  } catch (e) {
+    return { asked: true, reply: null, why: errMsg(e) };
   }
 }
+
+// The dry run's read of the "Allow edits" checkbox and of the review state (whoami). Never waits for a plugin to connect
+// (the preview must answer with none): no connected file that `client` names (or none at all), several it could mean,
+// or any failure, is `null` (unknown) — so a named file not connected yet is not waited for. `review` is null from a
+// plugin that does not report it.
+interface PluginWriteSettings { editsAllowed: boolean | null; review: { checkbox: boolean; layers: number; waiting: string | null } | null }
+async function readWriteSettings(a: { client?: string | undefined } | undefined): Promise<PluginWriteSettings> {
+  const unknown: PluginWriteSettings = { editsAllowed: null, review: null };
+  try {
+    const p = pluginPresence(await route.listClients(), a && a.client);
+    if (p.kind !== "one") return unknown;
+    const who = await ask("whoami", {}, { timeoutMs: TIMEOUTS.command, target: a && a.client });
+    return {
+      editsAllowed: typeof who.editsAllowed === "boolean" ? who.editsAllowed : null,
+      review: typeof who.reviewWrites === "boolean" ? { checkbox: who.reviewWrites, layers: typeof who.reviewLayers === "number" ? who.reviewLayers : 0, waiting: typeof who.reviewWaiting === "string" ? who.reviewWaiting : null } : null,
+    };
+  } catch {
+    return unknown;
+  }
+}
+
+// How the agent waits for a write held for the designer's review (figma-plugin/src/review.ts): the PLUGIN owns the
+// ticket and the outcome. A write that waits is answered after the hold — under the 60 s an MCP client built on the
+// TypeScript SDK gives a tool call by default — with `{pending, ticket}`; `figma_write {ticket}` sends `writeTicket`,
+// which the plugin answers with the result once there is one (pending again after the hold), and `{ticket, cancel}`
+// withdraws it. Nothing about it lives here but each ticket's seeded rows (seed-file.ts cuts a seeded table's reply to
+// what changed), so a restarted server still gets every answer (uncut, for a seeded table). DTWIN_REVIEW_HOLD_MS
+// overrides the hold (tests), within 0…REVIEW_HOLD_MAX_MS.
+const REVIEW_HOLD = ((): number => {
+  const raw = process.env.DTWIN_REVIEW_HOLD_MS;
+  const n = Number(raw);
+  return raw !== undefined && raw !== "" && Number.isFinite(n) ? Math.max(0, Math.min(REVIEW_HOLD_MAX_MS, n)) : REVIEW_HOLD_MS;
+})();
+const ticketSeeds = new Map<string, readonly SeedRecord[]>();
+
+/** A write's answer as the agent reads it: pending (its ticket remembered with its seeds), or the result. */
+function writeAnswer(sent: WriteReply, seeds: readonly SeedRecord[]) {
+  if (isPending(sent)) {
+    if (seeds.length) { ticketSeeds.set(sent.ticket, seeds); while (ticketSeeds.size > 50) { const k = ticketSeeds.keys().next().value; if (k === undefined) break; ticketSeeds.delete(k); } }
+    return textResult(sent);
+  }
+  return writeReply(sent, seeds);
+}
+
+/** A write's reply as the agent reads it (refused, failed partway, or applied). */
+function writeReply(sent: WriteResult, seeds: readonly SeedRecord[]) {
+  // A seeded table's reply is cut to what changed, at the seedTokens op's own index (seed-file.ts).
+  const r = seededReply(sent, seeds);
+  // Refused whole — the designer has not consented ("Allow edits" off), rejected the batch on the review card, or
+  // nobody reviewed it: nothing was tried, so there is no op index and nothing to clean up. The answer is the
+  // PERSON's, so say exactly what they did or must do (and pass on their reason) rather than "write failed".
+  if (r.refused && !r.applied.length) return errorResult(r.error || EDITS_OFF_MESSAGE);
+  // Partial failure is reported as an error result, but MUST still carry `applied` — those nodes
+  // exist in the document and the agent needs their ids to continue or undo. A section with nothing in it
+  // (no mode put back, no op left applied) is left out rather than printed as an empty list.
+  if (!r.ok) {
+    const applied = r.applied;
+    const restored = r.restored ?? [];
+    // No op index when the batch stopped for no op of its own ('Allow edits' turned off once the create tables ran).
+    const at = r.failedAt !== undefined ? ` at op ${r.failedAt}${r.failedOp ? " (" + r.failedOp + ")" : ""}` : "";
+    const lines = [`Write failed${at}: ${r.error}`];
+    if (restored.length) lines.push(`${restored.length} earlier change(s) were undone (values put back, created nodes removed, moved nodes returned):\n` + JSON.stringify(restored, null, 2));
+    if (applied.length) lines.push(`${applied.length} earlier op(s) stay applied (not undone):\n` + JSON.stringify(applied, null, 2));
+    return errorResult(lines.join("\n"));
+  }
+  return textResult(r);
+}
+
+// Constrain `op` to the ops the plugin actually implements — reject unknown ops at the
+// boundary rather than round-tripping them to the plugin. Other fields stay open (.passthrough).
+const writeOpsSchema = z.array(writeOpShape)
+  // Writes are not transactional and cannot be undone from here, so a runaway batch is bounded:
+  // 50 ops is several screens' worth of frames/text, and a larger job is simply several calls.
+  .max(MAX_WRITE_OPS, `at most ${MAX_WRITE_OPS} ops per call — split a larger job into several calls (writes cannot be undone from here)`)
+  .describe(`Ordered list of write operations (each must have an \`op\` field). At most ${MAX_WRITE_OPS} per call.`);
 
 registerTool(
   "figma_write",
   {
     description:
-      "Apply a batch of safe write operations to the open Figma file. Each op: " +
-      "{op:'createFrame', name?, width?, height?, layoutMode?('HORIZONTAL'|'VERTICAL'), itemSpacing?, padding?[t,r,b,l], fill?(#hex), parentId?} | " +
-      "{op:'createText', text, fontSize?, fill?, parentId?} | " +
-      "{op:'setFill', nodeId, color(#hex)} | {op:'setText', nodeId, text}. " +
-      "Ops are applied in order and are NOT transactional: if one fails, the earlier ones stay applied " +
-      "and their node ids are reported alongside the error so you can continue or clean up. " +
-      "There is no undo from here (only the designer's own Cmd-Z) — so for anything that OVERWRITES " +
-      "(setFill/setText), call once with dryRun:true, show the user the preview, and only then apply. " +
-      "The plugin applies nothing unless the designer has ticked 'Allow edits' in its window (off by default); " +
-      "while it is off a write is refused with that instruction, and a dry run reports editsAllowed:false — " +
-      "ask the designer to tick it, then retry.",
+      // Kept short on purpose (spec decision 19): every listing of the tools pays for it. The spec, patch and style
+      // fields, the replies and the limits are the designtwin plugin's design-in-figma skill (references/grammar.md),
+      // and a field this summary leaves out is still checked: the refusal names it by path.
+      "Apply a batch of typed ops to the open Figma file (≤50, in order). Checked whole before anything runs; one Cmd-Z undoes a batch, but each component property it declares, edits or deletes ends a step (the reply's `undoSteps`); a failure partway lists what was put back (`restored`) and what stays (`applied`). Ops: " +
+      "createTree {tree|treeFile, page?, section?, createPage?, createSection?, bind?}: a whole screen as one nested spec in the read export's field names (component+props, variables, text styles; a root `key` makes a re-send update it in place; bind:true binds raw values to the one variable or text style equal to each; a node {type:\"SVG\", svg|svgFile, color?} draws an icon from SVG markup); createPage/createSection make a page or section the file lacks; a root of type COMPONENT, or COMPONENT_SET with a variant table, makes a local component that later specs use by name, updated in place when its name is sent again | " +
+      "patch {nodeId, set}: change the given fields of an existing node. An image is a fill {type:\"image\", file|hash}: a PNG/JPEG/GIF path, or a hash the file has | " +
+      "patchWhere {where:{text|fill|variable|instanceOf|name}, scope?, set, token?}: the same patch on every layer a rule matches (scope selection|page|file|[pages]); its dry run counts per page and gives a token, needed over " + RULE_TOKEN_MIN + " matches | " +
+      "setVariable {variable, values|value} / setStyle {style, set}: change a local variable or style once; everything bound to it follows | " +
+      "createVariables {collection, modes?, variables:[[name, type, …a value per mode]]} / createStyles {styles:[{name, kind, set}]}: variables or styles as one table, first in a batch; a name the file has updates in place | " +
+      "seedTokens {file, collection?}: those tables from the project's tokens.dtcg.json or tokens.resolver.json | " +
+      "setVariableMode {nodeId, collection, mode} / clearVariableMode {nodeId, collection}: a frame's variable mode | " +
+      "setReactions {nodeId, reactions} / setFlowStart {nodeId, name} / clearFlowStart {nodeId}: a layer's prototype links (read form, replaced whole) and flow starts | " +
+      "move {nodeId, parentId, index?} / delete {nodeId}: a layer, not a locked one or one inside an instance; deleting one this session did not create waits for the designer | " +
+      "createFrame, createText, setFill, setText: one node or property per op. " +
+      "The full spec and patch grammar is the designtwin plugin's design-in-figma skill (references/grammar.md); a refused batch names each offending field by path, with candidates for a name. " +
+      "Dry-run first (dryRun:true), show the user the preview, apply only after they agree, for anything that OVERWRITES (patch, patchWhere, setFill, setText, the mode, prototype and source ops), moves or deletes, or re-sends a keyed createTree, a component or a create table. " +
+      "The plugin's 'Allow edits' must be ticked by the designer (a dry run reports editsAllowed). A write may wait for their review (dry run: wouldWait): on {pending, ticket}, call figma_write {ticket} (not the ops) until it answers; cancel:true withdraws it.",
     inputSchema: {
       ...clientShape,
-      // Constrain `op` to the four ops the plugin actually implements — reject unknown ops at the
-      // boundary rather than round-tripping them to the plugin. Other fields stay open (.passthrough).
-      ops: z.array(writeOpShape)
-        // Writes are not transactional and cannot be undone from here, so a runaway batch is bounded:
-        // 50 ops is several screens' worth of frames/text, and a larger job is simply several calls.
-        .max(50, "at most 50 ops per call — split a larger job into several calls (writes cannot be undone from here)")
-        .describe("Ordered list of write operations (each must have an `op` field). At most 50 per call."),
+      // Constrain `op` to the ops the plugin actually implements (writeOpsSchema). Optional only for a ticket poll.
+      ops: writeOpsSchema.optional(),
+      // A write waiting for the designer's review, asked about again (or withdrawn): figma-plugin/src/review.ts.
+      ticket: z.string().optional(),
+      cancel: z.boolean().optional(),
       dryRun: z.boolean().optional().describe("true = validate the batch and return a preview of what each op would create/overwrite, WITHOUT touching the Figma file (needs no plugin connection; when one is connected it also reports editsAllowed — false means a real write would be refused)."),
     },
     // destructiveHint MUST stay true. Per the MCP schema it asserts, when false, that "the tool
-    // performs only additive updates" — but setFill/setText OVERWRITE properties on nodes the user
-    // already has, and (as the description says) nothing here is transactional or rollback-able.
+    // performs only additive updates" — but setFill/setText/patch/setVariableMode OVERWRITE properties on nodes the
+    // user already has, delete removes nodes, and once a batch has landed nothing here can take it back.
     // Clients use these hints to decide whether to put a human in the loop, so declaring `false`
     // suppressed the confirmation prompt on the one tool that irreversibly mutates a design file.
     // idempotentHint is likewise false: re-running a batch creates a SECOND set of frames/text.
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   },
-  guarded(async (a) => {
+  guarded(async (a, extra) => {
+    // The hold is the call's, from when it arrived: what this server spends first (reading files, checking the batch)
+    // comes off it, so the first answer stays under the client's own limit for a tool call.
+    const arrived = Date.now();
+    const holdLeft = (): number => Math.max(0, REVIEW_HOLD - (Date.now() - arrived));
+    if (a.ticket !== undefined) {
+      if (a.ops !== undefined) return errorResult("Send either `ops` (a new batch) or `ticket` (a write already waiting for the designer), not both. Nothing was changed.");
+      // A dry run previews a batch; it never asks about, or withdraws, a write that waits.
+      if (a.dryRun) return errorResult("`dryRun` previews a batch (`ops`); it does not act on a `ticket`. Leave `dryRun` out to ask about the waiting write (or, with `cancel: true`, to withdraw it). Nothing was changed.");
+      const sent = await ask("writeTicket", { ticket: a.ticket, holdMs: holdLeft(), ...(a.cancel ? { cancel: true } : {}) }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
+      const seeds = ticketSeeds.get(a.ticket) || [];
+      // A withdrawal that took: say so plainly (it is what was asked, not a failure). Only a withdrawal: a write that had
+      // ended another way (expired, out of time) is answered as that end. A plugin built before `unreviewed` says it by
+      // its sentence.
+      if (a.cancel && !isPending(sent) && sent.refused === "unreviewed" && (sent.unreviewed === "withdrawn" || (sent.unreviewed === undefined && sent.error === unreviewedMessage("withdrawn", 0)))) {
+        return textResult({ cancelled: true, ticket: a.ticket, note: sent.error || "Withdrawn. Nothing in the file was changed." });
+      }
+      return writeAnswer(sent, seeds);
+    }
+    if (a.cancel) return errorResult("`cancel` withdraws a write waiting for review: send it with that write's `ticket`.");
+    if (!a.ops) return errorResult("`ops` is missing: send the batch to apply (or `ticket`, to ask again about a write waiting for the designer's review).");
+    // A spec given by path is read into the op first, so it meets every check below exactly as the same spec inline.
+    const loaded = loadSpecFiles(a.ops, (p, what) => assertInsideCwd(p, what));
+    if ("error" in loaded) return errorResult(loaded.error + ". Nothing was changed.");
+    // …and so is a token file: seedTokens becomes its create tables in place (seed-file.ts).
+    const seeded = loadSeedTokens(loaded.ops, (p, what) => assertInsideCwd(p, what));
+    if ("error" in seeded) return errorResult(seeded.error + ". Nothing was changed.");
+    const { seeds } = seeded;
+    // …and so is every image a paint names on disk (image-file.ts): each file read and checked once, the paint given the
+    // id of its bytes, the bytes sent once each beside the ops. They are never in a reply or the dry run.
+    const imaged = loadImageFiles(seeded.ops, (p, what) => assertInsideCwd(p, what), { label: (i) => inputIndex(seeds, i) });
+    if ("error" in imaged) return errorResult(imaged.error + ". Nothing was changed.");
+    // …and so is every SVG drawing a node names on disk (svg-file.ts): each file read, checked and given to its node as
+    // `svg`, so it meets the tree check exactly as the same markup inline.
+    const drawn = loadSvgFiles(imaged.ops, (p, what) => assertInsideCwd(p, what), { label: (i) => inputIndex(seeds, i) });
+    if ("error" in drawn) return errorResult(drawn.error + ". Nothing was changed.");
+    const ops = drawn.ops.filter((o): o is typeof o & { op: WriteOpName } => o.op !== "seedTokens");
+    const images = Object.keys(imaged.images).length ? imaged.images : undefined;
     // The preview is built HERE, not plugin-side: it must work before a connection exists, and the
     // annotations above are only a hint — not every MCP client turns destructiveHint into a prompt.
-    if (a.dryRun) return textResult(previewWrites(a.ops || [], await readEditsAllowed(a)));
-    // No cancel signal here (unlike the reads): a write cannot be un-applied, and aborting the wait would
-    // only lose the `applied` ids below.
-    const r = await ask("write", { ops: a.ops || [] }, { target: a && a.client });
-    // The designer has not consented: nothing was tried, so there is no op index and nothing to clean up. The
-    // fix is the PERSON's (a checkbox in the plugin window), so say exactly that rather than "write failed".
-    if (r.refused === "edits-off" && !r.applied.length) return errorResult(r.error || EDITS_OFF_MESSAGE);
-    // Partial failure is reported as an error result, but MUST still carry `applied` — those nodes
-    // exist in the document and the agent needs their ids to continue or undo.
-    if (!r.ok) {
-      const applied = r.applied;
-      return errorResult(
-        `Write failed at op ${r.failedAt}${r.failedOp ? " (" + r.failedOp + ")" : ""}: ${r.error}\n` +
-          `${applied.length} earlier op(s) were applied and NOT rolled back:\n` +
-          JSON.stringify(applied, null, 2)
-      );
-    }
-    return textResult(r);
+    if (a.dryRun) return textResult(seededPreview(svgPreview(imagePreview(previewWrites(ops, await readWriteSettings(a), await readImpact(ops, a, extra)), imaged.records, imaged.hashes), drawn.records), seeds));
+    // The write's own budget (TIMEOUTS.write): the hold for the designer's review plus the batch itself. The plugin
+    // answers within the hold either way — the result, or `{pending, ticket}` with the card still up — so ending this
+    // call (the agent's cancel) does not withdraw the card: only {ticket, cancel} does, or the agent not asking again.
+    const sent = await ask("write", { ops, ...(images ? { images } : {}), holdMs: holdLeft() }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
+    return writeAnswer(sent, seeds);
   })
 );
 

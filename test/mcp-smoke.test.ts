@@ -16,8 +16,9 @@ import type { JSONRPCMessage, Progress } from "@modelcontextprotocol/sdk/types.j
 // The plugin stand-in — see fake-plugin.ts.
 import { fakePlugin, fail, HANG, type FakePlugin } from "./fake-plugin.ts";
 import { malformed } from "./fixtures.ts";
-import { EDITS_OFF_MESSAGE } from "../bridge/src/commands.ts";
-import type { PingReply, ScreenReply, ScreenshotReply, WhoamiReply, WriteResult } from "../bridge/src/commands.ts";
+import { EDITS_OFF_MESSAGE, pendingNote, rejectedMessage, unreviewedMessage, waitingMessage } from "../bridge/src/commands.ts";
+import { REVIEW_CARD_MAX_MS, REVIEW_HOLD_MS, REVIEW_IDLE_MS } from "../bridge/src/timeouts.ts";
+import type { PingReply, ScreenReply, ScreenshotReply, WhoamiReply, WriteImpactReply, WritePending, WriteReply, WriteResult } from "../bridge/src/commands.ts";
 import type { BridgeFrame, CommandFrame } from "../bridge/src/server-core.ts";
 // Type-only: erased before Bun runs this file, so the server module is NOT imported here (it is
 // booted as a subprocess below — importing it would start a real bridge + stdio transport).
@@ -51,7 +52,7 @@ function firstText(r: JsonRpcReply): string {
   return c.text;
 }
 // figma_write's dryRun result — figma-mcp.ts previewWrites() (an inferred return type, not exported): the fields read below.
-interface WritePreview { dryRun: boolean; applied: boolean; creates: number; overwrites: number; invalid: number; steps: Array<{ target: string | null; invalid?: string }>; editsAllowed: boolean | null; wouldRefuse?: string; note: string }
+interface WritePreview { dryRun: boolean; applied: boolean; creates: number; overwrites: number; moves?: number; deletes?: number; invalid: number; refusedByFile?: number; steps: Array<{ target: string | null; effect?: string; invalid?: string; newMode?: string; change?: string; fields?: Array<{ field: string; to: string }>; affects?: Record<string, number>; refusedByFile?: string; plan?: { create: string[]; update: string[] } }>; editsAllowed: boolean | null; wouldRefuse?: string; wouldWait?: boolean; waitReason?: string; waitingTicket?: string; note: string }
 // The compact result exportResult() returns once an export is written to disk: only its note is read.
 interface WrittenExport { note: string }
 
@@ -92,6 +93,45 @@ void (async () => {
     ok("dryRun previews without a plugin connected, and applies nothing", !dry.isError && preview.dryRun === true && preview.applied === false);
     ok("…and with no plugin connected it cannot tell whether edits are allowed (editsAllowed:null), without waiting for one", preview.editsAllowed === null && preview.wouldRefuse === undefined);
     ok("dryRun separates creates from overwrites and flags an invalid op", preview.creates === 1 && preview.overwrites === 2 && preview.invalid === 1 && preview.steps[1]?.target === "1:2" && /missing text/.test(preview.steps[2]?.invalid ?? ""));
+    const dryModes = await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "setVariableMode", nodeId: "1:2", collection: "Theme", mode: "Dark" }, { op: "clearVariableMode", nodeId: "1:2", collection: "Theme" }, { op: "setVariableMode", nodeId: "1:2", collection: "Theme" }] } });
+    const modes = JSON.parse(firstText(dryModes)) as WritePreview;
+    ok("dryRun previews variable-mode ops as overwrites saying what changes, and flags one without a mode",
+      !dryModes.isError && modes.overwrites === 3 && modes.invalid === 1 && modes.steps[0]?.newMode === "Dark" && modes.steps[1]?.newMode === "inherited"
+      && /the 'Theme' variable mode goes from its current mode to 'Dark'/.test(modes.steps[0]?.change ?? "") && /missing mode/.test(modes.steps[2]?.invalid ?? ""));
+
+    // createTree: one op for a whole screen. The dry run describes it, and refuses a read field by name, through the tool.
+    const tree = { name: "Screen", box: { w: 390, h: 844 }, layout: { display: "flex", flexDirection: "column", gap: 8 }, children: [{ text: "Title", handle: "title" }, { name: "Body", widthMode: "fill" }] };
+    const dryTree = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree }, { op: "createTree", page: "Screens", tree: { effects: [] } }] } }))) as WritePreview;
+    ok("dryRun previews a createTree as one create with a plain description, and flags a read field it cannot set by name",
+      dryTree.creates === 2 && dryTree.invalid === 1 && dryTree.steps[0]?.target === "new frame on the current page"
+      && /^creates frame 'Screen' 390×844, vertical auto-layout with 3 nodes \(2 frames, 1 text\) on the current page, placed beside the existing frames; ids come back for 'title'/.test(dryTree.steps[0]?.change ?? "")
+      && dryTree.steps[1]?.target === "new frame on page 'Screens'" && dryTree.steps[1]?.invalid === "tree.effects: a read field a write cannot set yet");
+    // Design-system references: named in the dry run (it does not read the file); a misplaced one refused by path.
+    const refsTree = { layout: { display: "flex" }, tokens: { itemSpacing: "space/md" }, children: [{ component: "Button", props: { Size: "Large" } }, { text: "Hi", styles: { text: "Body" } }] };
+    const dryRefs = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree: refsTree }, { op: "createTree", tree: { children: [{ text: "x", props: { a: "b" } }] } }] } }))) as WritePreview;
+    ok("dryRun names a spec's components, variables and text styles, and refuses `props` off an instance, through the tool",
+      dryRefs.creates === 2 && dryRefs.invalid === 1
+      && /with 3 nodes \(1 frame, 1 text, 1 instance\)/.test(dryRefs.steps[0]?.change ?? "")
+      && /components 'Button'; variables 'space\/md'; text styles 'Body'/.test(dryRefs.steps[0]?.change ?? "")
+      && dryRefs.steps[1]?.invalid === "tree.children[0]: `props` is only on an INSTANCE node");
+    // patch / move / delete: one row per patched field; a move and a delete counted apart; a bad patch refused by path.
+    const dryPatch = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [
+      { op: "patch", nodeId: "1:2", set: { text: "Hi", tokens: { opacity: "alpha/md" } } }, { op: "patch", nodeId: "1:3", set: { font: {} } },
+      { op: "move", nodeId: "1:4", parentId: "1:5" }, { op: "delete", nodeId: "1:6" },
+    ] } }))) as WritePreview;
+    ok("dryRun previews a patch as an overwrite with one row per field, counts a move and a delete, and refuses a field a patch cannot set, through the tool",
+      dryPatch.overwrites === 2 && dryPatch.moves === 1 && dryPatch.deletes === 1 && dryPatch.invalid === 1
+      && JSON.stringify(dryPatch.steps[0]?.fields) === JSON.stringify([{ field: "text", to: '"Hi"' }, { field: "tokens", to: '{"opacity":"alpha/md"}' }])
+      && /^set\.font: a patch cannot set it/.test(dryPatch.steps[1]?.invalid ?? "") && dryPatch.steps[3]?.effect === "deletes");
+    ok("…and with no plugin to count what a source edit (a patch may be one) carries to, the note says so instead of guessing",
+      /none answered \(no plugin is connected\)/.test(dryPatch.note) && dryPatch.steps.every((st) => st.affects === undefined));
+    const dryProto = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree: { handle: "__proto__" } }] } }))) as WritePreview;
+    ok("dryRun refuses a '__proto__' handle (the plugin's reply could not carry it back), through the tool",
+      dryProto.invalid === 1 && /^tree\.handle '__proto__' cannot be a handle/.test(dryProto.steps[0]?.invalid ?? ""));
+    ok("figma_write's published schema stays short: the tree is an open object, not the grammar", (() => {
+      const item = JSON.stringify(write.inputSchema.properties?.ops);
+      return /"tree":\{"type":"object"/.test(item) && !/"children"/.test(item);
+    })());
 
     const bad = await client.callTool({ name: "figma_write", arguments: { ops: [{ op: "deleteEverything" }] } }).catch((e: unknown) => ({ isError: true, thrown: String(e instanceof Error ? e.message : e) }));
     ok("an op outside the four implemented ones is rejected at the schema boundary", bad.isError === true);
@@ -344,9 +384,58 @@ void (async () => {
     // ---- "Allow edits" (figma-plugin/src/edits.ts), as figma_write sees it. The fake plugin answers whoami with the
     // checkbox's state and refuses a write the way writes.ts does while it is off.
     let editsOn = false;
+    let failWith: WriteResult | null = null; // set to make the next writes fail the way writes.ts reports it
+    let lastWrite: unknown = null; // the args of the last write the plugin got
+    let reviewOn = false; // "Review each change first" as whoami reports it
+    let reviewLayers = 0; // the layers changed since the designer's last approval, as whoami reports them
+    let holdWrite = false; // the next write waits for the designer: answered {pending, ticket} (review.ts)
+    let lastHold: unknown = undefined; // the holdMs the last write was sent with
+    // The hold a write or a poll is sent with: REVIEW_HOLD_MS less what the server spent on the call before it (counted
+    // from the call's arrival, so the first answer stays under the client's limit).
+    const ticketArgs = (x: unknown): Record<string, unknown> => (typeof x === "object" && x !== null ? { ...x } : {});
+    const holdNear = (h: unknown): boolean => typeof h === "number" && h <= REVIEW_HOLD_MS && h > REVIEW_HOLD_MS - 5000;
+    // The plugin's side of the ticket: the write waiting now; its first poll is pending again, the next gets the result.
+    const TICKET = "rv-1-abcde";
+    let waitingTicket: string | null = null;
+    let ticketPolls = 0;
+    let ticketDone: WriteResult | null = null;
+    const pendingReply = (): WritePending => ({ pending: true, ticket: TICKET, why: "'Review each change first' is on", waited: "45 s", note: pendingNote(TICKET, REVIEW_IDLE_MS) });
     const editsPlugin = fakePlugin(8789, { token: "smoke-test-token", hello: { instanceId: "fig-edits", file: "Edits File" }, unhandled: HANG, on: {
-      whoami: (): WhoamiReply => ({ instanceId: "fig-edits", startedAt: 0, uptimeMs: 1, file: "Edits File", page: "Page", pageId: "0:1", editorType: "figma", pluginVersion: "0.0.0", fileKey: null, fileKeyAvailable: false, editsAllowed: editsOn }),
-      write: (): WriteResult => editsOn ? { ok: true, applied: [{ id: "1:9" }] } : { ok: false, applied: [], refused: "edits-off", error: EDITS_OFF_MESSAGE },
+      whoami: (): WhoamiReply => ({ instanceId: "fig-edits", startedAt: 0, uptimeMs: 1, file: "Edits File", page: "Page", pageId: "0:1", editorType: "figma", pluginVersion: "0.0.0", fileKey: null, fileKeyAvailable: false, editsAllowed: editsOn, reviewWrites: reviewOn, reviewLayers, ...(waitingTicket ? { reviewWaiting: waitingTicket } : {}) }),
+      write: (a): WriteReply => {
+        lastWrite = { ops: a.ops };
+        lastHold = a.holdMs;
+        if (waitingTicket) return { ok: false, applied: [], refused: "waiting", error: waitingMessage(waitingTicket) };
+        if (holdWrite) { waitingTicket = TICKET; return pendingReply(); }
+        return failWith ?? (editsOn ? { ok: true, applied: [{ id: "1:9" }] } : { ok: false, applied: [], refused: "edits-off", error: EDITS_OFF_MESSAGE });
+      },
+      writeTicket: (a) => {
+        if (a.ticket !== TICKET) return fail("No write is waiting under ticket '" + a.ticket + "' in this file.");
+        if (ticketDone) return ticketDone;
+        if (a.cancel) { waitingTicket = null; ticketDone = { ok: false, applied: [], refused: "unreviewed", unreviewed: "withdrawn", error: unreviewedMessage("withdrawn", 0) }; return ticketDone; }
+        if (++ticketPolls < 2) return pendingReply();
+        waitingTicket = null;
+        ticketDone = { ok: true, applied: [{ id: "1:9" }] };
+        return ticketDone;
+      },
+      // The dry run's count of what a source edit carries to (figma-plugin/src/sources.ts writeImpact).
+      writeImpact: (a): WriteImpactReply => (a.ops[0]?.op === "delete"
+        // A delete: what it takes, and how many of those layers the session did not create (figma-plugin/src/structure.ts
+        // structureImpact): "9:1" is the session's own, anything else the designer's.
+        ? { steps: a.ops[0].nodeId === "8:8" ? [] : [{ index: 0, op: "delete", deletes: a.ops[0].nodeId === "9:1" ? { layers: 2, existing: 0 } : { layers: 3, existing: 3 } }] }
+        : a.ops[0]?.op === "move"
+        // A move out of a main component: what follows it (figma-plugin/src/sources.ts writeImpact's move case).
+        ? { steps: [{ index: 0, op: "move", affects: { instances: 4 } }] }
+        : a.ops[0]?.op === "createTree"
+        // A component spec: whether the file makes it or updates its own (figma-plugin/src/component-build.ts componentImpact).
+        ? { steps: [{ index: 0, op: "createTree", plan: { create: [], update: ["component set 'Button'"] }, affects: { instances: 3 }, change: "would update component set 'Button' in place (3 instances follow)" }] }
+        : a.ops[0]?.op === "setFill"
+        // A legacy setFill: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
+        ? { steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: "setFill" as const, affects: { instances: 2 } }] : [])) }
+        : a.ops[0]?.op === "createVariables"
+        // A create table's plan: which names it would make and which the file has (figma-plugin/src/creates.ts createImpact).
+        ? { steps: [{ index: 0, op: "createVariables", plan: { create: ["collection 'Tokens'", "color/bg"], update: [] } }, { index: 1, op: "createStyles", plan: { create: [], update: ["Card"] } }] }
+        : { steps: [{ index: 0, op: "setVariable", affects: { nodes: 24, styles: 0, variables: 1 } }, { index: 1, op: "setStyle", problem: "paint style 'Core' lives in another library file" }], warnings: ["page 'Old' could not be read"] }),
     } });
     await editsPlugin.opened;
     const card = [{ op: "createFrame", name: "Card" }];
@@ -360,8 +449,173 @@ void (async () => {
     editsOn = true;
     const dryOn = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
     ok("[EDITS] dryRun with edits on reports editsAllowed:true and no refusal", dryOn.editsAllowed === true && dryOn.wouldRefuse === undefined);
+    ok("[EDITS] a batch with no source edit never asks the plugin to count (writeImpact)", editsPlugin.commands("writeImpact").length === 0);
+    const sourceOps = [{ op: "setVariable", variable: "color/brand", value: "#2563eb" }, { op: "setStyle", style: "Core", set: { paints: [{ type: "solid", color: "#ffffff" }] } }];
+    const writesBeforeDry = editsPlugin.commands("write").length;
+    const drySource = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: sourceOps } }))) as WritePreview;
+    ok("[SOURCE] a source edit's dry run carries the plugin's count and the file's refusal, and says a count may be low",
+      drySource.steps[0]?.affects?.nodes === 24 && drySource.steps[0].affects.variables === 1 && /another library file/.test(drySource.steps[1]?.refusedByFile ?? "")
+      && drySource.refusedByFile === 1 && /`affects` counts what follows/.test(drySource.note) && /page 'Old' could not be read/.test(drySource.note)
+      && JSON.stringify(editsPlugin.commands("writeImpact").at(-1)?.args).includes('"variable":"color/brand","value":"#2563eb"') && editsPlugin.commands("write").length === writesBeforeDry);
+    const createOps = [{ op: "createVariables", collection: "Tokens", modes: ["Light", "Dark"], variables: [["color/bg", "color", "#ffffff", "#111111"]] },
+      { op: "createStyles", styles: [{ name: "Card", kind: "effect", set: { effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 8 }] } }] }];
+    const dryCreate = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: createOps } }))) as WritePreview;
+    ok("[CREATE] a create table's dry run: its sentence, the plugin's plan of what it makes and what it updates, through the tool",
+      dryCreate.creates === 2 && dryCreate.invalid === 0 && /^collection 'Tokens' \(modes 'Light', 'Dark'\): 1 variable \(1 color\)/.test(dryCreate.steps[0]?.change ?? "")
+      && JSON.stringify(dryCreate.steps[0]?.plan) === JSON.stringify({ create: ["collection 'Tokens'", "color/bg"], update: [] }) && JSON.stringify(dryCreate.steps[1]?.plan?.update) === JSON.stringify(["Card"])
+      && /a create table's `plan` lists the names/.test(dryCreate.note) && editsPlugin.commands("write").length === writesBeforeDry);
+    const dryBadTable = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createVariables", collection: "T", modes: ["A", "B"], variables: [["x", "color", "#fff"]] }] } }))) as WritePreview;
+    ok("[CREATE] a table short of a mode's value is invalid in the dry run, naming the row", dryBadTable.invalid === 1 && /variables\[0\]: 'x' has 1 value, and `modes` lists 2/.test(dryBadTable.steps[0]?.invalid ?? ""));
+    const componentOps = [{ op: "createTree", tree: { type: "COMPONENT_SET", name: "Button", props: { Label: { type: "TEXT", default: "Button" } },
+      variant: { children: [{ name: "Label", text: "Button", propRefs: { characters: "Label" } }] }, columns: ["Size"], rows: [["md"], ["sm"]] } }];
+    const dryComponent = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: componentOps } }))) as WritePreview;
+    ok("[COMPONENT] a component spec's dry run asks the file: would update in place with its instances, then what the spec makes",
+      dryComponent.invalid === 0 && /^would update component set 'Button' in place \(3 instances follow\); creates component set 'Button' of 2 variants/.test(dryComponent.steps[0]?.change ?? "")
+      && JSON.stringify(dryComponent.steps[0]?.plan) === JSON.stringify({ create: [], update: ["component set 'Button'"] }) && dryComponent.steps[0]?.affects?.instances === 3
+      && JSON.stringify(editsPlugin.commands("writeImpact").at(-1)?.args).includes('"COMPONENT_SET"') && editsPlugin.commands("write").length === writesBeforeDry);
     const realOn = await client.callTool({ name: "figma_write", arguments: { ops: card } });
     ok("[EDITS] a write with edits on is applied", !realOn.isError && (JSON.parse(firstText(realOn)) as WriteResult).applied[0]?.id === "1:9");
+    // A spec by path (spec-file.ts): the server reads it, so the plugin gets the spec itself, exactly as if sent inline;
+    // the dry run is the inline one's; a missing file or one that is not JSON is refused before anything is asked.
+    const keyedSpec = { key: "card", name: "Card", children: [{ text: "Hi", handle: "hi" }] };
+    fs.mkdirSync(path.join(CWD, "specs"), { recursive: true });
+    fs.writeFileSync(path.join(CWD, "specs", "card.json"), JSON.stringify(keyedSpec, null, 2));
+    fs.writeFileSync(path.join(CWD, "specs", "broken.json"), "{");
+    const byPath = await client.callTool({ name: "figma_write", arguments: { ops: [{ op: "createTree", treeFile: "specs/card.json" }] } });
+    ok("[SPEC-FILE] a spec by path reaches the plugin as the spec itself (no path), and is applied",
+      !byPath.isError && JSON.stringify(lastWrite) === JSON.stringify({ ops: [{ op: "createTree", tree: keyedSpec }] }));
+    const dryPath = firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", treeFile: "specs/card.json" }] } }));
+    const dryInline = firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree: keyedSpec }] } }));
+    ok("[SPEC-FILE] its dry run is the same spec's inline dry run", dryPath === dryInline && /key 'card'/.test(dryPath));
+    lastWrite = null;
+    const missingFile = await client.callTool({ name: "figma_write", arguments: { ops: [{ op: "createTree", treeFile: "specs/nope.json" }] } });
+    const brokenFile = await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", treeFile: "specs/broken.json" }] } });
+    const outsideFile = await client.callTool({ name: "figma_write", arguments: { ops: [{ op: "createTree", treeFile: "../elsewhere.json" }] } });
+    ok("[SPEC-FILE] a missing file, one that is not JSON, and one outside the project are refused, and the plugin is never asked",
+      missingFile.isError === true && /^ops\[0\]\.treeFile: no file at .*nope\.json\. Nothing was changed\.$/.test(firstText(missingFile))
+      && brokenFile.isError === true && /broken\.json is not valid JSON/.test(firstText(brokenFile))
+      && outsideFile.isError === true && /ops\[0\]\.treeFile must stay inside the directory this server was started in/.test(firstText(outsideFile))
+      && lastWrite === null);
+
+    // A createTree reply through the real bridge path (plugin socket → bridge → tool text): handles named after
+    // Object.prototype members arrive as own keys with their ids.
+    const handles: Record<string, string> = Object.fromEntries([["constructor", "1:9"], ["toString", "1:10"], ["hasOwnProperty", "1:11"]]);
+    failWith = { ok: true, applied: [{ id: "1:9", created: { frames: 2, texts: 1 }, handles }] };
+    const treeReply = await client.callTool({ name: "figma_write", arguments: { ops: [{ op: "createTree", tree: { handle: "constructor", children: [{ text: "a", handle: "toString" }, { handle: "hasOwnProperty" }] } }] } });
+    failWith = null;
+    const gotHandles = (JSON.parse(firstText(treeReply)) as WriteResult).applied[0]?.handles ?? {};
+    ok(`[WRITE] a createTree reply's handles survive the bridge as own keys (got ${JSON.stringify(gotHandles)})`,
+      !treeReply.isError && JSON.stringify(Object.keys(gotHandles)) === JSON.stringify(["constructor", "toString", "hasOwnProperty"])
+      && Object.getOwnPropertyDescriptor(gotHandles, "toString")?.value === "1:10");
+
+    // A failed write's text has a section only for what is in it: a refusal that changed nothing has no empty
+    // "0 earlier op(s) ... stay applied: []" tail, a put-back lists the modes it restored, and ops that stay
+    // applied are still listed with their ids.
+    const failText = async (r: WriteResult): Promise<string> => {
+      failWith = r;
+      const res = await client.callTool({ name: "figma_write", arguments: { ops: card } });
+      failWith = null;
+      return res.isError === true ? firstText(res) : "(not an error)";
+    };
+    const refusedText = await failText({ ok: false, applied: [], failedAt: 0, failedOp: "setVariableMode", error: "ops[0] (setVariableMode): mode 'Darkk' is not in collection 'Theme'. Nothing was changed." });
+    ok(`[WRITE-FAIL] a refusal that changed nothing has no empty applied/put-back section (got ${JSON.stringify(refusedText)})`,
+      refusedText === "Write failed at op 0 (setVariableMode): ops[0] (setVariableMode): mode 'Darkk' is not in collection 'Theme'. Nothing was changed.");
+    const putBack = { id: "1:2", collection: "Theme", from: "Light", to: "Dark" };
+    const putBackText = await failText({ ok: false, applied: [], failedAt: 1, failedOp: "setFill", error: "setFill: no node with id '9:9' (invalid or removed)", restored: [putBack] });
+    ok(`[WRITE-FAIL] a put-back lists the restored mode changes and no empty applied section (got ${JSON.stringify(putBackText)})`,
+      /^Write failed at op 1 \(setFill\): .*\n1 earlier change\(s\) were undone \(values put back, created nodes removed, moved nodes returned\):\n/.test(putBackText)
+      && putBackText.includes('"to": "Dark"') && !/stay applied/.test(putBackText));
+    const partialText = await failText({ ok: false, applied: [{ id: "1:9" }], failedAt: 1, failedOp: "setFill", error: "setFill: no node with id '9:9' (invalid or removed)" });
+    ok(`[WRITE-FAIL] ops that stay applied are still listed with their ids (got ${JSON.stringify(partialText)})`,
+      /\n1 earlier op\(s\) stay applied \(not undone\):\n/.test(partialText) && partialText.includes('"id": "1:9"') && !/were undone/.test(partialText));
+
+    // ---- The designer's review (figma-plugin/src/review.ts), as figma_write sees it: the dry run's wouldWait (the
+    // plugin's rule, review-policy.ts, over what whoami reports), and the ticket the agent waits with. The fake plays the
+    // plugin's side of the ticket: pending, pending again, then the result; a repeat; a withdrawal; one card at a time.
+    reviewOn = true;
+    const dryReview = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
+    ok("[REVIEW] dryRun with the box on: wouldWait, why, and how a real write answers (pending, then figma_write {ticket})",
+      dryReview.wouldWait === true && dryReview.waitReason === "'Review each change first' is on" && /returns \{pending, ticket\}/.test(dryReview.note) && /call figma_write \{ticket\}/.test(dryReview.note));
+    reviewOn = false;
+    const dryNoReview = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
+    ok("[REVIEW] …with it clear a small batch would not wait, and the note says nothing of waiting", dryNoReview.wouldWait === false && dryNoReview.waitReason === undefined && !/WAITS/.test(dryNoReview.note));
+    const drySourceWait = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: sourceOps } }))) as WritePreview;
+    ok(`[REVIEW] …a source edit would wait whatever the box says (${String(drySourceWait.waitReason)})`, drySourceWait.wouldWait === true && /other layers follow/.test(drySourceWait.waitReason ?? ""));
+    const dryDelete = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "delete", nodeId: "1:2" }] } }))) as WritePreview & { steps: Array<{ deletes?: { layers: number; existing: number } }> };
+    ok(`[REVIEW] …and so would a delete of layers the session did not create, the plugin's count on its step (${String(dryDelete.waitReason)})`,
+      dryDelete.wouldWait === true && dryDelete.waitReason === "it deletes 3 existing layers (only Undo in Figma brings them back)" && JSON.stringify(dryDelete.steps[0]?.deletes) === JSON.stringify({ layers: 3, existing: 3 }));
+    const dryOwnDelete = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "delete", nodeId: "9:1" }] } }))) as WritePreview;
+    ok("[REVIEW] …not a delete of the session's own layers", dryOwnDelete.wouldWait === false);
+    const dryUncounted = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "delete", nodeId: "8:8" }] } }))) as WritePreview;
+    ok(`[REVIEW] …a delete the plugin did not count is taken as one existing layer, so it waits (${String(dryUncounted.waitReason)})`, dryUncounted.wouldWait === true && /it deletes 1 existing layer/.test(dryUncounted.waitReason ?? ""));
+    const asksBefore = editsPlugin.commands("writeImpact").length;
+    const dryMove = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "move", nodeId: "1:2", parentId: "1:3" }] } }))) as WritePreview;
+    ok(`[REVIEW] …a move alone asks the plugin, and one out of a main component waits as a source edit (${String(dryMove.waitReason)})`,
+      editsPlugin.commands("writeImpact").length === asksBefore + 1 && dryMove.wouldWait === true && /other layers follow/.test(dryMove.waitReason ?? ""));
+    reviewLayers = 20;
+    const sixFills = Array.from({ length: 6 }, (_, i) => ({ op: "setFill", nodeId: "5:" + (i + 1), color: "#ff0000" }));
+    const dryCount = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: sixFills } }))) as WritePreview;
+    ok(`[REVIEW] …and so would one that takes the layers changed since the last approval over 25 (${String(dryCount.waitReason)})`,
+      dryCount.wouldWait === true && /26 existing layers would have changed since your last approval \(over 25\)/.test(dryCount.waitReason ?? ""));
+    reviewLayers = 0;
+    const asksFill = editsPlugin.commands("writeImpact").length;
+    const dryMainFill = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "setFill", nodeId: "c:2", color: "#ff0000" }] } }))) as WritePreview;
+    ok(`[REVIEW] …a legacy setFill asks the plugin, and one of a main component's layer waits as the same patch does (${String(dryMainFill.waitReason)})`,
+      editsPlugin.commands("writeImpact").length === asksFill + 1 && dryMainFill.wouldWait === true && /other layers follow/.test(dryMainFill.waitReason ?? ""));
+    const reason = "Use the spacing token instead.";
+    const rejectedText = await failText({ ok: false, applied: [], refused: "rejected", reason, error: rejectedMessage(reason) });
+    ok(`[REVIEW] a rejected write is an error carrying the designer's reason, not a generic failure (got ${JSON.stringify(rejectedText)})`,
+      rejectedText === rejectedMessage(reason) && rejectedText.includes('Their reason: "' + reason + '"') && !/Write failed at op/.test(rejectedText));
+    const timedOutText = await failText({ ok: false, applied: [], refused: "unreviewed", error: unreviewedMessage("timed-out", REVIEW_CARD_MAX_MS) });
+    ok(`[REVIEW] an unreviewed write says nobody answered and nothing changed (got ${JSON.stringify(timedOutText)})`,
+      timedOutText === unreviewedMessage("timed-out", REVIEW_CARD_MAX_MS) && /Nothing in the file was changed/.test(timedOutText));
+
+    // The ticket.
+    holdWrite = true;
+    const held = await client.callTool({ name: "figma_write", arguments: { ops: card } });
+    const heldJson = JSON.parse(firstText(held)) as { pending?: boolean; ticket?: string; note?: string };
+    ok("[TICKET] a write that waits answers {pending, ticket} with what to do next (not an error), held for the default hold",
+      held.isError !== true && heldJson.pending === true && heldJson.ticket === TICKET && /do not re-send the ops/.test(heldJson.note ?? "") && holdNear(lastHold));
+    const dryWaiting = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
+    ok("[TICKET] the dry run names the write waiting now, and says a real write is refused until it ends", dryWaiting.waitingTicket === TICKET && /refused until it ends/.test(dryWaiting.note));
+    const second = await client.callTool({ name: "figma_write", arguments: { ops: [{ op: "createFrame", name: "Other" }] } });
+    ok("[TICKET] a second batch while one waits is refused at once, naming the waiting ticket", second.isError === true && firstText(second) === waitingMessage(TICKET));
+    const poll1 = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { ticket: TICKET } }))) as { pending?: boolean };
+    const pollFrame = editsPlugin.commands("writeTicket").at(-1);
+    ok("[TICKET] figma_write {ticket} asks the plugin (writeTicket, the same hold): still pending", poll1.pending === true && ticketArgs(pollFrame?.args).ticket === TICKET && holdNear(ticketArgs(pollFrame?.args).holdMs) && Object.keys(ticketArgs(pollFrame?.args)).length === 2);
+    const poll2 = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET } });
+    ok("[TICKET] …asked again once the designer applied it: the write's own result", poll2.isError !== true && (JSON.parse(firstText(poll2)) as WriteResult).applied[0]?.id === "1:9");
+    const repeat = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET } });
+    ok("[TICKET] a repeat answers the same outcome", firstText(repeat) === firstText(poll2));
+    const unknownTicket = await client.callTool({ name: "figma_write", arguments: { ticket: "rv-404-x" } });
+    ok("[TICKET] an unknown ticket is an error saying nothing waits under it", unknownTicket.isError === true && /No write is waiting under ticket 'rv-404-x'/.test(firstText(unknownTicket)));
+    const both = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, ops: card } });
+    const cancelAlone = await client.callTool({ name: "figma_write", arguments: { cancel: true } });
+    const neither = await client.callTool({ name: "figma_write", arguments: {} });
+    ok("[TICKET] ops with a ticket, cancel without one, or neither: refused before the plugin is asked",
+      both.isError === true && /not both/.test(firstText(both)) && cancelAlone.isError === true && /with that write's `ticket`/.test(firstText(cancelAlone)) && neither.isError === true && /`ops` is missing/.test(firstText(neither)));
+    ticketDone = null;
+    ticketPolls = 0;
+    const heldAgain = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { ops: card } }))) as { pending?: boolean };
+    // A dry run never acts on a ticket: not a poll, not a withdrawal (the plugin is never asked).
+    const asksBeforeDry = editsPlugin.commands("writeTicket").length;
+    const dryCancel = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true, dryRun: true } });
+    const dryPoll = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, dryRun: true } });
+    ok(`[TICKET] dryRun with a ticket (and cancel) is refused before the plugin is asked: nothing withdrawn (${firstText(dryCancel)})`,
+      dryCancel.isError === true && dryPoll.isError === true && /dryRun/.test(firstText(dryCancel)) && editsPlugin.commands("writeTicket").length === asksBeforeDry && waitingTicket === TICKET);
+    const cancelled = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true } });
+    const cancelledJson = JSON.parse(firstText(cancelled)) as { cancelled?: boolean; note?: string };
+    ok("[TICKET] {ticket, cancel:true} withdraws it: said plainly, nothing changed",
+      heldAgain.pending === true && cancelled.isError !== true && cancelledJson.cancelled === true && cancelledJson.note === unreviewedMessage("withdrawn", 0)
+      && ticketArgs(editsPlugin.commands("writeTicket").at(-1)?.args).cancel === true && holdNear(ticketArgs(editsPlugin.commands("writeTicket").at(-1)?.args).holdMs) && waitingTicket === null);
+    // A ticket that ended another way (it expired, or ran out of time) before the withdrawal: not reported as withdrawn.
+    for (const end of ["expired", "timed-out"] as const) {
+      ticketDone = { ok: false, applied: [], refused: "unreviewed", unreviewed: end, error: unreviewedMessage(end, 60000) };
+      const late = await client.callTool({ name: "figma_write", arguments: { ticket: TICKET, cancel: true } });
+      const lateText = firstText(late);
+      ok(`[TICKET] a cancel of a ticket that had ${end} says so, not that it was withdrawn (${lateText})`, late.isError === true && !/"cancelled":\s*true/.test(lateText) && lateText.includes(unreviewedMessage(end, 60000)));
+    }
+    holdWrite = false;
     editsPlugin.close();
     await sleep(200);
 

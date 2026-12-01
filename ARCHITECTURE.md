@@ -49,7 +49,7 @@ is the calling convention, spelled out under the diagram.
                          MCP front-end: interactive reads + the only WRITE path  — optional
   Claude Code ──MCP (stdio)──► figma-mcp [hosts persistent WS server] ⇄ ws ⇄ ui.html ⇄ code.js
           same reads as the CLI (inline, or to disk via writeToDisk:true) · figma_write (code → design,
-          4 safe ops, dryRun preview, refused in read-only Dev Mode and while "Allow edits" is off)
+          12 typed ops, dryRun preview, refused in read-only Dev Mode and while "Allow edits" is off)
 ```
 
 **The real split is not CLI-vs-MCP — it is "does the payload go through the context window".**
@@ -351,7 +351,12 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   (`design-to-code/audit.ts` does the deterministic checks; the skill adds engineer judgment and
   designer questions), `build-screen` gates on that audit → maps → builds → verifies by rendering;
   MCP/CLI **provide the data**. Complementary. The audit is offline-only (reads `design/`), like
-  drift-lint.
+  drift-lint. The write direction has its own skill, `design-in-figma`: the route per job (a tree spec composed from
+  the file's components and variables, a copy with its differences, a patch by id, a source edit, a captured page landed by
+  `treeFile`), the dry-run rule,
+  and the grammar in `references/grammar.md`, which the skill reads only before a write. So `figma_write`'s own
+  description is only the op names with a line each, the dry-run rule and a pointer to that reference, and a session
+  that never writes never loads the grammar.
 
 ## Reuse posture — Figma's skills & knowledge
 
@@ -400,6 +405,49 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
    code→design path. Kept a separate process so the write surface never touches the CLI's read path.
    Writes are still a small fixed set of safe ops with a `dryRun` preview, not a general authoring API, and
    the plugin applies none of them until the designer ticks **Allow edits** in its window (see Security posture).
+   A batch is checked whole and put back on failure as far as it can be (`figma-plugin/src/writes.ts`): every op is
+   resolved against the file before the first runs, each op that changes the file returns a `Change` that can put it
+   back (`write-batch.ts`), and a failure partway puts those back, newest first. That is best effort: when the designer
+   turns Allow edits off mid-batch nothing is put back (the plugin changes nothing more, not even to undo its own
+   work), a restore can stop partway or fail for one change, a library item imported for the batch stays, and deletes
+   run last since a deleted node cannot be restored. `applied` lists the changes not put back and the deletes already run, not the imported library
+   items (a batch that fails while importing has an empty `applied`). One batch is one
+   Cmd-Z step (`commitUndo` before and after), except that Figma ends a step at each component property declared,
+   edited or deleted (the call included); the batch still runs in op order, and the reply's `undoSteps` / `undoNote`
+   say how many presses take it back (a new component still being built when a step ended is left hidden).
+   The op table (`bridge/src/commands.ts` `WRITE_OPS`, 18 ops) is read by all three places a write is checked —
+   the dry run, the plugin's wire check and `applyWrites` — and each spec shape has one pure check module the plugin
+   bundle imports too: `createTree`'s tree spec (`tree-spec.ts`, with `tree-check.ts`; rows and fragments expanded
+   first by `tree-expand.ts`; where it lands, `place-spec.ts`), `patch` (`patch-spec.ts`), `setVariable` / `setStyle` (`source-spec.ts`),
+   `createVariables` / `createStyles` (`create-spec.ts`), the prototype ops `setReactions` / `setFlowStart` /
+   `clearFlowStart` (`reaction-spec.ts`). What only the file can answer (names, fonts, pages and
+   sections, a node's kind, a prototype's destinations) is resolved by the plugin before the first op runs (`tree-refs.ts`, `places.ts`, `patch.ts`,
+   `sources.ts`, `creates.ts`, `reactions.ts`); a page or section a `createTree` asks to make is planned then, once for the batch, and
+   made by the first op landing there, as a change the batch puts back on a failure.
+   The create tables come first in a batch and run first: what they will make is the batch's plan
+   (`figma-plugin/src/batch-plan.ts`), so a later op's name for a new variable or text style resolves, like an import,
+   once they have run. A `createTree` root of type COMPONENT or COMPONENT_SET makes a local component
+   (`component-spec.ts`; a set's variant table expanded by `tree-expand.ts`), built and updated by
+   `figma-plugin/src/component-build.ts`: its name is its key, so the one local component of that name a write made is
+   updated in place through the keyed re-send (`keyed.ts`), its property definitions and layer wiring brought to the
+   spec; a spec cannot use a component the same batch makes. A spec given as `treeFile` is read by the MCP server
+   (`spec-file.ts`) and never reaches the plugin as a path; so is a `seedTokens` op's token file (`seed-file.ts`,
+   mapped by `token-seed.ts`), which becomes the create tables in its place, so the plugin sees only those. A page of
+   an existing app reaches Figma through that path: `design-to-code/capture-page.ts` (shipped as
+   `claude-plugin/scripts/capture-page.js`) renders it in the project's Playwright like the verify probe (the same
+   resolution and launch, `probe-browser.ts`; the same init script and reader, `measureElements`, plus a walker of its
+   own for layout facts, `probe-capture.ts`), converts it with the pure `capture-spec.ts` and writes the spec and its
+   images to disk — files only, never a write; the agent lands them with `treeFile` ops. Those ops carry `bind: true`:
+   before the batch resolves, the plugin binds the spec's raw values to the file's variables and text styles where
+   exactly one equals them (`figma-plugin/src/bind.ts` gathers the file's and the batch's, the pure
+   `bridge/src/bind-values.ts` decides), so the bound names then resolve like any; and an element the component map
+   names is captured as an instance, the map read in the write direction (`design-to-code/code-usage.ts` `figmaUsageOf`).
+   Each capture also writes its page map (`design-to-code/capture-verify.ts`: the element each spec node was made from),
+   so the written screen, read back to disk, is checked against the page by the verify step's own scripts:
+   `capture-page --verify` pairs the export's ids with those elements, `verify-probe --tags` matches each layer to its
+   element without touching the page, and `verify-screen --compare` grades it (`design-to-code/capture-verify-run.ts`).
+   The design record is `docs/write-plane-spec.md`; the
+   token cost of each route is measured by `test/write-cost.test.ts`.
 
 ## Security posture
 
@@ -412,8 +460,13 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   requires a **shared token**, generated on first use and persisted per-user (`bridge/src/token-store.ts`:
   `~/.config/design-twin/bridge-token` / `%APPDATA%`, mode `0600`; `--token-file` and
   `FIGMA_BRIDGE_TOKEN` override it). Pasted into the plugin once and kept in `clientStorage`.
-  Connections without it are rejected at the handshake (401, compared as SHA-256 digests through
-  `timingSafeEqual` so neither content nor length leaks), foreign origins 403.
+  The plugin sends it as the first WebSocket frame (`{type:"auth", token}`), never in the URL: until it
+  checks out the socket is not listed and is sent nothing. A wrong token or any other first frame closes it
+  with 4401, and a socket that sends nothing within 5 seconds is closed with 4408 (tokens are compared as
+  SHA-256 digests through `timingSafeEqual`, so neither content nor length leaks). Foreign origins and
+  non-loopback hosts are refused 403 at the upgrade. The old `?token=` URL handshake is still accepted
+  for one release; a wrong one gets 401 at the upgrade, or 4401 from the plugin's iframe (Origin
+  `null`), which cannot read an HTTP status.
   In-flight requests reject on plugin disconnect; a busy port exits with a clear `EADDRINUSE` message.
 - Daemon socket (`dtwin serve`, and the bridge an MCP server shares): on POSIX a Unix socket in a directory
   only this user can enter (`0700`, refused if anyone else owns or can open it) — the directory is the access
@@ -475,6 +528,52 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   window's checkbox can set it: the relay (`relay.ts`) turns every socket frame into a `bridge` command or a
   bridge cancel, never a settings message. Every applied or refused batch is announced (a Figma toast and the
   window's status line). The harness ticks the box the way the window does (a `set-allow-edits` message).
+  Importing a library component, variable or text style a `createTree` spec or a `patch` names is a write too: it runs
+  only once every op of the batch resolved, with the box re-checked right before (`figma-plugin/src/tree-refs.ts`).
+- The designer reviews the agent's writes (`figma-plugin/src/review.ts`, spec decision 18), on top of Allow edits.
+  A batch waits on a card in the window when **Review each change first** is ticked (on when never set, saved like
+  Allow edits, set only from the window), or — whatever the box says — when it edits a source (a variable, a style, a
+  main component), is a bulk change by rule (`patchWhere`, recounted on Apply), deletes a layer this session did not
+  create (spec decision 24), or takes the existing layers changed since the last approval over 25
+  (`bridge/src/review-policy.ts`, pure; layers this session created do not count). It waits once the batch has
+  resolved and before anything touches the file. The card lists the batch in plain words with old → new values
+  (`bridge/src/review-card.ts`, over what `review-reads.ts` reads of the file), Show me (select and zoom: no undo
+  step), Details (the dry run's sentences), Apply, Reject with a reason, and for a source edit or a large batch
+  Preview on canvas → Keep / Put back (a preview is visible to everyone in the file; one that is put back leaves two
+  undo entries; one left up when the plugin closes cannot be put back). The ticket is the plugin's: a write that
+  waits answers its bridge request `{pending, ticket}` after a hold under the MCP client's 60 s call timeout
+  (`REVIEW_HOLD_MS`, 45 s), and `figma_write {ticket}` (`writeTicket`) waits again or, with `cancel`, withdraws it.
+  Finished outcomes stay in the plugin a while, so an MCP server restart loses nothing. A card ends when the designer
+  answers, the agent withdraws it, no poll comes within 2 min of the last pending answer, after 15 min in all, or when
+  Allow edits is unticked; anything but Apply or Keep refuses the batch with nothing changed. One card at a time: a
+  second batch is refused at once, naming the waiting ticket. Only the window can answer a card or change the setting.
+- Destruction is limited (spec decision 24, `figma-plugin/src/structure.ts`). A write may create anywhere, overwrite the
+  properties of any node (`patch`), and `move` or `delete` a layer — never a page, a layer inside an instance, a locked
+  layer (or one inside or into a locked layer: a plugin could write through Figma's lock, so the write keeps it), a
+  main component or set the session did not create (nor a layer holding one), a variant out of its set, or more than
+  500 existing layers in one batch's deletes. A delete that takes a layer this plugin session did not create
+  (`figma-plugin/src/session.ts`: an in-memory list, empty each time the plugin window opens, never written to the
+  file) always waits for the designer's review: the batch's put-back cannot undo it, only their Cmd-Z. A keyed
+  `createTree` re-send (`figma-plugin/src/keyed.ts`) removes, without that forced wait, the nodes of its own earlier
+  result that the new spec drops, across sessions, because the result's nodes carry the key in this plugin's own plugin data; a node that holds a layer
+  without that key (the designer's) refuses the batch instead. A spec given by path (`treeFile`) is read by the MCP
+  server, inside the directory it runs in, and reaches the plugin as an inline spec.
+- A copy (`createTree`'s `clone`, `figma-plugin/src/clones.ts`) reads any node of the file but changes none: the
+  source is duplicated with Figma's own `clone()`, its keyed stamps are cleared on the copy, and the copy's patches
+  are set on the copy alone, inside the tree being built, so a failure removes it with the tree. Row tables and
+  fragments (`bridge/src/tree-expand.ts`) never reach the plugin as such: every reader of a spec expands them first
+  and checks, previews and builds the plain tree that results.
+- A source edit reaches further than one node: `setVariable`, `setStyle` and a `patch` of a main component change what
+  every layer using them shows (`figma-plugin/src/sources.ts`). Only this file's own sources can be changed: a
+  variable, style or component that lives in another library file is refused, naming the library when Figma says
+  which. The dry run asks the plugin what each would carry to (the `writeImpact` command, a scene read that needs no
+  Allow edits), so the designer and the agent see the count before anything changes.
+- A design system from nothing is two tables (`createVariables`, `createStyles`; `figma-plugin/src/creates.ts`). A name
+  the file has is updated in place rather than duplicated (only local collections and styles count; a library's with
+  the same name is left alone), and everything a table made is removed again, with what it changed set back, when any
+  op of the batch fails. The same `writeImpact` dry run says which names each table would create and which it would
+  update. The tables can come from the project's own token file (`seedTokens`): the MCP server reads a DTCG file or a
+  DTCG resolver, inside the directory it was started in, and the token values never pass through the model.
 - Write server is opt-in and isolated. We prefer our own read-only tools over the community read-**write**
   MCPs (larger, arbitrary-code surfaces; one REST-based server shipped an RCE, CVE-2025-53967).
 - File must be **open in Figma** with the plugin running for any live path (never headless).

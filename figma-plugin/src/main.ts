@@ -26,6 +26,7 @@ import { listLibraries, collectLibraryComponents } from "./libraries";
 import { handleBridge } from "./bridge";
 import { applyWrites } from "./writes";
 import { editsAllowed, setEditsAllowed } from "./edits";
+import { answerReview, endReviews, reviewWrites, setReviewWrites, showLines } from "./review";
 import { isUIToMain, type ExportFile, type ExportLayerFile, type MainToUI } from "./messages";
 
 // Test surface: the bundle is an IIFE, so internals aren't global. Expose the read AND write APIs
@@ -156,7 +157,33 @@ figma.ui.onmessage = async (raw: unknown) => {
     }
     case "set-allow-edits": {
       // Only `allowed: true` turns edits on; every other value posted here leaves the file read-only.
-      post({ type: "allow-edits", allowed: await setEditsAllowed(raw.allowed === true) });
+      const allowed = await setEditsAllowed(raw.allowed === true);
+      // Off is off at once: a write waiting for review is refused now rather than when someone clicks Apply.
+      if (!allowed) endReviews("edits-off");
+      post({ type: "allow-edits", allowed });
+      break;
+    }
+    case "get-review-writes": {
+      post({ type: "review-writes", on: await reviewWrites() });
+      break;
+    }
+    case "set-review-writes": {
+      // Only `on: false` clears it (it reads ON until the designer clears it). Clearing it does not apply a write
+      // already waiting: that card still needs its answer.
+      post({ type: "review-writes", on: await setReviewWrites(raw.on !== false) });
+      break;
+    }
+    case "review-answer": {
+      const a = raw.action;
+      if (typeof raw.id === "string" && (a === "apply" || a === "reject" || a === "preview" || a === "keep" || a === "put-back")) answerReview(raw.id, a, raw.reason);
+      break;
+    }
+    // A card's Show me / Show all: select and zoom (no undo step); the window says what it did.
+    case "review-show": {
+      if (typeof raw.id !== "string") break;
+      let text: string;
+      try { text = await showLines(raw.id, typeof raw.index === "number" ? raw.index : -1); } catch (e) { text = "Could not show it: " + errMsg(e); }
+      post({ type: "review-shown", text });
       break;
     }
     case "run-selection": {

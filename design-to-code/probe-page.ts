@@ -51,8 +51,10 @@ export interface ElemFlags {
 export interface Candidate {
   path: string;
   tag: string;
-  /** its own data-dt-node, if any */
+  /** its own data-dt-node, if any — or the id the capture's page map pairs it with (verify-probe --tags: `mapped`) */
   dt: string | null;
+  /** `dt` comes from the page map, not from an attribute of the page */
+  mapped?: true;
   rect: Rect;
   /** a Range over its contents (the text's ink box, for a text candidate) */
   rangeRect: Rect | null;
@@ -74,6 +76,9 @@ export interface CollectInput {
   texts: string[];
   /** --position: boxes in PAGE coordinates to find elements at (±2px) */
   positions: Array<{ nodeId: string; x: number; y: number; w: number; h: number }>;
+  /** --tags: the element each path names carries that id for this pass, as if tagged — nothing is set on the page (its
+   *  CSS and scripts never see it); an attribute of the page naming one of these ids is not read */
+  pathTags?: Array<{ nodeId: string; path: string }>;
 }
 export interface CollectOutput {
   viewport: { w: number; h: number; scrollX: number; scrollY: number };
@@ -87,6 +92,9 @@ export interface CollectOutput {
   placeholders: Record<string, Candidate[]>;
   /** per --position node id: the innermost elements at that box */
   positions: Record<string, Candidate[]>;
+  /** --tags: how many paths named an element, the pairs whose path names none now, the page's own tagged elements (its
+   *  attributes, as the behaviour units read them) and the canvas (the document's scroll extent, at least the viewport) */
+  pathTags?: { found: number; missing: Array<{ nodeId: string; path: string }>; domTagged: Candidate[]; canvas: { w: number; h: number } };
 }
 
 /**
@@ -103,6 +111,21 @@ export function collectCandidates(input: CollectInput): CollectOutput {
   const all: PageElement[] = document.body ? [document.body, ...Array.from(document.body.querySelectorAll("*"))].filter((e) => !SKIP.has(e.tagName)) : [];
   const orderOf = new Map<PageElement, number>();
   all.forEach((e, i) => orderOf.set(e, i));
+  // --tags: the page map's pairs, by element; an attribute naming a mapped id is the page's own leftover, never read
+  const mapped = new Map<PageElement, string>();
+  const mappedIds = new Set<string>();
+  const missingPaths: Array<{ nodeId: string; path: string }> = [];
+  for (const t of input.pathTags || []) {
+    mappedIds.add(t.nodeId);
+    const e = dt.find(t.path);
+    if (e && !mapped.has(e)) mapped.set(e, t.nodeId); else if (!e) missingPaths.push(t);
+  }
+  const tagOf = (e: PageElement): string | null => {
+    const m = mapped.get(e);
+    if (m !== undefined) return m;
+    const v = e.getAttribute("data-dt-node");
+    return v !== null && mappedIds.has(v) ? null : v;
+  };
   const depthOf = (el: PageElement): number => { let d = 0; for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) d++; return el === document.body ? 0 : d + 1; };
   const cand = (el: PageElement, withRange: boolean): Candidate => {
     const r = el.getBoundingClientRect();
@@ -111,12 +134,13 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     // (a control draws its value itself: no Range reaches those characters)
     if (withRange && ctl === null) { const range = document.createRange(); range.selectNodeContents(el); rangeRect = pageRect(range.getBoundingClientRect()); }
     const tagged: string[] = [];
-    for (let p = el.parentElement; p; p = p.parentElement) { const v = p.getAttribute("data-dt-node"); if (v !== null) tagged.push(v); }
+    for (let p = el.parentElement; p; p = p.parentElement) { const v = tagOf(p); if (v !== null) tagged.push(v); }
     const box = el.getClientRects().length > 0;
     return {
       path: pathOf(el),
       tag: el.tagName.toLowerCase(),
-      dt: el.getAttribute("data-dt-node"),
+      dt: tagOf(el),
+      ...(mapped.has(el) ? { mapped: true as const } : {}),
       rect: pageRect(r),
       rangeRect,
       flags: {
@@ -147,7 +171,20 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     return (ctx.getImageData(0, 0, 1, 1).data[3] ?? 255) / 255;
   };
 
-  const tagged = Array.from(document.querySelectorAll("[data-dt-node]")).map((e) => cand(e, false));
+  const physical = Array.from(document.querySelectorAll("[data-dt-node]"));
+  let tagEls = physical;
+  if (input.pathTags) {
+    // the page map's pairs among the page's own tags, in document order (<html> and <head> included)
+    const docOrder = new Map<PageElement, number>();
+    [document.documentElement, ...Array.from(document.documentElement.querySelectorAll("*"))].forEach((e, i) => docOrder.set(e, i));
+    tagEls = [...physical.filter((e) => tagOf(e) !== null && !mapped.has(e)), ...mapped.keys()];
+    tagEls.sort((a, b) => (docOrder.get(a) ?? -1) - (docOrder.get(b) ?? -1));
+  }
+  const tagged = tagEls.map((e) => cand(e, false));
+  const canvasOf = (): { w: number; h: number } => {
+    const de = document.documentElement;
+    return { w: Math.max(de.getBoundingClientRect().width, de.scrollWidth, de.clientWidth), h: Math.max(de.getBoundingClientRect().height, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) };
+  };
 
   const frames: CollectOutput["frames"] = {};
   for (const f of input.frames) {
@@ -220,7 +257,10 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     positions[p.nodeId] = innermost(hits).map((e) => cand(e, false));
   }
 
-  return { viewport: { w: innerWidth, h: innerHeight, scrollX, scrollY }, tagged, frames, text, placeholders, positions };
+  return { viewport: { w: innerWidth, h: innerHeight, scrollX, scrollY }, tagged, frames, text, placeholders, positions,
+    ...(input.pathTags ? { pathTags: { found: mapped.size, missing: missingPaths,
+      domTagged: physical.map((e) => { const c: Candidate = { ...cand(e, false), dt: e.getAttribute("data-dt-node") }; delete c.mapped; return c; }),
+      canvas: canvasOf() } } : {}) };
 }
 
 // ---------------------------------------------------------------- measuring
@@ -241,6 +281,13 @@ export interface MeasureInput {
   /** every key each node's styles must carry (verify-shared.ts STYLE_KEYS) */
   keys: readonly string[];
   items: MeasureItem[];
+  /** the page capture (capture-page.ts) asks for the text style bits a Figma text needs beyond its font: optional keys
+   *  `fontStyle`, `textDecoration`, `textTransform` on every item, read on the text's owner (never set by verify) */
+  capture?: boolean;
+  /** verify after write (verify-probe --tags): a frame root that is <html> is the canvas — the document's scroll extent,
+   *  at least the viewport, as capture-page sizes a whole-page capture — painted by <body>'s background when it
+   *  propagates there (CSS backgrounds, "the canvas background") */
+  canvas?: boolean;
 }
 export type PValue = string | number | boolean | null | PValue[] | { [k: string]: PValue };
 export interface MeasureResult {
@@ -424,7 +471,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       if (Math.abs(oo + ow / 2) < 0.01) return (strokeMemo = { width: ow, color: oc, from: "outline", align: "center" });
       return strokeMemo;
     };
-    // who paints an element whose own background-color is transparent — a <td> under a `tr:hover`
+    // who paints an element whose own background-color is transparent — a transparent <html>: <body>, whose background
+    // CSS draws over the whole canvas; else a <td> under a `tr:hover`
     // row, a wrapper whose only child carries the fill. First a chain of only-children with the element's box (±1px): the
     // first that paints lies ON TOP of the element (an ancestor's paint would be hidden under it); else the nearest ancestor
     // that paints, up to and including the frame root, when its border box holds the element's (±1px). A background-image
@@ -444,6 +492,15 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     };
     const paintedBy = (): PValue | null => {
       const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1;
+      // verify after write: a transparent <html> with no image of its own takes <body>'s background for the whole canvas
+      // (CSS backgrounds, "the canvas background"), whatever <body>'s own box is — unless either contains its paint or
+      // layout (CSS containment: then nothing propagates)
+      const contained = (e: PageElement): boolean => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
+      if (input.canvas && el === document.documentElement && document.body && !paintOf(el).image && !contained(el) && !contained(document.body)) {
+        const p = paintOf(document.body);
+        if (p.image) return null;
+        if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
+      }
       let cur = el, depth = 0;
       for (;;) {
         const kids = Array.from(cur.children);
@@ -601,7 +658,13 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         }
         case "width": case "height": case "x": case "y": {
           if (item.sharesWith !== null) { put(k, null, `shares the element of data-dt-node="${item.sharesWith}"; wrap the label in a tagged <span> to measure its box`); break; }
-          put(k, r2(k === "width" ? rect.w : k === "height" ? rect.h : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
+          // verify after write: <html> is the canvas — the document's scroll extent, at least the viewport, the size a
+          // whole-page capture gives its root (probe-capture.ts) — however short the page
+          const de = document.documentElement, canvas = input.canvas === true && el === de;
+          const w = canvas ? Math.max(rect.w, de.scrollWidth, de.clientWidth) : rect.w;
+          const h = canvas ? Math.max(rect.h, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) : rect.h;
+          // (the canvas starts at the document's origin, whatever margin <html> has)
+          put(k, r2(k === "width" ? w : k === "height" ? h : canvas ? 0 : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
         case "opacity": put(k, px(cs.getPropertyValue("opacity")), "no computed opacity"); break;
@@ -620,6 +683,12 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     // the computed text-transform of the text's owner (inherited) — the rendered string is `text` under it.
     // Optional (not a STYLE_KEY): absent when unreadable, never a null to explain.
     if (item.isText && !item.isPlaceholder) { const tt = typoCs.getPropertyValue("text-transform").trim(); if (tt) styles.textTransform = tt; }
+    if (input.capture) {
+      const tt = typoCs.getPropertyValue("text-transform").trim(), fs = typoCs.getPropertyValue("font-style").trim(), td = typoCs.getPropertyValue("text-decoration-line").trim();
+      if (tt) styles.textTransform = tt;
+      if (fs) styles.fontStyle = fs;
+      if (td) styles.textDecoration = td;
+    }
     return res;
   });
 }

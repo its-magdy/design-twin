@@ -74,7 +74,8 @@ const paints = (c: SizedCandidate): boolean => c.paints || (c.background.trim() 
  */
 export function resolveFrame(frame: { nodeId: string; w: number | null; h: number | null }, tagged: Candidate[], sized: SizedCandidate[], viewport: { w: number; h: number }, allowViewport: boolean): ResolvedFrame | null {
   const t = tagged.find((c) => c.dt === frame.nodeId && c.flags.box && c.flags.visible && !c.flags.inClosedDialog);
-  if (t) return { nodeId: frame.nodeId, selector: attrSelector(frame.nodeId), via: "tag", rect: t.rect, path: t.path };
+  // (a pair from the capture's page map, verify-probe --tags, is named by its path: the page carries no such attribute)
+  if (t) return { nodeId: frame.nodeId, selector: t.mapped ? t.path : attrSelector(frame.nodeId), via: "tag", rect: t.rect, path: t.path };
   if (frame.w !== null && frame.h !== null) {
     const fw = frame.w, fh = frame.h;
     const s = sized
@@ -164,14 +165,14 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
   const hits = pool.byTag.get(id) || [];
   if (hits.length) {
     const vis = hits.find(tagVisible) ?? (spec.drawnState !== undefined ? hits.find((c) => c.flags.box && !c.flags.inClosedDialog) : undefined);
-    if (vis) return { nodeId: id, matchedBy: "tag", selector: attrSelector(id), selectorCount: hits.length, path: vis.path, cand: vis };
+    if (vis) return { nodeId: id, matchedBy: "tag", selector: vis.mapped ? vis.path : attrSelector(id), selectorCount: hits.length, path: vis.path, cand: vis };
     // Hover-only content that is display:none at rest (`hidden group-hover:flex`): measured through a hover of
     // its nearest visible tagged ancestor (the row it appears on), never rejected as hidden.
     const first = hits.find((c) => !c.flags.inClosedDialog);
     if (spec.drawnState === "hover" && first) {
       for (const a of spec.ancestorIds || []) {
         const anc = (pool.byTag.get(a) || []).find((c) => tagVisible(c) && !c.flags.zeroSize);
-        if (anc) return { nodeId: id, matchedBy: "tag", selector: attrSelector(id), selectorCount: hits.length, path: first.path, cand: first, hoverVia: anc.path };
+        if (anc) return { nodeId: id, matchedBy: "tag", selector: first.mapped ? first.path : attrSelector(id), selectorCount: hits.length, path: first.path, cand: first, hoverVia: anc.path };
       }
     }
     return { nodeId: id, why: `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none rendered (${hiddenWhy(hits)})` };

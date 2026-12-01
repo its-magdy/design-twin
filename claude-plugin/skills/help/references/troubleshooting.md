@@ -151,6 +151,16 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   default. Nothing was changed, and the agent cannot turn it on: **ask the user to tick "Allow edits" in the
   Design Twin plugin window**, then retry the same call. The setting is saved for this user in every file, so
   remind them to untick it when they are done. Reads and exports work either way.
+- **`figma_write` returns `{pending: true, ticket}`** (or a dry run says `wouldWait: true`) → the write waits for the
+  designer's review in the plugin window: **Review each change first** is on (the default), or it edits a variable,
+  style or main component, or it would take the layers changed since their last approval over 25 (`waitReason` says
+  which). Call `figma_write {ticket}` again — not the ops — until it answers, and tell the user it waits for them; with
+  no call for 2 min the card is withdrawn. `{ticket, cancel: true}` withdraws it.
+- **`figma_write` returns "The designer rejected this write …", "Nobody applied or rejected this write …" or "This
+  write was withdrawn …"** → nothing was changed. On a rejection, act on the reason it quotes rather than resending
+  the same batch; otherwise ask the user to watch the plugin window, then send it again.
+- **"Another write is waiting for the designer's review …"** → one write waits at a time: finish the named ticket
+  (`figma_write {ticket}`, or `cancel: true`), then send the new batch.
 - **`stale-snapshot` / `unknown-freshness` from drift-lint** → the export in `design/export/` is older than
   24h (or has no `exportedAt`), so a "clean" result is against the snapshot, not the live file.
   Re-pull (`/designtwin:extract`). Tunable: `--max-age <hours>` / `DRIFT_MAX_AGE_HOURS`.

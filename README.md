@@ -137,8 +137,11 @@ to your tokens; build-screen reads both, and drift-lint checks the component map
   running. The plugin is not on Figma Community, by design: you import it once as a development plugin.
 - **Bun is required.** The CLI, the MCP server and the Claude Code plugin's scripts run on Bun 1.4.2 or later. Node
   alone won't run them.
-- **Writes are deliberately small.** `figma_write` creates a frame or text, sets a fill or sets text, and only after
-  you tick **Allow edits** in the plugin window.
+- **Writes are deliberately small.** `figma_write` creates screens and nodes, changes them, creates variables and
+  styles as one table and changes this file's own variables, styles and main components, from a fixed set of ops, and
+  only after you tick **Allow edits** in the plugin window. It moves and deletes layers within limits (never a locked one
+  or one inside an instance, and it never deletes a main component you made), and a delete of a layer it did not
+  create always waits for your review.
 - **Build checks vary by stack.** Web builds are measured node by node in Chromium. Native builds are rendered with
   the stack's own tools and compared as images. The generated Swift, Kotlin and Dart token files are not compiled in CI.
 
@@ -164,7 +167,9 @@ The repo ships **three products**, installed separately:
 
 The plugin exports the design, its variables and its assets to your project's `design/export/` as stack-neutral
 JSON. Claude Code skills then review the design, build it in your stack reusing your components and tokens, check
-the result against the design, and re-sync the code when the design changes.
+the result against the design, and re-sync the code when the design changes. Through the MCP server, the
+`design-in-figma` skill also works the other way: it composes screens in the Figma file from its own components and
+variables, and changes them.
 
 There are three ways to get a design out of Figma:
 
@@ -252,7 +257,9 @@ work the same way on those files.
 - **Big files are slow.** A whole-file pull of a large file can take many minutes (the default budget is 300 s, and
   900 s with `--all-pages`), so pull one screen or page at a time.
 - **Allow edits** is off by default and nothing on the bridge or MCP side can turn it on. Once ticked, it stays on for
-  every file until you untick it. `figma_write` runs no arbitrary code.
+  every file until you untick it. `figma_write` runs no arbitrary code. **Review each change first** (on by default) shows
+  each change in the plugin window first, to apply or reject (with a reason that goes back to Claude); even with it
+  off, a change to a variable, style or main component, or one past 25 layers since your last approval, still waits.
 - **Windows details.** The `dtwin serve` daemon runs over a named pipe with a token handshake there
   ([#61](https://github.com/its-magdy/design-twin/pull/61), closing [#12](https://github.com/its-magdy/design-twin/issues/12)).
   A few raw-socket daemon checks are POSIX-only and skipped on Windows CI.
@@ -316,6 +323,7 @@ Every command accepts `--help`. Unknown flags are rejected, not ignored.
 | `/designtwin:build-screen <screen>` | Build the screen in your stack |
 | `/designtwin:verify <screen>` | Rendered screen vs. design, per node |
 | `/designtwin:sync-design <screen>` | Patch built code after a design change |
+| `/designtwin:design-in-figma` | Make or change things in the Figma file through `figma_write` (needs the MCP server) |
 
 ### MCP tools
 
@@ -325,8 +333,12 @@ Registered as `designtwin`, so tools appear as `mcp__designtwin__<tool>`:
 `figma_export_selection`, `figma_export_url`, `figma_export_design_system`, `figma_write`. Two more read the export
 already on disk and need no Figma connection: `design_get_component` and `design_drift_lint`.
 
-`figma_write` applies a small set of safe ops (create a frame or text, set a fill, set text) and runs no arbitrary
-code. Pass `dryRun: true` to preview a batch. The plugin refuses every write until the user ticks **Allow edits**.
+`figma_write` applies a small set of safe ops (create a screen, or copy one with only its differences; a frame or text; change a node; set or clear a
+variable mode; change a local variable, style or main component once so everything using it follows) and runs no
+arbitrary code. Pass `dryRun: true` to preview a batch. The plugin refuses every write until the user ticks **Allow edits**,
+and a batch waits for the designer's review in the plugin window (always with **Review each change first** on, the
+default; a call returns `{pending, ticket}` after 45 s and the agent asks again with `figma_write {ticket}`). The
+`design-in-figma` skill says which op fits which job and carries the full grammar.
 
 Pass `writeToDisk: true` to the export tools for anything large. It's also the only way to get asset
 files through MCP.

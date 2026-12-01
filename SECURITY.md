@@ -26,7 +26,16 @@ its guarantees are especially welcome, for example:
 - the daemon socket being reachable by another user;
 - design content (layer names, text, annotations) being followed as instructions by the skills or tools;
 - a write to the Figma file through any path other than the MCP server's opt-in `figma_write`, or any write applied
-  while the plugin's **Allow edits** checkbox is off.
+  while the plugin's **Allow edits** checkbox is off, or one that waited for the designer's review (**Review
+  each change first**, or a forced wait) without their Apply or Keep;
+- the plugin running anything a write sent as code (every write is a row of a fixed, typed op table);
+- a `delete` that takes a layer the plugin session did not create without the designer's Apply (other than a keyed
+  re-send removing nodes of its own earlier result), a `move` or `delete` of a page, a locked layer or a layer inside
+  an instance, a `delete` of a main component the session did not create, or a source edit (`setVariable`, `setStyle`, a `patch` of a main component) changing a
+  variable, style or component that lives in another library file (a `createVariables` / `createStyles` table matches
+  only this file's own collections and styles by name, and makes a local one beside a library's);
+- a `treeFile` spec, or a `seedTokens` token file (a symbolic link leading out of it included), read from outside
+  the directory the MCP server runs in. A process that rewrites that directory while a file is read is out of scope.
 
 Out of scope: a malicious process already running as your user (it can read the token file), and issues in Figma,
 Claude Code or other third-party tools themselves — report those to their vendors.

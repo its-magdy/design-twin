@@ -902,11 +902,14 @@ console.log("asset identity (real render):");
     inlined: inlineIcon + photo(`data:image/png;base64,${png(10, 20, 30).toString("base64")}`),
     swapped: icon.replace("ICONFILE", "chevron-Qq1.svg") + photo("/static/other-Pp2.png"),
     rewritten: icon.replace("ICONFILE", "svgo-Rr3.svg") + '<div data-dt-node="70:3" style="width:40px;height:40px;background:url(/static/img_h1-Zz9.png)"></div>',
+    // one URL, content-negotiated: the browser's image request gets another photo, any other request the exported one
+    negotiated: icon.replace("ICONFILE", "arrow-B4dH4sH.svg") + photo("/static/negotiated.png"),
   };
   const served: Record<string, string | Buffer> = { "arrow-B4dH4sH.svg": files["arrow.svg"] ?? "", "chevron-Qq1.svg": files["chevron.svg"] ?? "", "img_h1-Zz9.png": files["img_h1.png"] ?? "", "other-Pp2.png": files["other-photo.png"] ?? "", "svgo-Rr3.svg": svg("M4 12l8-8 8 8") };
   const assetServer = http.createServer((req, res) => {
     const u = new URL(req.url || "/", "http://x");
-    const file = u.pathname.startsWith("/static/") ? served[u.pathname.slice(8)] : undefined;
+    const forImage = req.headers["sec-fetch-dest"] === "image";
+    const file = u.pathname === "/static/negotiated.png" ? (forImage ? files["other-photo.png"] : files["img_h1.png"]) : u.pathname.startsWith("/static/") ? served[u.pathname.slice(8)] : undefined;
     if (file !== undefined) { res.writeHead(200, { "content-type": u.pathname.endsWith(".svg") ? "image/svg+xml" : "image/png" }); res.end(file); return; }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(`<!doctype html><html><body style="margin:0"><div data-dt-node="70:1" style="width:400px;height:200px;display:flex;gap:8px;align-items:flex-start">${body[u.searchParams.get("v") ?? ""] ?? ""}</div></body></html>`);
@@ -937,8 +940,8 @@ console.log("asset identity (real render):");
   const wrong = (r: Record<string, unknown>): unknown[] => (Array.isArray(r.deltas) ? r.deltas.filter((d) => isJsonObject(d) && d.field === "asset identity") : []);
   const unverified = (r: Record<string, unknown>): unknown[] => (Array.isArray(r.unverifiable) ? r.unverifiable.filter((d) => isJsonObject(d) && d.field === "asset identity") : []);
   const eq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-  const reports = Object.fromEntries(await Promise.all(["renamed", "inlined", "swapped", "rewritten"].map(async (v) => [v, await judge(v)] as const)));
-  const { renamed = {}, inlined = {}, swapped = {}, rewritten = {} } = reports;
+  const reports = Object.fromEntries(await Promise.all(["renamed", "inlined", "swapped", "rewritten", "negotiated"].map(async (v) => [v, await judge(v)] as const)));
+  const { renamed = {}, inlined = {}, swapped = {}, rewritten = {}, negotiated = {} } = reports;
   for (const [v, r] of Object.entries(reports)) console.log(`  ${v}: verdict ${String(r.verdict)} · ${JSON.stringify(assetOf(r))}`);
   check("a bundler-renamed copy of the exported icon and an image fill's source: both verified, nothing against them", eq(assetOf(renamed), { verified: 2, wrong: 0, unverified: 0 }) && wrong(renamed).length === 0);
   check("an inline, recoloured <svg> without Figma's defs and a data: URL: both verified", eq(assetOf(inlined), { verified: 2, wrong: 0, unverified: 0 }) && wrong(inlined).length === 0);
@@ -947,6 +950,8 @@ console.log("asset identity (real render):");
     && wrong(swapped).some((d) => isJsonObject(d) && d.severity === "high" && d.expected === "assets/arrow.svg" && d.actual === "assets/chevron.svg"));
   check("an SVGO-rewritten icon and a CSS background: unverified with reasons, no delta, verdict not fail", eq(assetOf(rewritten), { verified: 0, wrong: 0, unverified: 2 }) && wrong(rewritten).length === 0
     && rewritten.verdict !== "fail" && unverified(rewritten).some((u) => isJsonObject(u) && /CSS background/.test(String(u.why))) && unverified(rewritten).some((u) => isJsonObject(u) && /matches no exported file/.test(String(u.why))));
+  check(`a content-negotiated image is judged by the bytes Chromium painted, not a separate request's: the other photo it drew is wrong (${JSON.stringify(assetOf(negotiated))})`,
+    eq(assetOf(negotiated), { verified: 1, wrong: 1, unverified: 0 }) && negotiated.verdict === "fail" && wrong(negotiated).some((d) => isJsonObject(d) && d.actual === "assets/other-photo.png"));
   const measuredText = fs.readFileSync(path.join(verifyDir, "inlined", "Panel__70_1.measured.json"), "utf8");
   check("the measured file records the identity, never the inline markup or a data: payload", !measuredText.includes('"markup"') && !measuredText.includes("base64,iVBOR"));
   assetServer.closeAllConnections(); assetServer.close();

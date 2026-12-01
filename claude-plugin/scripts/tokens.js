@@ -476,7 +476,8 @@ var SELF = fileURLToPath(import.meta.url);
 var shellQuote = (p) => /["$`\\!]/.test(p) ? `'${p.replaceAll("'", `'\\''`)}'` : `"${p}"`;
 var SCRIPT_RUNNER = "bun --no-install --no-env-file";
 var shellArg = (a) => /^[\w@%+=:,./-]+$/.test(a) ? a : shellQuote(a);
-var scriptCmd = (name) => `${SCRIPT_RUNNER} ${shellQuote(path.join(path.dirname(SELF), name + path.extname(SELF)))}`;
+var siblingScript = (name) => path.join(path.dirname(SELF), name + path.extname(SELF));
+var scriptCmd = (name) => `${SCRIPT_RUNNER} ${shellQuote(siblingScript(name))}`;
 function joinNegativeValues(argv, options) {
   const out = [];
   for (let i = 0; i < argv.length; i++) {
@@ -1658,6 +1659,7 @@ function buildTree(designSystem, warn, opts, pick, withExtensions, plan) {
       const setExt = {};
       if (opacity !== void 0) setExt.opacity = opacity;
       if (cls === "percent") setExt.unit = "percent";
+      if (v.type === "BOOLEAN") setExt.originalType = "boolean";
       if (Object.keys(setExt).length) leaf.$extensions = { "figma.com": setExt };
       node[leafKey] = leaf;
       continue;
@@ -1673,6 +1675,8 @@ function buildTree(designSystem, warn, opts, pick, withExtensions, plan) {
         if (mv !== null) modes[m] = mv;
       }
       ext.modes = modes;
+      const def = defaultModeName(v, ds.collections);
+      if (def !== void 0 && modes[def] !== void 0) ext.defaultMode = def;
     }
     if (modeKeys.length > 1 && modeKeys.some((m) => isComposed(values[m]))) {
       const byMode = nullProto();

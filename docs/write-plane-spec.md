@@ -1,0 +1,827 @@
+# Write plane — agreed design (ADR)
+
+Status: **accepted, partly built** (the four ops `figma_write` started with are the baseline this replaces; setting a
+node's variable mode by name, `setVariableMode` / `clearVariableMode`, is built; the tree spec, `createTree` — frames,
+auto-layout and text, placement, checked whole — is built; design-system references in it — instances of a named
+component with property values, variables, text styles, library imports under the consent gate — are built; patch by
+id — `patch` with one row per field, `move` and `delete` (of the session's own nodes at first; of any layer within limits since decision 24), the batch put back when an
+op fails (as far as it can be: not once Allow edits is turned off, and what stays, bar imported library items, is reported in `applied`), one undo per batch — is built; a spec from disk (`treeFile`) and a root `key` whose re-send updates the
+result in place and replies with only what changed are built; source edits — `setVariable` and `setStyle` on this
+file's own variables and paint, text and effect styles, a `patch` of a main component, a library's refused naming the
+library, and the dry run's count of what follows (`writeImpact`) — are built; clone and patch — a `createTree` node
+`clone` that copies an existing node with its own and its layers' differences (`edits`) — and repetition — an
+instance's `rows` table and the root's named `fragments` placed by `use` — are built; the designing skill
+(`claude-plugin/skills/design-in-figma/`, its grammar in `references/grammar.md`) and the docs for the write surface
+are built; starting from nothing — `createVariables` (a collection, its modes and every variable as one table, aliases
+included) and `createStyles` (paint, text and effect styles whose values name variables), a name the file has updated
+in place, both first in a batch so the specs and patches after them name what they make — is built; seeding them from
+code tokens — `seedTokens`, a project's `tokens.dtcg.json` or `tokens.resolver.json` read by the MCP server into those
+tables, modes included, the tokens it cannot map listed — is built; creating components — a `createTree` root of type
+`COMPONENT`, or `COMPONENT_SET` from a variant table, its TEXT, BOOLEAN and INSTANCE_SWAP properties declared and its
+layers wired to them, named by later specs and updated in place when its name is sent again — is built; images — a
+paint `{type: "image", file}` or `{type: "image", hash}` — are built; capturing a rendered page as a screen —
+`capture-page`, which writes a tree spec per viewport width and its images to disk for `treeFile` ops — is built; binding
+the capture to the file — a `createTree` op's `bind: true`, which binds raw values to the file's variables and text
+styles, and instances of the components the component map names, read in the write direction — is built; bulk patch
+by rule — `patchWhere`, a patch of every layer a rule matches within a scope, its dry run counting per page with a token
+the real run carries — is built; placement in a section, and a page or section a `createTree` makes (`section`,
+`createPage`, `createSection`) — is built; prototype interactions and flows — `setReactions`, a layer's reactions in
+the read form with destinations by exact name or id, and `setFlowStart` / `clearFlowStart` — are built; rich text — a
+TEXT node's or a patch's `runs` in the read form (decision 23) — is built; moving and deleting layers the agent did not
+create, within limits and with a delete of one always reviewed (decision 24), is built; checking a captured screen once
+written against the page it came from — `capture-page --verify`, the verify step's own expect, probe and compare
+(decision 25) — is built; raw SVG input — a tree spec node `{type: "SVG", svg | svgFile}` drawn by Figma's SVG import,
+its markup checked as untrusted (decision 12) — is built)
+Date: 2026-11-11
+
+This document records the design agreed for letting an agent write to a Figma file at the lowest token
+cost. It complements `ARCHITECTURE.md` (the read/write planes, the consent gate) and `SECURITY.md`.
+Where the two disagree once a step below lands, that step updates `ARCHITECTURE.md`.
+
+## Problem
+
+`figma_write` started with four ops (`createFrame`, `createText`, `setFill`, `setText`; the baseline). Every node is one op
+carrying a `parentId`, so a tree is built by create, read the id back, create the children. A screen costs
+a round trip per level and an op per node, colours are raw hex, and nothing can use a component, a
+variable or a style. The cost grows with the node count in both directions: ops out, ids back.
+
+## Scope
+
+In scope first: **compose new screens from the existing design system**, and **patch existing nodes**.
+Then, on the same pieces: **starting from a file with no design system** (create variables, styles and
+components), and **from an existing app to Figma** (capture a rendered page as a screen).
+
+### Starting from nothing
+
+A file with no components and no variables is the expensive case: every part is described node by node,
+and every value is raw. The route is never to draw screens from raw shapes. It is to get a small design
+system first, then compose from it by name:
+
+| Starting point | Route |
+|---|---|
+| A ready-made library can be enabled in the file | compose from it by name; nothing else is needed |
+| The project has tokens in code | `seedTokens` reads them (DTCG, or a DTCG resolver) into the variable and style tables, landed from disk at almost no token cost (built) |
+| Truly blank | create the variables and styles as one table, create a small kit of components once, then compose |
+
+A set of variables or styles is sent as one compact table, not an op each. A component is a tree spec
+marked as a component, with its properties declared. Both update in place when sent again.
+
+### From an existing app to Figma
+
+Someone has a working interface and no Figma file for it: an app an AI design tool generated, a
+prototype, their own product. The route is mechanical, so the model types none of the values:
+
+1. A script opens the running page, reads what was rendered with the probe the verify step already uses,
+   and writes a tree spec to disk. Flex and grid arrive as auto-layout, text as real text.
+2. `figma_write` lands the spec from disk. The result is faithful but plain: raw values, no components.
+
+As built (steps 1 and 2): `claude-plugin/scripts/capture-page.js` (`design-to-code/capture-page.ts`) opens a page URL
+in the project's own Playwright chromium, resolved and launched as the verify probe does (`probe-browser.ts`), at one
+or several `--width`s, each in a fresh context with the probe's init script; it waits for the load, the fonts, an
+optional `--ready` selector and a quiet DOM, and captures the whole document's height (or one `--root` element). A
+walker (`probe-capture.ts`) reads which elements show and their layout facts; the probe's reader (`measureElements`)
+every visual value; CDP says which font family Chromium drew each text with. The pure converter (`capture-spec.ts`)
+maps flex to auto-layout (a reversed direction reverses the children, stretch and grow become `alignSelf` and
+`grow`), a grid of one column or one row to a column or a row and one of several columns to a wrapping row of
+fixed-width cells (an irregular grid keeps its children's positions, noted); every such auto-layout is checked
+against where the page put the children (gap, padding, justify, alignment, Figma's line breaks, to the px) and one that
+does not reproduce them — a margin, `margin: auto`, a grid row taller than its items, a reversed flex wrapping onto
+several lines — is not written, its children keeping their x/y (counted as approximated); block flow to a frame whose children keep
+their x/y, absolute children of an auto-layout frame to `absolute: true`, an element of inline text to one TEXT
+(inline styles flattened, counted) and text beside blocks to a TEXT per run; borders and rings to strokes, radius,
+opacity and clipping as they are; an element with no paint and one child of its box collapses into it. A weight is
+named by Figma's common style names (400 italic is "Italic"); a font the file lacks is refused by the plugin's own
+check, which lists every missing font with the closest the file has, and is never swapped. Pictures the page loaded
+are saved as they are when Figma takes them, anything else (WebP, AVIF, SVG, an inline `<svg>`, a `<canvas>`) as a
+PNG of that element, under `design/capture/images/<sha256>.<ext>`, and painted by `file`. Each spec must pass the tree
+spec's own check before anything is written; one over 500 nodes or 40 levels, or pictures over all widths (one batch) past the
+32 MB batch cap, is refused (capture part of the page with `--root`). Its root is keyed `capture:<name>@<width>`, so
+a re-capture sent again updates the screen in place. The report (`<name>.capture.json`) lists every font up front and
+counts, with sample paths, what was dropped (shadows, gradients, pseudo-element content, transforms, filters: the
+tree spec has no effects) or approximated, and the ops to send (several widths: one batch, all or nothing).
+3. Values that equal a variable or style in the file are bound to it, and an element the component map
+   names arrives as an instance. The component map is used in the write direction: a code component and
+   its props resolve to the Figma component and its property values.
+
+As built (step 3): the ops `capture-page` prints carry `bind: true`. Before the batch's names resolve (and before a keyed
+re-send compares its spec with the last one), the plugin gathers the file's local colour and number variables — each
+by its collection's default mode, through its aliases, with its scopes — its local text styles, and what the create
+tables earlier in the batch make (`figma-plugin/src/bind.ts`), and the pure binder (`bridge/src/bind-values.ts`) rewrites
+every raw value equal to exactly one of them into the spec's own reference fields: a solid paint's colour
+(`fills[i].tokens.color`; a text's font colour through `tokens.fills`), the stroke colours (`tokens.strokes`, all or
+none), the gap, the wrapped tracks' gap, each padding side and the radius (`tokens.<field>`), and a text's font
+(`styles.text`, when family, style, size, line height, letter spacing, case and decoration all equal). A colour is equal
+by its 8-bit RGBA, a number within 0.01. A variable or style is named by its name when that is its alone in the file
+and the batch (so `seedTokens` and the capture land in one call, and the same batch sent again names each one as the
+first send did: a keyed re-send is unchanged), else by its id. Several equal: those whose scopes leave the field out go, then
+those whose name has no word for the field (when one has), then a variable another candidate aliases; still several,
+the value stays raw and the reply lists it (decision 15). Sizes, opacity, stroke weights and pictures are not bound, nor
+is a paint style (a tree spec has no fill style; a follow-up). The bound refs resolve through the same resolver as any
+written by hand, so the batch stays all or nothing and one undo step. The reply's `bind: {bound, instanced, unbound,
+ambiguous?}` replaces `unbound` (decision 20); a dry run a plugin answers carries the same counts.
+
+Instances: the capture's walker reads each element's code component — its `data-component` (`Export` or
+`module#Export`, props in `data-props`), else a React development build's fibers (the composite components whose only
+host node is the element, outermost first: one that renders several roots, a fragment, is never taken for one of them) — and the first one the component map names (`design/codeconnect.local.json`,
+or `--map`) is resolved in the write direction (`design-to-code/code-usage.ts` `figmaUsageOf`: enum values inverted, a
+boolean as it is, a `children` string from the rendered text, the `when` values of the one variantOverride whose code
+target is the element's and not the entry's own — a value decoded from a code prop the element passed wins, warned when
+they differ; a code prop the element does not pass reads back as the one option the read direction writes no code prop
+for — mapped to null, or the default with `omitDefault` — else it is left out; what cannot be read back is left at the
+component's default and warned). That element lands as an INSTANCE (by the entry's key, else id, else name) at its
+place and size, nothing inside it captured — an inline one too (it is never folded into the text around it), and a
+`--root` element the map names is that instance inside the keyed screen frame; a component the file lacks refuses the
+batch with candidates, as any name does. Slots (instance-swap properties) are not filled from code yet. Parts repeated with no component are
+listed in the report as candidate components, each written as a `COMPONENT` spec (a TEXT property per text that differs)
+for a `createTree` of its own; making one does not replace the captured copies — map it, then capture again.
+
+With tokens seeded from the code first, this is the whole route from an app to a design system plus its
+screens.
+
+## Decisions
+
+### How a write is expressed
+
+1. **Tree spec for creating.** One nested document describes a whole screen and lands in one call. It
+   carries no ids, no `parentId` and no references between ops.
+2. **Patch ops for changing.** Existing nodes are changed by id, through a typed op table.
+3. **No eval.** The plugin never runs code an agent sent. Every write is a row in a fixed, typed table.
+4. **Write is the inverse of read.** The spec uses the field names and the compact one-node-per-line form
+   of the read export, with defaults omitted. A field the read form has that a write cannot set is
+   refused by name, never dropped.
+5. **Design-system references are the default path.** A spec names a component (with its property
+   values), a variable or a text style; the plugin resolves the name against the file. A component or
+   variable key is accepted as exact. Raw values are accepted and counted in the reply as unbound.
+   Importing a library component or variable is itself a write, so it runs only under the consent gate.
+
+### The cheap route for each job
+
+| Job | Route | What it costs |
+|---|---|---|
+| New screen | tree spec with design-system references | one call |
+| Several similar screens | clone a node, send only the differences | the delta |
+| Fix one node | patch by id | one small op |
+| Same change on many screens or pages | one patch with a match rule and a scope | independent of the match count |
+| Colour or brand update | change the variable or style once | one op; Figma propagates |
+| Fault in a repeated part | patch the local main component once | one op; instances follow |
+| Wire screens into a prototype | `setReactions` on each layer that reacts, `setFlowStart` on a flow's first frame | one op per layer, after the screens exist |
+
+6. **Clone and patch.** A spec node may say "copy this node, with these overrides": `{clone: id, edits}`, the
+   node's own fields a patch of the copy and each edit a patch of one of its layers (by id, or a name unique in the
+   source). Built: `figma-plugin/src/clones.ts`.
+7. **Repetition.** An instance takes a table of per-row property values (`rows`, optionally with `columns`); a
+   fragment defined once in the spec (the root's `fragments`) is reused by name (`use`, with `edits`) for parts that
+   are not components. Both are expanded before the spec is checked (`bridge/src/tree-expand.ts`).
+8. **Bulk patch by rule.** A patch may select nodes by a rule (text equals, fill equals, uses a variable,
+   is an instance of, name matches) within a scope (selection, page, listed pages, file). Its dry run
+   answers with counts per page and a few samples, never the full match list. A real run above a
+   threshold must carry the token its dry run returned.
+
+   As built (#171): `{op: "patchWhere", where, scope?, set, token?}` (the pure check, words and token in
+   `bridge/src/rule-spec.ts`; the file side in `figma-plugin/src/rules.ts`). `where` holds any of `text` (a text's
+   characters equal), `fill` (a visible solid fill equal by its 8-bit channels and opacity), `variable` (bound to it,
+   directly), `instanceOf` (an instance of the component or its set) and `name` (`*` is any run of characters), all of
+   which must hold; `scope` is `"page"` (the current one, the default), `"file"`, `"selection"` or a list of pages. Layers
+   inside an instance, a main component or a set are never matched (patching the main component is the source edit). A
+   page, variable or component name resolves under decision 15: the variables are the file's own and those layers in scope
+   are bound to, the components those its instances in scope are of. The dry run's step is `match: {total, pages,
+   samples (3), token, needsToken}`; the token is the match count and a hash of the rule, scope, `set` and the sorted ids,
+   so it stands for this change on these layers. A real run over 25 matches (the review's layer limit) without it is
+   refused, as is one whose token no longer matches, one that matches nothing and one over 2000 matches. Each match then
+   resolves and applies as a patch by id (`patch.ts`): a misfit refuses the batch, counted with three named; each keeps
+   what it replaces, so the batch is put back whole and stays one undo step. The reply is `{matched, pages}`.
+9. **Source edits.** An existing local variable, local style or local main component may be changed; the
+   dry run reports how many nodes or instances follow. Anything that lives in another library file is
+   refused, with that file named.
+10. **Spec from disk.** `figma_write` takes the spec inline or as a path. A spec a script produced costs
+    no model tokens to send, and a corrected one is re-sent without retyping it. Writes stay on the MCP
+    server; the CLI gets no write command.
+11. **Re-send updates in place.** The spec root carries a key the plugin stores on the node. The same key
+    sent again updates the earlier result and reports only what changed. Each node a keyed spec builds is stamped
+    with the key and with its own node id: a copy the designer makes of one (Duplicate, copy and paste) carries the
+    stamp but not its own id, so it is the designer's, never matched to the spec nor removed by a re-send. A stamp an
+    earlier build left with no id cannot be told from such a copy: a re-send that drops it leaves it in place and lists
+    it in `notRemoved` (one it would build anew refuses the op), and stamps the ids on the nodes it keeps.
+12. **Images and icons.** An icon is a component instance. An image is a path on disk (the bridge reads
+    the bytes) or a reference to an image already in the file. Never base64 in a spec. As built, an image is a
+    paint in any `fills` (or a paint style's `paints`): `{type: "image", file}` or `{type: "image", hash}`. The MCP
+    server reads each file (inside its directory, by real path; PNG, JPEG or GIF by its bytes; ≤ 8 MB, ≤ 4096 px a
+    side; ≤ 32 MB a batch), rewrites the paint to carry the sha-256 of the bytes as `image`, and sends the bytes once
+    per image beside the ops; the plugin checks every `hash` with the rest of the batch, and makes the images only
+    when the batch runs: once it resolved and, if it waits for review, once it is approved (or previewed). A batch
+    refused or rejected first loads no image; one refused after an image loaded says so to the designer and the agent,
+    as does an op that failed and put its layers back, and a card's later refusal after a preview it put back.
+    The reply lists each made image's Figma hash for reuse. A crop, rotation and filters are not written yet.
+
+    As built (#177), a drawing that is no component of the file is an SVG node: `{type: "SVG", svg}` (the markup inline)
+    or `{type: "SVG", svgFile}` (an .svg file in the project, read by the MCP server as an image file is: inside its
+    directory, by real path; UTF-8; ≤ 1 MB), drawn by Figma's own SVG import (`figma.createNodeFromSvg`) as a frame of
+    vectors. The markup is untrusted input, checked whole before anything runs (`bridge/src/svg-spec.ts`, shared by the
+    server and the plugin): one `<svg>` document of well-formed XML (a small tokenizer: every value quoted, every element
+    closed), at most 262,144 characters and 5,000 elements (2,097,152 characters a batch), with no script, event handler,
+    `<foreignObject>`, `<image>` (a picture is an image paint), animation, DOCTYPE or entity, processing instruction
+    other than the leading `<?xml …?>`, link or `url()` to anything but an `#id` in the drawing (entities decoded first),
+    CSS `@import` or escape. The plugin never runs it: Figma's importer parses it. Its one `color` recolours every solid
+    fill and stroke of its vectors (each keeping its opacity; a text the markup holds keeps its own, its font being the
+    import's), bound to a colour variable by `tokens.color`; `box` (or a `fill` sizing)
+    scales it, every layer set to SCALE first. It is a leaf, never the root (an icon component is a COMPONENT root
+    holding one), and takes `propRefs.visible` inside a component. A keyed re-send stores a digest of the markup in place
+    of it (plugin data is capped at 100 kB), its layers stamped as the key's: the same markup is unchanged, new markup,
+    colour or size draws it anew. A patch does not change a drawing. A failure takes it and its layers back with the batch.
+13. **Placement.** The spec names a target page (the current one by default) and optionally a section on it, either
+    of which it may ask to make; the plugin places a new frame beside what is there without overlap. Explicit
+    coordinates are optional.
+
+    As built (#184): a `createTree` op's `page`, `section`, `createPage` and `createSection` (the pure check and the
+    dry run's words in `bridge/src/place-spec.ts`; the file side in `figma-plugin/src/places.ts`).
+    - **Names, never guesses (decision 15).** `page` and `section` are an exact name or id; a section is looked for on
+      the target page, nested ones included. A section given by id with no `page` is the one of that id wherever it is
+      in the file, its page then the op's (as every other id a write takes names a node on any page); the dry run says
+      it lands "on the page that holds it". A name that matches several is refused with their ids; one that matches
+      nothing is refused with its closest names and the field that would make it (a page or section given as an id is
+      not made: the refusal says what that id is instead — a section on another page, another kind of layer, or no layer;
+      a link's dash form, `6-2`, is still looked up as a name, and missing, is said the same way with its colon form to
+      send; a name past the batch's limit is not told to add the field either, nor one missing without it once the batch
+      makes the most it may — both are told to send it in another batch). Making is asked for, never inferred
+      from a miss: `createPage: true` makes the page when the file has no page of that name, `createSection: true` the
+      section when the page has none. A name the file has exactly once is used as it is — so the same batch sent again
+      lands where the first send did, and making stays all-or-nothing safe to repeat — and a name it has several of is
+      refused even with `create…` (which one is meant is not ours to pick).
+    - **Checked on the wire** (writeOpError, the dry run and the plugin alike): only a createTree carries `section`,
+      `createPage`, `createSection`; `createPage` needs `page`, `createSection` needs `section`; a name to make is not
+      blank, has no spaces at its ends (names match exactly) and does not read as a node id. A section name is never
+      blank. The dry run runs the wire check on every op, so an op the write refuses here is `invalid` in it too.
+    - **Once per batch.** A page or section to make is planned when the batch resolves, before anything runs: one per
+      page name, one per section name on its page. Every op of the batch that names it lands in that one, whether or
+      not that op asked to make it. A batch makes at most 10 pages and 25 sections (refused above that). It is made
+      when the first op landing there runs, so a batch that is refused or waits for review makes nothing.
+    - **Placing in a section.** The frame's `x`/`y` are the section's own (as Figma reads a section child's). Without
+      them it goes 100 px right of what the section holds (what each layer covers on the canvas, rotation included),
+      level with its top; when growing right would run the section into one of its neighbours, on a new row 100 px
+      below instead; in an empty section at 80 px from its edges. The section then grows — never shrinks, keeping its top-left — to hold the frame with that 80 px margin,
+      and so does each section around it. A section that still runs into a neighbour (explicit coordinates, or no row
+      that avoids it) is a `warning`, never a refusal: no existing layer is moved to make room. A new section is placed
+      on its page as a new frame is (right of everything, level with the topmost), then grows to hold its frames.
+      A computed `x` or `y` in a section is never less than the 80 px margin: a layer that covers past the section's
+      left or top edge (a turned one) does not pull the next frame, or the start of a new row, out with it.
+      Coordinates given left of or above the section's edge are kept as given (and the section's top-left stays), so
+      the frame sticks out; that is a `warning` too. The frame being built (hidden where Figma makes a new node until
+      it lands) is no neighbour of its section.
+    - **One coordinate given.** On a page or in a section, the one given is kept and the other is chosen so the frame
+      lands on no layer: only `y`, right of everything there; only `x`, level with the topmost when that overlaps
+      nothing, else 100 px below what is in its column (the band from `x` to `x` + its width). Neither refused nor
+      warned: the coordinate given is honoured and the promise of no overlap kept (both given: exactly there).
+    - **What the new frame covers counts too.** Placing it and growing its section measure the new frame as the layers
+      it goes beside are measured: what it will cover on the canvas, its turn included (a copy of a rotated layer keeps
+      the rotation). Its `x`/`y` are Figma's own (the turned corner), so a placed copy's box starts where the rules
+      above say, its `x`/`y` wherever that puts them; given coordinates are kept as given. A computed `x`/`y` is a
+      whole pixel: the nearer one, unless rounding would put the frame on a layer the spot was chosen clear of, or
+      start what it covers inside a section's margin — then the other, else left unrounded.
+    - **All or nothing (decision 14).** A made page and section are Changes on the batch's list, so a later failure
+      removes them, newest first, after the frames in them; a section's growth goes back with the frame that caused
+      it — each side only while it is still the size the batch gave it: a side the designer resized meanwhile (while a
+      preview was up, or while the batch awaited a font or an import) keeps their size, and the error says so (the
+      frame still counts as put back). It keeps it through every growth of that side the put-back takes back after: two
+      ops that grew the same section are undone newest first, and once the newer finds a side resized, the older leaves
+      it too (even when the designer set it to the size the older gave it), the side said once. A preview put back
+      that way (Put back, or a card that ends while previewing) ends its review, as any put-back that leaves something
+      does; the designer is told too, in the window and in Figma's toast, which side of which section was kept, at what
+      size. A page or section that holds a layer the batch did not make (the designer put one in while a preview was up)
+      is not removed: it stays with that layer, listed in `applied`, and the error says why (a layer the batch made,
+      even by another of its ops, is its own: moved into it, it goes with it, unless it holds the designer's). A frame the
+      designer deleted while the batch ran, with nothing put back after ("Allow edits" off), is said to have gone, but the
+      section it grew stays the size it gave it, and that is said too (never "none of it stays"), to the agent and, in
+      the window and Figma's toast, to the designer (never "nothing changed"); a preview put back so (Put back, or a
+      Reject) could not all go back, and ends its review as above. With "Allow edits" left on, the growth goes back
+      with the frame. A page that is the
+      current one when it goes is left first (the current page is not undo history); after that wait, its layers and
+      "Allow edits" are checked again before it is removed, and it stays (listed as kept) when either has changed. A file in a Starter-plan team
+      holds at most 3 pages (Figma's limit for team files; drafts are not held to it): Figma refuses a fourth, which is
+      only known when it is made, and the batch is then put back like any op Figma refuses.
+    - **One undo step (decision 16).** Making a page or section and resizing a section are ordinary plugin edits
+      inside the batch's commitUndo pair (seen live: one Undo takes back a batch that made a page, a section on it and
+      a frame in that; the harness pins the one checkpoint pair).
+    - **A keyed re-send stays where its result is.** `page` and `section` must be absent or the result's; an update
+      neither moves its result nor makes a page or section for it (a re-send into a section its result is not in is
+      refused, and nothing is made; the refusal says how to reach the result: leave `section` out (`createSection` with
+      it), or name the result's section and, when it is on another page, that page — only the page when the op already
+      names its section; its section's id instead when either name would match more than one, or its section's name
+      looks like an id, sent with no `createSection`. One naming another page is told to leave out `page` and every other placement field it has).
+    - **Reply, dry run, card.** The op that made a page or section names it (`pageCreated`, `sectionCreated`: ids);
+      a page or section the file had is not named. The dry run says where the frame lands ("in section 'Payment' (made
+      when the page has none) on page 'Checkout' (made when the file has none)", "the section grows if needed"); it reads
+      no file, so whether the page and section exist is answered when applied. The review card says "lands in section
+      'Payment' on page 'Checkout'", "in a new section …", "on a new page …"; Show me pans to where it lands, except on a
+      page still to make — worked out by the write's own placing code, over the whole batch in order: each op is placed
+      beside what the ops before it will land, in the sections they make (where the write will put them) or grow, and
+      beside what they resize, move or make on a page or in a section: a keyed re-send's new `x`/`y` and sides, a
+      patch's `box` (a side either leaves out stays as the ops before it left it), a `move` (the node keeps its `x`/`y` in its new parent, as Figma keeps them), a legacy
+      `createFrame` (at 0,0, its size or Figma's 100). A legacy `createText` is not counted (its size is its font's,
+      known only once built), nor a `delete` (deletes run after every other op); a keyed re-send of a component set
+      without a size of its own is counted at its size now. It uses the size the write will measure where that is
+      known before the build: each side the spec gives (`box`, else `layout.width` / `layout.height`; a component set
+      with neither and no auto-layout, the one column its variants are laid out in, 20 px around and between), else a
+      copy's source's size and turn, else a new frame's 100 (a hugging side's
+      size is known only once built, so a hugging frame's Show me can be off). A section's growth is said in the card only as "the section grows if needed" in Details; it is
+      not counted toward the review's layer limit (a container growing to hold the new frame, not a change to a layer).
+    - Not built: moving or resizing an existing section beyond growing it, a section's fills or other fields, page
+      dividers, ordering the new page among the others (it is appended), and re-placing a keyed result when the spec
+      grows it inside a section (the section is grown only for a new frame).
+
+### Safety
+
+14. **All or nothing, as far as the plugin can put things back.** Everything is checked before the file is touched:
+    names resolve, fonts exist, parents exist. A new tree is built to the side and attached only when complete. A patch
+    batch keeps the old values and restores them when a later op fails — best effort: nothing is put back once the
+    designer turns Allow edits off mid-batch, a restore can fail for one change, an imported library item and a deleted
+    node stay. `applied` lists the changes not put back and the deletes already run, not the imported items (a batch
+    that fails while importing has an empty `applied`). A refusal whose put-back failed for one change says what stays,
+    never that nothing was changed. A node the designer deleted counts as missing even when Figma still hands it back by
+    id. A deleted main component is kept, soft-deleted, for its instances and an undo, and is not always `removed` (seen
+    live: one deleted after a preview still resolved and passed a `removed` check, though no page showed it). So every
+    lookup a write makes counts a node only when it is in the document: not `removed`, and its parent chain climbs to
+    the document node. A node with no parent, or under a removed one, is no node, so a write approved after its target
+    was deleted is refused, not applied to it. The batch holds what it resolved, and the file can change at any await
+    after (an image being made, an import, a font load, a text style being set), so each op checks the node it holds
+    again before it reads it at all, and after each of its own awaits: one deleted by then fails the op with the error
+    its lookup would have given, and the batch is put back. A tree or a keyed re-send checks its page, and each frame it
+    builds into, the same way, so it never builds into one that has gone; once its last await is done it checks every
+    node it made or keeps, so it never lands or reports a layer that went meanwhile. A keyed re-send's removals run
+    after the batch's last awaits (the orphan counts) and are checked again right before the first one: a layer the
+    designer put in a node about to go refuses them. The resolve before the first op holds nodes across awaits too (a
+    page load, a font load); one gone by then is refused as missing with the rest. (A removed node's handle reads only
+    its `id`, `removed` and `type`; Figma throws on reading anything else, so the check comes first.) An op that fails
+    partway puts back what it already did, a keyed re-send's reorder included, so a refusal that says nothing changed is
+    true. A failed build whose remove() Figma refuses leaves its layers in the file: those are listed in `applied` and
+    said not to be put back, never "nothing changed". An op that holds several targets in turn (a rule's matches, a
+    keyed re-send's new subtrees, a copy's patched layers, a component two instances name, the components a rule's
+    instances are of) checks each again once the last target's awaits are done, so target N never goes unnoticed at
+    target N+1's await. A failed build takes back every layer it made, not only its root: a child Figma would not
+    append, or one the designer moved out meanwhile (a layer of a copy included), is not below the root. It never takes
+    back a layer it did not make: a layer it made that now holds one of the designer's (moved into it meanwhile) stays,
+    with theirs in it as they left it, listed in `applied` and said not to be put back. What the batch made is decided
+    for the whole batch: a layer one op made, moved into another's meanwhile, goes back with it. Not once Allow edits is
+    off: the plugin puts nothing back then, so a build that fails takes back only its own layers, and an earlier op's
+    layer moved into it stays, with the layer that holds it. A put-back refused for what a layer held is tried again
+    once the older changes went back (one may have moved the designer's layer out), so what the reply says stays, and
+    why, is the file as the put-back left it. Allow edits turned off before that second try: the layer is counted with
+    what stays because the put-back stopped, never given a reason the file may no longer bear out. A keyed copy marks as
+    the key's only the layers it made, never one of the designer's moved into it: a re-send that drops the copy refuses
+    for that layer rather than removing it. A change to a layer the designer deleted while the batch ran, before its
+    put-back or at any put-back's await (its own, or a later one's: decided once all are done), went with that layer:
+    nothing of it is in the file, so it is neither listed in `applied`, nor said to be put back, nor said not to be, and
+    the reply (a rejected preview's too) says it went with the layer. A preview whose layers all went says nothing of it
+    was put back, never that it was; the card's Put back says so too, and a refusal after it still says what went with a
+    deleted layer, even one whose own put-back could not all go back. A layer the batch made is gone as it was before
+    the batch, and what else its build made or set (a layer moved out of it, a key's index entry) is still put back. A
+    change that made layers, every one of them gone by the end of the put-back (taken back with a layer of the batch
+    that held it, or deleted), is as it was before the batch: never listed in `applied`, nor said to stay or not to be
+    put back; with nothing put back (Allow edits already off), the reply says it was deleted. A node a keyed re-send
+    removes that has left the document by then is neither removed nor counted. A rule's `instanceOf` names a
+    soft-deleted main component an instance still has only by its exact id or key, never by its name, and a variant's
+    set is the one it is in once every instance's lookup is done. A library component is the one exception: it has no
+    parent by design, and is found (to make an instance of it; changing it is refused as the library's).
+15. **Never guess a name.** A name that matches nothing, or more than one thing, refuses the whole write
+    before anything runs, listing every bad name with up to three candidates.
+16. **One undo per batch.** Figma ends an undo step at each addComponentProperty, editComponentProperty and
+    deleteComponentProperty call, the call included (seen live), and a plugin cannot merge steps. A batch that declares,
+    edits or deletes component properties is therefore split: it still runs in op order (reordering it to make the
+    first Undo take back all it shows changed what the batch does), each press takes back the part after the previous
+    property call, and a new component still being built when a step ended is left hidden. The reply says so: `undoSteps` (the property
+    calls, plus one if the batch changed the file after the last) and `undoNote`.
+17. **Limited destruction.** Create anywhere; overwrite properties of existing nodes; delete and reparent existing
+    layers within the limits of decision 24 (the first build took only nodes created in the same session).
+18. **Consent.** "Allow edits" stays the master switch: with it off a batch is refused before it is ever reviewed. On top
+    of it the designer reviews the agent's writes in the plugin window (`figma-plugin/src/review.ts`). As built (#174):
+    - **The card** lists the batch in plain words, grouped: "30 layers: radius 6 → 20, opacity 100% → 80%", "Variable
+      'color/accent': #3b82f6 → #16a34a — 40 layers follow", "New frame 'Settings card', 320 wide, height hugs content —
+      lands right of the existing frames". Old → new values, with a colour swatch for a colour; no node ids, no
+      schematic (a rendered before/after picture is decision 26). The lines come from `bridge/src/review-card.ts` (pure) over what the plugin reads of the
+      resolved batch (`figma-plugin/src/review-reads.ts`: names, current values, followers, landing spot); the dry run's
+      `change` sentences (`commands.ts` `reviewLines`) sit behind a collapsed **Details**. The card says why the batch
+      waited. **Show me** on a line selects and zooms to its layers (or pans to where a new frame lands), **Show all**
+      to every line's; selection and viewport are not undo history, so neither adds an undo step. Apply, or Reject with
+      an optional reason that goes back to the agent (`refused: "rejected"`, `reason`).
+    - **Preview on canvas**, offered for a source edit or a batch over the layer limit by itself (and #171's bulk change
+      by rule): the batch is applied as it would be on Apply and the card turns to **Keep** / **Put back**. Keep leaves it
+      as an applied write; Put back restores it (the put-back a failed batch uses) and the card waits again. Every action
+      on a card runs after the one before it, and the window enables its buttons only when the main thread says where
+      the card is, so a Put back clicked while the preview is still landing is done, not dropped. Limits: a preview is in
+      the file, so everyone in it sees it (the card says so); a preview that is put back leaves **two** undo entries (the
+      preview, then the put-back — a Cmd-Z after Put back brings the preview back; a plugin cannot drop a step); not
+      offered when the batch deletes or re-sends a keyed tree, which cannot be put back; and if the plugin window
+      closes or Figma reloads while a preview is up, nothing can put it back — it stays as applied. A card that ends
+      while previewing (withdrawn, expired, out of time) puts the preview back first, unless "Allow edits" was turned
+      off, after which the plugin changes nothing and the reply lists the preview as applied.
+    - **When a write waits** (`bridge/src/review-policy.ts`, pure): "Review each change first" is ticked — on when
+      never set, saved per user, set only from the window — or, whatever the box says, the batch edits a source
+      (setVariable, setStyle, a patch of a main component or a layer in one — a legacy `setFill` / `setText` of one,
+      or a `createFrame` / `createText` made inside one, too — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
+      has a value other than the one it holds: a change other layers follow), or it is a
+      bulk change by rule (a `patchWhere` sets `bulkByRule`), or it deletes a layer this plugin session did not create
+      (decision 24), or the existing layers changed since the
+      designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a delete:
+      every layer it takes, an instance as one; a keyed
+      re-send: each layer of its earlier result whose fields change, that changes place among its frame's children, or
+      that it removes) plus the layers and instances that follow its source edits, each once; layers this plugin
+      session created do not count. The count is per plugin session and goes back to 0 when the designer approves a
+      batch or keeps a preview. The dry run reports `wouldWait` and `waitReason` (and `waitingTicket` when one waits)
+      by the same rule over what it can see (a keyed re-send's count, `changedLayers`, is the plugin's, planned against
+      the spec as sent). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
+      and the batch is refused when their token is not the one the card was built from.
+    - **How the agent waits — a ticket the plugin owns.** MCP clients built on the TypeScript SDK time a tool call out
+      at 60 s by default, so one call holds at most 45 s from when it arrived (the MCP server sends what is left of it
+      after reading files; `REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for
+      tests, within 0…50 s): then the plugin answers `{pending, ticket, why, waited, note}` and keeps the card up.
+      `figma_write {ticket}` sends `writeTicket`, which the plugin answers with the result once there is one, or
+      pending again after the hold; `{ticket, cancel: true}` withdraws it (card down, nothing applied, a preview put
+      back), answered within the same hold: when the card is busy longer (an approved batch applying, a preview being
+      put back) it answers pending, and the next `{ticket}` gets the outcome (an approved batch already running is not
+      withdrawn: its result is the outcome). The server answers `{cancelled: true}` only when the withdrawal took; a
+      ticket that had ended another way answers that end, an unanswered one refused `unreviewed` with `unreviewed`:
+      `withdrawn`, `expired` or `timed-out`. `dryRun` with a ticket is refused before the plugin is asked. Finished outcomes are kept a while (the newest 20, 30 min), so a repeat answers at once, and an MCP server
+      restart loses nothing. A card whose ticket is not asked about within 2 min of its last pending answer ends
+      "withdrawn — the agent stopped waiting"; no card stays up longer than 15 min. One waiting card at a time: a second
+      batch is refused at once, naming the waiting ticket (`refused: "waiting"`), and a Figma toast tells the designer
+      it was refused; the waiting card stays as it is. A late poll gets a refusal that says
+      nothing changed. `figma_status` reports the last write's outcome (`lastFigmaWrite`), including one the designer
+      answered after the agent stopped asking (`unseen`). A card going up also shows a Figma toast and takes down a
+      stale red one. Closing the plugin window or reloading Figma drops a waiting card, applying nothing.
+
+### Cost control
+
+19. **One tool.** `figma_write` stays the single write tool with a short schema. The grammar lives in a
+    skill reference that loads only when an agent is about to write. As built, the grammar is
+    `claude-plugin/skills/design-in-figma/references/grammar.md`, which that skill reads before a first write. The
+    tool's description is the op names with a line each, the dry-run rule and a pointer to that reference (its size is
+    `toolDefinition` in `test/write-cost/baseline.json`); the input schema is unchanged. A client without the skill
+    learns the rest from the refusals, which name each offending field by path.
+20. **Small replies.** A write answers with the root id, counts, and failures and warnings only. Ids come
+    back only for nodes the spec gave a handle. No tree and no screenshot by default; the outline read of
+    the new root is the check.
+21. **A measured budget.** A fixture suite measures total tokens (spec out, reply in, verify and fix
+    rounds) and round trips for each job in the table above, against the fake plugin, with the four-op
+    path as the baseline. It is `test/write-cost.test.ts` (`bun test/write-cost.test.ts`); the recorded numbers are in
+    `test/write-cost/baseline.json`, and a new route is added to `test/write-cost/routes.ts`. Its seventh job is a new
+    screen and the fix round its check leads to; its eighth starts from nothing (a token table, then a screen bound to
+    it); its ninth (`create-components` / `blank-file`) starts from a blank file: 7 colour tokens in light and dark, a
+    5-component kit (two icons, a 4-variant Button set with TEXT, BOOLEAN and INSTANCE_SWAP properties, an Input, a
+    Card), then a sign-up screen of their instances — recorded at 4 calls, 7 ops, about 2,171 tokens (1,023 out, 1,148
+    in; the replies' `undoSteps` / `undoNote` count toward the input). Its tenth (`capture-page`) lands one captured
+    page: a generic 39-node dashboard captured at 1280 px with three images (`test/fixtures/capture/sample`, the
+    converter's output from a committed capture), sent by `treeFile` — recorded at 1 call, 1 op, about 184 tokens
+    (28 out, 156 in), against 6 calls, 39 ops and about 2,184 tokens for the four-op route typing it node by node
+    (which cannot place its images). Its eleventh (`capture-bind`) is the whole route from an app: the project's 9 code tokens
+    (`test/fixtures/capture/bind/tokens.dtcg.json`: 6 colours, one an alias, 2 spacings, a radius) seeded, then a captured
+    9-node settings panel with two instances of the file's Button landed with `bind: true` — one call with both ops,
+    recorded at 1 call, 2 ops, about 196 tokens (43 out, 153 in; the reply binds 13 values and leaves 10 raw), against 5
+    calls, 9 ops and about 698 tokens for the four-op route typing it node by node (no variables, no instances). Adding
+    `bind` to `figma_write`'s schema and description took `toolDefinition` from 1,229 to 1,257. The same change on many
+    screens (`rule-patch` / `same-change-many`: one footer text on 12 screens across 3 pages) is one `patchWhere` call —
+    recorded at 1 call, 1 op, about 46 tokens (34 out, 12 in), against 14 calls, 12 ops and about 5,894 tokens for the
+    four-op route (a page list, an outline per screen, then the setText ops), and the op does not grow with the matches. The
+    way a run over 25 matches goes (`rule-patch-token`: the dry run, then the run carrying its token) is recorded on the
+    same job at 2 calls, 1 op, about 519 tokens (78 out, 441 in: the dry run's preview and `match`).
+    Adding `patchWhere` to the schema and description took `toolDefinition` from 1,287 to 1,400; adding `section`,
+    `createPage` and `createSection` (#184) took it to 1,449; the three prototype ops and their `reactions` field (#183)
+    took it to 1,533.
+
+### Prototype
+
+22. **Prototype interactions and flows.** A screen's links are written in the read export's own form, after the
+    screens exist: a tree spec carries no ids and no references between ops (decision 1), so a reaction inside a
+    `createTree` is refused, pointing at the op below, and the reply's `handles` give the ids to wire.
+
+    As built (#183): `{op: "setReactions", nodeId, reactions}` and `{op: "setFlowStart", nodeId, name}` /
+    `{op: "clearFlowStart", nodeId}`. The pure check and the words are in `bridge/src/reaction-spec.ts`; the file side is
+    in `figma-plugin/src/reactions.ts`.
+    - **The read form, replaced whole.** `reactions` is `prototype.ts`'s list: a `trigger` (`on_click` when absent;
+      hover, press, `after_timeout` with `timeout`, mouse enter, leave, up and down with `delay` (both seconds, as
+      Figma's plugin API takes them and the read writes them: seen live, a timeout of 2 shows as 2000 ms in the
+      Prototype panel; a transition's `duration` is seconds too), `on_key_down`
+      with `keyCodes` and `device`) and its `actions` (1–10): `back`, `close`, `url` (`url`, `openInNewTab`), and `node`
+      (`destination` / `destinationId`, `navigation` navigate | swap | overlay | scroll_to | change_to, `transition`, the
+      reset flags, `overlayOffset`). A reaction read from a file passes as it is (both destination fields, and a preset
+      easing's curve, which is accepted and not written), except what a write refuses by name: a reaction with no actions, a node action with no destination, a key trigger with no key codes, and the
+      kinds not written yet. A mouse enter or leave is written with Figma's current hover behaviour (the read does not
+      say which version a reaction used). The list replaces the layer's reactions, as Figma's
+      `setReactionsAsync` does; `[]` removes them, and at most 50 go in one op. A field of another trigger or action
+      kind is refused, never dropped. Figma's defaults fill what is left out: ease out, 0.3 s, no transition (instant).
+    - **Destinations, never guessed (decision 15).** An exact id (`destinationId`, or `destination` when it reads as one)
+      or a name exactly one candidate has, the candidates depending on `navigation`:
+      - navigate, swap and overlay: frames, components and instances at the top of the layer's page, or directly in a
+        section on it. Figma's prototype links frames of one page.
+      - scroll_to: other layers inside the layer's own top frame (for a layer of a variant, that variant).
+      - change_to: the variants of the set the layer is a variant of, or is inside.
+
+      Several candidates refuse the batch with their ids, none with the closest names. An id that is the wrong kind is
+      told why: on another page, inside a frame, not a variant. An id and a name that disagree are refused. All of it is
+      resolved before anything runs, every problem listed at once, and each destination is checked again right before
+      the op runs. A destination a `delete` of the same batch removes, a keyed re-send drops, or a `move` puts elsewhere is refused. An `overlayOffset` needs an overlay
+      frame set to Manual position.
+    - **Flows.** `setFlowStart` puts the frame, which must be at the top of its page or in a section, on its page's
+      `flowStartingPoints`. A frame already there keeps its place and gets the new name. A name another frame's flow
+      has on that page is refused. `clearFlowStart` removes the frame's flow, and is refused for a frame that starts
+      none. The flow ops of a batch are resolved in order against the page's list as the ones before leave it (a clear
+      frees a name for a later set; two frames given one name are refused before anything runs), and applied to the
+      list as it is when each runs.
+    - **All or nothing, one undo step (decisions 14, 16).** Each op keeps what it replaces (the layer's reactions, the
+      page's list) and is put back with the batch. Both are ordinary plugin edits inside the batch's commitUndo pair.
+      A layer deleted during the await of setReactionsAsync fails the op as missing.
+    - **Review (decision 18).** A layer that is not the session's own counts toward the review's layer limit. The card
+      reads "Layer 'Sign in': prototype none → on click → go to 'Details' (dissolve 300 ms); after 1.5 s → back" and
+      "Frame 'Home': flow start none → 'Main'", with destinations by the names the file has. The dry run says the
+      same in a sentence, and that the destinations are checked when applied.
+    - **Seen live.** Figma refuses the typings' `deprecatedVersion` on a mouse enter or leave trigger (so it is never
+      sent: a hover is written with the current behaviour) and an `on_drag` trigger (refused by name). A page with no
+      flow gets one ("Flow 1", at the layer's top frame) with its first connection: the reply names it (`flowAdded`)
+      and the op's put-back removes it. Only that flow is the op's (the page had none, and it starts at the layer's own
+      frame); one another editor adds meanwhile is never taken back. A flow op's put-back undoes only its own frame's
+      entry, and only while it is what the op wrote. One Undo takes back a batch of reactions and flow changes.
+    - Not built, each refused by name: `on_drag`, actions that set a variable or a variable mode, conditionals, media actions and
+      triggers. A frame's overlay settings (`overlay`: position, background, close on click outside) are read-only to
+      plugins in Figma's API, so they stay as the designer sets them.
+
+### Rich text
+
+23. **Mixed formatting inside one text, in the read's form.** A TEXT node of a tree spec, and a patch's `set`, take the
+    read export's `runs` (`TextRun`): each run's characters and what differs on them. Joined, they are the text, so `text`
+    may be left out beside them (given, it must equal them). A uniform text takes the read's node-level `href`, `list`
+    and `indent` instead.
+
+    As built (#186): the pure check, the paragraph rule and the run summary are in `bridge/src/tree-spec.ts`
+    (`runsShape`, `runFieldProblems`, `runProblems`, `runParagraphs`, `runSummary`; a patch uses the same, `patch-spec.ts`); the file side is
+    `figma-plugin/src/text-runs.ts`.
+    - **Fields.** A run's `font` (family, weight, size, colour, line height, letter spacing, case, decoration, axes) is
+      over the node's: a family or weight left out is the node's. Its letter spacing, case and decoration are the
+      run's whole, as the read writes them (each left out at its default): one a run with a `font` leaves out is the
+      default (over a text style, the style's decoration, or none when the run's
+      `textStyleOverrides` names `text_decoration`, as the read marks a cleared underline), not the node's, since the read's node `font` is its first
+      run's; a run with no `font` keeps the node's. The node-wide font fields are refused on a run by
+      name, pointing at the node's `font`. `href` is a URL; `list` (`ordered` | `unordered`) and `indent` are a
+      paragraph's (a blank line too), so the runs with characters in one paragraph must agree on them (a line break,
+      and a run that is only one, is its paragraph's); `indent` may stand without `list`, as the read writes it. Seen
+      live: a list item's level starts at 1 (none, 0 and 1 render alike; 2 nests it), an `indent` with no list is kept
+      but shows no offset, and a line break ending a text inside a list makes an empty last item.
+      `textStyle` names a text style for the run; `tokens.fills` binds its colour to one
+      variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing, indent and wrap.
+      `weightValue`, `fontStyle: "italic"` and `textStyleOverrides` are accepted and set nothing (they follow the run's
+      font; italic is in the style name `weight` gives). Every bad field of every run is listed at once. A text wired to a
+      component property (`propRefs.characters`) cannot have runs.
+    - **Over a text style.** A styled range in Figma differs from its style only by overrides. Seen live (#186): a
+      plugin's range decoration and link keep the range in its style (TEXT_DECORATION, HYPERLINK overrides), and a paint
+      is no style's; a range font set from a plugin (a weight, an italic) takes the range out of its style (no
+      SEMANTIC_WEIGHT override, unlike ⌘B in the editor), as a size does. So over a text style (the run's own, or the
+      node's `styles.text`) a run sets its `decoration` and colour, and its `weight` (a font of the style's family) when
+      it differs from the style's, which takes those characters out of the style — the reply warns, naming the text and
+      run, and points at a run `textStyle` with that weight to stay in the design system. The other font fields are
+      accepted, not set, and warned about, as the node's are (decision 5). Figma keeps override marks once made: a style
+      set again, or a value set back, leaves them. `decoration: "none"` (runs only) clears a decoration. The node's
+      `textStyleOverrides`, which the read writes, is accepted and sets nothing.
+    - **Order.** The characters and the node's font, then the node's text style, then each run's text style, then each
+      run's fields, then each paragraph's list and nesting. A run's own font is loaded with the batch's fonts, so a font
+      the file does not have refuses the batch before anything runs; a weight over a text style is loaded when it
+      applies (the style's family is only known then), and one the family lacks fails the op, which is put back.
+    - **Put back.** A patched text is kept run by run before (keepText). On a styled run a decoration or link the batch
+      changed is set back even without an override mark (Figma keeps the style through them); a weight or size is set
+      back only under the override the run had, since setting one would take the run out of its style.
+    - **Patch.** A patch's `runs` replace the text whole: the characters take the first character's formatting (as
+      Figma's `characters` does), then the runs apply over it (or over its text style). A link, list or nesting the old
+      text had is cleared first: the runs say all of them. A run with a `font` says its letter spacing, case and
+      decoration whole (one left out is the default, or the style's decoration), so the first character's do not carry
+      onto it; a run with no `font` keeps them, and `decoration: "none"` clears one. A run's font is loaded and its axes checked before the batch
+      runs, as a tree spec's are. Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
+      are warned about. The text is kept run by run before (keepText), so a later failure puts its old formatting back.
+    - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one whose `font` did.
+      The `text` beside `runs` is not compared (it is the runs joined); the words of a uniform link or list are, and
+      a change of them alone is patched in place (the characters keep the first character's link and list).
+    - **Review.** A patch's row shows the new characters and the number of runs.
+
+### Destruction
+
+24. **Moving and deleting what the agent did not create (#178).** `move` and `delete` name any layer of the file, not
+    only one this plugin session created. Moving is reversible, so it is treated as a patch; deleting is the one change a
+    batch's put-back cannot undo, so it is held to the designer's review.
+
+    As built (#178): the rules are in `figma-plugin/src/structure.ts`, what a delete takes once the batch's moves have run
+    (`layersDeletedWith`, `existingDeleteCount`) there too, and the session's list (`layersTaken`) in
+    `figma-plugin/src/session.ts`.
+    - **Refused before anything runs**, every problem listed (decision 15's way):
+      - a page or the document (a write moves and deletes layers only);
+      - a layer inside an instance: its layers are its main component's (hide it with a patch `hidden: true`, or change
+        the main component); an instance itself moves and deletes whole, as one layer;
+      - a locked layer, one inside a locked layer, and a move into one: Figma's lock is the designer's "leave this
+        alone", and it does not stop a plugin, so the write keeps it; a delete of a layer that holds a locked one, too;
+      - a delete of a main component, a component set or a variant this session did not create, or of a layer that
+        holds one: its instances would be left pointing at a deleted component (Figma keeps it soft-deleted, decision
+        14). Moving one is allowed: its instances follow it anywhere;
+      - a variant moved out of its set, and any layer moved into a set from outside it: a set's variants come from its
+        variant table (a re-send of the set's spec); reordering a variant within its set is allowed;
+      - a section moved into anything but a page or another section;
+      - deletes that take more than 500 layers this session did not create in one batch (`DELETE_LAYER_LIMIT`, counted
+        once each, an instance as one, as the batch's moves will leave the tree: a layer moved out first is not
+        counted): a wrong id must not empty a page. Delete fewer at a time, or in Figma.
+
+      What a delete takes is checked up front as the batch's moves will leave the tree (only a move can put a locked
+      layer or the designer's component below a node), and always again right before the deletes run: a main component
+      moved out of a frame, then the frame deleted, in one batch, is allowed. A move's own place (what its new parent
+      holds) is checked up front when no earlier op could change it, else right before it runs. Two deletes where one
+      takes the other's node are refused, in either order. Every delete, and the batch's limit, is checked once
+      more after every other op has landed and before the first delete runs, so a delete never fails while the batch can
+      still be put back whole.
+    - **Review (decision 18).** A batch whose deletes take a layer this session did not create always waits, whatever
+      "Review each change first" says, as a source edit does: "it deletes 4 existing layers (only Undo in Figma brings
+      them back)". The decision is made from the resolved deletes themselves, not from what the card could read. Its
+      line reads "Deletes 'Old screen' and the 3 layers inside it (4 existing layers) — cannot be put back from here;
+      only Undo in Figma brings it back". Every layer a delete takes counts toward the layer limit (the session's own
+      left out), and a move counts its one layer. A move is never forced to wait by itself, except one into, out of or within a main component
+      (any layer below one, not a set's variants reordered): that changes its instances, so it is a source edit, as a
+      patch of a layer in one is ("Main component 'Button': moves 'Icon' into 'Row' — 12 layers follow"). Put back, such
+      a move returns the layer, but not overrides the instances had on it. A move between two main components counts
+      both components' instances, each once; a delete of a layer inside a main component is a source edit too.
+      A batch that did not wait (its deletes took only the session's layers when it resolved) is checked again right
+      before the deletes: a layer of the designer's put inside a node about to go while the batch ran refuses it, and
+      the batch is put back. A move's checks that no op can change (the node, a locked or instance parent, a set, a
+      section) are made up front always. No preview is offered (a
+      delete cannot be put back). A delete of only the session's own layers does not wait. On Apply the batch is resolved
+      again, as every approved batch is; a layer the designer added inside the deleted one while the card was up goes
+      with it.
+    - **Put back (decision 14).** Unchanged: a move is a Change put back with the batch, deletes run last, after the
+      batch's last await (a keyed re-send's count of the instances its removals orphan) and every check made after it,
+      the keyed removals' included: a change the designer makes at that await refuses the batch before anything that
+      cannot be brought back runs. One Figma
+      refuses partway through the deletes leaves the ones before it gone; the error says so and that the designer's
+      Cmd-Z in Figma takes back the whole batch, deletes included (one undo step, decision 16).
+    - **Dry run.** The plugin's `writeImpact` answers the batch's moves and deletes against the file as it is, resolved
+      as the real write resolves them (the batch's limit, and an op naming a node a delete of the batch removes,
+      included): the refusal (`refusedByFile`), and a delete's `deletes: {layers, existing}`, counted after the batch's
+      moves, as the card and the limit count it. `wouldWait` counts a delete by its `existing`; one
+      no plugin counted is taken as one existing layer, so the dry run never says a delete goes straight through that
+      the plugin would hold.
+    - **Cost.** A delete is `{op: "delete", nodeId}` and a move `{op: "move", nodeId, parentId, index?}`, whatever the
+      layer holds; the reply is one `{id, deleted: true}` or `{id, parentId}` row each. The tool's description grew from
+      1,533 to 1,557 tokens (`toolDefinition`).
+    - A `createTree` that lands in a section the batch deletes is refused up front.
+    - Not built: deleting or moving a page; a delete that keeps the layer's children; telling the agent which prototype
+      links point at a deleted frame (Figma leaves them pointing at nothing); refusing a delete whose node the designer
+      added layers to while the card was up.
+25. **Verify after write, against code (#179).** The check of decision 20 is the outline read of the new root: it says
+    what landed, not whether it matches the code it came from. A screen that came from code (a captured page) is checked
+    against that code with the compare the verify step already has — not a second one: `verify-screen --expect` on the
+    written root's export, `verify-probe` on the page, `verify-screen --compare` — with the file as the design and the page
+    as the build. The outline read stays the first look; this is the check behind it, run when the agent (or the
+    user) wants to know the screen is the page.
+
+    As built (#179):
+    - **Each layer is matched to the element it was made from, never guessed.** The probe matches an untagged page by
+      text and, with `--position`, by box; a read states no `x`/`y` for a child of an auto-layout frame, so most frames of
+      a captured screen had no match. So every capture writes, beside each width's spec, its page map
+      (`<name>@<width>.paths.json`, `design-to-code/capture-verify.ts`): the spec's shape, each node with the page path of
+      its element (`capture-spec.ts` `paths`; null for a text that is no element of its own), and how the page was opened
+      (url, `--root`, `--ready`, the viewport). The written screen's export has the same shape (createTree builds the
+      spec's nodes in order) and the file's ids, so `tagsFor` pairs them; with `verify-probe --tags` the probe's collect
+      pass (`probe-page.ts` `collectCandidates` `pathTags`) treats each paired element as tagged with its layer's id, and
+      the match and the compare run unchanged: every paired layer is matched by its tag, reported by its page path.
+      Nothing is set on the page, so its CSS and scripts never see the pairing, and an attribute of the page naming one
+      of the paired ids (a leftover of another build) is not read. The measured file's notes say the pairs came from the
+      page map, not the code; the foreign-tag census and the behaviour units' fingerprint read the page's own attributes,
+      as before. A paired layer whose path names no element now (the page changed since the capture) is not looked for by
+      text or position: it is not measured, and the check is no pass ("capture again"). The designed interactions are not
+      driven in a capture check (the drive finds openers by the page's own attributes, which may name another build's
+      layers): any the designer added in Figma read as not probed.
+    - **What the shapes no longer agree on is not paired**, and said so: where a layer's kind, a frame's name or the
+      number of children differs (the designer added, removed, retyped, renamed or moved a layer since), that subtree is
+      left to the probe's own rules and counted on both sides ("not paired: 3 layer(s) of the file, 2 of the capture …
+      the spec has 2 layers inside, the file 3"), and the check is no pass whatever the compare says (exit 1): a layer the
+      file no longer has leaves no row in the expectation to fail. Two siblings of the same kind and name swapped are not
+      told apart. An instance's own layers are its component's: never paired. The check's own verdict is written beside
+      the page map (`<name>@<width>.verify.json`: the verdict, the compare's verdict for the paired layers and its
+      report, the counts and where the shapes part) and is its first line (`PASS` / `NOT A PASS`); the compare's
+      headline follows as `compare: …`.
+    - **The document's root is the canvas.** A whole-page capture's root is the document (`<html>`, at the page's
+      origin), its scroll extent and at least the viewport. For such a capture (the tags file's `document`) the probe
+      measures `<html>` so (`probe-page.ts` `canvas`): at the document's origin whatever margin `<html>` has (the frame's
+      rect, the root's own x/y and the visual capture's window alike), its size as the capture's walker sizes the
+      document, and a transparent `<html>` with no image painted by
+      `<body>`'s background when CSS propagates it there (not when either contains its paint or layout). A design→code
+      check is measured as before, and so is a `--root` capture's root — that element, `<html>` included.
+    - **What Figma computed for itself is not graded as designed** (found live): `--verify` runs `--expect` with
+      `--capture`, which lists as not comparable an inferred layout's gap and padding (a frame the capture wrote without
+      auto-layout, whose layout Figma reads off the children — `padding: [0, 0, 446, 0]` on a page root with spare height;
+      the children's positions are compared instead) and grades a hugging text by its ink width (renderBox, the text-ink
+      tolerance), as a fixed-width text already is: Figma sizes the box with its own font metrics (212 px against
+      Chromium's 210.83 for a 28 px heading). And the probe measures a captured text by the family Chromium drew it with
+      (`probe-fonts.ts`, the capture's own reading): a CSS family the browser lacks is drawn with another, the capture
+      writes that one, and the page shows it (Arial drawn as Liberation Sans on Linux). A design→code check grades all
+      three as before.
+    - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:
+      true}`, whose index names the screen file): `capture-page --verify <export>`. It finds the capture by the root's
+      name (`<name> @<width>`; `--name` and `--width` when renamed, `--url` when the page has moved), writes the tags
+      beside the page map (inside the project on disk), runs the three scripts and prints its verdict line (how the
+      layers were paired), the probe's match counts and the compare's headline (its notes left out); the compare's report
+      is the verify set's, `<out>/verify/<Layer>__<id>.report.json` (default `design/capture/verify/`): never in
+      `design/verify`, where a plan's verify reports are found, since it covers only the paired layers and can say pass
+      where the check does not. Its exit is 0 when it passes, 1 when not, or the
+      step's that stopped it. It writes nothing to Figma.
+    - **Cost.** Nothing goes through `figma_write`: the export is written to disk and the check's answer is about ten
+      lines. The schema and the tool's description are unchanged.
+    - Not built: checking a screen the agent composed from code by hand (no page map pairs its layers; the probe's own
+      text and position rules apply when the verify step is run on it directly); a check after every write by default;
+      fixing what the compare finds (the agent patches the layers the report names, or captures again).
+
+### Review picture
+
+26. **A rendered before/after picture (#180).** The card's words say what changes; for what is hard to judge from words
+    the designer sees it drawn. A picture is drawn only from the file as it is — a plugin cannot draw a change it has not
+    made — so the "after" of a change exists only once it is in the file. The picture therefore rides on **Preview on
+    canvas** (decision 18), which already puts the batch in the file on the designer's click, and on nothing else: it
+    adds no write, no undo step and no put-back of its own. The one kind of change shown without a preview is the one a
+    preview cannot take: what a delete (or a keyed re-send's removal) takes away, drawn as it is now.
+
+    Rejected: drawing an after for every card by applying the batch, drawing it and putting it back unasked (the file
+    changes before the designer approved anything, everyone in it sees it, every card leaves two undo entries, and a
+    window closed mid-drawing leaves the change applied); offering a preview for every batch so any card can get a
+    picture (the same costs, for the small batches whose old → new words already say enough); a before alone for every
+    card (an export on every card, for a picture of what the canvas already shows).
+
+    As built (#180): the pure half (which screens, the scale, the limits, the words where there is no picture) is
+    `bridge/src/review-picture.ts`; finding the screens and drawing them, `figma-plugin/src/review-picture.ts`; when they
+    are drawn, `figma-plugin/src/review.ts`.
+    - **What is pictured: screens.** A changed layer is drawn as the screen it is on, the top layer holding it on its page
+      or in its section, so the change is seen in place. A scrolling page (more than 3 times as tall as wide) is drawn
+      by the largest layer within it that holds the change and is not. The layers counted are every existing layer the
+      batch changes (a source edit's: every following layer) and the layer each move lands in, not only the ones Show me
+      selects (it keeps 200 a line), each looked up once, for at most 4 s in all; the screens holding the most of them
+      come first, at most 4, and the rest are counted ("+26 more not pictured"). A layer moved onto a page or into a
+      section is a screen of its own after the move, so it is pictured as one before it too, counted once as itself,
+      never for the screen it leaves.
+    - **A preview is drawn twice.** When the designer clicks Preview on canvas, the before is drawn inside the preview's
+      own run, right before the batch applies (the card says "Drawing the before picture…"). Once the card shows Keep /
+      Put back, the same screens are drawn again as the preview landed, as an action of the card's own: Keep and Put back
+      are live while it draws, and a click stops it from starting another export (exportAsync cannot be cancelled), so
+      an after never shows the file put back. A preview not yet on the canvas when an answer, a withdrawal or an
+      expiry is queued is not put there: the before stops; the preview's run asks again once the batch has resolved and
+      before every change it makes to the file (the "Allow edits" check each op already makes, again after a new text's
+      font loads, and before each image made or library item imported), and stops there. What it did is put back as for
+      any failed batch (a create table made before an import included; "Allow edits" is still on, so this is no
+      edits-off refusal), and a run that leaves nothing — refused on the way (a layer the designer deleted meanwhile), or
+      stopped and its put-back whole (no change kept, no part the designer changed since left as they made it, nothing a
+      deleted layer grew) — counts as not run: the card ends as asked, not as a failed preview; anything else is said as a failed preview's result. Each side is
+      a row per screen, Before | After. A new frame has no before ("New — not in the file before"); its screen is added
+      after the ones the before found. Only a screen the preview made is called new; one it did not make that the before
+      missed says "Not drawn before the preview". Each preview's after belongs to it: one still queued when a second
+      preview has begun draws nothing. The pair stays after Put
+      back, titled as previewed: Apply resolves the batch again against the file as it is then, so the picture is what
+      the preview was, not a promise. A second preview draws a new pair.
+    - **What goes.** A card that offers no preview because the batch deletes layers or a keyed re-send removes them draws
+      each delete's layer (the deletes first, then the removals; at most 4, the rest counted) as it is now when the card
+      opens, its after "Deleted — only Undo in Figma brings it back" ("Removed by the re-send"). It is drawn beside the
+      card's actions, never before them: an Apply or Reject is not held up, and once the window is told the card ended
+      (an Apply says so before the batch has run) nothing more of it is drawn or posted.
+    - **Limits.** Each layer is exported to fit 560×800 px (shown at half that) by the size it draws at (its render
+      bounds when Figma has them: a line's stroke, a shadow), never more than twice its size. One side stops starting
+      exports after 8 s, and keeps no picture that would take it past 8 MB; what is left says it is over the limit.
+      exportAsync cannot be cancelled, so the drawing waits on one export (or its page loading) at most 4 s, and stops
+      waiting within 50 ms once the card moves on (a Put back clicked): the export left running is dropped when it ends,
+      and the Put back is not held up by it. Every lookup the picture makes (the before's scan, the after's look for what
+      the preview made or moved, each layer before it is drawn) is waited on the same way; one that runs out of time
+      says the limit, never that the layer is gone. A side's waits (lookups, page loads, exports, the before's scan and the after's look included) share its 8 s, and the after's
+      look for what the preview made or moved has one 4 s limit in all: what it has not found by then is not looked for. Each layer is looked up again right before it is drawn, and again once its
+      page is loaded: one the designer deleted meanwhile says "Not in the file any more", a hidden one
+      "Hidden", one with no area "Too small to draw", one Figma refuses "Figma could not draw it"; a layer on another page
+      is drawn once its page is loaded, without switching pages.
+    - **The window closing mid-drawing** leaves nothing behind: drawing reads only. A preview already in the file then
+      stays as applied, as decision 18 says; one whose before was still being drawn had not been applied yet.
+    - **In the window** the picture sits below the card's buttons, so it never pushes Apply, Keep or Put back out of
+      view, and scrolls with the window. The card says nothing changes until Apply only while it waits: not while a
+      preview is on the canvas, being put back, or applied (found live).
+    - **Cost.** The PNGs go from the plugin's main thread to its window only, through `postMessage` (shown through
+      `blob:` URLs, freed when the picture is replaced or the card ends). Nothing reaches the agent: the reply, the
+      ticket and the tool's description are unchanged, so the write-cost baseline is too.
+    - Not built: a picture for a card that offers no preview and deletes nothing (its words, Show me and the canvas
+      say it); a larger view of one picture; an after picture for a write that did not wait.
+
+## Build order
+
+Each piece is its own pull request into the write-plane base branch and is usable on its own. Pieces in
+one wave can be built in parallel.
+
+1. The measurement suite and its baseline; the tree spec (frames, auto-layout, text, placement, all or
+   nothing).
+2. Design-system references; patch by id with one undo per batch; a plain approve/reject card; spec from
+   disk with stable keys and re-send updating in place. Checked against live Figma before wave 3.
+3. Source edits; clone and patch with repetition; the designing skill and the docs. The review prototype
+   runs alongside.
+4. Starting from nothing: create variables and styles; seed them from code tokens; create components.
+5. From an existing app to Figma: images; capture a rendered page as a screen; bind the capture to the
+   file's variables and components.
+6. Bulk patch by rule, with the dry-run token, once the review prototype has answered.
+
+Starting from nothing comes before bulk patch because its chain of dependencies is the longest. All of it
+is new TypeScript on the current op table, the consent gate and the whole-batch check.
+
+## Out of scope for now
+
+Nothing listed. (Deleting or moving nodes the agent did not create is built: decision 24; verify after write against
+code, for a captured page, is built: decision 25; raw SVG input is built: decision 12; a rendered before/after picture
+in review is built: decision 26.)

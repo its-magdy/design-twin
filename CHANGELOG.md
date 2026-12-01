@@ -21,9 +21,271 @@ list of merged PRs.
   300-node screen fits in one Read. MCP results are compact too. The first pull after upgrading rewrites every export
   file, so a committed `design/export/` shows one large diff. The inline limit now counts compact JSON's token density:
   the default stays 48,000 characters, and a lowered `MAX_MCP_OUTPUT_TOKENS` allows fewer characters per token.
+- Each `figma_write` call is now its own Cmd-Z step in Figma. Before, one Cmd-Z undid every write since the plugin
+  started. A failed write no longer ends with an empty "0 earlier op(s) ... NOT rolled back" list, and one whose mode
+  changes were put back lists them.
+- A `figma_write` batch is now put back when an op fails: everything the batch already did is put back (values
+  restored, created nodes removed, moved nodes returned) and listed as `restored`, as far as it can be (not once Allow
+  edits is turned off mid-batch; what stays, bar imported library items, is listed in `applied`). Before, only variable-mode
+  changes and `createTree` trees were put back; `createFrame`, `createText`, `setFill` and `setText` stayed applied.
+  `figma_write`'s definition grew from 1,184 to 1,304 estimated tokens.
 
 ### Added
 
+- The review card draws a change. **Preview on canvas** now pictures each changed screen before and as it landed, side
+  by side (up to 4 screens, the rest counted; a new frame shows no before), and the pair stays on the card after **Put
+  back**. A card for a delete, which cannot be previewed, pictures what it takes away. Drawing only reads the file, adds
+  no undo step, and never holds up Apply or Reject. Pictures appear only in the plugin window, never in the agent's reply.
+- `figma_write` can draw SVG: a `createTree` node `{type: "SVG", svg}` (the markup) or `{type: "SVG", svgFile}` (an .svg
+  file in the project, read by the MCP server) lands as Figma's own SVG import of it, inside a frame or a component (an
+  icon component is a `COMPONENT` holding one). `color` recolours the whole drawing, `tokens.color` binds it to a colour
+  variable, and `box` scales it. The markup is checked before anything runs: a script, an event handler, foreign
+  content, a picture, an entity, or a link or `url()` that leaves the drawing refuses the batch, by path. A keyed re-send
+  redraws it only when its markup, colour or size changed.
+- `capture-page --verify <export>` checks a captured screen, once written to Figma and read back to disk, against the
+  page it came from, with the verify step's own expect, probe and compare: each layer is matched to the element it was
+  made from (every capture now writes a page map, `<name>@<width>.paths.json`, beside its spec), and the compare's
+  verdict and report say what differs. A layer added, removed or renamed in the file since is said, and the check is then
+  no pass. `verify-probe` takes `--tags` for it.
+
+- `figma_write`'s `move` and `delete` now take any layer of the file, not only one the plugin session created. A
+  delete that takes a layer the session did not create always waits for the designer's review, whatever "Review each
+  change first" says: the card says how many layers go and how many are theirs, and only the designer's Undo in Figma
+  brings them back. Refused before anything runs: a page, a layer inside an instance, a locked layer (or a move into
+  one, or a delete of a layer holding one), a delete of a main component, set or variant the session did not create
+  (or a layer holding one), a variant moved out of its set or a layer moved into a set, a section moved into a frame,
+  and deletes taking more than 500 of the designer's layers in one batch. A move is put back if a later op fails, as
+  before; one into, out of or within a main component waits for review like a source edit. A dry run a plugin answers gives each delete's `deletes: {layers, existing}` and any refusal the file gives,
+  and its `wouldWait` holds a delete of existing layers. `figma_write`'s definition grew from 1,533 to 1,557 estimated
+  tokens.
+- `figma_write` can write mixed formatting inside one text: a `createTree` TEXT node, or a `patch`, takes `runs` in the
+  read export's own form — bold or coloured words, a size or case on a few characters, links (`href`), ordered and
+  unordered lists with nesting, a run's own text style, and a run's colour bound to a variable. A run's family or
+  weight left out is the text's; its letter spacing, case or decoration left out is the default, as the read writes
+  runs (a run with no `font` keeps the text's). Over a text style a run sets its decoration, colour and link and keeps the style; a
+  different weight is set too, but Figma takes those characters out of the style, and the reply says so. A uniform
+  text takes `href`, `list` and `indent` on the node. The read's own echo fields (italic, numeric weight, style
+  overrides) are accepted and set nothing, so most text read from a file can be sent back. Runs of one paragraph must agree
+  on its list, a run font the file does not have refuses the batch before anything runs, and a patch's runs are put
+  back with the text's old formatting when a later op fails. Links to layers (`linkNode`), paint styles on a run and
+  per-run paragraph spacing are not written yet.
+
+- `figma_write` can wire screens into a prototype. `setReactions` (`nodeId`, `reactions`) replaces a layer's
+  interactions with a list in the read export's `reactions` form: a trigger (click, hover, press, after a
+  timeout, a mouse event, a key) and its actions (back, close the overlay, open a URL, or go to a node: navigate,
+  open or swap an overlay, scroll to a layer, change a variant), with a transition. A destination is given by exact
+  name or id, and resolved before anything runs: none or several refuse the batch, with the closest names or the ids.
+  `setFlowStart` (`nodeId`, `name`) makes a top frame the start of a flow, and renames it when sent again;
+  `clearFlowStart` removes it. Each is put back when a later op of the batch fails, and the review card says the
+  change in plain words. Variable, conditional and media actions are not written yet. A frame's overlay position and
+  background stay as set in Figma, because plugins can only read them.
+
+- A `createTree` can give a new feature its own page or section in one call: `section` lands the frame inside a section
+  of its page (a section id with no `page` finds it on whatever page holds it), and `createPage: true` /
+  `createSection: true` make the page or section when the file has none of that name (one it has is used, so the same
+  batch sent again lands in the same place). In a section the frame goes beside what it holds without overlap, or on a
+  new row when the section would run into a neighbour, never closer to its edge than its margin, and the section grows
+  to fit. Coordinates you give are kept; when they put the frame past the section's left or top edge, the reply warns
+  that it sticks out (a section grows only right and down). In review, Show me pans to where each frame of the batch
+  will land, counting what the ops before it land, resize, move or make. A name that matches nothing or several things is refused before anything runs,
+  and what the batch made is put back if a later op fails (a section you resized after the batch grew it keeps your
+  size, however many of its ops grew it, and the reply says so; after a preview, the plugin window and Figma's toast
+  say it too; a page or section the batch made goes back even when you moved another of its frames into it; if you
+  delete one of its frames and then turn "Allow edits" off, while it runs or while its preview is put back, the reply,
+  the plugin window and Figma's toast say the frame went and the section it grew keeps its new size, never that nothing
+  changed).
+  `figma_write`'s definition grew from 1,400 to 1,449 estimated tokens.
+- One `figma_write` op changes every layer that matches a rule: `patchWhere {where, scope?, set, token?}`. The rule is
+  any of text equals, fill equals, uses a variable, is an instance of a component, and name matches (`*` for any run),
+  all of which must hold; the scope is the selection, the current page, listed pages or the whole file. Its dry run
+  answers with counts per page, three samples and a token; a run over 25 matches must carry the token, and is refused
+  when the matches changed since. It always waits for the designer's review (one card line with Show me), is counted
+  again on Apply, and runs as one undo step, put back whole if it fails. Changing one footer text on 12 screens across
+  3 pages costs one call and about 46 tokens, against 14 calls and about 5,900 tokens op by op.
+- A captured page now lands bound to the Figma file's design system. A `createTree` op takes `bind: true`: before the
+  batch runs, the plugin binds every raw colour, gap, padding side, corner radius and text font in the spec that equals
+  exactly one of the file's variables (in its collection's default mode, through aliases) or text styles — or one a
+  `seedTokens` / create table earlier in the same batch makes — to it. When several match, the variable whose scopes
+  allow the field wins, then the one whose name fits the field (`bg`, `text`, `border`, `space`, `radius`, …), then the
+  semantic alias over the primitive it names; still several, the value stays raw and the reply lists it. The reply's
+  `bind: {bound, instanced, unbound, ambiguous?}` replaces `unbound`, and a dry run with the plugin connected shows the
+  same counts. `capture-page` prints its ops with `bind: true` (`--no-bind` leaves it off), and an element the
+  component map names — by `data-component` (with `data-props`), or the component a React development build rendered
+  it with — lands as an instance of the map's Figma component with its props read back through the map (`--map`
+  names the map; `--no-instances` turns this off). The report lists the instances by component, the code components the
+  map does not name, and candidate components: parts repeated with no component, each written as a `COMPONENT` spec
+  ready to send. Paint styles are not bound, and instance slots are not filled from code yet. The write-cost suite
+  records the whole route (seed the tokens, land the capture bound): one call and about 196 tokens.
+- The Claude Code plugin ships `scripts/capture-page.js`, which captures a rendered page as a Figma screen: it opens a
+  page URL (a dev server, a deployed page or an HTML file) in the project's own Playwright chromium at one or several
+  viewport widths, reads what rendered with the probe the verify step uses, and writes a tree spec per width, its
+  images and a report under `design/capture/`, then prints the `figma_write` ops that land them by `treeFile` (several
+  widths in one batch, all or nothing). The model types no node. Flex and grid become auto-layout, block layout keeps
+  each child's position, text is real text in the font the browser drew it with (a font the file lacks refuses the
+  batch, naming it, and is never swapped), and pictures land as image fills (a format Figma does not take, an inline
+  SVG or a canvas as a PNG of the element). The result has raw values only, no components or variables. Shadows,
+  gradients, `::before`/`::after` content, transforms and filters are not written; the report counts them. A capture
+  over 500 nodes is refused with a hint to capture part of the page with `--root`; `--check` says whether Playwright
+  and chromium are usable. The design-in-figma skill has a "Capture a page" section, and the write-cost suite records a
+  capture job: one captured 39-node screen costs one call and about 184 tokens, against about 2,184 typed node by node.
+- `figma_write` can paint images. Any `fills` (a `createTree` node, a patch's `set.fills`, a paint style's `paints`)
+  takes `{type: "image", file}` (a PNG, JPEG or GIF in the project) or `{type: "image", hash}` (an image the file
+  already has), with `scaleMode` `fill`, `fit` or `tile`, a tile's `scale` and `opacity`. The MCP server reads each file
+  as safely as a token file (inside its directory by real path, a regular file, at most 8 MB), tells the format by its
+  bytes, refuses one over 4096 px a side, and sends each image's bytes once beside the ops (at most 32 MB a batch); an
+  image's bytes, a `data:` URI or a URL in a spec are refused. The plugin makes every image and checks every `hash`
+  before anything runs, so a bad one refuses the batch whole; the reply lists each image it made with its Figma hash
+  (`images`), and the dry run reads the files and says what each is. A keyed re-send of an unchanged file changes
+  nothing. A crop, rotation and filters are not written yet.
+- `figma_write` can create components: a `createTree` root with `type: "COMPONENT"` makes a local main component, and
+  `type: "COMPONENT_SET"` a set of variants from a table (`variant`, `columns`, one row of values per variant with
+  optional per-variant fields and `edits`). The root's `props` declares TEXT, BOOLEAN and INSTANCE_SWAP properties and
+  `propRefs` wires the layers inside to them. A later spec uses the component by name (and can swap an instance's
+  nested icon by name); sending the same name again updates it in place, so its instances follow — properties added,
+  edited or deleted to match, and variants paired with the old ones by a row's `handle`, then exact name, then order,
+  so a changed value or a column added, renamed or dropped renames them in place; only a dropped row's variant is
+  removed, and the reply and the dry run warn how many instances it leaves without a main component. A wired layer's
+  `text` or `hidden` must match its property's default (change the default instead), and `__proto__` cannot name a
+  property or a variant column. All or nothing, like every write; one made by hand, or a component
+  the same batch makes, is refused. A batch is one undo step, except that Figma ends a step at each component property
+  declared, edited or deleted (the call included); the reply's `undoSteps` and `undoNote` say how many presses
+  take a batch back (a new component still being built when a step ended is left hidden). The dry run's target for a component root says "new component" or "new component set". The write-cost suite records a blank-file job: tokens, a small kit, then one
+  screen.
+- `figma_write` can seed those tables from the project's code tokens: `seedTokens {file, collection?}` names a
+  `tokens.dtcg.json` or a `tokens.resolver.json` (with its set and context files), and the MCP server reads it into
+  `createVariables` and `createStyles` ops in its place, so no token value passes through the model and the dry run,
+  the checks and the one-undo write are the tables' own. A resolver's sets are collections and its modifiers' contexts
+  their modes (the default first); a `tokens.dtcg.json`'s modes come from `$extensions["figma.com"].modes`, one
+  collection per set of modes (numbered when two would share a name), the default first: tokens.dtcg.json now records
+  it as `$extensions["figma.com"].defaultMode`, and a file without it gives the mode whose value is the `$value`. Names are the path joined with `/`, `{a.b}` an alias. Colours, dimensions (rem × 16),
+  numbers, strings, font families and weights, and booleans become variables; `typography` and `shadow` tokens become
+  text and effect styles bound to them (a style takes the default mode's value; a mode that differs is listed). What
+  cannot be seeded (a gradient, a duration, an alias to nothing, a loop, a token inside a token, …) is listed in
+  `unmapped` with the reason. A token seeded only in part (a style's other modes, extended-collection overrides) is
+  listed in `partly`, and the dry run counts the two apart. The reply lists only the rows created or updated, with a count of the
+  unchanged ones, so a second seed of the same file reports no change. Every file read stays inside the server's
+  directory (its symbolic links followed, and the real path opened without following a final link), is JSON and at most 2 MB; a seed
+  makes at most 50 collections, reads at most 20,000 tokens (a token not seeded counts too), and a resolver's build
+  reads at most 1,500,000 values. A token only modifiers give is seeded by the first collection whose modifier gives
+  it, or not at all; another collection's value for it is listed. A `$ref` that is a URL, absolute or a pointer is refused, and so are CSS and
+  native token files. A resolver's set files now keep a boolean's origin (`originalType`), as tokens.dtcg.json does.
+  The write-cost suite records the start-from-nothing job seeded from a token file: 1,689 estimated tokens.
+  `figma_write`'s definition grew from 1,101 to 1,137 estimated tokens.
+- `figma_write` can start a design system in a file that has none. `createVariables` (`collection`, `modes`,
+  `variables`) makes a collection, its modes and every variable from one table of rows `[name, type, …a value per
+  mode]` (`color`, `number`, `string` or `boolean`; a value as the read export writes one, or `{aliasOf}` a row of the
+  same table, of an earlier table of the batch, or a variable the file has — same type, no loops). `createStyles`
+  (`styles`: `{name, kind, set}` rows) makes paint, text and effect styles with setStyle's fields, their values bound
+  to variables in the read export's form (a paint's `tokens.color`, a text style's `tokens`, an effect's `tokens`). A
+  name the file already has is updated in place and reported as `updated` (or `unchanged`), never duplicated: a local
+  collection by name, its modes by name (a missing one added), a variable by name within the collection, a style by
+  name and kind; a library's collection or style with the same name is not matched. Both go first in a batch and run
+  first, so a `createTree` or `patch` after them names the new variables and text styles straight away: tokens and the
+  screen bound to them land in one call. Everything the tables made is removed, and everything they changed set back,
+  when any op of the batch fails; the batch stays one Cmd-Z step. The dry run asks the plugin what each table would
+  create and what it would update (`plan`). `setStyle` effects take `tokens` too (a shadow's colour, radius, spread
+  and offsets, a blur's radius). The write-cost suite records a start-from-nothing job: a 12-token light/dark theme and
+  the 28-node settings screen bound to it in one write, 1,818 estimated tokens, against 1,500 for the four ops, which
+  can make no variables and leave 19 raw colours. `figma_write`'s definition grew from 977 to 1,101 estimated tokens.
+- A seventh Claude Code skill, `/designtwin:design-in-figma`, for designing in the open Figma file through
+  `figma_write`. It says which route fits which job (a new screen as one tree spec composed from the file's
+  components, variables and text styles; a copy with only its differences; rows of instances and named fragments; a
+  keyed spec re-sent to update in place, or kept on disk; a patch by id; a variable, style or main component changed
+  once), which jobs have no route yet (a change across many screens by one rule, starting from a file with no design
+  system, capturing a running app, images), and the rule that every batch that overwrites is dry-run and shown to the
+  user first. The full grammar of ops, spec and patch fields, replies and limits is a reference file the skill reads
+  only before a first write, so a session that never writes does not load it. `figma_write`'s description now
+  carries only the op names with a line each, the dry-run rule and a pointer to that reference (its input schema is
+  unchanged): its definition shrank from 1,653 to 977 estimated tokens. The rule covers re-sending a keyed spec whose
+  result is in the file, which updates it in place and can remove nodes. The help skill, the READMEs, ARCHITECTURE.md
+  and SECURITY.md now describe the write surface as built.
+- A `figma_write` tree spec can repeat itself cheaply. A node `{clone: "12:34", …}` is a copy of an existing node with
+  only its differences: its own fields are a patch of the copy, and `edits` maps a layer of the source (its id, or a
+  name unique in it) to a patch of that layer, so several similar screens cost only what differs. An instance takes
+  `rows` (each an object of property values, or with `columns` a list of them) and makes one instance per row. The
+  root's `fragments` names parts that are not components, placed anywhere with `{use: name, edits?}`. All three are
+  checked whole before anything is built and put back with the batch, as far as it can be, if it fails; the reply counts copies as `created.clones`. The
+  write-cost suite records the several-similar-screens job on the new route: 1,773 estimated tokens against 2,604 for
+  the four ops. `figma_write`'s definition grew by about 90 estimated tokens.
+- `figma_write` can change a design-system source once, and Figma carries the change to everything that uses it.
+  `setVariable` (`variable`, `values` by mode name or id, or `value` for a collection with one mode) sets a local
+  variable's values: a hex colour, a number, a string, a boolean, or `{aliasOf}` another variable (an alias that would
+  make a loop is refused). `setStyle` (`style`, `set`) changes a local paint style's `paints`, a text style's font,
+  weight, size, line height, letter spacing, case, decoration and paragraph spacing, or an effect style's shadows and
+  blurs, plus any style's name and description, in the read export's field names; a text style's `tokens` bind (or,
+  with `null`, unbind) its font, size and spacing fields to variables. A `patch` of a main component, or of
+  a layer inside one, changes every instance. A variable, style or component that lives in another library file is
+  refused, naming the library when Figma says which (it does for variables; for styles and components only the
+  file's library registry can). The dry run now asks the connected plugin how much follows: `affects` counts the
+  layers using the variable or style (directly, through an alias, or through a style bound to it), the styles and
+  aliases bound to a variable, and a main component's instances. On the write-cost suite, the colour update costs 44
+  tokens instead of 4,617 (one call instead of ten, and the 24 nodes stay bound to the variable), and the fault in a
+  repeated part 804 against 793 for `setFill`. A key now also finds a library variable the file already uses when its
+  library is no longer enabled (before, it tried an import that failed). `figma_write`'s definition grew by 174 tokens
+  (1,393 → 1,567).
+- `figma_write` takes a `createTree` spec from disk: `treeFile` is a path to a JSON file with the spec, inside the
+  directory the MCP server runs in. The server reads it into the op before anything else, so it is checked, previewed
+  and applied exactly like the same spec inline; a missing file or one that is not JSON is refused with nothing
+  changed. The CLI still has no write command.
+- A `createTree` spec root can carry a `key`. The plugin stores it on the nodes it builds, and the same key sent again
+  updates that result in place instead of building a second one: matched nodes keep their ids and only the fields that
+  differ from the last spec are set (so the designer's own edits to other fields stay), added nodes are built, dropped
+  ones removed, and a node whose type, component or font changed is built anew in its place. The reply lists only what
+  changed (each updated node's id and fields, counts built and removed, new handles), or `unchanged: true`. A node to
+  be removed that holds a layer the designer added refuses the batch. The write-cost suite has a seventh job, a new
+  screen plus the fix round its check finds: 1,532 tokens for the four ops, 1,406 with a tree and a `patch`, 1,638
+  with the spec kept in a file and re-sent by key (the file's first write counts the whole spec as the agent's output;
+  the fix itself is an edit of the file and a 25-token reply). `figma_write`'s definition grew by 61 tokens
+  (1,332 → 1,393).
+- The designer reviews Claude's writes in the plugin window. **Review each change first**, under **Allow edits**, is on
+  by default: each `figma_write` batch waits on a card that says in plain words what it changes, with old → new values
+  and colour swatches ("30 layers: radius 6 → 20"), why it waited, **Show me** to select the layers, the dry run's
+  sentences under **Details**, **Apply**, and **Reject** with a reason that reaches the agent. Even with the box clear, a
+  batch waits when it changes a variable, style or main component, or when the existing layers changed since the last
+  approval would pass 25 (layers the plugin made this session do not count). For those, **Preview on canvas** applies
+  the batch for real (everyone in the file sees it) and offers **Keep** or **Put back** (which leaves two undo entries;
+  a preview left up when the plugin window closes stays). A call holds at most 45 s, under the 60 s an MCP client gives
+  a tool call; then it returns `{pending, ticket}`, and the agent asks again with `figma_write {ticket}` or withdraws
+  with `{ticket, cancel: true}`. The plugin keeps the ticket and the outcome, so an MCP server restart loses nothing; a
+  card nobody asks about for 2 min is withdrawn, and none stays up longer than 15 min. One write waits at a time; a
+  second is refused, naming the ticket. A dry run reports `wouldWait` and `waitReason`; `figma_status` reports the
+  last write's outcome (`lastFigmaWrite`). A new card also takes down a stale red toast, and a width-only frame now
+  reads "320 wide, height hugs content" in the dry run instead of "320×undefined". `figma_write`'s definition grew by
+  30 tokens (1,257 → 1,287 on the write-cost suite; every job's cost is unchanged).
+- `figma_write` can change existing nodes by id: `patch` (`nodeId`, `set`) takes the read export's field names and
+  changes only the fields given — name, visibility, opacity, text, text style, fills, strokes, corner radius,
+  auto-layout and spacing, size and sizing, text resizing, variable bindings (`null` unbinds) and an instance's
+  property values. Variables and text styles are named as in a `createTree` spec and resolved the same way. Before
+  anything runs, the plugin checks that each node has each field, and every problem in the batch is listed at once.
+  The dry run shows one row per field. On the write-cost suite's fix-one-node job, the patch route costs 777 tokens
+  against 775 for `setText`: the job is the same size, and `patch` reaches the fields `setText`/`setFill` cannot.
+- `move` and `delete` reparent or remove a node (at first only one this plugin session created; see the entry above for
+  the designer's own layers). Deletes run after every other op of the batch.
+- A `createTree` spec can name the file's design system instead of raw values: an `INSTANCE` node names a component
+  (by exact name, key or id) with its property values, a paint or a spacing, radius or stroke field names a variable,
+  and a text names a text style. Every name is resolved before anything runs; one that matches nothing or several
+  things, a variable of the wrong type, or a property or variant value the component lacks refuses the whole batch,
+  listing every problem with up to three candidates. A library variable is found by name and a library component or
+  text style by key; importing it is a write, so it runs only once the whole batch resolved and "Allow edits" is on.
+  Raw values still work and the reply counts them as `unbound`. On the write-cost suite's new-screen job this sends
+  412 tokens of spec instead of 638.
+- `figma_write` can create a whole screen in one op: `createTree` takes one nested spec of frames, auto-layout and text,
+  written with the read export's field names and no ids, and an optional `page`. Everything is checked before the
+  file is touched (the spec, the page name and the fonts, each miss listed with candidates), and the tree lands whole
+  or not at all, beside the existing frames unless it has coordinates. The reply is the root id, the counts and the
+  ids of the nodes the spec gave a `handle`; a read field a write cannot set yet is refused by name. What the read
+  writes on an ordinary frame or text (variable-font axes, `strokesInLayout`, the derived `weightValue` and
+  `renderBox`) is accepted, so a read node can be fed back in. The dry run describes the screen in one sentence.
+- A write-cost suite (`bun test/write-cost.test.ts`) measures what an agent spends to write to Figma: estimated tokens
+  out and in, and round trips, for the six jobs of the write-plane design (new screen, several similar screens, fix
+  one node, the same change on many screens, a colour update, a fault in a repeated part). It runs the real MCP server
+  against a fake file, with no live Figma, and records today's four-op route as the baseline later routes are
+  compared with.
+- `figma_write` can set a node's variable mode: `setVariableMode` (`nodeId`, `collection`, `mode`) makes a dark or
+  brand version of a screen one op on its frame, and `clearVariableMode` (`nodeId`, `collection`) puts it back on the
+  mode it inherits. Collections and modes are given by exact name or id. A name that matches nothing or several
+  things refuses the whole batch before anything runs, with up to three candidates. If a later op in the batch
+  fails, the mode changes are put back as far as they can be. A library collection the file doesn't use yet is refused by name.
 - `dtwin plugin import` walks you through the one-time import of the Figma plugin: it installs the plugin's copy, puts
   the manifest's path on your clipboard, opens Figma desktop and prints the clicks left. Figma lets no program do the
   import itself. `--print-only` prints the steps without touching the clipboard or Figma.
@@ -47,6 +309,13 @@ list of merged PRs.
 
 ### Fixed
 
+- A colour bound to a variable keeps its own opacity in `figma_write` (a fill at 40% bound to a colour variable, in a
+  tree spec, a patch, a paint style or a recoloured SVG). Before, Figma set it to 100% when it was applied. A text run's
+  colour keeps it only when the run is the whole text (Figma drops it on part of a text); the check warns about one that
+  is not.
+- Reading a node by id (`dtwin pull --node`, `figma_export_url`) no longer selects it, scrolls to it or switches pages.
+  Before, an agent's read between two writes left a selection-only undo step, so the first Cmd-Z didn't undo the
+  second write. To see the node, open its link or select it yourself.
 - A GitHub Release's notes keep a nested list item on its own line. Before, a CHANGELOG entry's sub-list was run
   into its parent item as one paragraph (as in 0.1.6's notes, since corrected by hand).
 - The logo reads on every theme: the npm page and the GitHub README now show the wordmark on its own white tile.
@@ -59,6 +328,87 @@ list of merged PRs.
   command and lists no plugin until it checks out, closes a wrong one with 4401, and closes a socket that sends no
   token within 5 seconds. Update the plugin and `dtwin` together: a new plugin against an older bridge shows "token
   rejected".
+- A write the plugin refuses before anything changes now says so. That covers an image `hash` the file doesn't have,
+  a name that matches nothing, a bad op, Dev Mode, an op that failed and put itself back, and a batch whose file
+  changed while it waited for review. Figma's toast and the plugin window's status line say it was refused, that
+  nothing changed, and why. Before, the toast stayed silent and the window kept showing "Applying edits…". A write
+  that throws now says it could not run. A preview that throws ends its review card as failed, where before the card
+  stayed on "Putting it on the canvas…". An empty batch still says nothing, and the window goes back to the line it
+  showed before. An op the plugin refuses on arrival (a field missing that the server's schema let through) is said the
+  same way. A refusal that came after a library import or an image landed says what landed instead of "nothing
+  changed", in the toast, on the status line and in the error the agent gets. A batch refused before it runs, or a
+  write the designer rejects on its review card, no longer loads its images from disk into Figma first: they are made
+  only when the batch runs, once it resolved and was approved (a preview makes them too, and a card that then ends
+  unapplied says they stay). Unticking "Allow edits" while images load stops before the next one, and an image Figma
+  cannot open stops the images after it. An image a preview loaded is also said when the card is then refused on
+  Apply or on a second preview (the file changed meanwhile), and so is one loaded before an op that failed and put its
+  layers back. A variable or style the batch made itself, and put back when it failed, is no longer counted as an
+  imported library item. A write sent while another waits for review now gets a toast saying it was refused; the
+  waiting card stays as it is. A layer deleted after a preview was put back is now refused on Apply, even when Figma
+  still finds it by id: a deleted main component is kept so its instances and an undo can bring it back, and is not
+  always marked removed, so a write now counts a layer only when it is on a page of the file (a library component,
+  which sits on none, is still found). Before, Apply changed it and said it was applied. The same goes for a layer
+  deleted while the write runs, after it was checked (while its images load, say): that op fails as missing, and the
+  batch is put back and says what stays. Before, it was changed and the write said it was applied. That now holds during
+  an op's own waits too: a patch whose layer goes while its text style is set no longer writes it, and a new tree or a
+  keyed re-send no longer builds into a page or frame that went while a text's style was set; each fails as missing
+  and is put back. Such a layer is also said to be missing, not met with Figma's own "does not exist" read error. A
+  keyed re-send whose reorder Figma refuses partway puts its first moves back, so its "nothing changed" is true. A
+  new tree no longer lands, or counts, a text or a copy's layer that went while a style was set, a `createText` with no
+  parent no longer writes into a page that went while its font loaded, and a keyed re-send no longer silently leaves a
+  deleted layer out of its reorder or reports a layer it changed or built that went meanwhile: each fails as missing.
+  A keyed re-send's removals are checked again after their last wait, so a layer the designer drops into a variant
+  about to be removed refuses the removal instead of going with it. A layer deleted while the write is still being
+  checked (while a page or a font loads) is refused as missing rather than met with Figma's read error. A failed
+  build that Figma will not remove is listed in `applied` and said not to be put back, never "nothing changed"; a
+  layer the batch made that the designer deleted before a put-back counts as put back. An op that works through
+  several layers in turn (a rule's matches, a keyed re-send's new groups, a copy's edited layers) checks each again
+  once the last is done, so one that went at a later one's wait fails the op instead of being reported changed or
+  built. A rule whose page or layer goes while its pages load or its names resolve, a keyed re-send whose named page
+  goes while its result's page loads, and a component that goes between two uses of it are refused as missing (a swap
+  to such a component is no longer applied). A `createText` whose own new text goes while its font loads fails as
+  missing. A failed tree takes back every layer it made, a text Figma would not put in its frame or one the designer
+  moved out of it included, so its "nothing changed" is true; putting back a keyed tree the designer deleted puts the
+  key's earlier result back in the file's index, and a keyed re-send no longer removes or counts a variant that left
+  the document meanwhile. A refusal that lists several problems says what a preview had loaded once, without "nothing was changed".
+  Unticking "Allow edits" while an image preview is on the canvas names the loaded image in the toast and on the
+  status line too, and a refusal whose put-back failed says what stays instead of "Nothing was changed". A change to a
+  layer the designer deleted while the batch ran (before it was put back, or while it was being put back) is no longer
+  listed in `applied` nor called an edit that could not be put back: nothing of it is in the file, and the reply says it
+  went with that layer. A failed tree also takes back a layer of a copy that the designer moved out of the copy. A rule
+  by `instanceOf` counts an instance only while its main component is in the file, an instance of a set whose default
+  variant goes while its swap values resolve takes the set's default as it is then, and a component re-send's dry run
+  says its component is missing when it goes while its instances are counted (or a dropped variant's are). A failed
+  tree, or one put back, never deletes a layer of the designer's that they moved into one of its layers: that layer
+  stays, theirs in it, and the reply says why. A rule by `instanceOf` matches a deleted main component that an instance
+  still has by its exact id or key again (not by its name), and a variant moved out of its set while the rule resolves
+  is no longer counted as the set's. A layer deleted during a put-back, its own or a later one, takes its change with
+  it (never "put back" nor "could not undo"), and rejecting a preview after one of its layers was deleted says so. A
+  keyed copy no longer marks a layer the designer moved into it as the key's, so a later re-send that drops the copy
+  refuses for that layer instead of deleting it. A tree the designer moved into a later tree of the same batch goes
+  back with it, and a put-back refused for a layer it held is tried again once the rest went back, so the reply never
+  gives a stale reason. A preview whose layers were all deleted says nothing of it was put back (on Reject and on the
+  card's Put back), and a Reject after a Put back still says which change went with a deleted layer, even when the
+  last put-back could not all go back. Once "Allow edits" is off, a failed build no longer takes an earlier tree of
+  the batch with it, and a created layer that is gone by the end of a put-back (taken back with another, or deleted)
+  is never listed as applied or said to stay. "Allow edits" turned off before a refused put-back is tried again is said,
+  instead of a reason that may no longer be true.
+- Review fixes to the write plane. A `treeFile` spec is read like a token file: a symbolic link out of the project is
+  refused, and neither file's JSON parse error is quoted back. A `createVariables` / `createStyles` row (and a
+  `seedTokens` file) that gives a variable or style the file has another value waits for the designer, as
+  `setVariable` / `setStyle` do, with what follows it counted (one walk of the file for all of a table's changed rows); so do a `setFill` / `setText` of a main component's
+  layer and a `createFrame` / `createText` made inside one, as the same `patch` does. A keyed re-send never matches or
+  removes a copy the designer made of one of its layers (each keyed layer's stamp now records its own node id; one an
+  earlier build stamped without an id is left in place and listed in `notRemoved`, and stays without one when the batch
+  is put back). A failed batch's put-back takes
+  back only its own flow, never one another editor added. A batch runs no delete until every wait and check is done. A
+  keyed child made `absolute` lands at its spec's x and y. A rich-text run's variable-font axes are checked once its
+  font is known, after a variable edit too. `figma_write {ticket, dryRun}` is refused instead of acting on the ticket,
+  and a cancel says it withdrew the write only when it did (the reply carries `unreviewed`: `withdrawn`, `expired` or
+  `timed-out`). A write's ~45 s hold now counts from when the call arrived. The verifier identifies an `<img>` by the
+  bytes the browser painted in the pass it measures. `capture-page --verify` writes its verify set under its `--out`
+  (`design/capture/verify/`), never in `design/verify`. A fragment placed many times is refused before it is copied
+  past the node cap or 16 MB.
 - `verify-probe` again names a page load cut short by the page's next navigation in its build-identity note. With
   Playwright 1.65 that response's body fails at once instead of never arriving, and the probe took it for a redirect
   and left it out of the hash without saying so.

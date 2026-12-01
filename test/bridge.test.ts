@@ -662,6 +662,27 @@ void (async () => {
     for (const x of [a, b, next]) x.c.close();
     bridge.close();
   }
+  // A configured token has no length limit (the legacy ?token= handshake takes any), so a token longer than the
+  // auth-frame cap still authenticates in the first frame; a first frame bigger than the raised cap is still refused.
+  {
+    const port = nextPort++;
+    const longToken = "k".repeat(5000);
+    const bridge = core.createBridge(settingsAt(port, { token: { ok: true, resolved: { token: longToken, source: "env", path: null, created: false } } }), { settleMs: 0 });
+    await bridge.listening;
+    const plugin = fakePlugin(port, { token: longToken, hello: { file: "Long" } });
+    ok("[auth-frame] a 5000-character configured token authenticates in the first frame (not refused for its length)",
+      await until(() => bridge.listClients().some((r) => r.file === "Long"), 2000));
+    const huge = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });
+    let hugeCode = -1;
+    huge.on("open", () => huge.send(JSON.stringify({ type: "auth", token: "k".repeat(5000 * 6 + 64) })));
+    huge.on("close", (code: number) => { hugeCode = code; });
+    huge.on("error", () => {});
+    ok("[auth-frame] …and a first frame over that bridge's raised cap is still refused 4401",
+      await until(() => hugeCode === 4401, 2000) && bridge.listClients().length === 1);
+    plugin.stop();
+    huge.close();
+    bridge.close();
+  }
 
   // ------------------------------------------------- server-core: the HTTP side of Bun.serve
   // The handshake check runs in Bun.serve's fetch(), before the upgrade. A plain HTTP request must still

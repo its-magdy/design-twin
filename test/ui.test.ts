@@ -9,6 +9,7 @@ import { check, report } from "./assert.ts";
 import { must } from "./fixtures.ts";
 import { PLUGIN_REDIAL_MS } from "../bridge/src/timeouts.ts";
 import { UI_HTML, renderUiHtml } from "../figma-plugin/build-options.ts";
+import type { ReviewCardLine } from "../figma-plugin/src/messages.ts";
 
 // The window as build.ts makes it from the current ui.template.html + src/relay.ts, so a stale committed ui.html
 // cannot pass here; the freshness check below fails on one instead.
@@ -20,8 +21,11 @@ const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..",
 // Fake DOM element / WebSocket / timer shapes — only what ui.html's script touches.
 interface FakeEl {
   id: string; textContent: string; className: string; hidden: boolean; open: boolean; disabled: boolean;
-  value: string; style: Record<string, string>; appendChild(): void; innerHTML: string;
+  value: string; style: Record<string, string>; appendChild(c: FakeEl): void; innerHTML: string;
+  /** what appendChild added, in order */
+  kids: FakeEl[];
   checked?: boolean;
+  src?: string; alt?: string;
   onclick?: () => void;
   onchange?: () => void;
 }
@@ -33,15 +37,26 @@ interface FakeSocket {
   close(): void; send(d: string): void;
 }
 interface Timer { fn: (() => void) | null; ms: number }
-interface PluginMsg { type: string; allowed?: unknown; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown }
+interface PictureRow { name: string; before: { png?: Uint8Array; note?: string }; after: { png?: Uint8Array; note?: string } }
+interface PluginMsg { kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null }
 
 // One plugin window: returns handles to drive it. `sockets` collects every WebSocket the script opens.
 function boot() {
   const els: Record<string, FakeEl> = {};
-  const el = (id: string): FakeEl => (els[id] ||= { id, textContent: "", className: "", hidden: false, open: false, disabled: false, value: "", style: {}, appendChild() {}, innerHTML: "" });
+  const make = (id: string): FakeEl => {
+    let html = "";
+    const e: FakeEl = { id, textContent: "", className: "", hidden: false, open: false, disabled: false, value: "", style: {}, kids: [], appendChild(c) { e.kids.push(c); },
+      // Emptying an element (innerHTML = "") drops what was appended to it, as the DOM does.
+      get innerHTML() { return html; }, set innerHTML(v: string) { html = v; if (v === "") e.kids = []; } };
+    return e;
+  };
+  const el = (id: string): FakeEl => (els[id] ||= make(id));
   const sockets: FakeSocket[] = [];
   const posted: PluginMsg[] = [];
   const timers: Timer[] = [];
+  // blob: URLs the window made for pictures, and the ones it freed
+  const urls = { made: [] as string[], freed: [] as string[] };
+  class FakeBlob { parts: unknown[]; type: string; constructor(parts: unknown[], o: { type: string }) { this.parts = parts; this.type = o.type; } }
   class FakeWS implements FakeSocket {
     url: string; readyState = 0;
     sent: string[] = [];
@@ -52,19 +67,21 @@ function boot() {
     send(d: string) { this.sent.push(d); }
   }
   const ctx: Record<string, unknown> & { onmessage?: (e: { data: { pluginMessage: PluginMsg } }) => void } = {
-    document: { getElementById: el, readyState: "complete", createElement: () => el("_tmp"), addEventListener() {} },
+    document: { getElementById: el, readyState: "complete", createElement: (tag: string) => make("<" + tag + ">"), addEventListener() {} },
     window: {},
     parent: { postMessage: (m: { pluginMessage: PluginMsg }) => posted.push(m.pluginMessage) },
     WebSocket: FakeWS,
     setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: (id: number) => { const t = timers[id - 1]; if (t) t.fn = null; },
     encodeURIComponent, JSON, String, Math, Uint8Array, console,
+    Blob: FakeBlob,
+    URL: { createObjectURL: (b: FakeBlob) => { const u = "blob:" + urls.made.length + ":" + b.type; urls.made.push(u); return u; }, revokeObjectURL: (u: string) => { urls.freed.push(u); } },
   };
   ctx.window = ctx; // the script assigns window.onmessage / window.onerror
   vm.runInNewContext(script, ctx);
   const msg = (m: PluginMsg) => ctx.onmessage?.({ data: { pluginMessage: m } });
   const runTimers = () => { const due = timers.splice(0); for (const t of due) if (t.fn) t.fn(); };
-  return { el, sockets, posted, timers, msg, runTimers, last: () => must(sockets[sockets.length - 1], "last socket") };
+  return { el, sockets, posted, timers, msg, runTimers, urls, last: () => must(sockets[sockets.length - 1], "last socket") };
 }
 const openIt = (s: FakeSocket) => { s.readyState = 1; s.onopen?.(); };
 const closeIt = (s: FakeSocket, code: number) => { s.readyState = 3; s.onclose?.({ code }); };
@@ -283,6 +300,175 @@ check("a write notice from the main thread lands on the status line (red when re
   const shown = w.el("status").textContent === "Design Twin applied 2 edits to this file." && w.el("status").className !== "err";
   w.msg({ type: "writes", applied: 0, ok: false, text: "Design Twin refused an edit request — 'Allow edits' is off." });
   return shown && /refused/.test(w.el("status").textContent) && w.el("status").className === "err";
+})());
+// An empty bridge write (#206) runs and ends with no `writes` notice: the window must not keep "Applying edits…" once the
+// run is over, so it goes back to the line it showed before; a run that said something keeps what it said.
+check("a write run that ends saying nothing puts back the line from before it; one that said something keeps it", (() => {
+  const w = boot();
+  w.msg({ type: "selection", count: 0 });
+  const before = w.el("status").textContent;
+  w.msg({ type: "run-begin", source: "bridge", label: "write", requestId: "e1" });
+  const during = w.el("status").textContent;
+  w.msg({ type: "run-end" });
+  const back = w.el("status").textContent === before && w.el("status").className !== "err";
+  // A red line from before (an earlier refusal) comes back red.
+  w.msg({ type: "writes", applied: 0, ok: false, text: "Design Twin refused an edit request — 'Allow edits' is off." });
+  w.msg({ type: "run-begin", source: "bridge", label: "write", requestId: "e2" });
+  w.msg({ type: "run-end" });
+  const backRed = /'Allow edits' is off/.test(w.el("status").textContent) && w.el("status").className === "err";
+  // A run that said something keeps it.
+  w.msg({ type: "run-begin", source: "bridge", label: "write", requestId: "e3" });
+  w.msg({ type: "writes", applied: 1, ok: true, text: "Design Twin applied 1 edit to this file." });
+  w.msg({ type: "run-end" });
+  const kept = w.el("status").textContent === "Design Twin applied 1 edit to this file.";
+  // …as does one that put a review card up.
+  w.msg({ type: "run-begin", source: "bridge", label: "write", requestId: "e4" });
+  w.msg({ type: "review", id: "rv-e-a", lines: [], details: [], why: "x", previewable: false, waitMs: 900000 });
+  w.msg({ type: "run-end" });
+  const card = /review it below/.test(w.el("status").textContent);
+  return during === "Applying edits requested over the bridge…" && back && backRed && kept && card;
+})());
+
+console.log("Review each change first:");
+/** An element's text with its children's (a card line is built of spans). */
+const textOf = (e: FakeEl): string => e.textContent + e.kids.map(textOf).join("");
+const LINES: ReviewCardLine[] = [
+  { head: "30 layers", rows: [{ field: "radius", from: "6", to: "20" }, { field: "fill", from: "#3b82f6", to: "#16a34a" }], show: { n: 30, total: 30 } },
+  { head: "<img src=x onerror=alert(1)>", rows: [] },
+  { head: "New frame 'Card', 320 wide, height hugs content", rows: [], tail: "lands right of the existing frames", show: { n: 0, total: 0, spot: true } },
+];
+const card = (id: string, previewable = false) => ({ type: "review", id, lines: LINES, details: ["patch: sets radius on 30 nodes"], why: "it changes 30 existing layers (over 25)", previewable, waitMs: 900000 });
+check("the review card and its controls are in the markup, hidden until a write waits; the checkbox sits under Allow edits", (() => {
+  const reviewIds = ["review", "review-why", "review-lines", "review-show-all", "review-details", "review-wait", "review-reason", "review-apply", "review-reject", "review-preview", "review-keep", "review-putback", "review-writes"];
+  const connectAt = html.indexOf('<details id="connect">');
+  return reviewIds.every((id) => new RegExp(`id="${id}"`).test(html)) && /<div id="review"[^>]*hidden/.test(html) && /<details id="review-details">/.test(html)
+    && /<input id="review-writes" type="checkbox" disabled/.test(html) && html.indexOf('id="review-writes"') > html.indexOf('id="allow-edits"')
+    && html.indexOf('id="review-writes"') < connectAt && /Review each change first/.test(html);
+})());
+check("the window asks for the saved Review setting on load; the main thread's answer drives the box; clearing it posts set-review-writes", (() => {
+  const w = boot();
+  const asked = w.posted.some((p) => p.type === "get-review-writes");
+  w.msg({ type: "review-writes", on: true });
+  const shown = w.el("review-writes").checked === true && !w.el("review-writes").disabled;
+  const box = w.el("review-writes"); box.checked = false; box.onchange?.();
+  const sent = w.posted.filter((p) => p.type === "set-review-writes");
+  return asked && shown && sent.length === 1 && sent[0]?.on === false && box.disabled === true;
+})());
+check("a waiting write shows the card: why, one item per line as TEXT (never markup), colour swatches, Show me, Details; Cancel hidden", (() => {
+  const w = boot();
+  w.msg({ type: "run-begin", source: "bridge", label: "write" });
+  w.msg(card("rv-1-a"));
+  const items = w.el("review-lines").kids;
+  const swatches = (items[0]?.kids ?? []).flatMap((k) => k.kids).filter((k) => k.className === "rv-sw");
+  const shows = items.map((li) => li.kids.find((k) => k.className === "rv-show")?.textContent);
+  return !w.el("review").hidden && items.length === 3
+    && textOf(must(items[0], "line 0")).startsWith("30 layers: radius 6 → 20, fill #3b82f6 → #16a34a") && swatches.length === 2 && swatches[0]?.style.background === "#3b82f6"
+    && textOf(must(items[1], "line 1")).startsWith("<img src=x onerror=alert(1)>") && items.every((li) => li.innerHTML === "")
+    && shows[0] === "Show me" && shows[1] === undefined && shows[2] === "Show where" && !w.el("review-show-all").hidden
+    && w.el("review-detail-lines").kids[0]?.textContent === "patch: sets radius on 30 nodes" && /^Waiting because it changes 30 existing layers/.test(w.el("review-why").textContent)
+    && w.el("cancel").hidden === true && /15 min/.test(w.el("review-wait").textContent) && /review it below/.test(w.el("status").textContent) && w.el("review-preview").hidden;
+})());
+check("Show me / Show all post review-show with the line's index (-1 for all)", (() => {
+  const w = boot();
+  w.msg(card("rv-2-a"));
+  w.el("review-lines").kids[0]?.kids.find((k) => k.className === "rv-show")?.onclick?.();
+  w.el("review-show-all").onclick?.();
+  w.msg({ type: "review-shown", text: "Showing 30 layers." });
+  const sent = w.posted.filter((p) => p.type === "review-show");
+  return sent.length === 2 && sent[0]?.index === 0 && sent[1]?.index === -1 && sent[0]?.id === "rv-2-a" && w.el("review-shown").textContent === "Showing 30 layers.";
+})());
+check("Apply posts review-answer {action:'apply'} with no reason, and disables the buttons until the main thread says where the card is", (() => {
+  const w = boot();
+  w.msg(card("rv-3-a"));
+  w.el("review-reason").value = "ignored on apply";
+  w.el("review-apply").onclick?.();
+  const sent = w.posted.filter((p) => p.type === "review-answer");
+  return sent.length === 1 && sent[0]?.id === "rv-3-a" && sent[0]?.action === "apply" && sent[0]?.reason === undefined
+    && w.el("review-apply").disabled && w.el("review-reject").disabled;
+})());
+check("Reject posts review-answer {action:'reject'} with the typed reason", (() => {
+  const w = boot();
+  w.msg(card("rv-4-a"));
+  w.el("review-reason").value = "Use the token.";
+  w.el("review-reject").onclick?.();
+  const sent = w.posted.filter((p) => p.type === "review-answer");
+  return sent.length === 1 && sent[0]?.action === "reject" && sent[0]?.reason === "Use the token.";
+})());
+check("a previewable card: Preview on canvas, then the main thread's 'previewing' turns it to Keep / Put back, and 'waiting' back", (() => {
+  const w = boot();
+  w.msg(card("rv-5-a", true));
+  const offered = !w.el("review-preview").hidden && /everyone in this file sees it/.test(w.el("review-note").textContent);
+  w.el("review-preview").onclick?.();
+  const asked = w.posted.filter((p) => p.type === "review-answer").at(-1)?.action === "preview" && w.el("review-preview").disabled;
+  w.msg({ type: "review-state", id: "rv-5-a", state: "previewing", note: "On the canvas now" });
+  const previewing = w.el("review-ask").hidden && !w.el("review-previewing").hidden && !w.el("review-putback").disabled && w.el("review-note").textContent === "On the canvas now";
+  w.el("review-putback").onclick?.();
+  const putBack = w.posted.filter((p) => p.type === "review-answer").at(-1)?.action === "put-back";
+  w.msg({ type: "review-state", id: "rv-5-a", state: "waiting", note: "Put back." });
+  const back = !w.el("review-ask").hidden && w.el("review-previewing").hidden && !w.el("review-apply").disabled;
+  w.msg({ type: "review-state", id: "other", state: "previewing" });
+  return offered && asked && previewing && putBack && back && w.el("review-previewing").hidden;
+})());
+check("a preview's picture: a row per screen, its before and after side by side through blob: URLs, 'Drawing…' until drawn, a note where there is none", (() => {
+  const w = boot();
+  w.msg(card("rv-p-a", true));
+  const hiddenFirst = w.el("review-picture").hidden;
+  const png = new Uint8Array([137, 80, 78, 71]);
+  w.msg({ type: "review-picture", id: "rv-p-a", kind: "preview", rows: [{ name: "Screen", before: { png }, after: {} }, { name: "Added", before: { note: "New — not in the file before" }, after: {} }], more: 2, drawing: true, putBack: false });
+  const rows = w.el("review-picture-rows").kids;
+  const side = (r: number, k: number): FakeEl | undefined => rows[r]?.kids[1]?.kids[k];
+  const drawing = !w.el("review-picture").hidden && rows.length === 3 && rows[0]?.kids[0]?.textContent === "Screen"
+    && side(0, 0)?.kids[1]?.src === "blob:0:image/png" && side(0, 1)?.kids[1]?.textContent === "Drawing…" && /^New/.test(side(1, 0)?.kids[1]?.textContent ?? "")
+    && rows[2]?.textContent === "+2 more not pictured" && w.el("review-picture-title").textContent === "Before, and as previewed";
+  w.msg({ type: "review-picture", id: "rv-p-a", kind: "preview", rows: [{ name: "Screen", before: { png }, after: { png } }], more: 0, drawing: false, putBack: true });
+  const replaced = w.urls.freed.join(",") === "blob:0:image/png" && w.el("review-picture-rows").kids.length === 1 && /put back now/.test(w.el("review-picture-title").textContent);
+  w.msg({ type: "review-picture", id: "other", kind: "goes", rows: [{ name: "X", before: {}, after: {} }], more: 0, drawing: false, putBack: false });
+  const ignored = w.el("review-picture-rows").kids[0]?.kids[0]?.textContent === "Screen";
+  w.msg({ type: "review-end", id: "rv-p-a", end: "rejected" });
+  const freed = w.urls.freed.length === 3 && w.el("review-picture").hidden;
+  return hiddenFirst && drawing && replaced && ignored && freed;
+})());
+check("the picture sits below the card's buttons (it never pushes Apply / Keep / Put back out of the window), with no scroll of its own", (() => {
+  const at = (x: string): number => html.indexOf('id="' + x + '"');
+  return at("review-picture") > at("review-putback") && at("review-picture") > at("review-apply") && at("review-picture") < html.indexOf("</div>\n<div id=\"progress\"")
+    && !/#review-picture-rows\s*\{[^}]*overflow/.test(html);
+})());
+check("while previewing or being put back, the card no longer says nothing changes until Apply; waiting again, it does", (() => {
+  const w = boot();
+  w.msg(card("rv-w-a", true));
+  w.msg({ type: "review-state", id: "rv-w-a", state: "previewing" });
+  const hid = w.el("review-wait").hidden;
+  // Put back clicked: busy while the preview is still in the file.
+  w.msg({ type: "review-state", id: "rv-w-a", state: "busy" });
+  const busy = w.el("review-wait").hidden;
+  w.msg({ type: "review-state", id: "rv-w-a", state: "waiting" });
+  return hid && busy && !w.el("review-wait").hidden;
+})());
+check("what a delete takes: titled so, its after says it goes", (() => {
+  const w = boot();
+  w.msg(card("rv-g-a"));
+  w.msg({ type: "review-picture", id: "rv-g-a", kind: "goes", rows: [{ name: "Old screen", before: {}, after: { note: "Deleted — only Undo in Figma brings it back" } }], more: 0, drawing: true, putBack: false });
+  const row = w.el("review-picture-rows").kids[0];
+  const ok1 = w.el("review-picture-title").textContent === "What it takes away" && row?.kids[1]?.kids[0]?.kids[1]?.textContent === "Drawing…" && /^Deleted/.test(row?.kids[1]?.kids[1]?.kids[1]?.textContent ?? "");
+  // A new card starts with no picture.
+  w.msg(card("rv-g-b"));
+  return ok1 && w.el("review-picture").hidden && w.el("review-picture-rows").innerHTML === "";
+})());
+check("review-end takes the card down, and says why when no click ended it (out of time, expired, withdrawn)", (() => {
+  const w = boot();
+  w.msg(card("rv-6-a"));
+  w.msg({ type: "review-end", id: "other", end: "timed-out" });
+  const stillUp = !w.el("review").hidden;
+  w.msg({ type: "review-end", id: "rv-6-a", end: "timed-out" });
+  const timedOut = w.el("review").hidden && /waited too long/.test(w.el("status").textContent) && w.el("status").className === "err";
+  w.msg(card("rv-7-a"));
+  w.msg({ type: "review-end", id: "rv-7-a", end: "expired" });
+  const expired = w.el("review").hidden && /the agent stopped waiting/.test(w.el("status").textContent);
+  w.msg(card("rv-8-a"));
+  w.msg({ type: "review-end", id: "rv-8-a", end: "withdrawn" });
+  const withdrawn = w.el("review").hidden && /withdrew/.test(w.el("status").textContent);
+  w.el("review-apply").onclick?.();
+  return stillUp && timedOut && expired && withdrawn && !w.posted.some((p) => p.type === "review-answer");
 })());
 
 report();

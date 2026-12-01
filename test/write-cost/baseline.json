@@ -1,0 +1,230 @@
+{
+  "estimator": "ceil(characters / 4)",
+  "toolDefinition": 1576,
+  "routes": {
+    "four-op": {
+      "new-screen": {
+        "calls": 5,
+        "ops": 28,
+        "out": 684,
+        "in": 812,
+        "total": 1496
+      },
+      "similar-screens": {
+        "calls": 7,
+        "ops": 36,
+        "out": 912,
+        "in": 1692,
+        "total": 2604
+      },
+      "fix-one-node": {
+        "calls": 2,
+        "ops": 1,
+        "out": 40,
+        "in": 735,
+        "total": 775
+      },
+      "same-change-many": {
+        "calls": 14,
+        "ops": 12,
+        "out": 348,
+        "in": 5546,
+        "total": 5894
+      },
+      "colour-update": {
+        "calls": 10,
+        "ops": 24,
+        "out": 447,
+        "in": 4170,
+        "total": 4617
+      },
+      "repeated-part": {
+        "calls": 3,
+        "ops": 1,
+        "out": 52,
+        "in": 741,
+        "total": 793
+      },
+      "fix-round": {
+        "calls": 6,
+        "ops": 29,
+        "out": 710,
+        "in": 822,
+        "total": 1532
+      },
+      "start-from-nothing": {
+        "calls": 5,
+        "ops": 28,
+        "out": 710,
+        "in": 790,
+        "total": 1500
+      },
+      "blank-file": {
+        "calls": 4,
+        "ops": 13,
+        "out": 436,
+        "in": 509,
+        "total": 945
+      },
+      "capture-page": {
+        "calls": 6,
+        "ops": 39,
+        "out": 1035,
+        "in": 1149,
+        "total": 2184
+      },
+      "capture-bind": {
+        "calls": 5,
+        "ops": 9,
+        "out": 299,
+        "in": 399,
+        "total": 698
+      }
+    },
+    "tree-spec": {
+      "new-screen": {
+        "calls": 2,
+        "ops": 1,
+        "out": 638,
+        "in": 730,
+        "total": 1368
+      },
+      "similar-screens": {
+        "calls": 4,
+        "ops": 2,
+        "out": 862,
+        "in": 1590,
+        "total": 2452
+      }
+    },
+    "ds-refs": {
+      "new-screen": {
+        "calls": 2,
+        "ops": 1,
+        "out": 412,
+        "in": 919,
+        "total": 1331
+      }
+    },
+    "patch": {
+      "fix-one-node": {
+        "calls": 2,
+        "ops": 1,
+        "out": 42,
+        "in": 735,
+        "total": 777
+      },
+      "fix-round": {
+        "calls": 3,
+        "ops": 2,
+        "out": 666,
+        "in": 740,
+        "total": 1406
+      }
+    },
+    "keyed-file": {
+      "fix-round": {
+        "calls": 5,
+        "ops": 2,
+        "out": 855,
+        "in": 783,
+        "total": 1638
+      }
+    },
+    "source-edit": {
+      "colour-update": {
+        "calls": 1,
+        "ops": 1,
+        "out": 27,
+        "in": 17,
+        "total": 44
+      },
+      "repeated-part": {
+        "calls": 3,
+        "ops": 1,
+        "out": 60,
+        "in": 744,
+        "total": 804
+      }
+    },
+    "clone-repeat": {
+      "new-screen": {
+        "calls": 2,
+        "ops": 1,
+        "out": 374,
+        "in": 919,
+        "total": 1293
+      },
+      "similar-screens": {
+        "calls": 4,
+        "ops": 2,
+        "out": 155,
+        "in": 1618,
+        "total": 1773
+      }
+    },
+    "create-tokens": {
+      "start-from-nothing": {
+        "calls": 2,
+        "ops": 2,
+        "out": 959,
+        "in": 859,
+        "total": 1818
+      }
+    },
+    "seed-tokens": {
+      "start-from-nothing": {
+        "calls": 2,
+        "ops": 2,
+        "out": 803,
+        "in": 886,
+        "total": 1689
+      }
+    },
+    "create-components": {
+      "blank-file": {
+        "calls": 4,
+        "ops": 7,
+        "out": 1101,
+        "in": 1204,
+        "total": 2305
+      }
+    },
+    "capture-page": {
+      "capture-page": {
+        "calls": 1,
+        "ops": 1,
+        "out": 28,
+        "in": 156,
+        "total": 184
+      }
+    },
+    "capture-bind": {
+      "capture-bind": {
+        "calls": 1,
+        "ops": 2,
+        "out": 43,
+        "in": 153,
+        "total": 196
+      }
+    },
+    "rule-patch": {
+      "same-change-many": {
+        "calls": 1,
+        "ops": 1,
+        "out": 34,
+        "in": 12,
+        "total": 46
+      }
+    },
+    "rule-patch-token": {
+      "same-change-many": {
+        "calls": 2,
+        "ops": 1,
+        "out": 78,
+        "in": 441,
+        "total": 519
+      }
+    }
+  }
+}
