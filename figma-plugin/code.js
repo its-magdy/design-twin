@@ -2207,7 +2207,7 @@
       if (Array.isArray(st.colors) && !has2("strokes")) c += st.colors.length;
       if (st.weight !== void 0 && !has2("strokeWeight")) c++;
       if (isObj4(st.weights)) {
-        for (const [side, field] of STROKE_SIDES) if (st.weights[side] !== void 0 && !has2(field)) c++;
+        for (const [side2, field] of STROKE_SIDES) if (st.weights[side2] !== void 0 && !has2(field)) c++;
       }
     }
     const l = isObj4(n.layout) ? n.layout : null;
@@ -2634,7 +2634,7 @@
   }
   function sizePhrase(spec) {
     const { w, h } = givenSize(spec);
-    const other = (mode, side) => side + (mode === "hug" ? " hugs content" : mode === "fill" ? " fills its parent" : " left at Figma's default");
+    const other = (mode, side2) => side2 + (mode === "hug" ? " hugs content" : mode === "fill" ? " fills its parent" : " left at Figma's default");
     if (typeof w === "number" && typeof h === "number") return w + "\xD7" + h;
     if (typeof w === "number") return w + " wide, " + other(spec.heightMode, "height");
     if (typeof h === "number") return h + " tall, " + other(spec.widthMode, "width");
@@ -2855,7 +2855,7 @@
       if (Array.isArray(st.colors) && !has2("strokes")) c += st.colors.length;
       if (st.weight !== void 0 && !has2("strokeWeight")) c++;
       if (isObj4(st.weights)) {
-        for (const [side, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side] !== void 0 && !has2(f)) c++;
+        for (const [side2, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side2] !== void 0 && !has2(f)) c++;
       }
     }
     const l = isObj4(set.layout) ? set.layout : null;
@@ -4568,7 +4568,7 @@
     }
     return out;
   }
-  async function collectAsset(node, hidden, policy) {
+  async function collectAsset(node, hidden2, policy) {
     const r = run();
     const stats = r.stats;
     const isVector = VECTOR_TYPES.has(node.type);
@@ -4595,7 +4595,7 @@
       if (policy !== "none") stats.assetsSkipped++;
       return { skipped: true };
     }
-    if (hidden && (isVector || iconLike || hasImage)) {
+    if (hidden2 && (isVector || iconLike || hasImage)) {
       if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
         stats.assetsSkippedInvisible++;
         return void 0;
@@ -5649,8 +5649,8 @@
     stats.nodes++;
     const out = { type: node.type, name: node.name, id: node.id };
     if ("visible" in node && node.visible === false) out.hidden = true;
-    const hidden = !!out.hidden || !!underHidden;
-    if (hidden) stats.hiddenNodes++;
+    const hidden2 = !!out.hidden || !!underHidden;
+    if (hidden2) stats.hiddenNodes++;
     if (node.type === "INSTANCE" && node.componentProperties) {
       const props = {};
       const propTokens = {};
@@ -5832,7 +5832,7 @@
       instanceComponentRef(node),
       boundTokens(node),
       nodeStyles(node),
-      collectAsset(node, hidden, assets),
+      collectAsset(node, hidden2, assets),
       simplifyReactions(node),
       variableModes(node),
       r.reads.css ? nodeCss(node) : Promise.resolve(void 0)
@@ -5890,7 +5890,7 @@
       for (let i = 0; i < children.length; i++) {
         const c = children[i];
         if (!c) continue;
-        const s = await serialize(c, depth + 1, controlsChildren && !(nFixed > 0 && i >= pinnedFrom), hidden, grid, assets);
+        const s = await serialize(c, depth + 1, controlsChildren && !(nFixed > 0 && i >= pinnedFrom), hidden2, grid, assets);
         if (s) kids.push(s);
       }
       if (kids.length) out.children = kids;
@@ -6766,9 +6766,9 @@
       try {
         const ms = page.getMeasurements();
         if (!Array.isArray(ms) || !ms.length) continue;
-        const side = (e) => e ? { nodeId: e.node && e.node.id, side: e.side } : void 0;
+        const side2 = (e) => e ? { nodeId: e.node && e.node.id, side: e.side } : void 0;
         for (const m of ms) {
-          const o = { page: page.name, pageId: page.id, ...ifDefined("start", side(m.start)), ...ifDefined("end", side(m.end)) };
+          const o = { page: page.name, pageId: page.id, ...ifDefined("start", side2(m.start)), ...ifDefined("end", side2(m.end)) };
           if (m.freeText) o.text = m.freeText;
           if (m.offset != null) o.offset = m.offset;
           out.push(o);
@@ -7785,10 +7785,10 @@
       else if (sa.weight !== void 0) st.weight = 1;
       if (kind === "FRAME" && (sb.weights !== void 0 || sa.weights !== void 0)) {
         const w = {};
-        for (const side of SIDES2) {
-          const v = sb.weights && sb.weights[side];
-          if (v !== void 0) w[side] = v;
-          else if (sa.weights && sa.weights[side] !== void 0) w[side] = sb.weight !== void 0 ? sb.weight : 1;
+        for (const side2 of SIDES2) {
+          const v = sb.weights && sb.weights[side2];
+          if (v !== void 0) w[side2] = v;
+          else if (sa.weights && sa.weights[side2] !== void 0) w[side2] = sb.weight !== void 0 ? sb.weight : 1;
         }
         if (Object.keys(w).length) st.weights = w;
       }
@@ -10347,12 +10347,12 @@
             }
           }
           const pad = l.padding;
-          if (pad) SIDES3.forEach((side, i) => {
+          if (pad) SIDES3.forEach((side2, i) => {
             const v = pad[i];
-            if (v === void 0 || t[side] !== void 0) return;
-            const ref2 = bindOne(number, v, "spacing", path, side);
+            if (v === void 0 || t[side2] !== void 0) return;
+            const ref2 = bindOne(number, v, "spacing", path, side2);
             if (ref2 !== null) {
-              tokensOf(n)[side] = ref2;
+              tokensOf(n)[side2] = ref2;
               outcome.bound++;
             }
           });
@@ -13618,6 +13618,239 @@
     figma.viewport.center = { x: spot.x + 200, y: spot.y + 200 };
   }
 
+  // ../bridge/src/review-picture.ts
+  var PICTURE_MAX = 4;
+  var PICTURE_W = 560;
+  var PICTURE_H = 800;
+  var PICTURE_UPSCALE = 2;
+  var TALL_RATIO = 3;
+  var PICTURE_BUDGET_MS = 8e3;
+  var PICTURE_BYTES_MAX = 8 * 1024 * 1024;
+  var PICTURE_SCAN_MS = 4e3;
+  var PICTURE_EXPORT_MS = 4e3;
+  var PICTURE_POLL_MS = 50;
+  function pictureScale(w, h) {
+    if (!(w >= 1) || !(h >= 1)) return 0;
+    return Math.min(PICTURE_W / w, PICTURE_H / h, PICTURE_UPSCALE);
+  }
+  var tooTall = (w, h) => w > 0 && h > TALL_RATIO * w;
+  function rankScreens(hits) {
+    const count2 = /* @__PURE__ */ new Map();
+    for (const id of hits) count2.set(id, (count2.get(id) || 0) + 1);
+    const order = [...count2.keys()];
+    const ranked = order.slice().sort((a, b) => (count2.get(b) || 0) - (count2.get(a) || 0) || order.indexOf(a) - order.indexOf(b));
+    return { ids: ranked.slice(0, PICTURE_MAX), more: Math.max(0, ranked.length - PICTURE_MAX) };
+  }
+  var NO_PICTURE = {
+    new: "New \u2014 not in the file before",
+    unplanned: "Not drawn before the preview",
+    deleted: "Deleted \u2014 only Undo in Figma brings it back",
+    removed: "Removed by the re-send",
+    gone: "Not in the file any more",
+    hidden: "Hidden \u2014 nothing to draw",
+    empty: "Too small to draw",
+    failed: "Figma could not draw it",
+    "over-budget": "Not drawn: over the picture's time or size limit",
+    stopped: "Not drawn: the card moved on"
+  };
+
+  // src/review-picture.ts
+  var isScene = (n) => !!n && n.type !== "PAGE" && n.type !== "DOCUMENT";
+  function screenOf(n) {
+    const chain = [n];
+    let p = n.parent;
+    while (isScene(p) && p.type !== "SECTION") {
+      chain.push(p);
+      p = p.parent;
+    }
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const c = chain[i];
+      if (c && !tooTall(c.width, c.height)) return c;
+    }
+    return n;
+  }
+  async function lookUp(id, stop, ms = PICTURE_EXPORT_MS) {
+    if (stop() || ms <= 0) return null;
+    let n = null;
+    try {
+      const got = await within2(nodeById(id).then((x) => ({ x })), stop, ms);
+      if (!got) return null;
+      n = got.x;
+    } catch {
+      n = null;
+    }
+    return { node: isScene(n) ? n : null };
+  }
+  async function screensOf(ids, stop, own4 = []) {
+    const hits = [];
+    const mine = new Set(own4);
+    const looked = /* @__PURE__ */ new Set();
+    const end2 = Date.now() + PICTURE_SCAN_MS;
+    const over = () => stop() || Date.now() >= end2;
+    for (const id of [...own4, ...ids]) {
+      if (looked.has(id)) continue;
+      if (over()) break;
+      looked.add(id);
+      const got = await lookUp(id, over, end2 - Date.now());
+      const n = got ? got.node : null;
+      if (n) hits.push(mine.has(id) ? id : screenOf(n).id);
+    }
+    const all = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const h of hits) if (!seen.has(h)) {
+      seen.add(h);
+      all.push(h);
+    }
+    return { ...rankScreens(hits), all };
+  }
+  async function layersOf2(ids, stop, start = Date.now()) {
+    const out = [];
+    const names = /* @__PURE__ */ new Map();
+    let more = 0;
+    for (const id of ids) {
+      if (out.indexOf(id) >= 0) continue;
+      if (out.length >= PICTURE_MAX) {
+        more++;
+        continue;
+      }
+      if (stop()) break;
+      const got = await lookUp(id, stop, Math.min(PICTURE_EXPORT_MS, PICTURE_BUDGET_MS - (Date.now() - start)));
+      if (!got) {
+        if (stop()) break;
+        out.push(id);
+        continue;
+      }
+      if (got.node) {
+        out.push(id);
+        names.set(id, got.node.name);
+      }
+    }
+    return { ids: out, names, more };
+  }
+  function hidden(n) {
+    let x = n;
+    while (isScene(x)) {
+      if (x.visible === false) return true;
+      x = x.parent;
+    }
+    return false;
+  }
+  function within2(p, stop, ms) {
+    return new Promise((resolve, reject) => {
+      let over = false;
+      let timer;
+      const started = Date.now();
+      const late = () => stop() || Date.now() - started >= ms;
+      const settle = () => {
+        over = true;
+        if (timer !== void 0) clearTimeout(timer);
+      };
+      const look = () => {
+        timer = void 0;
+        if (over) return;
+        if (late()) {
+          settle();
+          resolve(null);
+          return;
+        }
+        timer = setTimeout(look, PICTURE_POLL_MS);
+      };
+      p.then((v) => {
+        if (over) return;
+        settle();
+        resolve(late() ? null : v);
+      }, (e) => {
+        if (over) return;
+        settle();
+        if (late()) resolve(null);
+        else reject(e);
+      });
+      timer = setTimeout(look, PICTURE_POLL_MS);
+    });
+  }
+  function drawnSize(n) {
+    const b = "absoluteRenderBounds" in n ? n.absoluteRenderBounds : null;
+    return b ? { w: b.width, h: b.height } : { w: n.width, h: n.height };
+  }
+  async function drawLayers(ids, stop, names = /* @__PURE__ */ new Map(), start = Date.now()) {
+    const out = [];
+    let bytes = 0;
+    for (const id of ids) {
+      if (stop()) {
+        out.push({ id, name: names.get(id) || "", note: "stopped" });
+        continue;
+      }
+      const left = () => Math.min(PICTURE_EXPORT_MS, PICTURE_BUDGET_MS - (Date.now() - start));
+      const first2 = await lookUp(id, stop, left());
+      if (!first2) {
+        out.push({ id, name: names.get(id) || "", note: stop() ? "stopped" : "over-budget" });
+        continue;
+      }
+      let n = first2.node;
+      const name = n ? n.name : names.get(id) || "";
+      const no = (note) => {
+        out.push({ id, name, note });
+      };
+      const why = () => stop() ? "stopped" : Date.now() - start > PICTURE_BUDGET_MS || bytes >= PICTURE_BYTES_MAX ? "over-budget" : null;
+      let w = why();
+      if (w) {
+        no(w);
+        continue;
+      }
+      try {
+        const page = n ? pageHolding(n) : null;
+        if (page && await within2(page.loadAsync().then(() => true), stop, left()) === null) {
+          no(stop() ? "stopped" : "over-budget");
+          continue;
+        }
+        const again = await lookUp(id, stop, left());
+        if (!again) {
+          no(stop() ? "stopped" : "over-budget");
+          continue;
+        }
+        n = again.node;
+        w = why();
+        if (w) {
+          no(w);
+          continue;
+        }
+        if (!n || !("exportAsync" in n)) {
+          no("gone");
+          continue;
+        }
+        if (hidden(n)) {
+          no("hidden");
+          continue;
+        }
+        const size2 = drawnSize(n);
+        const scale = pictureScale(size2.w, size2.h);
+        if (!scale) {
+          no("empty");
+          continue;
+        }
+        const png = await within2(n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }), stop, left());
+        if (png === null) {
+          no(stop() ? "stopped" : "over-budget");
+          continue;
+        }
+        if (n.removed) {
+          no("gone");
+          continue;
+        }
+        if (bytes + png.byteLength > PICTURE_BYTES_MAX) {
+          no("over-budget");
+          continue;
+        }
+        bytes += png.byteLength;
+        out.push({ id, name, png });
+      } catch (e) {
+        console.error("[export] could not draw '" + name + "' for the review picture:", e);
+        no(n && n.removed ? "gone" : "failed");
+      }
+    }
+    return out;
+  }
+
   // src/toast.ts
   var lastError = null;
   function toast(text, error) {
@@ -13732,9 +13965,9 @@
     const outcome = new Promise((res) => {
       settle = res;
     });
-    const card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), outcome, settle, done: false, waiters: [], idle: void 0, cap: void 0, opened: Date.now() };
+    const card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, ending: false, closed: false, outcome, settle, done: false, waiters: [], idle: void 0, cap: void 0, opened: Date.now() };
     current3 = card;
-    card.cap = setTimeout(() => act(card, () => end(card, { end: "timed-out" })), REVIEW_CARD_MAX_MS);
+    card.cap = setTimeout(() => endLater(card, { end: "timed-out" }), REVIEW_CARD_MAX_MS);
     const lines = input.lines.map((l, i) => {
       const s = input.shows[i];
       return { head: l.head, rows: l.rows, ...l.tail !== void 0 ? { tail: l.tail } : {}, ...s && s.ids.length ? { show: { n: s.ids.length, total: s.total } } : s && s.spot ? { show: { n: 0, total: 0, spot: true } } : {} };
@@ -13743,10 +13976,13 @@
     clearErrorToast();
     toast("Design Twin: Claude Code wants to change this file \u2014 review it in the plugin window.");
     last2 = { ticket, at: (/* @__PURE__ */ new Date()).toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
+    if (input.goes && (input.goes.deleted.length || input.goes.removed.length)) void drawGoes(card, input.goes);
     return card;
   }
   function act(card, step) {
+    card.queued++;
     card.chain = card.chain.then(async () => {
+      card.queued--;
       if (card.done) return;
       try {
         await step();
@@ -13755,6 +13991,14 @@
       }
     });
     return card.chain;
+  }
+  function endLater(card, e) {
+    card.ending = true;
+    return act(card, () => end(card, e));
+  }
+  function postEnd(card, e) {
+    card.closed = true;
+    post2({ type: "review-end", id: card.ticket, end: e });
   }
   function setState(card, state, note) {
     card.state = state;
@@ -13773,9 +14017,9 @@
   }
   async function end(card, e) {
     if (card.done) return;
-    const msg = { type: "review-end", id: card.ticket, end: e.end };
+    const msg = () => postEnd(card, e.end);
     if (e.end === "approved" || e.end === "kept") {
-      post2(msg);
+      msg();
       sinceApproval = 0;
       let r2;
       if (e.end === "kept" && card.previewed) {
@@ -13796,7 +14040,7 @@
     const p = card.previewed;
     if (p) {
       if (e.end === "edits-off" || !editsAllowedNow()) {
-        post2(msg);
+        msg();
         const r3 = landedResult({ ok: false, applied: p.result.applied, refused: "edits-off", error: "'Allow edits' was turned off while a preview of this write was on the canvas, so the preview stays applied (listed in `applied`); nothing was put back." }, card.landed);
         card.input.announce(r3, card.landed);
         finish2(card, r3);
@@ -13805,7 +14049,7 @@
       setState(card, "busy", "Putting the preview back\u2026");
       const back = await p.putBack();
       card.previewed = null;
-      post2(msg);
+      msg();
       if (back.failed) {
         const f = backFailed(back.failed, card);
         card.input.announce(f, card.landed);
@@ -13817,7 +14061,7 @@
       finish2(card, r2);
       return;
     }
-    post2(msg);
+    msg();
     const earlier = card.back && card.back.gone.length ? { ...refusal, error: (refusal.error || "") + " (A preview of it was on the canvas; " + backNote(card.back) + ".)" } : refusal;
     const r = landedResult(earlier, card.landed);
     card.input.announce(r, card.landed);
@@ -13831,6 +14075,7 @@
   function answerReview(id, action, reason) {
     const card = current3;
     if (!card || card.ticket !== id) return;
+    if (action === "apply" || action === "keep" || action === "reject") card.ending = true;
     void act(card, async () => {
       if (action === "apply" || action === "keep") {
         await end(card, card.previewed ? { end: "kept" } : { end: "approved" });
@@ -13850,15 +14095,32 @@
           await end(card, { end: "edits-off" });
           return;
         }
-        setState(card, "busy", "Putting it on the canvas\u2026");
+        setState(card, "busy", "Drawing the before picture\u2026");
+        const first2 = async () => {
+          if (card.ending || card.done) return false;
+          try {
+            await beforePicture(card);
+          } catch (e) {
+            console.error("[export] could not draw the before picture:", e);
+          }
+          if (card.ending || card.done) return false;
+          setState(card, "busy", "Putting it on the canvas\u2026");
+          return true;
+        };
         let p;
         try {
-          p = await card.input.preview(card.landed);
+          p = await card.input.preview(card.landed, { first: first2, go: () => !card.ending && !card.done });
         } catch (e2) {
           p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed };
         }
+        if (p === null || p.skipped) {
+          if (p && p.landed) card.landed = mergeLanded(card.landed, p.landed);
+          card.picture = null;
+          setState(card, "waiting");
+          return;
+        }
         if (!p.result.ok) {
-          post2({ type: "review-end", id: card.ticket, end: "failed" });
+          postEnd(card, "failed");
           const r = carryKept(p.result, { ...p.result, error: "The designer asked to preview this write on the canvas, and it failed: " + (p.result.error || "unknown error") });
           card.input.announce(r, p.landed);
           finish2(card, r);
@@ -13875,6 +14137,9 @@
           console.error("[export] could not select the preview:", e);
         }
         setState(card, "previewing", "On the canvas now \u2014 everyone in this file can see it. Keep it, or put it back.");
+        const preview = p;
+        const pic = card.picture;
+        void act(card, () => afterPicture(card, preview.made || [], preview, pic));
         return;
       }
       if (!card.previewed) {
@@ -13885,13 +14150,17 @@
       const back = await card.previewed.putBack();
       card.previewed = null;
       if (back.failed) {
-        post2({ type: "review-end", id: card.ticket, end: "failed" });
+        postEnd(card, "failed");
         const f = backFailed(back.failed, card);
         card.input.announce(f, card.landed);
         finish2(card, f);
         return;
       }
       card.back = card.back ? bothBack(card.back, back) : back;
+      if (card.picture) {
+        card.picture.putBack = true;
+        postPicture(card);
+      }
       setState(card, "waiting", backState(back) + " It still waits for your answer.");
     });
   }
@@ -13916,7 +14185,7 @@
   }
   function endReviews(e) {
     const card = current3;
-    if (card) void act(card, () => end(card, { end: e }));
+    if (card) void endLater(card, { end: e });
   }
   function holdOf(holdMs) {
     return typeof holdMs === "number" && Number.isFinite(holdMs) ? Math.max(0, Math.min(REVIEW_HOLD_MAX_MS, holdMs)) : REVIEW_HOLD_MS;
@@ -13943,7 +14212,7 @@
       timer = setTimeout(() => {
         const i = card.waiters.indexOf(got);
         if (i >= 0) card.waiters.splice(i, 1);
-        if (!card.done && !card.waiters.length) card.idle = setTimeout(() => act(card, () => end(card, { end: "expired" })), REVIEW_IDLE_MS);
+        if (!card.done && !card.waiters.length) card.idle = setTimeout(() => endLater(card, { end: "expired" }), REVIEW_IDLE_MS);
         resolve(pending(card));
       }, holdMs);
     });
@@ -13957,7 +14226,7 @@
   async function answerTicket(ticket, holdMs, cancel) {
     const card = current3 && current3.ticket === ticket ? current3 : null;
     if (card && !card.done) {
-      if (cancel) void act(card, () => end(card, { end: "withdrawn" }));
+      if (cancel) void endLater(card, { end: "withdrawn" });
       return hold(card, holdMs);
     }
     const f = finished.get(ticket);
@@ -13970,6 +14239,82 @@
       return f.result;
     }
     throw new Error("No write is waiting under ticket '" + ticket + "' in this file: it ended more than " + Math.round(FINISHED_MS / 6e4) + " min ago, or the plugin window was closed or reloaded since (that drops a waiting card and applies nothing \u2014 a preview that was on the canvas stays). Read the file before sending the ops again.");
+  }
+  var side = (d) => d.png ? { png: d.png } : { note: NO_PICTURE[d.note || "failed"] };
+  function postPicture(card, pic = card.picture) {
+    if (!pic || pic !== card.picture || card.done || card.closed || current3 !== card) return;
+    const rows = pic.ids.map((id) => ({ name: pic.names.get(id) || "", before: pic.before.get(id) || {}, after: pic.after.get(id) || {} }));
+    const m = { type: "review-picture", id: card.ticket, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
+    post2(m);
+  }
+  async function beforePicture(card) {
+    const start = Date.now();
+    const ids = card.input.pictureIds ? card.input.pictureIds.slice() : [];
+    if (!card.input.pictureIds) for (const s of card.input.shows) for (const x of s.ids) ids.push(x);
+    const screens = await screensOf(ids, () => card.done || card.ending, card.input.pictureOwn || []);
+    const pic = { kind: "preview", ids: screens.ids, names: /* @__PURE__ */ new Map(), before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: screens.more, seen: screens.all, drawing: true, putBack: false };
+    card.picture = pic;
+    const drawn = await drawLayers(screens.ids, () => card.done || card.ending, /* @__PURE__ */ new Map(), start);
+    for (const d of drawn) {
+      pic.names.set(d.id, d.name);
+      pic.before.set(d.id, side(d));
+    }
+    postPicture(card, pic);
+  }
+  async function afterPicture(card, made2, preview, pic) {
+    if (!pic || pic.kind !== "preview" || card.picture !== pic) return;
+    const moved = () => card.done || card.queued > 0 || card.previewed !== preview || card.picture !== pic;
+    const own4 = new Set(made2);
+    const candidates = [...made2, ...card.input.moved || []];
+    const start = Date.now();
+    const until = start + PICTURE_EXPORT_MS;
+    for (let i = 0; i < candidates.length; i++) {
+      const id = candidates[i];
+      if (id === void 0 || moved()) break;
+      if (pic.seen.indexOf(id) >= 0) continue;
+      const got = await lookUp(id, moved, until - Date.now());
+      if (!got) break;
+      const n = got.node;
+      if (!n) continue;
+      const screen = screenOf(n).id;
+      if (pic.seen.indexOf(screen) >= 0) continue;
+      pic.seen.push(screen);
+      if (pic.ids.length >= PICTURE_MAX) {
+        pic.more++;
+        continue;
+      }
+      pic.ids.push(screen);
+      pic.before.set(screen, { note: NO_PICTURE[own4.has(screen) ? "new" : "unplanned"] });
+    }
+    const drawn = await drawLayers(pic.ids, moved, pic.names, start);
+    if (card.picture !== pic) return;
+    for (const d of drawn) {
+      if (d.name) pic.names.set(d.id, d.name);
+      pic.after.set(d.id, side(d));
+    }
+    pic.drawing = false;
+    postPicture(card, pic);
+  }
+  async function drawGoes(card, goes) {
+    try {
+      const all = [...goes.deleted, ...goes.removed];
+      const stop = () => card.done || card.closed || card.ending || current3 !== card;
+      const start = Date.now();
+      const picked = await layersOf2(all, stop, start);
+      const pic = { kind: "goes", ids: picked.ids, names: picked.names, before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
+      for (const id of picked.ids) pic.after.set(id, { note: goes.deleted.indexOf(id) >= 0 ? NO_PICTURE.deleted : NO_PICTURE.removed });
+      card.picture = pic;
+      postPicture(card, pic);
+      const drawn = await drawLayers(picked.ids, stop, /* @__PURE__ */ new Map(), start);
+      for (const d of drawn) {
+        pic.names.set(d.id, d.name);
+        pic.before.set(d.id, side(d));
+      }
+      pic.drawing = false;
+      postPicture(card, pic);
+    } catch (e) {
+      console.error("[export] could not draw what the write deletes:", e);
+    }
   }
 
   // src/variable-modes.ts
@@ -15646,7 +15991,12 @@
   }
   var EditsRevoked = class extends Error {
   };
+  var previewWanted = null;
+  var cardStopped = () => !!previewWanted && !previewWanted();
+  var notWhole = /* @__PURE__ */ new WeakSet();
+  var previewAllowed = () => !cardStopped() && editsAllowedNow();
   function consent() {
+    if (cardStopped()) throw new Error("the review ended before this preview landed");
     if (!editsAllowedNow()) throw new EditsRevoked("'Allow edits' was turned off in the Design Twin plugin partway through this batch \u2014 the ops before this one were applied. Tick 'Allow edits' in the plugin window, then retry the rest.");
   }
   function createdNode(n) {
@@ -15699,6 +16049,7 @@
           changes.pop();
           consent();
         }
+        if (previewWanted) consent();
         if (!inDocument(parent)) {
           takeBack([t]);
           changes.pop();
@@ -15884,23 +16235,28 @@
   async function submitWrites(ops, images) {
     const list = Array.isArray(ops) ? ops : [];
     const r = await runBatch(list, images, "submit", NO_EXPECT);
+    if ("skipped" in r) return { done: notApplied() };
     return "card" in r ? r : { done: r.result };
   }
   var landedOf = (out) => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
   var NO_EXPECT = /* @__PURE__ */ new Map();
-  async function runBatch(list, images, mode, expect, prior) {
+  async function runBatch(list, images, mode, expect, prior, go) {
     const out = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
     const landed = () => landedOf(out);
     if (list.length) commitUndo();
     let r;
+    previewWanted = mode === "preview" && go ? go : null;
     try {
       r = await gatedWrites(list, images, mode, out, expect);
     } catch (e) {
       if (mode !== "preview" && list.length) announceThrown(e, out.changes.length > 0 || hasLanded(landed()));
       throw e;
+    } finally {
+      previewWanted = null;
     }
     if (list.length) commitUndo();
     if ("card" in r) return r;
+    if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r) && !notWhole.has(r)) return { skipped: landed() };
     const all = landed();
     r = landedResult(r, all);
     if (mode !== "preview" && list.length) announce(r, all);
@@ -16056,25 +16412,36 @@
           details: reviewLines(list),
           why: decision.reason,
           previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
+          // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
+          // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
+          pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],
+          moved: [...structure.moves.values()].map((m) => m.node.id),
+          pictureOwn: [...structure.moves.values()].filter((m) => m.parent.type === "PAGE" || m.parent.type === "SECTION").map((m) => m.node.id),
+          goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => t.update ? removalsOf(t.update).map((n) => n.id) : []) },
           // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
           apply: (prior) => queueWork(async () => {
             const r = await runBatch(list, images, "approved", shown4, prior);
-            return "card" in r ? notApplied() : r.result;
+            return "card" in r || "skipped" in r ? notApplied() : r.result;
           }),
-          preview: (prior) => queueWork(async () => {
-            const r = await runBatch(list, images, "preview", shown4, prior);
+          preview: (prior, hooks) => queueWork(async () => {
+            if (hooks && !await hooks.first()) return null;
+            const r = await runBatch(list, images, "preview", shown4, prior, hooks ? hooks.go : void 0);
+            if ("skipped" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }), landed: r.skipped, skipped: true };
             if ("card" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }) };
             const changes2 = r.changes;
-            return { result: r.result, putBack: () => queueWork(() => putBack3(changes2)), landed: r.landed };
+            const made2 = [];
+            for (const c of changes2) if (c.owns) for (const n of c.owns) made2.push(n.id);
+            return { result: r.result, putBack: () => queueWork(() => putBack3(changes2)), landed: r.landed, made: made2 };
           }),
           announce
         });
         return { card };
       }
     }
+    if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
     let madeImages = [];
     if (imgs.pending.length) {
-      const m = await makeImages(imgs.pending, editsAllowedNow);
+      const m = await makeImages(imgs.pending, previewAllowed);
       out.landed.images += m.loaded;
       if (m.revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       setBatchImages(m.made);
@@ -16101,6 +16468,7 @@
         ...restored.length ? { restored: restoredRows(restored.slice().reverse()) } : {}
       };
       const left = gone2.filter(leftSomething).map(goneSentence);
+      if (failed.length || stays.length || left.length || kept) notWhole.add(r);
       if (left.length && !r.applied.length && !restored.length) {
         keptLine.set(r, {
           text: (revoked ? "Design Twin stopped \u2014 'Allow edits' was turned off" : "Design Twin could not apply an edit request (" + errMsg(e) + ")") + ", and not all of it could be put back: " + left.join("; ") + ".",
@@ -16112,13 +16480,26 @@
     const refuseLate = async (late) => {
       const firstLate = late[0];
       const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
-      return {
+      const r = {
         ok: false,
         applied: stays.map((c) => c.applied),
         ...firstLate ? { failedAt: firstLate.index, failedOp: firstLate.op } : {},
         error: batchRefusal(late, { landed: landedOf(out), failed }),
         ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
       };
+      if (failed.length || stays.length) notWhole.add(r);
+      return r;
+    };
+    const stoppedByCard = async () => {
+      const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
+      const r = {
+        ok: false,
+        applied: stays.map((c) => c.applied),
+        error: "the review ended before this preview landed" + failed.map((f) => "; " + f).join(""),
+        ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
+      };
+      if (failed.length || stays.length) notWhole.add(r);
+      return r;
     };
     const revokedAfterCreates = () => ({
       ok: false,
@@ -16129,7 +16510,7 @@
     if (creates.targets.size) {
       if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       if (creates.importCount) {
-        const { problems: late, revoked, imported } = await creates.imports(editsAllowedNow);
+        const { problems: late, revoked, imported } = await creates.imports(previewAllowed);
         out.landed.imported += imported || 0;
         if (revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
         const firstLate = late[0];
@@ -16146,9 +16527,11 @@
     }
     for (const step of [trees, patches, rules, sources]) {
       if (!step.importCount) continue;
+      if (cardStopped()) return stoppedByCard();
       if (!editsAllowedNow()) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-      const { problems: late, revoked, imported } = await step.imports(editsAllowedNow);
+      const { problems: late, revoked, imported } = await step.imports(previewAllowed);
       out.landed.imported += imported || 0;
+      if (revoked && cardStopped() && editsAllowedNow()) return stoppedByCard();
       if (revoked) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
       if (late.length) return refuseLate(late);
     }

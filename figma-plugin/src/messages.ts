@@ -137,6 +137,13 @@ export interface ReviewShownMsg { type: "review-shown"; text: string; }
 export type ReviewEnd = "approved" | "kept" | "rejected" | "timed-out" | "expired" | "withdrawn" | "edits-off" | "failed";
 /** Card `id` has ended (whatever ended it): the window takes it down. */
 export interface ReviewEndMsg { type: "review-end"; id: string; end: ReviewEnd; }
+/** One side of one pictured screen (review-picture.ts): its PNG, or why there is none, in the card's words (both absent:
+ *  still being drawn). */
+export interface PictureSide { png?: Uint8Array; note?: string }
+/** Card `id`'s before/after picture (decision 26), sent whole each time it changes. `kind`: "preview", the screens a
+ *  preview changed, before it and as it landed (`putBack` once it was put back); "goes", what the batch's deletes or a
+ *  keyed re-send's removals take, read-only. `more`: screens not pictured; `drawing`: a side still to come. */
+export interface ReviewPictureMsg { type: "review-picture"; id: string; kind: "preview" | "goes"; rows: Array<{ name: string; before: PictureSide; after: PictureSide }>; more: number; drawing: boolean; putBack: boolean; }
 export interface BridgeResultMsg { type: "bridge-result"; id?: string; ok: boolean; result: unknown; error?: string; }
 
 export type MainToUI =
@@ -153,6 +160,7 @@ export type MainToUI =
   | ReviewEndMsg
   | ReviewStateMsg
   | ReviewShownMsg
+  | ReviewPictureMsg
   | BridgeResultMsg
   // run-begin / progress / run-end, posted by progress.ts
   | ProgressPost;

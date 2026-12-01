@@ -68,6 +68,8 @@ export interface PostedMessage {
    *  `review-end` (id, end) / `review-shown` (text); main.ts `review-writes` (on) */
   lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; on?: boolean;
   state?: string; note?: string; text?: string;
+  /** review.ts `review-picture` (id, kind, rows: each screen's before and after, more, drawing, putBack) */
+  kind?: string; rows?: Array<{ name: string; before: { png?: Uint8Array; note?: string }; after: { png?: Uint8Array; note?: string } }>; more?: number; drawing?: boolean; putBack?: boolean;
   /** writes.ts `writes` (text, ok, applied: how many edits stayed) */
   applied?: number;
 }

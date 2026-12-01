@@ -25,6 +25,7 @@ interface FakeEl {
   /** what appendChild added, in order */
   kids: FakeEl[];
   checked?: boolean;
+  src?: string; alt?: string;
   onclick?: () => void;
   onchange?: () => void;
 }
@@ -36,19 +37,26 @@ interface FakeSocket {
   close(): void; send(d: string): void;
 }
 interface Timer { fn: (() => void) | null; ms: number }
-interface PluginMsg { type: string; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null }
+interface PictureRow { name: string; before: { png?: Uint8Array; note?: string }; after: { png?: Uint8Array; note?: string } }
+interface PluginMsg { kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null }
 
 // One plugin window: returns handles to drive it. `sockets` collects every WebSocket the script opens.
 function boot() {
   const els: Record<string, FakeEl> = {};
   const make = (id: string): FakeEl => {
-    const e: FakeEl = { id, textContent: "", className: "", hidden: false, open: false, disabled: false, value: "", style: {}, kids: [], appendChild(c) { e.kids.push(c); }, innerHTML: "" };
+    let html = "";
+    const e: FakeEl = { id, textContent: "", className: "", hidden: false, open: false, disabled: false, value: "", style: {}, kids: [], appendChild(c) { e.kids.push(c); },
+      // Emptying an element (innerHTML = "") drops what was appended to it, as the DOM does.
+      get innerHTML() { return html; }, set innerHTML(v: string) { html = v; if (v === "") e.kids = []; } };
     return e;
   };
   const el = (id: string): FakeEl => (els[id] ||= make(id));
   const sockets: FakeSocket[] = [];
   const posted: PluginMsg[] = [];
   const timers: Timer[] = [];
+  // blob: URLs the window made for pictures, and the ones it freed
+  const urls = { made: [] as string[], freed: [] as string[] };
+  class FakeBlob { parts: unknown[]; type: string; constructor(parts: unknown[], o: { type: string }) { this.parts = parts; this.type = o.type; } }
   class FakeWS implements FakeSocket {
     url: string; readyState = 0;
     sent: string[] = [];
@@ -66,12 +74,14 @@ function boot() {
     setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: (id: number) => { const t = timers[id - 1]; if (t) t.fn = null; },
     encodeURIComponent, JSON, String, Math, Uint8Array, console,
+    Blob: FakeBlob,
+    URL: { createObjectURL: (b: FakeBlob) => { const u = "blob:" + urls.made.length + ":" + b.type; urls.made.push(u); return u; }, revokeObjectURL: (u: string) => { urls.freed.push(u); } },
   };
   ctx.window = ctx; // the script assigns window.onmessage / window.onerror
   vm.runInNewContext(script, ctx);
   const msg = (m: PluginMsg) => ctx.onmessage?.({ data: { pluginMessage: m } });
   const runTimers = () => { const due = timers.splice(0); for (const t of due) if (t.fn) t.fn(); };
-  return { el, sockets, posted, timers, msg, runTimers, last: () => must(sockets[sockets.length - 1], "last socket") };
+  return { el, sockets, posted, timers, msg, runTimers, urls, last: () => must(sockets[sockets.length - 1], "last socket") };
 }
 const openIt = (s: FakeSocket) => { s.readyState = 1; s.onopen?.(); };
 const closeIt = (s: FakeSocket, code: number) => { s.readyState = 3; s.onclose?.({ code }); };
@@ -377,6 +387,51 @@ check("a previewable card: Preview on canvas, then the main thread's 'previewing
   const back = !w.el("review-ask").hidden && w.el("review-previewing").hidden && !w.el("review-apply").disabled;
   w.msg({ type: "review-state", id: "other", state: "previewing" });
   return offered && asked && previewing && putBack && back && w.el("review-previewing").hidden;
+})());
+check("a preview's picture: a row per screen, its before and after side by side through blob: URLs, 'Drawing…' until drawn, a note where there is none", (() => {
+  const w = boot();
+  w.msg(card("rv-p-a", true));
+  const hiddenFirst = w.el("review-picture").hidden;
+  const png = new Uint8Array([137, 80, 78, 71]);
+  w.msg({ type: "review-picture", id: "rv-p-a", kind: "preview", rows: [{ name: "Screen", before: { png }, after: {} }, { name: "Added", before: { note: "New — not in the file before" }, after: {} }], more: 2, drawing: true, putBack: false });
+  const rows = w.el("review-picture-rows").kids;
+  const side = (r: number, k: number): FakeEl | undefined => rows[r]?.kids[1]?.kids[k];
+  const drawing = !w.el("review-picture").hidden && rows.length === 3 && rows[0]?.kids[0]?.textContent === "Screen"
+    && side(0, 0)?.kids[1]?.src === "blob:0:image/png" && side(0, 1)?.kids[1]?.textContent === "Drawing…" && /^New/.test(side(1, 0)?.kids[1]?.textContent ?? "")
+    && rows[2]?.textContent === "+2 more not pictured" && w.el("review-picture-title").textContent === "Before, and as previewed";
+  w.msg({ type: "review-picture", id: "rv-p-a", kind: "preview", rows: [{ name: "Screen", before: { png }, after: { png } }], more: 0, drawing: false, putBack: true });
+  const replaced = w.urls.freed.join(",") === "blob:0:image/png" && w.el("review-picture-rows").kids.length === 1 && /put back now/.test(w.el("review-picture-title").textContent);
+  w.msg({ type: "review-picture", id: "other", kind: "goes", rows: [{ name: "X", before: {}, after: {} }], more: 0, drawing: false, putBack: false });
+  const ignored = w.el("review-picture-rows").kids[0]?.kids[0]?.textContent === "Screen";
+  w.msg({ type: "review-end", id: "rv-p-a", end: "rejected" });
+  const freed = w.urls.freed.length === 3 && w.el("review-picture").hidden;
+  return hiddenFirst && drawing && replaced && ignored && freed;
+})());
+check("the picture sits below the card's buttons (it never pushes Apply / Keep / Put back out of the window), with no scroll of its own", (() => {
+  const at = (x: string): number => html.indexOf('id="' + x + '"');
+  return at("review-picture") > at("review-putback") && at("review-picture") > at("review-apply") && at("review-picture") < html.indexOf("</div>\n<div id=\"progress\"")
+    && !/#review-picture-rows\s*\{[^}]*overflow/.test(html);
+})());
+check("while previewing or being put back, the card no longer says nothing changes until Apply; waiting again, it does", (() => {
+  const w = boot();
+  w.msg(card("rv-w-a", true));
+  w.msg({ type: "review-state", id: "rv-w-a", state: "previewing" });
+  const hid = w.el("review-wait").hidden;
+  // Put back clicked: busy while the preview is still in the file.
+  w.msg({ type: "review-state", id: "rv-w-a", state: "busy" });
+  const busy = w.el("review-wait").hidden;
+  w.msg({ type: "review-state", id: "rv-w-a", state: "waiting" });
+  return hid && busy && !w.el("review-wait").hidden;
+})());
+check("what a delete takes: titled so, its after says it goes", (() => {
+  const w = boot();
+  w.msg(card("rv-g-a"));
+  w.msg({ type: "review-picture", id: "rv-g-a", kind: "goes", rows: [{ name: "Old screen", before: {}, after: { note: "Deleted — only Undo in Figma brings it back" } }], more: 0, drawing: true, putBack: false });
+  const row = w.el("review-picture-rows").kids[0];
+  const ok1 = w.el("review-picture-title").textContent === "What it takes away" && row?.kids[1]?.kids[0]?.kids[1]?.textContent === "Drawing…" && /^Deleted/.test(row?.kids[1]?.kids[1]?.kids[1]?.textContent ?? "");
+  // A new card starts with no picture.
+  w.msg(card("rv-g-b"));
+  return ok1 && w.el("review-picture").hidden && w.el("review-picture-rows").innerHTML === "";
 })());
 check("review-end takes the card down, and says why when no click ended it (out of time, expired, withdrawn)", (() => {
   const w = boot();
