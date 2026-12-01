@@ -7901,6 +7901,7 @@ function watchImages(page) {
     } catch {
     }
   });
+  return seen;
 }
 async function paintedBytes(page, url) {
   const res = paintedImages.get(page)?.get(url);
@@ -8206,7 +8207,7 @@ async function runProbe(browser, o) {
     bodies.push(read2);
   });
   const log = attachNavLog(page);
-  watchImages(page);
+  const painted = watchImages(page);
   const consoleErrors = [];
   page.on("console", (msg) => {
     if (msg.type() === "error" && consoleErrors.length < 20) consoleErrors.push(msg.text());
@@ -8221,6 +8222,7 @@ async function runProbe(browser, o) {
       try {
         gen++;
         served.clear();
+        painted.clear();
         viteClient = false;
         bodies = [];
         const result = await pass(page, log, o);

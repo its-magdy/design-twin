@@ -666,7 +666,7 @@ const PAINTED_MAX = 2000;
  *  given for an <img>, which are what it painted. A second request for the same URL (a negotiated one: another
  *  Accept, no `Sec-Fetch-Dest: image`) can be answered with other bytes, so it is never made. */
 const paintedImages = new WeakMap<Page, Map<string, Response>>();
-function watchImages(page: Page): void {
+function watchImages(page: Page): Map<string, Response> {
   const seen = new Map<string, Response>();
   paintedImages.set(page, seen);
   page.on("response", (res) => {
@@ -676,6 +676,7 @@ function watchImages(page: Page): void {
       for (const k of seen.keys()) { if (seen.size <= PAINTED_MAX) break; seen.delete(k); }
     } catch { /* a response of a request with no frame: not an image the page drew */ }
   });
+  return seen;
 }
 /** The bytes Chromium was given for the image at `url` on `page`, read off its own response (bounded by
  *  ASSET_READ_MS); throws when the page holds none (its identity is then unverifiable, never read again elsewhere). */
@@ -986,7 +987,7 @@ export async function runProbe(browser: Browser, o: ProbeOptions): Promise<Probe
     bodies.push(read);
   });
   const log = attachNavLog(page);
-  watchImages(page);
+  const painted = watchImages(page);
   const consoleErrors: string[] = [];
   page.on("console", (msg) => { if (msg.type() === "error" && consoleErrors.length < 20) consoleErrors.push(msg.text()); });
   page.on("pageerror", (err) => { if (consoleErrors.length < 20) consoleErrors.push(err.message); });
@@ -995,7 +996,8 @@ export async function runProbe(browser: Browser, o: ProbeOptions): Promise<Probe
   try {
     for (;;) {
       try {
-        gen++; served.clear(); viteClient = false; bodies = [];
+        // a re-run reads only its own navigation's images: an earlier one's response may be another build's bytes
+        gen++; served.clear(); painted.clear(); viteClient = false; bodies = [];
         const result = await pass(page, log, o);
         const unread = await bodiesRead(bodies, served);
         if (unread !== null) result.notes.push(unread.note);
