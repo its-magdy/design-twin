@@ -187,6 +187,21 @@ export const cases: Case[] = [{
     ok("[REVIEW] …an ordinary layer's setText still applies at once", plain.card === undefined && asResult(await plain.reply)?.ok === true && w.label.characters === "new");
   },
 }, {
+  name: "Review: the hold is measured from when the write arrived, not from when its run resolved it (the client's call has a limit)",
+  async run() {
+    const w = reviewWorld();
+    await w.allowEdits();
+    // The write's own run is slow (a node lookup that takes 300 ms): its hold of 200 ms is spent by then.
+    const lookup = w.figma.getNodeByIdAsync;
+    w.figma.getNodeByIdAsync = async (id: string) => { await new Promise((r) => setTimeout(r, 300)); return lookup(id); };
+    const t0 = Date.now();
+    const r = await bridge(w, "slow", "write", { ops: [{ op: "setText", nodeId: "t:1", text: "new" }], holdMs: 200 });
+    const took = Date.now() - t0;
+    ok(`[HOLD] answered pending when the hold from its arrival ran out, not a hold after the run (${took} ms)`, isPending(r.result) && took >= 300 && took < 450);
+    const card = [...w.posted].reverse().find((m) => m.type === "review");
+    await answer(w, card, "reject");
+  },
+}, {
   name: "Review: Preview on canvas — Keep keeps it as an applied write; Put back restores it and the card waits again",
   async run() {
     const w = reviewWorld();

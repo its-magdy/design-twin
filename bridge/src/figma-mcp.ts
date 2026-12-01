@@ -1018,11 +1018,15 @@ registerTool(
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   },
   guarded(async (a, extra) => {
+    // The hold is the call's, from when it arrived: what this server spends first (reading files, checking the batch)
+    // comes off it, so the first answer stays under the client's own limit for a tool call.
+    const arrived = Date.now();
+    const holdLeft = (): number => Math.max(0, REVIEW_HOLD - (Date.now() - arrived));
     if (a.ticket !== undefined) {
       if (a.ops !== undefined) return errorResult("Send either `ops` (a new batch) or `ticket` (a write already waiting for the designer), not both. Nothing was changed.");
       // A dry run previews a batch; it never asks about, or withdraws, a write that waits.
       if (a.dryRun) return errorResult("`dryRun` previews a batch (`ops`); it does not act on a `ticket`. Leave `dryRun` out to ask about the waiting write (or, with `cancel: true`, to withdraw it). Nothing was changed.");
-      const sent = await ask("writeTicket", { ticket: a.ticket, holdMs: REVIEW_HOLD, ...(a.cancel ? { cancel: true } : {}) }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
+      const sent = await ask("writeTicket", { ticket: a.ticket, holdMs: holdLeft(), ...(a.cancel ? { cancel: true } : {}) }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
       const seeds = ticketSeeds.get(a.ticket) || [];
       // A withdrawal that took: say so plainly (it is what was asked, not a failure). Only a withdrawal: a write that had
       // ended another way (expired, out of time) is answered as that end. A plugin built before `unreviewed` says it by
@@ -1057,7 +1061,7 @@ registerTool(
     // The write's own budget (TIMEOUTS.write): the hold for the designer's review plus the batch itself. The plugin
     // answers within the hold either way — the result, or `{pending, ticket}` with the card still up — so ending this
     // call (the agent's cancel) does not withdraw the card: only {ticket, cancel} does, or the agent not asking again.
-    const sent = await ask("write", { ops, ...(images ? { images } : {}), holdMs: REVIEW_HOLD }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
+    const sent = await ask("write", { ops, ...(images ? { images } : {}), holdMs: holdLeft() }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
     return writeAnswer(sent, seeds);
   })
 );

@@ -1059,6 +1059,14 @@
     for (const k of Object.keys(v)) put(out, k, copy(v[k]));
     return out;
   }
+  var MAX_EXPANDED_BYTES = 16 * 1024 * 1024;
+  function jsonBytes(v) {
+    try {
+      return JSON.stringify(v).length;
+    } catch {
+      return 0;
+    }
+  }
   function repeats(v, depth) {
     if (depth > 200) return true;
     if (Array.isArray(v)) return v.some((x) => repeats(x, depth + 1));
@@ -1097,6 +1105,30 @@
     const used = /* @__PURE__ */ new Set();
     let count2 = 0;
     let tooMany = false;
+    let bytes = 0;
+    let tooBig = false;
+    const sizes = /* @__PURE__ */ new Map();
+    const sizeOf2 = (v) => {
+      let got = sizes.get(v);
+      if (!got) {
+        got = { nodes: layersOf(v, []).length, bytes: jsonBytes(v) };
+        sizes.set(v, got);
+      }
+      return got;
+    };
+    const affords = (v) => {
+      const z = sizeOf2(v);
+      if (count2 + z.nodes > maxNodes) {
+        tooMany = true;
+        return false;
+      }
+      if (bytes + z.bytes > MAX_EXPANDED_BYTES) {
+        tooBig = true;
+        return false;
+      }
+      bytes += z.bytes;
+      return true;
+    };
     const applyEdits = (layers, edits, path, of, inWhat) => {
       if (!isObj2(edits)) {
         say2(path + ": must be an object of a layer name " + inWhat + " \u2192 the fields it changes");
@@ -1129,7 +1161,7 @@
       }
     };
     const expand = (n, path, stack, isRoot) => {
-      if (tooMany) return [];
+      if (tooMany || tooBig) return [];
       if (!isObj2(n)) return [n];
       if (!isRoot && n.fragments !== void 0) say2(path + ".fragments: fragments are defined once, on the spec's root");
       if (isRoot && n.type === "COMPONENT_SET") return variants(n, path, stack);
@@ -1175,6 +1207,7 @@
       used.add(name);
       if (n.children !== void 0) say2(path + ".children: a fragment's layers come from the fragment; change one with `edits` (its layer name \u2192 fields)");
       if (n.rows !== void 0 || n.columns !== void 0) say2(path + ": `rows` is on an instance (a node with `component`), not on a fragment");
+      if (!affords(fragments[name])) return [];
       const body = copy(fragments[name]);
       if (!isObj2(body)) return [];
       if (n.edits !== void 0) applyEdits(layersOf(body, []), n.edits, path + ".edits", "fragment '" + name + "'", "in the fragment");
@@ -1249,6 +1282,7 @@
           return;
         }
         seen.set(name, i);
+        if (!affords(base)) return;
         const v = copy(base);
         if (!isObj2(v)) return;
         put(v, "type", "COMPONENT");
@@ -1350,6 +1384,7 @@
     };
     const [root] = expand(spec, "tree", [], true);
     if (tooMany) say2("tree: more than " + maxNodes + " nodes once its fragments and rows are expanded \u2014 send a large screen as several trees");
+    else if (tooBig) say2("tree: more than " + MAX_EXPANDED_BYTES + " bytes once its fragments are placed (each place copies the fragment whole) \u2014 make the repeated part smaller, or send the screen as several trees");
     for (const name of Object.keys(fragments)) if (!used.has(name)) warnings.push("tree.fragments[" + JSON.stringify(name) + "]: no node uses it, so it is not built");
     return { tree: root === void 0 ? {} : root, problems, warnings, labels };
   }
@@ -17077,13 +17112,14 @@
     return Array.isArray(ops) && ops.length === 0;
   };
   async function bridgeWrite(args, id) {
+    const arrived = Date.now();
     const waiting = waitingTicket();
     if (waiting !== null) {
       if (args.ops.length) announceWaiting();
       return { ok: false, applied: [], refused: "waiting", error: waitingMessage(waiting) };
     }
     const s = await scheduleRun(runKind("write"), () => submitWrites(args.ops, args.images), bridgeRun("write", id));
-    return "done" in s ? s.done : holdNew(s.card, holdOf(args.holdMs));
+    return "done" in s ? s.done : holdNew(s.card, Math.max(0, holdOf(args.holdMs) - (Date.now() - arrived)));
   }
   function work(req) {
     switch (req.cmd) {
