@@ -289,7 +289,8 @@ check(`a reload during measurement whose response body never completes (aborted 
   r3h.status === 0 && took3h < 20_000 && m3h?.navigation?.reruns === 1 && allTagged(m3h));
 
 // a document response cut short by the page's own next navigation IN the measured pass — its body never settles;
-// the wait for the pass's bodies is bounded (2 s) and the unread one is named in a note (no hang until --max-time, exit 4)
+// the wait for the pass's bodies is bounded (2 s) and the unread one is named in a note (no hang until --max-time, exit 4);
+// Playwright <= 1.64 leaves that body pending (the 2 s wait), 1.65+ rejects it at once ("navigated away from")
 const b3s = path.join(tmp, "run3s", SET);
 const t3s = Date.now();
 const r3s = await probe(["--expected", expected, "--url", url("held-doc"), "--out", outOf(b3s), "--project", ROOT, "--max-time", "30000"]);
@@ -298,7 +299,7 @@ const m3s = read(b3s);
 if (r3s.status !== 0) console.log(`held-document run: exit ${r3s.status} after ${took3s} ms ${JSON.stringify(m3s?.navigation)} ${JSON.stringify(m3s?.notes)}\n${r3s.stderr}`);
 check(`a same-pass document load cut short by the next navigation → exit 0 in ${Math.round(took3s / 1000)} s (< 20 s), re-runs 0, the page it moved on to measured, a note naming the unread document`,
   r3s.status === 0 && took3s < 20_000 && m3s?.navigation?.reruns === 0 && allTagged(m3s)
-  && (m3s.notes || []).some((n) => /^build identity: 1 same-origin response body\(ies\) not hashed — \/held-page\.html \(not received within 2 s/.test(n)));
+  && (m3s.notes || []).some((n) => /^build identity: 1 same-origin response body\(ies\) not hashed — \/held-page\.html \((?:not received within 2 s — )?a load cut short by another navigation\)/.test(n)));
 
 const b4 = path.join(tmp, "run4", SET);
 const r4 = await probe(["--expected", expected, "--url", url("reload-on-every-hover"), "--out", outOf(b4), "--project", ROOT]);

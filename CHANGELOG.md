@@ -59,6 +59,9 @@ list of merged PRs.
   command and lists no plugin until it checks out, closes a wrong one with 4401, and closes a socket that sends no
   token within 5 seconds. Update the plugin and `dtwin` together: a new plugin against an older bridge shows "token
   rejected".
+- `verify-probe` again names a page load cut short by the page's next navigation in its build-identity note. With
+  Playwright 1.65 that response's body fails at once instead of never arriving, and the probe took it for a redirect
+  and left it out of the hash without saying so.
 
 ### Deprecated
 
