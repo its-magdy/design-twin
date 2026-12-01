@@ -8151,12 +8151,13 @@ function hoverTarget(c, byTag) {
   return null;
 }
 var BODY_WAIT_MS = 2e3;
+var isRedirect = (status) => status >= 300 && status < 400;
 async function bodiesRead(reads, served) {
   await Promise.race([Promise.allSettled(reads.map((r) => r.done)), sleep7(BODY_WAIT_MS, void 0, { ref: false })]);
   const missed = /* @__PURE__ */ new Map();
   for (const r of reads) {
-    if (served.has(r.path) || r.state !== "pending" && r.state !== "failed") continue;
-    missed.set(r.path, r.state === "failed" ? "the request failed" : `not received within ${BODY_WAIT_MS / 1e3} s \u2014 a load cut short by another navigation`);
+    if (served.has(r.path) || r.state === "hashed" || r.state === "no body") continue;
+    missed.set(r.path, r.state === "failed" ? "the request failed" : r.state === "cut short" ? "a load cut short by another navigation" : `not received within ${BODY_WAIT_MS / 1e3} s \u2014 a load cut short by another navigation`);
   }
   if (!missed.size) return null;
   const list = [...missed].slice(0, 5).map(([p, why]) => `${p} (${why})`).join(", ");
@@ -8194,7 +8195,7 @@ async function runProbe(browser, o) {
       if (g === gen) served.set(u.pathname, sha256Hex(b));
       read2.state = "hashed";
     }, () => {
-      read2.state = "no body";
+      read2.state = isRedirect(res.status()) ? "no body" : "cut short";
     });
     const failed = res.finished().then((err) => {
       if (!err) return body;

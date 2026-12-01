@@ -937,17 +937,21 @@ export type ProbeRun =
   | { kind: "steps"; why: string; navigation: ProbeNavigation };
 
 /** Build identity: one same-origin response body being read. */
-interface BodyRead { path: string; state: "pending" | "hashed" | "no body" | "failed"; done: Promise<unknown> }
+interface BodyRead { path: string; state: "pending" | "hashed" | "no body" | "cut short" | "failed"; done: Promise<unknown> }
 /** how long the end of a pass waits for its response bodies (each normally lands within milliseconds). */
 export const BODY_WAIT_MS = 2_000;
+/** A 3xx response has no body to read; any other response whose body rejects was cut short. */
+const isRedirect = (status: number): boolean => status >= 300 && status < 400;
 /** Wait ≤ BODY_WAIT_MS for this pass's bodies; a note naming the paths left out of assetsSha256 (unread or failed, and
  *  not hashed from another response of the same path), or null. */
 async function bodiesRead(reads: readonly BodyRead[], served: ReadonlyMap<string, string>): Promise<{ note: string; unhashed: number } | null> {
   await Promise.race([Promise.allSettled(reads.map((r) => r.done)), sleep(BODY_WAIT_MS, undefined, { ref: false })]);
   const missed = new Map<string, string>();
   for (const r of reads) {
-    if (served.has(r.path) || (r.state !== "pending" && r.state !== "failed")) continue;
-    missed.set(r.path, r.state === "failed" ? "the request failed" : `not received within ${BODY_WAIT_MS / 1000} s — a load cut short by another navigation`);
+    if (served.has(r.path) || r.state === "hashed" || r.state === "no body") continue;
+    missed.set(r.path, r.state === "failed" ? "the request failed"
+      : r.state === "cut short" ? "a load cut short by another navigation"
+      : `not received within ${BODY_WAIT_MS / 1000} s — a load cut short by another navigation`);
   }
   if (!missed.size) return null;
   const list = [...missed].slice(0, 5).map(([p, why]) => `${p} (${why})`).join(", ");
@@ -966,10 +970,11 @@ export async function runProbe(browser: Browser, o: ProbeOptions): Promise<Probe
   let origin = "";
   try { origin = new URL(o.url).origin; } catch { /* goto reports the bad url */ }
   const served = new Map<string, string>();
-  // the bodies of THIS pass only (a re-run starts a new list). In Playwright the body of a response whose headers
-  // arrived but whose load another navigation cut short (the re-run's goto aborting a slow reload) never settles, and
-  // no requestfailed/finished fires for it either — so the wait for them is bounded (BODY_WAIT_MS) and what is left
-  // unread is named in a note instead of hanging the run until --max-time.
+  // the bodies of THIS pass only (a re-run starts a new list). The body of a response whose headers arrived but whose
+  // load another navigation cut short (the re-run's goto aborting a slow reload) either never settles, with no
+  // requestfailed/finished for it either (Playwright <= 1.64), or rejects at once — "navigated away from" (1.65+). So the
+  // wait for them is bounded (BODY_WAIT_MS), a rejected non-redirect body counts as cut short, and what is left unread
+  // is named in a note instead of hanging the run until --max-time or passing silently.
   let bodies: BodyRead[] = [];
   let gen = 0, viteClient = false;
   page.on("response", (res) => {
@@ -980,7 +985,7 @@ export async function runProbe(browser: Browser, o: ProbeOptions): Promise<Probe
     if (u.pathname === "/@vite/client") viteClient = true;
     const g = gen;
     const read: BodyRead = { path: u.pathname, state: "pending", done: Promise.resolve() };
-    const body = res.body().then((b) => { if (g === gen) served.set(u.pathname, sha256Hex(b)); read.state = "hashed"; }, () => { read.state = "no body"; }); // a redirect has no body
+    const body = res.body().then((b) => { if (g === gen) served.set(u.pathname, sha256Hex(b)); read.state = "hashed"; }, () => { read.state = isRedirect(res.status()) ? "no body" : "cut short"; }); // a redirect has no body
     // a request that failed (aborted, refused) says so here — its body is never waited for
     const failed = res.finished().then((err) => { if (!err) return body; read.state = "failed"; return undefined; }, () => { read.state = "failed"; });
     read.done = Promise.race([body, failed]);

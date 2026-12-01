@@ -409,6 +409,9 @@ list of merged PRs.
   bytes the browser painted in the pass it measures. `capture-page --verify` writes its verify set under its `--out`
   (`design/capture/verify/`), never in `design/verify`. A fragment placed many times is refused before it is copied
   past the node cap or 16 MB.
+- `verify-probe` again names a page load cut short by the page's next navigation in its build-identity note. With
+  Playwright 1.65 that response's body fails at once instead of never arriving, and the probe took it for a redirect
+  and left it out of the hash without saying so.
 
 ### Deprecated
 
