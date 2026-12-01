@@ -4930,8 +4930,21 @@ function otherKind(b) {
   if (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) return "an ICO icon";
   if (ascii(0, 5) === "%PDF-") return "a PDF";
   const head = ascii(0, 1024).replace(/^﻿/, "").replace(/^ï»¿/, "").trimStart();
-  if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(head)) return "an SVG (vector) file (an icon is a component instance; a picture is a PNG, JPEG or GIF)";
+  if (looksLikeSvg(head)) return "an SVG (vector) file (an icon is a component instance; a picture is a PNG, JPEG or GIF)";
   return null;
+}
+function looksLikeSvg(head) {
+  let s = head;
+  const past = (end, from) => {
+    const at2 = s.indexOf(end, from);
+    if (at2 < 0) return false;
+    s = s.slice(at2 + end.length).trimStart();
+    return true;
+  };
+  if (s.slice(0, 5).toLowerCase() === "<?xml" && !past(">", 5)) return false;
+  while (s.startsWith("<!--")) if (!past("-->", 4)) return false;
+  if (s.slice(0, 13).toLowerCase() === "<!doctype svg" && !past(">", 13)) return false;
+  return /^<svg[\s>]/i.test(s);
 }
 
 // bridge/src/atomic-write.ts
