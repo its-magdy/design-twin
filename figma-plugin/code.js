@@ -7956,11 +7956,22 @@
   // src/keyed-store.ts
   var KEY_DATA = "dtwin.key";
   var SPEC_DATA = "dtwin.spec";
+  var ID_DATA = "dtwin.id";
   var indexEntry = (key) => "dtwin.key:" + key;
-  function stampNode(n, key, spec) {
+  function markNode(n, key) {
     n.setPluginData(KEY_DATA, key);
+    n.setPluginData(ID_DATA, key ? n.id : "");
+  }
+  function stampNode(n, key, spec) {
+    markNode(n, key);
     n.setPluginData(SPEC_DATA, JSON.stringify(ownSpec(spec)));
   }
+  function ownership(n, key) {
+    if (!key || n.getPluginData(KEY_DATA) !== key) return "foreign";
+    const id = n.getPluginData(ID_DATA);
+    return id === n.id ? "ours" : id === "" ? "legacy" : "foreign";
+  }
+  var keyBuilt = (n, key) => ownership(n, key) !== "foreign";
   function readIndex(key) {
     return figma.root.getPluginData(indexEntry(key));
   }
@@ -7980,7 +7991,7 @@
     const children = [];
     if (holds(n)) {
       for (const c of n.children) {
-        if (c.getPluginData(KEY_DATA) !== key) continue;
+        if (!keyBuilt(c, key)) continue;
         const o = readOld(c, key);
         if (o) children.push(o);
       }
@@ -9694,7 +9705,7 @@
   }
   function restamp(n, key, self, ours) {
     if (!self) {
-      n.setPluginData(KEY_DATA, key === null ? "" : key);
+      markNode(n, key === null ? "" : key);
       n.setPluginData(SPEC_DATA, "");
     }
     if (n.type === "INSTANCE" || !("children" in n)) return;
@@ -9717,7 +9728,7 @@
     const copy2 = r.source.clone();
     const from = patches.length;
     try {
-      copy2.setPluginData(KEY_DATA, "");
+      markNode(copy2, "");
       copy2.setPluginData(SPEC_DATA, "");
       restamp(copy2, null, true);
       if (r.self) patches.push({ target: r.self, node: copy2 });
@@ -9761,7 +9772,7 @@
     const one = found[0];
     if (!one) return { none: true };
     if (found.length > 1) return { problem: "component '" + name + "' matches " + found.length + " components in this file (" + found.slice(0, 3).map(label2).join(", ") + "); a spec names its component by name \u2014 rename all but one, or give this one another name" };
-    if (one.getPluginData(KEY_DATA) !== componentKey(name)) return { problem: "a component named '" + name + "' exists " + label2(one) + " that a write did not make; patch it (a source edit: `patch` with its id) or choose another name" };
+    if (!keyBuilt(one, componentKey(name))) return { problem: "a component named '" + name + "' exists " + label2(one) + " that a write did not make; patch it (a source edit: `patch` with its id) or choose another name" };
     if (one.type !== type) return { problem: "component '" + name + "' " + label2(one) + " is " + kindWord(one.type) + ", and this spec makes " + kindWord(type) + "; a re-send cannot turn one into the other \u2014 give the new one another name" };
     return { ours: one };
   }
@@ -12805,7 +12816,7 @@
     const id = readIndex(key);
     if (!id) return null;
     const n = await nodeById(id);
-    if (!n || n.type !== "FRAME" || n.removed || n.getPluginData(KEY_DATA) !== key) return null;
+    if (!n || n.type !== "FRAME" || n.removed || !keyBuilt(n, key)) return null;
     return await loadPageOf(n) && inDocument(n) ? n : null;
   }
   async function loadPageOf(n) {
@@ -12836,13 +12847,39 @@
     return out;
   }
   function foreignIn(n, key) {
-    if (n.getPluginData(KEY_DATA) !== key) return n;
+    if (!keyBuilt(n, key)) return n;
     if (n.type === "INSTANCE" || !("children" in n)) return null;
     for (const c of n.children) {
       const f = foreignIn(c, key);
       if (f) return f;
     }
     return null;
+  }
+  function legacyIn(n, key) {
+    const own4 = ownership(n, key);
+    if (own4 === "legacy") return n;
+    if (own4 === "foreign" || n.type === "INSTANCE" || !("children" in n)) return null;
+    for (const c of n.children) {
+      const l = legacyIn(c, key);
+      if (l) return l;
+    }
+    return null;
+  }
+  function upgradeStamps(plan, key, changes) {
+    const todo = [];
+    const walk = (n, top) => {
+      const own4 = ownership(n, key);
+      if (own4 === "foreign") return;
+      if (!top && n.getPluginData(SPEC_DATA) !== "") return;
+      if (own4 === "legacy") todo.push(n);
+      if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) walk(c, false);
+    };
+    for (const k of plan.kept) walk(k.ref, true);
+    if (!todo.length) return;
+    changes.push({ applied: {}, kind: "stored spec", what: "the node ids stamped on an earlier result", restore() {
+      for (const n of todo) if (!n.removed) n.setPluginData(ID_DATA, "");
+    } });
+    for (const n of todo) n.setPluginData(ID_DATA, n.id);
   }
   function leaveOut(op, fields2) {
     const has2 = fields2.filter((f) => op[f] !== void 0).map((f) => "`" + f + "`");
@@ -12923,6 +12960,16 @@
       }
       const plan = planUpdate(old, t.spec);
       const before = problems.length;
+      const legacy = [];
+      for (const b of plan.builds) {
+        const l = b.replaces ? legacyIn(b.replaces, key) : null;
+        if (b.replaces && l) bad(b.path + ": " + label5(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but " + label5(l) + " was stamped by an earlier version of the plugin that did not record node ids, so it cannot be told from a copy the designer made of it; delete it in Figma, then send the spec again");
+      }
+      plan.removals = plan.removals.filter((r) => {
+        if (!legacyIn(r, key)) return true;
+        legacy.push(r);
+        return false;
+      });
       for (const b of plan.builds) {
         if (!b.replaces) continue;
         const f = foreignIn(b.replaces, key);
@@ -12969,7 +13016,7 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, ...comp && defs ? { component: { name: comp.name, defs } } : {} };
+      if (problems.length === before) t.update = { key, root, plan, patches, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
     }
     return { problems };
   }
@@ -13000,7 +13047,7 @@
     }
     const gone = (x) => {
       if (x.removed) return;
-      if (x.getPluginData(KEY_DATA) === key) out.push(x.id);
+      if (keyBuilt(x, key)) out.push(x.id);
       if (x.type !== "INSTANCE" && "children" in x) for (const c of x.children) gone(c);
     };
     for (const r of plan.removals) gone(r);
@@ -13037,7 +13084,7 @@
     let n = 0;
     const count2 = (x) => {
       if (x.removed) return;
-      if (x.getPluginData(KEY_DATA) === u.key) n++;
+      if (keyBuilt(x, u.key)) n++;
       if (x.type !== "INSTANCE" && "children" in x) for (const c of x.children) count2(c);
     };
     for (const x of removalsOf(u)) if (inDocument(x)) count2(x);
@@ -13219,6 +13266,8 @@
       consent2();
       restamp2(plan.stamps, key, changes);
     }
+    consent2();
+    upgradeStamps(plan, key, changes);
     let props = /* @__PURE__ */ new Map();
     let rewired = 0;
     if (u.component) {
@@ -13250,6 +13299,8 @@
     if (plan.builds.length) applied.created = createdCount(made2);
     const removed = removalCount(u);
     if (removed) applied.removed = removed;
+    const kept = (u.notRemoved || []).filter((n) => inDocument(n));
+    if (kept.length) applied.notRemoved = kept.map((n) => n.id);
     const reordered = plan.orders.filter((o) => o.order.every((e) => "ref" in e)).length;
     if (reordered) applied.reordered = reordered;
     const handles = {};
@@ -13259,7 +13310,7 @@
     const dropped = u.component ? u.component.defs.remove.length : 0;
     if (u.component) componentReply(applied, u.component.name, props, rewired);
     if (dropped && u.component) applied.propsRemoved = u.component.defs.remove.map((r) => r.name);
-    if (!changed.length && !plan.builds.length && !removed && !plan.orders.length && !applied.handles && !props.size && !rewired && !dropped) applied.unchanged = true;
+    if (!changed.length && !plan.builds.length && !removed && !plan.orders.length && !applied.handles && !props.size && !rewired && !dropped && !kept.length) applied.unchanged = true;
     return applied;
   }
 

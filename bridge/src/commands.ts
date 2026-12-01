@@ -609,6 +609,10 @@ export interface AppliedWrite {
   changed?: Array<{ id: string; handle?: string; fields: string[] }>;
   /** createTree, a keyed re-send: how many nodes the spec no longer has (or built anew) were removed */
   removed?: number;
+  /** createTree, a keyed re-send: the ids of nodes the spec no longer has that were left in place — stamped by an earlier
+   *  version of the plugin that did not record node ids, they cannot be told from a copy the designer made, so only the
+   *  designer removes them */
+  notRemoved?: string[];
   /** createTree, a keyed re-send: how many frames had their layers put in a new order (and gained none) */
   reordered?: number;
   /** createTree, a keyed re-send: the spec is the one sent last time, so nothing changed */

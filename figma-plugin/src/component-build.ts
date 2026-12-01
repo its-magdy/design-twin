@@ -25,7 +25,7 @@ import { componentKey, componentRootOf, propDefsOf, PROP_REF_FIELDS, type Compon
 import type { AppliedWrite, WriteImpactStep, WriteOp } from "../../bridge/src/commands.ts";
 import { variantColumn, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
-import { KEY_DATA, readOld } from "./keyed-store";
+import { keyBuilt, readOld } from "./keyed-store";
 import { planUpdate } from "../../bridge/src/tree-diff.ts";
 import { resolveRefs, treeUses, type ResolvedRefs } from "./tree-refs";
 import { setPlannedComponents } from "./batch-plan";
@@ -61,7 +61,7 @@ export async function existingComponent(type: ComponentRootType, name: string): 
   const one = found[0];
   if (!one) return { none: true };
   if (found.length > 1) return { problem: "component '" + name + "' matches " + found.length + " components in this file (" + found.slice(0, 3).map(label).join(", ") + "); a spec names its component by name — rename all but one, or give this one another name" };
-  if (one.getPluginData(KEY_DATA) !== componentKey(name)) return { problem: "a component named '" + name + "' exists " + label(one) + " that a write did not make; patch it (a source edit: `patch` with its id) or choose another name" };
+  if (!keyBuilt(one, componentKey(name))) return { problem: "a component named '" + name + "' exists " + label(one) + " that a write did not make; patch it (a source edit: `patch` with its id) or choose another name" };
   if (one.type !== type) return { problem: "component '" + name + "' " + label(one) + " is " + kindWord(one.type) + ", and this spec makes " + kindWord(type) + "; a re-send cannot turn one into the other — give the new one another name" };
   return { ours: one };
 }

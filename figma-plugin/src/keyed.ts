@@ -33,7 +33,7 @@ import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type Plan } from "../../bridge/src/tree-diff.ts";
 import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
-import { KEY_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
+import { ID_DATA, keyBuilt, ownership, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, resolvePatchNode, type PatchTarget } from "./patch";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
@@ -53,6 +53,8 @@ export interface KeyedUpdate {
   plan: Plan<SceneNode>;
   /** the resolved patch of each update that has one, by its index in `plan.updates` */
   patches: Map<number, PatchTarget>;
+  /** nodes the new spec drops that are left in place: stamped by a build that recorded no node ids (keyed-store.ts) */
+  notRemoved?: SceneNode[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -63,7 +65,7 @@ async function findResult(key: string): Promise<FrameNode | null> {
   const id = readIndex(key);
   if (!id) return null;
   const n = await nodeById(id);
-  if (!n || n.type !== "FRAME" || n.removed || n.getPluginData(KEY_DATA) !== key) return null;
+  if (!n || n.type !== "FRAME" || n.removed || !keyBuilt(n, key)) return null;
   // Deleted while its page loaded (node-lookup.ts): there is no result, as if it had gone before the batch.
   return (await loadPageOf(n)) && inDocument(n) ? n : null;
 }
@@ -99,7 +101,8 @@ function oversized(s: TreeNodeSpec, path: string, out: string[]): string[] {
 
 /** The first layer at or below `n` (not inside an instance) that `key` did not build, or null. */
 function foreignIn(n: SceneNode, key: string): SceneNode | null {
-  if (n.getPluginData(KEY_DATA) !== key) return n;
+  // A copy the designer made of one of the key's nodes carries its stamp, with the original's id: theirs, not the key's.
+  if (!keyBuilt(n, key)) return n;
   // Every container but an instance (whose layers are its component's): a copy brings groups and other containers in.
   if (n.type === "INSTANCE" || !("children" in n)) return null;
   for (const c of n.children) {
@@ -107,6 +110,37 @@ function foreignIn(n: SceneNode, key: string): SceneNode | null {
     if (f) return f;
   }
   return null;
+}
+
+/** The first layer at or below `n` (not inside an instance, nor below a layer the key did not build) stamped by a build
+ *  that recorded no node ids, or null. */
+function legacyIn(n: SceneNode, key: string): SceneNode | null {
+  const own = ownership(n, key);
+  if (own === "legacy") return n;
+  if (own === "foreign" || n.type === "INSTANCE" || !("children" in n)) return null;
+  for (const c of n.children) {
+    const l = legacyIn(c, key);
+    if (l) return l;
+  }
+  return null;
+}
+
+/** Stamp its own id on each kept node of an update stamped by a build that recorded none, and on the copy and SVG layers
+ *  below it (no spec of their own): from now on a copy of one is told apart. Its Change puts the old (no id) back. */
+function upgradeStamps(plan: Plan<SceneNode>, key: string, changes: Change[]): void {
+  const todo: SceneNode[] = [];
+  const walk = (n: SceneNode, top: boolean): void => {
+    const own = ownership(n, key);
+    if (own === "foreign") return;
+    // A spec node below is a kept node of its own (or one the update removes or leaves): not this one's to stamp.
+    if (!top && n.getPluginData(SPEC_DATA) !== "") return;
+    if (own === "legacy") todo.push(n);
+    if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) walk(c, false);
+  };
+  for (const k of plan.kept) walk(k.ref, true);
+  if (!todo.length) return;
+  changes.push({ applied: {}, kind: "stored spec", what: "the node ids stamped on an earlier result", restore() { for (const n of todo) if (!n.removed) n.setPluginData(ID_DATA, ""); } });
+  for (const n of todo) n.setPluginData(ID_DATA, n.id);
 }
 
 /** "leave `page` out", "leave `section` and `createSection` out": the placement fields of `fields` that `op` carries, to
@@ -206,6 +240,15 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     if (!old) { bad(what + ": the spec stored on its result " + label(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again")); continue; }
     const plan = planUpdate(old, t.spec);
     const before = problems.length;
+    // A node stamped by a build that recorded no node ids cannot be told from a copy the designer made of it (a copy
+    // carries the stamp): it is never removed. Dropped from the spec, it stays where it is and the reply says so
+    // (`notRemoved`); built anew, the op is refused rather than leave the old one beside the new.
+    const legacy: SceneNode[] = [];
+    for (const b of plan.builds) {
+      const l = b.replaces ? legacyIn(b.replaces, key) : null;
+      if (b.replaces && l) bad(b.path + ": " + label(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but " + label(l) + " was stamped by an earlier version of the plugin that did not record node ids, so it cannot be told from a copy the designer made of it; delete it in Figma, then send the spec again");
+    }
+    plan.removals = plan.removals.filter((r) => { if (!legacyIn(r, key)) return true; legacy.push(r); return false; });
     for (const b of plan.builds) {
       if (!b.replaces) continue;
       const f = foreignIn(b.replaces, key);
@@ -255,7 +298,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }
-    if (problems.length === before) t.update = { key, root, plan, patches, ...(comp && defs ? { component: { name: comp.name, defs } } : {}) };
+    if (problems.length === before) t.update = { key, root, plan, patches, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
   }
   return { problems };
 }
@@ -296,7 +339,7 @@ export function changedBy(plan: Plan<SceneNode>, key: string): string[] {
   }
   const gone = (x: SceneNode): void => {
     if (x.removed) return;
-    if (x.getPluginData(KEY_DATA) === key) out.push(x.id);
+    if (keyBuilt(x, key)) out.push(x.id);
     if (x.type !== "INSTANCE" && "children" in x) for (const c of x.children) gone(c);
   };
   for (const r of plan.removals) gone(r);
@@ -341,7 +384,7 @@ export function removalCount(u: KeyedUpdate): number {
   let n = 0;
   const count = (x: SceneNode): void => {
     if (x.removed) return;
-    if (x.getPluginData(KEY_DATA) === u.key) n++;
+    if (keyBuilt(x, u.key)) n++;
     if (x.type !== "INSTANCE" && "children" in x) for (const c of x.children) count(c);
   };
   // One out of the document already is not removed by the update (writes.ts), so it is not counted.
@@ -550,6 +593,8 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     consent();
     restamp(plan.stamps, key, changes);
   }
+  consent();
+  upgradeStamps(plan, key, changes);
   // A component: its new variants laid out in the set, its definitions and its layers' wiring brought to the spec.
   let props = new Map<string, string>();
   let rewired = 0;
@@ -579,6 +624,10 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   // Counted again right before the removals run (writes.ts), after the rest of the batch: a later op may move a node out.
   const removed = removalCount(u);
   if (removed) applied.removed = removed;
+  // Dropped from the spec but left in place: stamped by a build that recorded no node ids, so it could be a copy the
+  // designer made (keyed-store.ts ownership). Said, by id, for the agent to tell the designer.
+  const kept = (u.notRemoved || []).filter((n) => inDocument(n));
+  if (kept.length) applied.notRemoved = kept.map((n) => n.id);
   const reordered = plan.orders.filter((o) => o.order.every((e) => "ref" in e)).length;
   if (reordered) applied.reordered = reordered;
   const handles: Record<string, string> = {};
@@ -588,6 +637,6 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   const dropped = u.component ? u.component.defs.remove.length : 0;
   if (u.component) componentReply(applied, u.component.name, props, rewired);
   if (dropped && u.component) applied.propsRemoved = u.component.defs.remove.map((r) => r.name);
-  if (!changed.length && !plan.builds.length && !removed && !plan.orders.length && !applied.handles && !props.size && !rewired && !dropped) applied.unchanged = true;
+  if (!changed.length && !plan.builds.length && !removed && !plan.orders.length && !applied.handles && !props.size && !rewired && !dropped && !kept.length) applied.unchanged = true;
   return applied;
 }
