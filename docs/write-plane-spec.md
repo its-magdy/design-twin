@@ -430,13 +430,16 @@ screens.
       the spec as sent). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
       and the batch is refused when their token is not the one the card was built from.
     - **How the agent waits — a ticket the plugin owns.** MCP clients built on the TypeScript SDK time a tool call out
-      at 60 s by default, so one call holds at most 45 s (`REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for
+      at 60 s by default, so one call holds at most 45 s from when it arrived (the MCP server sends what is left of it
+      after reading files; `REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for
       tests, within 0…50 s): then the plugin answers `{pending, ticket, why, waited, note}` and keeps the card up.
       `figma_write {ticket}` sends `writeTicket`, which the plugin answers with the result once there is one, or
       pending again after the hold; `{ticket, cancel: true}` withdraws it (card down, nothing applied, a preview put
       back), answered within the same hold: when the card is busy longer (an approved batch applying, a preview being
       put back) it answers pending, and the next `{ticket}` gets the outcome (an approved batch already running is not
-      withdrawn: its result is the outcome). Finished outcomes are kept a while (the newest 20, 30 min), so a repeat answers at once, and an MCP server
+      withdrawn: its result is the outcome). The server answers `{cancelled: true}` only when the withdrawal took; a
+      ticket that had ended another way answers that end, an unanswered one refused `unreviewed` with `unreviewed`:
+      `withdrawn`, `expired` or `timed-out`. `dryRun` with a ticket is refused before the plugin is asked. Finished outcomes are kept a while (the newest 20, 30 min), so a repeat answers at once, and an MCP server
       restart loses nothing. A card whose ticket is not asked about within 2 min of its last pending answer ends
       "withdrawn — the agent stopped waiting"; no card stays up longer than 15 min. One waiting card at a time: a second
       batch is refused at once, naming the waiting ticket (`refused: "waiting"`), and a Figma toast tells the designer
