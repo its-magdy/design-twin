@@ -8,7 +8,7 @@
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import type { OpRead } from "../../bridge/src/review-card.ts";
 import { countLayers } from "../../bridge/src/review-policy.ts";
-import { followersOf, mainComponentOf, type StyleTarget, type VariableTarget } from "./sources";
+import { followersOf, followersOfMany, mainComponentOf, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
 import type { TreeTarget } from "./tree";
 import { Canvas, landing, pageHolding } from "./places";
 import { changedBy } from "./keyed";
@@ -150,12 +150,12 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     let counted: string[] | undefined;
     // Each source it follows adds its followers (a move between two main components follows both), each once.
     const followed = new Set<string>();
-    const follow = async (from: Parameters<typeof followersOf>[0]): Promise<void> => {
+    const add = (f: Set<string>): void => {
       source = true;
-      const f = await followersOf(from, warn);
       for (const id of f) { if (followed.has(id)) continue; followed.add(id); ids.push(id); if (counted) counted.push(id); }
       read.follows = countLayers(followed, createdThisSession);
     };
+    const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, warn)); };
     try {
       switch (op.op) {
         case "patch": {
@@ -356,7 +356,8 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           const changed = updatedSources(ct, t.creates.refs);
           if (!changed.length) break;
           read.updates = changed.slice(0, 3).map((c) => "'" + ("variable" in c ? c.variable.name : c.style.name) + "'").join(", ") + (changed.length > 3 ? " and " + (changed.length - 3) + " more" : "");
-          for (const c of changed) await follow(c);
+          // One walk of the file for all the changed rows, not one per row.
+          for (const f of await followersOfMany(changed, warn)) add(f);
           break;
         }
         default: {

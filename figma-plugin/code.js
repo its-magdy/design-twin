@@ -12702,45 +12702,64 @@
       warn("the layers using the style '" + style.name + "' could not be read (" + errMsg(e) + "), so they are not counted");
     }
   }
-  async function variableImpact(v, lookups, graph, warn, keep2) {
-    const ids = /* @__PURE__ */ new Set([v.id]);
+  async function variablesImpact(vars, lookups, graph, warn, keeps) {
+    if (!vars.length) return [];
     const locals = await lookups.localVariables();
     const aliasesNow = (x) => {
       const modes = aliasesIn(graph, x);
       return Object.keys(modes).map((k) => modes[k]).filter((id) => !!id);
     };
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const x of locals) if (!ids.has(x.id) && aliasesNow(x).some((id) => ids.has(id))) {
-        ids.add(x.id);
-        grew = true;
+    const follows = vars.map((v, k) => {
+      const ids = /* @__PURE__ */ new Set([v.id]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const x of locals) if (!ids.has(x.id) && aliasesNow(x).some((id) => ids.has(id))) {
+          ids.add(x.id);
+          grew = true;
+        }
       }
+      return { ids, styles: [], nodes: keeps && keeps[k] || /* @__PURE__ */ new Set() };
+    });
+    const carriers = /* @__PURE__ */ new Map();
+    for (const f of follows) for (const id of f.ids) {
+      const at3 = carriers.get(id);
+      if (at3) at3.push(f);
+      else carriers.set(id, [f]);
     }
-    const styles = [];
     const local = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync(), ...await figma.getLocalGridStylesAsync()];
     for (const st of local) {
-      for (const id of styleBoundIds(st)) if (ids.has(id)) {
-        styles.push(st);
-        break;
-      }
+      const hit = /* @__PURE__ */ new Set();
+      for (const id of styleBoundIds(st)) for (const f of carriers.get(id) || []) hit.add(f);
+      for (const f of hit) f.styles.push(st);
     }
-    const nodes = keep2 || /* @__PURE__ */ new Set();
     for (const page of figma.root.children) {
       try {
         await page.loadAsync();
-        const hits = page.findAll((n) => {
+        page.findAll((n) => {
           const b = /* @__PURE__ */ new Set();
           boundIds(n, b);
-          for (const id of b) if (ids.has(id)) return true;
+          for (const id of b) for (const f of carriers.get(id) || []) f.nodes.add(n.id);
           return false;
         });
-        for (const n of hits) nodes.add(n.id);
       } catch (e) {
         warn("page '" + page.name + "' could not be read (" + errMsg(e) + "), so its layers are not counted");
       }
     }
-    for (const st of styles) await consumersOf(st, nodes, warn);
-    return { nodes: nodes.size, styles: styles.length, variables: ids.size - 1 };
+    const users = /* @__PURE__ */ new Map();
+    for (const f of follows) for (const st of f.styles) {
+      let u = users.get(st);
+      if (!u) {
+        u = /* @__PURE__ */ new Set();
+        await consumersOf(st, u, warn);
+        users.set(st, u);
+      }
+      for (const id of u) f.nodes.add(id);
+    }
+    return follows.map((f) => ({ nodes: f.nodes.size, styles: f.styles.length, variables: f.ids.size - 1 }));
+  }
+  async function variableImpact(v, lookups, graph, warn) {
+    const [counts] = await variablesImpact([v], lookups, graph, warn);
+    return counts || { nodes: 0, styles: 0, variables: 0 };
   }
   async function projectAliases(op, v, lookups, graph) {
     let coll = null;
@@ -12777,11 +12796,25 @@
     return n;
   }
   async function followersOf(source, warn) {
-    const keep2 = /* @__PURE__ */ new Set();
-    if ("component" in source) await instancesOf(source.component, warn, keep2);
-    else if ("style" in source) await consumersOf(source.style, keep2, warn);
-    else await variableImpact(source.variable, sourceLookups(), /* @__PURE__ */ new Map(), warn, keep2);
-    return keep2;
+    const [f] = await followersOfMany([source], warn);
+    return f || /* @__PURE__ */ new Set();
+  }
+  async function followersOfMany(sources, warn) {
+    const out = [];
+    const vars = [];
+    const keeps = [];
+    for (const source of sources) {
+      const keep2 = /* @__PURE__ */ new Set();
+      out.push(keep2);
+      if ("component" in source) await instancesOf(source.component, warn, keep2);
+      else if ("style" in source) await consumersOf(source.style, keep2, warn);
+      else {
+        vars.push(source.variable);
+        keeps.push(keep2);
+      }
+    }
+    if (vars.length) await variablesImpact(vars, sourceLookups(), /* @__PURE__ */ new Map(), warn, keeps);
+    return out;
   }
   function mainComponentOf(node) {
     return componentOf(node);
@@ -14637,7 +14670,7 @@
       const changed = updatedSources(t, res.refs);
       if (changed.length) {
         const nodes = /* @__PURE__ */ new Set();
-        for (const c of changed) for (const id of await followersOf(c, warn)) nodes.add(id);
+        for (const f of await followersOfMany(changed, warn)) for (const id of f) nodes.add(id);
         steps2.push({ index, op: op.op, plan, affects: { nodes: nodes.size } });
         continue;
       }
@@ -14770,9 +14803,8 @@
       let spot;
       let counted;
       const followed = /* @__PURE__ */ new Set();
-      const follow = async (from) => {
+      const add = (f) => {
         source = true;
-        const f = await followersOf(from, warn);
         for (const id of f) {
           if (followed.has(id)) continue;
           followed.add(id);
@@ -14780,6 +14812,10 @@
           if (counted) counted.push(id);
         }
         read.follows = countLayers(followed, createdThisSession);
+      };
+      const follow = async (from) => {
+        source = true;
+        add(await followersOf(from, warn));
       };
       try {
         switch (op.op) {
@@ -15009,7 +15045,7 @@
             const changed2 = updatedSources(ct, t.creates.refs);
             if (!changed2.length) break;
             read.updates = changed2.slice(0, 3).map((c) => "'" + ("variable" in c ? c.variable.name : c.style.name) + "'").join(", ") + (changed2.length > 3 ? " and " + (changed2.length - 3) + " more" : "");
-            for (const c of changed2) await follow(c);
+            for (const f of await followersOfMany(changed2, warn)) add(f);
             break;
           }
           default: {

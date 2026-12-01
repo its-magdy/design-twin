@@ -28,7 +28,7 @@ import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import type { SourceValue, TextStyleTokenField } from "../../bridge/src/source-spec.ts";
 import { setBatchPlan, type BatchPlan, type Planned } from "./batch-plan";
-import { applyStyle, effectOf, fontAfter, followersOf, LINE_UNITS, styleSnapshot, styleUses, TEXT_CASES, TEXT_DECORATIONS, writeImpact, type StyleTarget } from "./sources";
+import { applyStyle, effectOf, fontAfter, followersOfMany, LINE_UNITS, styleSnapshot, styleUses, TEXT_CASES, TEXT_DECORATIONS, writeImpact, type StyleTarget } from "./sources";
 import { solid } from "./tree";
 import { componentImpact } from "./component-build";
 import { keyedImpact } from "./keyed";
@@ -811,7 +811,8 @@ export async function createImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     const changed = updatedSources(t, res.refs);
     if (changed.length) {
       const nodes = new Set<string>();
-      for (const c of changed) for (const id of await followersOf(c, warn)) nodes.add(id);
+      // One walk of the file for all the changed rows (followersOfMany), not one per row.
+      for (const f of await followersOfMany(changed, warn)) for (const id of f) nodes.add(id);
       steps.push({ index, op: op.op, plan, affects: { nodes: nodes.size } });
       continue;
     }

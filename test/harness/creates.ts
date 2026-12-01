@@ -485,4 +485,41 @@ export const cases: Case[] = [{
     const drySame = await impact(w, [{ op: "createStyles", styles: [{ name: "Primary", kind: "paint", set: { paints: [{ type: "solid", color: "#00ff00" }] } }] }]);
     ok("[SOURCE] …and none for a row that matches the file", drySame?.steps[0]?.affects === undefined);
   },
+}, {
+  name: "a create table's changed rows share one walk of the file: each page loaded and searched once per op, not once per row",
+  async run() {
+    const w = await createWorld();
+    await w.allowEdits();
+    // 12 existing number variables, each bound by one layer on each of 3 pages; n/0 is aliased by n/alias, whose own layer
+    // follows n/0 too.
+    const ROWS = 12, PAGES = 3;
+    const nums: FakeVariable[] = [];
+    for (let i = 0; i < ROWS; i++) { const v = variable("VariableID:60:" + (200 + i), "n/" + i, "FLOAT", w.brand, { "60:0": 1, "60:1": 1 }); nums.push(v); w.scene.variables[v.id] = v; }
+    const first = nums[0];
+    if (!first) throw new Error("no rows");
+    const aliased = variable("VariableID:60:299", "n/alias", "FLOAT", w.brand, { "60:0": alias(first.id), "60:1": alias(first.id) });
+    w.scene.variables[aliased.id] = aliased;
+    const scans = { findAll: 0, loads: 0 };
+    for (let p = 0; p < PAGES; p++) {
+      const kids: FakeNode[] = nums.map((v, i) => ({ id: "7" + p + ":" + i, type: "RECTANGLE", name: "R" + i, boundVariables: { opacity: alias(v.id) } }));
+      if (p === 0) kids.push({ id: "70:99", type: "RECTANGLE", name: "Via alias", boundVariables: { opacity: alias(aliased.id) } });
+      const pg: FakeNode = { id: "0:" + (300 + p), type: "PAGE", name: "Scan " + p, children: kids,
+        loadAsync: async () => { scans.loads++; },
+        findAll: (keep: (x: FakeNode) => boolean) => { scans.findAll++; return kids.filter(keep); } };
+      for (const k of kids) k.parent = pg;
+      w.figma.root.children = [...(w.figma.root.children ?? []), pg];
+    }
+    const table: WriteOp = { op: "createVariables", collection: "Brand", modes: ["Light", "Dark"], variables: nums.map((v) => [v.name, "number", 2, 2]) };
+    const dry = await impact(w, [table]);
+    ok(`[SCAN] the dry run walks each page once for all ${ROWS} changed rows (${JSON.stringify(scans)}; ${ROWS * PAGES} before)`, scans.findAll === PAGES && scans.loads === PAGES);
+    // Every row's layers on every page, and the one bound through the alias.
+    ok(`[SCAN] …and still counts every row's followers (${JSON.stringify(dry?.steps[0]?.affects)})`, same(dry?.steps[0]?.affects, { nodes: ROWS * PAGES + 1 }));
+    scans.findAll = 0; scans.loads = 0;
+    const from = w.posted.length;
+    const r = await write(w, [table]);
+    const card = w.posted.slice(from).find((m) => m.type === "review");
+    const tail = String((Array.isArray(card?.lines) ? card.lines as Array<{ tail?: unknown }> : [])[0]?.tail);
+    ok(`[SCAN] the review read walks each page once for the op too (${JSON.stringify(scans)})`, r.ok && scans.findAll === PAGES && scans.loads === PAGES);
+    ok(`[SCAN] …and its card counts every row's followers (${tail})`, new RegExp((ROWS * PAGES + 1) + " layers follow").test(tail));
+  },
 }];
