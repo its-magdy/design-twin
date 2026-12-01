@@ -377,16 +377,32 @@ function match<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly TreeNodeSpec[]
 /** Plan the update of the result `old` (the root of the earlier spec) to the new spec `spec`. */
 export function planUpdate<T>(old: OldNode<T>, spec: TreeNodeSpec): Plan<T> {
   const plan: Plan<T> = { updates: [], builds: [], removals: [], orders: [], stamps: [], handles: [], kept: [] };
-  visit(old, spec, "tree", plan);
+  visit(old, spec, "tree", plan, null);
   return plan;
 }
 
-function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<T>): void {
+/** Whether a node's `x` / `y` place it: at the top (no parent spec), in a parent without auto-layout, or taken out of
+ *  its parent's auto-layout (`absolute`). In an auto-layout parent the layout places it, and its x / y do nothing. */
+function placedByXY(s: TreeNodeSpec, parent: TreeNodeSpec | null): boolean {
+  if (!parent) return true;
+  const l = parent.layout;
+  return !l || l.display !== "flex" || s.absolute === true;
+}
+
+/** The parent's old and new spec, for a kept child (null at the root). */
+type Parents = { old: TreeNodeSpec; now: TreeNodeSpec } | null;
+
+function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<T>, parents: Parents): void {
   const kind = nodeKind(spec) || "FRAME";
   plan.kept.push({ ref: old.ref, spec, old: old.spec });
   const a = compared(old.spec, kind);
   const b = compared(spec, kind);
   const changed = Object.keys(a).concat(Object.keys(b).filter((k) => !(k in a))).filter((k) => !same(a[k], b[k]));
+  // x / y that did nothing before (the node in its parent's auto-layout) and place it now (it, or its parent, changed):
+  // set, even when the spec's values are the ones sent before, else the node lands where the layout last put it.
+  if (parents && !placedByXY(old.spec, parents.old) && placedByXY(spec, parents.now)) {
+    for (const f of ["x", "y"] as const) if (spec[f] !== undefined && changed.indexOf(f) < 0) changed.push(f);
+  }
   if (changed.length) {
     const t = translate(kind, old.spec, spec, changed);
     if (t.fields.length) plan.updates.push({ ref: old.ref, spec, fields: t.fields, set: Object.keys(t.set).length ? t.set : null, extras: t.extras, path });
@@ -403,7 +419,7 @@ function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<
     const at = path + ".children[" + i + "]";
     const o = pairs[i];
     const why = o ? replaceReason(o, n) : null;
-    if (o && why === null) { visit(o, n, at, plan); order.push({ ref: o.ref }); return; }
+    if (o && why === null) { visit(o, n, at, plan, { old: old.spec, now: spec }); order.push({ ref: o.ref }); return; }
     order.push({ build: plan.builds.length });
     plan.builds.push({ parent: old.ref, spec: n, replaces: o ? o.ref : null, path: at });
     built = true;

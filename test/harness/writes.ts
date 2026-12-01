@@ -2096,6 +2096,18 @@ export const cases: Case[] = [{
     ok("[KEYED-DUP] …and the nodes it kept carry their ids now", dataOf(root3, "dtwin.id") === root3?.id && dataOf(card3, "dtwin.id") === card3?.id && dataOf(byName(card3, "A"), "dtwin.id") === byName(card3, "A")?.id);
   },
 }, {
+  name: "keyed tree spec: a child taken out of auto-layout lands at its spec's x / y, sent unchanged",
+  async run() {
+    const w = await treeWorld({ kit: true });
+    const spec = (absolute: boolean): Record<string, unknown> => ({ key: "abs", name: "Abs", box: { w: 400, h: 400 }, layout: { display: "flex", flexDirection: "column" },
+      children: [{ name: "Top", box: { w: 50, h: 50 } }, { name: "Badge", handle: "badge", box: { w: 20, h: 20 }, x: 120, y: 80, ...(absolute ? { absolute: true } : {}) }] });
+    const first = await w.api.applyWrites([{ op: "createTree", tree: spec(false) }]);
+    const badge = w.alive().find((n) => n.name === "Badge");
+    const again = await w.api.applyWrites([{ op: "createTree", tree: spec(true) }]);
+    ok(`[KEYED-ABS] re-sent with absolute: the badge is absolute at 120, 80 (got ${String(badge?.layoutPositioning)} at ${String(badge?.x)}, ${String(badge?.y)}; ${JSON.stringify(again.applied[0]?.changed)})`,
+      first.ok && again.ok && badge?.layoutPositioning === "ABSOLUTE" && badge.x === 120 && badge.y === 80);
+  },
+}, {
   name: "keyed tree spec: removals cannot take other ops' nodes, direct fields roll back, limits keep their variables, oversized stamps refused",
   async run() {
     const w = await treeWorld({ kit: true });

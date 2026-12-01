@@ -7905,15 +7905,23 @@
   }
   function planUpdate(old, spec) {
     const plan = { updates: [], builds: [], removals: [], orders: [], stamps: [], handles: [], kept: [] };
-    visit(old, spec, "tree", plan);
+    visit(old, spec, "tree", plan, null);
     return plan;
   }
-  function visit(old, spec, path, plan) {
+  function placedByXY(s, parent) {
+    if (!parent) return true;
+    const l = parent.layout;
+    return !l || l.display !== "flex" || s.absolute === true;
+  }
+  function visit(old, spec, path, plan, parents) {
     const kind = nodeKind(spec) || "FRAME";
     plan.kept.push({ ref: old.ref, spec, old: old.spec });
     const a = compared(old.spec, kind);
     const b = compared(spec, kind);
     const changed = Object.keys(a).concat(Object.keys(b).filter((k) => !(k in a))).filter((k) => !same(a[k], b[k]));
+    if (parents && !placedByXY(old.spec, parents.old) && placedByXY(spec, parents.now)) {
+      for (const f of ["x", "y"]) if (spec[f] !== void 0 && changed.indexOf(f) < 0) changed.push(f);
+    }
     if (changed.length) {
       const t = translate(kind, old.spec, spec, changed);
       if (t.fields.length) plan.updates.push({ ref: old.ref, spec, fields: t.fields, set: Object.keys(t.set).length ? t.set : null, extras: t.extras, path });
@@ -7930,7 +7938,7 @@
       const o = pairs[i];
       const why = o ? replaceReason(o, n) : null;
       if (o && why === null) {
-        visit(o, n, at3, plan);
+        visit(o, n, at3, plan, { old: old.spec, now: spec });
         order.push({ ref: o.ref });
         return;
       }

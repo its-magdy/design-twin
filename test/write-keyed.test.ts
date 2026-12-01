@@ -122,6 +122,23 @@ const at = (s: TreeNodeSpec, ...path: number[]): TreeNodeSpec => {
   return n;
 };
 
+console.log("\nx / y that take effect:");
+{
+  const flex = (child: TreeNodeSpec, layout: TreeNodeSpec["layout"] = { display: "flex", flexDirection: "column" }): TreeNodeSpec => ({ key: "p", name: "P", layout, children: [child] });
+  const kid = { name: "Badge", handle: "badge", box: { w: 20, h: 20 }, x: 120, y: 80 } as TreeNodeSpec;
+  const toAbs = planUpdate(old(flex(kid)), flex({ ...kid, absolute: true }));
+  const u = toAbs.updates.find((x) => x.ref === "root/badge");
+  check(`a child taken out of auto-layout (absolute) gets its x / y, unchanged as they are (${JSON.stringify(u?.extras)})`,
+    !!u && ["absolute", "x", "y"].every((f) => u.extras.includes(f as never)));
+  const parentDrop = planUpdate(old(flex(kid)), flex(kid, { mode: "absolute" }));
+  const pu = parentDrop.updates.find((x) => x.ref === "root/badge");
+  check(`a parent's auto-layout dropped: its child's x / y set (${JSON.stringify(pu?.extras)})`, !!pu && pu.extras.includes("x") && pu.extras.includes("y"));
+  const still = planUpdate(old(flex({ ...kid, absolute: true })), flex({ ...kid, absolute: true }));
+  check("x / y that placed the node before and are unchanged: nothing to do", still.updates.length === 0);
+  const noXY = planUpdate(old(flex({ name: "Badge", handle: "badge" })), flex({ name: "Badge", handle: "badge", absolute: true }));
+  check("a node with no x / y taken out of auto-layout: only `absolute`", JSON.stringify(noXY.updates.find((x) => x.ref === "root/badge")?.extras) === JSON.stringify(["absolute"]));
+}
+
 console.log("\nthe plan of a re-send:");
 {
   const same = planUpdate(old(base), clone(base));
