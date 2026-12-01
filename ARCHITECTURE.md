@@ -171,8 +171,11 @@ Design decisions worth not re-litigating:
 - **Iframe has `null` origin** → the local CLI/MCP server must send `Access-Control-Allow-Origin: *`
   for any HTTP; for WebSocket, origin **cannot** authenticate — the plugin sends `null`, but so does a
   sandboxed attacker iframe (`<iframe sandbox="allow-scripts">`) on any site the user visits. The bridge
-  therefore requires a **shared token** (`?token=…`) validated at the handshake, keeping the Origin/Host
-  checks only as defense-in-depth. Compared as SHA-256 digests through `timingSafeEqual`: hashing first
+  therefore requires a **shared token**, keeping the Origin/Host checks (at the HTTP upgrade) only as
+  defense-in-depth. The token is the socket's **first frame** (`{type:"auth", token}`), not part of the URL:
+  Figma's console logs every failed dial's URL. Until it checks out the socket is unregistered (nothing routed
+  to it, nothing it sends read); a wrong token or any other first frame closes it with 4401, silence for 5 s
+  with 4408. The legacy `?token=…` URL is still accepted for one release (deprecated). Compared as SHA-256 digests through `timingSafeEqual`: hashing first
   makes both sides a fixed 32 bytes, so unlike a raw compare guarded by a length check, neither the
   token's content nor its **length** leaks through timing.
 - **No documented payload-size cap** on `postMessage`. Nothing is chunked: each response reaches the bridge
@@ -457,8 +460,13 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   requires a **shared token**, generated on first use and persisted per-user (`bridge/src/token-store.ts`:
   `~/.config/design-twin/bridge-token` / `%APPDATA%`, mode `0600`; `--token-file` and
   `FIGMA_BRIDGE_TOKEN` override it). Pasted into the plugin once and kept in `clientStorage`.
-  Connections without it are rejected at the handshake (401, compared as SHA-256 digests through
-  `timingSafeEqual` so neither content nor length leaks), foreign origins 403.
+  The plugin sends it as the first WebSocket frame (`{type:"auth", token}`), never in the URL: until it
+  checks out the socket is not listed and is sent nothing. A wrong token or any other first frame closes it
+  with 4401, and a socket that sends nothing within 5 seconds is closed with 4408 (tokens are compared as
+  SHA-256 digests through `timingSafeEqual`, so neither content nor length leaks). Foreign origins and
+  non-loopback hosts are refused 403 at the upgrade. The old `?token=` URL handshake is still accepted
+  for one release; a wrong one gets 401 at the upgrade, or 4401 from the plugin's iframe (Origin
+  `null`), which cannot read an HTTP status.
   In-flight requests reject on plugin disconnect; a busy port exits with a clear `EADDRINUSE` message.
 - Daemon socket (`dtwin serve`, and the bridge an MCP server shares): on POSIX a Unix socket in a directory
   only this user can enter (`0700`, refused if anyone else owns or can open it) — the directory is the access

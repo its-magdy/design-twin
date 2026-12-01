@@ -286,6 +286,11 @@ list of merged PRs.
   mode it inherits. Collections and modes are given by exact name or id. A name that matches nothing or several
   things refuses the whole batch before anything runs, with up to three candidates. If a later op in the batch
   fails, the mode changes are put back as far as they can be. A library collection the file doesn't use yet is refused by name.
+- `dtwin plugin import` walks you through the one-time import of the Figma plugin: it installs the plugin's copy, puts
+  the manifest's path on your clipboard, opens Figma desktop and prints the clicks left. Figma lets no program do the
+  import itself. `--print-only` prints the steps without touching the clipboard or Figma.
+- When no plugin is connected, the MCP tool `figma_status` now returns `setup`: whether the plugin's files are
+  installed, the manifest to import, and the import steps, so an agent can walk you through it.
 - `dtwin outline <screen.json> [--budget N]` prints the same outline for a screen already on disk.
 - `plan-skeleton` now gives each instance the component map covers a ready `codeUsage`: the module and export (a
   matching `variantOverrides` target included), the code props with translated values, and the slots. Anything the map
@@ -318,6 +323,11 @@ list of merged PRs.
 - The plugin export loses less. An OpenType feature the designer turned off now reaches the IR as `font.openTypeOff`
   (before, only enabled ones survived); each layout grid carries its own variable bindings as `tokens`, on frames and
   grid styles; and an annotation carries its Dev Mode category's label as `category` beside `categoryId`.
+- The Figma plugin no longer puts the bridge token in its connection URL, where Figma's dev console showed it on
+  every failed connection. It sends the token as the first message once the socket opens; the bridge accepts no
+  command and lists no plugin until it checks out, closes a wrong one with 4401, and closes a socket that sends no
+  token within 5 seconds. Update the plugin and `dtwin` together: a new plugin against an older bridge shows "token
+  rejected".
 - A write the plugin refuses before anything changes now says so. That covers an image `hash` the file doesn't have,
   a name that matches nothing, a bad op, Dev Mode, an op that failed and put itself back, and a batch whose file
   changed while it waited for review. Figma's toast and the plugin window's status line say it was refused, that
@@ -383,6 +393,11 @@ list of merged PRs.
   the batch with it, and a created layer that is gone by the end of a put-back (taken back with another, or deleted)
   is never listed as applied or said to stay. "Allow edits" turned off before a refused put-back is tried again is said,
   instead of a reason that may no longer be true.
+
+### Deprecated
+
+- The bridge token in the connection URL (`?token=…`), which plugins before this release send. The bridge still
+  accepts it for this release and logs a line saying so; the next release refuses it.
 
 ## [0.1.6] - 2026-11-02
 
