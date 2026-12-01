@@ -716,7 +716,9 @@ screens.
       name (`<name> @<width>`; `--name` and `--width` when renamed, `--url` when the page has moved), writes the tags
       beside the page map (inside the project on disk), runs the three scripts and prints its verdict line (how the
       layers were paired), the probe's match counts and the compare's headline (its notes left out); the compare's report
-      is the verify set's, `design/verify/<Layer>__<id>.report.json`. Its exit is 0 when it passes, 1 when not, or the
+      is the verify set's, `<out>/verify/<Layer>__<id>.report.json` (default `design/capture/verify/`): never in
+      `design/verify`, where a plan's verify reports are found, since it covers only the paired layers and can say pass
+      where the check does not. Its exit is 0 when it passes, 1 when not, or the
       step's that stopped it. It writes nothing to Figma.
     - **Cost.** Nothing goes through `figma_write`: the export is written to disk and the check's answer is about ten
       lines. The schema and the tool's description are unchanged.

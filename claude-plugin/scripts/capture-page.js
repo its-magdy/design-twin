@@ -2282,6 +2282,14 @@ function copy(v) {
   for (const k of Object.keys(v)) put(out, k, copy(v[k]));
   return out;
 }
+var MAX_EXPANDED_BYTES = 16 * 1024 * 1024;
+function jsonBytes(v) {
+  try {
+    return JSON.stringify(v).length;
+  } catch {
+    return 0;
+  }
+}
 function repeats(v, depth) {
   if (depth > 200) return true;
   if (Array.isArray(v)) return v.some((x) => repeats(x, depth + 1));
@@ -2320,6 +2328,30 @@ function expandTree(spec, maxNodes) {
   const used = /* @__PURE__ */ new Set();
   let count2 = 0;
   let tooMany = false;
+  let bytes = 0;
+  let tooBig = false;
+  const sizes = /* @__PURE__ */ new Map();
+  const sizeOf = (v) => {
+    let got = sizes.get(v);
+    if (!got) {
+      got = { nodes: layersOf(v, []).length, bytes: jsonBytes(v) };
+      sizes.set(v, got);
+    }
+    return got;
+  };
+  const affords = (v) => {
+    const z = sizeOf(v);
+    if (count2 + z.nodes > maxNodes) {
+      tooMany = true;
+      return false;
+    }
+    if (bytes + z.bytes > MAX_EXPANDED_BYTES) {
+      tooBig = true;
+      return false;
+    }
+    bytes += z.bytes;
+    return true;
+  };
   const applyEdits = (layers, edits, path8, of, inWhat) => {
     if (!isObj2(edits)) {
       say(path8 + ": must be an object of a layer name " + inWhat + " \u2192 the fields it changes");
@@ -2352,7 +2384,7 @@ function expandTree(spec, maxNodes) {
     }
   };
   const expand = (n, path8, stack, isRoot) => {
-    if (tooMany) return [];
+    if (tooMany || tooBig) return [];
     if (!isObj2(n)) return [n];
     if (!isRoot && n.fragments !== void 0) say(path8 + ".fragments: fragments are defined once, on the spec's root");
     if (isRoot && n.type === "COMPONENT_SET") return variants(n, path8, stack);
@@ -2398,6 +2430,7 @@ function expandTree(spec, maxNodes) {
     used.add(name);
     if (n.children !== void 0) say(path8 + ".children: a fragment's layers come from the fragment; change one with `edits` (its layer name \u2192 fields)");
     if (n.rows !== void 0 || n.columns !== void 0) say(path8 + ": `rows` is on an instance (a node with `component`), not on a fragment");
+    if (!affords(fragments[name])) return [];
     const body = copy(fragments[name]);
     if (!isObj2(body)) return [];
     if (n.edits !== void 0) applyEdits(layersOf(body, []), n.edits, path8 + ".edits", "fragment '" + name + "'", "in the fragment");
@@ -2472,6 +2505,7 @@ function expandTree(spec, maxNodes) {
         return;
       }
       seen.set(name, i);
+      if (!affords(base)) return;
       const v = copy(base);
       if (!isObj2(v)) return;
       put(v, "type", "COMPONENT");
@@ -2573,6 +2607,7 @@ function expandTree(spec, maxNodes) {
   };
   const [root] = expand(spec, "tree", [], true);
   if (tooMany) say("tree: more than " + maxNodes + " nodes once its fragments and rows are expanded \u2014 send a large screen as several trees");
+  else if (tooBig) say("tree: more than " + MAX_EXPANDED_BYTES + " bytes once its fragments are placed (each place copies the fragment whole) \u2014 make the repeated part smaller, or send the screen as several trees");
   for (const name of Object.keys(fragments)) if (!used.has(name)) warnings.push("tree.fragments[" + JSON.stringify(name) + "]: no node uses it, so it is not built");
   return { tree: root === void 0 ? {} : root, problems, warnings, labels };
 }
@@ -5268,7 +5303,9 @@ function verifyCapture(o) {
   const mapAbs = path6.join(o.project, ...mapRel.split("/"));
   const tagsRel = `${o.outRel}/${name}@${width}.verify-tags.json`;
   const tagsAbs = path6.join(o.project, ...tagsRel.split("/"));
-  const escaped = o.escapes([mapAbs, tagsAbs]);
+  const verifyRel = `${o.outRel}/verify/`;
+  const verifyAbs = path6.join(o.project, ...o.outRel.split("/"), "verify");
+  const escaped = o.escapes([mapAbs, tagsAbs], [verifyAbs]);
   if (escaped !== null) return fail(`the capture's files must stay inside --project on disk: ${escaped} \u2014 nothing checked`);
   if (!fs8.existsSync(mapAbs)) return fail(`no page map ${mapRel}: capture the page again (a capture writes one per width; --name and --width name a renamed one), then write and read it back`);
   const m = readJson(mapAbs, isPageMap);
@@ -5284,7 +5321,7 @@ function verifyCapture(o) {
 ${out}` : ""}`);
     return p.status !== null && p.status !== 0 ? p.status : 1;
   };
-  const expect = bun("verify-screen", ["--expect", exportRel, "--capture"], SCRIPT_MS);
+  const expect = bun("verify-screen", ["--expect", exportRel, "--capture", "--out", verifyRel], SCRIPT_MS);
   const expected = /^(?:wrote |note {2})(.+?\.expected\.json)(?:$| is byte-identical|: only exportedAt changed)/m.exec(expect.stderr + "\n" + expect.stdout)?.[1];
   if (expect.status !== 0 || expected === void 0) return stopped("verify-screen --expect", expect);
   const probe = bun("verify-probe", [
@@ -5374,8 +5411,9 @@ var USAGE = `usage:
       id>", writeToDisk: true}), against the page it was captured from, with the verify step's own scripts: verify-screen
       --expect on the export, verify-probe on the page (each layer matched by its element: the capture's page map,
       <name>@<width>.paths.json, which every capture writes beside its spec), verify-screen --compare. It prints how the
-      layers were paired (its verdict, also in <name>@<width>.verify.json) and the compare's headline; the compare's report
-      is design/verify/<Layer>__<id>.report.json (+ .md).
+      layers were paired (its verdict, also in <name>@<width>.verify.json) and the compare's headline; the verify set
+      (the compare's report <Layer>__<id>.report.json, + .md) is under <out>/verify/, never design/verify: the report
+      covers the paired layers only, so it is not a screen's verify evidence.
       The capture is found by the root's name ('<name> @<width>'; --name and --width when it was renamed); --url when the
       page has moved since. Layers the designer has added, removed, retyped or renamed since are not paired, and said so:
       then it is no pass. Nothing is set on the page. Exit: 0 it passes, 1 it does not (the compare's verdict, or the
@@ -5897,7 +5935,7 @@ ${USAGE}`);
       timeout,
       browserPath: f["browser-path"],
       tool: TOOL,
-      escapes: (files) => outputEscape(project, [vOut], files)
+      escapes: (files, dirs) => outputEscape(project, [vOut, ...dirs ?? []], files)
     });
   } else if (!f.url) return usage("--url is required");
   const widths = (f.width ?? "1280").split(",").map((w) => w.trim());
