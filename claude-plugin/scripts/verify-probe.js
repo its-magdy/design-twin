@@ -7882,6 +7882,40 @@ var docToken = async (page) => {
   return String(v);
 };
 var ASSET_READ_MS = 5e3;
+var PAINTED_MAX = 2e3;
+var paintedImages = /* @__PURE__ */ new WeakMap();
+function watchImages(page) {
+  const seen = /* @__PURE__ */ new Map();
+  paintedImages.set(page, seen);
+  page.on("response", (res) => {
+    try {
+      if (res.request().resourceType() !== "image") return;
+      for (let r = res.request(); r; r = r.redirectedFrom()) {
+        seen.delete(r.url());
+        seen.set(r.url(), res);
+      }
+      for (const k of seen.keys()) {
+        if (seen.size <= PAINTED_MAX) break;
+        seen.delete(k);
+      }
+    } catch {
+    }
+  });
+}
+async function paintedBytes(page, url) {
+  const res = paintedImages.get(page)?.get(url);
+  if (!res) throw new Error("the browser's own response for it was not kept (served from its memory cache, or loaded before the probe watched)");
+  if (!res.ok()) throw new Error(`HTTP ${res.status()}`);
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`its bytes were not read within ${ASSET_READ_MS} ms`)), ASSET_READ_MS);
+  });
+  try {
+    return await Promise.race([res.body(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function pass(page, log, o) {
   const exp = o.expectation;
   const hiddenIds = new Set(exp.hidden && exp.hidden.ids || []);
@@ -8029,11 +8063,7 @@ async function pass(page, log, o) {
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks \u2014 as the capture wrote them`);
     }
-    await identifyAssets(nodes.values(), async (url) => {
-      const res = await page.context().request.get(url, { timeout: ASSET_READ_MS });
-      if (!res.ok()) throw new Error(`HTTP ${res.status()}`);
-      return res.body();
-    });
+    await identifyAssets(nodes.values(), (url) => paintedBytes(page, url));
     const png = await page.screenshot({ animations: "disabled", caret: "hide" });
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
     const pageOverflow = { ...overflow, compatMode };
@@ -8176,6 +8206,7 @@ async function runProbe(browser, o) {
     bodies.push(read2);
   });
   const log = attachNavLog(page);
+  watchImages(page);
   const consoleErrors = [];
   page.on("console", (msg) => {
     if (msg.type() === "error" && consoleErrors.length < 20) consoleErrors.push(msg.text());

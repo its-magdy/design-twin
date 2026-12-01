@@ -660,6 +660,33 @@ const docToken = async (page: Page): Promise<string> => { const v: unknown = awa
 
 /** How long one rendered image's bytes may take to read back for its identity — past it the asset is unverified. */
 const ASSET_READ_MS = 5000;
+/** The most image responses a page keeps for asset identity (the newest; an older one past it is unverified). */
+const PAINTED_MAX = 2000;
+/** Each page's image responses, by every URL of their request (a redirect's first URL too): the bytes Chromium was
+ *  given for an <img>, which are what it painted. A second request for the same URL (a negotiated one: another
+ *  Accept, no `Sec-Fetch-Dest: image`) can be answered with other bytes, so it is never made. */
+const paintedImages = new WeakMap<Page, Map<string, Response>>();
+function watchImages(page: Page): void {
+  const seen = new Map<string, Response>();
+  paintedImages.set(page, seen);
+  page.on("response", (res) => {
+    try {
+      if (res.request().resourceType() !== "image") return;
+      for (let r: Request | null = res.request(); r; r = r.redirectedFrom()) { seen.delete(r.url()); seen.set(r.url(), res); }
+      for (const k of seen.keys()) { if (seen.size <= PAINTED_MAX) break; seen.delete(k); }
+    } catch { /* a response of a request with no frame: not an image the page drew */ }
+  });
+}
+/** The bytes Chromium was given for the image at `url` on `page`, read off its own response (bounded by
+ *  ASSET_READ_MS); throws when the page holds none (its identity is then unverifiable, never read again elsewhere). */
+async function paintedBytes(page: Page, url: string): Promise<Uint8Array> {
+  const res = paintedImages.get(page)?.get(url);
+  if (!res) throw new Error("the browser's own response for it was not kept (served from its memory cache, or loaded before the probe watched)");
+  if (!res.ok()) throw new Error(`HTTP ${res.status()}`);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`its bytes were not read within ${ASSET_READ_MS} ms`)), ASSET_READ_MS); });
+  try { return await Promise.race([res.body(), late]); } finally { clearTimeout(timer); }
+}
 async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResult> {
   const exp = o.expectation;
   const hiddenIds = new Set((exp.hidden && exp.hidden.ids) || []);
@@ -800,11 +827,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
     }
-    await identifyAssets(nodes.values(), async (url) => {
-      const res = await page.context().request.get(url, { timeout: ASSET_READ_MS });
-      if (!res.ok()) throw new Error(`HTTP ${res.status()}`);
-      return res.body();
-    });
+    // Each <img> by the bytes the browser painted (its own response), never a second request for its URL.
+    await identifyAssets(nodes.values(), (url) => paintedBytes(page, url));
 
     const png = await page.screenshot({ animations: "disabled", caret: "hide" });
     // the page's sideways overflow at this viewport — before the token check, so a reload re-runs it too
@@ -962,6 +986,7 @@ export async function runProbe(browser: Browser, o: ProbeOptions): Promise<Probe
     bodies.push(read);
   });
   const log = attachNavLog(page);
+  watchImages(page);
   const consoleErrors: string[] = [];
   page.on("console", (msg) => { if (msg.type() === "error" && consoleErrors.length < 20) consoleErrors.push(msg.text()); });
   page.on("pageerror", (err) => { if (consoleErrors.length < 20) consoleErrors.push(err.message); });
