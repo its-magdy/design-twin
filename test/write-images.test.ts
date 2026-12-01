@@ -77,6 +77,19 @@ console.log("\nthe sniffer:");
   check("a PNG's size is its IHDR's (the sniffer reads no further)", same(big, { format: "PNG", w: 5000, h: 10 }));
   check(`a WebP is named and refused (${err(sniffImage(webp))})`, err(sniffImage(webp)) === "is a WebP image; Figma takes PNG, JPEG or GIF");
   check(`an SVG is named, with the icon route (${err(sniffImage(Buffer.from(svg)))})`, /^is an SVG \(vector\) file \(an icon is a component instance.*; Figma takes PNG, JPEG or GIF$/.test(err(sniffImage(Buffer.from(svg)))));
+  const isSvg = (text: string) => /^is an SVG \(vector\) file/.test(err(sniffImage(Buffer.from(text))));
+  check("an SVG after a BOM, an XML declaration, comments and a doctype, in any case, is named as an SVG",
+    isSvg("﻿<?XML version=\"1.0\"?>\n<!-- a -->\n<!-- b - c -->  <!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x.dtd\">\n<SVG\nviewBox=\"0 0 8 8\"/>")
+    && isSvg("<svg>") && isSvg("<!----><svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+  check("not an SVG: another root, <svgx>, an unclosed comment or declaration, a doctype of another kind",
+    ["<html><svg></svg></html>", "<svgx>", "<!-- <svg>", "<?xml <svg>", "<!DOCTYPE html><svg>"].every((t) => !isSvg(t)));
+  // The CodeQL js/redos shape: many unclosed `<!--` / `<?xml` openers. A backtracking pattern over the 1 KB head can
+  // take exponential time on them; the scan is linear.
+  const t0 = performance.now();
+  const hostile = ["<!--".repeat(300), "<?xml" + " <!--".repeat(200), "<!---->".repeat(146) + "<!--", "<?xml>" + "\t".repeat(1000)];
+  const hostileOk = hostile.every((t) => !isSvg(t));
+  const ms = performance.now() - t0;
+  check(`hostile prologs are refused fast (${Math.round(ms)} ms for ${hostile.length})`, hostileOk && ms < 200);
   check("text that is no image: refused without a name", err(sniffImage(Buffer.from("hello"))) === "is not an image Figma can take; Figma takes PNG, JPEG or GIF");
   check("a JPEG with no frame header: damaged", /damaged JPEG/.test(err(sniffImage(Buffer.from([0xff, 0xd8, 0xff, 0xd9])))));
 }
