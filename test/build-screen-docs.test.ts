@@ -1274,8 +1274,9 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     const unlisted = evals.flatMap((e) => [...String(e.prompt).matchAll(/evals\/files\/[\w./-]+/g)].map((m) => m[0].replace(/[./]+$/, ""))
       .filter((m) => !(Array.isArray(e.files) && e.files.some((f) => f === m || String(f).startsWith(m + "/")))));
     check(`${skill}: every fixture a prompt names is in that eval's files${unlisted.length ? " — not listed: " + unlisted.join(", ") : ""}`, unlisted.length === 0);
+    // readdirSync({recursive}) names nested files with the OS separator (`a\b.json` on Windows); evals.json uses `/`
     const filesDir = path.join(root, dir, "evals/files");
-    const onDisk = fs.existsSync(filesDir) ? (fs.readdirSync(filesDir, { recursive: true }) as string[]).map((f) => `evals/files/${f}`).filter((f) => fs.statSync(path.join(root, dir, f)).isFile()) : [];
+    const onDisk = fs.existsSync(filesDir) ? (fs.readdirSync(filesDir, { recursive: true }) as string[]).map((f) => `evals/files/${f.split(path.sep).join("/")}`).filter((f) => fs.statSync(path.join(root, dir, f)).isFile()) : [];
     const orphans = onDisk.filter((f) => !files.includes(f));
     check(`${skill}: every fixture under evals/files is used by an eval${orphans.length ? " — unused: " + orphans.join(", ") : ""}`, orphans.length === 0);
   }
