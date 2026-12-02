@@ -1,0 +1,31 @@
+{
+  "schema": "designtwin/verify-report@2",
+  "screen": "Profile__510:1",
+  "exportedAt": "2026-11-30T09:00:00.000Z",
+  "measuredAt": "2026-11-30T11:20:00.000Z",
+  "renderer": "playwright chromium",
+  "verdict": "incomplete",
+  "headline": "INCOMPLETE — nodes measured 11/12 · 46 values compared · 0 high, 2 medium · interactions 0 pass, 0 fail, 1 not-probed of 1 · data-dt-node/component evidence 2/2 instance sets (tag coverage, not presence)",
+  "integrity": [],
+  "why": [
+    "2 medium mismatch(es) open",
+    "1 node spec never measured",
+    "1 field not measured",
+    "1 designed interaction not probed"
+  ],
+  "coverage": { "nodesExpected": 12, "nodesMeasured": 11, "nodesNotMeasured": 1, "fieldsChecked": 46, "fieldsNotMeasured": 1, "interactionsExpected": 1, "interactionsPassed": 0, "interactionsFailed": 0, "interactionsNotProbed": 1 },
+  "summary": { "high": 0, "medium": 2, "low": 0, "interactionsFailed": 0, "interactionsNotProbed": 1, "accepted": 0 },
+  "deltas": [
+    { "severity": "medium", "nodeId": "510:4", "name": "Profile card", "path": "Profile > Profile card", "field": "paddingLeft", "expected": 24, "actual": 20, "delta": -4, "unit": "px", "token": "Space/Lg" },
+    { "severity": "medium", "nodeId": "510:9", "name": "Details list", "path": "Profile > Details list", "field": "itemSpacing", "expected": 16, "actual": 12, "delta": -4, "unit": "px", "token": "Space/Md" }
+  ],
+  "interactions": [
+    { "nodeId": "510:7", "name": "Edit", "trigger": "on_click", "action": "navigate", "destination": "Edit profile", "destinationId": "520:1", "result": "not-probed", "detail": "no probe or agent row drove it" }
+  ],
+  "notMeasured": [
+    { "nodeId": "510:12", "name": "Empty hint", "path": "Profile > Details list > Empty hint", "why": "no element matched the spec" }
+  ],
+  "fieldsNotMeasured": [
+    { "nodeId": "510:4", "name": "Profile card", "field": "borderRadius", "why": "the probe did not report this field for the node" }
+  ]
+}
