@@ -274,11 +274,11 @@ console.log("a screen with no .vars.json (absent, not broken) still gets a plan:
   const pw = withDs.status === 0 ? planOf(withDs.stdout) : null;
   const rowOf = (p: SkeletonPlan | null, n: string) => p?.tokens.find((t) => t.figmaName === n);
   check("[no vars, with DS] exit 0 and exactly ONE stderr note naming the missing file", withDs.status === 0 && JSON.stringify(varsNotes(withDs.stderr)) === JSON.stringify([NOTE]));
-  check("[no vars, with DS] a name the design system defines resolves from it: keyless, value/mode/collection/kind from the DS, match by name, noted",
+  check("[no vars, with DS] a name the design system defines resolves from it: keyless, value/mode/collection/kind from the DS, match by name, agrees null (not compared), noted",
     JSON.stringify(rowOf(pw, "Brand/Primary")) === JSON.stringify({
       figmaName: "Brand/Primary", key: null, collection: "C", kind: "color", value: "#ff0000", mode: "M", bindings: ["fills"], sites: { visible: 1, hidden: 0 },
       note: "'Brand/Primary' is bound on the frame and this screen has no .vars.json — its value is the design system's variable of that NAME, unconfirmed by key: re-pull the screen to confirm it",
-      designSystem: { match: "name", key: "k-brand", value: "#ff0000", agrees: true }, codeToken: null, verdict: null,
+      designSystem: { match: "name", key: "k-brand", value: "#ff0000", agrees: null }, codeToken: null, verdict: null,
     }));
   check("[no vars, with DS] a name the design system lacks: value null, no DS match, the note says neither file defines it",
     JSON.stringify(rowOf(pw, "Space 4")) === JSON.stringify({
@@ -321,6 +321,48 @@ console.log("a screen with no .vars.json (absent, not broken) still gets a plan:
   fs.mkdirSync(isDir);
   const dirRun = run([sf, isDir, ds], { cwd: dir });
   check("[invalid vars] a vars path that is a directory is not 'missing': exit 1", dirRun.status === 1 && /cannot read the screen's variables .*adir\.vars\.json/.test(dirRun.stderr));
+
+  // a MISTYPED path is not absence: the screen's own <stem>.vars.json is there, or the path's directory is not
+  const typoScreen = put("Typo__3_1.json", screenExport([{ id: "3:1", type: "FRAME", name: "Typo" }], { screen: "Typo", nodeId: "3:1" }));
+  const typoSibling = put("Typo__3_1.vars.json", { collections: [], variables: [] });
+  const typo = run([typoScreen, path.join(dir, "Typo__3_1.var.json"), ds], { cwd: dir });
+  check("[mistyped vars] a missing path while the screen's own .vars.json exists is refused, naming it: exit 1, nothing on stdout",
+    typo.status === 1 && typo.stdout === "" && typo.stderr.trim() === `plan-skeleton: cannot read the screen's variables ${path.join(dir, "Typo__3_1.var.json")}: does not exist — did you mean ${typoSibling}?`);
+  const noDir = path.join(dir, "no-such-dir", "Bound__1_1.vars.json");
+  const lost = run([sf, noDir, ds], { cwd: dir });
+  check("[mistyped vars] a missing path whose directory does not exist is refused: exit 1",
+    lost.status === 1 && lost.stdout === "" && lost.stderr.trim() === `plan-skeleton: cannot read the screen's variables ${noDir}: does not exist, nor does its directory ${path.join(dir, "no-such-dir")} — check the path`);
+
+  // the by-name fallback: an alias is followed (aliasOf), the frame's own mode is used, and of two same-named DS variables the first wins, noted
+  const ds2 = path.join(dir, "ds2");
+  fs.mkdirSync(ds2);
+  fs.writeFileSync(path.join(ds2, "tokens.json"), JSON.stringify(tokens({
+    collections: [{ name: "C", modes: ["Light", "Dark"], default: "Light" }],
+    variables: [
+      { name: "Base", key: "k-base", collection: "C", type: "COLOR", values: { Light: "#000000", Dark: "#FFFFFF" } },
+      { name: "Surface", key: "k-surface", collection: "C", type: "COLOR", values: { Light: { aliasOf: "Base" }, Dark: { aliasOf: "Base" } } },
+      { name: "Gap", key: "k-gap1", collection: "C", type: "FLOAT", values: { Light: 4, Dark: 8 } },
+      { name: "Gap", key: "k-gap2", collection: "C", type: "FLOAT", values: { Light: 12, Dark: 16 } },
+    ],
+  })));
+  const fb = put("Fallback__4_1.json", screenExport([{ id: "4:1", type: "FRAME", name: "Fallback", resolvedModes: { C: "Dark" }, tokens: { itemSpacing: "Gap" }, children: [
+    { id: "4:2", type: "RECTANGLE", name: "Card", tokens: { fills: "Surface" } },
+  ] }], { screen: "Fallback", nodeId: "4:1" }));
+  const fr = run([fb, path.join(dir, "Fallback__4_1.vars.json"), ds2], { cwd: dir });
+  const pf = fr.status === 0 ? planOf(fr.stdout) : null;
+  check(`[fallback] an alias resolves in the frame's mode (Dark), aliasOf names the alias followed (got ${JSON.stringify(rowOf(pf, "Surface"))})`,
+    JSON.stringify(rowOf(pf, "Surface")) === JSON.stringify({
+      figmaName: "Surface", key: null, collection: "C", kind: "color", value: "#ffffff", mode: "Dark", bindings: ["fills"], sites: { visible: 1, hidden: 0 },
+      note: "'Surface' is bound on the frame and this screen has no .vars.json — its value is the design system's variable of that NAME, unconfirmed by key: re-pull the screen to confirm it",
+      aliasOf: "Base",
+      designSystem: { match: "name", key: "k-surface", value: "#ffffff", agrees: null }, codeToken: null, verdict: null,
+    }));
+  check("[fallback] two DS variables named 'Gap': the first (k-gap1, 8 in Dark) wins and the note says so",
+    JSON.stringify(rowOf(pf, "Gap")) === JSON.stringify({
+      figmaName: "Gap", key: null, collection: "C", kind: "spacing", value: 8, mode: "Dark", bindings: ["itemSpacing"], sites: { visible: 1, hidden: 0 },
+      note: "'Gap' is bound on the frame and this screen has no .vars.json — its value is the design system's variable of that NAME (2 design-system variables share this name — the first is shown; check it), unconfirmed by key: re-pull the screen to confirm it",
+      designSystem: { match: "name", key: "k-gap1", value: 8, agrees: null }, codeToken: null, verdict: null,
+    }));
 }
 {
   // a --as-library export's dir (libraries/<dir>/: its catalog is components.json) is read as a design system too
