@@ -421,7 +421,7 @@ export interface PlanTokenRow {
   /** `collection` is absent when the export could not name the variable's collection (variables.ts) */
   keyCandidates?: Array<{ key?: string; collection?: string; value: JsonValue }>;
   note?: string;
-  designSystem?: { match: "key" | "name"; key: string | null; value: JsonValue; agrees: boolean } | null;
+  designSystem?: { match: "key" | "name"; key: string | null; value: JsonValue; /** null: not compared (the screen has no .vars.json, so the value IS the design system's) */ agrees: boolean | null } | null;
   // filled by the model / a person (plan-skeleton writes both as null; a hand-written row may omit them)
   codeToken: string | null;
   verdict?: PlanTokenVerdict | null;
