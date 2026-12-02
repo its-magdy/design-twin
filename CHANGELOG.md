@@ -9,6 +9,11 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Fixed
+
+- `plan-skeleton` now plans a screen that has no `.vars.json` beside it instead of refusing it: bound tokens take the
+  design system's variable of the same name (keyless, with a note), and stderr says the file was missing.
+
 ## [0.2.0] - 2026-12-01
 
 ### Changed

@@ -250,6 +250,78 @@ check("wrong arity is refused (exit 2)", run([screen(JR)]).status === 2);
   check("a missing design-system dir (single-screen pull) still works — values from the screen's own .vars.json, no catalog, and stderr says so",
     nods.status === 0 && /no design-system directory/.test(nods.stderr) && p.tokens.length === 45 && p.components.every((c) => c.catalog === null) && p.tokens.every((t) => t.designSystem === null));
 }
+console.log("a screen with no .vars.json (absent, not broken) still gets a plan:");
+{
+  // A screen that binds no variables, a page-walk row or a hand-copied export has no .vars.json beside it: absence is
+  // "no screen variables" (one stderr note), while a vars file that is there but unusable is still refused.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-skel-novars-"));
+  const put = (name: string, doc: unknown): string => { const f = path.join(dir, name); fs.writeFileSync(f, typeof doc === "string" ? doc : JSON.stringify(doc)); return f; };
+  const ds = path.join(dir, "design-system");
+  fs.mkdirSync(ds);
+  fs.writeFileSync(path.join(ds, "tokens.json"), JSON.stringify(tokens({
+    collections: [{ name: "C", modes: ["M"], default: "M" }],
+    variables: [{ name: "Brand/Primary", key: "k-brand", collection: "C", type: "COLOR", values: { M: "#FF0000" } }],
+  })));
+  const sf = put("Bound__1_1.json", screenExport([{ id: "1:1", type: "FRAME", name: "Bound", children: [
+    { id: "1:2", type: "RECTANGLE", name: "Swatch", tokens: { fills: "Brand/Primary" } },
+    { id: "1:3", type: "FRAME", name: "Row", tokens: { itemSpacing: "Space 4" } },
+  ] }], { screen: "Bound", nodeId: "1:1" }));
+  const gone = path.join(dir, "Bound__1_1.vars.json"); // never written
+  const varsNotes = (stderr: string): string[] => stderr.split("\n").filter((l) => l.startsWith("plan-skeleton: no screen variables file at "));
+  const NOTE = `plan-skeleton: no screen variables file at ${gone} — treated as none: a bound token takes the design system's variable of its name (keyless, with a note), else its value is null; re-pull the screen to get its .vars.json`;
+
+  const withDs = run([sf, gone, ds], { cwd: dir });
+  const pw = withDs.status === 0 ? planOf(withDs.stdout) : null;
+  const rowOf = (p: SkeletonPlan | null, n: string) => p?.tokens.find((t) => t.figmaName === n);
+  check("[no vars, with DS] exit 0 and exactly ONE stderr note naming the missing file", withDs.status === 0 && JSON.stringify(varsNotes(withDs.stderr)) === JSON.stringify([NOTE]));
+  check("[no vars, with DS] a name the design system defines resolves from it: keyless, value/mode/collection/kind from the DS, match by name, noted",
+    JSON.stringify(rowOf(pw, "Brand/Primary")) === JSON.stringify({
+      figmaName: "Brand/Primary", key: null, collection: "C", kind: "color", value: "#ff0000", mode: "M", bindings: ["fills"], sites: { visible: 1, hidden: 0 },
+      note: "'Brand/Primary' is bound on the frame and this screen has no .vars.json — its value is the design system's variable of that NAME, unconfirmed by key: re-pull the screen to confirm it",
+      designSystem: { match: "name", key: "k-brand", value: "#ff0000", agrees: true }, codeToken: null, verdict: null,
+    }));
+  check("[no vars, with DS] a name the design system lacks: value null, no DS match, the note says neither file defines it",
+    JSON.stringify(rowOf(pw, "Space 4")) === JSON.stringify({
+      figmaName: "Space 4", key: null, collection: null, kind: "spacing", value: null, mode: null, bindings: ["itemSpacing"], sites: { visible: 1, hidden: 0 },
+      note: "'Space 4' is bound on the frame, but this screen has no .vars.json and the design system does not define it — re-pull the screen",
+      designSystem: null, codeToken: null, verdict: null,
+    }));
+
+  const noDs = run([sf, gone, path.join(dir, "no-such-ds")], { cwd: dir });
+  const pn = noDs.status === 0 ? planOf(noDs.stdout) : null;
+  check("[no vars, no DS] exit 0, one vars note, and the DS note says the values come from nowhere",
+    noDs.status === 0 && varsNotes(noDs.stderr).length === 1 &&
+    noDs.stderr.includes(`plan-skeleton: no design-system directory at ${path.join(dir, "no-such-ds")} — token values come from nowhere (no .vars.json either: bound tokens' values are null), and no catalog match was attempted (components[].catalog is null)`));
+  check("[no vars, no DS] every bound row is null-valued with the 'no design system was given' note",
+    JSON.stringify(pn?.tokens.map((t) => [t.figmaName, t.value, t.designSystem, t.note])) === JSON.stringify([
+      ["Brand/Primary", null, null, "'Brand/Primary' is bound on the frame, but this screen has no .vars.json and no design system was given — re-pull the screen"],
+      ["Space 4", null, null, "'Space 4' is bound on the frame, but this screen has no .vars.json and no design system was given — re-pull the screen"],
+    ]));
+
+  const plain = put("Plain__2_1.json", screenExport([{ id: "2:1", type: "FRAME", name: "Plain", children: [{ id: "2:2", type: "TEXT", name: "Hello", text: "Hello" }] }], { screen: "Plain", nodeId: "2:1" }));
+  const zero = run([plain, path.join(dir, "Plain__2_1.vars.json"), ds], { cwd: dir });
+  const pz = zero.status === 0 ? planOf(zero.stdout) : null;
+  check("[zero bound variables, no vars] exit 0, tokens [] (counts 0), the rest of the plan intact",
+    zero.status === 0 && varsNotes(zero.stderr).length === 1 && JSON.stringify(pz?.tokens) === "[]" && pz?.counts.tokens === 0 && pz?.counts.anchors === 2 && pz?.nodeId === "2:1");
+
+  // a vars file that EXISTS but lacks the name keeps today's note (and the DS name match does not supply the value)
+  const empty = run([sf, put("Bound__1_1.empty.vars.json", { collections: [], variables: [] }), ds], { cwd: dir });
+  const pe = empty.status === 0 ? planOf(empty.stdout) : null;
+  check("[vars present, name missing] today's note, value null, DS match by name disagrees, no 'no screen variables' note",
+    empty.status === 0 && varsNotes(empty.stderr).length === 0 &&
+    rowOf(pe, "Brand/Primary")?.note === "'Brand/Primary' is bound on the frame but not defined in the screen's .vars.json — re-pull the screen" &&
+    rowOf(pe, "Brand/Primary")?.value === null && JSON.stringify(rowOf(pe, "Brand/Primary")?.designSystem) === JSON.stringify({ match: "name", key: "k-brand", value: "#ff0000", agrees: false }));
+
+  const broken = run([sf, put("broken.vars.json", "{ not json"), ds], { cwd: dir });
+  check("[invalid vars] a vars file that is there but not JSON still fails loudly: one line, exit 1, nothing on stdout",
+    broken.status === 1 && broken.stdout === "" && /^plan-skeleton: cannot read the screen's variables .*broken\.vars\.json: is not valid JSON/m.test(broken.stderr) && varsNotes(broken.stderr).length === 0);
+  const notVars = run([sf, put("shape.vars.json", { variables: "none" }), ds], { cwd: dir });
+  check("[invalid vars] a vars file of the wrong shape still fails (exit 1)", notVars.status === 1 && /cannot read the screen's variables .*shape\.vars\.json/.test(notVars.stderr));
+  const isDir = path.join(dir, "adir.vars.json");
+  fs.mkdirSync(isDir);
+  const dirRun = run([sf, isDir, ds], { cwd: dir });
+  check("[invalid vars] a vars path that is a directory is not 'missing': exit 1", dirRun.status === 1 && /cannot read the screen's variables .*adir\.vars\.json/.test(dirRun.stderr));
+}
 {
   // a --as-library export's dir (libraries/<dir>/: its catalog is components.json) is read as a design system too
   const lib = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-skel-lib-"));

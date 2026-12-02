@@ -10,7 +10,9 @@
 //   tokens[]      one row per bound NAME, carrying the Figma KEY it resolves to in the screen's own
 //                 .vars.json. The design-system definition is matched by key; by name only as a labelled
 //                 fallback — a name match with a different value is exactly the `Space 4` 24-vs-16 trap.
-//                 A token bound only by hidden layers is pre-marked `verdict:"hidden-only"`.
+//                 A token bound only by hidden layers is pre-marked `verdict:"hidden-only"`. A screen with no
+//                 .vars.json at all (a missing file, not an empty one) takes a bound name's value from the design
+//                 system by name, keyless and with a note saying so.
 //   components[]  every VISIBLE instance (hidden layers are not built, so they are not planned) with its
 //                 identity: the catalog entry it matches — by key, or by the name+prop-signature matcher
 //                 (component-match.ts) when a duplicated file re-keyed everything. Component identity
@@ -86,6 +88,10 @@ const USAGE = [
   "  You fill in: codeToken, mapModule, verdict, decision, route, deviations[] (and files[], architecture,",
   "  verification as you build).",
   "",
+  "  <screen.vars.json>   the screen's variable slice, beside it. A file that does not exist is allowed (a",
+  "                       screen that binds no variables, or a pull that wrote none): it is read as no screen",
+  "                       variables — a bound token then takes the design system's variable of its name, keyless",
+  "                       and noted — and stderr says so. One that is there but unreadable is refused (exit 1).",
   "  <design-system dir>  design/export/design-system (tokens.json, components.local.json), or a library",
   "                       export's design/export/libraries/<dir> (its catalog is components.json). A missing",
   "                       directory is allowed (single-screen pull): values then come from the screen's",
@@ -207,7 +213,7 @@ function buildTokens(doc: ScreenDoc | null | undefined, vars: TokensDoc | null |
     const fields = [...u.fields].sort();
     const cands = own.get(name) || [];
     const v = cands[0] || null;
-    const r = v ? ownResolve(v) : { value: null, mode: null };
+    const r: Resolved = v ? ownResolve(v) : { value: null, mode: null };
     // Built in the order the plan file shows its keys; codeToken/verdict are filled last (below).
     const row: TokenRowDraft = {
       figmaName: name,
@@ -228,7 +234,11 @@ function buildTokens(doc: ScreenDoc | null | undefined, vars: TokensDoc | null |
       row.note = `${cands.length} variables in this screen's .vars.json are named '${name}'` +
         (new Set(vals.map((x) => JSON.stringify(x.value))).size > 1 ? " WITH DIFFERENT VALUES — decide which one the design means before mapping it" : " (same value) — either key describes it");
     }
-    if (!v) row.note = `'${name}' is bound on the frame but not defined in the screen's .vars.json — re-pull the screen`;
+    if (!v) {
+      row.note = vars
+        ? `'${name}' is bound on the frame but not defined in the screen's .vars.json — re-pull the screen`
+        : `'${name}' is bound on the frame, but this screen has no .vars.json and ${ds ? "the design system does not define it" : "no design system was given"} — re-pull the screen`;
+    }
     // Design-system definition: by KEY; a name-only match is a labelled fallback, never silently the value.
     let dv: Variable | null = null, how: "key" | "name" | null = null;
     for (const c of cands) {
@@ -243,6 +253,16 @@ function buildTokens(doc: ScreenDoc | null | undefined, vars: TokensDoc | null |
     }
     if (dv && how) {
       const dr = dsResolve(dv);
+      if (!vars) {
+        // No .vars.json at all (not one that lacks this name): the design system's variable of that NAME is the only
+        // definition there is, so the row takes it — labelled, and with no key of its own, since nothing ties it by key.
+        r.value = dr.value; r.mode = dr.mode;
+        row.collection = dv.collection ?? null; row.kind = kindOf(dv, fields); row.value = dr.value;
+        if (dr.mode !== undefined) row.mode = dr.mode;
+        if (dr.via) row.aliasOf = dr.via;
+        const many = named && named.length > 1 ? ` (${named.length} design-system variables share this name — the first is shown; check it)` : "";
+        row.note = `'${name}' is bound on the frame and this screen has no .vars.json — its value is the design system's variable of that NAME${many}, unconfirmed by key: re-pull the screen to confirm it`;
+      }
       row.designSystem = { match: how, key: dv.key || null, value: dr.value, agrees: JSON.stringify(dr.value) === JSON.stringify(r.value) };
     } else row.designSystem = null;
     row.codeToken = null;
@@ -583,11 +603,14 @@ export function main(argv: string[]): number {
   if (positionals.length !== 3 || screenFile === undefined || varsFile === undefined || dsDir === undefined || [out, mapFlag, route, ...seedFiles].some((v) => v === "")) { console.error(USAGE); return 2; }
   const screen = readJson(screenFile, isScreenDoc);
   if (!("doc" in screen)) return cannotRead("the screen JSON", screenFile, screen.error);
+  // Only ABSENCE is tolerated (a screen that binds no variables, a page-walk row, an older or hand-copied export): a
+  // vars file that is there but unreadable or not a variables doc is refused, as before.
   const varsRead = readJson(varsFile, isTokensDoc);
-  if (!("doc" in varsRead)) return cannotRead("the screen's variables", varsFile, varsRead.error);
-  const doc = screen.doc, vars = varsRead.doc;
+  if (!("doc" in varsRead) && !varsRead.missing) return cannotRead("the screen's variables", varsFile, varsRead.error);
+  const doc = screen.doc, vars = "doc" in varsRead ? varsRead.doc : null;
+  if (!vars) console.error(`plan-skeleton: no screen variables file at ${varsFile} — treated as none: a bound token takes the design system's variable of its name (keyless, with a note), else its value is null; re-pull the screen to get its .vars.json`);
   const hasDs = dsDir && fs.existsSync(dsDir) && fs.statSync(dsDir).isDirectory();
-  if (!hasDs) console.error(`plan-skeleton: no design-system directory at ${dsDir} — token values come from the screen's own .vars.json, and no catalog match was attempted (components[].catalog is null)`);
+  if (!hasDs) console.error(`plan-skeleton: no design-system directory at ${dsDir} — token values come from ${vars ? "the screen's own .vars.json" : "nowhere (no .vars.json either: bound tokens' values are null)"}, and no catalog match was attempted (components[].catalog is null)`);
   // A split file that is absent is fine (a partial design system); one that is there but broken is not. Either layout
   // (design-system-dir.ts designSystemFiles): a --as-library export's catalog is its components.json.
   const optional = <T,>(file: string, guard: DocGuard<T>): { doc: T | null } | { error: string } => {

@@ -113,7 +113,8 @@ Work the steps in order and track them; each ends on what it names.
 
 2. **Plan, and read the spec before building.**
    - Generate the plan — never hand-transcribe it: `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/plan-skeleton.js" <screen json> <screen .vars.json> design/export/design-system --out design/plan/<Layer>__<id>.json`.
-     You fill only the decisions — `references/plan.md` lists them. The Stop hook checks the build against this file,
+     Pass the `.vars.json` path beside the screen even when that file is not there: a screen without one is planned
+     with no screen variables (stderr says so; `references/plan.md`). You fill only the decisions — `references/plan.md` lists them. The Stop hook checks the build against this file,
      so it exists before step 3.
    - Generate the spec, offline (no browser, no dev server), for every frame you will build:
      `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/verify-screen.js" --expect <screen json> --out design/verify`.
