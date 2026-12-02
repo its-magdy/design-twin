@@ -1,0 +1,26 @@
+{
+  "exportedAt": "2026-11-30T10:00:00.000Z",
+  "file": "Sample Store App",
+  "depth": 2,
+  "pages": [
+    {
+      "name": "App",
+      "id": "0:1",
+      "current": true,
+      "frames": [
+        { "name": "Checkout flow", "id": "210:1", "type": "SECTION", "w": 18400, "h": 2600, "childCount": 9 },
+        { "name": "Account", "id": "230:1", "type": "SECTION", "w": 12100, "h": 2600, "childCount": 6 },
+        { "name": "Release notes", "id": "250:4", "type": "TEXT", "w": 420, "h": 96 },
+        { "name": "Logo lockups", "id": "251:1", "type": "GROUP", "w": 640, "h": 200, "childCount": 3 }
+      ]
+    },
+    {
+      "name": "Components",
+      "id": "0:2",
+      "frames": [
+        { "name": "Buttons", "id": "300:1", "type": "SECTION", "w": 2400, "h": 1200, "childCount": 4 }
+      ]
+    }
+  ],
+  "manifest": { "pages": 2, "frames": 5, "warnings": [] }
+}

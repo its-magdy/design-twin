@@ -9,8 +9,18 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- Skill evals for `design-in-figma`, `extract`, `audit-design` and `verify` (`claude-plugin/skills/*/evals/`), in the
+  same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes the
+  traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is
+  computed rather than claimed).
+
 ### Fixed
 
+- The `design-in-figma` skill no longer says a change across many layers by a rule is "not available yet": it routes
+  that job to `patchWhere` (dry-run first, its `match` counts and `token`, the designer's review, and why layers inside
+  instances and main components never match), and lists `patchWhere` among the ops that are dry-run first.
 - build-screen's web profiles now say exactly how to set type: line height on every text element (in rem for px
   values; Figma's auto is `leading-[normal]`, since Tailwind's `leading-normal` is 1.5), and how to apply a font
   family in Tailwind without it being read as a font weight.
