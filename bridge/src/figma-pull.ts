@@ -164,11 +164,12 @@ Optional Tier-1 reads (opt-in — each costs extra Plugin-API work):
                      # and --as-library both accept (see below) — it enriches the component catalog
                      # they build, unlike the others which need a page/node walk neither does.
 
-Look before you pull (cheap RELATIVE to an export — no recursion, no assets, no node properties;
-prints JSON to stdout):
+Look before you pull (cheap RELATIVE to an export — no assets, no node properties, no recursion
+except a capped text walk of same-name, same-size frames; prints JSON to stdout):
   dtwin --list         # pages + their top-level frames (ids to deep-pull next).
                                     # Same-name, same-size frames get --children's title /
-                                    # distinctTexts (one read budget for the whole listing).
+                                    # distinctTexts (at most ~40000 node reads for the whole
+                                    # listing; a warning names the rows left without).
                                     # Loads each page (Figma warns loading pages is slow on large
                                     # files) — cheap next to an export, not free. Use --list-pages
                                     # if you only need the page names.

@@ -440,7 +440,10 @@ library owns a token, or before an `--as-library` pull.
 In step 2, frames on one page that share name + size (three "Desktop" 1440×1024 screens, say) get the same
 `title` and, when titles match too, `distinctTexts` that `list children` gives (see `--children` below), with
 one warning per group ("page '…': N frames share name … — told apart by `title`/`childCount`/`distinctTexts`").
-Only those colliding frames are walked, and the whole listing shares one node-read budget across all pages.
+`dtwin list` does no recursion except this capped text walk of same-name, same-size frames: frames with no twin are
+never walked, and the walks share two budgets for the whole listing (all pages together) — 20000 node reads for
+titles and 20000 for `distinctTexts`, so at most about 40000. Past the title budget the remaining colliding frames
+get no `title`, and one warning names them (`dtwin list children <page id>` titles them).
 (The flag spellings — `--whoami`, `--list-libraries`, `--list-pages`, `--list`, `--children`,
 `--screenshot` — are the same commands; the sections below are titled by flag.)
 

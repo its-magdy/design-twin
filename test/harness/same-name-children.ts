@@ -232,6 +232,35 @@ export const cases: Case[] = [{
       lp.manifest.warnings.some((w) => /^`distinctTexts` skipped for 4 row\(s\) \(g22b:b1, g22b:b2, g22b:b3, g22b:b4\)/.test(w)));
   },
 }, {
+  name: "[list] listPages: ONE title budget across all pages caps the title walks",
+  async run() {
+    // 10 pages × 10 "Mobile" 375×812 frames of ~4000 nodes each, every title distinct (no "Page Title" slot, so
+    // each title search reads its whole frame). A per-row cap alone would read ~400000 nodes on a call documented as
+    // the cheap first one; the listing-wide title budget (20000) plus the distinctTexts one (20000) hold it to ~40000.
+    const reads = { n: 0 };
+    const counted = <T extends object>(n: T, name: string): T => Object.defineProperty(n, "name", { get: () => { reads.n++; return name; }, enumerable: true });
+    const mobile = (id: string) => counted({ type: "FRAME", id, width: 375, height: 812, visible: true, children: [
+      counted({ ...txt(id + ":t", "Screen " + id) }, "t"),
+      ...Array.from({ length: 3999 }, (_, i) => counted({ type: "FRAME", id: id + ":" + i, width: 1, height: 1, visible: true, children: [] }, "f")),
+    ] }, "Mobile");
+    const pages = Array.from({ length: 10 }, (_, p) => ({ type: "PAGE", name: "P" + p, id: "g23p:" + p, loadAsync: async () => {},
+      children: Array.from({ length: 10 }, (_, i) => mobile("g23:" + p + "_" + i)) }));
+    const { api } = world({ pages });
+    reads.n = 0;
+    const lp = await api.listPages({ depth: 2 });
+    const lpReads = reads.n;
+    const rows = lp.pages.flatMap((p) => p.frames || []);
+    const titled = rows.filter((r) => r.title !== undefined);
+    ok("[list] title + distinctTexts walks stay under ONE listing-wide ceiling of 40000 reads plus the top level (" + lpReads + ")",
+      lpReads <= 20000 + 20000 + 1000);
+    ok("[list] the first frames are titled before the title budget runs out (" + titled.length + " titled)",
+      rows[0]?.title === "Screen g23:0_0" && titled.length >= 4 && titled.length < 10);
+    ok("[list] ONE warning names the title budget and the rows it skipped",
+      lp.manifest.warnings.filter((w) => /^`title` skipped for /.test(w)).length === 1 &&
+      lp.manifest.warnings.some((w) => new RegExp("^`title` skipped for " + (rows.length - titled.length) + " row\\(s\\) \\(g23:0_" + titled.length + ", .*budget of 20000 node reads for titles ran out").test(w)));
+    ok("[list] every page still gets its collision note", lp.pages.every((p) => lp.manifest.warnings.some((w) => w.startsWith("page '" + p.name + "': 10 frames share name 'Mobile'"))));
+  },
+}, {
   name: "[list] listPages: no collisions → output unchanged, nothing below the top level read",
   async run() {
     // The default case: no two frames share name + size, so the reply is exactly what it was before titles

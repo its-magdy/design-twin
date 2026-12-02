@@ -340,8 +340,9 @@ export const VERB_ROWS = [
       "  dtwin list             pages + their top-level LAYERS (frames, but also sections, groups,\n" +
       "                         instances, text) with ids. On a sectioned file the screens are one\n" +
       "                         level deeper — use `list children <section id>` to reach them.\n" +
-      "                         Same-page frames that share name + size get the same `title` /\n" +
-      "                         `distinctTexts` as `list children` rows (one read budget for all pages)\n" +
+      "                         No recursion except a capped text walk of same-name, same-size frames:\n" +
+      "                         those get the same `title` / `distinctTexts` as `list children` rows\n" +
+      "                         (at most ~40000 node reads for the whole listing; a warning names the rest)\n" +
       "  dtwin list pages       just the page list\n" +
       "  dtwin list libraries   enabled libraries + their variable collections. The SLOWEST read\n" +
       "                         there is: a few seconds to ~15 s — it walks every instance and makes one Figma\n" +
