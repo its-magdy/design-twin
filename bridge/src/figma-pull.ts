@@ -167,6 +167,8 @@ Optional Tier-1 reads (opt-in — each costs extra Plugin-API work):
 Look before you pull (cheap RELATIVE to an export — no recursion, no assets, no node properties;
 prints JSON to stdout):
   dtwin --list         # pages + their top-level frames (ids to deep-pull next).
+                                    # Same-name, same-size frames get --children's title /
+                                    # distinctTexts (one read budget for the whole listing).
                                     # Loads each page (Figma warns loading pages is slow on large
                                     # files) — cheap next to an export, not free. Use --list-pages
                                     # if you only need the page names.

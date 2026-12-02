@@ -144,7 +144,9 @@ name and the same size. `list children` gives every row a `childCount`, and rows
 `title` (the first visible text) plus one warning per group — often enough. When the titles collide too
 (a shared section heading), those rows also get `distinctTexts` (up to 3 texts that row shows and its twins
 do not) — read them before pulling; when a listing is so large that its node-read budget runs out, the
-remaining rows get none and one warning says `distinctTexts` was skipped. When `distinctTexts` is empty or
+remaining rows get none and one warning says `distinctTexts` was skipped. `dtwin list` (MCP
+`figma_list_pages`) does the same for a page's top-level frames that share name + size, with one read
+budget for all pages — so twin screens at the top of a page are told apart before any `list children`. When `distinctTexts` is empty or
 missing, don't take the first id: `dtwin screenshot <id>` renders ONE node to
 `design/export/assets/<id>_ref.png` cheaply (no `serialize()`, no asset walk, well under a second
 warm). Shoot each candidate, look, then pull the right one. At the default scale that PNG lands in

@@ -1,5 +1,5 @@
 // [children] same-name children told apart: listChildren's childCount / title / distinctTexts and their read budgets,
-// and listPages depth 2's childCount + per-page note.
+// and listPages depth 2's childCount + the same title / distinctTexts on colliding top-level frames (one budget across pages) + per-page note.
 import { ok } from "../assert.ts";
 import type { FakeNode, ListChildrenResult } from "../fake-figma.ts";
 import { thrown, type Case, type Thrown } from "./helpers.ts";
@@ -162,15 +162,103 @@ export const cases: Case[] = [{
       !k6w.manifest.warnings.some((w) => /budget/.test(w)));
   },
 }, {
-  name: "[children] listPages depth 2: childCount through the same summarize(), plus the per-page note",
+  name: "[children] listPages depth 2: childCount through the same summarize(), title on colliding frames, the per-page note",
   async run() {
-    // listPages depth 2: childCount through the same summarize(), plus the per-page note (no titles).
+    // listPages depth 2: childCount through the same summarize(), plus the same title listChildren gives —
+    // on the colliding "Screen A" pair only (the hidden TEXT skipped), never on "Screen B".
     const { api } = world({ pages: [{ type: "PAGE", name: "Flows", id: "g13pg:1", loadAsync: async () => {}, children: [screenA1(), screenA2(), screenB()] }] });
     const lp = await api.listPages({ depth: 2 });
     const lpFrames = lp.pages[0]?.frames || [];
-    ok("[children] listPages frames carry childCount, never title",
-      lpFrames.map((f) => f.childCount).join() === "1,2,1" && lpFrames.every((f) => f.title === undefined));
-    ok("[children] listPages notes the same-name group once, per page",
-      lp.manifest.warnings.filter((w) => /^page 'Flows': 2 frames share name 'Screen A'/.test(w)).length === 1);
+    ok("[children] listPages frames carry childCount", lpFrames.map((f) => f.childCount).join() === "1,2,1");
+    ok("[list] colliding top-level frames carry their first VISIBLE text as title",
+      lpFrames[0]?.title === "Welcome back" && lpFrames[1]?.title === "Settings");
+    ok("[list] a frame with no name+size twin gets no title", lpFrames[2]?.id === "g13s:3" && lpFrames[2]?.title === undefined);
+    ok("[list] titles that tell the pair apart add no distinctTexts", lpFrames.every((f) => f.distinctTexts === undefined));
+    ok("[children] listPages notes the same-name group once, per page, naming title/distinctTexts",
+      lp.manifest.warnings.filter((w) => /^page 'Flows': 2 frames share name 'Screen A' and size 1440×1236 — told apart by `title`\/`childCount`\/`distinctTexts`/.test(w)).length === 1);
+  },
+}, {
+  name: "[list] listPages: colliding frames whose titles match (or are missing) get distinctTexts",
+  async run() {
+    // Three "Desktop" 1440×1024 frames with the same heading: distinctTexts tell them apart. A hidden pair
+    // where one row has only a hidden text: no title on it (missing counts as a match), its twin titled,
+    // and distinctTexts on the titled row; the hidden row keeps hidden:true and its own visible-text title.
+    const desk = (id: string, own: string) => ({ type: "FRAME", name: "Desktop", id, width: 1440, height: 1024, visible: true,
+      children: [txt(id + ":h", "Dashboard"), txt(id + ":n", "Nav"), txt(id + ":o", own)] });
+    const sheet = (id: string, kids: FakeNode[], visible = true, name = "Sheet") => ({ type: "FRAME", name, id, width: 300, height: 200, visible, children: kids });
+    const { api } = world({ pages: [
+      { type: "PAGE", name: "Web", id: "g22p:1", loadAsync: async () => {}, children: [desk("g22d:1", "Revenue"), desk("g22d:2", "Users"), desk("g22d:3", "Billing")] },
+      { type: "PAGE", name: "Sheets", id: "g22p:2", loadAsync: async () => {}, children: [
+        sheet("g22s:1", [txt("g22s:1a", "Draft", false)]), sheet("g22s:2", [txt("g22s:2a", "Filters")]),
+        sheet("g22s:3", [txt("g22s:3a", "Sort")], false, "Panel"), sheet("g22s:4", [txt("g22s:4a", "Group")], true, "Panel"),
+      ] },
+    ] });
+    const lp = await api.listPages({ depth: 2 });
+    const f = (id: string) => lp.pages.flatMap((p) => p.frames || []).find((x) => x.id === id);
+    ok("[list] the three Desktop frames share their title", ["g22d:1", "g22d:2", "g22d:3"].every((id) => f(id)?.title === "Dashboard"));
+    ok("[list] equal titles → each Desktop frame gets its own text as distinctTexts",
+      JSON.stringify(["g22d:1", "g22d:2", "g22d:3"].map((id) => f(id)?.distinctTexts)) === '[["Revenue"],["Users"],["Billing"]]');
+    ok("[list] a frame whose only text is hidden has no title; its twin is titled and gets distinctTexts",
+      f("g22s:1")?.title === undefined && f("g22s:1")?.distinctTexts === undefined && f("g22s:2")?.title === "Filters" &&
+      JSON.stringify(f("g22s:2")?.distinctTexts) === '["Filters"]');
+    ok("[list] a HIDDEN colliding frame is titled from its own visible text (hidden:true kept)",
+      f("g22s:3")?.title === "Sort" && f("g22s:3")?.hidden === true && f("g22s:4")?.title === "Group");
+    ok("[list] one note per page's group, prefixed by its page",
+      lp.manifest.warnings.filter((w) => /^page 'Web': 3 frames share name 'Desktop' and size 1440×1024 — told apart by `title`\/`childCount`\/`distinctTexts`/.test(w)).length === 1 &&
+      lp.manifest.warnings.filter((w) => /^page 'Sheets': 2 frames share name '(Sheet|Panel)'/.test(w)).length === 2);
+  },
+}, {
+  name: "[list] listPages: ONE distinctTexts budget across all pages",
+  async run() {
+    // Two pages, each with a group of four 3000-node twins (cheap "Page Title" titles, so the reads are
+    // distinctTexts'). A per-page budget would give both groups theirs (≈12000 each); the one listing-wide
+    // budget of 20000 runs out in page two's group, which then gets none, and one warning says so.
+    const { reads, k6Big } = k6BigFrames();
+    const { api } = world({ pages: [
+      { type: "PAGE", name: "One", id: "g22b:p1", loadAsync: async () => {}, children: [1, 2, 3, 4].map((i) => k6Big("g22b:a" + i, "Big A")) },
+      { type: "PAGE", name: "Two", id: "g22b:p2", loadAsync: async () => {}, children: [1, 2, 3, 4].map((i) => k6Big("g22b:b" + i, "Big A")) },
+    ] });
+    reads.n = 0;
+    const lp = await api.listPages({ depth: 2 });
+    const lpReads = reads.n;
+    const f = (id: string) => lp.pages.flatMap((p) => p.frames || []).find((x) => x.id === id);
+    ok("[list] reads stay within ONE listing budget (20000) plus the title walks (" + lpReads + ")", lpReads <= 20000 + 200);
+    ok("[list] page one's group, read in full, gets its own texts",
+      ["g22b:a1", "g22b:a2", "g22b:a3", "g22b:a4"].every((id) => f(id)?.distinctTexts?.[0] === "Own " + id));
+    ok("[list] page two's group, where the shared budget ran out, gets none (still titled)",
+      ["g22b:b1", "g22b:b2", "g22b:b3", "g22b:b4"].every((id) => f(id)?.distinctTexts === undefined && f(id)?.title === "Same heading"));
+    ok("[list] ONE warning names the listing budget and the skipped rows",
+      lp.manifest.warnings.filter((w) => /distinctTexts/.test(w) && /budget/.test(w)).length === 1 &&
+      lp.manifest.warnings.some((w) => /^`distinctTexts` skipped for 4 row\(s\) \(g22b:b1, g22b:b2, g22b:b3, g22b:b4\)/.test(w)));
+  },
+}, {
+  name: "[list] listPages: no collisions → output unchanged, nothing below the top level read",
+  async run() {
+    // The default case: no two frames share name + size, so the reply is exactly what it was before titles
+    // (no title, no distinctTexts, no extra warning), and no node below a page's top level is read.
+    const reads = { n: 0 };
+    const deep = (id: string, name: string, w: number) => ({ type: "FRAME", name, id, width: w, height: 100, visible: true,
+      children: [Object.defineProperty({ ...txt(id + ":t", "Body") }, "name", { get: () => { reads.n++; return "t"; }, enumerable: true })] });
+    const { api } = world({ pages: [
+      { type: "PAGE", name: "Home", id: "g22n:p1", loadAsync: async () => {}, children: [deep("g22n:1", "Desktop", 1440), deep("g22n:2", "Desktop", 390), deep("g22n:3", "Mobile", 390)] },
+      { type: "PAGE", name: "Empty", id: "g22n:p2", loadAsync: async () => {}, children: [] },
+    ] });
+    reads.n = 0;
+    const lp = await api.listPages({ depth: 2 });
+    const { exportedAt: _at, ...rest } = lp;
+    const expected = {
+      file: "My File", depth: 2,
+      pages: [
+        { name: "Home", id: "g22n:p1", frames: [
+          { name: "Desktop", id: "g22n:1", type: "FRAME", w: 1440, h: 100, childCount: 1 },
+          { name: "Desktop", id: "g22n:2", type: "FRAME", w: 390, h: 100, childCount: 1 },
+          { name: "Mobile", id: "g22n:3", type: "FRAME", w: 390, h: 100, childCount: 1 },
+        ] },
+        { name: "Empty", id: "g22n:p2", frames: [] },
+      ],
+      manifest: { pages: 2, frames: 3, warnings: [] },
+    };
+    ok("[list] no collisions: the reply is byte-for-byte the pre-title shape (" + JSON.stringify(rest) + ")", JSON.stringify(rest) === JSON.stringify(expected));
+    ok("[list] no collisions: no node below the top level is read (" + reads.n + ")", reads.n === 0);
   },
 }];

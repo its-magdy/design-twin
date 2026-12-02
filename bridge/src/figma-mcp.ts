@@ -493,7 +493,9 @@ registerTool(
   {
     description:
       "CHEAP structural index of the open file: pages, and (depth 2) their top-level frames with " +
-      "id/name/type/size. No recursion, no assets, no node properties. Call this FIRST to decide WHICH " +
+      "id/name/type/size/childCount. No recursion, no assets, no node properties. Frames on one page that share " +
+      "name + size also carry the same `title` / `distinctTexts` figma_list_children gives (same plugin read as " +
+      "`dtwin list`; only those frames are walked, one read budget for all pages). Call this FIRST to decide WHICH " +
       "page or frame to export, then pass those ids to figma_export_full({page}) or figma_export_url. " +
       "depth 1 is near-free (page names only, loads nothing); depth 2 loads every page, which Figma " +
       "warns can be slow on large files — still far cheaper than an export.",

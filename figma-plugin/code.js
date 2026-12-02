@@ -6697,6 +6697,29 @@
     });
     return [];
   }
+  function tellCollisionsApart(rows, nodes, listing, sink, note, noDistinct) {
+    for (const g of collisionGroups(rows)) {
+      const walks = /* @__PURE__ */ new Map();
+      for (const row of g) {
+        const nd = nodes.find((k) => k.id === row.id);
+        if (!nd) continue;
+        const w = rowWalk(nd);
+        walks.set(row.id, w);
+        try {
+          const t = titleOf(w);
+          if (t) row.title = t;
+        } catch (e) {
+          if (!(e instanceof TitleCapReached)) throw e;
+          sink("no title for '" + row.name + "' (" + row.id + "): more than " + TITLE_VISIT_CAP + " nodes to search");
+        }
+      }
+      if (!titlesTellApart(g)) noDistinct.push(...addDistinctTexts(g, walks, listing, sink));
+      sink(note(g));
+    }
+  }
+  function distinctSkippedNote(noDistinct) {
+    return "`distinctTexts` skipped for " + noDistinct.length + " row(s) (" + noDistinct.slice(0, 6).join(", ") + (noDistinct.length > 6 ? ", \u2026" : "") + "): the listing's budget of " + DISTINCT_TEXT_LISTING_READS + " node reads ran out, and a group with a row not read in full gets none";
+  }
   async function loadPageSafely(page, sink, what) {
     if (typeof page.loadAsync !== "function") return false;
     try {
@@ -6900,6 +6923,8 @@
     const currentId = figma.currentPage && figma.currentPage.id;
     const pages = [];
     let frameCount = 0;
+    const listing = { reads: 0, cap: DISTINCT_TEXT_LISTING_READS };
+    const noDistinct = [];
     if (depth >= 2) {
       await Promise.all(roots.map((p) => loadPageSafely(p, sink, "\u2014 its frames may be missing")));
     }
@@ -6914,12 +6939,20 @@
           continue;
         }
         const frames = children.filter((nd) => TOP_LEVEL_TYPES.has(nd.type)).map(summarize);
-        for (const g of collisionGroups(frames)) sink("page '" + page.name + "': " + collisionNote(g, "frames", "`childCount`"));
+        tellCollisionsApart(
+          frames,
+          children,
+          listing,
+          sink,
+          (g) => "page '" + page.name + "': " + collisionNote(g, "frames", "`title`/`childCount`/`distinctTexts`"),
+          noDistinct
+        );
         frameCount += frames.length;
         entry.frames = frames;
       }
       pages.push(entry);
     }
+    if (noDistinct.length) sink(distinctSkippedNote(noDistinct));
     return {
       exportedAt: exportedAt(),
       file: figma.root.name,
@@ -6954,27 +6987,16 @@
       if (c.childCount !== void 0) c.hasChildren = c.childCount > 0;
       children.push(c);
     }
-    const listing = { reads: 0, cap: DISTINCT_TEXT_LISTING_READS };
     const noDistinct = [];
-    for (const g of collisionGroups(children)) {
-      const walks = /* @__PURE__ */ new Map();
-      for (const row of g) {
-        const nd = kids.find((k) => k.id === row.id);
-        if (!nd) continue;
-        const w = rowWalk(nd);
-        walks.set(row.id, w);
-        try {
-          const t = titleOf(w);
-          if (t) row.title = t;
-        } catch (e) {
-          if (!(e instanceof TitleCapReached)) throw e;
-          sink("no title for '" + row.name + "' (" + row.id + "): more than " + TITLE_VISIT_CAP + " nodes to search");
-        }
-      }
-      if (!titlesTellApart(g)) noDistinct.push(...addDistinctTexts(g, walks, listing, sink));
-      sink(collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"));
-    }
-    if (noDistinct.length) sink("`distinctTexts` skipped for " + noDistinct.length + " row(s) (" + noDistinct.slice(0, 6).join(", ") + (noDistinct.length > 6 ? ", \u2026" : "") + "): the listing's budget of " + DISTINCT_TEXT_LISTING_READS + " node reads ran out, and a group with a row not read in full gets none");
+    tellCollisionsApart(
+      children,
+      kids,
+      { reads: 0, cap: DISTINCT_TEXT_LISTING_READS },
+      sink,
+      (g) => collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"),
+      noDistinct
+    );
+    if (noDistinct.length) sink(distinctSkippedNote(noDistinct));
     return {
       exportedAt: exportedAt(),
       id: node.id,

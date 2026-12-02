@@ -316,6 +316,37 @@ function addDistinctTexts(g: ReadonlyArray<NodeSummary>, walks: ReadonlyMap<stri
   return [];
 }
 
+// Tell one listing's colliding rows apart — shared by listChildren and listPages depth 2 so the two indexes
+// cannot drift. `title` ONLY where it is needed (rows sharing name + size), `distinctTexts` only where the
+// titles do not already tell a group apart: the cost (a walk per row) stays bounded to the ambiguous case.
+// `nodes` are the live nodes the rows were summarized from; `note` is the per-group collision warning.
+// The caller owns `listing` (one per listing, across pages for listPages) and the `noDistinct` ids it
+// reports once via distinctSkippedNote.
+function tellCollisionsApart(rows: ReadonlyArray<NodeSummary>, nodes: ReadonlyArray<SceneNode | PageNode>, listing: ListingBudget,
+  sink: (m: string) => void, note: (g: ReadonlyArray<NodeSummary>) => string, noDistinct: string[]): void {
+  for (const g of collisionGroups(rows)) {
+    const walks = new Map<string, RowWalk>();
+    for (const row of g) {
+      const nd = nodes.find((k) => k.id === row.id);
+      if (!nd) continue;
+      const w = rowWalk(nd);
+      walks.set(row.id, w);
+      try {
+        const t = titleOf(w);
+        if (t) row.title = t;
+      } catch (e) {
+        if (!(e instanceof TitleCapReached)) throw e;
+        sink("no title for '" + row.name + "' (" + row.id + "): more than " + TITLE_VISIT_CAP + " nodes to search");
+      }
+    }
+    if (!titlesTellApart(g)) noDistinct.push(...addDistinctTexts(g, walks, listing, sink));
+    sink(note(g));
+  }
+}
+function distinctSkippedNote(noDistinct: ReadonlyArray<string>): string {
+  return "`distinctTexts` skipped for " + noDistinct.length + " row(s) (" + noDistinct.slice(0, 6).join(", ") + (noDistinct.length > 6 ? ", …" : "") + "): the listing's budget of " + DISTINCT_TEXT_LISTING_READS + " node reads ran out, and a group with a row not read in full gets none";
+}
+
 // Load ONE page, degrading to a warning. Deliberately not loadAllPagesAsync: the docs are explicit
 // ("Calling this method may be slow for large documents, and should be avoided unless absolutely
 // necessary"). The total work is identical when you do end up walking every page, but it is paid
@@ -612,7 +643,9 @@ const TOP_LEVEL_TYPES = new Set([
 //     claim in this file is doc-grounded; treat this as the observed behaviour it is. If it ever
 //     regresses, depth 1 fails loudly (a throw), not silently, so it is a safe thing to be wrong about.
 //   depth 2 -> pages + their top-level frames (default). Loads each page individually, as needed.
-// Structural fields ONLY (id/name/type/size). Deliberately no variable or component counts: those are
+// Structural fields ONLY (id/name/type/size/childCount), plus — on frames that share name + size with
+// another frame of the same page — the same `title`/`distinctTexts` listChildren gives (tellCollisionsApart:
+// the only walk below the top level, and only of colliding frames). Deliberately no variable or component counts: those are
 // soft, driftable numbers an agent would treat as decision-grade, and they belong in their own op.
 //
 // Reuses TOP_LEVEL_TYPES so "what counts as a frame" cannot drift from collectFull's own index.
@@ -632,6 +665,8 @@ async function listPagesTree(opts?: ListPagesArgs): Promise<ListPagesResult> {
   const currentId = figma.currentPage && figma.currentPage.id;
   const pages: PageListing[] = [];
   let frameCount = 0;
+  const listing: ListingBudget = { reads: 0, cap: DISTINCT_TEXT_LISTING_READS };
+  const noDistinct: string[] = [];
   // At depth 2 EVERY page gets loaded (there is no early exit, unlike listChildren's lookup scan), and
   // the loads are independent — so issue them together rather than paying 25 round trips end-to-end on
   // a 25-page file. Same shape as collectFull's named-page path. Still per page, not
@@ -650,13 +685,17 @@ async function listPagesTree(opts?: ListPagesArgs): Promise<ListPagesResult> {
         continue;
       }
       const frames = children.filter((nd) => TOP_LEVEL_TYPES.has(nd.type)).map(summarize);
-      // Same note as listChildren's, per page; no titles here — this index stays O(top-level frames).
-      for (const g of collisionGroups(frames)) sink("page '" + page.name + "': " + collisionNote(g, "frames", "`childCount`"));
+      // Same `title`/`distinctTexts` as listChildren's, per page — only colliding frames are walked, so a
+      // page without twins stays O(top-level frames) — under ONE listing-wide budget (not per page: a
+      // many-page file cannot multiply it).
+      tellCollisionsApart(frames, children, listing, sink,
+        (g) => "page '" + page.name + "': " + collisionNote(g, "frames", "`title`/`childCount`/`distinctTexts`"), noDistinct);
       frameCount += frames.length;
       entry.frames = frames;
     }
     pages.push(entry);
   }
+  if (noDistinct.length) sink(distinctSkippedNote(noDistinct));
   return {
     exportedAt: exportedAt(),
     file: figma.root.name,
@@ -716,30 +755,10 @@ async function listChildrenTree(rawId: string): Promise<ListChildrenResult> {
     if (c.childCount !== undefined) c.hasChildren = c.childCount > 0;
     children.push(c);
   }
-  // `title` ONLY where it is needed: rows sharing name + size. Bounds the cost (a walk per row) to
-  // the ambiguous case instead of every listing.
-  const listing: ListingBudget = { reads: 0, cap: DISTINCT_TEXT_LISTING_READS };
   const noDistinct: string[] = [];
-  for (const g of collisionGroups(children)) {
-    const walks = new Map<string, RowWalk>();
-    for (const row of g) {
-      const nd = kids.find((k) => k.id === row.id);
-      if (!nd) continue;
-      const w = rowWalk(nd);
-      walks.set(row.id, w);
-      try {
-        const t = titleOf(w);
-        if (t) row.title = t;
-      } catch (e) {
-        if (!(e instanceof TitleCapReached)) throw e;
-        sink("no title for '" + row.name + "' (" + row.id + "): more than " + TITLE_VISIT_CAP + " nodes to search");
-      }
-    }
-    // Only where the titles do not already tell the rows apart — the cost stays bounded to ambiguous groups.
-    if (!titlesTellApart(g)) noDistinct.push(...addDistinctTexts(g, walks, listing, sink));
-    sink(collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"));
-  }
-  if (noDistinct.length) sink("`distinctTexts` skipped for " + noDistinct.length + " row(s) (" + noDistinct.slice(0, 6).join(", ") + (noDistinct.length > 6 ? ", …" : "") + "): the listing's budget of " + DISTINCT_TEXT_LISTING_READS + " node reads ran out, and a group with a row not read in full gets none");
+  tellCollisionsApart(children, kids, { reads: 0, cap: DISTINCT_TEXT_LISTING_READS }, sink,
+    (g) => collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"), noDistinct);
+  if (noDistinct.length) sink(distinctSkippedNote(noDistinct));
   return {
     exportedAt: exportedAt(),
     id: node.id,
