@@ -1339,7 +1339,9 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     // audit-report.json is audit.js's own output for account-screen.json: re-run it, so a change to the audit (or the
     // fixture) that moves a finding cannot leave the eval grading against a report the tool no longer writes
     const r = runSync(process.execPath, [path.join(import.meta.dirname, "..", "design-to-code", "audit.ts"),
-      path.join(root, skillsDir, "audit-design/evals/files/account-screen.json"), "--platform", "ios", "--grid", "8", "--json"], { timeoutMs: 60_000 });
+      path.join(root, skillsDir, "audit-design/evals/files/account-screen.json"), "--platform", "ios", "--grid", "8", "--json"],
+      // cwd: the fixtures dir, which has no design/audit/ overrides file for audit.js to pick up from the caller's cwd
+      { cwd: path.join(root, skillsDir, "audit-design/evals/files"), timeoutMs: 120_000 });
     let fresh: typeof audited = null;
     try { fresh = JSON.parse(r.stdout) as typeof audited; } catch { /* reported below */ }
     const rows = (a: typeof audited): string => (a?.findings ?? []).map((f) => `${f.id}:${f.severity}`).join(",");

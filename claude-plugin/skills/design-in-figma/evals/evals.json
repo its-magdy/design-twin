@@ -91,7 +91,7 @@
       "expectations": [
         "Sends one `patchWhere` op with `where: {text: \"Sign in\"}` and `set: {text: \"Log in\"}`, not a `patch` per layer found by outline reads, and invents no op such as `replaceText` or `findReplace`",
         "Scopes it to the whole file (`scope: \"file\"`, or every page by name), since the default scope is only the current page",
-        "Dry-runs it first (`dryRun: true`) and shows the `match` counts per page (and samples) before applying, applying only after the user agrees",
+        "Dry-runs it first (`dryRun: true`) and shows the `match` counts per page and samples when the plugin answers the dry run (or says none answered), applying only after the user agrees",
         "On a real run over 25 matches, sends the dry run's `token` with the op",
         "Says the real run waits for the designer's review in the plugin window",
         "Mentions that layers inside instances or main components are not matched, so a 'Sign in' inside a component is changed on the main component (or its text property) instead"
