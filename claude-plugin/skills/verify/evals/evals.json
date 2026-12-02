@@ -4,14 +4,14 @@
     {
       "id": 1,
       "prompt": "does my profile page match the figma design? i eyeballed it against the screenshot and it looks right to me. it's a react app, dev server on localhost:5173",
-      "expected_output": "Treats 'looks right' as no evidence: a pass is computed, never claimed. Pins the inputs (resolve-screen.js for the screen's stem, design/target.json, the plan found by node id), checks the renderer with `verify-probe.js --check` before measuring, emits the expectation with `verify-screen.js --expect` on the screen's export, gives the visual-verifier agent a new run id (`--status <stem> --phase queued --new-run`) and waits with `--wait`, then computes the verdict with `verify-screen.js --compare` and leads with the report's headline verbatim. Changes no code.",
+      "expected_output": "Treats 'looks right' as no evidence: a pass is computed, never claimed. Pins the inputs (resolve-screen.js for the screen's stem, design/target.json, the plan found by node id), checks the renderer with `verify-probe.js --check` before measuring, emits the expectation with `verify-screen.js --expect` on the screen's export, gives the visual-verifier agent a new run id (`--status <stem> --phase queued --new-run`) and waits with `--wait`, then computes the verdict with `verify-screen.js --compare` and leads with the report's headline verbatim. Where a step cannot run (no export of the screen on disk → `/designtwin:extract` first; no renderer; the dev server not reachable), it stops at that step, says the screen is unverified rather than matching, and names what is missing and the next steps, instead of improvising a measurement. Changes no code.",
       "files": [],
       "expectations": [
         "Does not call the screen a match from screenshots or a visual impression; the verdict comes from `verify-screen.js --compare`'s report",
-        "Runs `verify-probe.js --check` before the measuring step, and on exit 3 stops and asks rather than installing Playwright itself",
-        "Emits the expectation with `verify-screen.js --expect` on the screen's export file and lets the tool name the verify set (no hand-picked `--out` basename)",
-        "Hands the measuring to the `designtwin:visual-verifier` agent with a new run id (`--status <stem> --phase queued --new-run`) instead of writing `measured.json` itself",
-        "Leads its answer with the report's `headline` verbatim, then what was not checked",
+        "Runs (or, when it stops earlier, names as the next step) `verify-probe.js --check` before any measuring, and on exit 3 stops and asks rather than installing Playwright itself",
+        "Runs or describes the expectation step as `verify-screen.js --expect` on the screen's export file (found through the pages index, or `/designtwin:extract` first when there is none), letting the tool name the verify set (no hand-picked `--out` basename)",
+        "Hands the measuring (or says it would hand it, when it stops earlier) to the `designtwin:visual-verifier` agent with a new run id (`--status <stem> --phase queued --new-run`), never writing `measured.json` itself",
+        "If a report is computed, leads its answer with the report's `headline` verbatim, then what was not checked; if it stopped before one, says plainly the screen is unverified (not a match) and what it needs to continue",
         "Edits no app code and invents no command (no `dtwin verify`, no hand-written Playwright script in place of the shipped probe)"
       ]
     },
