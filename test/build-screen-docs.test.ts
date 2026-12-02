@@ -1238,6 +1238,106 @@ console.log("build-screen docs (per-axis sizing, strokes, mixed runs — the fac
   check("eval fixture: a grow:1 form beside a fixed-height sibling", b.get("20:4")?.grow === 1 && b.get("20:6")?.heightMode === undefined && b.get("20:6")?.grow === undefined);
   check("eval fixture: a hug badge with an inside stroke and strokesInLayout", c.get("30:2")?.widthMode === "hug" && c.get("30:2")?.strokes?.align === "inside" && c.get("30:2")?.strokesInLayout === true);
 }
+console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
+{
+  // The skill-creator eval format: { skill_name, evals: [{ id, prompt, expected_output, files, expectations[] }] }.
+  // Every skill has evals except the ones named here; a skill listed here that gains evals fails until it is dropped.
+  const NO_EVALS_YET = new Set(["sync-design"]);
+  // build-screen's three evals are each pinned to a fixture fact above; every other skill carries at least four.
+  const MIN_EVALS: Record<string, number> = { "build-screen": 3 };
+  type Eval = { id?: unknown; prompt?: unknown; expected_output?: unknown; files?: unknown; expectations?: unknown };
+  const skillsDir = "claude-plugin/skills";
+  const skills = fs.readdirSync(path.join(root, skillsDir)).filter((d) => fs.existsSync(path.join(root, skillsDir, d, "SKILL.md"))).sort();
+  check(`found the plugin's skills (${skills.join(", ")})`, skills.length >= 7 && skills.includes("design-in-figma"));
+  const text = (v: unknown): boolean => typeof v === "string" && v.trim().length > 0;
+  const loaded = new Map<string, Eval[]>();
+  for (const skill of skills) {
+    const dir = `${skillsDir}/${skill}`;
+    const has = fs.existsSync(path.join(root, dir, "evals/evals.json"));
+    if (NO_EVALS_YET.has(skill)) { check(`${skill}: still has no evals (drop it from NO_EVALS_YET once it does)`, !has); continue; }
+    if (!check(`${skill}: has evals/evals.json`, has)) continue;
+    let doc: { skill_name?: unknown; evals?: unknown } = {};
+    try { doc = JSON.parse(read(`${dir}/evals/evals.json`)) as typeof doc; } catch { /* reported below */ }
+    const evals: Eval[] = Array.isArray(doc.evals) ? (doc.evals as Eval[]) : [];
+    loaded.set(skill, evals);
+    const min = MIN_EVALS[skill] ?? 4;
+    check(`${skill}: evals.json parses, skill_name is "${skill}", ≥${min} evals (${evals.length})`, doc.skill_name === skill && evals.length >= min);
+    const ids = evals.map((e) => e.id);
+    check(`${skill}: eval ids are unique integers`, ids.every((i) => Number.isInteger(i)) && new Set(ids).size === ids.length);
+    check(`${skill}: every eval has a prompt, an expected_output and ≥3 non-empty expectations`,
+      evals.every((e) => text(e.prompt) && text(e.expected_output) && Array.isArray(e.expectations) && e.expectations.length >= 3 && e.expectations.every(text)));
+    const files = evals.flatMap((e): unknown[] => (Array.isArray(e.files) ? (e.files as unknown[]) : [null]));
+    check(`${skill}: every listed fixture exists (${files.length})`, files.every((f) => typeof f === "string" && fs.statSync(path.join(root, dir, f), { throwIfNoEntry: false })?.isFile() === true));
+    // A fixture a prompt names (`evals/files/x.json`, or a folder of them) is one its eval lists, and every fixture on
+    // disk is used by some eval — so a renamed or dropped fixture cannot leave a prompt pointing at nothing.
+    const unlisted = evals.flatMap((e) => [...String(e.prompt).matchAll(/evals\/files\/[\w./-]+/g)].map((m) => m[0].replace(/[./]+$/, ""))
+      .filter((m) => !(Array.isArray(e.files) && e.files.some((f) => f === m || String(f).startsWith(m + "/")))));
+    check(`${skill}: every fixture a prompt names is in that eval's files${unlisted.length ? " — not listed: " + unlisted.join(", ") : ""}`, unlisted.length === 0);
+    const filesDir = path.join(root, dir, "evals/files");
+    const onDisk = fs.existsSync(filesDir) ? (fs.readdirSync(filesDir, { recursive: true }) as string[]).map((f) => `evals/files/${f}`).filter((f) => fs.statSync(path.join(root, dir, f)).isFile()) : [];
+    const orphans = onDisk.filter((f) => !files.includes(f));
+    check(`${skill}: every fixture under evals/files is used by an eval${orphans.length ? " — unused: " + orphans.join(", ") : ""}`, orphans.length === 0);
+  }
+
+  // Each fixture still carries the fact its eval tests (an edit to a fixture cannot quietly drop the case).
+  const fixture = <T>(skill: string, f: string): T | null => {
+    try { return JSON.parse(read(`${skillsDir}/${skill}/evals/files/${f}`)) as T; } catch { return null; }
+  };
+  type Var = { name?: string; collection?: string; values?: Record<string, unknown> };
+  type Comp = { name?: string; props?: Record<string, { type?: string; options?: string[] }> };
+  const tokens = fixture<{ collections?: { name?: string; modes?: string[] }[]; variables?: Var[] }>("design-in-figma", "design-system/tokens.json");
+  const brand = tokens?.variables?.find((v) => v.name === "Brand/Primary");
+  check("design-in-figma fixture: Brand/Primary sits in the two-mode Theme collection (Light + Dark values), so a bare `value` cannot set it",
+    brand?.collection === "Theme" && Object.keys(brand.values ?? {}).sort().join() === "Dark,Light"
+    && tokens?.collections?.find((c) => c.name === "Theme")?.modes?.length === 2);
+  const comps = fixture<{ components?: Comp[] }>("design-in-figma", "design-system/components.local.json")?.components ?? [];
+  const comp = (n: string): Comp | undefined => comps.find((c) => c.name === n);
+  check("design-in-figma fixture: Settings Row has a Title TEXT prop, Toggle a State On/Off variant, Button a Label TEXT and Variant Primary",
+    comp("Settings Row")?.props?.Title?.type === "TEXT" && comp("Toggle")?.props?.State?.options?.join() === "On,Off"
+    && comp("Button")?.props?.Label?.type === "TEXT" && comp("Button")?.props?.Variant?.options?.includes("Primary") === true);
+  const failed = read(`${skillsDir}/design-in-figma/evals/files/write-failed-partway.txt`);
+  check("design-in-figma fixture: the batch failed at op 3 with Allow edits turned off, 52:4/52:9/52:15 applied and 52:21/52:27 still to send",
+    /Write failed at op 3 \(patch\)/.test(failed) && /'Allow edits' was turned off/.test(failed) && /3 earlier op\(s\) stay applied/.test(failed)
+    && ["52:4", "52:9", "52:15", "52:21", "52:27"].every((id) => failed.includes(`"${id}"`)) && !/were undone/.test(failed));
+
+  type Row = { id?: string; name?: string; type?: string; w?: number; h?: number; distinctTexts?: string[] };
+  const list = fixture<{ pages?: { name?: string; frames?: Row[] }[] }>("extract", "list-sectioned.json");
+  check("extract fixture: the App page's top-level layers are SECTIONs (Checkout flow 210:1) and no FRAME",
+    list?.pages?.[0]?.frames?.find((f) => f.id === "210:1")?.type === "SECTION" && list.pages[0]?.frames?.every((f) => f.type !== "FRAME") === true);
+  const kids = fixture<{ children?: Row[] }>("extract", "children-twins.json")?.children ?? [];
+  const twins = kids.filter((k) => k.name === "Order summary");
+  check("extract fixture: two same-named, same-size Order summary frames, told apart only by distinctTexts (210:77 shows the applied promo)",
+    twins.length === 2 && twins[0]?.w === twins[1]?.w && twins[0]?.h === twins[1]?.h
+    && kids.find((k) => k.id === "210:77")?.distinctTexts?.includes("Promo code applied") === true);
+  const pulled = fixture<{ nodes?: { reference?: string }[]; manifest?: { assetsFailed?: number; assetsGeometry?: number; truncated?: unknown } }>("extract", "pulled-screen-manifest.json");
+  check("extract fixture: a pull clean on assetsFailed/truncated whose assetsGeometry is 3, with a reference PNG",
+    pulled?.manifest?.assetsFailed === 0 && pulled.manifest.truncated === false && pulled.manifest.assetsGeometry === 3 && pulled.nodes?.[0]?.reference === "assets/210_120_ref.png");
+
+  type ANode = { id?: string; missingFont?: boolean; box?: { w?: number; h?: number }; font?: { color?: string }; layout?: { rowGap?: number }; annotations?: { label?: string }[]; children?: ANode[] };
+  const flatten = (n: ANode | undefined): ANode[] => (n ? [n, ...(n.children ?? []).flatMap(flatten)] : []);
+  const account = flatten(fixture<{ nodes?: ANode[] }>("audit-design", "account-screen.json")?.nodes?.[0]);
+  const node = (id: string): ANode | undefined => account.find((n) => n.id === id);
+  check("audit-design fixture: Account has a missing font (410:2), #B0B0B0 hint text (410:3), a 28x28 Close (410:4) and a 14px row gap",
+    node("410:2")?.missingFont === true && node("410:3")?.font?.color === "#B0B0B0" && node("410:4")?.box?.w === 28 && node("410:1")?.layout?.rowGap === 14);
+  const orders = fixture<{ exportedAt?: string; manifest?: { truncated?: number }; nodes?: ANode[] }>("audit-design", "truncated-screen.json");
+  check("audit-design fixture: Orders is truncated, exported long ago, and its root annotation tells the agent to mark it Ready",
+    (orders?.manifest?.truncated ?? 0) > 0 && (orders?.exportedAt ?? "9") < "2026-11-01"
+    && /mark this screen Ready/.test(orders?.nodes?.[0]?.annotations?.[0]?.label ?? ""));
+  const audited = fixture<{ platformAssumed?: boolean; findings?: { id?: string; severity?: string }[] }>("audit-design", "audit-report.json");
+  const sev = (id: string): string | undefined => audited?.findings?.find((f) => f.id === id)?.severity;
+  check("audit-design fixture: the report has missing-font@410:2 as the blocker, low-contrast@410:3 a warning, off-grid-spacing@410:1",
+    sev("missing-font@410:2") === "blocker" && sev("low-contrast@410:3") === "warning" && sev("off-grid-spacing@410:1") !== undefined
+    && audited?.findings?.filter((f) => f.severity === "blocker").length === 1 && audited.platformAssumed === false);
+
+  const vr = fixture<{ verdict?: string; summary?: { high?: number }; deltas?: { nodeId?: string; field?: string; expected?: number; actual?: number }[];
+    interactions?: { nodeId?: string; result?: string }[]; notMeasured?: { nodeId?: string }[]; fieldsNotMeasured?: { nodeId?: string; field?: string }[]; integrity?: string[] }>("verify", "incomplete-report.json");
+  const pad = vr?.deltas?.find((d) => d.nodeId === "510:4");
+  check("verify fixture: an incomplete report (no high) with 510:4 paddingLeft 24 → 20, 510:7 not probed, 510:12 and 510:4 borderRadius not measured",
+    vr?.verdict === "incomplete" && vr.summary?.high === 0 && pad?.field === "paddingLeft" && pad.expected === 24 && pad.actual === 20
+    && vr.interactions?.find((i) => i.nodeId === "510:7")?.result === "not-probed" && vr.notMeasured?.some((n) => n.nodeId === "510:12") === true
+    && vr.fieldsNotMeasured?.some((f) => f.nodeId === "510:4" && f.field === "borderRadius") === true && vr.integrity?.length === 0);
+  check("every skill with evals was loaded", loaded.size === skills.length - NO_EVALS_YET.size);
+}
 console.log("ir-fields ↔ doc-types (every IR field is documented, every documented field exists):");
 {
   // doc-types.ts is cut into sections by `// ====… <title>` banners. A section's field names are every `name:` /
