@@ -9,6 +9,12 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Fixed
+
+- build-screen's web profiles now say exactly how to set type: line height on every text element (in rem for px
+  values; Figma's auto is `leading-[normal]`, since Tailwind's `leading-normal` is 1.5), and how to apply a font
+  family in Tailwind without it being read as a font weight.
+
 ## [0.2.0] - 2026-12-01
 
 ### Changed
