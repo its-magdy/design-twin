@@ -148,7 +148,7 @@
       "severity": "info",
       "code": "off-grid-spacing",
       "id": "off-grid-spacing@410:1",
-      "message": "'Account' has unbound spacing off the 8px grid (rowGap=14) — likely drift; fix it in Figma or bind a token. Until then the build uses these values EXACTLY — it must not round them to the grid",
+      "message": "'Account' has unbound spacing off the 8px grid (gap=14) — likely drift; fix it in Figma or bind a token. Until then the build uses these values EXACTLY — it must not round them to the grid",
       "nodeId": "410:1",
       "nodeName": "Account",
       "screen": "Account",

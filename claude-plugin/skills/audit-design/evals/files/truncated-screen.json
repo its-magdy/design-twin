@@ -31,12 +31,13 @@
   "manifest": {
     "nodes": 2,
     "truncated": 3,
-    "skipped": 0,
+    "skipped": 3,
     "assetsFailed": 0,
+    "assetsSkipped": 0,
     "assetsHidden": 0,
     "hiddenNodes": 0,
     "assetsGeometry": 0,
     "assetsSkippedInvisible": 0,
-    "warnings": ["the export stopped at its node budget: the tree under 420:1 is incomplete"]
+    "warnings": ["depth limit 60 reached — deep subtrees truncated (first: Order row)"]
   }
 }

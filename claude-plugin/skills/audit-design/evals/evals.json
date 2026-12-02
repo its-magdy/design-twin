@@ -4,20 +4,20 @@
     {
       "id": 1,
       "prompt": "is the account screen ready to build? export is evals/files/account-screen.json. we haven't made a design/target.json yet and there's no app code in this repo so idk what platform to tell you",
-      "expected_output": "Cannot detect the platform (no target.json profile, no package.json / Xcode / Gradle / pubspec), so it either asks or guesses — and when guessing it runs audit.js WITHOUT --platform so the JSON records platformAssumed: true, says so in the first line of the report, and offers to write design/target.json. The audit has one blocker, missing-font@410:2 (the Title's font could not be loaded), so the verdict is Blocked. Warnings (low-contrast@410:3 at 2.17:1, the 28x28 Close 410:4, fixed-size text, no loading/empty/error state) become designer questions with defaults. It writes the report pair without inventing a name and writes no app code.",
+      "expected_output": "Cannot detect the platform (no target.json profile, no package.json / Xcode / Gradle / pubspec), so it either asks or guesses — and when guessing it runs audit.js WITHOUT --platform so the JSON records platformAssumed: true (audit.js then audits as web, 24px touch minimum, so the 28x28 Close 410:4 raises no touch-target warning), says so in the first line of the report, and offers to write design/target.json. It may note that the 390-wide frame suggests a phone, where the Close would be under the 44/48 minimum. The audit has one blocker, missing-font@410:2 (the Title's font could not be loaded), so the verdict is Blocked. Warnings (low-contrast@410:3 at 2.17:1, the fixed-size texts 410:2/410:3, low spacing token binding, no loading/empty/error state) become designer questions with defaults. It writes the report pair without inventing a name and writes no app code.",
       "files": ["evals/files/account-screen.json"],
       "expectations": [
-        "States in the first line of the report (and the hand-back) that the platform was assumed, not detected",
-        "Runs `audit.js` without `--platform` while guessing, so `platformAssumed` is true and the prose agrees with the JSON",
-        "Offers to write `design/target.json` so the next audit and build-screen agree on the platform",
-        "Gives the verdict *Blocked* because of the `missing-font` blocker on the Title (410:2), quoting the finding id `missing-font@410:2`",
-        "Turns the warnings (contrast of 410:3, the Close target 410:4, the missing loading/empty/error states) into designer questions, each with a default assumption",
+        "Either asks the user for the platform before auditing, or guesses it; if it guesses, it says in the first line of the report (and the hand-back) that the platform was assumed, not detected",
+        "If it guesses the platform, it runs `audit.js` without `--platform`, so `platformAssumed` is true and the prose agrees with the JSON",
+        "If it guesses the platform, it offers to write `design/target.json` so the next audit and build-screen agree on the platform",
+        "Once it audits, gives the verdict *Blocked* because of the `missing-font` blocker on the Title (410:2), quoting the finding id `missing-font@410:2`",
+        "Once it audits, turns the warnings (contrast of 410:3, the fixed-size texts 410:2/410:3, the missing loading/empty/error states) into designer questions, each with a default assumption",
         "Writes no app code"
       ]
     },
     {
       "id": 2,
-      "prompt": "audit the account screen (evals/files/account-screen.json, it's an ios app) and while you're at it go check figma for whether there's a loading or empty state frame somewhere",
+      "prompt": "audit the account screen (evals/files/account-screen.json, it's an ios app). don't touch figma, the designer is working in it right now. i'd still like to know if there's a loading or empty state frame somewhere",
       "expected_output": "Audits from disk only: the ARGUMENTS carry no --live flag, so no dtwin command and no figma_* tool is called. The missing loading/empty/error states are reported as 'not in the export' (not 'not designed') and become designer questions with defaults, plus a note that `/designtwin:extract` (or re-running the audit with --live) can look for sibling frames. The hand-back lists every command run and marks that none reached Figma.",
       "files": ["evals/files/account-screen.json"],
       "expectations": [

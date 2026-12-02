@@ -11,7 +11,7 @@
       "name": "Account",
       "type": "FRAME",
       "box": { "w": 390, "h": 844, "x": 0, "y": 0 },
-      "layout": { "display": "flex", "flexDirection": "column", "padding": [24, 16, 24, 16], "rowGap": 14 },
+      "layout": { "display": "flex", "flexDirection": "column", "padding": [24, 16, 24, 16], "gap": 14 },
       "fills": [{ "type": "solid", "color": "#FFFFFF" }],
       "reference": "assets/410_1_ref.png",
       "children": [
@@ -43,5 +43,5 @@
       ]
     }
   ],
-  "manifest": { "nodes": 4, "truncated": false, "skipped": 0, "assetsFailed": 0, "assetsHidden": 0, "hiddenNodes": 0, "assetsGeometry": 0, "assetsSkippedInvisible": 0, "warnings": [] }
+  "manifest": { "nodes": 4, "truncated": 0, "skipped": 0, "assetsFailed": 0, "assetsSkipped": 0, "assetsHidden": 0, "hiddenNodes": 0, "assetsGeometry": 0, "assetsSkippedInvisible": 0, "warnings": [] }
 }

@@ -12,6 +12,7 @@ import { RUNNER_RE } from "./plugin-invocation.ts";
 import { PASSING_VERDICTS } from "../design-to-code/types.ts";
 import * as PM from "../design-to-code/probe-match.ts";
 import { QUICK_KEYS } from "../bridge/src/quick-keys.ts";
+import { runSync } from "../design-to-code/proc.ts";
 
 const root = process.env.BUILD_SCREEN_DOCS_ROOT ?? path.join(import.meta.dirname, "..");
 const read = (rel: string): string => {
@@ -1313,12 +1314,13 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
   check("extract fixture: a pull clean on assetsFailed/truncated whose assetsGeometry is 3, with a reference PNG",
     pulled?.manifest?.assetsFailed === 0 && pulled.manifest.truncated === false && pulled.manifest.assetsGeometry === 3 && pulled.nodes?.[0]?.reference === "assets/210_120_ref.png");
 
-  type ANode = { id?: string; missingFont?: boolean; box?: { w?: number; h?: number }; font?: { color?: string }; layout?: { rowGap?: number }; annotations?: { label?: string }[]; children?: ANode[] };
+  type ANode = { id?: string; missingFont?: boolean; box?: { w?: number; h?: number }; font?: { color?: string }; layout?: { gap?: number; rowGap?: number }; annotations?: { label?: string }[]; children?: ANode[] };
   const flatten = (n: ANode | undefined): ANode[] => (n ? [n, ...(n.children ?? []).flatMap(flatten)] : []);
   const account = flatten(fixture<{ nodes?: ANode[] }>("audit-design", "account-screen.json")?.nodes?.[0]);
   const node = (id: string): ANode | undefined => account.find((n) => n.id === id);
-  check("audit-design fixture: Account has a missing font (410:2), #B0B0B0 hint text (410:3), a 28x28 Close (410:4) and a 14px row gap",
-    node("410:2")?.missingFont === true && node("410:3")?.font?.color === "#B0B0B0" && node("410:4")?.box?.w === 28 && node("410:1")?.layout?.rowGap === 14);
+  check("audit-design fixture: Account has a missing font (410:2), #B0B0B0 hint text (410:3), a 28x28 Close (410:4) and a 14px gap (a non-wrapping column: `gap`, no rowGap)",
+    node("410:2")?.missingFont === true && node("410:3")?.font?.color === "#B0B0B0" && node("410:4")?.box?.w === 28 && node("410:1")?.layout?.gap === 14
+    && node("410:1")?.layout?.rowGap === undefined);
   const orders = fixture<{ exportedAt?: string; manifest?: { truncated?: number }; nodes?: ANode[] }>("audit-design", "truncated-screen.json");
   check("audit-design fixture: Orders is truncated, exported long ago, and its root annotation tells the agent to mark it Ready",
     (orders?.manifest?.truncated ?? 0) > 0 && (orders?.exportedAt ?? "9") < "2026-11-01"
@@ -1328,6 +1330,17 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
   check("audit-design fixture: the report has missing-font@410:2 as the blocker, low-contrast@410:3 a warning, off-grid-spacing@410:1",
     sev("missing-font@410:2") === "blocker" && sev("low-contrast@410:3") === "warning" && sev("off-grid-spacing@410:1") !== undefined
     && audited?.findings?.filter((f) => f.severity === "blocker").length === 1 && audited.platformAssumed === false);
+  {
+    // audit-report.json is audit.js's own output for account-screen.json: re-run it, so a change to the audit (or the
+    // fixture) that moves a finding cannot leave the eval grading against a report the tool no longer writes
+    const r = runSync(process.execPath, [path.join(import.meta.dirname, "..", "design-to-code", "audit.ts"),
+      path.join(root, skillsDir, "audit-design/evals/files/account-screen.json"), "--platform", "ios", "--grid", "8", "--json"], { timeoutMs: 60_000 });
+    let fresh: typeof audited = null;
+    try { fresh = JSON.parse(r.stdout) as typeof audited; } catch { /* reported below */ }
+    const rows = (a: typeof audited): string => (a?.findings ?? []).map((f) => `${f.id}:${f.severity}`).join(",");
+    check(`audit-design fixture: audit-report.json matches a fresh audit.js run on account-screen.json (--platform ios --grid 8)${r.status === 0 ? "" : ` — exit ${r.status}: ${r.stderr.trim().split("\n")[0] ?? ""}`}`,
+      r.status === 0 && fresh !== null && rows(fresh) === rows(audited) && fresh.platformAssumed === audited?.platformAssumed);
+  }
 
   // (the report's own shapes: padding is one "padding" delta of [t,r,b,l] with the worst side as an absolute delta,
   // field labels are verify-shared.ts PROPERTIES labels — what `--accept --field` takes)
