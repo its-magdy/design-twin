@@ -1,0 +1,35 @@
+{
+  "exportedAt": "2026-11-30T10:05:00.000Z",
+  "screen": "Payment",
+  "page": "App",
+  "pageId": "0:1",
+  "nodeId": "210:120",
+  "sourceFile": "Sample Store App",
+  "nodes": [
+    {
+      "id": "210:120",
+      "name": "Payment",
+      "type": "FRAME",
+      "box": { "w": 1440, "h": 1024, "x": 0, "y": 0 },
+      "reference": "assets/210_120_ref.png",
+      "children": [
+        { "id": "210:121", "name": "Card brand mark", "type": "VECTOR", "box": { "w": 40, "h": 24 } },
+        { "id": "210:122", "name": "Secure badge", "type": "VECTOR", "box": { "w": 16, "h": 16 } },
+        { "id": "210:123", "name": "Wallet mark", "type": "VECTOR", "box": { "w": 40, "h": 24 } }
+      ]
+    }
+  ],
+  "manifest": {
+    "nodes": 4,
+    "truncated": false,
+    "skipped": 0,
+    "assetsFailed": 0,
+    "assetsHidden": 0,
+    "hiddenNodes": 0,
+    "assetsGeometry": 3,
+    "assetsSkippedInvisible": 0,
+    "warnings": [
+      "3 node(s) took the vector-geometry fallback after their render failed: 210:121, 210:122, 210:123"
+    ]
+  }
+}

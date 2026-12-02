@@ -1,0 +1,13 @@
+{
+  "exportedAt": "2026-11-30T10:01:00.000Z",
+  "id": "210:1",
+  "name": "Checkout flow",
+  "type": "SECTION",
+  "children": [
+    { "name": "Cart", "id": "210:2", "type": "FRAME", "w": 1440, "h": 1024, "hasChildren": true, "childCount": 4 },
+    { "name": "Order summary", "id": "210:40", "type": "FRAME", "w": 1440, "h": 1024, "hasChildren": true, "childCount": 5, "title": "Order summary", "distinctTexts": ["Add a promo code"] },
+    { "name": "Order summary", "id": "210:77", "type": "FRAME", "w": 1440, "h": 1024, "hasChildren": true, "childCount": 5, "title": "Order summary", "distinctTexts": ["Promo code applied", "-$10.00"] },
+    { "name": "Payment", "id": "210:120", "type": "FRAME", "w": 1440, "h": 1024, "hasChildren": true, "childCount": 6 }
+  ],
+  "manifest": { "children": 4, "warnings": ["2 rows share the name \"Order summary\" and size 1440x1024: told apart by distinctTexts"] }
+}
