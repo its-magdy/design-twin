@@ -10,10 +10,16 @@ The batch that was sent (one figma_write, five patches, applied after its dry ru
 
 The figma_write reply:
 
-Write failed at op 3 (patch): 'Allow edits' was turned off in the Design Twin plugin while the batch ran.
+Write failed at op 3 (patch): 'Allow edits' was turned off in the Design Twin plugin partway through this batch — the ops before this one were applied. Tick 'Allow edits' in the plugin window, then retry the rest.
 3 earlier op(s) stay applied (not undone):
 [
-  {"id": "52:4"},
-  {"id": "52:9"},
-  {"id": "52:15"}
+  {
+    "id": "52:4"
+  },
+  {
+    "id": "52:9"
+  },
+  {
+    "id": "52:15"
+  }
 ]
