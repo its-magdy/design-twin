@@ -54,7 +54,7 @@ Layout · Grid · Scroll/clip/sticky · Theming · Text metrics · Tokens · Com
 
 **Text metrics** — `font-size` in rem (px/16); fluid type → `clamp()` with rem bounds.
 - `font.lineHeight`: `percent` → unitless `line-height: pct/100`; `px` → rem like the size (px/16: 20px → `1.25rem`);
-  `auto` → `normal`.
+  `auto` → `normal`. Set `line-height` on every text rule; an inherited one leaks in otherwise.
 - `font.family` → `font-family: var(--…)` when bound to a token, else the family quoted with a fallback stack
   (`font-family: "Inter Display", sans-serif`).
 - `font.letterSpacing`: `percent` → `(pct/100)em`; `px` → px; absent = 0.
