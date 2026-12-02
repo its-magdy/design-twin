@@ -9,6 +9,11 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- `dtwin list` (and `figma_list_pages`) now tells apart top-level frames that share name and size, as
+  `dtwin list children` does: each gets a `title`, plus `distinctTexts` when the titles match too.
+
 ## [0.2.0] - 2026-12-01
 
 ### Changed
