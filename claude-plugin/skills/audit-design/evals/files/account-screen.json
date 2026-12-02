@@ -1,0 +1,47 @@
+{
+  "exportedAt": "2026-11-30T09:00:00.000Z",
+  "screen": "Account",
+  "page": "App",
+  "pageId": "0:1",
+  "nodeId": "410:1",
+  "sourceFile": "Sample Store App",
+  "nodes": [
+    {
+      "id": "410:1",
+      "name": "Account",
+      "type": "FRAME",
+      "box": { "w": 390, "h": 844, "x": 0, "y": 0 },
+      "layout": { "display": "flex", "flexDirection": "column", "padding": [24, 16, 24, 16], "rowGap": 14 },
+      "fills": [{ "type": "solid", "color": "#FFFFFF" }],
+      "reference": "assets/410_1_ref.png",
+      "children": [
+        {
+          "id": "410:2",
+          "name": "Title",
+          "missingFont": true,
+          "type": "TEXT",
+          "text": "Account",
+          "box": { "w": 358, "h": 32 },
+          "font": { "family": "Inter", "size": 24, "weight": "Semi Bold", "weightValue": 600, "lineHeight": { "value": 32, "unit": "px" }, "color": "#111827" }
+        },
+        {
+          "id": "410:3",
+          "name": "Hint",
+          "type": "TEXT",
+          "text": "Changes are saved automatically",
+          "box": { "w": 358, "h": 20 },
+          "font": { "family": "Inter", "size": 13, "weight": "Regular", "weightValue": 400, "lineHeight": { "value": 20, "unit": "px" }, "color": "#B0B0B0" }
+        },
+        {
+          "id": "410:4",
+          "name": "Close",
+          "type": "FRAME",
+          "box": { "w": 28, "h": 28 },
+          "radius": 14,
+          "fills": [{ "type": "solid", "color": "#F3F4F6" }]
+        }
+      ]
+    }
+  ],
+  "manifest": { "nodes": 4, "truncated": false, "skipped": 0, "assetsFailed": 0, "assetsHidden": 0, "hiddenNodes": 0, "assetsGeometry": 0, "assetsSkippedInvisible": 0, "warnings": [] }
+}

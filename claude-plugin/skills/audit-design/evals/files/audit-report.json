@@ -1,0 +1,158 @@
+{
+  "platform": "ios",
+  "platformAssumed": false,
+  "crossFile": {
+    "summary": {
+      "blockers": 0,
+      "warnings": 0,
+      "info": 0
+    },
+    "findings": [],
+    "coverage": null,
+    "notChecked": [
+      "the whole cross-FILE pass — no design system was given, and none was found beside the export. Every token-binding percentage below means \"resolves to some variable in this screen's own file\", NOT \"matches your design system\". Re-run with --design-system design/export/design-system to tell the two apart."
+    ],
+    "inputs": {}
+  },
+  "grid": 8,
+  "gridAssumed": false,
+  "gridMismatch": null,
+  "screenStatesScope": {
+    "rootsAudited": 1,
+    "singleFrame": true
+  },
+  "screens": [
+    "Account"
+  ],
+  "nodeIds": [
+    "410:1"
+  ],
+  "summary": {
+    "blockers": 1,
+    "warnings": 5,
+    "info": 1
+  },
+  "hiddenLayers": {
+    "nodesSkipped": 0,
+    "crossFileFindingsOmitted": 0
+  },
+  "tokenBinding": {
+    "color": {
+      "bound": 0,
+      "total": 4,
+      "pct": 0
+    },
+    "typography": {
+      "bound": 0,
+      "total": 2,
+      "pct": 0
+    },
+    "spacing": {
+      "bound": 0,
+      "total": 5,
+      "pct": 0
+    },
+    "radius": {
+      "bound": 0,
+      "total": 1,
+      "pct": 0
+    },
+    "effects": {
+      "bound": 0,
+      "total": 0,
+      "pct": null
+    }
+  },
+  "components": [],
+  "screenStates": {
+    "loading": "not-found",
+    "empty": "not-found",
+    "error": "not-found"
+  },
+  "annotations": [],
+  "questions": [
+    "No loading state was found in the exported layers — what shows while data loads (skeleton vs spinner, delay before showing)?",
+    "No empty state was found in the exported layers — what shows when there's no data (first use vs no results vs cleared)?",
+    "No error state was found in the exported layers — what shows when a request fails (inline vs full-screen, retry, offline)?",
+    "Several text boxes are fixed-size — at 200% font scale or in a longer language, should they wrap, truncate (how many lines), or grow?"
+  ],
+  "findings": [
+    {
+      "severity": "blocker",
+      "code": "missing-font",
+      "id": "missing-font@410:2",
+      "message": "'Title' uses a font Figma couldn't load — the recorded family/weight may not match the render; confirm the font files and license",
+      "nodeId": "410:2",
+      "nodeName": "Title",
+      "screen": "Account",
+      "path": "Account > Title"
+    },
+    {
+      "severity": "warning",
+      "code": "fixed-size-text",
+      "id": "fixed-size-text@410:2",
+      "message": "'Title' (\"Account\") is a fixed-size text box with no truncation rule — it will clip under font scaling or longer translations; decide wrap / truncate / grow",
+      "nodeId": "410:2",
+      "nodeName": "Title",
+      "screen": "Account",
+      "path": "Account > Title",
+      "text": "Account"
+    },
+    {
+      "severity": "warning",
+      "code": "fixed-size-text",
+      "id": "fixed-size-text@410:3",
+      "message": "'Hint' (\"Changes are saved automatically\") is a fixed-size text box with no truncation rule — it will clip under font scaling or longer translations; decide wrap / truncate / grow",
+      "nodeId": "410:3",
+      "nodeName": "Hint",
+      "screen": "Account",
+      "path": "Account > Hint",
+      "text": "Changes are saved automatically"
+    },
+    {
+      "severity": "warning",
+      "code": "low-contrast",
+      "id": "low-contrast@410:3",
+      "message": "'Hint' (\"Changes are saved automatically\") text contrast 2.17:1 is below WCAG AA 4.5:1 (normal text, #B0B0B0 on its background)",
+      "nodeId": "410:3",
+      "nodeName": "Hint",
+      "screen": "Account",
+      "path": "Account > Hint",
+      "ratio": 2.17,
+      "required": 4.5,
+      "text": "Changes are saved automatically"
+    },
+    {
+      "severity": "warning",
+      "code": "low-token-binding",
+      "id": "low-token-binding",
+      "message": "only 0% of spacing values are bound to tokens/styles (0/5) — expect to carry raw values through EXACTLY and report each as unbound; do not snap them to the nearest token",
+      "category": "spacing"
+    },
+    {
+      "severity": "warning",
+      "code": "small-touch-target",
+      "id": "small-touch-target@410:4",
+      "message": "'Close' is 28×28 — below the 44×44 ios minimum; expand the hit area (padding/hitSlop/contentShape) even if the visual stays small",
+      "nodeId": "410:4",
+      "nodeName": "Close",
+      "screen": "Account",
+      "path": "Account > Close",
+      "size": {
+        "w": 28,
+        "h": 28
+      },
+      "min": 44
+    },
+    {
+      "severity": "info",
+      "code": "off-grid-spacing",
+      "id": "off-grid-spacing@410:1",
+      "message": "'Account' has unbound spacing off the 8px grid (rowGap=14) — likely drift; fix it in Figma or bind a token. Until then the build uses these values EXACTLY — it must not round them to the grid",
+      "nodeId": "410:1",
+      "nodeName": "Account",
+      "screen": "Account",
+      "path": "Account"
+    }
+  ]
+}
