@@ -21,6 +21,9 @@ list of merged PRs.
 - The `design-in-figma` skill no longer says a change across many layers by a rule is "not available yet": it routes
   that job to `patchWhere` (dry-run first, its `match` counts and `token`, the designer's review, and why layers inside
   instances and main components never match), and lists `patchWhere` among the ops that are dry-run first.
+- build-screen's web profiles now say exactly how to set type: line height on every text element (in rem for px
+  values; Figma's auto is `leading-[normal]`, since Tailwind's `leading-normal` is 1.5), and how to apply a font
+  family in Tailwind without it being read as a font weight.
 
 ## [0.2.0] - 2026-12-01
 

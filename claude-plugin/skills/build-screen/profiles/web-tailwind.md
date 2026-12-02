@@ -98,8 +98,8 @@ and are written there in plain CSS. This file gives the Tailwind form and what i
   screens needs every screen's tokens: feed the design system's `tokens.json` when it exists, else the merged
   `design/export/variables.json`, and for each suffixed name pick the key each screen's `.vars.json` carries
   (record it in the plan's token row).
-- `theme.css` holds only CSS-usable tokens: font families are `--font-figma-*` (`font-figma-*`); STRING tokens
-  that are not font families (a style name like "Semi Bold") are left out with a warning — use the weight value.
+- `theme.css` holds only CSS-usable tokens: font families are `--font-figma-*`, applied as `font-figma-*`; STRING
+  tokens that are not font families (a style name like "Semi Bold") are left out with a warning — use the weight value.
 - Figma's "fully rounded" corner (a literal 1e9) is emitted as `9999px`; `rounded-full` is equivalent.
 - With `--web tailwind`, `tokens.js` writes **only `theme.css`** to the given directory — the generic
   handoff set (`tokens.dtcg.json`, `tokens.css`, `tokens.resolver.json`, `tokens/`) is not written there;
@@ -112,7 +112,14 @@ background; `layer_blur` → `blur-[radius/2 px]`. `drop_shadow` → `shadow-[x_
 `rotate-[${-rotation}deg]` (negate); `flipped` → `-scale-x-100`; `skew` → `skew-x-[${deg}deg]`.
 
 **Text metrics** — sizes in rem (`text-[px/16 rem]`) so user zoom works; fluid type → `clamp()` with rem bounds.
-- `font.lineHeight`: `percent` → unitless `leading-[pct/100]`; `px` → `leading-[Npx]`/rem; `auto` → `leading-normal`.
+- Set the line height on every text element: `text-[…]` and the generated `text-figma-*` set only `font-size` (only a
+  theme size with a `--text-*--line-height`, like `text-sm`, carries one), so an inherited leading leaks in. Use
+  `leading-*` or the size/leading shorthand `text-[0.875rem]/[1.25rem]` (also `text-figma-body/[1.25rem]`).
+- `font.lineHeight`: `percent` → unitless `leading-[pct/100]`; `px` → rem like the size, `leading-[px/16 rem]` (20px →
+  `leading-[1.25rem]`); `auto` → `leading-[normal]` (`leading-normal` is Tailwind's 1.5, not CSS `normal`).
+- Font family — the `font-` prefix is shared with weight: `font-[600]` and a bare `font-(--x)`/`font-[var(--x)]` set
+  `font-weight`. A family bound to a token → its `font-figma-*` utility; an unbound `font.family` → quoted, `_` for
+  spaces, with a fallback stack: `font-['Inter_Display',sans-serif]`; a family in another variable → `font-(family-name:--x)`.
 - `font.letterSpacing`: `percent` → `tracking-[pct/100 em]`; `px` → `tracking-[Npx]`; absent = 0.
 - `font.leadingTrim:"cap_height"` → `[text-box:trim-both_cap_alphabetic]` (Baseline 2026: Chrome 133,
   Safari 18.2, Firefox 154). `font.weight` is the verbatim style string — use `weightValue` for `font-[N]`.
