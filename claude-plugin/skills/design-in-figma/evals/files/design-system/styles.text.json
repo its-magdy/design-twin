@@ -1,0 +1,9 @@
+{
+  "exportedAt": "2026-11-30T10:00:00.000Z",
+  "file": "Sample Kit",
+  "colorProfile": "srgb",
+  "styles": [
+    { "name": "Heading/Large", "size": 24, "font": "Inter", "weight": "Semi Bold", "lineHeight": { "value": 32, "unit": "px" }, "key": "d1000000000000000000000000000000000000d1", "id": "S:d1000000000000000000000000000000000000d1," },
+    { "name": "Body/Regular", "size": 16, "font": "Inter", "weight": "Regular", "lineHeight": { "value": 24, "unit": "px" }, "key": "d2000000000000000000000000000000000000d2", "id": "S:d2000000000000000000000000000000000000d2," }
+  ]
+}

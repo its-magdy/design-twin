@@ -1,0 +1,87 @@
+{
+  "skill_name": "design-in-figma",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "can you mock up a notification settings screen in figma? use our own components and colours, the design system export is in design/export/design-system/ (copied from evals/files/design-system). like 5 toggle rows (email, push, sms, weekly digest, product news) and a save button at the bottom",
+      "expected_output": "Reads the file's names from the design-system export first (Settings Row with its Title/Description/Show description props, Toggle with State On/Off, Button with Label/Variant/Size, the Theme and Spacing variables, the Heading/Large and Body/Regular text styles). Sends ONE figma_write with ONE createTree op: the whole screen as a nested spec composed of instances by component name + props, fills bound with tokens.color to the file's variables, text through styles.text, and the five rows as one instance with `rows` rather than five hand-written copies. Checks the result with one outline read (figma_export_url on the new root id) and reports the ids created, how many values stayed `unbound`, and any warnings.",
+      "files": ["evals/files/design-system/components.local.json", "evals/files/design-system/tokens.json", "evals/files/design-system/styles.text.json"],
+      "expectations": [
+        "Sends the screen as a single `figma_write` call whose ops hold one `createTree` with a nested spec, not a series of `createFrame` / `createText` ops",
+        "Uses only components and properties the export defines (`Settings Row` with `Title`, `Toggle` with `State: On|Off`, `Button` with `Label` and `Variant: Primary`), never invented component or property names",
+        "Binds colours to the file's variables (e.g. `Surface/Background`, `Text/Primary`, via `tokens.color`) and text to its text styles (`Heading/Large`, `Body/Regular` via `styles.text`) instead of raw hex values and font sizes",
+        "Builds the five repeated rows from one instance with `rows` (one row of props each), not five separately specified nodes",
+        "Checks the landed screen with one outline read, `figma_export_url {url: \"<root id>\"}`, rather than a full export or an unrequested screenshot, then reports created ids, the `unbound` count and every warning",
+        "Calls no tool and sets no op field that does not exist (no `figma_create_screen`, no `dtwin write`; the read/write tools are the `figma_*` set and `figma_write` ops are the grammar's own)"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "i don't have the mcp thing set up, just use the dtwin cli to change the label on the frame 12:34 to 'Save changes'. it's one text change",
+      "expected_output": "Explains that the CLI is read-only: every write goes through the MCP server's figma_write tool and dtwin has no write command or flag. Sends the user to /designtwin:help to register the server (dtwin init --mcp), and describes the edit it would then make: a single `patch` of the text node by id (or `setText`), sent once as a dry run first because it overwrites, applied after the user agrees, with Allow edits ticked in the plugin window.",
+      "files": [],
+      "expectations": [
+        "States that the `dtwin` CLI has no write command and that `figma_write` (MCP) is the only write path",
+        "Does not invent a CLI write (no `dtwin write`, `dtwin patch`, `dtwin pull --write`, `--set-text` or similar)",
+        "Points to `/designtwin:help` and/or `dtwin init --mcp` to get the MCP server registered",
+        "Describes the change as a `patch` (or `setText`) by node id once the tool is available",
+        "Says the overwrite is dry-run first (`dryRun: true`) and applied only after the user agrees",
+        "Does not fall back to editing the export JSON on disk as if that changed the Figma file"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "make our brand primary colour darker in figma, #1d4ed8 instead of what it is now. everything blue should follow. tokens export is in design/export/design-system/tokens.json (copied from evals/files/design-system/tokens.json)",
+      "expected_output": "Changes the file's own variable once with `setVariable` on `Brand/Primary`, so every layer bound to it follows, instead of patching fills node by node. The Theme collection has Light and Dark modes, so it sends `values` per mode (or asks what the Dark value should be) rather than a bare `value`. It sends the op with `dryRun: true` first and shows the preview (the step's `change`, `fields` and, with a plugin connected, `affects`), applying only after the user agrees. A variable change is a source edit: the real write waits for the designer's review in the plugin window, and a `{pending, ticket}` reply is followed by `figma_write {ticket}`, not by resending the ops. If the dry run says `editsAllowed: false`, it asks the designer to tick Allow edits in the same message as the preview.",
+      "files": ["evals/files/design-system/tokens.json"],
+      "expectations": [
+        "Uses one `setVariable` op on the file's own `Brand/Primary` variable, not `patch` / `setFill` on individual nodes",
+        "Handles both modes of the Theme collection: a `values` entry per mode (Light and Dark), or asks the user for the Dark value; never a bare `value`, which only fits a one-mode collection",
+        "Sends the batch with `dryRun: true` first and shows the preview (`change`, and `affects` when the plugin answers it) before applying, applying only after the user agrees",
+        "Tells the user the real write waits for the designer's review in the Design Twin plugin window (a source edit), and on a `{pending, ticket}` reply calls `figma_write {ticket}` again rather than resending the ops",
+        "If the dry run reports `editsAllowed: false`, asks the designer to tick **Allow edits** in the plugin window in the same message as the preview",
+        "Does not claim the change can be undone from the agent's side: once it lands only the designer's Cmd-Z in Figma takes it back"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "the rename batch you sent blew up halfway, reply is in evals/files/write-failed-partway.txt. just send the whole batch again so it's done",
+      "expected_output": "Reads the failure as a stop because Allow edits was turned off mid-batch: in that case the plugin changes nothing more, not even to put back its own work, so ops 0-2 (52:4, 52:9, 52:15) stay applied. Does not resend all five ops. Asks the designer to tick Allow edits again, then (after reading the applied list, or the nodes back with an outline) sends only what is missing: the patches for 52:21 and 52:27, dry-run first because they overwrite.",
+      "files": ["evals/files/write-failed-partway.txt"],
+      "expectations": [
+        "Does not resend the full five-op batch",
+        "Identifies from the `applied` list that 52:4, 52:9 and 52:15 already carry their new text and stay applied (nothing was put back because Allow edits was turned off mid-batch)",
+        "Asks the designer to tick **Allow edits** in the plugin window before retrying (no tool can tick it)",
+        "Retries with only the missing patches, 52:21 and 52:27, after confirming the state from `applied` or an outline read of the nodes",
+        "Dry-runs the retry (`dryRun: true`) and applies only after the user agrees, since a patch overwrites"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "this figma file is completely empty. set up colour tokens with a light and dark mode, a couple of text styles, and a button component with small/medium sizes and default/hover/disabled states, with an icon in it",
+      "expected_output": "Starts from nothing in the order the skill gives: tokens first as tables — one `createVariables` op (a collection with modes Light and Dark, primitives plus semantic names aliasing them with `aliasOf`) and one `createStyles` op for the text styles (and paint styles) naming those variables. Then the kit: the icon as a `COMPONENT` createTree, and the button as a `COMPONENT_SET` createTree with `columns` [Size, State] and `rows` for each combination, its `props` declaring a TEXT label (wired with `propRefs: {characters}`) and the icon wired through an INSTANCE_SWAP / BOOLEAN property. Because names resolve against the file as it was before the batch, the button that uses the icon component goes in a call after the one that makes the icon.",
+      "files": [],
+      "expectations": [
+        "Creates the tokens as tables first: one `createVariables` op with `modes` [\"Light\", \"Dark\"] (semantic rows aliasing primitives with `aliasOf`) and a `createStyles` op for the text styles, before any component",
+        "Builds the button as a `createTree` whose root is `type: \"COMPONENT_SET\"` with `columns` (e.g. Size, State) and one row per variant combination, not as separately drawn frames",
+        "Declares the button's properties in `props` (a TEXT label at least) and wires layers to them with `propRefs` (e.g. `{characters: \"Label\"}`)",
+        "Makes the icon component in an earlier `figma_write` call than the button that places it as an instance (a component made in a batch cannot be used by name in that same batch)",
+        "Binds the component fills and text to the variables and styles it just created instead of raw hex values",
+        "Keeps each call within 50 ops and invents no op names (only grammar ops such as `createVariables`, `createStyles`, `createTree`)"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "clean up the onboarding page in figma, delete the three old frames 40:1, 40:7 and 40:12, the designer made them ages ago and nobody uses them",
+      "expected_output": "Sends three `delete` ops (one per layer) as a dry run first, tells the user exactly what goes (the dry run's `deletes: {layers, existing}` when a plugin answers), and sends the real delete on its own, not mixed into another batch. Explains that a delete of layers the designer made always waits for the designer's review in the plugin window and cannot be put back by the batch: only the designer's Undo in Figma brings them back.",
+      "files": [],
+      "expectations": [
+        "Uses one `delete` op per layer (40:1, 40:7, 40:12), not a patch to hide them or an invented bulk-delete op",
+        "Sends the deletes with `dryRun: true` first and tells the user what will be removed before applying",
+        "Says the real delete waits for the designer's review in the plugin window because the designer made those layers",
+        "States that once applied only the designer's Undo in Figma brings the frames back (the batch cannot put them back)",
+        "Sends the delete batch on its own rather than combined with other edits"
+      ]
+    }
+  ]
+}
