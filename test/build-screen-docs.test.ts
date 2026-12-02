@@ -1310,9 +1310,14 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
   check("extract fixture: two same-named, same-size Order summary frames, told apart only by distinctTexts (210:77 shows the applied promo)",
     twins.length === 2 && twins[0]?.w === twins[1]?.w && twins[0]?.h === twins[1]?.h
     && kids.find((k) => k.id === "210:77")?.distinctTexts?.includes("Promo code applied") === true);
-  const pulled = fixture<{ nodes?: { reference?: string }[]; manifest?: { assetsFailed?: number; assetsGeometry?: number; truncated?: unknown } }>("extract", "pulled-screen-manifest.json");
-  check("extract fixture: a pull clean on assetsFailed/truncated whose assetsGeometry is 3, with a reference PNG",
-    pulled?.manifest?.assetsFailed === 0 && pulled.manifest.truncated === false && pulled.manifest.assetsGeometry === 3 && pulled.nodes?.[0]?.reference === "assets/210_120_ref.png");
+  type PNode = { id?: string; reference?: string; geometry?: unknown; children?: PNode[] };
+  const pulled = fixture<{ nodes?: PNode[]; manifest?: { assetsFailed?: number; assetsSkipped?: number; assetsGeometry?: number; truncated?: unknown; warnings?: unknown[] } }>("extract", "pulled-screen-manifest.json");
+  // (a real manifest: truncated is a count, assetsSkipped always present; the fallback warning is the pull's log line,
+  // not a manifest warning — the fallback nodes are found by the `geometry` they carry)
+  const fellBack = (pulled?.nodes?.[0]?.children ?? []).filter((c) => c.geometry && typeof c.geometry === "object").map((c) => c.id);
+  check("extract fixture: a pull clean on assetsFailed/truncated whose assetsGeometry is 3 (210:121-123 carry `geometry`), with a reference PNG",
+    pulled?.manifest?.assetsFailed === 0 && pulled.manifest.truncated === 0 && pulled.manifest.assetsSkipped === 0 && pulled.manifest.assetsGeometry === 3
+    && fellBack.join() === "210:121,210:122,210:123" && pulled.nodes?.[0]?.reference === "assets/210_120_ref.png");
 
   type ANode = { id?: string; missingFont?: boolean; box?: { w?: number; h?: number }; font?: { color?: string }; layout?: { gap?: number; rowGap?: number }; annotations?: { label?: string }[]; children?: ANode[] };
   const flatten = (n: ANode | undefined): ANode[] => (n ? [n, ...(n.children ?? []).flatMap(flatten)] : []);

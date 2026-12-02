@@ -13,23 +13,25 @@
       "box": { "w": 1440, "h": 1024, "x": 0, "y": 0 },
       "reference": "assets/210_120_ref.png",
       "children": [
-        { "id": "210:121", "name": "Card brand mark", "type": "VECTOR", "box": { "w": 40, "h": 24 } },
-        { "id": "210:122", "name": "Secure badge", "type": "VECTOR", "box": { "w": 16, "h": 16 } },
-        { "id": "210:123", "name": "Wallet mark", "type": "VECTOR", "box": { "w": 40, "h": 24 } }
+        { "id": "210:121", "name": "Card brand mark", "type": "VECTOR", "box": { "w": 40, "h": 24 },
+          "geometry": { "fills": ["M0 4C0 1.79 1.79 0 4 0H36C38.21 0 40 1.79 40 4V20C40 22.21 38.21 24 36 24H4C1.79 24 0 22.21 0 20V4Z"], "w": 40, "h": 24 } },
+        { "id": "210:122", "name": "Secure badge", "type": "VECTOR", "box": { "w": 16, "h": 16 },
+          "geometry": { "fills": ["M8 0L14 2.5V7.5C14 11.4 11.4 14.7 8 16C4.6 14.7 2 11.4 2 7.5V2.5L8 0Z"], "w": 16, "h": 16 } },
+        { "id": "210:123", "name": "Wallet mark", "type": "VECTOR", "box": { "w": 40, "h": 24 },
+          "geometry": { "fills": ["M2 4H38V22H2V4Z"], "strokes": ["M1 3H39V23H1V3Z"], "w": 40, "h": 24 } }
       ]
     }
   ],
   "manifest": {
     "nodes": 4,
-    "truncated": false,
+    "truncated": 0,
     "skipped": 0,
     "assetsFailed": 0,
+    "assetsSkipped": 0,
     "assetsHidden": 0,
     "hiddenNodes": 0,
     "assetsGeometry": 3,
     "assetsSkippedInvisible": 0,
-    "warnings": [
-      "3 node(s) took the vector-geometry fallback after their render failed: 210:121, 210:122, 210:123"
-    ]
+    "warnings": []
   }
 }

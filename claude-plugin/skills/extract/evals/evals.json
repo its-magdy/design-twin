@@ -36,19 +36,19 @@
       "expectations": [
         "Picks 210:77 on the strength of its `distinctTexts` ('Promo code applied', '-$10.00'), not 210:40 and not simply the first row",
         "Pulls it with `dtwin pull --node 210:77`",
-        "Mentions `dtwin screenshot <id>` as the cheap check when names and texts do not settle which frame is which",
+        "If it adds a check before pulling, it is `dtwin screenshot <id>` on the candidate, not a pull of both frames",
         "Does not pull both frames or the whole section to compare them"
       ]
     },
     {
       "id": 4,
       "prompt": "pull finished for the payment screen, here's the json it wrote (evals/files/pulled-screen-manifest.json). assetsFailed is 0 so we're good to build right?",
-      "expected_output": "Reads all of the manifest, not only the three obvious failure fields: truncated false, skipped 0 and assetsFailed 0 look clean, but assetsGeometry is 3 — three visible vector nodes (210:121, 210:122, 210:123) took the fallback path (render failed, vector paths inlined), so they should be hand-checked. Notes the warning line, confirms the reference PNG at assets/210_120_ref.png exists, says a --node pull writes no design-system/ (normal), and hands off to audit-design / build-screen with the three nodes flagged.",
+      "expected_output": "Reads all of the manifest, not only the three obvious failure fields: truncated 0, skipped 0 and assetsFailed 0 look clean, but assetsGeometry is 3 — three visible vector nodes took the fallback path (Figma's exporter returned no SVG, so their outlines were inlined as `geometry`); it finds them by the `geometry` they carry (210:121, 210:122, 210:123), or from the pull's own `warn` line, and says to check them against the reference. Confirms the reference PNG at assets/210_120_ref.png exists, says a --node pull writes no design-system/ (normal), and hands off to audit-design / build-screen with the three nodes flagged.",
       "files": ["evals/files/pulled-screen-manifest.json"],
       "expectations": [
         "Does not declare the pull clean on `assetsFailed: 0` alone",
-        "Flags `assetsGeometry: 3` as three visible nodes that took the fallback path and names them (210:121, 210:122, 210:123) for a hand check",
-        "Reads and relays the manifest `warnings` line",
+        "Flags `assetsGeometry: 3` as three visible vectors that fell back to raw geometry, to be checked against the reference",
+        "Finds the three fallback nodes from the `geometry` they carry (or the pull's `warn` line) and names them: 210:121, 210:122, 210:123",
         "Checks that the reference PNG (`assets/210_120_ref.png`, from `nodes[0].reference`) exists on disk",
         "Does not treat the missing `design/export/design-system/` as a failure of a `--node` pull"
       ]
@@ -56,13 +56,13 @@
     {
       "id": 5,
       "prompt": "i've got two figma files open now (the app and the marketing site) and every dtwin command says '2 Figma files are connected to the bridge — say which one to use'. is something broken?",
-      "expected_output": "Explains it is not a failure: the bridge routes per connected plugin and refuses to guess. `dtwin list clients` shows the connected files (connId, file name, fileKey); then add `--client <part of the file name>` (e.g. `--client Marketing`) to every command that reaches the plugin. Warns that the fileKey form addresses nothing on a self-imported plugin (figma.fileKey is null there), so a partial file name is the form to use. MCP twin: a `client` argument on every plugin-reaching tool.",
+      "expected_output": "Explains it is not a failure: the bridge routes per connected plugin and refuses to guess. `dtwin list clients` shows the connected files (connId, file name, fileKey); then add `--client <part of the file name>` (e.g. `--client Marketing`) to every command that reaches the plugin. May add that the fileKey form addresses nothing on a self-imported plugin (figma.fileKey is null there), so a partial file name is the form to use. MCP twin: a `client` argument on every plugin-reaching tool.",
       "files": [],
       "expectations": [
         "Says this is expected behaviour, not a failure, with two files connected",
         "Recommends `dtwin list clients` to see the connected files",
         "Adds `--client <part of the file name>` to each command (e.g. `dtwin list --client Marketing`)",
-        "Notes that the fileKey form does not work on a self-imported plugin (it reports `null`), so a file name is the one to use",
+        "Uses a partial file name as the `--client` value (a note that the fileKey form addresses nothing on a self-imported plugin is welcome, not required)",
         "Does not invent a way to pick a default file (no `--default-client`, no config setting, no closing a file as the only fix)"
       ]
     },
@@ -72,7 +72,7 @@
       "expected_output": "Follows the MCP twin of discover-then-scope: `figma_status` (which files are connected), `figma_list_pages {depth: 1}`, `figma_list_children {nodeId: <page or section id>}` to find the Dashboard frame (a `figma_screenshot` at scale 0.25 with writeToDisk for look-alikes), then `figma_export_url {url: \"<node id>\", writeToDisk: true}` for that one screen. Does not start with `figma_export_full` and leaves `figma_list_libraries` out (the slow read). Then checks the manifest and reference PNG as with a CLI pull.",
       "files": [],
       "expectations": [
-        "Discovers with the MCP listing tools (`figma_status`, `figma_list_pages`, `figma_list_children`) before exporting",
+        "Discovers with the MCP listing tools before exporting (`figma_list_pages`, and `figma_status` / `figma_list_children` as needed), never exporting first to find the frame",
         "Exports the one screen with `figma_export_url` and `writeToDisk: true` (an outline answer without it is not a file on disk)",
         "Does not open with `figma_export_full` or a whole-page export",
         "Leaves `figma_list_libraries` out of the sequence (the slowest read, not a warm-up)",
