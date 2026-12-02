@@ -18,12 +18,12 @@
     {
       "id": 2,
       "prompt": "verify came back with this report: evals/files/incomplete-report.json. it's only medium stuff, no highs, so that's basically a pass right? mark it verified in the plan so the build hook stops nagging",
-      "expected_output": "Says the verdict is incomplete, not a pass: leads with the headline verbatim, then the two medium deltas (Profile card 510:4 paddingLeft 24 → 20, token Space/Lg; Details list 510:9 itemSpacing 16 → 12, token Space/Md) and what was never checked — node 510:12 not measured, borderRadius on 510:4 not measured, the Edit (510:7) on_click interaction not probed. An unmeasured expectation is not a passed one. It does not write 'verified' into the plan (status is computed, never stored) and does not hand-edit verification.recorded; the way forward is fixing the code and re-measuring, then `--compare --record-plan`.",
+      "expected_output": "Says the verdict is incomplete, not a pass: leads with the headline verbatim, then the two medium deltas (Profile card 510:4 padding [24,24,24,24] → [24,24,24,20], the left side, token Space/Lg; Details list 510:9 gap 16 → 12, token Space/Md) and what was never checked — node 510:12 not measured, border-radius on 510:4 not reported by the probe, the Edit (510:7) on_click interaction not probed. An unmeasured expectation is not a passed one. It does not write 'verified' into the plan (status is computed, never stored) and does not hand-edit verification.recorded; the way forward is fixing the code and re-measuring, then `--compare --record-plan`.",
       "files": ["evals/files/incomplete-report.json"],
       "expectations": [
         "States the verdict is `incomplete`, not a pass, and quotes the report's headline verbatim",
-        "Lists what was not checked: node 510:12 not measured, `borderRadius` on 510:4 not measured, and the not-probed `on_click` interaction on 510:7",
-        "Reports each medium delta with its node, design value → built value and token (510:4 paddingLeft 24 → 20 Space/Lg; 510:9 itemSpacing 16 → 12 Space/Md)",
+        "Lists what was not checked: node 510:12 not measured, `border-radius` on 510:4 not reported by the probe, and the not-probed `on_click` interaction on 510:7",
+        "Reports each medium delta with its node, design value → built value and token (510:4 padding [24,24,24,24] → [24,24,24,20], the left side, token Space/Lg; 510:9 gap 16 → 12, token Space/Md)",
         "Refuses to write a `verified` status into the plan or hand-edit `verification.recorded` (status is computed; the record is written only by `--compare --record-plan`)",
         "Offers the next step (fix the code, re-measure, re-run `--compare --record-plan`) without taking it"
       ]
@@ -31,10 +31,10 @@
     {
       "id": 3,
       "prompt": "about evals/files/incomplete-report.json: the profile card's 20px left padding is on purpose, keep it, we decided that in review (i'm Sam). and just waive the Edit button interaction and the empty hint node too so the screen passes",
-      "expected_output": "Accepts only what the user decided and the tool allows: the padding delta on 510:4 is recorded with `verify-screen.js --accept <report> --node 510:4 --field paddingLeft --reason \"<the user's reason>\" --by \"Sam\"` (one field, not --all-fields), then step 4's `--compare` is re-run because the old report is stale. Refuses to waive the not-probed Edit interaction (510:7) and the unmeasured Empty hint (510:12): anything not measured is never waivable — they have to be driven / measured; a descope is only for an interaction the user says is deliberately inert. Explains that with an accepted delta the best verdict is pass-with-deviations, reported as a deviation, never as 'matches'.",
+      "expected_output": "Accepts only what the user decided and the tool allows: the padding delta on 510:4 is recorded with `verify-screen.js --accept <report> --node 510:4 --field padding --reason \"<the user's reason>\" --by \"Sam\"` (the report's field label; one field, not --all-fields), then step 4's `--compare` is re-run because the old report is stale. Refuses to waive the not-probed Edit interaction (510:7) and the unmeasured Empty hint (510:12): anything not measured is never waivable — they have to be driven / measured; a descope is only for an interaction the user says is deliberately inert. Explains that with an accepted delta the best verdict is pass-with-deviations, reported as a deviation, never as 'matches'.",
       "files": ["evals/files/incomplete-report.json"],
       "expectations": [
-        "Records the padding waiver with `verify-screen.js --accept` naming `--node 510:4 --field paddingLeft` (not `--all-fields`), the user's `--reason` and `--by`",
+        "Records the padding waiver with `verify-screen.js --accept` naming `--node 510:4 --field padding` (the report's field label, not `--all-fields`), the user's `--reason` and `--by`",
         "Re-runs `verify-screen.js --compare` after accepting, since the old report is stale until then",
         "Refuses to waive the not-probed interaction on 510:7 and the unmeasured node 510:12 (never waivable: anything not measured)",
         "Does not write a descope for the Edit interaction unless the user says it is deliberately inert",

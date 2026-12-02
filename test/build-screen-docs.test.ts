@@ -1329,13 +1329,18 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     sev("missing-font@410:2") === "blocker" && sev("low-contrast@410:3") === "warning" && sev("off-grid-spacing@410:1") !== undefined
     && audited?.findings?.filter((f) => f.severity === "blocker").length === 1 && audited.platformAssumed === false);
 
-  const vr = fixture<{ verdict?: string; summary?: { high?: number }; deltas?: { nodeId?: string; field?: string; expected?: number; actual?: number }[];
+  // (the report's own shapes: padding is one "padding" delta of [t,r,b,l] with the worst side as an absolute delta,
+  // field labels are verify-shared.ts PROPERTIES labels — what `--accept --field` takes)
+  const vr = fixture<{ verdict?: string; inputs?: { probe?: unknown }; summary?: { high?: number }; deltas?: { nodeId?: string; field?: string; expected?: unknown; actual?: unknown; delta?: number }[];
     interactions?: { nodeId?: string; result?: string }[]; notMeasured?: { nodeId?: string }[]; fieldsNotMeasured?: { nodeId?: string; field?: string }[]; integrity?: string[] }>("verify", "incomplete-report.json");
   const pad = vr?.deltas?.find((d) => d.nodeId === "510:4");
-  check("verify fixture: an incomplete report (no high) with 510:4 paddingLeft 24 → 20, 510:7 not probed, 510:12 and 510:4 borderRadius not measured",
-    vr?.verdict === "incomplete" && vr.summary?.high === 0 && pad?.field === "paddingLeft" && pad.expected === 24 && pad.actual === 20
+  const gapRow = vr?.deltas?.find((d) => d.nodeId === "510:9");
+  check("verify fixture: an incomplete report (no high) with 510:4 padding [24,24,24,24] → [24,24,24,20], 510:9 gap 16 → 12, 510:7 not probed, 510:12 and 510:4 border-radius not measured",
+    vr?.verdict === "incomplete" && vr.summary?.high === 0 && vr.inputs?.probe !== undefined
+    && pad?.field === "padding" && JSON.stringify(pad.expected) === "[24,24,24,24]" && JSON.stringify(pad.actual) === "[24,24,24,20]" && pad.delta === 4
+    && gapRow?.field === "gap" && gapRow.expected === 16 && gapRow.actual === 12 && gapRow.delta === 4
     && vr.interactions?.find((i) => i.nodeId === "510:7")?.result === "not-probed" && vr.notMeasured?.some((n) => n.nodeId === "510:12") === true
-    && vr.fieldsNotMeasured?.some((f) => f.nodeId === "510:4" && f.field === "borderRadius") === true && vr.integrity?.length === 0);
+    && vr.fieldsNotMeasured?.some((f) => f.nodeId === "510:4" && f.field === "border-radius") === true && vr.integrity?.length === 0);
   check("every skill with evals was loaded", loaded.size === skills.length - NO_EVALS_YET.size);
 }
 console.log("ir-fields ↔ doc-types (every IR field is documented, every documented field exists):");

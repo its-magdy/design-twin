@@ -4,28 +4,44 @@
   "exportedAt": "2026-11-30T09:00:00.000Z",
   "measuredAt": "2026-11-30T11:20:00.000Z",
   "renderer": "playwright chromium",
+  "inputs": {
+    "expectationSchema": "designtwin/verify-expectation@2",
+    "expectationSha256": "3f1c9a0d6b2e4f7a8c5d1e9b0a2f4c6e8d0b1a3c5e7f9d2b4a6c8e0f1a3b5c7d",
+    "measuredSha256": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b",
+    "measuredAgainst": "3f1c9a0d6b2e4f7a8c5d1e9b0a2f4c6e8d0b1a3c5e7f9d2b4a6c8e0f1a3b5c7d",
+    "exportContentSha256": "c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5",
+    "probe": {
+      "name": "verify-probe",
+      "version": "0.2.0",
+      "sha256": "e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2",
+      "playwright": { "package": "playwright", "version": "1.55.0" },
+      "browser": { "name": "chromium", "version": "140.0.7339.16" }
+    },
+    "build": { "url": "http://localhost:5173/profile", "mode": "vite-dev", "assets": 14, "assetsSha256": "b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8", "gitHead": "4e5f6a7", "gitDirty": true },
+    "runId": "r-20261130-112000"
+  },
   "verdict": "incomplete",
   "headline": "INCOMPLETE — nodes measured 11/12 · 46 values compared · 0 high, 2 medium · interactions 0 pass, 0 fail, 1 not-probed of 1 · data-dt-node/component evidence 2/2 instance sets (tag coverage, not presence)",
   "integrity": [],
   "why": [
-    "2 medium mismatch(es) open",
-    "1 node spec never measured",
-    "1 field not measured",
-    "1 designed interaction not probed"
+    "1 of 12 node spec(s) were never measured",
+    "2 medium-severity value mismatch(es)",
+    "1 designed interaction(s) were not probed",
+    "1 value(s) on measured nodes were not reported by the probe"
   ],
   "coverage": { "nodesExpected": 12, "nodesMeasured": 11, "nodesNotMeasured": 1, "fieldsChecked": 46, "fieldsNotMeasured": 1, "interactionsExpected": 1, "interactionsPassed": 0, "interactionsFailed": 0, "interactionsNotProbed": 1 },
   "summary": { "high": 0, "medium": 2, "low": 0, "interactionsFailed": 0, "interactionsNotProbed": 1, "accepted": 0 },
   "deltas": [
-    { "severity": "medium", "nodeId": "510:4", "name": "Profile card", "path": "Profile > Profile card", "field": "paddingLeft", "expected": 24, "actual": 20, "delta": -4, "unit": "px", "token": "Space/Lg" },
-    { "severity": "medium", "nodeId": "510:9", "name": "Details list", "path": "Profile > Details list", "field": "itemSpacing", "expected": 16, "actual": 12, "delta": -4, "unit": "px", "token": "Space/Md" }
+    { "severity": "medium", "nodeId": "510:4", "name": "Profile card", "path": "Profile > Profile card", "field": "padding", "expected": [24, 24, 24, 24], "actual": [24, 24, 24, 20], "delta": 4, "unit": "px", "token": "Space/Lg" },
+    { "severity": "medium", "nodeId": "510:9", "name": "Details list", "path": "Profile > Details list", "field": "gap", "expected": 16, "actual": 12, "delta": 4, "unit": "px", "token": "Space/Md" }
   ],
   "interactions": [
-    { "nodeId": "510:7", "name": "Edit", "trigger": "on_click", "action": "navigate", "destination": "Edit profile", "destinationId": "520:1", "result": "not-probed", "detail": "no probe or agent row drove it" }
+    { "nodeId": "510:7", "name": "Edit", "trigger": "on_click", "action": "navigate", "destinationId": "520:1", "result": "not-probed", "detail": "no probe result for this node and trigger" }
   ],
   "notMeasured": [
-    { "nodeId": "510:12", "name": "Empty hint", "path": "Profile > Details list > Empty hint", "why": "no element matched the spec" }
+    { "nodeId": "510:12", "name": "Empty hint", "path": "Profile > Details list > Empty hint", "why": "no measurement for this node id" }
   ],
   "fieldsNotMeasured": [
-    { "nodeId": "510:4", "name": "Profile card", "field": "borderRadius", "why": "the probe did not report this field for the node" }
+    { "nodeId": "510:4", "name": "Profile card", "field": "border-radius", "why": "the probe did not report this property" }
   ]
 }
