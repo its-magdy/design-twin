@@ -9,6 +9,8 @@ list of merged PRs.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Changed
 
 - `figma_export_url` and `figma_export_selection` now answer inline with a screen outline: one line per node, with
@@ -554,7 +556,8 @@ The first release on npm: `@design-twin/dtwin`, published from CI with provenanc
 - Verify: compares a built screen with the design, including per-side borders and inset rings (#114), form-control
   values (#85), focus and hover states (#115), and the cause of size differences (#117).
 
-[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/its-magdy/design-twin/compare/v0.1.6...v0.2.0
 [0.1.6]: https://github.com/its-magdy/design-twin/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/its-magdy/design-twin/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/its-magdy/design-twin/compare/v0.1.3...v0.1.4
