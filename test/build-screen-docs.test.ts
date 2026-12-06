@@ -740,9 +740,13 @@ console.log("build-screen docs (quick keys + export docs):");
   const mcpDesc = mcpAt < 0 ? "" : mcp21.slice(mcpAt, mcp21.indexOf("inputSchema", mcpAt));
   check("list children docs (README, extract, verbs help, the MCP description) name `distinctTexts` — up to 3 texts a row shows and its twins do not",
     [readme21, extract21].every((d) => /`distinctTexts` \(up to 3 texts that row shows and its twins do not\)/.test(d)) &&
-    /`distinctTexts` \(up to 3 texts the row shows and its/.test(verbs21) && /`distinctTexts` \(up to 3 texts that row shows and its twins do not;/.test(mcpDesc));
-  check("…and the listing's read budget: a very large listing skips it with a warning (README, extract, verbs help, MCP description)",
-    /budget of 20000 node reads for the whole listing/.test(readme21) && /node-read budget runs out/.test(extract21) && /skipped, with a warning, past the listing's read budget/.test(verbs21) && /a very large listing skips it with a warning/.test(mcpDesc));
+    /`distinctTexts` \(up to 3 texts the row shows and its/.test(verbs21) && /`distinctTexts` \(up to 3 texts that row shows and its twins do not\)/.test(mcpDesc));
+  check("…and the listing's read budgets: titles and distinctTexts each have one for the whole listing, a warning names the rows left without (README, extract, verbs help, MCP description)",
+    /budget of 20000 node reads for the whole listing/.test(readme21) && /two budgets of 20000 node reads, one for titles and one for `distinctTexts`/.test(readme21) &&
+    /The title searches have their own budget of 20000 for the whole listing in both commands/.test(readme21) &&
+    /one node-read budget for titles and one for\s+`distinctTexts`/.test(extract21) &&
+    /Each has one read budget for the whole listing/.test(verbs21) && /a warning names the rows left without/.test(verbs21) &&
+    /Titles and distinctTexts each have a read budget for the whole listing \(20000 node reads each\) — past them, a warning names the rows left without/.test(mcpDesc));
   // X-02: `scroll` is a node field, never `layout.scroll`.
   const x02Bad = pluginDocs.filter((f) => /layout\.scroll/.test(read(f)));
   check("no plugin skill/agent doc says `layout.scroll`" + (x02Bad.length ? " (" + x02Bad.join(", ") + ")" : ""), pluginDocs.length > 20 && x02Bad.length === 0);

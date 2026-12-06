@@ -28,6 +28,9 @@ list of merged PRs.
   family in Tailwind without it being read as a font weight.
 - `plan-skeleton` now plans a screen that has no `.vars.json` beside it instead of refusing it: bound tokens take the
   design system's variable of the same name (keyless, with a note), and stderr says the file was missing.
+- `dtwin list children` (and `figma_list_children`) on a node with hundreds of same-name, same-size children no longer
+  reads up to 5000 nodes per child for titles: like `dtwin list`, the whole listing reads at most 20000; past that, one
+  warning names the untitled rows and suggests a screenshot each.
 
 ## [0.2.0] - 2026-12-01
 

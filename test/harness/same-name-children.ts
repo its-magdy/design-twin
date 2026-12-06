@@ -149,17 +149,55 @@ export const cases: Case[] = [{
   name: "the title search and distinctTexts share one walk",
   async run() {
     // The same walk feeds both: with no "Page Title" slot the title search reads every node of each frame, and
-    // distinctTexts then walks those SAME (memoised) nodes for free — all eight rows get theirs, no budget warning,
-    // and the listing reads each node about once (a second walk per row would read ~2 × 8 × 3000).
+    // distinctTexts then walks those SAME (memoised) nodes for free — all six rows get theirs (18000 reads, inside the
+    // title budget), no budget warning, and the listing reads each node about once (a second walk per row would read ~2 × 6 × 3000).
     const { reads, k6Big } = k6BigFrames();
-    const k6WalkedSection = { type: "SECTION", name: "Explorations", id: "g21w:0", children: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => k6Big("g21w:" + i, "Walked", false)) };
+    const k6WalkedSection = { type: "SECTION", name: "Explorations", id: "g21w:0", children: [1, 2, 3, 4, 5, 6].map((i) => k6Big("g21w:" + i, "Walked", false)) };
     const { api } = world({ nodes: { "g21w:0": k6WalkedSection } });
     reads.n = 0;
     const k6w = await api.listChildren("g21w:0");
     const k6Reads = reads.n;
     ok("nodes the title search already read cost distinctTexts nothing: every row gets its own text, no budget warning, ~one read per node (" + k6Reads + ")",
-      k6w.children.every((c) => c.title === "Same heading" && c.distinctTexts?.[0] === "Own " + c.id) && k6Reads <= 8 * 3000 + 200 &&
+      k6w.children.every((c) => c.title === "Same heading" && c.distinctTexts?.[0] === "Own " + c.id) && k6Reads <= 6 * 3000 + 200 &&
       !k6w.manifest.warnings.some((w) => /budget/.test(w)));
+  },
+}, {
+  name: "[children] listChildren: ONE title budget for the whole listing caps the title walks",
+  async run() {
+    // 30 "Mobile" 375×812 children of ~4000 nodes each, every title distinct (no "Page Title" slot, so each title
+    // search reads its whole frame). A per-row cap alone would read ~120000 nodes; the listing-wide title budget
+    // (20000) plus the distinctTexts one (20000) hold it to ~40000. The rows past it get no title, ONE warning names
+    // them and points at what `list children` can't do itself (a screenshot, or listing inside a row) — not at
+    // `list children <page id>`, which is this very command.
+    const reads = { n: 0 };
+    const counted = <T extends object>(n: T, name: string): T => Object.defineProperty(n, "name", { get: () => { reads.n++; return name; }, enumerable: true });
+    const mobile = (id: string) => counted({ type: "FRAME", id, width: 375, height: 812, visible: true, children: [
+      counted({ ...txt(id + ":t", "Screen " + id) }, "t"),
+      ...Array.from({ length: 3999 }, (_, i) => counted({ type: "FRAME", id: id + ":" + i, width: 1, height: 1, visible: true, children: [] }, "f")),
+    ] }, "Mobile");
+    const section = { type: "SECTION", name: "Flows", id: "g24:0", children: Array.from({ length: 30 }, (_, i) => mobile("g24:" + i)) };
+    const { api } = world({ nodes: { "g24:0": section } });
+    reads.n = 0;
+    const lc = await api.listChildren("g24:0");
+    const lcReads = reads.n;
+    const titled = lc.children.filter((r) => r.title !== undefined);
+    ok("[children] title + distinctTexts walks stay under ONE listing-wide ceiling of 40000 reads plus the rows (" + lcReads + ")",
+      lcReads <= 20000 + 20000 + 1000);
+    ok("[children] the first rows are titled before the title budget runs out, the rest are not (" + titled.length + " titled)",
+      lc.children[0]?.title === "Screen g24:0" && titled.length >= 4 && titled.length < 30 &&
+      lc.children.slice(titled.length).every((r) => r.title === undefined));
+    ok("[children] ONE warning names the title budget and the rows it skipped, with a hint list children can act on",
+      lc.manifest.warnings.filter((w) => /^`title` skipped for /.test(w)).length === 1 &&
+      lc.manifest.warnings.some((w) => new RegExp("^`title` skipped for " + (30 - titled.length) + " row\\(s\\) \\(g24:" + titled.length +
+        ", .*budget of 20000 node reads for titles ran out — `dtwin screenshot <id> --scale 0\\.25` each, or `dtwin list children <row id>` to look inside one$").test(w)) &&
+      !lc.manifest.warnings.some((w) => /list children <page id>/.test(w)));
+    ok("[children] the collision note is still given once", lc.manifest.warnings.filter((w) => /^30 children share name 'Mobile'/.test(w)).length === 1);
+    // A small listing is untouched: both twins titled, no budget warning.
+    const { api: small } = world({ nodes: { "g24s:0": { type: "SECTION", name: "Small", id: "g24s:0", children: [screenA1(), screenA2(), screenB()] } } });
+    const sm = await small.listChildren("g24s:0");
+    ok("[children] a small listing is unchanged: both twins titled, no budget warning",
+      sm.children[0]?.title === "Welcome back" && sm.children[1]?.title === "Settings" && sm.children[2]?.title === undefined &&
+      !sm.manifest.warnings.some((w) => /budget/.test(w)));
   },
 }, {
   name: "[children] listPages depth 2: childCount through the same summarize(), title on colliding frames, the per-page note",
@@ -257,7 +295,8 @@ export const cases: Case[] = [{
       rows[0]?.title === "Screen g23:0_0" && titled.length >= 4 && titled.length < 10);
     ok("[list] ONE warning names the title budget and the rows it skipped",
       lp.manifest.warnings.filter((w) => /^`title` skipped for /.test(w)).length === 1 &&
-      lp.manifest.warnings.some((w) => new RegExp("^`title` skipped for " + (rows.length - titled.length) + " row\\(s\\) \\(g23:0_" + titled.length + ", .*budget of 20000 node reads for titles ran out").test(w)));
+      lp.manifest.warnings.some((w) => new RegExp("^`title` skipped for " + (rows.length - titled.length) + " row\\(s\\) \\(g23:0_" + titled.length +
+        ", .*budget of 20000 node reads for titles ran out — `dtwin list children <page id>` titles them under its own budget$").test(w)));
     ok("[list] every page still gets its collision note", lp.pages.every((p) => lp.manifest.warnings.some((w) => w.startsWith("page '" + p.name + "': 10 frames share name 'Mobile'"))));
   },
 }, {
