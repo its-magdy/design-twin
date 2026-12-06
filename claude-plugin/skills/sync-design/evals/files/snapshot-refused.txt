@@ -1,0 +1,4 @@
+$ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/design-diff.js" --snapshot design/export/pages/Account/Billing__620_1.json design/export
+design-diff: design/.sync/export__pages__Account__Billing__620_1.json was already diffed against an earlier export, and design/export/pages/Account/Billing__620_1.json was re-pulled since — refusing to overwrite it. Run the diff now (its report lists the earlier sync's changes again), then snapshot again.
+$ echo $?
+1

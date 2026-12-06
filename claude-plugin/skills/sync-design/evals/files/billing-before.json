@@ -1,0 +1,165 @@
+{
+  "name": "Billing",
+  "id": "620:1",
+  "exportedAt": "2026-11-02T10:00:00.000Z",
+  "manifest": {
+    "nodes": 9,
+    "assetsFailed": 0,
+    "assetsSkipped": 0,
+    "truncated": 0,
+    "warnings": []
+  },
+  "tree": {
+    "id": "620:1",
+    "name": "Billing",
+    "type": "FRAME",
+    "box": {
+      "w": 390,
+      "h": 844,
+      "x": 0,
+      "y": 0
+    },
+    "layout": {
+      "display": "flex",
+      "direction": "column",
+      "gap": 16,
+      "padding": [
+        24,
+        16,
+        24,
+        16
+      ]
+    },
+    "children": [
+      {
+        "id": "620:2",
+        "name": "Header",
+        "type": "TEXT",
+        "text": "Billing",
+        "font": {
+          "size": 24,
+          "weight": 600
+        },
+        "widthMode": "hug",
+        "heightMode": "hug",
+        "box": {
+          "w": 90,
+          "h": 32
+        }
+      },
+      {
+        "id": "620:3",
+        "name": "Promo banner",
+        "type": "FRAME",
+        "box": {
+          "w": 358,
+          "h": 64
+        },
+        "fills": [
+          {
+            "type": "solid",
+            "color": "#FEF3C7"
+          }
+        ],
+        "children": [
+          {
+            "id": "620:4",
+            "name": "Promo text",
+            "type": "TEXT",
+            "text": "Get 2 months free on yearly",
+            "widthMode": "hug",
+            "heightMode": "hug",
+            "box": {
+              "w": 220,
+              "h": 20
+            }
+          }
+        ]
+      },
+      {
+        "id": "620:5",
+        "name": "Plan card",
+        "type": "FRAME",
+        "box": {
+          "w": 358,
+          "h": 160
+        },
+        "layout": {
+          "display": "flex",
+          "direction": "column",
+          "gap": 12,
+          "padding": [
+            16,
+            16,
+            16,
+            16
+          ]
+        },
+        "fills": [
+          {
+            "type": "solid",
+            "color": "#FFFFFF"
+          }
+        ],
+        "children": [
+          {
+            "id": "620:6",
+            "name": "Plan name",
+            "type": "TEXT",
+            "text": "Starter",
+            "widthMode": "hug",
+            "heightMode": "hug",
+            "box": {
+              "w": 60,
+              "h": 20
+            }
+          },
+          {
+            "id": "620:7",
+            "name": "Trial notice",
+            "type": "TEXT",
+            "text": "Your trial ends in 5 days",
+            "widthMode": "hug",
+            "heightMode": "hug",
+            "box": {
+              "w": 180,
+              "h": 16
+            }
+          },
+          {
+            "id": "620:8",
+            "name": "Upgrade button",
+            "type": "FRAME",
+            "box": {
+              "w": 326,
+              "h": 44
+            },
+            "fills": [
+              {
+                "type": "solid",
+                "color": "#5B5FC7"
+              }
+            ],
+            "tokens": {
+              "fill": "Brand/Primary"
+            },
+            "children": [
+              {
+                "id": "620:9",
+                "name": "Upgrade label",
+                "type": "TEXT",
+                "text": "Upgrade",
+                "widthMode": "hug",
+                "heightMode": "hug",
+                "box": {
+                  "w": 60,
+                  "h": 20
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

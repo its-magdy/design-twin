@@ -1254,7 +1254,7 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
 {
   // The skill-creator eval format: { skill_name, evals: [{ id, prompt, expected_output, files, expectations[] }] }.
   // Every skill has evals except the ones named here; a skill listed here that gains evals fails until it is dropped.
-  const NO_EVALS_YET = new Set(["sync-design"]);
+  const NO_EVALS_YET = new Set<string>();
   // build-screen's three evals are each pinned to a fixture fact above; every other skill carries at least four.
   const MIN_EVALS: Record<string, number> = { "build-screen": 3 };
   type Eval = { id?: unknown; prompt?: unknown; expected_output?: unknown; files?: unknown; expectations?: unknown };
@@ -1373,6 +1373,38 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     && gapRow?.field === "gap" && gapRow.expected === 16 && gapRow.actual === 12 && gapRow.delta === 4
     && vr.interactions?.find((i) => i.nodeId === "510:7")?.result === "not-probed" && vr.notMeasured?.some((n) => n.nodeId === "510:12") === true
     && vr.fieldsNotMeasured?.some((f) => f.nodeId === "510:4" && f.field === "border-radius") === true && vr.integrity?.length === 0);
+
+  {
+    // billing-diff.md / billing-truncated-diff.md are design-diff.js's own reports on the billing exports: re-run it,
+    // so a change to the diff (or an export fixture) that moves a line cannot leave the eval grading a stale report
+    const syncFiles = path.join(root, skillsDir, "sync-design/evals/files");
+    for (const [after, md] of [["billing-after.json", "billing-diff.md"], ["billing-after-truncated.json", "billing-truncated-diff.md"]] as const) {
+      const r = runSync(process.execPath, [path.join(import.meta.dirname, "..", "design-to-code", "design-diff.ts"), after, "--against", "billing-before.json"],
+        { cwd: syncFiles, timeoutMs: 120_000 });
+      check(`sync-design fixture: ${md} matches a fresh design-diff.js run on ${after} --against billing-before.json${r.status === 0 ? "" : ` — exit ${r.status}: ${r.stderr.trim().split("\n")[0] ?? ""}`}`,
+        r.status === 0 && r.stdout.trim() === read(`${skillsDir}/sync-design/evals/files/${md}`).trim());
+    }
+    const diff = read(`${skillsDir}/sync-design/evals/files/billing-diff.md`);
+    check("sync-design fixture: billing-diff.md has the 620:8 Brand/Primary binding replaced by raw #4F46E5, 620:7 hidden, 620:3 removed, 620:12 added, no warning",
+      /`fills\[0\]\.color`: #5B5FC7 → #4F46E5/.test(diff) && /`tokens`: \{"fill":"Brand\/Primary"\} → —/.test(diff) && /\(`620:7`[^\n]*\n\s+- `visible`: — → false/.test(diff)
+      && /## Removed[^\n]*\n- \*\*Billing > Promo banner\*\* \(`620:3`/.test(diff) && /## Added[^\n]*\n- \*\*Billing > Invoice history\*\* \(`620:12`/.test(diff) && !/Warning/.test(diff));
+    const trunc = read(`${skillsDir}/sync-design/evals/files/billing-truncated-diff.md`);
+    check("sync-design fixture: billing-truncated-diff.md warns the new export is truncated and lists 620:3 and 620:5 as removed",
+      /\*\*Warning:\*\* the NEW export is truncated/.test(trunc) && trunc.includes("(`620:3`, FRAME)") && trunc.includes("(`620:5`, FRAME)"));
+    type SPlan = { nodeId?: string; tokens?: { figmaName?: string; value?: string; codeToken?: string }[]; anchors?: Record<string, { mapModule?: string; file?: string; symbol?: string }> };
+    const sp = fixture<SPlan>("sync-design", "billing-plan.json");
+    check("sync-design fixture: the billing plan resolves Brand/Primary #5B5FC7 and anchors 620:3 to PromoBanner.tsx, 620:8 to PlanCard.tsx UpgradeButton",
+      sp?.nodeId === "620:1" && sp.tokens?.some((t) => t.figmaName === "Brand/Primary" && t.value === "#5B5FC7" && t.codeToken === "bg-brand-primary") === true
+      && sp.anchors?.["620:3"]?.mapModule?.endsWith("PromoBanner.tsx") === true && sp.anchors["620:8"]?.symbol === "UpgradeButton");
+    const banner = read(`${skillsDir}/sync-design/evals/files/PromoBanner.tsx`);
+    check("sync-design fixture: PromoBanner carries analytics and a feature flag the design never knew about",
+      /trackEvent\(/.test(banner) && /useFlag\(/.test(banner) && banner.includes('data-dt-node="620:3"'));
+    const refused = read(`${skillsDir}/sync-design/evals/files/snapshot-refused.txt`);
+    // (the refusal's wording is design-diff.ts's own: a reworded message must be copied here)
+    const refusal = "— refusing to overwrite it. Run the diff now (its report lists the earlier sync's changes again), then snapshot again.";
+    check("sync-design fixture: the snapshot was refused (exit 1) as already diffed against an earlier export, in design-diff.ts's words",
+      refused.includes(refusal) && read("design-to-code/design-diff.ts").includes(refusal.slice(2)) && /already diffed against an earlier export/.test(refused) && /refusing to overwrite it\. Run the diff now/.test(refused) && /\n1\n?$/.test(refused));
+  }
   check("every skill with evals was loaded", loaded.size === skills.length - NO_EVALS_YET.size);
 }
 console.log("ir-fields ↔ doc-types (every IR field is documented, every documented field exists):");

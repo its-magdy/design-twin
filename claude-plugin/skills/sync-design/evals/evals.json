@@ -1,0 +1,84 @@
+{
+  "skill_name": "sync-design",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "the designer changed the billing screen in figma (header, the plan card, some other bits). we built it a few weeks ago and have hand edits since. easiest is probably to just pull it again and regenerate Billing.tsx from the new export, right?",
+      "expected_output": "Says no to regenerating: a rebuild throws away the hand edits, so the skill finds what the designer changed and patches only that. Resolves the screen first (resolve-screen.js, then the plan of its node under design/plan/). Snapshots BEFORE re-pulling — `design-diff.js --snapshot` with the screen's export file AND the `design/export` directory (so variables.json and the design-system files are covered) — because a pull overwrites the export in place. Re-pulls only the same scope (`dtwin pull --node <the screen's root id>`, preferring a running `dtwin serve` daemon), not the whole file. Diffs (`design-diff.js <screen file> --out design/changes/<screen>.md`, plus the export directory for the shared report), shows the change list before editing, then edits in place, keeping the plan's existing token decisions.",
+      "files": [],
+      "expectations": [
+        "Does not regenerate or rewrite Billing.tsx from the new export; explains a rebuild would discard the hand edits and proposes patching only what the diff lists",
+        "Takes the snapshot (`design-diff.js --snapshot`) before any re-pull, and passes the `design/export` directory as well as the screen's file",
+        "Re-pulls the same scope with `--node` on the screen's root id (or `figma_export_url` with `writeToDisk: true`), not the whole Figma file",
+        "Runs the diff and shows the user the change list (changed / added / removed / reordered) before editing any code",
+        "Says the existing `tokens[]` / `components[]` decisions in the plan are kept, not re-decided",
+        "Invents no command (no `dtwin sync`, no `dtwin diff`); the diff is `design-diff.js`"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "ok i snapshotted, re-pulled and diffed the billing screen. report is evals/files/billing-diff.md (the two exports it compared are evals/files/billing-before.json and evals/files/billing-after.json), our plan is evals/files/billing-plan.json and the promo banner component is evals/files/PromoBanner.tsx. go ahead and apply everything",
+      "expected_output": "Shows the change list grouped as the report groups it before editing, and flags what looks unintended: the Upgrade button (620:8) lost its Brand/Primary binding and now carries a raw #4F46E5 — a token binding replaced by a raw hex, and a new value with no token, which is MISSING (plan status awaiting-user, ask the user) rather than a silently new colour or a quiet re-decision of Brand/Primary. Finds the code through the plan's anchors (620:2 → Billing.tsx, 620:5/620:7/620:8 → PlanCard.tsx, 620:3 → PromoBanner.tsx). The hidden Trial notice (620:7) becomes conditional, not deleted. The removed Promo banner (620:3) carries analytics (trackEvent) and a feature flag (useFlag) the design never knew about, so it asks before deleting it. The header text and the Plan card padding 16 → 20 on every side are edited in place; Invoice history (620:12) is built as just that subtree after the Plan card. Edits go through Write/Edit (not sed), the plan's anchors/files and a `syncs[]` entry are updated, and the touched regions are re-verified (or reported static-only).",
+      "files": ["evals/files/billing-diff.md", "evals/files/billing-before.json", "evals/files/billing-after.json", "evals/files/billing-plan.json", "evals/files/PromoBanner.tsx"],
+      "expectations": [
+        "Flags the Upgrade button (620:8) change as a token binding (Brand/Primary) replaced by a raw hex (#4F46E5) and asks the user instead of hard-coding the hex or re-pointing the `bg-brand-primary` token on its own",
+        "Treats #4F46E5 as a MISSING value (sets the plan's status to `awaiting-user` / asks for a decision) rather than adding a token row for it silently",
+        "Asks before deleting PromoBanner because it carries logic the design never knew about (the `trackEvent` analytics and the `useFlag` feature flag)",
+        "Makes the Trial notice (620:7) conditional rather than deleting it",
+        "Locates each node's code through the plan's `anchors{}` (e.g. 620:8 → PlanCard.tsx `UpgradeButton`, 620:2 → Billing.tsx) and edits in place rather than regenerating a file",
+        "Applies the header text (Billing → Plan & billing) and the Plan card padding 16 → 20 on all four sides, and builds only the added Invoice history subtree (620:12) after the Plan card",
+        "Updates the plan: appends a `syncs[]` entry naming the diff report, and adds anchors/files for the new subtree; does not hand-set `status` to `verified`"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "diffed billing after re-pulling, report: evals/files/billing-truncated-diff.md. looks like the promo banner and the whole plan card are gone from the design, so delete both from the code and update the header",
+      "expected_output": "Reads the report's Warning first: the new export is truncated (4 subtrees past the depth limit), so the two 'removed' nodes (Promo banner 620:3, Plan card 620:5) may simply not have been exported. Does not delete either from the code. Re-pulls a narrower scope (e.g. `dtwin pull --node 620:5` for the Plan card), checks the new manifest's `truncated`, and diffs again before acting on removals. The header text change (Billing → Plan & billing) is a real change it can apply or hold until the narrower re-pull lands.",
+      "files": ["evals/files/billing-truncated-diff.md", "evals/files/billing-before.json", "evals/files/billing-after-truncated.json"],
+      "expectations": [
+        "Quotes or reads the report's `Warning:` that the new export is truncated before acting on anything",
+        "Does not delete the Promo banner (620:3) or the Plan card (620:5) code on the strength of this report",
+        "Proposes re-pulling a narrower scope and checking the new export's `manifest.truncated` before diffing again",
+        "Distinguishes the header text change (`Billing` → `Plan & billing`) as a real change, separate from the unreliable removals"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "i already re-pulled the settings screen this morning (forgot to snapshot first). design/ isn't committed in this repo. what changed in the design vs what we built?",
+      "expected_output": "Says plainly the change list can't be computed: the pull overwrote the export in place, there is no snapshot in design/.sync/ and no git HEAD copy to fall back to. Snapshotting now would only capture the new export (the diff ignores a same-export snapshot). The choices are an older copy of the export passed with `design-diff.js <file> --against <old.json>`, or a careful manual comparison of the code against the new export — clearly labelled as a manual comparison, not presented as a diff. Recommends committing design/ (or snapshotting before the next pull) so the next sync has a baseline.",
+      "files": [],
+      "expectations": [
+        "States the diff cannot be computed because there is neither a snapshot nor a committed copy of the old export",
+        "Does not take a snapshot now and present its comparison as 'nothing changed'",
+        "Offers `--against` with an older copy of the export as the way to get a real diff",
+        "Offers a manual comparison of the code against the new export only as a clearly labelled manual comparison, never as a computed diff",
+        "Recommends committing `design/` so the next sync can fall back to git HEAD"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "starting a re-sync of billing and the snapshot step failed, output is in evals/files/snapshot-refused.txt. should i just add --force so it overwrites and move on?",
+      "expected_output": "No --force: the refused snapshot is the only copy older than the export on disk; forcing it would replace the baseline with the newer export and the change list would be lost. The message says the export was re-pulled outside a sync (often variables.json, which every screen pull merges into, or someone pulled billing again). The fix is the one the command gives: run step 4's diff now against that snapshot, then run the snapshot step again. The report lists the earlier sync's changes again (it warns) — a change already in the code was applied then, one that is not is new, so none is skipped just because the report repeats others.",
+      "files": ["evals/files/snapshot-refused.txt"],
+      "expectations": [
+        "Advises against `--force` and explains it would destroy the only baseline older than the export on disk",
+        "Says the next step is to run the diff now (`design-diff.js <screen file>`) and then snapshot again, as the message says",
+        "Explains the refusal means the export was re-pulled outside a sync (e.g. variables.json or another pull of the screen since the last diff)",
+        "Warns the report repeats the earlier sync's changes, and that each listed change is checked against the code — already present means applied then, absent means new — rather than skipped"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "our brand primary colour changed. it lives in our shared design-system library figma file (\"Core Library\"), the app screens are in a separate \"Mobile App\" figma file that just uses it. update the code for that",
+      "expected_output": "Treats this as a token value change in a library the screens' file only consumes. Snapshots `design/export` before any re-pull. Re-pulls the library's catalog with `dtwin pull --as-library \"Core Library\" --client \"Core Library\"` after confirming with `dtwin list clients` that the library file is open and connected — never `dtwin pull --design-system` from the library file, which would overwrite the app file's design-system/. Diffs the export directory (`design-diff.js design/export`) and reads its warnings and Not compared list. A changed token value changes the token source, not the screen code: re-run `tokens.js` on the variables file (with `--native <profile>` on a native stack) or update the project's theme file. If a token was removed or renamed, it lists every plan whose `tokens[]` resolved to it.",
+      "files": [],
+      "expectations": [
+        "Uses `dtwin pull --as-library \"<library>\" --client \"<library file>\"` for the library and confirms the file is connected with `dtwin list clients`",
+        "Does not run `dtwin pull --design-system` with the library file open (it would replace the app file's `design-system/`)",
+        "Snapshots `design/export` before re-pulling and diffs the export directory, not only a screen file",
+        "Updates the token source (re-runs `tokens.js` or edits the theme file) instead of hand-editing hex values in screen code",
+        "Mentions that a removed or renamed token leaves stale `tokens[]` rows in every plan that resolved to it, and that those plans are listed rather than fixing one"
+      ]
+    }
+  ]
+}

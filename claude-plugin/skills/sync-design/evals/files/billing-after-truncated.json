@@ -1,0 +1,52 @@
+{
+  "name": "Billing",
+  "id": "620:1",
+  "exportedAt": "2026-12-01T15:30:00.000Z",
+  "manifest": {
+    "nodes": 3,
+    "assetsFailed": 0,
+    "assetsSkipped": 0,
+    "truncated": 4,
+    "warnings": []
+  },
+  "tree": {
+    "id": "620:1",
+    "name": "Billing",
+    "type": "FRAME",
+    "box": {
+      "w": 390,
+      "h": 844,
+      "x": 0,
+      "y": 0
+    },
+    "layout": {
+      "display": "flex",
+      "direction": "column",
+      "gap": 16,
+      "padding": [
+        24,
+        16,
+        24,
+        16
+      ]
+    },
+    "children": [
+      {
+        "id": "620:2",
+        "name": "Header",
+        "type": "TEXT",
+        "text": "Plan & billing",
+        "font": {
+          "size": 24,
+          "weight": 600
+        },
+        "widthMode": "hug",
+        "heightMode": "hug",
+        "box": {
+          "w": 90,
+          "h": 32
+        }
+      }
+    ]
+  }
+}
