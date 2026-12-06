@@ -6597,8 +6597,13 @@
   var TITLE_VISIT_CAP = 5e3;
   var TitleCapReached = class extends Error {
   };
+  var TitleListingSpent = class extends Error {
+  };
   function spend(b, fresh) {
-    if (b.listing && b.listing.spent) return false;
+    if (b.listing && b.listing.spent) {
+      if (!b.soft) throw new TitleListingSpent();
+      return false;
+    }
     if (++b.visits > b.cap) {
       if (!b.soft) throw new TitleCapReached();
       b.capped = true;
@@ -6606,6 +6611,7 @@
     }
     if (fresh && b.listing && ++b.listing.reads > b.listing.cap) {
       b.listing.spent = true;
+      if (!b.soft) throw new TitleListingSpent();
       return false;
     }
     return true;
@@ -6643,8 +6649,8 @@
     const ref2 = { budget: { visits: 0, cap: TITLE_VISIT_CAP } };
     return { root: liveWalkNode(node, ref2), ref: ref2 };
   }
-  function titleOf(w) {
-    w.ref.budget = { visits: 1, cap: TITLE_VISIT_CAP };
+  function titleOf(w, listing) {
+    w.ref.budget = listing ? { visits: 1, cap: TITLE_VISIT_CAP, listing } : { visits: 1, cap: TITLE_VISIT_CAP };
     try {
       return deriveTitle(w.root);
     } catch (e) {
@@ -6696,6 +6702,44 @@
       if (picked.length) row.distinctTexts = picked;
     });
     return [];
+  }
+  function newCollisionBudgets(capTitles) {
+    const b = { distinct: { reads: 0, cap: DISTINCT_TEXT_LISTING_READS }, noDistinct: [], noTitle: [] };
+    return capTitles ? { ...b, titles: { reads: 0, cap: TITLE_LISTING_READS } } : b;
+  }
+  var TITLE_LISTING_READS = 2e4;
+  function tellCollisionsApart(rows, nodes, b, sink, note) {
+    for (const g of collisionGroups(rows)) {
+      const walks = /* @__PURE__ */ new Map();
+      for (const row of g) {
+        const nd = nodes.find((k) => k.id === row.id);
+        if (!nd) continue;
+        const w = rowWalk(nd);
+        walks.set(row.id, w);
+        if (b.titles && b.titles.spent) {
+          b.noTitle.push(row.id);
+          continue;
+        }
+        try {
+          const t = titleOf(w, b.titles);
+          if (t) row.title = t;
+        } catch (e) {
+          if (e instanceof TitleListingSpent) {
+            b.noTitle.push(row.id);
+            continue;
+          }
+          if (!(e instanceof TitleCapReached)) throw e;
+          sink("no title for '" + row.name + "' (" + row.id + "): more than " + TITLE_VISIT_CAP + " nodes to search");
+        }
+      }
+      if (!titlesTellApart(g)) b.noDistinct.push(...addDistinctTexts(g, walks, b.distinct, sink));
+      sink(note(g));
+    }
+  }
+  var someIds = (ids) => ids.length + " row(s) (" + ids.slice(0, 6).join(", ") + (ids.length > 6 ? ", \u2026" : "") + ")";
+  function skippedNotes(b, sink) {
+    if (b.noTitle.length) sink("`title` skipped for " + someIds(b.noTitle) + ": the listing's budget of " + TITLE_LISTING_READS + " node reads for titles ran out \u2014 `dtwin list children <page id>` titles them");
+    if (b.noDistinct.length) sink("`distinctTexts` skipped for " + someIds(b.noDistinct) + ": the listing's budget of " + DISTINCT_TEXT_LISTING_READS + " node reads ran out, and a group with a row not read in full gets none");
   }
   async function loadPageSafely(page, sink, what) {
     if (typeof page.loadAsync !== "function") return false;
@@ -6900,6 +6944,7 @@
     const currentId = figma.currentPage && figma.currentPage.id;
     const pages = [];
     let frameCount = 0;
+    const budgets = newCollisionBudgets(true);
     if (depth >= 2) {
       await Promise.all(roots.map((p) => loadPageSafely(p, sink, "\u2014 its frames may be missing")));
     }
@@ -6914,12 +6959,19 @@
           continue;
         }
         const frames = children.filter((nd) => TOP_LEVEL_TYPES.has(nd.type)).map(summarize);
-        for (const g of collisionGroups(frames)) sink("page '" + page.name + "': " + collisionNote(g, "frames", "`childCount`"));
+        tellCollisionsApart(
+          frames,
+          children,
+          budgets,
+          sink,
+          (g) => "page '" + page.name + "': " + collisionNote(g, "frames", "`title`/`childCount`/`distinctTexts`")
+        );
         frameCount += frames.length;
         entry.frames = frames;
       }
       pages.push(entry);
     }
+    skippedNotes(budgets, sink);
     return {
       exportedAt: exportedAt(),
       file: figma.root.name,
@@ -6954,27 +7006,9 @@
       if (c.childCount !== void 0) c.hasChildren = c.childCount > 0;
       children.push(c);
     }
-    const listing = { reads: 0, cap: DISTINCT_TEXT_LISTING_READS };
-    const noDistinct = [];
-    for (const g of collisionGroups(children)) {
-      const walks = /* @__PURE__ */ new Map();
-      for (const row of g) {
-        const nd = kids.find((k) => k.id === row.id);
-        if (!nd) continue;
-        const w = rowWalk(nd);
-        walks.set(row.id, w);
-        try {
-          const t = titleOf(w);
-          if (t) row.title = t;
-        } catch (e) {
-          if (!(e instanceof TitleCapReached)) throw e;
-          sink("no title for '" + row.name + "' (" + row.id + "): more than " + TITLE_VISIT_CAP + " nodes to search");
-        }
-      }
-      if (!titlesTellApart(g)) noDistinct.push(...addDistinctTexts(g, walks, listing, sink));
-      sink(collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"));
-    }
-    if (noDistinct.length) sink("`distinctTexts` skipped for " + noDistinct.length + " row(s) (" + noDistinct.slice(0, 6).join(", ") + (noDistinct.length > 6 ? ", \u2026" : "") + "): the listing's budget of " + DISTINCT_TEXT_LISTING_READS + " node reads ran out, and a group with a row not read in full gets none");
+    const budgets = newCollisionBudgets(false);
+    tellCollisionsApart(children, kids, budgets, sink, (g) => collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"));
+    skippedNotes(budgets, sink);
     return {
       exportedAt: exportedAt(),
       id: node.id,

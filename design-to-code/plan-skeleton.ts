@@ -10,7 +10,9 @@
 //   tokens[]      one row per bound NAME, carrying the Figma KEY it resolves to in the screen's own
 //                 .vars.json. The design-system definition is matched by key; by name only as a labelled
 //                 fallback — a name match with a different value is exactly the `Space 4` 24-vs-16 trap.
-//                 A token bound only by hidden layers is pre-marked `verdict:"hidden-only"`.
+//                 A token bound only by hidden layers is pre-marked `verdict:"hidden-only"`. A screen with no
+//                 .vars.json at all (a missing file, not an empty one) takes a bound name's value from the design
+//                 system by name, keyless and with a note saying so.
 //   components[]  every VISIBLE instance (hidden layers are not built, so they are not planned) with its
 //                 identity: the catalog entry it matches — by key, or by the name+prop-signature matcher
 //                 (component-match.ts) when a duplicated file re-keyed everything. Component identity
@@ -48,7 +50,7 @@ import { gatePrefill, mergeGate, screenAudit } from "./audit-gate.ts";
 import { isJsonObject } from "./types.ts";
 import { isScreenDoc, screenExportOf, screenRoots } from "./export-shape.ts";
 import { isComponentsCatalog, isTokensDoc, parsePlan } from "./doc-guards.ts";
-import { pagesRootOfScreen, readExportIndex } from "../bridge/src/export-reader.ts";
+import { pagesRootOfScreen, readExportIndex, screenSiblingFile } from "../bridge/src/export-reader.ts";
 import type { DocGuard } from "../bridge/src/read-json.ts";
 import { anyJson, readJson } from "../bridge/src/read-json.ts";
 import { isCodeConnectMap } from "./map-validate-core.ts";
@@ -86,6 +88,12 @@ const USAGE = [
   "  You fill in: codeToken, mapModule, verdict, decision, route, deviations[] (and files[], architecture,",
   "  verification as you build).",
   "",
+  "  <screen.vars.json>   the screen's variable slice, beside it. A file that does not exist is allowed (a",
+  "                       screen that binds no variables, or a pull that wrote none): it is read as no screen",
+  "                       variables — a bound token then takes the design system's variable of its name, keyless",
+  "                       and noted (designSystem.agrees null: not compared) — and stderr says so. One that is",
+  "                       there but unreadable is refused (exit 1), and so is a missing path while the screen's",
+  "                       own <stem>.vars.json exists, or whose directory does not exist (a mistyped path).",
   "  <design-system dir>  design/export/design-system (tokens.json, components.local.json), or a library",
   "                       export's design/export/libraries/<dir> (its catalog is components.json). A missing",
   "                       directory is allowed (single-screen pull): values then come from the screen's",
@@ -228,7 +236,11 @@ function buildTokens(doc: ScreenDoc | null | undefined, vars: TokensDoc | null |
       row.note = `${cands.length} variables in this screen's .vars.json are named '${name}'` +
         (new Set(vals.map((x) => JSON.stringify(x.value))).size > 1 ? " WITH DIFFERENT VALUES — decide which one the design means before mapping it" : " (same value) — either key describes it");
     }
-    if (!v) row.note = `'${name}' is bound on the frame but not defined in the screen's .vars.json — re-pull the screen`;
+    if (!v) {
+      row.note = vars
+        ? `'${name}' is bound on the frame but not defined in the screen's .vars.json — re-pull the screen`
+        : `'${name}' is bound on the frame, but this screen has no .vars.json and ${ds ? "the design system does not define it" : "no design system was given"} — re-pull the screen`;
+    }
     // Design-system definition: by KEY; a name-only match is a labelled fallback, never silently the value.
     let dv: Variable | null = null, how: "key" | "name" | null = null;
     for (const c of cands) {
@@ -243,7 +255,18 @@ function buildTokens(doc: ScreenDoc | null | undefined, vars: TokensDoc | null |
     }
     if (dv && how) {
       const dr = dsResolve(dv);
-      row.designSystem = { match: how, key: dv.key || null, value: dr.value, agrees: JSON.stringify(dr.value) === JSON.stringify(r.value) };
+      if (!vars) {
+        // No .vars.json at all (not one that lacks this name): the design system's variable of that NAME is the only
+        // definition there is, so the row takes it — labelled, and with no key of its own, since nothing ties it by key.
+        row.collection = dv.collection ?? null; row.kind = kindOf(dv, fields); row.value = dr.value;
+        if (dr.mode !== undefined) row.mode = dr.mode;
+        if (dr.via) row.aliasOf = dr.via;
+        const many = named && named.length > 1 ? ` (${named.length} design-system variables share this name — the first is shown; check it)` : "";
+        row.note = `'${name}' is bound on the frame and this screen has no .vars.json — its value is the design system's variable of that NAME${many}, unconfirmed by key: re-pull the screen to confirm it`;
+      }
+      row.designSystem = { match: how, key: dv.key || null, value: dr.value,
+        // no .vars.json: the row's value IS this one, so nothing was compared — null, never a self-agreeing true
+        agrees: vars ? JSON.stringify(dr.value) === JSON.stringify(r.value) : null };
     } else row.designSystem = null;
     row.codeToken = null;
     if (!u.visible) {
@@ -583,11 +606,21 @@ export function main(argv: string[]): number {
   if (positionals.length !== 3 || screenFile === undefined || varsFile === undefined || dsDir === undefined || [out, mapFlag, route, ...seedFiles].some((v) => v === "")) { console.error(USAGE); return 2; }
   const screen = readJson(screenFile, isScreenDoc);
   if (!("doc" in screen)) return cannotRead("the screen JSON", screenFile, screen.error);
+  // Only ABSENCE is tolerated (a screen that binds no variables, a page-walk row, an older or hand-copied export): a
+  // vars file that is there but unreadable or not a variables doc is refused, as before.
   const varsRead = readJson(varsFile, isTokensDoc);
-  if (!("doc" in varsRead)) return cannotRead("the screen's variables", varsFile, varsRead.error);
-  const doc = screen.doc, vars = varsRead.doc;
+  if (!("doc" in varsRead) && !varsRead.missing) return cannotRead("the screen's variables", varsFile, varsRead.error);
+  if (!("doc" in varsRead)) {
+    // …but a mistyped path is not absence: the screen's own slice is there under another name, or the directory is not.
+    const sibling = screenSiblingFile(screenFile, "vars");
+    if (path.resolve(sibling) !== path.resolve(varsFile) && fs.existsSync(sibling)) return cannotRead("the screen's variables", varsFile, `does not exist — did you mean ${sibling}?`);
+    const dir = path.dirname(path.resolve(varsFile));
+    if (!fs.existsSync(dir)) return cannotRead("the screen's variables", varsFile, `does not exist, nor does its directory ${dir} — check the path`);
+  }
+  const doc = screen.doc, vars = "doc" in varsRead ? varsRead.doc : null;
+  if (!vars) console.error(`plan-skeleton: no screen variables file at ${varsFile} — treated as none: a bound token takes the design system's variable of its name (keyless, with a note), else its value is null; re-pull the screen to get its .vars.json`);
   const hasDs = dsDir && fs.existsSync(dsDir) && fs.statSync(dsDir).isDirectory();
-  if (!hasDs) console.error(`plan-skeleton: no design-system directory at ${dsDir} — token values come from the screen's own .vars.json, and no catalog match was attempted (components[].catalog is null)`);
+  if (!hasDs) console.error(`plan-skeleton: no design-system directory at ${dsDir} — token values come from ${vars ? "the screen's own .vars.json" : "nowhere (no .vars.json either: bound tokens' values are null)"}, and no catalog match was attempted (components[].catalog is null)`);
   // A split file that is absent is fine (a partial design system); one that is there but broken is not. Either layout
   // (design-system-dir.ts designSystemFiles): a --as-library export's catalog is its components.json.
   const optional = <T,>(file: string, guard: DocGuard<T>): { doc: T | null } | { error: string } => {

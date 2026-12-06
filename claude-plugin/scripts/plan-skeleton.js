@@ -1700,6 +1700,9 @@ var isPageIndex = /* @__PURE__ */ Object.assign(
   (x) => isRecord(x) && isRowList(x.layers),
   { expected: "a page index (pages/<Page>/index.json): an object with a `layers` array of {id, name, file}" }
 );
+function screenSiblingFile(screenFile, kind) {
+  return screenFile.replace(/\.json$/i, "") + "." + kind + ".json";
+}
 var rootIndexFile = (exportRoot) => path9.join(exportRoot, PAGES, INDEX);
 function pagesRootOfScreen(screenFile) {
   const pages = path9.dirname(path9.dirname(path9.resolve(screenFile)));
@@ -2378,6 +2381,12 @@ var USAGE = [
   "  You fill in: codeToken, mapModule, verdict, decision, route, deviations[] (and files[], architecture,",
   "  verification as you build).",
   "",
+  "  <screen.vars.json>   the screen's variable slice, beside it. A file that does not exist is allowed (a",
+  "                       screen that binds no variables, or a pull that wrote none): it is read as no screen",
+  "                       variables \u2014 a bound token then takes the design system's variable of its name, keyless",
+  "                       and noted (designSystem.agrees null: not compared) \u2014 and stderr says so. One that is",
+  "                       there but unreadable is refused (exit 1), and so is a missing path while the screen's",
+  "                       own <stem>.vars.json exists, or whose directory does not exist (a mistyped path).",
   "  <design-system dir>  design/export/design-system (tokens.json, components.local.json), or a library",
   "                       export's design/export/libraries/<dir> (its catalog is components.json). A missing",
   "                       directory is allowed (single-screen pull): values then come from the screen's",
@@ -2491,7 +2500,9 @@ function buildTokens(doc, vars, ds, resolvedModes) {
       row.keyCandidates = vals;
       row.note = `${cands.length} variables in this screen's .vars.json are named '${name}'` + (new Set(vals.map((x) => JSON.stringify(x.value))).size > 1 ? " WITH DIFFERENT VALUES \u2014 decide which one the design means before mapping it" : " (same value) \u2014 either key describes it");
     }
-    if (!v) row.note = `'${name}' is bound on the frame but not defined in the screen's .vars.json \u2014 re-pull the screen`;
+    if (!v) {
+      row.note = vars ? `'${name}' is bound on the frame but not defined in the screen's .vars.json \u2014 re-pull the screen` : `'${name}' is bound on the frame, but this screen has no .vars.json and ${ds ? "the design system does not define it" : "no design system was given"} \u2014 re-pull the screen`;
+    }
     let dv = null, how = null;
     for (const c of cands) {
       const hit = c.key ? dsByKey.get(c.key) : void 0;
@@ -2509,7 +2520,22 @@ function buildTokens(doc, vars, ds, resolvedModes) {
     }
     if (dv && how) {
       const dr = dsResolve(dv);
-      row.designSystem = { match: how, key: dv.key || null, value: dr.value, agrees: JSON.stringify(dr.value) === JSON.stringify(r.value) };
+      if (!vars) {
+        row.collection = dv.collection ?? null;
+        row.kind = kindOf(dv, fields);
+        row.value = dr.value;
+        if (dr.mode !== void 0) row.mode = dr.mode;
+        if (dr.via) row.aliasOf = dr.via;
+        const many = named && named.length > 1 ? ` (${named.length} design-system variables share this name \u2014 the first is shown; check it)` : "";
+        row.note = `'${name}' is bound on the frame and this screen has no .vars.json \u2014 its value is the design system's variable of that NAME${many}, unconfirmed by key: re-pull the screen to confirm it`;
+      }
+      row.designSystem = {
+        match: how,
+        key: dv.key || null,
+        value: dr.value,
+        // no .vars.json: the row's value IS this one, so nothing was compared — null, never a self-agreeing true
+        agrees: vars ? JSON.stringify(dr.value) === JSON.stringify(r.value) : null
+      };
     } else row.designSystem = null;
     row.codeToken = null;
     if (!u.visible) {
@@ -2797,10 +2823,17 @@ function main(argv) {
   const screen = readJson(screenFile, isScreenDoc);
   if (!("doc" in screen)) return cannotRead("the screen JSON", screenFile, screen.error);
   const varsRead = readJson(varsFile, isTokensDoc);
-  if (!("doc" in varsRead)) return cannotRead("the screen's variables", varsFile, varsRead.error);
-  const doc = screen.doc, vars = varsRead.doc;
+  if (!("doc" in varsRead) && !varsRead.missing) return cannotRead("the screen's variables", varsFile, varsRead.error);
+  if (!("doc" in varsRead)) {
+    const sibling = screenSiblingFile(screenFile, "vars");
+    if (path12.resolve(sibling) !== path12.resolve(varsFile) && fs13.existsSync(sibling)) return cannotRead("the screen's variables", varsFile, `does not exist \u2014 did you mean ${sibling}?`);
+    const dir = path12.dirname(path12.resolve(varsFile));
+    if (!fs13.existsSync(dir)) return cannotRead("the screen's variables", varsFile, `does not exist, nor does its directory ${dir} \u2014 check the path`);
+  }
+  const doc = screen.doc, vars = "doc" in varsRead ? varsRead.doc : null;
+  if (!vars) console.error(`plan-skeleton: no screen variables file at ${varsFile} \u2014 treated as none: a bound token takes the design system's variable of its name (keyless, with a note), else its value is null; re-pull the screen to get its .vars.json`);
   const hasDs = dsDir && fs13.existsSync(dsDir) && fs13.statSync(dsDir).isDirectory();
-  if (!hasDs) console.error(`plan-skeleton: no design-system directory at ${dsDir} \u2014 token values come from the screen's own .vars.json, and no catalog match was attempted (components[].catalog is null)`);
+  if (!hasDs) console.error(`plan-skeleton: no design-system directory at ${dsDir} \u2014 token values come from ${vars ? "the screen's own .vars.json" : "nowhere (no .vars.json either: bound tokens' values are null)"}, and no catalog match was attempted (components[].catalog is null)`);
   const optional = (file, guard) => {
     if (!hasDs) return { doc: null };
     const r = readJson(file, guard);

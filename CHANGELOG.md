@@ -15,6 +15,8 @@ list of merged PRs.
   same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes the
   traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is
   computed rather than claimed).
+- `dtwin list` (and `figma_list_pages`) now tells apart top-level frames that share name and size, as
+  `dtwin list children` does: each gets a `title`, plus `distinctTexts` when the titles match too.
 
 ### Fixed
 
@@ -24,6 +26,8 @@ list of merged PRs.
 - build-screen's web profiles now say exactly how to set type: line height on every text element (in rem for px
   values; Figma's auto is `leading-[normal]`, since Tailwind's `leading-normal` is 1.5), and how to apply a font
   family in Tailwind without it being read as a font weight.
+- `plan-skeleton` now plans a screen that has no `.vars.json` beside it instead of refusing it: bound tokens take the
+  design system's variable of the same name (keyless, with a note), and stderr says the file was missing.
 
 ## [0.2.0] - 2026-12-01
 
