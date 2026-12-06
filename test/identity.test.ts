@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { cliRunner } from "./cli-runner.ts";
 import type { CliOpts, CliResult } from "./cli-runner.ts";
-import { main as tokensMain } from "../design-to-code/tokens.ts";
+import { main as tokensMain, toCSS } from "../design-to-code/tokens.ts";
 import { main as crossCheckMain } from "../design-to-code/cross-check.ts";
 import { main as mapBootstrapMain } from "../design-to-code/map-bootstrap.ts";
 import { main as mapValidateMain } from "../design-to-code/map-validate.ts";
@@ -22,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { ok, report } from "./assert.ts";
 import { must } from "./fixtures.ts";
 import type {
-  VariablesDoc, Variable, VariableConflict, ComponentsCatalog, ComponentPropDef, IrNode, CrossCheckReport,
+  VariablesDoc, Variable, VariableCollection, VariableConflict, ComponentsCatalog, ComponentPropDef, IrNode, CrossCheckReport,
   ComponentProposal, CodeConnectMap, CrossCheckCoverage,
 } from "../design-to-code/types.ts";
 import type { MergedVariablesDoc } from "../bridge/src/variables-merge.ts";
@@ -124,18 +124,21 @@ console.log("tokens.js on the merged variables.json:");
 // `{aliasOf}` text, and the Local alias then pointed at the Lib colour).
 console.log("tokens.js — same-named aliases are compared by the variable they mean:");
 {
+  const LIB_LOCAL: VariableCollection[] = [
+    { name: "Lib", modes: ["Mode 1"], default: "Mode 1", theming: false },
+    { name: "Local", modes: ["Mode 1"], default: "Mode 1", theming: false },
+  ];
+  const row = (name: string, collection: string, key: string, value: Variable["values"][string]): Variable =>
+    ({ name, type: "COLOR", tier: "primitive", collection, key, values: { "Mode 1": value } });
   const aliasDoc = (localBlue: string): VariablesDoc => ({
-    collections: [
-      { name: "Lib", modes: ["Mode 1"], default: "Mode 1", theming: false },
-      { name: "Local", modes: ["Mode 1"], default: "Mode 1", theming: false },
-    ],
+    collections: LIB_LOCAL,
     variables: [
-      { name: "Blue/600", type: "COLOR", collection: "Lib", key: "aaaa1111aaaa1111", values: { "Mode 1": "#2563eb" } },
-      { name: "Blue/600", type: "COLOR", collection: "Local", key: "bbbb2222bbbb2222", values: { "Mode 1": localBlue } },
-      { name: "Brand/Primary", type: "COLOR", collection: "Lib", key: "cccc3333cccc3333", values: { "Mode 1": { aliasOf: "Blue/600" } } },
-      { name: "Brand/Primary", type: "COLOR", collection: "Local", key: "dddd4444dddd4444", values: { "Mode 1": { aliasOf: "Blue/600" } } },
+      row("Blue/600", "Lib", "aaaa1111aaaa1111", "#2563eb"),
+      row("Blue/600", "Local", "bbbb2222bbbb2222", localBlue),
+      row("Brand/Primary", "Lib", "cccc3333cccc3333", { aliasOf: "Blue/600" }),
+      row("Brand/Primary", "Local", "dddd4444dddd4444", { aliasOf: "Blue/600" }),
     ],
-  }) as VariablesDoc;
+  });
   const run = (doc: VariablesDoc) => {
     const dir = tmp(); fs.writeFileSync(path.join(dir, "v.json"), JSON.stringify(doc));
     const r = node("tokens.ts", [path.join(dir, "v.json"), dir, "--web", "tailwind"]);
@@ -155,6 +158,31 @@ console.log("tokens.js — same-named aliases are compared by the variable they 
       && (same.theme.match(/--color-figma-brand-primary(-[a-z0-9]+)?: /g) || []).length === 1
       && /--color-figma-brand-primary: var\(--color-figma-blue-600\);/.test(same.theme)
       && /'Brand\/Primary' but resolve identically/.test(same.r.stderr || ""));
+
+  // Two identical copies of an alias cycle (A -> B -> A in each collection) fold, as they did when values were
+  // compared as text; the comparison must not recurse forever.
+  const cyc = toCSS({ collections: LIB_LOCAL, variables: [
+    row("A", "Lib", "a1a1a1a1a1a1a1a1", { aliasOf: "B" }), row("B", "Lib", "b1b1b1b1b1b1b1b1", { aliasOf: "A" }),
+    row("A", "Local", "a2a2a2a2a2a2a2a2", { aliasOf: "B" }), row("B", "Local", "b2b2b2b2b2b2b2b2", { aliasOf: "A" }),
+  ] });
+  ok("identical copies of an alias cycle fold to one declaration each (and the comparison terminates)",
+    (cyc.match(/^ {2}--A(-[a-z0-9]+)?: /gm) || []).length === 1 && (cyc.match(/^ {2}--B(-[a-z0-9]+)?: /gm) || []).length === 1);
+
+  // A library chain duplicated name for name in a local collection: each pair is compared once, not once per
+  // mode per hop (that was (modes+1)^depth — 27 s at depth 15, 2 modes).
+  const modes = ["M0", "M1", "M2", "M3"], depth = 60;
+  const chain: Variable[] = [];
+  for (const [ci, c] of ["Lib", "Local"].entries()) {
+    for (let i = 0; i <= depth; i++) {
+      const values = Object.fromEntries(modes.map((m) => [m, i === depth ? "#112233" : { aliasOf: "L" + (i + 1) }]));
+      chain.push({ name: "L" + i, type: "COLOR", tier: "primitive", collection: c, key: (ci ? "b" : "a") + String(i).padStart(15, "0"), values });
+    }
+  }
+  const t0 = performance.now();
+  const chainCss = toCSS({ collections: ["Lib", "Local"].map((name) => ({ name, modes, default: "M0", theming: false })), variables: chain });
+  const ms = performance.now() - t0;
+  ok(`a ${depth}-hop alias chain duplicated in two collections folds once per name, in well under a second (${Math.round(ms)} ms)`,
+    ms < 1000 && (chainCss.match(/^ {2}--L0(-[a-z0-9]+)?: /gm) || []).length === 1);
 }
 
 // ------------------------------------------------------------------ design-diff.ts

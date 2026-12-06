@@ -168,21 +168,36 @@ const suffixSlug = (s: string | null | undefined): string => String(s || "").toL
 // An alias is compared by the variable it MEANS, not by the name it spells: `Brand/Primary` -> `Blue/600` in
 // two collections that each have their own `Blue/600` points at two different variables (the duplicate-name
 // rule picks the referrer's own collection first), so the pair must not fold onto one declaration. Targets
-// that are themselves equivalent still fold — they share one identifier, so both aliases emit the same var().
-// `onPath` holds the pairs still being compared further up this alias chain; meeting one again is a cycle.
-function equivalentVars(a: Variable, b: Variable, collections: VariableCollection[] | undefined, resolver?: VariableResolver, onPath: Set<string> = new Set()): boolean {
+// that are themselves equivalent still fold: whichever one the emitted var() names, it holds the same value.
+//
+// Each pair is compared once. `memo` (one per planIds call) keeps settled answers; `assumed` holds the pairs of
+// the comparison in progress, which a revisit takes as equal (two identical copies of an alias cycle fold, as
+// they did when values were compared as text). That assumption only ever produces `true`, so any `false` is a
+// real difference and is kept at once; the `true`s are kept when the outermost comparison comes back true.
+interface EquivMemo { memo: Map<string, boolean>; assumed: Set<string> | null }
+function equivalentVars(a: Variable, b: Variable, collections: VariableCollection[] | undefined, resolver?: VariableResolver, ctx: EquivMemo = { memo: new Map(), assumed: null }): boolean {
   if (a.type !== b.type || JSON.stringify(a.extensions) !== JSON.stringify(b.extensions)) return false;
   const pair = identityOf(a) + "\u0001" + identityOf(b);
-  if (onPath.has(pair)) return false; // an alias cycle: never fold what cannot be resolved
-  onPath.add(pair);
-  try { return sameModeValues(a, b, collections, resolver, onPath); } finally { onPath.delete(pair); }
+  const known = ctx.memo.get(pair);
+  if (known !== undefined) return known;
+  if (ctx.assumed) {
+    if (ctx.assumed.has(pair)) return true;
+    ctx.assumed.add(pair);
+    const r = sameModeValues(a, b, collections, resolver, ctx);
+    if (!r) ctx.memo.set(pair, false);
+    return r;
+  }
+  const assumed = new Set([pair]);
+  const r = sameModeValues(a, b, collections, resolver, { memo: ctx.memo, assumed });
+  if (r) for (const p of assumed) ctx.memo.set(p, true); else ctx.memo.set(pair, false);
+  return r;
 }
-function sameModeValues(a: Variable, b: Variable, collections: VariableCollection[] | undefined, resolver: VariableResolver | undefined, onPath: Set<string>): boolean {
+function sameModeValues(a: Variable, b: Variable, collections: VariableCollection[] | undefined, resolver: VariableResolver | undefined, ctx: EquivMemo): boolean {
   const sameTarget = (x: string, y: string): boolean => {
     if (!resolver) return x === y;
     const tx = resolver.target(x, a), ty = resolver.target(y, b);
     if (!tx || !ty) return !tx && !ty && x === y; // both dangling under one name: the same var() either way
-    return tx === ty || identityOf(tx) === identityOf(ty) || (x === y && equivalentVars(tx, ty, collections, resolver, onPath));
+    return tx === ty || identityOf(tx) === identityOf(ty) || (x === y && equivalentVars(tx, ty, collections, resolver, ctx));
   };
   const sameHalf = (x: unknown, y: unknown): boolean =>
     isAlias(x) && isAlias(y) ? sameTarget(x.aliasOf, y.aliasOf) : !isAlias(x) && !isAlias(y) && JSON.stringify(x) === JSON.stringify(y);
@@ -227,13 +242,14 @@ function planIds(vars: readonly Variable[], idOf: (v: Variable) => string | null
   const ids = new Map<Variable, string>(), canonical = new Map<Variable, string>(), notes: CollisionNote[] = [];
   const taken = new Set(groups.keys());
   const resolver = variableResolver({ variables: vars, collections });
+  const memo = new Map<string, boolean>(); // equivalentVars: every pair compared once per plan
   for (const [id, list] of groups) {
     const byIdent = new Map<string, Variable>();
     for (const v of list) byIdent.set(identityOf(v), v); // the same variable read twice: last record
     const members = [...byIdent.values()];
     const clusters: [Variable, ...Variable[]][] = [];
     for (const v of members) {
-      const c = clusters.find((cl) => equivalentVars(cl[0], v, collections, resolver));
+      const c = clusters.find((cl) => equivalentVars(cl[0], v, collections, resolver, { memo, assumed: null }));
       if (c) c.push(v); else clusters.push([v]);
     }
     const onlyCluster = clusters.length === 1 ? clusters[0] : undefined;
