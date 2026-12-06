@@ -744,6 +744,10 @@ console.log("build-screen docs (quick keys + export docs):");
   check("…and the listing's read budgets: titles and distinctTexts each have one for the whole listing, a warning names the rows left without (README, extract, verbs help, MCP description)",
     /budget of 20000 node reads for the whole listing/.test(readme21) && /two budgets of 20000 node reads, one for titles and one for `distinctTexts`/.test(readme21) &&
     /The title searches have their own budget of 20000 for the whole listing in both commands/.test(readme21) &&
+    // `dtwin list`'s untitled frames: the page-scoped retry MAY title more (not when one page alone spends the budget), a screenshot for the rest
+    /`dtwin list children <page id>` may title more \(one page gets its own budget, but a page whose twins alone spend it titles no more\); `dtwin screenshot <id> --scale 0\.25` each one still untitled/.test(readme21) &&
+    /\(`list children <page id>` may title more, under its own budget; screenshot those still untitled\)/.test(extract21) &&
+    ![readme21, extract21].some((d) => /titles them/.test(d)) &&
     /one node-read budget for titles and one for\s+`distinctTexts`/.test(extract21) &&
     /Each has one read budget for the whole listing/.test(verbs21) && /a warning names the rows left without/.test(verbs21) &&
     /Titles and distinctTexts each have a read budget for the whole listing \(20000 node reads each\) — past them, a warning names the rows left without/.test(mcpDesc));

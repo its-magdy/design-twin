@@ -443,7 +443,9 @@ one warning per group ("page '…': N frames share name … — told apart by `t
 `dtwin list` does no recursion except this capped text walk of same-name, same-size frames: frames with no twin are
 never walked, and the walks share two budgets for the whole listing (all pages together) — 20000 node reads for
 titles and 20000 for `distinctTexts`, so at most about 40000. Past the title budget the remaining colliding frames
-get no `title`, and one warning names them (`dtwin list children <page id>` titles them under its own budget).
+get no `title`, and one warning names them. `dtwin list children <page id>` may title more (one page gets its own
+budget, but a page whose twins alone spend it titles no more); `dtwin screenshot <id> --scale 0.25` each one still
+untitled.
 (The flag spellings — `--whoami`, `--list-libraries`, `--list-pages`, `--list`, `--children`,
 `--screenshot` — are the same commands; the sections below are titled by flag.)
 

@@ -362,8 +362,9 @@ function tellCollisionsApart(rows: ReadonlyArray<NodeSummary>, nodes: ReadonlyAr
   }
 }
 const someIds = (ids: ReadonlyArray<string>): string => ids.length + " row(s) (" + ids.slice(0, 6).join(", ") + (ids.length > 6 ? ", …" : "") + ")";
-// `untitledHint`: what the caller's user can run instead — listPages' rows are titled by `dtwin list children
-// <page id>` (one page, its own budget); listChildren's are already in one, so it points at the rows themselves.
+// `untitledHint`: what the caller's user can run instead. listPages: `dtwin list children <page id>` (one page, a
+// fresh budget) MAY title more — not when one page alone spends it — so a screenshot is named for the rest.
+// listChildren's rows are already in one listing, so it points at the rows themselves.
 function skippedNotes(b: CollisionBudgets, sink: (m: string) => void, untitledHint: string): void {
   if (b.noTitle.length) sink("`title` skipped for " + someIds(b.noTitle) + ": the listing's budget of " + TITLE_LISTING_READS + " node reads for titles ran out — " + untitledHint);
   if (b.noDistinct.length) sink("`distinctTexts` skipped for " + someIds(b.noDistinct) + ": the listing's budget of " + DISTINCT_TEXT_LISTING_READS + " node reads ran out, and a group with a row not read in full gets none");
@@ -716,7 +717,7 @@ async function listPagesTree(opts?: ListPagesArgs): Promise<ListPagesResult> {
     }
     pages.push(entry);
   }
-  skippedNotes(budgets, sink, "`dtwin list children <page id>` titles them under its own budget");
+  skippedNotes(budgets, sink, "`dtwin list children <page id>` may title more (one page, its own budget); `dtwin screenshot <id> --scale 0.25` each for rows still untitled");
   return {
     exportedAt: exportedAt(),
     file: figma.root.name,
@@ -779,7 +780,9 @@ async function listChildrenTree(rawId: string): Promise<ListChildrenResult> {
   // The same listing-wide budgets as listPages: hundreds of identical children must not cost hundreds × the per-row cap.
   const budgets = newCollisionBudgets();
   tellCollisionsApart(children, kids, budgets, sink, (g) => collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"));
-  skippedNotes(budgets, sink, "`dtwin screenshot <id> --scale 0.25` each, or `dtwin list children <row id>` to look inside one");
+  // The drill-down is qualified: a skipped leaf (a TEXT twin, say) has no children to list. (The row that spends
+  // the budget always has children — only child reads are charged — so the drill-down is always worth naming.)
+  skippedNotes(budgets, sink, "`dtwin screenshot <id> --scale 0.25` each, or `dtwin list children <row id>` to look inside one with hasChildren: true");
   return {
     exportedAt: exportedAt(),
     id: node.id,

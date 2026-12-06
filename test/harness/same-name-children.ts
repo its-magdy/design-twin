@@ -149,16 +149,20 @@ export const cases: Case[] = [{
   name: "the title search and distinctTexts share one walk",
   async run() {
     // The same walk feeds both: with no "Page Title" slot the title search reads every node of each frame, and
-    // distinctTexts then walks those SAME (memoised) nodes for free — all six rows get theirs (18000 reads, inside the
-    // title budget), no budget warning, and the listing reads each node about once (a second walk per row would read ~2 × 6 × 3000).
+    // distinctTexts then walks those SAME (memoised) nodes for free. Four "Primer" twins with a cheap "Page Title" slot
+    // go first and spend ~12000 of the 20000 distinctTexts budget on fresh reads; the six slot-less "Walked" rows
+    // (18000 nodes, read by the title search, inside the title budget) must then cost distinctTexts nothing — were the
+    // cached visits charged, the budget would run out and the "Walked" group would get none. All ten rows get theirs, no
+    // budget warning, and the listing reads each node about once (a second walk per row would read far more).
     const { reads, k6Big } = k6BigFrames();
-    const k6WalkedSection = { type: "SECTION", name: "Explorations", id: "g21w:0", children: [1, 2, 3, 4, 5, 6].map((i) => k6Big("g21w:" + i, "Walked", false)) };
+    const k6WalkedSection = { type: "SECTION", name: "Explorations", id: "g21w:0", children: [
+      ...[1, 2, 3, 4].map((i) => k6Big("g21w:p" + i, "Primer")), ...[1, 2, 3, 4, 5, 6].map((i) => k6Big("g21w:" + i, "Walked", false))] };
     const { api } = world({ nodes: { "g21w:0": k6WalkedSection } });
     reads.n = 0;
     const k6w = await api.listChildren("g21w:0");
     const k6Reads = reads.n;
     ok("nodes the title search already read cost distinctTexts nothing: every row gets its own text, no budget warning, ~one read per node (" + k6Reads + ")",
-      k6w.children.every((c) => c.title === "Same heading" && c.distinctTexts?.[0] === "Own " + c.id) && k6Reads <= 6 * 3000 + 200 &&
+      k6w.children.length === 10 && k6w.children.every((c) => c.title === "Same heading" && c.distinctTexts?.[0] === "Own " + c.id) && k6Reads <= 10 * 3000 + 300 &&
       !k6w.manifest.warnings.some((w) => /budget/.test(w)));
   },
 }, {
@@ -189,7 +193,7 @@ export const cases: Case[] = [{
     ok("[children] ONE warning names the title budget and the rows it skipped, with a hint list children can act on",
       lc.manifest.warnings.filter((w) => /^`title` skipped for /.test(w)).length === 1 &&
       lc.manifest.warnings.some((w) => new RegExp("^`title` skipped for " + (30 - titled.length) + " row\\(s\\) \\(g24:" + titled.length +
-        ", .*budget of 20000 node reads for titles ran out — `dtwin screenshot <id> --scale 0\\.25` each, or `dtwin list children <row id>` to look inside one$").test(w)) &&
+        ", .*budget of 20000 node reads for titles ran out — `dtwin screenshot <id> --scale 0\\.25` each, or `dtwin list children <row id>` to look inside one with hasChildren: true$").test(w)) &&
       !lc.manifest.warnings.some((w) => /list children <page id>/.test(w)));
     ok("[children] the collision note is still given once", lc.manifest.warnings.filter((w) => /^30 children share name 'Mobile'/.test(w)).length === 1);
     // A small listing is untouched: both twins titled, no budget warning.
@@ -296,8 +300,30 @@ export const cases: Case[] = [{
     ok("[list] ONE warning names the title budget and the rows it skipped",
       lp.manifest.warnings.filter((w) => /^`title` skipped for /.test(w)).length === 1 &&
       lp.manifest.warnings.some((w) => new RegExp("^`title` skipped for " + (rows.length - titled.length) + " row\\(s\\) \\(g23:0_" + titled.length +
-        ", .*budget of 20000 node reads for titles ran out — `dtwin list children <page id>` titles them under its own budget$").test(w)));
+        ", .*budget of 20000 node reads for titles ran out — `dtwin list children <page id>` may title more \\(one page, its own budget\\); `dtwin screenshot <id> --scale 0\\.25` each for rows still untitled$").test(w)));
     ok("[list] every page still gets its collision note", lp.pages.every((p) => lp.manifest.warnings.some((w) => w.startsWith("page '" + p.name + "': 10 frames share name 'Mobile'"))));
+  },
+}, {
+  name: "[list] one page alone spends the title budget: `list children <page id>` titles no more, so the hint names a screenshot",
+  async run() {
+    // ONE page, six "Mobile" twins of ~4500 nodes each, every title distinct, no "Page Title" slot. Four titles fit in
+    // 20000 reads; the page-scoped retry has the same budget over the same rows, so it titles the same four and
+    // leaves the same two — the `dtwin list` hint must say the retry MAY help, and name a screenshot for the rest.
+    const mobile = (id: string) => ({ type: "FRAME", name: "Mobile", id, width: 375, height: 812, visible: true, children: [
+      txt(id + ":t", "Screen " + id),
+      ...Array.from({ length: 4499 }, (_, i) => ({ type: "FRAME", name: "f", id: id + ":" + i, width: 1, height: 1, visible: true, children: [] })),
+    ] });
+    const page = { type: "PAGE", name: "Only", id: "g25p:1", loadAsync: async () => {}, children: Array.from({ length: 6 }, (_, i) => mobile("g25:" + i)) };
+    const { api } = world({ pages: [page], nodes: { "g25p:1": page } });
+    const lp = await api.listPages({ depth: 2 });
+    const lc = await api.listChildren("g25p:1");
+    const lpTitled = (lp.pages[0]?.frames || []).filter((f) => f.title !== undefined).map((f) => f.id);
+    const lcTitled = lc.children.filter((c) => c.title !== undefined).map((c) => c.id);
+    ok("[list] `dtwin list` titles 4 of the 6 (" + lpTitled.join() + ")", lpTitled.join() === "g25:0,g25:1,g25:2,g25:3");
+    ok("[list] `list children <page id>` titles the same 4, no more (" + lcTitled.join() + ")", lcTitled.join() === lpTitled.join());
+    ok("[list] the `dtwin list` hint says the retry MAY title more and names a screenshot for the rest",
+      lp.manifest.warnings.some((w) => /^`title` skipped for 2 row\(s\) \(g25:4, g25:5\): .* — `dtwin list children <page id>` may title more \(one page, its own budget\); `dtwin screenshot <id> --scale 0\.25` each for rows still untitled$/.test(w)) &&
+      !lp.manifest.warnings.some((w) => /titles them/.test(w)));
   },
 }, {
   name: "[list] listPages: no collisions → output unchanged, nothing below the top level read",

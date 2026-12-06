@@ -6970,7 +6970,7 @@
       }
       pages.push(entry);
     }
-    skippedNotes(budgets, sink, "`dtwin list children <page id>` titles them under its own budget");
+    skippedNotes(budgets, sink, "`dtwin list children <page id>` may title more (one page, its own budget); `dtwin screenshot <id> --scale 0.25` each for rows still untitled");
     return {
       exportedAt: exportedAt(),
       file: figma.root.name,
@@ -7007,7 +7007,7 @@
     }
     const budgets = newCollisionBudgets();
     tellCollisionsApart(children, kids, budgets, sink, (g) => collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"));
-    skippedNotes(budgets, sink, "`dtwin screenshot <id> --scale 0.25` each, or `dtwin list children <row id>` to look inside one");
+    skippedNotes(budgets, sink, "`dtwin screenshot <id> --scale 0.25` each, or `dtwin list children <row id>` to look inside one with hasChildren: true");
     return {
       exportedAt: exportedAt(),
       id: node.id,

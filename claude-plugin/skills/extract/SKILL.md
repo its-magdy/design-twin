@@ -149,7 +149,7 @@ warning names them — screenshot those. `dtwin list` (MCP
 `figma_list_pages`) does the same for a page's top-level frames that share name + size, with read
 budgets for the whole listing (all pages together) — so twin screens at the top of a page are told apart
 before any `list children`; when its title budget runs out, one warning names the frames left untitled
-(`list children <page id>` titles them under its own budget). When `distinctTexts` is empty or missing, don't take the first id: `dtwin screenshot <id>` renders ONE node to
+(`list children <page id>` may title more, under its own budget; screenshot those still untitled). When `distinctTexts` is empty or missing, don't take the first id: `dtwin screenshot <id>` renders ONE node to
 `design/export/assets/<id>_ref.png` cheaply (no `serialize()`, no asset walk, well under a second
 warm). Shoot each candidate, look, then pull the right one. At the default scale that PNG lands in
 exactly the place a later `--node` pull of the same frame writes its own reference, so shooting first
