@@ -34,8 +34,8 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   no re-import (with hot reload off, Figma keeps running the code it loaded). Still old? It was imported from
   somewhere else: `dtwin plugin status` names the folder to import from; remove the other one in Plugins → Manage
   plugins. A new permission that still does not work after a reopen: re-import once.
-- **`EADDRINUSE` / bridge hangs on connect** → port 8787 is held; only one bridge at a time. Check
-  `dtwin --daemon-status` first — if a daemon is up, ordinary commands route
+- **`EADDRINUSE` / bridge hangs on connect** → port 8787 is held; only one bridge at a time. `dtwin doctor`
+  names who holds it; `dtwin --daemon-status` alone says whether a daemon is up — if one is, ordinary commands route
   through it and nothing needs stopping, so this means something *else* holds the port: a one-shot
   `dtwin pull` still running, a stale `bun` process, or an MCP server from an older install (current ones
   share the bridge and show up in `dtwin status`). Wait for the pull, or stop the stale process. If the

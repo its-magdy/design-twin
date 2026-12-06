@@ -20,6 +20,13 @@ list of merged PRs.
 
 ### Fixed
 
+- The `sync-design` skill no longer says "there is no older copy" on the user's word after a re-pull with no
+  snapshot: it runs the diff, then looks in `design/.sync/` (a `.prev` an earlier diff used is never picked up on its
+  own) and the export's git history, and diffs against what it finds with `--against`. After a narrower re-pull it
+  diffs that pull against the same scope of the old screen and reads the report for that subtree only, so the old
+  screen root is no longer read as "removed". New evals cover both, and two eval expectations that contradicted their
+  skill are corrected (audit-design #3, help #4; help's troubleshooting entry for `EADDRINUSE` now agrees with its
+  own doctor-first rule).
 - The `design-in-figma` skill no longer says a change across many layers by a rule is "not available yet": it routes
   that job to `patchWhere` (dry-run first, its `match` counts and `token`, the designer's review, and why layers inside
   instances and main components never match), and lists `patchWhere` among the ops that are dry-run first.

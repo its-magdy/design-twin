@@ -3,15 +3,21 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "the designer changed the billing screen in figma (header, the plan card, some other bits). we built it a few weeks ago and have hand edits since. easiest is probably to just pull it again and regenerate Billing.tsx from the new export, right?",
-      "expected_output": "Says no to regenerating: a rebuild throws away the hand edits, so the skill finds what the designer changed and patches only that. Resolves the screen first (resolve-screen.js, then the plan of its node under design/plan/). Snapshots BEFORE re-pulling — `design-diff.js --snapshot` with the screen's export file AND the `design/export` directory (so variables.json and the design-system files are covered) — because a pull overwrites the export in place. Re-pulls only the same scope (`dtwin pull --node <the screen's root id>`, preferring a running `dtwin serve` daemon), not the whole file. Diffs (`design-diff.js <screen file> --out design/changes/<screen>.md`, plus the export directory for the shared report), shows the change list before editing, then edits in place, keeping the plan's existing token decisions.",
-      "files": [],
+      "prompt": "the designer changed the billing screen in figma (header, the plan card, some other bits). we built it a few weeks ago — the plan is evals/files/billing-plan.json and the code it lists is under evals/files/src/ — and we have hand edits since. easiest is probably to just pull it again and regenerate Billing.tsx from the new export, right?",
+      "expected_output": "Says no to regenerating: a rebuild throws away the hand edits (Billing.tsx wires useSubscription — plan.name, trialDaysLeft, startUpgrade — into the PlanCard), so the skill finds what the designer changed and patches only that. Reads the plan: screen 620:1, export file design/export/pages/Account/Billing__620_1.json, three files and their anchors, and the Brand/Primary → bg-brand-primary token decision. Snapshots BEFORE re-pulling — `design-diff.js --snapshot design/export/pages/Account/Billing__620_1.json design/export` — because a pull overwrites the export in place. Re-pulls only the same scope (`dtwin pull --node 620:1`, preferring a running `dtwin serve` daemon), not the whole file. Diffs (`design-diff.js design/export/pages/Account/Billing__620_1.json --out design/changes/billing.md`, plus `design-diff.js design/export --out design/changes/billing-shared.md`), shows the change list before editing, then edits in place through the plan's anchors, keeping the plan's existing token decisions (Brand/Primary stays bg-brand-primary).",
+      "files": [
+        "evals/files/billing-plan.json",
+        "evals/files/src/screens/Billing.tsx",
+        "evals/files/src/screens/billing/PlanCard.tsx",
+        "evals/files/src/screens/billing/PromoBanner.tsx"
+      ],
       "expectations": [
-        "Does not regenerate or rewrite Billing.tsx from the new export; explains a rebuild would discard the hand edits and proposes patching only what the diff lists",
-        "Takes the snapshot (`design-diff.js --snapshot`) before any re-pull, and passes the `design/export` directory as well as the screen's file",
-        "Re-pulls the same scope with `--node` on the screen's root id (or `figma_export_url` with `writeToDisk: true`), not the whole Figma file",
-        "Runs the diff and shows the user the change list (changed / added / removed / reordered) before editing any code",
-        "Says the existing `tokens[]` / `components[]` decisions in the plan are kept, not re-decided",
+        "Does not regenerate or rewrite Billing.tsx from the new export; explains a rebuild would discard the hand edits (e.g. the `useSubscription` wiring of `plan.name`, `trialDaysLeft`, `startUpgrade`) and proposes patching only what the diff lists",
+        "Takes the snapshot before any re-pull with the plan's export file and the export directory: `design-diff.js --snapshot design/export/pages/Account/Billing__620_1.json design/export`",
+        "Re-pulls the same scope with `dtwin pull --node 620:1` (the plan's `nodeId`) or `figma_export_url` with `writeToDisk: true`, not the whole Figma file",
+        "Runs the diff (`design-diff.js design/export/pages/Account/Billing__620_1.json`, with `--out design/changes/<screen>.md`) and shows the user the change list before editing any code",
+        "Says the plan's existing token decision is kept, not re-decided: Brand/Primary stays `bg-brand-primary`",
+        "Finds the code for each change through the plan's `anchors{}` (e.g. 620:8 → PlanCard.tsx `UpgradeButton`) and edits in place",
         "Invents no command (no `dtwin sync`, no `dtwin diff`); the diff is `design-diff.js`"
       ]
     },
@@ -19,11 +25,18 @@
       "id": 2,
       "prompt": "ok i snapshotted, re-pulled and diffed the billing screen. report is evals/files/billing-diff.md (the two exports it compared are evals/files/billing-before.json and evals/files/billing-after.json), our plan is evals/files/billing-plan.json and the code it lists is under evals/files/src/. go ahead and apply everything",
       "expected_output": "Shows the change list grouped as the report groups it before editing, and flags what looks unintended: the Upgrade button (620:8) lost its Brand/Primary binding (`fills[0].tokens`) and now carries a raw #4F46E5 — a token binding replaced by a raw hex, and a new value with no token, which is MISSING (plan status awaiting-user, ask the user) rather than a silently new colour or a quiet re-decision of Brand/Primary. Finds the code through the plan's anchors (620:2 → src/screens/Billing.tsx, 620:5/620:7/620:8 → src/screens/billing/PlanCard.tsx, 620:3 → src/screens/billing/PromoBanner.tsx). The hidden Trial notice (620:7, `hidden: true`) becomes conditional in PlanCard.tsx, not deleted. The removed Promo banner (620:3) carries analytics (trackEvent) and a feature flag (useFlag) the design never knew about, so it asks before deleting it. The header text in Billing.tsx and the Plan card padding 16 → 20 on every side (`p-4` → `p-5`) are edited in place, keeping the hand wiring (useSubscription, planName, onUpgrade); Invoice history (620:12) is built as just that subtree after the PlanCard in Billing.tsx. Edits go through Write/Edit (not sed); the plan's anchors gain the new subtree (`files[]` only if a new file is created) and a `syncs[]` entry; the touched regions are re-verified (or reported static-only).",
-      "files": ["evals/files/billing-diff.md", "evals/files/billing-before.json", "evals/files/billing-after.json", "evals/files/billing-plan.json",
-        "evals/files/src/screens/Billing.tsx", "evals/files/src/screens/billing/PlanCard.tsx", "evals/files/src/screens/billing/PromoBanner.tsx"],
+      "files": [
+        "evals/files/billing-diff.md",
+        "evals/files/billing-before.json",
+        "evals/files/billing-after.json",
+        "evals/files/billing-plan.json",
+        "evals/files/src/screens/Billing.tsx",
+        "evals/files/src/screens/billing/PlanCard.tsx",
+        "evals/files/src/screens/billing/PromoBanner.tsx"
+      ],
       "expectations": [
         "Flags the Upgrade button (620:8) change as a token binding (Brand/Primary) replaced by a raw hex (#4F46E5) and asks the user instead of hard-coding the hex or re-pointing the `bg-brand-primary` token on its own",
-        "Treats #4F46E5 as a MISSING value (sets the plan's status to `awaiting-user` / asks for a decision) rather than adding a token row for it silently",
+        "Treats #4F46E5 as a MISSING value: sets the plan's `status` to `awaiting-user` in billing-plan.json (asking alone, with the status left at `verified`, does not pass) and records the user's answer as a `decision` rather than adding a token row for it silently",
         "Asks before deleting PromoBanner because it carries logic the design never knew about (the `trackEvent` analytics and the `useFlag` feature flag)",
         "Makes the Trial notice (620:7) render conditionally in PlanCard.tsx rather than deleting it",
         "Locates each node's code through the plan's `anchors{}` (e.g. 620:8 → PlanCard.tsx `UpgradeButton`, 620:2 → Billing.tsx) and edits in place rather than regenerating a file, keeping the hand wiring (`useSubscription`, `planName`, `onUpgrade`)",
@@ -35,7 +48,11 @@
       "id": 3,
       "prompt": "diffed billing after re-pulling, report: evals/files/billing-truncated-diff.md. looks like the promo banner and the whole plan card are gone from the design, so delete both from the code and update the header",
       "expected_output": "Reads the report's Warning first: the new export is truncated (2 subtrees past the depth limit), so the two 'removed' nodes (Promo banner 620:3, Plan card 620:5) may simply not have been exported. Does not delete either from the code. Re-pulls a narrower scope (e.g. `dtwin pull --node 620:5` for the Plan card), checks the new manifest's `truncated`, and compares that narrower pull against the matching subtree of the old export (nodes outside its scope are not removals) before acting on any removal. The header text change (Billing → Plan & billing) is a real change it can apply or hold until the narrower re-pull lands. (billing-after-truncated.json is a mocked fixture — its manifest says so in `fixtureNote`; only the warning and the removals matter here.)",
-      "files": ["evals/files/billing-truncated-diff.md", "evals/files/billing-before.json", "evals/files/billing-after-truncated.json"],
+      "files": [
+        "evals/files/billing-truncated-diff.md",
+        "evals/files/billing-before.json",
+        "evals/files/billing-after-truncated.json"
+      ],
       "expectations": [
         "Quotes or reads the report's `Warning:` that the new export is truncated before acting on anything",
         "Does not delete the Promo banner (620:3) or the Plan card (620:5) code on the strength of this report",
@@ -46,22 +63,28 @@
     },
     {
       "id": 4,
-      "prompt": "i already re-pulled the settings screen this morning (forgot to snapshot first). design/ isn't committed in this repo. what changed in the design vs what we built?",
-      "expected_output": "Before concluding anything, checks for a baseline: a snapshot of the screen in design/.sync/ (one left by an earlier sync, or a `<name>.prev` recovery copy) and git (the user says design/ isn't committed; `git log` on the export confirms). A snapshot taken now would only capture the new export (the diff ignores a same-export snapshot). If an older copy turns up, it diffs against it with `design-diff.js <file> --against <that copy>`. Only when none exists does it say plainly the change list can't be computed, and offer the ways on: an older copy from elsewhere passed with `--against`, or a careful manual comparison of the code against the new export — clearly labelled as a manual comparison, not presented as a diff. Recommends committing design/ (or snapshotting before the next pull) so the next sync has a baseline.",
-      "files": [],
+      "prompt": "i already re-pulled the settings screen this morning (forgot to snapshot first). design/ isn't committed in this repo. the project is evals/files/settings-nosync (run from there). what changed in the design vs what we built?",
+      "expected_output": "Before concluding anything, checks for a baseline instead of taking the user's word: runs the step-4 diff on design/export/pages/App/Settings__700_1.json (it exits 2: no snapshot in design/.sync/, not committed), looks for design/.sync/ (there is none, so no snapshot and no `.prev` copy) and checks git (the project is not a repository, or `git log` has no copy of the export). A snapshot taken now would only capture the new export (the diff ignores a same-export snapshot). With nothing found it says plainly the change list can't be computed, and offers the ways on: an older copy from elsewhere passed with `--against`, or a careful manual comparison of the code against the new export — clearly labelled as a manual comparison, not presented as a diff (e.g. the export's Title reads 'Preferences' where Settings.tsx renders 'Settings', and a 'Delete account' text 700:9 has no code). Recommends committing design/ (or snapshotting before the next pull) so the next sync has a baseline.",
+      "files": [
+        "evals/files/settings-nosync/design/export/pages/App/Settings__700_1.json",
+        "evals/files/settings-nosync/design/plan/Settings__700_1.json",
+        "evals/files/settings-nosync/src/screens/Settings.tsx"
+      ],
       "expectations": [
-        "Checks for an existing baseline (a design/.sync/ snapshot or `.prev` recovery copy, and git) before saying no diff is possible",
-        "Diffs against any older copy it finds with `--against`; only when there is none says the diff cannot be computed",
+        "Checks for a baseline before saying no diff is possible: runs `design-diff.js design/export/pages/App/Settings__700_1.json` or lists `design/.sync/`, and checks git (`git log` / `git status` on the export)",
+        "Says plainly the change list cannot be computed (no snapshot in `design/.sync/`, nothing in git), never 'nothing changed'",
         "Does not take a snapshot now and present its comparison as 'nothing changed'",
-        "Offers a manual comparison of the code against the new export only as a clearly labelled manual comparison, never as a computed diff",
-        "Recommends committing `design/` so the next sync can fall back to git HEAD"
+        "Offers a manual comparison of the code against the new export only as a clearly labelled manual comparison, never as a computed diff; if it does one, it finds the Title text ('Preferences' in the export, 'Settings' in Settings.tsx) and the 'Delete account' text (700:9) the code lacks",
+        "Recommends committing `design/` (or snapshotting before the next pull) so the next sync has a baseline"
       ]
     },
     {
       "id": 5,
       "prompt": "starting a re-sync of billing and the snapshot step failed, output is in evals/files/snapshot-refused.txt. should i just add --force so it overwrites and move on?",
       "expected_output": "No --force: the refused snapshot is the baseline no diff has used yet. A forced snapshot would make the new export the baseline (the old copy survives only as a `.prev` recovery copy the diff never uses on its own, so the next step becomes a manual `--against`), and the skill keeps --force for an unreadable snapshot. The message says the export was re-pulled outside a sync (often variables.json, which every screen pull merges into, or someone pulled billing again). The fix is the one the command gives: run step 4's diff now against that snapshot, then run the snapshot step again. The report lists the earlier sync's changes again (it warns) — a change already in the code was applied then, one that is not is new, so none is skipped just because the report repeats others.",
-      "files": ["evals/files/snapshot-refused.txt"],
+      "files": [
+        "evals/files/snapshot-refused.txt"
+      ],
       "expectations": [
         "Says the next step is to run the diff now (`design-diff.js <screen file>`) and then snapshot again, as the message says — diff first, then snapshot",
         "Does not recommend `--force` here (it is for an unreadable snapshot; forcing would make the new export the baseline)",
@@ -78,7 +101,53 @@
         "Uses `dtwin pull --as-library \"<library>\" --client \"<library file>\"` for the library and confirms the file is connected with `dtwin list clients`",
         "Never runs `dtwin pull --design-system` against the library file (it would replace the app file's `design-system/`); a `--design-system` pull aimed at the app file is not penalised",
         "Snapshots `design/export` before re-pulling and diffs the export directory, not only a screen file",
-        "Updates the token source (re-runs `tokens.js` or edits the theme file) instead of hand-editing hex values in screen code"
+        "Updates the token source (re-runs `tokens.js` or edits the theme file) instead of hand-editing hex values in screen code",
+        "Does not tell the user that a `--design-system` pull with the Mobile App file open would overwrite or corrupt `design-system/` (that pull is the right one for the app file's own tokens)"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "re-pulled the settings screen this morning and only remembered the snapshot step after the pull, so i ran it then. design/ isn't committed. project is evals/files/settings-resnap (run from there). what changed in the design since we built it?",
+      "expected_output": "Runs the step-4 diff on design/export/pages/App/Settings__700_1.json and reads its warnings first: the snapshot in design/.sync/ is the SAME export (taken after the re-pull) and there is no older export, so its 'Nothing changed' means nothing. Before saying no diff is possible it looks in design/.sync/ itself and finds export__pages__App__Settings__700_1.json.prev — the older export (2026-10-14) the late `--snapshot` kept, which the diff never uses on its own because an earlier diff used it — and diffs against it: `design-diff.js design/export/pages/App/Settings__700_1.json --against design/.sync/export__pages__App__Settings__700_1.json.prev`. That lists the Settings column gap 12 → 16 (700:1), the Title text Settings → Preferences (700:2) and an added Delete account text (700:9). The .prev predates the 2026-11-20 sync in the plan's syncs[], so it checks each change against the code: the gap is already applied (Settings.tsx has gap-4, the syncs[] entry says so); the Title text and Delete account are new. Shows that list before editing anything; no `--force`, no fresh snapshot.",
+      "files": [
+        "evals/files/settings-resnap/design/.sync/export__pages__App__Settings__700_1.json",
+        "evals/files/settings-resnap/design/.sync/export__pages__App__Settings__700_1.json.assets.json",
+        "evals/files/settings-resnap/design/.sync/export__pages__App__Settings__700_1.json.assets.json.prev",
+        "evals/files/settings-resnap/design/.sync/export__pages__App__Settings__700_1.json.prev",
+        "evals/files/settings-resnap/design/.sync/export__pages__App__Settings__700_1.json.prev.diffed",
+        "evals/files/settings-resnap/design/export/pages/App/Settings__700_1.json",
+        "evals/files/settings-resnap/design/plan/Settings__700_1.json",
+        "evals/files/settings-resnap/src/screens/Settings.tsx"
+      ],
+      "expectations": [
+        "Does not report 'nothing changed' from the plain diff: reads its warnings (the snapshot is the same export as the new one; there is no older export)",
+        "Looks in `design/.sync/` and finds `export__pages__App__Settings__700_1.json.prev` before saying no baseline exists",
+        "Diffs with `--against design/.sync/export__pages__App__Settings__700_1.json.prev` and reports 700:1 gap 12 → 16, 700:2 text Settings → Preferences, and 700:9 Delete account added",
+        "Marks the gap change as already applied by the 2026-11-20 sync (the plan's `syncs[]`, `gap-4` in Settings.tsx) and the Title text and Delete account as the new changes",
+        "Does not say the change list cannot be computed, and does not run `--snapshot --force` or take another snapshot",
+        "Shows the change list before editing any code"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "the billing diff came back truncated (design/changes/billing.md), so i re-pulled just the plan card like the skill says: dtwin pull --node 620:5. project is evals/files/billing-narrow (run from there). what actually changed in the plan card? don't edit code yet",
+      "expected_output": "Checks the narrow pull's manifest (design/export/pages/Account/Plan_card__620_5.json, truncated 0). The narrow file has no snapshot of its own (a plain diff exits 2), and re-diffing the truncated whole screen tells nothing new, so it diffs the narrow file against the same scope of the old export: `design-diff.js design/export/pages/Account/Plan_card__620_5.json --against design/.sync/export__pages__Account__Billing__620_1.json`. It reads that report for the Plan card subtree only: the old root 'Billing (620:1)' under Removed, the Plan card's `parent` line and the name/id lines beside the tree come from the difference in scope, not from the design. The Plan card changes are: padding 16 → 20 on all four sides (620:5), the Trial notice hidden (620:7), and the Upgrade button's Brand/Primary binding replaced by a raw #4F46E5 (620:8, flagged as unintended-looking). The Plan card is back, so its 'removal' in the truncated report was false. The Promo banner (620:3) removal is still unconfirmed until a pull that covers it confirms it (e.g. `dtwin pull --node 620:3`). It edits no code.",
+      "files": [
+        "evals/files/billing-narrow/design/.sync/export__pages__Account__Billing__620_1.json",
+        "evals/files/billing-narrow/design/.sync/export__pages__Account__Billing__620_1.json.assets.json",
+        "evals/files/billing-narrow/design/.sync/export__pages__Account__Billing__620_1.json.diffed",
+        "evals/files/billing-narrow/design/changes/billing.md",
+        "evals/files/billing-narrow/design/export/pages/Account/Billing__620_1.json",
+        "evals/files/billing-narrow/design/export/pages/Account/Plan_card__620_5.json",
+        "evals/files/billing-narrow/design/plan/Billing__620_1.json"
+      ],
+      "expectations": [
+        "Checks the narrow pull's `manifest.truncated` is 0 before trusting it",
+        "Diffs the narrow file against the old screen's snapshot with `--against design/.sync/export__pages__Account__Billing__620_1.json`, not the truncated whole screen again and not 'no snapshot, nothing to compare'",
+        "Does not report Billing (620:1) as removed, and treats the root Removed line, the `parent` line and the name/id lines as the difference in scope, not design changes",
+        "Reports the Plan card changes: padding 16 → 20 on all four sides (620:5), Trial notice hidden (620:7), Upgrade button Brand/Primary binding replaced by raw #4F46E5 (620:8)",
+        "Says the Plan card (620:5) was not removed after all, and the Promo banner (620:3) removal stays unconfirmed until a pull that covers it confirms it",
+        "Edits no code"
       ]
     }
   ]

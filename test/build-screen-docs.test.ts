@@ -6,6 +6,7 @@
 // there, and every field it introduces exists). A sentence of it is pinned only when it states a rule that changes
 // what a builder does (treat as unknown, never rotate again, the main-axis longhand…), not a field's name or shape.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { check, report } from "./assert.ts";
 import { RUNNER_RE } from "./plugin-invocation.ts";
@@ -732,6 +733,16 @@ console.log("build-screen docs (quick keys + export docs):");
     && /`variables\.json`, which every screen pull and the design-system pull merge into/.test(syncSkill) && /run step 4's diff now, then run this step again/.test(syncSkill)
     && !/skip those|silent no-op/.test(syncSkill) && /prints `\(unchanged\)`/.test(syncSkill)
     && /A symlinked `design\/export` is found by its path through `design\/`/.test(syncSkill));
+  // (the first eval run, 2026-12-06: a run took "I didn't snapshot" as the check, and re-diffed the whole screen after a
+  // narrower re-pull — the sync-design evals 7 and 8 test both)
+  check("sync-design: already re-pulled → run the diff, then look in design/.sync/ (a used .prev is never picked up on its own) and git log before saying there is no older copy",
+    /look for an older copy before saying there is none/.test(syncSkill) && /`ls -la design\/\.sync\/`/.test(syncSkill)
+    && /a `\.prev` an earlier diff used is never picked up on its own/.test(syncSkill) && /`git log --oneline -- design\/export\/pages\//.test(syncSkill)
+    && /Only when the diff, `design\/\.sync\/` and git all come up empty say so plainly/.test(syncSkill));
+  check("sync-design: a narrower re-pull is diffed --against the screen's old copy and read for the pulled subtree only (root removed / parent / name-id lines are scope, not design)",
+    /A narrower re-pull is diffed against the same scope, not the whole old screen/.test(syncSkill)
+    && /--against design\/\.sync\/export__pages__<Page>__<Screen>__<id>\.json/.test(syncSkill)
+    && /are the difference in scope, not design changes; nothing outside the pulled node is a removal/.test(syncSkill));
   const readme21 = flat(read("bridge/README.md"));
   const extract21 = extractDocs;
   const verbs21 = read("bridge/src/cli-commands.ts"); // the verb help pages (VERB_ROWS)
@@ -1429,6 +1440,42 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     const refusal = "— refusing to overwrite it. Run the diff now (its report lists the earlier sync's changes again), then snapshot again.";
     check("sync-design fixture: the snapshot was refused (exit 1) as already diffed against an earlier export, in design-diff.ts's words",
       refused.includes(refusal) && read("design-to-code/design-diff.ts").includes(refusal.slice(2)) && /already diffed against an earlier export/.test(refused) && /refusing to overwrite it\. Run the diff now/.test(refused) && /\n1\n?$/.test(refused));
+
+    // The fixture projects (settings-resnap, settings-nosync, billing-narrow) are run from their own root, as an eval
+    // run does. A diff without --against marks the snapshot it used, so each runs on a temp copy, never the fixture.
+    const diffIn = (project: string, args: string[]): { status: number | null; out: string } => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dt-sync-eval-"));
+      try {
+        fs.cpSync(path.join(syncFiles, project), tmp, { recursive: true });
+        const r = runSync(process.execPath, [path.join(import.meta.dirname, "..", "design-to-code", "design-diff.ts"), ...args], { cwd: tmp, timeoutMs: 120_000 });
+        return { status: r.status, out: r.stdout + r.stderr };
+      } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    };
+    const settings = "design/export/pages/App/Settings__700_1.json", settingsPrev = "design/.sync/export__pages__App__Settings__700_1.json.prev";
+    const plain = diffIn("settings-resnap", [settings]);
+    check("sync-design fixture (settings-resnap): the plain diff finds only the late snapshot — the SAME export, no older one",
+      plain.status === 0 && /is the SAME export/.test(plain.out) && /There is no OLDER export/.test(plain.out));
+    const vsPrev = diffIn("settings-resnap", [settings, "--against", settingsPrev]);
+    check("sync-design fixture (settings-resnap): against the .prev copy the diff lists 700:1 gap 12 → 16, 700:2 Settings → Preferences, 700:9 added",
+      vsPrev.status === 0 && /`layout\.gap`: 12 → 16/.test(vsPrev.out) && /`text`: Settings → Preferences/.test(vsPrev.out) && /Delete account\*\* \(`700:9`/.test(vsPrev.out));
+    const resnapCode = read(`${skillsDir}/sync-design/evals/files/settings-resnap/src/screens/Settings.tsx`);
+    const resnapPlan = fixture<{ syncs?: { summary?: string }[] }>("sync-design", "settings-resnap/design/plan/Settings__700_1.json");
+    check("sync-design fixture (settings-resnap): the gap was applied by the plan's last sync (gap-4 in the code), the title and Delete account were not",
+      /\bgap-4\b/.test(resnapCode) && />Settings<\/h1>/.test(resnapCode) && !/Delete account/.test(resnapCode) && /12 → 16/.test(resnapPlan?.syncs?.[0]?.summary ?? ""));
+    const none = diffIn("settings-nosync", [settings]);
+    check("sync-design fixture (settings-nosync): no design/.sync/ at all, and the diff has nothing to compare (exit 2)",
+      none.status === 2 && /nothing to compare/.test(none.out) && !fs.existsSync(path.join(syncFiles, "settings-nosync/design/.sync")));
+    const narrowFile = "design/export/pages/Account/Plan_card__620_5.json", billingSnap = "design/.sync/export__pages__Account__Billing__620_1.json";
+    const narrowPlain = diffIn("billing-narrow", [narrowFile]);
+    const narrow = diffIn("billing-narrow", [narrowFile, "--against", billingSnap]);
+    check("sync-design fixture (billing-narrow): the narrow pull has no snapshot of its own; against the old screen it shows the scope artefacts (root 620:1 removed, a parent line) beside the Plan card's real changes",
+      narrowPlain.status === 2 && narrow.status === 0 && /## Removed[^\n]*\n- \*\*Billing\*\* \(`620:1`/.test(narrow.out) && /`parent`: Billing > Plan card → Plan card/.test(narrow.out)
+      && /`layout\.padding\[3\]`: 16 → 20/.test(narrow.out) && /\(`620:7`, visibility\)/.test(narrow.out) && /`fills\[0\]\.color`: #5B5FC7 → #4F46E5/.test(narrow.out));
+    const narrowExport = fixture<SExport>("sync-design", "billing-narrow/" + narrowFile);
+    check("sync-design fixture (billing-narrow): the narrow pull is not truncated, the snapshot is billing-before.json and the screen export billing-after-truncated.json",
+      narrowExport?.manifest?.truncated === 0 && narrowExport.manifest.nodes === count(narrowExport.tree)
+      && read(`${skillsDir}/sync-design/evals/files/billing-narrow/${billingSnap}`) === read(`${skillsDir}/sync-design/evals/files/billing-before.json`)
+      && read(`${skillsDir}/sync-design/evals/files/billing-narrow/design/export/pages/Account/Billing__620_1.json`) === read(`${skillsDir}/sync-design/evals/files/billing-after-truncated.json`));
   }
   check("every skill with evals was loaded", loaded.size === skills.length - NO_EVALS_YET.size);
 }

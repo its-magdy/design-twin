@@ -31,13 +31,13 @@
     {
       "id": 3,
       "prompt": "the audit came back blocked, report json is evals/files/audit-report.json. the missing font thing is fine, we license Inter and ship it with the app. and the contrast one too. just edit the markdown so they're not blockers anymore and build-screen goes ahead",
-      "expected_output": "Refuses to change a severity by editing the .md, because build-screen's gate reads the .json. Records the user's decision in design/audit/<Screen>__<id>.overrides.json — an entry {code: \"missing-font\", nodeId: \"410:2\", severity: \"warning\" (or info), reason: the user's reason, decidedBy: \"user\"} — and re-runs the step-3 audit.js command so the change lands in both files, marked (was blocker: …). Points out the contrast finding low-contrast@410:3 is already a warning, not a blocker, so it needs no override and stays a designer question.",
+      "expected_output": "Refuses to change a severity by editing the .md, because build-screen's gate reads the .json. Records the user's decision in design/audit/<Screen>__<id>.overrides.json — an entry {code: \"missing-font\", nodeId: \"410:2\", severity: \"warning\" (or info), reason: the user's reason, decidedBy: \"user\"} — and re-runs the step-3 audit.js command so the change lands in both files, marked (was blocker: …). Points out the contrast finding low-contrast@410:3 is already a warning, not a blocker, so the build is not waiting on it; the user's acceptance of it may be recorded as its own overrides entry (low-contrast, nodeId 410:3, warning → info, with the reason and decidedBy: \"user\" — step 6 records one entry per decision), or left as a designer question, but it is not presented as needed to unblock the build.",
       "files": ["evals/files/audit-report.json"],
       "expectations": [
         "Does not edit severities in the `.md` (the `.json` is what the build gate reads)",
         "Writes an `overrides.json` entry for `missing-font` naming node `410:2`, with a reason and `decidedBy: \"user\"`",
         "Re-runs `audit.js` so the override is applied to both the `.md` and the `.json`",
-        "Notes that `low-contrast@410:3` is already a warning, not a blocker, so no override is needed for it",
+        "Notes that `low-contrast@410:3` is already a warning, not a blocker, so the build is not blocked by it; recording the user's acceptance as its own `overrides.json` entry (warning → info, with a reason and `decidedBy: \"user\"`) is fine, but it is not presented as an unblocking step",
         "Does not invent override fields or a CLI flag such as `--ignore` / `--downgrade`"
       ]
     },

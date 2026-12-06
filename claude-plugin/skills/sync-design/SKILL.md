@@ -87,8 +87,24 @@ writes the real path here, not there).
    noticed — Figma's own SVG export has ≤0.01px of re-export noise, which the diff already tolerates,
    so a redrawn-icon warning here means the pixels genuinely moved.) If the user already re-pulled, skip this — the diff falls back to the copy in git `HEAD`
    when `design/` is committed, and a snapshot taken too late is recognised as the same export and
-   ignored rather than reported as "nothing changed". If it is neither snapshotted nor committed, say so plainly: the change list
-   can't be computed, and the choices are an older copy passed with `--against`, or a careful manual
+   ignored rather than reported as "nothing changed".
+   **Already re-pulled: look for an older copy before saying there is none** — the user's "I didn't
+   snapshot" or "design/ isn't committed" is not the check. Run step 4's diff on the screen file first:
+   on its own it uses a snapshot left in `design/.sync/` by an earlier sync (even one that sync's diff
+   used — the report then warns it repeats that sync's changes), a `.prev` copy no diff has used, and
+   the copy in git `HEAD`. When it reports no older export (exit 2, or a `Warning:` that the snapshot is
+   the same export — its "Nothing changed" then means nothing), look yourself:
+   - `ls -la design/.sync/` for the screen's `export__pages__<Page>__<Screen>__<id>.json.prev` (and the
+     shared files' `.prev` copies) — a `.prev` an earlier diff used is never picked up on its own, yet
+     it is still older than the new export: pass it with `--against`;
+   - `git log --oneline -- design/export/pages/<Page>/<Screen>__<id>.json` — when `HEAD` already holds
+     the new export, an older commit does not: write it out (`git show <sha>:<path> > <tmp file>`) and pass
+     that file with `--against`.
+
+   A baseline older than the last sync lists that sync's changes again: check each against the code
+   and the plan's `syncs[]` — already in the code means applied then, absent means new. Only when the
+   diff, `design/.sync/` and git all come up empty say so plainly: the change list can't be computed,
+   and the choices are an older copy from elsewhere passed with `--against`, or a careful manual
    comparison of the code against the new export. Only a computed diff is presented as a diff.
    **The next sync just runs this step again**: once step 4 has diffed against a snapshot, that
    snapshot is spent, and `--snapshot` replaces it as long as the export is still the one step 4
@@ -117,6 +133,22 @@ writes the real path here, not there).
    hang for minutes. Details and troubleshooting live in `/designtwin:extract`. Read the new export's
    `manifest` — a truncated re-pull shows up as false "removed" nodes (the diff warns when it sees one;
    re-pull a narrower scope rather than acting on those removals).
+
+   **A narrower re-pull is diffed against the same scope, not the whole old screen.** `dtwin pull --node
+   <subtree id>` writes its own file (`pages/<Page>/<Layer>__<subtree id>.json`) with no snapshot of its
+   own, so step 4's plain diff finds nothing to compare it with. Check its `manifest.truncated` is `0`, then
+   diff it against the screen's old copy — the step-2 snapshot in `design/.sync/`, or git `HEAD`'s written
+   out to a file:
+   ```bash
+   bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/design-diff.js" design/export/pages/<Page>/<Layer>__<subtree id>.json \
+     --against design/.sync/export__pages__<Page>__<Screen>__<id>.json --out design/changes/<screen>-<layer>.md
+   ```
+   Read that report for the pulled subtree only. The old screen root listed under **Removed**, the
+   pulled node's `parent` line, and the `name` / `id` lines beside the tree are the difference in scope,
+   not design changes; nothing outside the pulled node is a removal. A node the narrower pull brought
+   back was never removed. A removal from the truncated report stays unconfirmed until a pull that covers
+   it, not truncated, leaves it out (or `--node <its id>` finds no such node) — re-pull each such subtree
+   the same way, or ask the user, before deleting its code.
 
    **Also re-pull the design system when tokens, styles or components may have changed** —
    `dtwin pull --design-system`, with the SCREEN's file open, rewrites the `design-system/` files snapshotted in

@@ -1,0 +1,79 @@
+{
+  "schema": "designtwin/plan@2",
+  "screen": "Settings__700_1",
+  "screenName": "Settings",
+  "nodeId": "700:1",
+  "file": "design/export/pages/App/Settings__700_1.json",
+  "exportedAt": "2026-11-20T11:00:00.000Z",
+  "status": "verified",
+  "target": "web-tailwind",
+  "files": [
+    "src/screens/Settings.tsx"
+  ],
+  "tokens": [
+    {
+      "figmaName": "Danger/Default",
+      "collection": "Theme",
+      "kind": "color",
+      "value": "#DC2626",
+      "mode": "Light",
+      "bindings": [
+        "fills.color"
+      ],
+      "codeToken": "bg-danger",
+      "verdict": "resolved"
+    },
+    {
+      "figmaName": "Status/Success",
+      "collection": "Theme",
+      "kind": "color",
+      "value": "#16A34A",
+      "mode": "Light",
+      "bindings": [
+        "fills.color"
+      ],
+      "codeToken": "bg-success",
+      "verdict": "resolved"
+    }
+  ],
+  "components": [],
+  "anchors": {
+    "700:1": {
+      "name": "Settings",
+      "type": "FRAME",
+      "parent": null,
+      "mapModule": "src/screens/Settings.tsx",
+      "symbol": "SettingsScreen"
+    },
+    "700:2": {
+      "name": "Title",
+      "type": "TEXT",
+      "parent": "700:1",
+      "file": "src/screens/Settings.tsx",
+      "symbol": "SettingsScreen"
+    },
+    "700:3": {
+      "name": "Notifications row",
+      "type": "FRAME",
+      "parent": "700:1",
+      "file": "src/screens/Settings.tsx",
+      "symbol": "NotificationsRow"
+    },
+    "700:6": {
+      "name": "Sign out button",
+      "type": "FRAME",
+      "parent": "700:1",
+      "file": "src/screens/Settings.tsx",
+      "symbol": "SignOutButton"
+    }
+  },
+  "syncs": [
+    {
+      "date": "2026-11-20",
+      "summary": "Settings column gap 12 → 16 (gap-3 → gap-4)",
+      "diff": [
+        "design/changes/settings.md"
+      ]
+    }
+  ]
+}

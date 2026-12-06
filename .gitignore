@@ -5,6 +5,8 @@ node_modules/
 # NOTE: your hand-authored config maps are NOT regenerable — if you keep
 # target.json / tokens.json / components.json in design/, un-ignore them.
 design/
+# ...except the skill evals' fixture projects, whose design/ trees are hand-made eval inputs.
+!claude-plugin/skills/*/evals/files/**/design/
 
 # Live-test scratch output
 .field-tests/
