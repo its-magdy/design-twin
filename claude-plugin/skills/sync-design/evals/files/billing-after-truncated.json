@@ -3,11 +3,14 @@
   "id": "620:1",
   "exportedAt": "2026-12-01T15:30:00.000Z",
   "manifest": {
-    "nodes": 3,
+    "nodes": 2,
     "assetsFailed": 0,
     "assetsSkipped": 0,
-    "truncated": 4,
-    "warnings": []
+    "truncated": 2,
+    "warnings": [
+      "depth limit 60 reached — deep subtrees truncated (first: Promo banner)"
+    ],
+    "fixtureNote": "Hand-mocked eval fixture: manifest.truncated is set by hand to trigger design-diff's truncation warning; a real depth-limit cut keeps every ancestor down to the cut."
   },
   "tree": {
     "id": "620:1",
@@ -21,7 +24,7 @@
     },
     "layout": {
       "display": "flex",
-      "direction": "column",
+      "flexDirection": "column",
       "gap": 16,
       "padding": [
         24,

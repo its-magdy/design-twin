@@ -20,7 +20,7 @@
       "kind": "color",
       "value": "#5B5FC7",
       "mode": "Light",
-      "bindings": ["620:8"],
+      "bindings": ["fills.color"],
       "codeToken": "bg-brand-primary",
       "verdict": "resolved"
     }

@@ -21,7 +21,7 @@
     },
     "layout": {
       "display": "flex",
-      "direction": "column",
+      "flexDirection": "column",
       "gap": 16,
       "padding": [
         24,
@@ -86,7 +86,7 @@
         },
         "layout": {
           "display": "flex",
-          "direction": "column",
+          "flexDirection": "column",
           "gap": 12,
           "padding": [
             16,
@@ -137,12 +137,12 @@
             "fills": [
               {
                 "type": "solid",
-                "color": "#5B5FC7"
+                "color": "#5B5FC7",
+                "tokens": {
+                  "color": "Brand/Primary"
+                }
               }
             ],
-            "tokens": {
-              "fill": "Brand/Primary"
-            },
             "children": [
               {
                 "id": "620:9",

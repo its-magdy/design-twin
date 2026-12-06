@@ -1386,19 +1386,36 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     }
     const diff = read(`${skillsDir}/sync-design/evals/files/billing-diff.md`);
     check("sync-design fixture: billing-diff.md has the 620:8 Brand/Primary binding replaced by raw #4F46E5, 620:7 hidden, 620:3 removed, 620:12 added, no warning",
-      /`fills\[0\]\.color`: #5B5FC7 → #4F46E5/.test(diff) && /`tokens`: \{"fill":"Brand\/Primary"\} → —/.test(diff) && /\(`620:7`[^\n]*\n\s+- `visible`: — → false/.test(diff)
+      /`fills\[0\]\.color`: #5B5FC7 → #4F46E5/.test(diff) && /`fills\[0\]\.tokens`: \{"color":"Brand\/Primary"\} → —/.test(diff) && /\(`620:7`, visibility\)\n\s+- `hidden`: — → true/.test(diff)
       && /## Removed[^\n]*\n- \*\*Billing > Promo banner\*\* \(`620:3`/.test(diff) && /## Added[^\n]*\n- \*\*Billing > Invoice history\*\* \(`620:12`/.test(diff) && !/Warning/.test(diff));
     const trunc = read(`${skillsDir}/sync-design/evals/files/billing-truncated-diff.md`);
     check("sync-design fixture: billing-truncated-diff.md warns the new export is truncated and lists 620:3 and 620:5 as removed",
       /\*\*Warning:\*\* the NEW export is truncated/.test(trunc) && trunc.includes("(`620:3`, FRAME)") && trunc.includes("(`620:5`, FRAME)"));
-    type SPlan = { nodeId?: string; tokens?: { figmaName?: string; value?: string; codeToken?: string }[]; anchors?: Record<string, { mapModule?: string; file?: string; symbol?: string }> };
+    // each export's manifest.nodes is its tree's node count; the truncated one is labelled a mock in its manifest
+    type SNode = { children?: SNode[] };
+    type SExport = { manifest?: { nodes?: number; truncated?: number; fixtureNote?: string }; tree?: SNode };
+    const count = (n: SNode | undefined): number => (n ? 1 + (n.children ?? []).reduce((s, c) => s + count(c), 0) : 0);
+    const exportsOk = ["billing-before.json", "billing-after.json", "billing-after-truncated.json"].every((f) => {
+      const x = fixture<SExport>("sync-design", f);
+      return x?.manifest?.nodes === count(x?.tree);
+    });
+    const mocked = fixture<SExport>("sync-design", "billing-after-truncated.json");
+    check("sync-design fixture: every billing export's manifest.nodes matches its tree, and the truncated one says it is mocked",
+      exportsOk && (mocked?.manifest?.truncated ?? 0) > 0 && /mocked/i.test(mocked?.manifest?.fixtureNote ?? ""));
+    type SPlan = { nodeId?: string; files?: string[]; tokens?: { figmaName?: string; value?: string; codeToken?: string; bindings?: string[] }[]; anchors?: Record<string, { mapModule?: string; file?: string; symbol?: string }> };
     const sp = fixture<SPlan>("sync-design", "billing-plan.json");
-    check("sync-design fixture: the billing plan resolves Brand/Primary #5B5FC7 and anchors 620:3 to PromoBanner.tsx, 620:8 to PlanCard.tsx UpgradeButton",
-      sp?.nodeId === "620:1" && sp.tokens?.some((t) => t.figmaName === "Brand/Primary" && t.value === "#5B5FC7" && t.codeToken === "bg-brand-primary") === true
+    check("sync-design fixture: the billing plan resolves Brand/Primary #5B5FC7 (bound on fills.color) and anchors 620:3 to PromoBanner.tsx, 620:8 to PlanCard.tsx UpgradeButton",
+      sp?.nodeId === "620:1" && sp.tokens?.some((t) => t.figmaName === "Brand/Primary" && t.value === "#5B5FC7" && t.codeToken === "bg-brand-primary" && t.bindings?.join() === "fills.color") === true
       && sp.anchors?.["620:3"]?.mapModule?.endsWith("PromoBanner.tsx") === true && sp.anchors["620:8"]?.symbol === "UpgradeButton");
-    const banner = read(`${skillsDir}/sync-design/evals/files/PromoBanner.tsx`);
-    check("sync-design fixture: PromoBanner carries analytics and a feature flag the design never knew about",
-      /trackEvent\(/.test(banner) && /useFlag\(/.test(banner) && banner.includes('data-dt-node="620:3"'));
+    // the plan's files[] are the fixtures under evals/files/src/, each tagged with the node ids its anchors give it
+    const code = (f: string): string => { try { return read(`${skillsDir}/sync-design/evals/files/${f}`); } catch { return ""; } };
+    const anchoredOk = Object.entries(sp?.anchors ?? {}).every(([id, a]) => code(a.mapModule ?? a.file ?? "").includes(`data-dt-node="${id}"`));
+    check("sync-design fixture: every file in the billing plan's files[] exists under evals/files/ and carries its anchored node ids",
+      (sp?.files?.length ?? 0) === 3 && sp?.files?.every((f) => code(f).length > 0) === true && anchoredOk);
+    const banner = code("src/screens/billing/PromoBanner.tsx");
+    check("sync-design fixture: PromoBanner carries analytics and a feature flag the design never knew about; PlanCard renders the Trial notice unconditionally with p-4",
+      /trackEvent\(/.test(banner) && /useFlag\(/.test(banner) && /className="[^"]*\bp-4\b/.test(code("src/screens/billing/PlanCard.tsx"))
+      && /<p data-dt-node="620:7"/.test(code("src/screens/billing/PlanCard.tsx")) && />Billing<\/h1>/.test(code("src/screens/Billing.tsx")));
     const refused = read(`${skillsDir}/sync-design/evals/files/snapshot-refused.txt`);
     // (the refusal's wording is design-diff.ts's own: a reworded message must be copied here)
     const refusal = "— refusing to overwrite it. Run the diff now (its report lists the earlier sync's changes again), then snapshot again.";

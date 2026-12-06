@@ -3,7 +3,7 @@
   "id": "620:1",
   "exportedAt": "2026-12-01T15:30:00.000Z",
   "manifest": {
-    "nodes": 10,
+    "nodes": 9,
     "assetsFailed": 0,
     "assetsSkipped": 0,
     "truncated": 0,
@@ -21,7 +21,7 @@
     },
     "layout": {
       "display": "flex",
-      "direction": "column",
+      "flexDirection": "column",
       "gap": 16,
       "padding": [
         24,
@@ -57,7 +57,7 @@
         },
         "layout": {
           "display": "flex",
-          "direction": "column",
+          "flexDirection": "column",
           "gap": 12,
           "padding": [
             20,
@@ -96,7 +96,7 @@
               "w": 180,
               "h": 16
             },
-            "visible": false
+            "hidden": true
           },
           {
             "id": "620:8",

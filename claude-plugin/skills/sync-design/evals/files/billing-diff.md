@@ -8,11 +8,11 @@
   - `layout.padding[1]`: 16 → 20
   - `layout.padding[2]`: 16 → 20
   - `layout.padding[3]`: 16 → 20
-- **Billing > Plan card > Trial notice** (`620:7`, other)
-  - `visible`: — → false
-- **Billing > Plan card > Upgrade button** (`620:8`, paint + tokens)
+- **Billing > Plan card > Trial notice** (`620:7`, visibility)
+  - `hidden`: — → true
+- **Billing > Plan card > Upgrade button** (`620:8`, paint)
   - `fills[0].color`: #5B5FC7 → #4F46E5
-  - `tokens`: {"fill":"Brand/Primary"} → —
+  - `fills[0].tokens`: {"color":"Brand/Primary"} → —
 
 ## Added (each stands for its whole subtree)
 - **Billing > Invoice history** (`620:12`, FRAME)
