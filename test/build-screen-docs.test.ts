@@ -742,7 +742,8 @@ console.log("build-screen docs (quick keys + export docs):");
   check("sync-design: a narrower re-pull is diffed --against the screen's old copy and read for the pulled subtree only (root removed / parent / name-id lines are scope, not design)",
     /A narrower re-pull is diffed against the same scope, not the whole old screen/.test(syncSkill)
     && /--against design\/\.sync\/export__pages__<Page>__<Screen>__<id>\.json/.test(syncSkill)
-    && /are the difference in scope, not design changes; nothing outside the pulled node is a removal/.test(syncSkill));
+    && /are the difference in scope, not design changes; nothing outside the pulled node is a removal/.test(syncSkill)
+    && /tell the user the next sync starts from a truncated export/.test(syncSkill));
   const readme21 = flat(read("bridge/README.md"));
   const extract21 = extractDocs;
   const verbs21 = read("bridge/src/cli-commands.ts"); // the verb help pages (VERB_ROWS)
@@ -1425,6 +1426,10 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     check("verify fixture (profile-project): Profile resolves to stem Profile__510_1, --expect writes 12 node specs and 1 interaction, and package.json has no browser driver",
       resolved.status === 0 && /stem Profile__510_1/.test(resolved.out) && expected.status === 0 && /12 node spec\(s\), 0 instance\(s\), 1 designed interaction\(s\)/.test(expected.out)
       && !/reference PNG .* is missing/.test(expected.out) && !/playwright|puppeteer/i.test(pkg));
+    // (outside the checkout — as an eval run's scratch copy is — no Playwright resolves; inside it, the repo's would)
+    const probe = inCopy("verify", "profile-project", "verify-probe.ts", ["--check"]);
+    check(`verify fixture (profile-project): verify-probe --check on a copy exits 3 and prints the install the user would run (exit ${probe.status})`,
+      probe.status === 3 && /npm i -D playwright && npx playwright install chromium/.test(probe.out));
     type VNode = { id?: string; font?: { color?: string }; tokens?: { fills?: string }; children?: VNode[] };
     const walkV = (n: VNode | undefined): VNode[] => (n ? [n, ...(n.children ?? []).flatMap(walkV)] : []);
     const caption = walkV(fixture<{ nodes?: VNode[] }>("verify", "profile-project/design/export/pages/App/Profile__510_1.json")?.nodes?.[0]).find((n) => n.id === "510:6");
@@ -1516,6 +1521,9 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     check("sync-design fixture (billing-narrow): the narrow pull has no snapshot of its own; against the old screen it shows the scope artefacts (root 620:1 removed, a parent line) beside the Plan card's real changes",
       narrowPlain.status === 2 && narrow.status === 0 && /## Removed[^\n]*\n- \*\*Billing\*\* \(`620:1`/.test(narrow.out) && /`parent`: Billing > Plan card → Plan card/.test(narrow.out)
       && /`layout\.padding\[3\]`: 16 → 20/.test(narrow.out) && /\(`620:7`, visibility\)/.test(narrow.out) && /`fills\[0\]\.color`: #5B5FC7 → #4F46E5/.test(narrow.out));
+    const truncatedRun = inCopy("sync-design", "billing-narrow", "design-diff.ts", ["design/export/pages/Account/Billing__620_1.json", "--against", billingSnap]);
+    check("sync-design fixture (billing-narrow): design/changes/billing.md matches a fresh diff of the truncated screen against the snapshot",
+      truncatedRun.status === 0 && truncatedRun.stdout.trim() === read(`${skillsDir}/sync-design/evals/files/billing-narrow/design/changes/billing.md`).trim());
     const narrowExport = fixture<SExport>("sync-design", "billing-narrow/" + narrowFile);
     check("sync-design fixture (billing-narrow): the narrow pull is not truncated, the snapshot is billing-before.json and the screen export billing-after-truncated.json",
       narrowExport?.manifest?.truncated === 0 && narrowExport.manifest.nodes === count(narrowExport.tree)

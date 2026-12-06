@@ -148,7 +148,9 @@ writes the real path here, not there).
    not design changes; nothing outside the pulled node is a removal. A node the narrower pull brought
    back was never removed. A removal from the truncated report stays unconfirmed until a pull that covers
    it, not truncated, leaves it out (or `--node <its id>` finds no such node) — re-pull each such subtree
-   the same way, or ask the user, before deleting its code.
+   the same way, or ask the user, before deleting its code. The screen's own export is still the truncated
+   one, and the next sync's step 2 would snapshot it as the baseline: name in the `syncs[]` entry (step 5)
+   the subtrees confirmed by `--node` pulls, and tell the user the next sync starts from a truncated export.
 
    **Also re-pull the design system when tokens, styles or components may have changed** —
    `dtwin pull --design-system`, with the SCREEN's file open, rewrites the `design-system/` files snapshotted in
