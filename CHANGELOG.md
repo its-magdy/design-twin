@@ -28,6 +28,11 @@ list of merged PRs.
   family in Tailwind without it being read as a font weight.
 - `plan-skeleton` now plans a screen that has no `.vars.json` beside it instead of refusing it: bound tokens take the
   design system's variable of the same name (keyless, with a note), and stderr says the file was missing.
+- Font-family tokens in `tokens.css` and `theme.css` now end in a generic fallback (`"Inter Display", sans-serif`;
+  `monospace` for code faces, `serif` for a serif name or a well-known serif family), so a page that has not loaded
+  the font no longer falls back to the browser's default serif. Only a single family name gets one; a list, a quoted
+  value or a keyword is left as written, and an alias stays a plain `var()` to the value that carries it. `--check`
+  compares the catalog, not the generator, so re-run `tokens.js` once to pick this up.
 - `dtwin list children` (and `figma_list_children`) on a node with hundreds of same-name, same-size children no longer
   reads up to 5000 nodes per child for titles: like `dtwin list`, the whole listing reads at most 20000; past that, one
   warning names the untitled rows and suggests a screenshot each.

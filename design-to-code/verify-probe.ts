@@ -61,7 +61,7 @@ import { byPath } from "./page-runtime.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
 import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, specText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
-import { STYLE_KEYS } from "./verify-shared.ts";
+import { STYLE_KEYS, normFamily } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
 import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
@@ -824,7 +824,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       let swapped = 0;
       for (const t of texts) {
         const d = drawn.get(t.path);
-        if (d && t.node.styles && d.family.toLowerCase() !== String(t.node.styles.fontFamily).toLowerCase()) { t.node.styles.fontFamily = d.family; swapped++; }
+        if (d && t.node.styles && normFamily(d.family) !== normFamily(t.node.styles.fontFamily)) { t.node.styles.fontFamily = d.family; swapped++; }
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
     }
