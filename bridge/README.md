@@ -443,7 +443,9 @@ one warning per group ("page '…': N frames share name … — told apart by `t
 `dtwin list` does no recursion except this capped text walk of same-name, same-size frames: frames with no twin are
 never walked, and the walks share two budgets for the whole listing (all pages together) — 20000 node reads for
 titles and 20000 for `distinctTexts`, so at most about 40000. Past the title budget the remaining colliding frames
-get no `title`, and one warning names them (`dtwin list children <page id>` titles them).
+get no `title`, and one warning names them. `dtwin list children <page id>` may title more (one page gets its own
+budget, but a page whose twins alone spend it titles no more); `dtwin screenshot <id> --scale 0.25` each one still
+untitled.
 (The flag spellings — `--whoami`, `--list-libraries`, `--list-pages`, `--list`, `--children`,
 `--screenshot` — are the same commands; the sections below are titled by flag.)
 
@@ -477,9 +479,10 @@ Don't confuse it with its two neighbors:
   deciding whether to pull further. Each row has `childCount`; rows sharing name + size also get a
   `title` (the first visible text), and the listing warns once per such group ("N children share name
   … and size … — told apart by `title`/`childCount`"). When the titles match too, those rows also get
-  `distinctTexts` (up to 3 texts that row shows and its twins do not); the listing shares one budget of
-  node reads, and a group with a row it runs out on gets none, with one warning naming them. When a row has
-  no `distinctTexts`, screenshot each candidate.
+  `distinctTexts` (up to 3 texts that row shows and its twins do not). Like `dtwin list`, the listing has
+  two budgets of 20000 node reads, one for titles and one for `distinctTexts`: past the title budget the
+  remaining colliding rows get no `title`, and a group with a row the `distinctTexts` budget runs out on gets
+  none; one warning names each set. When a row has no `title` or `distinctTexts`, screenshot each candidate.
 - `--screenshot <id>` renders a **PNG only** — skips `serialize()` and the asset walk entirely, for
   visual validation after you've already generated code.
 - `--node <id>` is the one that actually **exports** — real node tree + real assets, just scoped
@@ -1730,7 +1733,8 @@ Pre-approve tools in `.claude/settings.json`:
   cap (a very large frame), the row's `title` falls back to the first text — which can differ from the
   title the pages index gives the same screen after a pull. `distinctTexts` reads the same way, with a
   budget of 20000 node reads for the whole listing — all pages together for `list` (a group with a row it
-  cuts off gets none — see the warning).
+  cuts off gets none — see the warning). The title searches have their own budget of 20000 for the whole
+  listing in both commands: past it, the remaining colliding rows get no `title`, and one warning names them.
 
 ## For contributors
 

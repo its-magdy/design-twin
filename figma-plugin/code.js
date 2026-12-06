@@ -6650,7 +6650,7 @@
     return { root: liveWalkNode(node, ref2), ref: ref2 };
   }
   function titleOf(w, listing) {
-    w.ref.budget = listing ? { visits: 1, cap: TITLE_VISIT_CAP, listing } : { visits: 1, cap: TITLE_VISIT_CAP };
+    w.ref.budget = { visits: 1, cap: TITLE_VISIT_CAP, listing };
     try {
       return deriveTitle(w.root);
     } catch (e) {
@@ -6703,9 +6703,8 @@
     });
     return [];
   }
-  function newCollisionBudgets(capTitles) {
-    const b = { distinct: { reads: 0, cap: DISTINCT_TEXT_LISTING_READS }, noDistinct: [], noTitle: [] };
-    return capTitles ? { ...b, titles: { reads: 0, cap: TITLE_LISTING_READS } } : b;
+  function newCollisionBudgets() {
+    return { distinct: { reads: 0, cap: DISTINCT_TEXT_LISTING_READS }, titles: { reads: 0, cap: TITLE_LISTING_READS }, noDistinct: [], noTitle: [] };
   }
   var TITLE_LISTING_READS = 2e4;
   function tellCollisionsApart(rows, nodes, b, sink, note) {
@@ -6716,7 +6715,7 @@
         if (!nd) continue;
         const w = rowWalk(nd);
         walks.set(row.id, w);
-        if (b.titles && b.titles.spent) {
+        if (b.titles.spent) {
           b.noTitle.push(row.id);
           continue;
         }
@@ -6737,8 +6736,8 @@
     }
   }
   var someIds = (ids) => ids.length + " row(s) (" + ids.slice(0, 6).join(", ") + (ids.length > 6 ? ", \u2026" : "") + ")";
-  function skippedNotes(b, sink) {
-    if (b.noTitle.length) sink("`title` skipped for " + someIds(b.noTitle) + ": the listing's budget of " + TITLE_LISTING_READS + " node reads for titles ran out \u2014 `dtwin list children <page id>` titles them");
+  function skippedNotes(b, sink, untitledHint) {
+    if (b.noTitle.length) sink("`title` skipped for " + someIds(b.noTitle) + ": the listing's budget of " + TITLE_LISTING_READS + " node reads for titles ran out \u2014 " + untitledHint);
     if (b.noDistinct.length) sink("`distinctTexts` skipped for " + someIds(b.noDistinct) + ": the listing's budget of " + DISTINCT_TEXT_LISTING_READS + " node reads ran out, and a group with a row not read in full gets none");
   }
   async function loadPageSafely(page, sink, what) {
@@ -6944,7 +6943,7 @@
     const currentId = figma.currentPage && figma.currentPage.id;
     const pages = [];
     let frameCount = 0;
-    const budgets = newCollisionBudgets(true);
+    const budgets = newCollisionBudgets();
     if (depth >= 2) {
       await Promise.all(roots.map((p) => loadPageSafely(p, sink, "\u2014 its frames may be missing")));
     }
@@ -6971,7 +6970,7 @@
       }
       pages.push(entry);
     }
-    skippedNotes(budgets, sink);
+    skippedNotes(budgets, sink, "`dtwin list children <page id>` may title more (one page, its own budget); `dtwin screenshot <id> --scale 0.25` each for rows still untitled");
     return {
       exportedAt: exportedAt(),
       file: figma.root.name,
@@ -7006,9 +7005,9 @@
       if (c.childCount !== void 0) c.hasChildren = c.childCount > 0;
       children.push(c);
     }
-    const budgets = newCollisionBudgets(false);
+    const budgets = newCollisionBudgets();
     tellCollisionsApart(children, kids, budgets, sink, (g) => collisionNote(g, "children", "`title`/`childCount`/`distinctTexts`"));
-    skippedNotes(budgets, sink);
+    skippedNotes(budgets, sink, "`dtwin screenshot <id> --scale 0.25` each, or `dtwin list children <row id>` to look inside one with hasChildren: true");
     return {
       exportedAt: exportedAt(),
       id: node.id,

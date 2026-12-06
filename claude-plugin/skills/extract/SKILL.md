@@ -143,12 +143,13 @@ only. A library's components need it on the `--as-library` pull (in the library 
 name and the same size. `list children` gives every row a `childCount`, and rows that share name + size a
 `title` (the first visible text) plus one warning per group — often enough. When the titles collide too
 (a shared section heading), those rows also get `distinctTexts` (up to 3 texts that row shows and its twins
-do not) — read them before pulling; when a listing is so large that its node-read budget runs out, the
-remaining rows get none and one warning says `distinctTexts` was skipped. `dtwin list` (MCP
+do not) — read them before pulling; the listing has one node-read budget for titles and one for
+`distinctTexts`, and when one runs out the remaining rows get no `title` (or no `distinctTexts`) and one
+warning names them — screenshot those. `dtwin list` (MCP
 `figma_list_pages`) does the same for a page's top-level frames that share name + size, with read
 budgets for the whole listing (all pages together) — so twin screens at the top of a page are told apart
 before any `list children`; when its title budget runs out, one warning names the frames left untitled
-(`list children <page id>` titles them). When `distinctTexts` is empty or missing, don't take the first id: `dtwin screenshot <id>` renders ONE node to
+(`list children <page id>` may title more, under its own budget; screenshot those still untitled). When `distinctTexts` is empty or missing, don't take the first id: `dtwin screenshot <id>` renders ONE node to
 `design/export/assets/<id>_ref.png` cheaply (no `serialize()`, no asset walk, well under a second
 warm). Shoot each candidate, look, then pull the right one. At the default scale that PNG lands in
 exactly the place a later `--node` pull of the same frame writes its own reference, so shooting first

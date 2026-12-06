@@ -11,10 +11,10 @@ list of merged PRs.
 
 ### Added
 
-- Skill evals for `design-in-figma`, `extract`, `audit-design` and `verify` (`claude-plugin/skills/*/evals/`), in the
-  same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes the
-  traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is
-  computed rather than claimed).
+- Skill evals for `design-in-figma`, `extract`, `audit-design`, `verify` and `sync-design` (`claude-plugin/skills/*/evals/`),
+  in the same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes
+  the traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is
+  computed rather than claimed, patching instead of rebuilding from a snapshot-first diff). Every plugin skill now has evals.
 - `dtwin list` (and `figma_list_pages`) now tells apart top-level frames that share name and size, as
   `dtwin list children` does: each gets a `title`, plus `distinctTexts` when the titles match too.
 
@@ -33,6 +33,9 @@ list of merged PRs.
   the font no longer falls back to the browser's default serif. Only a single family name gets one; a list, a quoted
   value or a keyword is left as written, and an alias stays a plain `var()` to the value that carries it. `--check`
   compares the catalog, not the generator, so re-run `tokens.js` once to pick this up.
+- `dtwin list children` (and `figma_list_children`) on a node with hundreds of same-name, same-size children no longer
+  reads up to 5000 nodes per child for titles: like `dtwin list`, the whole listing reads at most 20000; past that, one
+  warning names the untitled rows and suggests a screenshot each.
 
 ## [0.2.0] - 2026-12-01
 
