@@ -165,12 +165,36 @@ const suffixSlug = (s: string | null | undefined): string => String(s || "").toL
 
 // Equivalent = every mode either variable declares resolves to the same value (a mode one side lacks
 // falls back to that side's own default, which is exactly what every emitter below does with it).
-function equivalentVars(a: Variable, b: Variable, collections: VariableCollection[] | undefined): boolean {
+// An alias is compared by the variable it MEANS, not by the name it spells: `Brand/Primary` -> `Blue/600` in
+// two collections that each have their own `Blue/600` points at two different variables (the duplicate-name
+// rule picks the referrer's own collection first), so the pair must not fold onto one declaration. Targets
+// that are themselves equivalent still fold — they share one identifier, so both aliases emit the same var().
+// `onPath` holds the pairs still being compared further up this alias chain; meeting one again is a cycle.
+function equivalentVars(a: Variable, b: Variable, collections: VariableCollection[] | undefined, resolver?: VariableResolver, onPath: Set<string> = new Set()): boolean {
   if (a.type !== b.type || JSON.stringify(a.extensions) !== JSON.stringify(b.extensions)) return false;
-  const ba = JSON.stringify(baseValue(a, collections)), bb = JSON.stringify(baseValue(b, collections));
-  if (ba !== bb) return false;
-  const at = (v: Variable, base: string, m: string): string => { const x = (v.values || {})[m]; return x === undefined ? base : JSON.stringify(x); };
-  for (const m of new Set([...Object.keys(a.values || {}), ...Object.keys(b.values || {})])) if (at(a, ba, m) !== at(b, bb, m)) return false;
+  const pair = identityOf(a) + "\u0001" + identityOf(b);
+  if (onPath.has(pair)) return false; // an alias cycle: never fold what cannot be resolved
+  onPath.add(pair);
+  try { return sameModeValues(a, b, collections, resolver, onPath); } finally { onPath.delete(pair); }
+}
+function sameModeValues(a: Variable, b: Variable, collections: VariableCollection[] | undefined, resolver: VariableResolver | undefined, onPath: Set<string>): boolean {
+  const sameTarget = (x: string, y: string): boolean => {
+    if (!resolver) return x === y;
+    const tx = resolver.target(x, a), ty = resolver.target(y, b);
+    if (!tx || !ty) return !tx && !ty && x === y; // both dangling under one name: the same var() either way
+    return tx === ty || identityOf(tx) === identityOf(ty) || (x === y && equivalentVars(tx, ty, collections, resolver, onPath));
+  };
+  const sameHalf = (x: unknown, y: unknown): boolean =>
+    isAlias(x) && isAlias(y) ? sameTarget(x.aliasOf, y.aliasOf) : !isAlias(x) && !isAlias(y) && JSON.stringify(x) === JSON.stringify(y);
+  const sameValue = (x: VariableValue | undefined, y: VariableValue | undefined): boolean => {
+    if (isComposed(x) && isComposed(y)) return sameHalf(x.composed.color, y.composed.color) && sameHalf(x.composed.opacity, y.composed.opacity);
+    if (isComposed(x) || isComposed(y)) return false;
+    return sameHalf(x, y);
+  };
+  const ba = baseValue(a, collections), bb = baseValue(b, collections);
+  if (!sameValue(ba, bb)) return false;
+  const at = (v: Variable, base: VariableValue | undefined, m: string): VariableValue | undefined => { const x = (v.values || {})[m]; return x === undefined ? base : x; };
+  for (const m of new Set([...Object.keys(a.values || {}), ...Object.keys(b.values || {})])) if (!sameValue(at(a, ba, m), at(b, bb, m))) return false;
   return true;
 }
 
@@ -202,13 +226,14 @@ function planIds(vars: readonly Variable[], idOf: (v: Variable) => string | null
   }
   const ids = new Map<Variable, string>(), canonical = new Map<Variable, string>(), notes: CollisionNote[] = [];
   const taken = new Set(groups.keys());
+  const resolver = variableResolver({ variables: vars, collections });
   for (const [id, list] of groups) {
     const byIdent = new Map<string, Variable>();
     for (const v of list) byIdent.set(identityOf(v), v); // the same variable read twice: last record
     const members = [...byIdent.values()];
     const clusters: [Variable, ...Variable[]][] = [];
     for (const v of members) {
-      const c = clusters.find((cl) => equivalentVars(cl[0], v, collections));
+      const c = clusters.find((cl) => equivalentVars(cl[0], v, collections, resolver));
       if (c) c.push(v); else clusters.push([v]);
     }
     const onlyCluster = clusters.length === 1 ? clusters[0] : undefined;
@@ -238,7 +263,7 @@ function planIds(vars: readonly Variable[], idOf: (v: Variable) => string | null
     for (const v of list) { const got = assigned.get(identityOf(v)); if (got !== undefined) ids.set(v, got); }
     notes.push({ output, id, differ: true, members: memberIds });
   }
-  return { id: (v) => ids.get(v), canonical, notes, vars: variableResolver({ variables: vars, collections }) };
+  return { id: (v) => ids.get(v), canonical, notes, vars: resolver };
 }
 
 // An alias carries its target's NAME only (that is all the export writes), so a name shared by two

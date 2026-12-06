@@ -119,6 +119,44 @@ console.log("tokens.js on the merged variables.json:");
   ok("…and SwiftUI gets `.infinity`, not 1000000000", /full: CGFloat = \.infinity/.test(swift) && !/1000000000/.test(swift));
 }
 
+// Two same-named aliases spell the same target NAME, but each collection has its own variable under that name:
+// they mean two different variables, so they must not fold onto one declaration (they used to, on the raw
+// `{aliasOf}` text, and the Local alias then pointed at the Lib colour).
+console.log("tokens.js — same-named aliases are compared by the variable they mean:");
+{
+  const aliasDoc = (localBlue: string): VariablesDoc => ({
+    collections: [
+      { name: "Lib", modes: ["Mode 1"], default: "Mode 1", theming: false },
+      { name: "Local", modes: ["Mode 1"], default: "Mode 1", theming: false },
+    ],
+    variables: [
+      { name: "Blue/600", type: "COLOR", collection: "Lib", key: "aaaa1111aaaa1111", values: { "Mode 1": "#2563eb" } },
+      { name: "Blue/600", type: "COLOR", collection: "Local", key: "bbbb2222bbbb2222", values: { "Mode 1": localBlue } },
+      { name: "Brand/Primary", type: "COLOR", collection: "Lib", key: "cccc3333cccc3333", values: { "Mode 1": { aliasOf: "Blue/600" } } },
+      { name: "Brand/Primary", type: "COLOR", collection: "Local", key: "dddd4444dddd4444", values: { "Mode 1": { aliasOf: "Blue/600" } } },
+    ],
+  }) as VariablesDoc;
+  const run = (doc: VariablesDoc) => {
+    const dir = tmp(); fs.writeFileSync(path.join(dir, "v.json"), JSON.stringify(doc));
+    const r = node("tokens.ts", [path.join(dir, "v.json"), dir, "--web", "tailwind"]);
+    return { r, theme: fs.existsSync(path.join(dir, "theme.css")) ? fs.readFileSync(path.join(dir, "theme.css"), "utf8") : "" };
+  };
+  const diff = run(aliasDoc("#ff0000"));
+  ok("aliases to two DIFFERENT same-named targets are both emitted, each pointing at its own collection's target",
+    diff.r.status === 0
+      && /--color-figma-brand-primary-cccc3333: var\(--color-figma-blue-600-aaaa1111\);/.test(diff.theme)
+      && /--color-figma-brand-primary-dddd4444: var\(--color-figma-blue-600-bbbb2222\);/.test(diff.theme)
+      && !/--color-figma-brand-primary: /.test(diff.theme));
+  ok("and the run says they resolve DIFFERENTLY, not identically",
+    /share the name 'Brand\/Primary' and resolve DIFFERENTLY/.test(diff.r.stderr || "") && !/'Brand\/Primary' but resolve identically/.test(diff.r.stderr || ""));
+  const same = run(aliasDoc("#2563eb"));
+  ok("aliases whose same-named targets are themselves identical still fold to ONE declaration",
+    same.r.status === 0
+      && (same.theme.match(/--color-figma-brand-primary(-[a-z0-9]+)?: /g) || []).length === 1
+      && /--color-figma-brand-primary: var\(--color-figma-blue-600\);/.test(same.theme)
+      && /'Brand\/Primary' but resolve identically/.test(same.r.stderr || ""));
+}
+
 // ------------------------------------------------------------------ design-diff.ts
 console.log("design-diff.js — tokens are keyed by Figma key:");
 {

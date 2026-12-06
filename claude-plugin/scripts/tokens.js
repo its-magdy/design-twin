@@ -1380,15 +1380,37 @@ function identityOf(v) {
 }
 var shortKey = (v) => v ? keyTag(v.key) : null;
 var suffixSlug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-function equivalentVars(a, b, collections) {
+function equivalentVars(a, b, collections, resolver, onPath = /* @__PURE__ */ new Set()) {
   if (a.type !== b.type || JSON.stringify(a.extensions) !== JSON.stringify(b.extensions)) return false;
-  const ba = JSON.stringify(baseValue(a, collections)), bb = JSON.stringify(baseValue(b, collections));
-  if (ba !== bb) return false;
+  const pair = identityOf(a) + "" + identityOf(b);
+  if (onPath.has(pair)) return false;
+  onPath.add(pair);
+  try {
+    return sameModeValues(a, b, collections, resolver, onPath);
+  } finally {
+    onPath.delete(pair);
+  }
+}
+function sameModeValues(a, b, collections, resolver, onPath) {
+  const sameTarget = (x, y) => {
+    if (!resolver) return x === y;
+    const tx = resolver.target(x, a), ty = resolver.target(y, b);
+    if (!tx || !ty) return !tx && !ty && x === y;
+    return tx === ty || identityOf(tx) === identityOf(ty) || x === y && equivalentVars(tx, ty, collections, resolver, onPath);
+  };
+  const sameHalf = (x, y) => isAlias(x) && isAlias(y) ? sameTarget(x.aliasOf, y.aliasOf) : !isAlias(x) && !isAlias(y) && JSON.stringify(x) === JSON.stringify(y);
+  const sameValue = (x, y) => {
+    if (isComposed(x) && isComposed(y)) return sameHalf(x.composed.color, y.composed.color) && sameHalf(x.composed.opacity, y.composed.opacity);
+    if (isComposed(x) || isComposed(y)) return false;
+    return sameHalf(x, y);
+  };
+  const ba = baseValue(a, collections), bb = baseValue(b, collections);
+  if (!sameValue(ba, bb)) return false;
   const at = (v, base, m) => {
     const x = (v.values || {})[m];
-    return x === void 0 ? base : JSON.stringify(x);
+    return x === void 0 ? base : x;
   };
-  for (const m of /* @__PURE__ */ new Set([...Object.keys(a.values || {}), ...Object.keys(b.values || {})])) if (at(a, ba, m) !== at(b, bb, m)) return false;
+  for (const m of /* @__PURE__ */ new Set([...Object.keys(a.values || {}), ...Object.keys(b.values || {})])) if (!sameValue(at(a, ba, m), at(b, bb, m))) return false;
   return true;
 }
 function planIds(vars, idOf, suffix, collections, output, exact) {
@@ -1400,13 +1422,14 @@ function planIds(vars, idOf, suffix, collections, output, exact) {
   }
   const ids = /* @__PURE__ */ new Map(), canonical = /* @__PURE__ */ new Map(), notes = [];
   const taken = new Set(groups.keys());
+  const resolver = variableResolver({ variables: vars, collections });
   for (const [id, list] of groups) {
     const byIdent = /* @__PURE__ */ new Map();
     for (const v of list) byIdent.set(identityOf(v), v);
     const members = [...byIdent.values()];
     const clusters = [];
     for (const v of members) {
-      const c = clusters.find((cl) => equivalentVars(cl[0], v, collections));
+      const c = clusters.find((cl) => equivalentVars(cl[0], v, collections, resolver));
       if (c) c.push(v);
       else clusters.push([v]);
     }
@@ -1442,7 +1465,7 @@ function planIds(vars, idOf, suffix, collections, output, exact) {
     }
     notes.push({ output, id, differ: true, members: memberIds });
   }
-  return { id: (v) => ids.get(v), canonical, notes, vars: variableResolver({ variables: vars, collections }) };
+  return { id: (v) => ids.get(v), canonical, notes, vars: resolver };
 }
 function aliasTargetId(plan, name, referrer, warn) {
   const v = plan.vars.target(name, referrer);
