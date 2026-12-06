@@ -16,6 +16,15 @@ bun --no-install --no-env-file "<scripts>/plan-skeleton.js" <screen json> <scree
   design/export/design-system --out design/plan/<Layer>__<id>.json [--route /<route>] [--seed-from design/plan/<sibling>.json]
 ```
 
+The `.vars.json` argument is the screen's variable slice beside it. When that file is not there (a screen that binds no
+variables, or an export that never wrote one), pass the path anyway: the plan is built with no screen variables, stderr
+says so once, and each bound token row takes the design system's variable of its name — keyless, with a `note` saying
+the value is unconfirmed by key, and `designSystem.agrees: null` (nothing was compared: the value IS the design
+system's) — or stays `null` with a note when the design system does not define it. Re-pull the screen to get its
+`.vars.json` before you trust those rows. A `.vars.json` that is there but unreadable is refused, and so is a missing
+path while the screen's own `<stem>.vars.json` exists, or whose directory does not (a mistyped path). `--seed-from`
+never fills such a keyless row from a sibling's keyed row: answer it yourself, or re-pull first.
+
 A new plan is named by its node: `design/plan/<Layer>__<id>.json`, the `stem` resolve-screen printed (the one the
 node's verify set already has, if any). Another name for a new plan, or a second plan of a node that already has
 one, is refused (exit 2, naming the file to use); an existing plan is merged under whatever name it has.
