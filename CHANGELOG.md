@@ -36,6 +36,11 @@ list of merged PRs.
 - `dtwin list children` (and `figma_list_children`) on a node with hundreds of same-name, same-size children no longer
   reads up to 5000 nodes per child for titles: like `dtwin list`, the whole listing reads at most 20000; past that, one
   warning names the untitled rows and suggests a screenshot each.
+- Two same-named alias tokens from different collections (`Brand/Primary` → `Blue/600` in a library and in a local
+  collection, each with its own `Blue/600`) are no longer folded onto one declaration because they spell the same target
+  name: they are compared by the variable each alias actually means. When those targets differ, both are emitted under
+  their keys and each points at its own target, where before the local one silently pointed at the library colour.
+  When the targets match, the pair is still emitted once.
 
 ## [0.2.0] - 2026-12-01
 
