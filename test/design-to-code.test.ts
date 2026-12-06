@@ -848,16 +848,39 @@ check("[css-legit-mode] and is not reported as rewritten", !lintTokens(modeDs("D
     { name: "Label", type: "STRING", collection: "Type", values: { "Mode 1": "Semi Bold" }, scopes: ["ALL_SCOPES"] }] });
   const fc = toCSS(fonts), ft = toTailwind(fonts).text;
   check("[css] tokens.css quotes a font-family STRING like theme.css does (FONT_FAMILY scope, name fallback); other strings stay as they were",
-    fc.includes('  --Heading: "Inter Display 2";') && ft.includes('  --font-figma-heading: "Inter Display 2";')
-    && fc.includes('  --Font-Family-Body: "Open Sans";') && ft.includes('  --font-figma-font-family-body: "Open Sans";') && fc.includes("  --Label: Semi Bold;"));
+    fc.includes('  --Heading: "Inter Display 2", sans-serif;') && ft.includes('  --font-figma-heading: "Inter Display 2", sans-serif;')
+    && fc.includes('  --Font-Family-Body: "Open Sans", sans-serif;') && ft.includes('  --font-figma-font-family-body: "Open Sans", sans-serif;') && fc.includes("  --Label: Semi Bold;"));
   const chain = tokens({ collections: [{ name: "Type", modes: ["M"], default: "M" }], variables: [
     { name: "Primitive/Inter", type: "STRING", collection: "Type", values: { M: "Inter" }, scopes: ["ALL_SCOPES"] },
     { name: "Semantic/Sans", type: "STRING", collection: "Type", values: { M: { aliasOf: "Primitive/Inter" } }, scopes: ["ALL_SCOPES"] },
     { name: "Heading", type: "STRING", collection: "Type", values: { M: { aliasOf: "Semantic/Sans" } }, scopes: ["FONT_FAMILY"] }] });
   const ct = toTailwind(chain);
   check("[chain] the whole alias chain under a font family is kept — no var() dangles",
-    ct.text.includes("--font-figma-heading: var(--figma-semantic-sans);") && ct.text.includes("--figma-semantic-sans: var(--figma-primitive-inter);") && ct.text.includes("--figma-primitive-inter: Inter;")
+    ct.text.includes("--font-figma-heading: var(--figma-semantic-sans), sans-serif;") && ct.text.includes("--figma-semantic-sans: var(--figma-primitive-inter);") && ct.text.includes("--figma-primitive-inter: Inter;")
     && !ct.warnings.some((w) => /leaves out/.test(w)));
+  // The generic fallback: one per chain, a guess from the names, never added to a list or a generic keyword.
+  const fb = tokens({ collections: [{ name: "Type", modes: ["Light", "Dark"], default: "Light" }], variables: [
+    { name: "Font/Serif", type: "STRING", collection: "Type", values: { Light: "Source Serif 4", Dark: "Georgia" }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/Sans Serif", type: "STRING", collection: "Type", values: { Light: "Open Sans" }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/Code", type: "STRING", collection: "Type", values: { Light: "JetBrains Mono" }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/Stack", type: "STRING", collection: "Type", values: { Light: "Inter, system-ui, sans-serif" }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/System", type: "STRING", collection: "Type", values: { Light: "system-ui" }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/Quoted", type: "STRING", collection: "Type", values: { Light: "'Inter Tight'" }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/Title", type: "STRING", collection: "Type", values: { Light: { aliasOf: "Font/Serif" } }, scopes: ["FONT_FAMILY"] },
+    { name: "Brand/Code Face", type: "STRING", collection: "Type", values: { Light: "Fira Code" }, scopes: ["ALL_SCOPES"] },
+    { name: "Font/Snippet", type: "STRING", collection: "Type", values: { Light: { aliasOf: "Brand/Code Face" } }, scopes: ["FONT_FAMILY"] }] });
+  const fbc = toCSS(fb), fbt = toTailwind(fb).text;
+  check("[fallback] a serif name → serif, in every mode; 'Sans Serif' stays sans-serif",
+    fbt.includes('--font-figma-font-serif: "Source Serif 4", serif;') && fbt.includes("--font-figma-font-serif: Georgia, serif;")
+    && fbt.includes('--font-figma-font-sans-serif: "Open Sans", sans-serif;'));
+  check("[fallback] a code face → monospace (by family or by the token's name)",
+    fbt.includes('--font-figma-font-code: "JetBrains Mono", monospace;') && fbc.includes('--Font-Code: "JetBrains Mono", monospace;'));
+  check("[fallback] a list, a generic keyword and a quoted family are the designer's: list and keyword unchanged, quoted one gets the generic",
+    fbt.includes("--font-figma-font-stack: Inter, system-ui, sans-serif;") && fbt.includes("--font-figma-font-system: system-ui;")
+    && fbt.includes("--font-figma-font-quoted: 'Inter Tight', sans-serif;"));
+  check("[fallback] an alias to a font-family token adds none (its target has one); an alias to a plain STRING adds one, guessed from the chain's text",
+    fbt.includes("--font-figma-font-title: var(--font-figma-font-serif);") && fbt.includes("--font-figma-font-snippet: var(--figma-brand-code-face), monospace;")
+    && fbt.includes("--figma-brand-code-face: Fira Code;"));
 })();
 
 // ---------- STRING tokens in theme.css — the scope decides a font family; other strings stay out ----------
@@ -875,8 +898,8 @@ check("[css-legit-mode] and is not reported as rewritten", !lintTokens(modeDs("D
   const tw = toTailwind(ds);
   check("a FONT_FAMILY-scoped STRING named 'Heading' (collection 'Type') is a font family: --font-figma-heading", /--font-figma-heading: /.test(tw.text));
   check("a font family with a space is a quoted font-family value; a one-word one is left bare",
-    tw.text.includes('  --font-figma-heading: "Open Sans";') && tw.text.includes("  --font-figma-body: Inter;"));
-  check("with ALL_SCOPES the name still decides (fallback): 'Font Family/Mono' is a font family", tw.text.includes('  --font-figma-font-family-mono: "Fira Code";'));
+    tw.text.includes('  --font-figma-heading: "Open Sans", sans-serif;') && tw.text.includes("  --font-figma-body: Inter, sans-serif;"));
+  check("with ALL_SCOPES the name still decides (fallback): 'Font Family/Mono' is a font family", tw.text.includes('  --font-figma-font-family-mono: "Fira Code", monospace;'));
   check("'Semi Bold' (ALL_SCOPES) and 'Regular' (FONT_STYLE) are NOT written to theme.css", !/Semi Bold|Regular|weight/i.test(tw.text));
   check("ONE warning names the left-out strings and where they are kept",
     tw.warnings.filter((w) => /theme\.css leaves out 2 STRING token\(s\) that are not font families \('Weight\/Strong', 'Weight\/Plain'\)/.test(w) && /tokens\.dtcg\.json/.test(w) && /--also-generic/.test(w)).length === 1);
@@ -886,7 +909,7 @@ check("[css-legit-mode] and is not reported as rewritten", !lintTokens(modeDs("D
     { name: "Primitive/Inter", type: "STRING", collection: "Type", values: { M: "Inter" }, scopes: ["ALL_SCOPES"] },
     { name: "Heading", type: "STRING", collection: "Type", values: { M: { aliasOf: "Primitive/Inter" } }, scopes: ["FONT_FAMILY"] }] });
   const at = toTailwind(aliased).text;
-  check("a STRING a font family aliases is kept, so the var() resolves", /--font-figma-heading: var\(--figma-primitive-inter\);/.test(at) && /--figma-primitive-inter: Inter;/.test(at));
+  check("a STRING a font family aliases is kept, so the var() resolves", /--font-figma-heading: var\(--figma-primitive-inter\), sans-serif;/.test(at) && /--figma-primitive-inter: Inter;/.test(at));
 })();
 
 // ---------- lint warnings name the CSS file(s) actually written; the @source not suggestion ----------

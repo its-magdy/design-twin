@@ -824,7 +824,10 @@ function toCSS(designSystem: TokensDoc | null | undefined, opts?: EmitOpts, note
     // A font-family STRING (the same test theme.css uses) is written as a font-family value, quoted when
     // it is not one identifier — `font-family: var(--Heading)` must not get `Inter Display 2` bare.
     const font = classifyVariable(v, opts) === "fontFamily";
-    const val = (raw: VariableValue): string => (font && typeof raw === "string" ? cssFontFamily(raw) : cssValue(webNumber(v, raw), unit, r, p));
+    const val = (raw: VariableValue): string => {
+      const css = typeof raw === "string" && font ? "" : cssValue(webNumber(v, raw), unit, r, p);
+      return font ? cssFontValue(raw, v, plan, collections, opts, css) : css;
+    };
     rootLines.set(varName, `  ${varName}: ${val(base)};`);
     for (const m of Object.keys(values)) {
       if (m === def || values[m] === undefined) continue;
@@ -877,10 +880,46 @@ function twKind(v: Variable, opts?: EmitOpts): TwKind | null {
 // only survives by accident of the identifier rules (CSS Fonts 4 §2.1.1: "Font family names that happen
 // to be the same as a keyword value … must be quoted"; names with whitespace SHOULD be). A value that is
 // already a list or already quoted ("Inter, sans-serif", "'Inter'") is the designer's CSS, left as is.
-function cssFontFamily(raw: string): string {
+// A single family also gets a generic fallback (`"Inter Display 2", sans-serif`), so a page that has not
+// loaded the font falls back to the right KIND of face instead of the browser's default serif. `hint`
+// (the variable's name) helps pick it; a list or a generic keyword is left as written.
+function cssFontFamily(raw: string, hint: string): string {
   const s = raw.trim();
-  if (!s || /[,'"]/.test(s) || /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s)) return cssEscapeText(raw);
-  return '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
+  if (!s || s.includes(",") || GENERIC_FAMILY.test(s)) return cssEscapeText(raw);
+  const family = /['"]/.test(s) || /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? cssEscapeText(raw) : '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
+  return family + ", " + genericFamily(s + " " + hint);
+}
+// CSS Fonts 4 §2.1.1 generic families (and the ui-* ones), which need no fallback of their own.
+const GENERIC_FAMILY = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|math|emoji|fangsong)$/i;
+// A guess from the family and token names only: monospace for code faces, serif when a name says serif
+// and not sans, else sans-serif (the common case for UI type). A designer who wants another can write the
+// whole list as the variable's value.
+function genericFamily(names: string): string {
+  if (/mono|code|courier|consol|menlo/i.test(names)) return "monospace";
+  if (/serif/i.test(names) && !/sans/i.test(names)) return "serif";
+  return "sans-serif";
+}
+// The value of a font-family token. A literal family goes through cssFontFamily. An alias gets the
+// fallback only when its target is NOT a font family itself (that one carries it already), so a chain
+// ends up with exactly one generic family: `var(--figma-semantic-sans), sans-serif` over a plain `Inter`.
+function cssFontValue(raw: VariableValue, v: Variable, plan: IdPlan, collections: readonly VariableCollection[], opts: EmitOpts | undefined, css: string): string {
+  if (typeof raw === "string") return cssFontFamily(raw, v.name);
+  if (!isAlias(raw)) return css;
+  const t = aliasTarget(plan, raw.aliasOf, v);
+  if (!t || classifyVariable(t, opts) === "fontFamily") return css;
+  return css + ", " + genericFamily(v.name + aliasLeafText(plan, raw, v, collections));
+}
+// The names along an alias chain plus the text it ends on (default modes) — only the fallback guess reads it.
+function aliasLeafText(plan: IdPlan, raw: VariableValue, referrer: Variable, collections: readonly VariableCollection[]): string {
+  let cur: VariableValue | undefined = raw, from = referrer, text = "";
+  for (let i = 0; i < 16 && cur !== undefined && isAlias(cur); i++) {
+    const t = aliasTarget(plan, cur.aliasOf, from);
+    if (!t) break;
+    text += " " + t.name;
+    cur = baseValue(t, collections, defaultModeName(t, collections));
+    from = t;
+  }
+  return typeof cur === "string" ? text + " " + cur : text;
 }
 
 // → { text, utilities, tokens, warnings[] }. `warnings` carries the name collisions (the slug folds
@@ -923,7 +962,10 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
     // disambiguated name), not the tokens.css one.
     const ref = (n: string): string => { const t = aliasTargetId(plan, n, v); return t ? t.id : tailwindVarName(n, null); };
     const pctRef = (n: string): boolean => cssPercentVar(plan, aliasTarget(plan, n, v), opts);
-    const val = (raw: VariableValue): string => (kind === "fontFamily" && typeof raw === "string" ? cssFontFamily(raw) : cssValue(webNumber(v, raw), unit, ref, pctRef));
+    const val = (raw: VariableValue): string => {
+      const css = typeof raw === "string" && kind === "fontFamily" ? "" : cssValue(webNumber(v, raw), unit, ref, pctRef);
+      return kind === "fontFamily" ? cssFontValue(raw, v, plan, collections, opts, css) : css;
+    };
     const baseStr = JSON.stringify(base);
     theme.set(name, `  ${name}: ${val(base)};`);
     const values = v.values || {};

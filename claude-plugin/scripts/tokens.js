@@ -1882,7 +1882,10 @@ function toCSS(designSystem, opts, notes) {
     const unit = numberUnit(v, opts);
     const r = ref(v), p = pctRef(v);
     const font = classifyVariable(v, opts) === "fontFamily";
-    const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw) : cssValue(webNumber(v, raw), unit, r, p);
+    const val = (raw) => {
+      const css = typeof raw === "string" && font ? "" : cssValue(webNumber(v, raw), unit, r, p);
+      return font ? cssFontValue(raw, v, plan, collections, opts, css) : css;
+    };
     rootLines.set(varName, `  ${varName}: ${val(base)};`);
     for (const m of Object.keys(values)) {
       if (m === def || values[m] === void 0) continue;
@@ -1900,10 +1903,35 @@ function twKind(v, opts) {
   const cls = classifyVariable(v, opts);
   return (cls && TW_KIND[cls]) ?? null;
 }
-function cssFontFamily(raw) {
+function cssFontFamily(raw, hint) {
   const s = raw.trim();
-  if (!s || /[,'"]/.test(s) || /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s)) return cssEscapeText(raw);
-  return '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
+  if (!s || s.includes(",") || GENERIC_FAMILY.test(s)) return cssEscapeText(raw);
+  const family = /['"]/.test(s) || /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? cssEscapeText(raw) : '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
+  return family + ", " + genericFamily(s + " " + hint);
+}
+var GENERIC_FAMILY = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|math|emoji|fangsong)$/i;
+function genericFamily(names) {
+  if (/mono|code|courier|consol|menlo/i.test(names)) return "monospace";
+  if (/serif/i.test(names) && !/sans/i.test(names)) return "serif";
+  return "sans-serif";
+}
+function cssFontValue(raw, v, plan, collections, opts, css) {
+  if (typeof raw === "string") return cssFontFamily(raw, v.name);
+  if (!isAlias(raw)) return css;
+  const t = aliasTarget(plan, raw.aliasOf, v);
+  if (!t || classifyVariable(t, opts) === "fontFamily") return css;
+  return css + ", " + genericFamily(v.name + aliasLeafText(plan, raw, v, collections));
+}
+function aliasLeafText(plan, raw, referrer, collections) {
+  let cur = raw, from = referrer, text = "";
+  for (let i = 0; i < 16 && cur !== void 0 && isAlias(cur); i++) {
+    const t = aliasTarget(plan, cur.aliasOf, from);
+    if (!t) break;
+    text += " " + t.name;
+    cur = baseValue(t, collections, defaultModeName(t, collections));
+    from = t;
+  }
+  return typeof cur === "string" ? text + " " + cur : text;
 }
 function toTailwind(designSystem, opts, notes) {
   const collections = designSystem && designSystem.collections || [];
@@ -1948,7 +1976,10 @@ function toTailwind(designSystem, opts, notes) {
       return t ? t.id : tailwindVarName(n, null);
     };
     const pctRef = (n) => cssPercentVar(plan, aliasTarget(plan, n, v), opts);
-    const val = (raw) => kind === "fontFamily" && typeof raw === "string" ? cssFontFamily(raw) : cssValue(webNumber(v, raw), unit, ref, pctRef);
+    const val = (raw) => {
+      const css = typeof raw === "string" && kind === "fontFamily" ? "" : cssValue(webNumber(v, raw), unit, ref, pctRef);
+      return kind === "fontFamily" ? cssFontValue(raw, v, plan, collections, opts, css) : css;
+    };
     const baseStr = JSON.stringify(base);
     theme.set(name, `  ${name}: ${val(base)};`);
     const values = v.values || {};

@@ -28,6 +28,9 @@ list of merged PRs.
   family in Tailwind without it being read as a font weight.
 - `plan-skeleton` now plans a screen that has no `.vars.json` beside it instead of refusing it: bound tokens take the
   design system's variable of the same name (keyless, with a note), and stderr says the file was missing.
+- Font-family tokens in `tokens.css` and `theme.css` now end in a generic fallback (`"Inter Display", sans-serif`;
+  `monospace` for code faces, `serif` when the name says so), so a page that has not loaded the font no longer falls
+  back to the browser's default serif. A value that is already a list, or a generic keyword, is left as written.
 
 ## [0.2.0] - 2026-12-01
 
