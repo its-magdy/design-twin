@@ -1,0 +1,100 @@
+{
+  "collections": [
+    {
+      "name": "Theme",
+      "modes": [
+        "Light"
+      ],
+      "default": "Light",
+      "key": "a100000000000000000000000000000000000000"
+    },
+    {
+      "name": "Spacing",
+      "modes": [
+        "Mode 1"
+      ],
+      "default": "Mode 1",
+      "key": "a200000000000000000000000000000000000000"
+    }
+  ],
+  "variables": [
+    {
+      "name": "Surface/Background",
+      "type": "COLOR",
+      "collection": "Theme",
+      "tier": "semantic",
+      "values": {
+        "Light": "#ffffff"
+      },
+      "scopes": [
+        "ALL_FILLS"
+      ],
+      "key": "b100000000000000000000000000000000000000"
+    },
+    {
+      "name": "Text/Primary",
+      "type": "COLOR",
+      "collection": "Theme",
+      "tier": "semantic",
+      "values": {
+        "Light": "#111827"
+      },
+      "scopes": [
+        "TEXT_FILL"
+      ],
+      "key": "b200000000000000000000000000000000000000"
+    },
+    {
+      "name": "Text/Muted",
+      "type": "COLOR",
+      "collection": "Theme",
+      "tier": "semantic",
+      "values": {
+        "Light": "#9ca3af"
+      },
+      "scopes": [
+        "TEXT_FILL"
+      ],
+      "key": "b300000000000000000000000000000000000000"
+    },
+    {
+      "name": "Brand/Primary",
+      "type": "COLOR",
+      "collection": "Theme",
+      "tier": "semantic",
+      "values": {
+        "Light": "#1d4ed8"
+      },
+      "scopes": [
+        "ALL_FILLS"
+      ],
+      "key": "b400000000000000000000000000000000000000"
+    },
+    {
+      "name": "Text/On Brand",
+      "type": "COLOR",
+      "collection": "Theme",
+      "tier": "semantic",
+      "values": {
+        "Light": "#ffffff"
+      },
+      "scopes": [
+        "TEXT_FILL"
+      ],
+      "key": "b500000000000000000000000000000000000000"
+    },
+    {
+      "name": "Space/Md",
+      "type": "FLOAT",
+      "collection": "Spacing",
+      "tier": "semantic",
+      "values": {
+        "Mode 1": 16
+      },
+      "scopes": [
+        "GAP"
+      ],
+      "key": "b600000000000000000000000000000000000000"
+    }
+  ]
+}

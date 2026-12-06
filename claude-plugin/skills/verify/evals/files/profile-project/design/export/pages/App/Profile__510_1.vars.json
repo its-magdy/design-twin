@@ -1,0 +1,94 @@
+{
+  "collections": [
+    {
+      "name": "Theme",
+      "modes": [
+        "Light"
+      ],
+      "default": "Light",
+      "key": "e100000000000000000000000000000000000000"
+    },
+    {
+      "name": "Spacing",
+      "modes": [
+        "Mode 1"
+      ],
+      "default": "Mode 1",
+      "key": "e200000000000000000000000000000000000000"
+    }
+  ],
+  "variables": [
+    {
+      "name": "Surface/Background",
+      "type": "COLOR",
+      "collection": "Theme",
+      "values": {
+        "Light": "#ffffff"
+      },
+      "key": "f100000000000000000000000000000000000000"
+    },
+    {
+      "name": "Surface/Card",
+      "type": "COLOR",
+      "collection": "Theme",
+      "values": {
+        "Light": "#f9fafb"
+      },
+      "key": "f200000000000000000000000000000000000000"
+    },
+    {
+      "name": "Text/Primary",
+      "type": "COLOR",
+      "collection": "Theme",
+      "values": {
+        "Light": "#111827"
+      },
+      "key": "f300000000000000000000000000000000000000"
+    },
+    {
+      "name": "Text/Secondary",
+      "type": "COLOR",
+      "collection": "Theme",
+      "values": {
+        "Light": "#4b5563"
+      },
+      "key": "f400000000000000000000000000000000000000"
+    },
+    {
+      "name": "Brand/Primary",
+      "type": "COLOR",
+      "collection": "Theme",
+      "values": {
+        "Light": "#2563eb"
+      },
+      "key": "f500000000000000000000000000000000000000"
+    },
+    {
+      "name": "Text/On Brand",
+      "type": "COLOR",
+      "collection": "Theme",
+      "values": {
+        "Light": "#ffffff"
+      },
+      "key": "f600000000000000000000000000000000000000"
+    },
+    {
+      "name": "Space/Md",
+      "type": "FLOAT",
+      "collection": "Spacing",
+      "values": {
+        "Mode 1": 16
+      },
+      "key": "f700000000000000000000000000000000000000"
+    },
+    {
+      "name": "Space/Lg",
+      "type": "FLOAT",
+      "collection": "Spacing",
+      "values": {
+        "Mode 1": 24
+      },
+      "key": "f800000000000000000000000000000000000000"
+    }
+  ]
+}

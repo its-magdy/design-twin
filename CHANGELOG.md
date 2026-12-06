@@ -15,6 +15,11 @@ list of merged PRs.
   in the same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes
   the traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is
   computed rather than claimed, patching instead of rebuilding from a snapshot-first diff). Every plugin skill now has evals.
+- More of those evals now run on data rather than on what the model says it would do: small fixture projects (a
+  three-screen export to audit, a built page with no browser driver to verify, sync projects with and without an older
+  copy, a narrower re-pull) and the token sources build-screen's fixtures bind to, with expectations that name the
+  exact files, values and commands. The suite re-runs the plugin's own scripts on each fixture so none can go stale.
+  `design-in-figma` now names `design_get_component`'s `handle` argument.
 - `dtwin list` (and `figma_list_pages`) now tells apart top-level frames that share name and size, as
   `dtwin list children` does: each gets a `title`, plus `distinctTexts` when the titles match too.
 

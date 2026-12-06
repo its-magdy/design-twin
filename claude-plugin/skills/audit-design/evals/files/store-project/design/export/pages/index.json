@@ -1,0 +1,11 @@
+{
+  "pageDirs": [
+    {
+      "page": "App",
+      "pageId": "0:1",
+      "dir": "App",
+      "index": "pages/App/index.json",
+      "layers": 3
+    }
+  ]
+}

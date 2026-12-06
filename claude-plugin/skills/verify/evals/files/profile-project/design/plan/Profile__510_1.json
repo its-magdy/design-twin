@@ -1,0 +1,287 @@
+{
+  "schema": "designtwin/plan@2",
+  "screen": "Profile__510_1",
+  "screenName": "Profile",
+  "nodeId": "510:1",
+  "route": "/profile",
+  "file": "design/export/pages/App/Profile__510_1.json",
+  "exportedAt": "2026-11-30T09:00:00.000Z",
+  "status": "pending",
+  "target": "web-tailwind",
+  "architecture": "one page component, src/pages/Profile.tsx",
+  "files": [
+    "src/pages/Profile.tsx"
+  ],
+  "tokens": [
+    {
+      "figmaName": "Brand/Primary",
+      "key": "f500000000000000000000000000000000000000",
+      "collection": "Theme",
+      "kind": "color",
+      "value": "#2563eb",
+      "mode": "Light",
+      "bindings": [
+        "fills.color"
+      ],
+      "sites": {
+        "visible": 1,
+        "hidden": 0
+      },
+      "designSystem": null,
+      "codeToken": "bg-figma-brand-primary",
+      "verdict": "resolved"
+    },
+    {
+      "figmaName": "Space/Lg",
+      "key": "f800000000000000000000000000000000000000",
+      "collection": "Spacing",
+      "kind": "spacing",
+      "value": 24,
+      "mode": "Mode 1",
+      "bindings": [
+        "paddingBottom",
+        "paddingLeft",
+        "paddingRight",
+        "paddingTop"
+      ],
+      "sites": {
+        "visible": 4,
+        "hidden": 0
+      },
+      "designSystem": null,
+      "codeToken": "p-figma-space-lg",
+      "verdict": "resolved"
+    },
+    {
+      "figmaName": "Space/Md",
+      "key": "f700000000000000000000000000000000000000",
+      "collection": "Spacing",
+      "kind": "spacing",
+      "value": 16,
+      "mode": "Mode 1",
+      "bindings": [
+        "itemSpacing"
+      ],
+      "sites": {
+        "visible": 1,
+        "hidden": 0
+      },
+      "designSystem": null,
+      "codeToken": "gap-figma-space-md",
+      "verdict": "resolved"
+    },
+    {
+      "figmaName": "Surface/Background",
+      "key": "f100000000000000000000000000000000000000",
+      "collection": "Theme",
+      "kind": "color",
+      "value": "#ffffff",
+      "mode": "Light",
+      "bindings": [
+        "fills.color"
+      ],
+      "sites": {
+        "visible": 1,
+        "hidden": 0
+      },
+      "designSystem": null,
+      "codeToken": "bg-figma-surface-background",
+      "verdict": "resolved"
+    },
+    {
+      "figmaName": "Surface/Card",
+      "key": "f200000000000000000000000000000000000000",
+      "collection": "Theme",
+      "kind": "color",
+      "value": "#f9fafb",
+      "mode": "Light",
+      "bindings": [
+        "fills.color"
+      ],
+      "sites": {
+        "visible": 1,
+        "hidden": 0
+      },
+      "designSystem": null,
+      "codeToken": "bg-figma-surface-card",
+      "verdict": "resolved"
+    },
+    {
+      "figmaName": "Text/On Brand",
+      "key": "f600000000000000000000000000000000000000",
+      "collection": "Theme",
+      "kind": "color",
+      "value": "#ffffff",
+      "mode": "Light",
+      "bindings": [
+        "fills"
+      ],
+      "sites": {
+        "visible": 1,
+        "hidden": 0
+      },
+      "designSystem": null,
+      "codeToken": "text-figma-text-on-brand",
+      "verdict": "resolved"
+    },
+    {
+      "figmaName": "Text/Primary",
+      "key": "f300000000000000000000000000000000000000",
+      "collection": "Theme",
+      "kind": "color",
+      "value": "#111827",
+      "mode": "Light",
+      "bindings": [
+        "fills"
+      ],
+      "sites": {
+        "visible": 4,
+        "hidden": 0
+      },
+      "designSystem": null,
+      "codeToken": "text-figma-text-primary",
+      "verdict": "resolved"
+    },
+    {
+      "figmaName": "Text/Secondary",
+      "key": "f400000000000000000000000000000000000000",
+      "collection": "Theme",
+      "kind": "color",
+      "value": "#4b5563",
+      "mode": "Light",
+      "bindings": [
+        "fills"
+      ],
+      "sites": {
+        "visible": 2,
+        "hidden": 0
+      },
+      "designSystem": null,
+      "codeToken": "text-figma-text-secondary",
+      "verdict": "resolved"
+    }
+  ],
+  "components": [],
+  "anchors": {
+    "510:1": {
+      "name": "Profile",
+      "type": "FRAME",
+      "parent": null,
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:2": {
+      "name": "Title",
+      "type": "TEXT",
+      "parent": "510:1",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:4": {
+      "name": "Profile card",
+      "type": "FRAME",
+      "parent": "510:1",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:3": {
+      "name": "Avatar",
+      "type": "ELLIPSE",
+      "parent": "510:4",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:5": {
+      "name": "Name",
+      "type": "TEXT",
+      "parent": "510:4",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:6": {
+      "name": "Caption",
+      "type": "TEXT",
+      "parent": "510:4",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:7": {
+      "name": "Edit",
+      "type": "FRAME",
+      "parent": "510:4",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:8": {
+      "name": "Label",
+      "type": "TEXT",
+      "parent": "510:7",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:9": {
+      "name": "Details list",
+      "type": "FRAME",
+      "parent": "510:1",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:10": {
+      "name": "Email",
+      "type": "TEXT",
+      "parent": "510:9",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:11": {
+      "name": "Phone",
+      "type": "TEXT",
+      "parent": "510:9",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    },
+    "510:12": {
+      "name": "Empty hint",
+      "type": "TEXT",
+      "parent": "510:9",
+      "file": "src/pages/Profile.tsx",
+      "symbol": "ProfilePage"
+    }
+  },
+  "anchorsSuggested": [
+    {
+      "id": "510:1",
+      "name": "Profile",
+      "why": "screen",
+      "covers": 12
+    },
+    {
+      "id": "510:2",
+      "name": "Title",
+      "why": "section",
+      "covers": 1
+    },
+    {
+      "id": "510:4",
+      "name": "Profile card",
+      "why": "section",
+      "covers": 6
+    },
+    {
+      "id": "510:9",
+      "name": "Details list",
+      "why": "section",
+      "covers": 4
+    }
+  ],
+  "hidden": [],
+  "deviations": [],
+  "auditGate": null,
+  "counts": {
+    "tokens": 8,
+    "tokensVisible": 8,
+    "instances": 0,
+    "anchors": 12,
+    "hiddenNodes": 0
+  }
+}

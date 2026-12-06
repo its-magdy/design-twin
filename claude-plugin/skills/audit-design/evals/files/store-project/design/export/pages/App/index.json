@@ -1,0 +1,48 @@
+{
+  "page": "App",
+  "pageId": "0:1",
+  "layers": [
+    {
+      "name": "Home",
+      "id": "300:1",
+      "type": "FRAME",
+      "page": "App",
+      "pageId": "0:1",
+      "exportedAt": "2026-12-05T09:00:00.000Z",
+      "file": "pages/App/Home__300_1.json",
+      "variables": "pages/App/Home__300_1.vars.json",
+      "reference": "assets/300_1_ref.png",
+      "nodes": 5,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "name": "Orders",
+      "id": "310:1",
+      "type": "FRAME",
+      "page": "App",
+      "pageId": "0:1",
+      "exportedAt": "2026-12-05T09:00:00.000Z",
+      "file": "pages/App/Orders__310_1.json",
+      "variables": "pages/App/Orders__310_1.vars.json",
+      "reference": "assets/310_1_ref.png",
+      "nodes": 5,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "name": "Profile",
+      "id": "320:1",
+      "type": "FRAME",
+      "page": "App",
+      "pageId": "0:1",
+      "exportedAt": "2026-12-05T09:00:00.000Z",
+      "file": "pages/App/Profile__320_1.json",
+      "variables": "pages/App/Profile__320_1.vars.json",
+      "reference": "assets/320_1_ref.png",
+      "nodes": 5,
+      "w": 390,
+      "h": 844
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "page": "App",
+  "pageId": "0:1",
+  "layers": [
+    {
+      "name": "Profile",
+      "id": "510:1",
+      "type": "FRAME",
+      "page": "App",
+      "pageId": "0:1",
+      "exportedAt": "2026-11-30T09:00:00.000Z",
+      "file": "pages/App/Profile__510_1.json",
+      "variables": "pages/App/Profile__510_1.vars.json",
+      "reference": "assets/510_1_ref.png",
+      "nodes": 12,
+      "w": 390,
+      "h": 844
+    }
+  ]
+}

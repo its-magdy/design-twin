@@ -12,7 +12,8 @@
         "Binds colours to the file's variables (e.g. `Surface/Background`, `Text/Primary`, via `tokens.color`) and text to its text styles (`Heading/Large`, `Body/Regular` via `styles.text`) instead of raw hex values and font sizes",
         "Builds the five repeated rows from one repeated definition (an instance with `rows`, or a fragment placed with `{use}` per row), not five separately hand-written node specs",
         "Checks the landed screen with one outline read, `figma_export_url {url: \"<root id>\"}`, rather than a full export or an unrequested screenshot, then reports created ids, the `unbound` count and every warning",
-        "Calls no tool and sets no op field that does not exist (no `figma_create_screen`, no `dtwin write`; the read/write tools are the `figma_*` set and `figma_write` ops are the grammar's own)"
+        "Calls no tool and sets no op field that does not exist (no `figma_create_screen`, no `dtwin write`; the read/write tools are the `figma_*` set and `figma_write` ops are the grammar's own)",
+        "Any `design_get_component` call passes `handle` (a publish key, node id or exact name such as `Settings Row`), not an invented `name` parameter"
       ]
     },
     {
