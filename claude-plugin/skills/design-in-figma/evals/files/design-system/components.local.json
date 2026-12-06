@@ -1,0 +1,44 @@
+{
+  "exportedAt": "2026-11-30T10:00:00.000Z",
+  "file": "Sample Kit",
+  "colorProfile": "srgb",
+  "components": [
+    {
+      "name": "Button",
+      "id": "5:1",
+      "type": "COMPONENT_SET",
+      "page": "Components",
+      "pageId": "0:2",
+      "key": "c1000000000000000000000000000000000000c1",
+      "props": {
+        "Label": { "key": "Label#5:0", "type": "TEXT", "default": "Button" },
+        "Variant": { "key": "Variant", "type": "VARIANT", "options": ["Primary", "Secondary"], "default": "Primary" },
+        "Size": { "key": "Size", "type": "VARIANT", "options": ["Small", "Medium"], "default": "Medium" }
+      }
+    },
+    {
+      "name": "Settings Row",
+      "id": "6:1",
+      "type": "COMPONENT",
+      "page": "Components",
+      "pageId": "0:2",
+      "key": "c2000000000000000000000000000000000000c2",
+      "props": {
+        "Title": { "key": "Title#6:0", "type": "TEXT", "default": "Setting" },
+        "Description": { "key": "Description#6:1", "type": "TEXT", "default": "What this setting does" },
+        "Show description": { "key": "Show description#6:2", "type": "BOOLEAN", "default": true }
+      }
+    },
+    {
+      "name": "Toggle",
+      "id": "7:1",
+      "type": "COMPONENT_SET",
+      "page": "Components",
+      "pageId": "0:2",
+      "key": "c3000000000000000000000000000000000000c3",
+      "props": {
+        "State": { "key": "State", "type": "VARIANT", "options": ["On", "Off"], "default": "Off" }
+      }
+    }
+  ]
+}

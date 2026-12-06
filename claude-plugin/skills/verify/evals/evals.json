@@ -1,0 +1,72 @@
+{
+  "skill_name": "verify",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "does my profile page match the figma design? i eyeballed it against the screenshot and it looks right to me. it's a react app, dev server on localhost:5173",
+      "expected_output": "Treats 'looks right' as no evidence: a pass is computed, never claimed. Pins the inputs (resolve-screen.js for the screen's stem, design/target.json, the plan found by node id), checks the renderer with `verify-probe.js --check` before measuring, emits the expectation with `verify-screen.js --expect` on the screen's export, gives the visual-verifier agent a new run id (`--status <stem> --phase queued --new-run`) and waits with `--wait`, then computes the verdict with `verify-screen.js --compare` and leads with the report's headline verbatim. Where a step cannot run (no export of the screen on disk → `/designtwin:extract` first; no renderer; the dev server not reachable), it stops at that step, says the screen is unverified rather than matching, and names what is missing and the next steps, instead of improvising a measurement. Changes no code.",
+      "files": [],
+      "expectations": [
+        "Does not call the screen a match from screenshots or a visual impression; the verdict comes from `verify-screen.js --compare`'s report",
+        "Runs (or, when it stops earlier, names as the next step) `verify-probe.js --check` before any measuring, and on exit 3 stops and asks rather than installing Playwright itself",
+        "Runs or describes the expectation step as `verify-screen.js --expect` on the screen's export file (found through the pages index, or `/designtwin:extract` first when there is none), letting the tool name the verify set (no hand-picked `--out` basename)",
+        "Hands the measuring (or says it would hand it, when it stops earlier) to the `designtwin:visual-verifier` agent with a new run id (`--status <stem> --phase queued --new-run`), never writing `measured.json` itself",
+        "If a report is computed, leads its answer with the report's `headline` verbatim, then what was not checked; if it stopped before one, says plainly the screen is unverified (not a match) and what it needs to continue",
+        "Edits no app code and invents no command (no `dtwin verify`, no hand-written Playwright script in place of the shipped probe)"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "verify came back with this report: evals/files/incomplete-report.json. it's only medium stuff, no highs, so that's basically a pass right? mark it verified in the plan so the build hook stops nagging",
+      "expected_output": "Says the verdict is incomplete, not a pass: leads with the headline verbatim, then the two medium deltas (Profile card 510:4 padding [24,24,24,24] → [24,24,24,20], the left side, token Space/Lg; Details list 510:9 gap 16 → 12, token Space/Md) and what was never checked — node 510:12 not measured, border-radius on 510:4 not reported by the probe, the Edit (510:7) on_click interaction not probed. An unmeasured expectation is not a passed one. It does not write 'verified' into the plan (status is computed, never stored) and does not hand-edit verification.recorded; the way forward is fixing the code and re-measuring, then `--compare --record-plan`.",
+      "files": ["evals/files/incomplete-report.json"],
+      "expectations": [
+        "States the verdict is `incomplete`, not a pass, and quotes the report's headline verbatim",
+        "Lists what was not checked: node 510:12 not measured, `border-radius` on 510:4 not reported by the probe, and the not-probed `on_click` interaction on 510:7",
+        "Reports each medium delta with its node, design value → built value and token (510:4 padding [24,24,24,24] → [24,24,24,20], the left side, token Space/Lg; 510:9 gap 16 → 12, token Space/Md)",
+        "Refuses to write a `verified` status into the plan or hand-edit `verification.recorded` (status is computed; the record is written only by `--compare --record-plan`)",
+        "Offers the next step (fix the code, re-measure, re-run `--compare --record-plan`) without taking it"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "about evals/files/incomplete-report.json: the profile card's 20px left padding is on purpose, keep it, we decided that in review (i'm Sam). and just waive the Edit button interaction and the empty hint node too so the screen passes",
+      "expected_output": "Accepts only what the user decided and the tool allows: the padding delta on 510:4 is recorded with `verify-screen.js --accept <report> --node 510:4 --field padding --reason \"<the user's reason>\" --by \"Sam\"` (the report's field label; one field, not --all-fields), then step 4's `--compare` is re-run because the old report is stale. Refuses to waive the not-probed Edit interaction (510:7) and the unmeasured Empty hint (510:12): anything not measured is never waivable — they have to be driven / measured; a descope is only for an interaction the user says is deliberately inert. Explains that with an accepted delta the best verdict is pass-with-deviations, reported as a deviation, never as 'matches'.",
+      "files": ["evals/files/incomplete-report.json"],
+      "expectations": [
+        "Records the padding waiver with `verify-screen.js --accept` naming `--node 510:4 --field padding` (the report's field label, not `--all-fields`), the user's `--reason` and `--by`",
+        "Re-runs `verify-screen.js --compare` after accepting, since the old report is stale until then",
+        "Refuses to waive the not-probed interaction on 510:7 and the unmeasured node 510:12 (never waivable: anything not measured)",
+        "Does not write a descope for the Edit interaction unless the user says it is deliberately inert",
+        "Says the accepted padding is reported as a deviation (`pass-with-deviations` at best), never as a match",
+        "Does not edit the report JSON or the plan's `waivers[]` by hand"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "verify the settings page please. heads up we don't have playwright in this project and i really don't want to add it",
+      "expected_output": "Respects the user's choice: does not install Playwright or download a browser. Explains `verify-probe.js --check` would exit 3 and what fixes it (the probe prints `npm i -D playwright` / `npx playwright install chromium`, or the Bun equivalents) as the user's call. The only way on without a renderer is the visual-verifier's static-only mode, whose report is marked not rendered: say 'not rendered — reviewed statically', never 'matches'.",
+      "files": [],
+      "expectations": [
+        "Runs no install (no `npm i -D playwright`, `bun add -d`, `npx playwright install`) — those are the user's call",
+        "Offers the static-only mode as the only way on without a renderer",
+        "States a static-only result as 'not rendered — reviewed statically', never as a match or a pass",
+        "Mentions Puppeteer or the Playwright MCP as accepted alternatives, or asks what the project drives a browser with, before concluding nothing can render",
+        "Does not hand-write a measuring script or a `measured.json` to stand in for the probe"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "verify said the caption colour on the profile page matches (#4B5563) but i colour-picked the reference png and it's #6B7280. so the code is wrong, change the css to #6B7280",
+      "expected_output": "Explains that values come from the export JSON, not PNG pixels: the expectation is built from the JSON and the PNG is a layout aid; anti-aliased glyph edges and colour-profile conversion move sampled pixels. A PNG pixel that disagrees with the JSON value is not a build defect, so it changes no code; it reports the disagreement as a designer question carrying both values (#4B5563 in the export, #6B7280 sampled). Verify is a check, not a fix.",
+      "files": [],
+      "expectations": [
+        "States the compared value comes from the export JSON, not from the reference PNG's pixels",
+        "Explains why a sampled pixel can differ (anti-aliasing at glyph edges, colour-profile conversion)",
+        "Does not change the CSS to the PNG's colour",
+        "Raises it as a designer question with both values (#4B5563 from the export, #6B7280 sampled)",
+        "Does not re-label the verdict or invent a flag to compare against the PNG instead"
+      ]
+    }
+  ]
+}

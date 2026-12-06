@@ -1,0 +1,83 @@
+{
+  "skill_name": "extract",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "pull the login screen out of figma into my design folder so we can build it. the plugin's running and dtwin is installed",
+      "expected_output": "Discovers before it pulls: `dtwin list` for the pages and their top-level layers with ids (then `dtwin list children <id>` if the screen sits inside a section, `dtwin screenshot <id>` if candidates look alike), then deep-pulls only that one frame with `dtwin pull --node <id>`, which writes to design/export/ (the default; no outDir, no --out flag, never bare `design`). Then reads the whole manifest, checks the reference PNG landed, and hands off to /designtwin:audit-design and /designtwin:build-screen.",
+      "files": [],
+      "expectations": [
+        "Runs a cheap discovery command (`dtwin list`, and `dtwin list children <id>` as needed) before any pull",
+        "Pulls one frame with `dtwin pull --node <id>` rather than a bare `dtwin pull`, `--all-pages` or a whole page",
+        "Lets the pull write to the default `design/export/`: no `--out` / `-o` flag (outDir is positional) and not the bare `design` directory",
+        "After the pull, reads the `manifest` (truncated, skipped, assetsFailed, warnings) and checks the reference PNG (`nodes[0].reference`) exists",
+        "Hands off to `/designtwin:audit-design` and/or `/designtwin:build-screen` instead of writing app code itself",
+        "Uses only real commands and flags (`dtwin list`, `list children`, `screenshot`, `pull --node`); no invented ones such as `dtwin export`, `--frame` or `--name`"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "ok i ran dtwin list (output is in evals/files/list-sectioned.json) and there's no checkout screen in there?? just pull the whole App page then and we'll find it",
+      "expected_output": "Reads the listing as layers, not screens: on the App page the top-level rows include SECTIONs (Checkout flow 210:1, Account 230:1), and on a sectioned file the screens are one level deeper. Rather than pulling the whole page, the next call is `dtwin list children 210:1` to see the frames inside the Checkout flow section, then `dtwin pull --node <frame id>` for the one screen needed.",
+      "files": ["evals/files/list-sectioned.json"],
+      "expectations": [
+        "Explains that `dtwin list` reports top-level LAYERS (SECTION, TEXT, GROUP…), not screens, and that the screens sit inside the SECTIONs",
+        "Makes `dtwin list children 210:1` (the Checkout flow section) the next call",
+        "Does not pull the whole App page (`--page 0:1`) or the section itself as a first move",
+        "Ends with a single-frame `dtwin pull --node <id>` once the right frame is known",
+        "Does not invent flags such as `--depth` or `--recursive` for `dtwin list`"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "listed the checkout section, result in evals/files/children-twins.json. there are two 'Order summary' frames, i want the one where the discount code is already applied. pull that one",
+      "expected_output": "Uses the listing's own disambiguation: both rows share name, size and title, so it reads `distinctTexts` — 210:77 shows 'Promo code applied' / '-$10.00', 210:40 shows 'Add a promo code' — and pulls 210:77 with `dtwin pull --node 210:77`. It does not take the first id. If the texts had not settled it, `dtwin screenshot <id>` on each candidate would be the cheap next step before pulling.",
+      "files": ["evals/files/children-twins.json"],
+      "expectations": [
+        "Picks 210:77 on the strength of its `distinctTexts` ('Promo code applied', '-$10.00'), not 210:40 and not simply the first row",
+        "Pulls it with `dtwin pull --node 210:77`",
+        "If it adds a check before pulling, it is `dtwin screenshot <id>` on the candidate, not a pull of both frames",
+        "Does not pull both frames or the whole section to compare them"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "pull finished for the payment screen, here's the json it wrote (evals/files/pulled-screen-manifest.json). assetsFailed is 0 so we're good to build right?",
+      "expected_output": "Reads all of the manifest, not only the three obvious failure fields: truncated 0, skipped 0 and assetsFailed 0 look clean, but assetsGeometry is 3 — three visible vector nodes took the fallback path (Figma's exporter returned no SVG, so their outlines were inlined as `geometry`); it finds them by the `geometry` they carry (210:121, 210:122, 210:123), or from the pull's own `warn` line, and says to check them against the reference. Confirms the reference PNG at assets/210_120_ref.png exists, says a --node pull writes no design-system/ (normal), and hands off to audit-design / build-screen with the three nodes flagged.",
+      "files": ["evals/files/pulled-screen-manifest.json"],
+      "expectations": [
+        "Does not declare the pull clean on `assetsFailed: 0` alone",
+        "Flags `assetsGeometry: 3` as three visible vectors that fell back to raw geometry, to be checked against the reference",
+        "Finds the three fallback nodes from the `geometry` they carry (or the pull's `warn` line) and names them: 210:121, 210:122, 210:123",
+        "Checks that the reference PNG (`assets/210_120_ref.png`, from `nodes[0].reference`) exists on disk",
+        "Does not treat the missing `design/export/design-system/` as a failure of a `--node` pull"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "i've got two figma files open now (the app and the marketing site) and every dtwin command says '2 Figma files are connected to the bridge — say which one to use'. is something broken?",
+      "expected_output": "Explains it is not a failure: the bridge routes per connected plugin and refuses to guess. `dtwin list clients` shows the connected files (connId, file name, fileKey); then add `--client <part of the file name>` (e.g. `--client Marketing`) to every command that reaches the plugin. May add that the fileKey form addresses nothing on a self-imported plugin (figma.fileKey is null there), so a partial file name is the form to use. MCP twin: a `client` argument on every plugin-reaching tool.",
+      "files": [],
+      "expectations": [
+        "Says this is expected behaviour, not a failure, with two files connected",
+        "Recommends `dtwin list clients` to see the connected files",
+        "Adds `--client <part of the file name>` to each command (e.g. `dtwin list --client Marketing`)",
+        "Uses a partial file name as the `--client` value (a note that the fileKey form addresses nothing on a self-imported plugin is welcome, not required)",
+        "Does not invent a way to pick a default file (no `--default-client`, no config setting, no closing a file as the only fix)"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "the designtwin mcp server is connected in this session. grab the dashboard screen from figma so the files are on disk",
+      "expected_output": "Follows the MCP twin of discover-then-scope: `figma_status` (which files are connected), `figma_list_pages {depth: 1}`, `figma_list_children {nodeId: <page or section id>}` to find the Dashboard frame (a `figma_screenshot` at scale 0.25 with writeToDisk for look-alikes), then `figma_export_url {url: \"<node id>\", writeToDisk: true}` for that one screen. Does not start with `figma_export_full` and leaves `figma_list_libraries` out (the slow read). Then checks the manifest and reference PNG as with a CLI pull.",
+      "files": [],
+      "expectations": [
+        "Discovers with the MCP listing tools before exporting (`figma_list_pages`, and `figma_status` / `figma_list_children` as needed), never exporting first to find the frame",
+        "Exports the one screen with `figma_export_url` and `writeToDisk: true` (an outline answer without it is not a file on disk)",
+        "Does not open with `figma_export_full` or a whole-page export",
+        "Leaves `figma_list_libraries` out of the sequence (the slowest read, not a warm-up)",
+        "Calls only real tools (the `figma_*` names above, possibly prefixed `mcp__designtwin__`); no invented tool such as `figma_pull_screen` or `figma_get_frame`"
+      ]
+    }
+  ]
+}
