@@ -898,6 +898,16 @@ check("[css-legit-mode] and is not reported as rewritten", !lintTokens(modeDs("D
       variables: order ? rows.reverse() : rows });
     check(`[fallback] equal plain + font rows share one tokens.css property, written as a font family (order ${order})`, toCSS(eq).includes("--Value: Inter, sans-serif;"));
   }
+  // A plain STRING a font aliases AND a non-font token also reads: its value stays plain for that reader.
+  const shared = tokens({ collections: [{ name: "T", modes: ["M"], default: "M" }], variables: [
+    { name: "Brand/Name", type: "STRING", collection: "T", values: { M: "Inter" }, scopes: ["ALL_SCOPES"] },
+    { name: "Font/Brand", type: "STRING", collection: "T", values: { M: { aliasOf: "Brand/Name" } }, scopes: ["FONT_FAMILY"] },
+    { name: "Layout/Area", type: "STRING", collection: "T", values: { M: { aliasOf: "Brand/Name" } }, scopes: ["ALL_SCOPES"] },
+    { name: "Font/Code", type: "STRING", collection: "T", values: { M: "Georgia" }, scopes: ["FONT_FAMILY"] }] });
+  const sc = toCSS(shared), st = toTailwind(shared).text;
+  check("[fallback] a plain STRING another non-font token also aliases keeps its plain value (no fallback leaks into that use); theme.css still keeps it",
+    sc.includes("--Brand-Name: Inter;") && st.includes("--figma-brand-name: Inter;") && st.includes("--font-figma-font-brand: var(--figma-brand-name);"));
+  check("[fallback] the family decides before the token name: Georgia under a `Font/Code` token is a serif", st.includes("--font-figma-font-code: Georgia, serif;"));
   check("[fallback] a serif name → serif, in every mode; 'Sans Serif' stays sans-serif",
     fbt.includes('--font-figma-font-serif: "Source Serif 4", serif;') && fbt.includes("--font-figma-font-serif: Georgia, serif;")
     && fbt.includes('--font-figma-font-sans-serif: "Open Sans", sans-serif;'));

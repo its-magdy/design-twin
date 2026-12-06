@@ -1882,7 +1882,7 @@ function toCSS(designSystem, opts, notes) {
     const baseStr = JSON.stringify(base);
     const unit = numberUnit(v, opts);
     const r = ref(v), p = pctRef(v);
-    const font = fontNames.has(varName);
+    const font = fontNames.format.has(varName);
     const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(webNumber(v, raw), unit, r, p);
     rootLines.set(varName, `  ${varName}: ${val(base)};`);
     for (const m of Object.keys(values)) {
@@ -1905,26 +1905,46 @@ function cssFontFamily(raw, hint) {
   const s = raw.trim();
   if (!s || /[,'"!]/.test(s) || GENERIC_FAMILY.test(s) || CSS_WIDE.test(s)) return cssEscapeText(raw);
   const family = /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? s : '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
-  return family + ", " + genericFamily(s + " " + hint);
+  return family + ", " + genericFamily(s, hint);
 }
 function fontFamilyNames(plan, vars, opts) {
-  const out = /* @__PURE__ */ new Set();
-  for (const v of vars) {
-    if (classifyVariable(v, opts) !== "fontFamily") continue;
-    for (const t of plan.vars.closure(v).vars) {
+  const fonts = vars.filter((v) => classifyVariable(v, opts) === "fontFamily");
+  const chain = /* @__PURE__ */ new Set(), fontIds = /* @__PURE__ */ new Set(), inChain = /* @__PURE__ */ new Set();
+  for (const v of fonts) {
+    const own = plan.id(v);
+    if (own !== void 0) {
+      chain.add(own);
+      fontIds.add(own);
+    }
+    for (const t of plan.vars.closure(v).vars.slice(1)) {
+      if (t.type !== "STRING") continue;
+      inChain.add(t);
       const id = plan.id(t);
-      if (id !== void 0 && (t === v || t.type === "STRING")) out.add(id);
+      if (id !== void 0) chain.add(id);
     }
   }
-  return out;
+  const plainUse = /* @__PURE__ */ new Set();
+  for (const r of vars) {
+    if (fonts.includes(r) || inChain.has(r)) continue;
+    for (const t of plan.vars.closure(r).vars.slice(1)) {
+      const id = plan.id(t);
+      if (id !== void 0) plainUse.add(id);
+    }
+  }
+  const format2 = new Set([...chain].filter((id) => fontIds.has(id) || !plainUse.has(id)));
+  return { chain, format: format2 };
 }
 var GENERIC_FAMILY = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|math|emoji|fangsong)$/i;
 var CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|default)$/i;
-function genericFamily(names) {
-  if (/\b(mono|monospace|code)\b|courier|consol|menlo|monaco/i.test(names)) return "monospace";
-  if (/\bserif\b/i.test(names) && !/\bsans\b/i.test(names)) return "serif";
-  if (/\b(times|georgia|garamond|baskerville|caslon|bodoni|didot|palatino|cambria|merriweather|lora|playfair)\b/i.test(names)) return "serif";
-  return "sans-serif";
+function genericFamily(family, name) {
+  return genericOf(family) ?? genericOf(name) ?? "sans-serif";
+}
+function genericOf(s) {
+  if (/\b(mono|monospace|code)\b|courier|consol|menlo|monaco/i.test(s)) return "monospace";
+  if (/\bserif\b/i.test(s) && !/\bsans\b/i.test(s)) return "serif";
+  if (/\b(times|georgia|garamond|baskerville|caslon|bodoni|didot|palatino|cambria|merriweather|lora|playfair)\b/i.test(s)) return "serif";
+  if (/\bsans\b/i.test(s)) return "sans-serif";
+  return null;
 }
 function toTailwind(designSystem, opts, notes) {
   const collections = designSystem && designSystem.collections || [];
@@ -1957,8 +1977,8 @@ function toTailwind(designSystem, opts, notes) {
     const base = baseValue(v, collections, def);
     if (base === void 0) continue;
     const kind = twKind(v, opts);
-    const font = fontNames.has(name);
-    if (v.type === "STRING" && !kind && !font) {
+    const font = fontNames.format.has(name);
+    if (v.type === "STRING" && !kind && !fontNames.chain.has(name)) {
       if (!leftOut.includes(v.name)) leftOut.push(v.name);
       continue;
     }

@@ -54,6 +54,8 @@ ok("[norm] rgba(0, 0, 0, 50%) -> #00000080; rgb(300, 0, 0) -> #ff0000ff; rgb(0 0
 ok("[norm] Figma's 'SemiBold' and CSS's 600 are the same weight", normWeight("SemiBold") === 600 && normWeight(600) === 600);
 ok("[norm] 'Medium' is 500, which is what makes 500-vs-600 a real mismatch", normWeight("Medium") === 500);
 ok("[norm] a CSS font stack compares on its FIRST family", normFamily('"Poppins", ui-sans-serif, system-ui') === "poppins");
+ok("[norm] a quoted first family is read to its closing quote (a comma inside it is the name's)", normFamily(`"Arial, Missing", Arial`) === "arial, missing"
+  && normFamily(`'O\\'Reilly Sans', serif`) === "o'reilly sans" && normFamily("Inter, sans-serif") === "inter");
 ok("[norm] a percentage line-height resolves against the font size", lineHeightPx({ value: 150, unit: "PERCENT" }, 16) === 24);
 ok("[norm] line-height 'normal' is unknowable, not a mismatch", lineHeightPx("normal", 16) === null);
 // the producer's own LengthSpec spelling (text.ts lenUnit / lineH): lower-case "percent" | "px" | "auto" — a live 14px

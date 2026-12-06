@@ -824,7 +824,7 @@ function toCSS(designSystem: TokensDoc | null | undefined, opts?: EmitOpts, note
     const r = ref(v), p = pctRef(v);
     // A font-family STRING (the same test theme.css uses) is written as a font-family value, quoted when
     // it is not one identifier — `font-family: var(--Heading)` must not get `Inter Display 2` bare.
-    const font = fontNames.has(varName);
+    const font = fontNames.format.has(varName);
     const val = (raw: VariableValue): string => (font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(webNumber(v, raw), unit, r, p));
     rootLines.set(varName, `  ${varName}: ${val(base)};`);
     for (const m of Object.keys(values)) {
@@ -880,27 +880,40 @@ function twKind(v: Variable, opts?: EmitOpts): TwKind | null {
 // already a list or already quoted ("Inter, sans-serif", "'Inter'") is the designer's CSS, left as is.
 // A plain family name also gets a generic fallback (`"Inter Display 2", sans-serif`), so a page that has
 // not loaded the font falls back to the right KIND of face instead of the browser's default serif. Only a
-// LITERAL gets one — an alias stays a bare `var()` — so every chain carries exactly one, and it follows the
+// LITERAL gets one — an alias stays a bare `var()` — so a chain carries at most one, and it follows the
 // literal's own mode and extension values. `hint` (the variable's name) helps pick it.
 function cssFontFamily(raw: string, hint: string): string {
   const s = raw.trim();
   if (!s || /[,'"!]/.test(s) || GENERIC_FAMILY.test(s) || CSS_WIDE.test(s)) return cssEscapeText(raw);
   const family = /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? s : '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
-  return family + ", " + genericFamily(s + " " + hint);
+  return family + ", " + genericFamily(s, hint);
 }
 // The emitted declarations (plan ids) that hold a font family: every font-family token's, and every STRING
 // along its alias chain (the literal it ends on is the family, in each mode). Per declaration, so two equal
 // rows folded onto one property agree whichever of them is canonical.
-function fontFamilyNames(plan: IdPlan, vars: readonly Variable[], opts: EmitOpts | undefined): Set<string> {
-  const out = new Set<string>();
-  for (const v of vars) {
-    if (classifyVariable(v, opts) !== "fontFamily") continue;
-    for (const t of plan.vars.closure(v).vars) {
+// `chain`: every one of them (theme.css keeps these so a var() resolves). `format`: the ones written as a family
+// with its fallback — all but a plain STRING some other, non-font token ALSO reads through an alias: that one keeps
+// its plain value (a `grid-area: var(--x)` must not get `Inter, sans-serif`), and its font chain stays without one.
+function fontFamilyNames(plan: IdPlan, vars: readonly Variable[], opts: EmitOpts | undefined): { chain: Set<string>; format: Set<string> } {
+  const fonts = vars.filter((v) => classifyVariable(v, opts) === "fontFamily");
+  const chain = new Set<string>(), fontIds = new Set<string>(), inChain = new Set<Variable>();
+  for (const v of fonts) {
+    const own = plan.id(v);
+    if (own !== undefined) { chain.add(own); fontIds.add(own); }
+    for (const t of plan.vars.closure(v).vars.slice(1)) {
+      if (t.type !== "STRING") continue;
+      inChain.add(t);
       const id = plan.id(t);
-      if (id !== undefined && (t === v || t.type === "STRING")) out.add(id);
+      if (id !== undefined) chain.add(id);
     }
   }
-  return out;
+  const plainUse = new Set<string>();
+  for (const r of vars) {
+    if (fonts.includes(r) || inChain.has(r)) continue;
+    for (const t of plan.vars.closure(r).vars.slice(1)) { const id = plan.id(t); if (id !== undefined) plainUse.add(id); }
+  }
+  const format = new Set<string>([...chain].filter((id) => fontIds.has(id) || !plainUse.has(id)));
+  return { chain, format };
 }
 // CSS Fonts 4 §2.1.1 generic families (and the ui-* ones), which need no fallback of their own.
 const GENERIC_FAMILY = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|math|emoji|fangsong)$/i;
@@ -909,11 +922,17 @@ const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|default)$/i;
 // A guess from the family and token names only: monospace for code faces, serif for a name that says serif
 // (not sans) or a well-known serif family, else sans-serif (the common case for UI type). A designer who
 // wants another can write the whole list as the variable's value.
-function genericFamily(names: string): string {
-  if (/\b(mono|monospace|code)\b|courier|consol|menlo|monaco/i.test(names)) return "monospace";
-  if (/\bserif\b/i.test(names) && !/\bsans\b/i.test(names)) return "serif";
-  if (/\b(times|georgia|garamond|baskerville|caslon|bodoni|didot|palatino|cambria|merriweather|lora|playfair)\b/i.test(names)) return "serif";
-  return "sans-serif";
+// The family itself decides first; the token name only when the family says nothing ("Georgia" under a
+// `Font/Code` token is still a serif; "Inter" under `Font/Mono` is taken at its token's word).
+function genericFamily(family: string, name: string): string {
+  return genericOf(family) ?? genericOf(name) ?? "sans-serif";
+}
+function genericOf(s: string): string | null {
+  if (/\b(mono|monospace|code)\b|courier|consol|menlo|monaco/i.test(s)) return "monospace";
+  if (/\bserif\b/i.test(s) && !/\bsans\b/i.test(s)) return "serif";
+  if (/\b(times|georgia|garamond|baskerville|caslon|bodoni|didot|palatino|cambria|merriweather|lora|playfair)\b/i.test(s)) return "serif";
+  if (/\bsans\b/i.test(s)) return "sans-serif";
+  return null;
 }
 
 // → { text, utilities, tokens, warnings[] }. `warnings` carries the name collisions (the slug folds
@@ -948,8 +967,8 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
     const base = baseValue(v, collections, def);
     if (base === undefined) continue;
     const kind = twKind(v, opts);
-    const font = fontNames.has(name);
-    if (v.type === "STRING" && !kind && !font) { if (!leftOut.includes(v.name)) leftOut.push(v.name); continue; }
+    const font = fontNames.format.has(name);
+    if (v.type === "STRING" && !kind && !fontNames.chain.has(name)) { if (!leftOut.includes(v.name)) leftOut.push(v.name); continue; }
     if (kind) utilities++;
     const unit = numberUnit(v, opts);
     // An alias must point at the TAILWIND name of its target (its own namespace, its own

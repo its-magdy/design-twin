@@ -2158,7 +2158,22 @@ function fontWeightOf(f) {
 }
 function normFamily(v) {
   if (v == null) return null;
-  return (String(v).split(",")[0] ?? "").trim().replace(/^['"]|['"]$/g, "").toLowerCase();
+  const s = String(v).trim();
+  const q = s[0];
+  if (q === '"' || q === "'") {
+    let out = "";
+    for (let i = 1; i < s.length; i++) {
+      const c = s[i];
+      if (c === "\\" && i + 1 < s.length) {
+        out += s[++i];
+        continue;
+      }
+      if (c === q) return out.trim().toLowerCase();
+      out += c;
+    }
+    return out.trim().toLowerCase();
+  }
+  return (s.split(",")[0] ?? "").trim().toLowerCase();
 }
 function lineHeightPx(lh, fontSize) {
   if (lh == null) return null;
