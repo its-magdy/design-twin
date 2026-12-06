@@ -437,6 +437,13 @@ dtwin screenshot <id>          # 5. (optional) visually check ONE component afte
 ```
 `dtwin list libraries` is a side step, not part of that order (the slowest read): run it to learn which
 library owns a token, or before an `--as-library` pull.
+In step 2, frames on one page that share name + size (three "Desktop" 1440×1024 screens, say) get the same
+`title` and, when titles match too, `distinctTexts` that `list children` gives (see `--children` below), with
+one warning per group ("page '…': N frames share name … — told apart by `title`/`childCount`/`distinctTexts`").
+`dtwin list` does no recursion except this capped text walk of same-name, same-size frames: frames with no twin are
+never walked, and the walks share two budgets for the whole listing (all pages together) — 20000 node reads for
+titles and 20000 for `distinctTexts`, so at most about 40000. Past the title budget the remaining colliding frames
+get no `title`, and one warning names them (`dtwin list children <page id>` titles them).
 (The flag spellings — `--whoami`, `--list-libraries`, `--list-pages`, `--list`, `--children`,
 `--screenshot` — are the same commands; the sections below are titled by flag.)
 
@@ -955,7 +962,7 @@ booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVi
 | `figma_whoami` | — | — | one plugin's identity: `instanceId`, file and page, `editsAllowed` |
 | `figma_get_selection` | — | — | what is selected in Figma right now |
 | `figma_list_libraries` | — | — | the libraries the file uses, with their collections and component counts |
-| `figma_list_pages` | — | `depth` (`1` page names only, `2` pages + top-level frames; default 2) | pages, and their top-level frames with ids |
+| `figma_list_pages` | — | `depth` (`1` page names only, `2` pages + top-level frames; default 2) | pages, and their top-level frames with ids (same-name, same-size frames also get `title` / `distinctTexts`, as in `figma_list_children`) |
 | `figma_list_children` | `nodeId` (an id or a figma.com URL) | — | one node's direct children |
 | `figma_export_full` | — | `page` (ids or names), `allPages` (not both), walk options | design system + frame trees (inline, or an index with `writeToDisk`) |
 | `figma_export_design_system` | — | `variantVisuals` | variables, styles, components, hygiene |
@@ -1718,10 +1725,12 @@ Pre-approve tools in `.claude/settings.json`:
 - A cross-screen twin comes from any screen JSON on disk, however old: a screen pulled before its icon
   component was redrawn hands its old file to a hidden node of a screen pulled today (the IR carries no
   component version to check). Re-pull every screen in a sync.
-- `list children` titles a colliding row from its "Page Title" slot; when that search runs past its node
+- `list children` (and `list`, for a page's colliding top-level frames) titles a colliding row from its
+  "Page Title" slot; when that search runs past its node
   cap (a very large frame), the row's `title` falls back to the first text — which can differ from the
   title the pages index gives the same screen after a pull. `distinctTexts` reads the same way, with a
-  budget of 20000 node reads for the whole listing (a group with a row it cuts off gets none — see the warning).
+  budget of 20000 node reads for the whole listing — all pages together for `list` (a group with a row it
+  cuts off gets none — see the warning).
 
 ## For contributors
 

@@ -54,6 +54,17 @@ check("the absolute 'not the merged variables.json' is gone; the shared-shell ru
 check("web-tailwind names `data-theme-<collection>` scoping for shared mode names (declared modes, besides the default)", /data-theme-<collection>/.test(tw) && /only one collection declares \(besides its default\)/.test(tw));
 check("web-css-modules tokens.css note: `data-theme-<collection>` and the tokens.js warning", /data-theme-<collection>.{0,120}tokens\.js. warns which attributes/.test(cssm));
 check("web-tailwind: `--font-figma-*` and STRING tokens left out of theme.css", /font-figma-\*/.test(tw) && /STRING/.test(tw));
+// Tailwind v4: text-[…]/text-figma-* set only font-size; leading-normal is 1.5 (not CSS normal); font-[N] and a bare
+// font-(--x) are weights, a family needs a quoted arbitrary value or the family-name: hint.
+check("web-tailwind: line height set on every text element (text-[…] sets only font-size), px → rem, auto → leading-[normal]",
+  /Set the line height on every text element: `text-\[…\]` and the generated `text-figma-\*` set only `font-size`/.test(tw)
+  && /`text-\[0\.875rem\]\/\[1\.25rem\]`/.test(tw) && /`px` → rem like the size, `leading-\[px\/16 rem\]`/.test(tw)
+  && /`auto` → `leading-\[normal\]` \(`leading-normal` is Tailwind's 1\.5, not CSS `normal`\)/.test(tw) && !/leading-\[Npx\]/.test(tw));
+check("web-tailwind: font family vs weight — font-figma-* for a token, quoted family + fallback stack, family-name: hint",
+  /the `font-` prefix is shared with weight: `font-\[600\]` and a bare `font-\(--x\)`\/`font-\[var\(--x\)\]` set `font-weight`/.test(tw)
+  && /`font-\['Inter_Display',sans-serif\]`/.test(tw) && /`font-\(family-name:--x\)`/.test(tw));
+check("web-css-modules: px line height in rem like the size; font-family quoted with a fallback stack",
+  /`px` → rem like the size/.test(cssm) && !/`px` → px\/rem/.test(cssm) && /quoted with a fallback stack/.test(cssm));
 const statuses = /const STATUSES = \[([^\]]*)\]/.exec(validate)?.[1]?.match(/"([^"]+)"/g)?.map((s) => s.slice(1, -1)) ?? [];
 check("the map `status` enum in SKILL.md equals map-validate-core.ts STATUSES", statuses.length > 0 && skill.includes("`" + statuses.join("` | `") + "`"));
 check("SKILL.md mentions the optional `note` and that other keys are rejected", /`note`/.test(skill) && /any other key.{0,200}rejected/i.test(skill));

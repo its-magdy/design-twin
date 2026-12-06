@@ -480,9 +480,11 @@ export interface NodeSummary {
   hasChildren?: boolean;
   /** number of direct children, when they are readable */
   childCount?: number;
-  /** first-visible-text title, only on rows that share name + size with another row of the same listing */
+  /** first-visible-text title, only on rows that share name + size with another row of the same listing
+   *  (listChildren's children, or one page's top-level frames in listPages depth 2) */
   title?: string;
-  /** colliding rows whose titles do not tell them apart — ≤ 3 texts this row shows and its twins do not */
+  /** colliding rows whose titles do not tell them apart — ≤ 3 texts this row shows and its twins do not
+   *  (one read budget per listing; for listPages, one across all pages) */
   distinctTexts?: string[];
 }
 /** One page of a listPages reply. `frames` is present at depth 2 only, and absent on an `unreadable` page. */
