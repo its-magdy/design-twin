@@ -53,7 +53,10 @@ Layout · Grid · Scroll/clip/sticky · Theming · Text metrics · Tokens · Com
 - Keep both modes' values as CSS custom properties scoped by selector, not two copies of the component.
 
 **Text metrics** — `font-size` in rem (px/16); fluid type → `clamp()` with rem bounds.
-- `font.lineHeight`: `percent` → unitless `line-height: pct/100`; `px` → px/rem; `auto` → `normal`.
+- `font.lineHeight`: `percent` → unitless `line-height: pct/100`; `px` → rem like the size (px/16: 20px → `1.25rem`);
+  `auto` → `normal`. Set `line-height` on every text rule; an inherited one leaks in otherwise.
+- `font.family` → `font-family: var(--…)` when bound to a token, else the family quoted with a fallback stack
+  (`font-family: "Inter Display", sans-serif`).
 - `font.letterSpacing`: `percent` → `(pct/100)em`; `px` → px; absent = 0.
 - `font.leadingTrim:"cap_height"` → `text-box: trim-both cap alphabetic` (Baseline 2026: Chrome 133,
   Safari 18.2, Firefox 154). `font.weight` is the verbatim style string — emit `font-weight: {weightValue}`.
