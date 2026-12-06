@@ -29,8 +29,10 @@ list of merged PRs.
 - `plan-skeleton` now plans a screen that has no `.vars.json` beside it instead of refusing it: bound tokens take the
   design system's variable of the same name (keyless, with a note), and stderr says the file was missing.
 - Font-family tokens in `tokens.css` and `theme.css` now end in a generic fallback (`"Inter Display", sans-serif`;
-  `monospace` for code faces, `serif` when the name says so), so a page that has not loaded the font no longer falls
-  back to the browser's default serif. A value that is already a list, or a generic keyword, is left as written.
+  `monospace` for code faces, `serif` for a serif name or a well-known serif family), so a page that has not loaded
+  the font no longer falls back to the browser's default serif. Only a single family name gets one; a list, a quoted
+  value or a keyword is left as written, and an alias stays a plain `var()` to the value that carries it. `--check`
+  compares the catalog, not the generator, so re-run `tokens.js` once to pick this up.
 
 ## [0.2.0] - 2026-12-01
 

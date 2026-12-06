@@ -98,7 +98,7 @@ and are written there in plain CSS. This file gives the Tailwind form and what i
   screens needs every screen's tokens: feed the design system's `tokens.json` when it exists, else the merged
   `design/export/variables.json`, and for each suffixed name pick the key each screen's `.vars.json` carries
   (record it in the plan's token row).
-- `theme.css` holds only CSS-usable tokens: font families are `--font-figma-*` (each already ends in a generic
+- `theme.css` holds only CSS-usable tokens: font families are `--font-figma-*` (each resolves to a family with a generic
   fallback, `"Inter Display", sans-serif`), applied as `font-figma-*`; STRING tokens that are not font families (a
   style name like "Semi Bold") are left out with a warning — use the weight value.
 - Figma's "fully rounded" corner (a literal 1e9) is emitted as `9999px`; `rounded-full` is equivalent.

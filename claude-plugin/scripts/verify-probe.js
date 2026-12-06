@@ -8057,7 +8057,7 @@ async function pass(page, log, o) {
       let swapped = 0;
       for (const t of texts2) {
         const d = drawn.get(t.path);
-        if (d && t.node.styles && d.family.toLowerCase() !== String(t.node.styles.fontFamily).toLowerCase()) {
+        if (d && t.node.styles && normFamily(d.family) !== normFamily(t.node.styles.fontFamily)) {
           t.node.styles.fontFamily = d.family;
           swapped++;
         }

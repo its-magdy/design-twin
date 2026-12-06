@@ -856,9 +856,10 @@ check("[css-legit-mode] and is not reported as rewritten", !lintTokens(modeDs("D
     { name: "Heading", type: "STRING", collection: "Type", values: { M: { aliasOf: "Semantic/Sans" } }, scopes: ["FONT_FAMILY"] }] });
   const ct = toTailwind(chain);
   check("[chain] the whole alias chain under a font family is kept — no var() dangles",
-    ct.text.includes("--font-figma-heading: var(--figma-semantic-sans), sans-serif;") && ct.text.includes("--figma-semantic-sans: var(--figma-primitive-inter);") && ct.text.includes("--figma-primitive-inter: Inter;")
+    ct.text.includes("--font-figma-heading: var(--figma-semantic-sans);") && ct.text.includes("--figma-semantic-sans: var(--figma-primitive-inter);") && ct.text.includes("--figma-primitive-inter: Inter, sans-serif;")
     && !ct.warnings.some((w) => /leaves out/.test(w)));
-  // The generic fallback: one per chain, a guess from the names, never added to a list or a generic keyword.
+  // The generic fallback: only on a literal (one per chain, following each mode), a guess from the names,
+  // never added to a list, a quoted value, a generic or a CSS-wide keyword.
   const fb = tokens({ collections: [{ name: "Type", modes: ["Light", "Dark"], default: "Light" }], variables: [
     { name: "Font/Serif", type: "STRING", collection: "Type", values: { Light: "Source Serif 4", Dark: "Georgia" }, scopes: ["FONT_FAMILY"] },
     { name: "Font/Sans Serif", type: "STRING", collection: "Type", values: { Light: "Open Sans" }, scopes: ["FONT_FAMILY"] },
@@ -868,19 +869,46 @@ check("[css-legit-mode] and is not reported as rewritten", !lintTokens(modeDs("D
     { name: "Font/Quoted", type: "STRING", collection: "Type", values: { Light: "'Inter Tight'" }, scopes: ["FONT_FAMILY"] },
     { name: "Font/Title", type: "STRING", collection: "Type", values: { Light: { aliasOf: "Font/Serif" } }, scopes: ["FONT_FAMILY"] },
     { name: "Brand/Code Face", type: "STRING", collection: "Type", values: { Light: "Fira Code" }, scopes: ["ALL_SCOPES"] },
-    { name: "Font/Snippet", type: "STRING", collection: "Type", values: { Light: { aliasOf: "Brand/Code Face" } }, scopes: ["FONT_FAMILY"] }] });
+    { name: "Font/Snippet", type: "STRING", collection: "Type", values: { Light: { aliasOf: "Brand/Code Face" } }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/Inherit", type: "STRING", collection: "Type", values: { Light: "inherit" }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/Encode", type: "STRING", collection: "Type", values: { Light: "Encode Sans" }, scopes: ["FONT_FAMILY"] },
+    { name: "Font/Classic", type: "STRING", collection: "Type", values: { Light: "Times New Roman" }, scopes: ["FONT_FAMILY"] },
+    // font token → plain STRING → font token: the literal at the end carries the only fallback
+    { name: "Brand/Display", type: "STRING", collection: "Type", values: { Light: { aliasOf: "Font/Serif" } }, scopes: ["ALL_SCOPES"] },
+    { name: "Font/Display", type: "STRING", collection: "Type", values: { Light: { aliasOf: "Brand/Display" } }, scopes: ["FONT_FAMILY"] },
+    // a plain STRING whose modes are different kinds of face: each mode's literal gets its own fallback
+    { name: "Brand/Body Face", type: "STRING", collection: "Type", values: { Light: "Roboto", Dark: "Fira Code" }, scopes: ["ALL_SCOPES"] },
+    { name: "Font/Body", type: "STRING", collection: "Type", values: { Light: { aliasOf: "Brand/Body Face" } }, scopes: ["FONT_FAMILY"] }] });
   const fbc = toCSS(fb), fbt = toTailwind(fb).text;
+  check("[fallback] CSS-wide keywords stay bare (`inherit, sans-serif` is invalid); 'Encode Sans' is no code face; 'Times New Roman' → serif",
+    fbt.includes("--font-figma-font-inherit: inherit;") && fbt.includes('--font-figma-font-encode: "Encode Sans", sans-serif;')
+    && fbt.includes('--font-figma-font-classic: "Times New Roman", serif;'));
+  check("[fallback] font → plain STRING → font: exactly one generic in the chain",
+    fbt.includes("--font-figma-font-display: var(--figma-brand-display);") && fbt.includes("--figma-brand-display: var(--font-figma-font-serif);")
+    && !/serif, serif/.test(fbt) && !/serif, serif/.test(fbc));
+  check("[fallback] a plain STRING a font aliases gets its fallback per mode (Roboto → sans-serif, Fira Code → monospace), tokens.css too",
+    fbt.includes("--figma-brand-body-face: Roboto, sans-serif;") && fbt.includes('--figma-brand-body-face: "Fira Code", monospace;')
+    && fbt.includes("--font-figma-font-body: var(--figma-brand-body-face);")
+    && fbc.includes("--Brand-Body-Face: Roboto, sans-serif;") && fbc.includes('--Brand-Body-Face: "Fira Code", monospace;'));
+  // Two equal rows folded onto one property: the font one's formatting holds whichever row is canonical.
+  for (const order of [0, 1]) {
+    const rows = [{ name: "Value", type: "STRING" as const, collection: "A", values: { M: "Inter" }, scopes: ["ALL_SCOPES"] },
+      { name: "Value", type: "STRING" as const, collection: "B", values: { M: "Inter" }, scopes: ["FONT_FAMILY"] }];
+    const eq = tokens({ collections: [{ name: "A", modes: ["M"], default: "M" }, { name: "B", modes: ["M"], default: "M" }],
+      variables: order ? rows.reverse() : rows });
+    check(`[fallback] equal plain + font rows share one tokens.css property, written as a font family (order ${order})`, toCSS(eq).includes("--Value: Inter, sans-serif;"));
+  }
   check("[fallback] a serif name → serif, in every mode; 'Sans Serif' stays sans-serif",
     fbt.includes('--font-figma-font-serif: "Source Serif 4", serif;') && fbt.includes("--font-figma-font-serif: Georgia, serif;")
     && fbt.includes('--font-figma-font-sans-serif: "Open Sans", sans-serif;'));
   check("[fallback] a code face → monospace (by family or by the token's name)",
     fbt.includes('--font-figma-font-code: "JetBrains Mono", monospace;') && fbc.includes('--Font-Code: "JetBrains Mono", monospace;'));
-  check("[fallback] a list, a generic keyword and a quoted family are the designer's: list and keyword unchanged, quoted one gets the generic",
+  check("[fallback] a list, a generic keyword and a quoted family are the designer's CSS, left as written",
     fbt.includes("--font-figma-font-stack: Inter, system-ui, sans-serif;") && fbt.includes("--font-figma-font-system: system-ui;")
-    && fbt.includes("--font-figma-font-quoted: 'Inter Tight', sans-serif;"));
-  check("[fallback] an alias to a font-family token adds none (its target has one); an alias to a plain STRING adds one, guessed from the chain's text",
-    fbt.includes("--font-figma-font-title: var(--font-figma-font-serif);") && fbt.includes("--font-figma-font-snippet: var(--figma-brand-code-face), monospace;")
-    && fbt.includes("--figma-brand-code-face: Fira Code;"));
+    && fbt.includes("--font-figma-font-quoted: 'Inter Tight';"));
+  check("[fallback] an alias stays a bare var(); the literal it ends on carries the fallback, plain STRING or not",
+    fbt.includes("--font-figma-font-title: var(--font-figma-font-serif);") && fbt.includes("--font-figma-font-snippet: var(--figma-brand-code-face);")
+    && fbt.includes('--figma-brand-code-face: "Fira Code", monospace;'));
 })();
 
 // ---------- STRING tokens in theme.css — the scope decides a font family; other strings stay out ----------
@@ -909,7 +937,7 @@ check("[css-legit-mode] and is not reported as rewritten", !lintTokens(modeDs("D
     { name: "Primitive/Inter", type: "STRING", collection: "Type", values: { M: "Inter" }, scopes: ["ALL_SCOPES"] },
     { name: "Heading", type: "STRING", collection: "Type", values: { M: { aliasOf: "Primitive/Inter" } }, scopes: ["FONT_FAMILY"] }] });
   const at = toTailwind(aliased).text;
-  check("a STRING a font family aliases is kept, so the var() resolves", /--font-figma-heading: var\(--figma-primitive-inter\), sans-serif;/.test(at) && /--figma-primitive-inter: Inter;/.test(at));
+  check("a STRING a font family aliases is kept, so the var() resolves", /--font-figma-heading: var\(--figma-primitive-inter\);/.test(at) && /--figma-primitive-inter: Inter, sans-serif;/.test(at));
 })();
 
 // ---------- lint warnings name the CSS file(s) actually written; the @source not suggestion ----------
