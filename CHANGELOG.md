@@ -9,6 +9,11 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- `dtwin list` (and `figma_list_pages`) now tells apart top-level frames that share name and size, as
+  `dtwin list children` does: each gets a `title`, plus `distinctTexts` when the titles match too.
+
 ### Fixed
 
 - build-screen's web profiles now say exactly how to set type: line height on every text element (in rem for px
