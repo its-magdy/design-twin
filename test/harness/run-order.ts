@@ -177,35 +177,54 @@ export const cases: Case[] = [{
 }, {
   // #249: a write is not wrapped in a read's complete-read scope (collect.ts withAllInstanceChildren), and needs no
   // wrapping, because it can never run inside one. The bridge's `write` is an exclusive run (bridge.ts bridgeWrite), and
-  // what a review card runs — the approved batch, a preview, its put-back — is queued work (writes.ts queueWork): both
-  // on the run chain every read runs on. So a write that arrives while a read holds skipInvisibleInstanceChildren on (a
-  // catalogue walk does, across its awaits) waits for that read to end, and every lookup it makes sees the flag the
-  // read restored. Pinned for both entries: put either off the chain and its lookups run inside the read's window.
-  name: "[RUN-ORDER] a write never runs inside a read: the bridge's write and a card's approved batch both wait for the read ahead",
+  // what a review card runs — the approved batch, a preview, its put-back — is queued work (writes.ts queueWork): all on
+  // the run chain every read runs on. So a write that arrives while a read holds skipInvisibleInstanceChildren on (a
+  // catalogue walk does, across its awaits) waits for that read to end, and every lookup it makes sees the flag the read
+  // restored. Pinned for each of the four entries: put one off the chain and it runs inside the read's window.
+  name: "[RUN-ORDER] a write never runs inside a read: the bridge's write and a card's approval, preview and put-back all wait for the read ahead",
   async run() {
-    for (const via of ["bridge write", "approved card"] as const) {
-      const card = via === "approved card";
-      // A writable layer on the page; every lookup the write makes records the flag it saw.
-      const target: FakeNode = { id: "wr:1", type: "FRAME", name: "Panel", visible: true, width: 40, height: 40, opacity: 1, children: [] };
-      const w = world({ nodes: { "wr:1": target }, ...(card ? { reviewer: "real" as const } : {}) });
+    for (const via of ["bridge write", "approved card", "card preview", "card put-back"] as const) {
+      const card = via !== "bridge write";
+      // A preview is offered for a batch over 25 existing layers (review-policy.ts); one layer does for the rest.
+      const many = via === "card preview" || via === "card put-back";
+      const targets: FakeNode[] = Array.from({ length: many ? 26 : 1 }, (_, i) =>
+        ({ id: "wr:" + (i + 1), type: "FRAME", name: "Panel " + (i + 1), visible: true, width: 40, height: 40, opacity: 1, children: [] }));
+      const ops = targets.map((t) => ({ op: "patch", nodeId: t.id, set: { opacity: 0.5 } }));
+      const landed = (): number => targets.filter((t) => t.opacity === 0.5).length;
+      const w = world({ nodes: Object.fromEntries(targets.map((t) => [String(t.id), t])), ...(card ? { reviewer: "real" as const } : {}) });
       const { api, figma, posted } = w;
       const handler = must(figma.ui.onmessage, "figma.ui.onmessage");
+      // What a preview's Show me and selection need of the file (as test/harness/review.ts's world has).
+      figma.viewport = { scrollAndZoomIntoView: () => {} };
+      figma.currentPage.type = "PAGE";
+      figma.currentPage.id = "0:1";
       await w.allowEdits();
+      // Every lookup a write makes records the flag it saw.
       const seen: boolean[] = [];
       const lookup = figma.getNodeByIdAsync;
       figma.getNodeByIdAsync = async (id: string) => { seen.push(figma.skipInvisibleInstanceChildren === true); return lookup(id); };
       figma.skipInvisibleInstanceChildren = false;
+      const lookups = (): string => `${seen.length} lookup(s), ${seen.filter(Boolean).length} with the flag on`;
+      const state = (): unknown => [...posted].reverse().find((m) => m.type === "review-state")?.state;
 
-      // A card: the write resolves and waits for the designer (review is on by default) before any read starts.
+      // A card: the write resolves and waits for the designer (review is on by default) before any read starts; a
+      // put-back needs the preview in the file first.
       let reply: Promise<unknown> | null = null;
-      let cardId: unknown;
+      let cardId = "";
       if (card) {
-        posted.length = 0;
-        reply = handler({ type: "bridge", id: "wc-1", cmd: "write", args: { ops: [{ op: "patch", nodeId: "wr:1", set: { opacity: 0.5 } }], holdMs: 60_000 } });
+        reply = handler({ type: "bridge", id: "wc-1", cmd: "write", args: { ops, holdMs: 60_000 } });
         await until(() => posted.some((m) => m.type === "review"));
-        cardId = posted.find((m) => m.type === "review")?.id;
-        ok(`[RUN-ORDER] ${via}: the write waits on a card, unapplied`, typeof cardId === "string" && target.opacity === 1 && !resultFor(posted, "wc-1"));
+        const shown = posted.find((m) => m.type === "review");
+        cardId = String(shown?.id);
+        ok(`[RUN-ORDER] ${via}: the write waits on a card${many ? " that offers a preview" : ""}, unapplied`,
+          typeof shown?.id === "string" && (!many || shown.previewable === true) && landed() === 0 && !resultFor(posted, "wc-1"));
+        if (via === "card put-back") {
+          await handler({ type: "review-answer", id: cardId, action: "preview" });
+          await until(() => state() === "previewing");
+          ok(`[RUN-ORDER] ${via}: …previewed, all ${targets.length} layers changed`, state() === "previewing" && landed() === targets.length);
+        }
       }
+      const before = landed();
 
       // The read ahead: holds the flag on across an await, as the component catalogue walk does.
       const hold = gate();
@@ -219,22 +238,37 @@ export const cases: Case[] = [{
       await started.p;
 
       seen.length = 0;
-      posted.length = 0;
-      if (card) void handler({ type: "review-answer", id: String(cardId), action: "apply" });
-      else reply = handler({ type: "bridge", id: "wb-1", cmd: "write", args: { ops: [{ op: "patch", nodeId: "wr:1", set: { opacity: 0.5 } }] } });
+      const from = posted.length;
+      const action = via === "approved card" ? "apply" : via === "card preview" ? "preview" : "put-back";
+      if (card) void handler({ type: "review-answer", id: cardId, action });
+      else reply = handler({ type: "bridge", id: "wb-1", cmd: "write", args: { ops } });
       await turn();
       await turn();
-      // pre-change (either entry off the chain): the write resolves and lands while the flag is on.
-      ok(`[RUN-ORDER] ${via}: while a read holds skipInvisibleInstanceChildren on, the write has not looked anything up or changed the layer (lookups ${JSON.stringify(seen)}, opacity ${String(target.opacity)})`,
-        seen.length === 0 && target.opacity === 1 && !resultFor(posted, card ? "wc-1" : "wb-1"));
+      // pre-change (any entry off the chain): the write resolves and lands (or is put back) while the flag is on.
+      ok(`[RUN-ORDER] ${via}: while a read holds skipInvisibleInstanceChildren on, the write has not looked anything up or changed a layer (${lookups()}, changed ${landed()} of ${targets.length}, was ${before})`,
+        seen.length === 0 && landed() === before && !resultFor(posted, card ? "wc-1" : "wb-1"));
       hold.open();
       ok(`[RUN-ORDER] ${via}: …the read answers first`, (await read).v === "read");
+
+      if (via === "card preview" || via === "card put-back") {
+        const after = via === "card preview" ? "previewing" : "waiting";
+        await until(() => posted.slice(from).some((m) => m.type === "review-state" && m.state === after));
+        const want = via === "card preview" ? targets.length : 0;
+        ok(`[RUN-ORDER] ${via}: …then it runs, every lookup with the flag off (${lookups()}, changed ${landed()} of ${targets.length}, card ${String(state())})`,
+          (via === "card put-back" || seen.length > 0) && seen.every((on) => !on) && state() === after && landed() === want);
+        // End the card: keep the preview, or reject what was put back.
+        await handler({ type: "review-answer", id: cardId, action: via === "card preview" ? "keep" : "reject" });
+      }
       await reply;
       await until(() => !!resultFor(posted, card ? "wc-1" : "wb-1"));
       const res = resultFor(posted, card ? "wc-1" : "wb-1");
       const result = isRecord(res?.result) ? res.result : {};
-      ok(`[RUN-ORDER] ${via}: …then the write runs, every lookup with the flag off, and lands (lookups ${JSON.stringify(seen)}, result ${JSON.stringify(result).slice(0, 160)})`,
-        seen.length > 0 && seen.every((on) => !on) && result.ok === true && target.opacity === 0.5);
+      if (via === "card put-back") {
+        ok(`[RUN-ORDER] ${via}: …and the card, rejected, changed nothing (result ${JSON.stringify(result).slice(0, 120)})`, result.ok === false && landed() === 0);
+      } else {
+        ok(`[RUN-ORDER] ${via}: …then the write runs, every lookup with the flag off, and lands (${lookups()}, result ${JSON.stringify(result).slice(0, 120)})`,
+          seen.length > 0 && seen.every((on) => !on) && result.ok === true && landed() === targets.length);
+      }
     }
   },
 }];
