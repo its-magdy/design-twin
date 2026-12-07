@@ -19,6 +19,8 @@ on:
       - test/fixtures/livetest3/design-system/tokens.json
       - claude-plugin/skills/*/evals/files/**/design-system/tokens.json
       - .github/workflows/native-compile.yml
+      - package.json
+      - bun.lock
   # the same paths as push
   pull_request:
     paths:
@@ -28,6 +30,8 @@ on:
       - test/fixtures/livetest3/design-system/tokens.json
       - claude-plugin/skills/*/evals/files/**/design-system/tokens.json
       - .github/workflows/native-compile.yml
+      - package.json
+      - bun.lock
 
 permissions: {}
 

@@ -1,9 +1,12 @@
-# The Compose jars kotlinc compiles the generated DesignTokens.kt against (Compose Multiplatform's desktop JVM builds of
-# the same androidx.compose.runtime / ui-graphics / ui-unit APIs an Android app imports; Google Maven stopped publishing
-# androidx's own -desktop jars after 1.7.0). Only what the file's imports reach at compile time: Immutable and
+# The Compose jars kotlinc compiles the generated DesignTokens.kt against: the desktop (JVM) builds of the same
+# androidx.compose.runtime / ui-graphics / ui-unit APIs an Android app imports. The runtime jars are androidx's own
+# (Google Maven); the ui-* desktop jars are JetBrains' Compose Multiplatform builds (Maven Central — Google Maven has no
+# androidx ui-*-desktop past 1.7.0). Only what the file's imports reach at compile time: Immutable and
 # staticCompositionLocalOf (runtime, runtime-annotation), Color (ui-graphics), Dp / TextUnit / dp / sp (ui-unit, whose
 # signatures name ui-geometry types). .github/workflows/native-compile.yml downloads each and checks its SHA-256.
-# Move all five together (one Compose release), and re-take the hashes.
+# Two release trains: move the ui-* jars to a Compose Multiplatform release and the runtime jars to the androidx runtime
+# version its ui-unit-desktop .pom names (org.jetbrains.compose.runtime:runtime-desktop → androidx runtime-desktop), then
+# re-take the hashes.
 # <sha256>  <url>
 b40c6e62669a9e7408183d7f3485531c51e873cd8cdfbde6df9494097f27c16d  https://dl.google.com/android/maven2/androidx/compose/runtime/runtime-desktop/1.13.0/runtime-desktop-1.13.0.jar
 d5afbc509919492ddfbb7dddd480a0fbcb5ed1e641a2c3fb52d17d1789921b89  https://dl.google.com/android/maven2/androidx/compose/runtime/runtime-annotation-jvm/1.13.0/runtime-annotation-jvm-1.13.0.jar

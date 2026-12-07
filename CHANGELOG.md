@@ -27,7 +27,8 @@ list of merged PRs.
 
 - Native token files (`tokens.js --native`) that did not compile, found by running `kotlinc` and `dart analyze` on
   them (a new CI check now does this on every change to the emitter): a token named `typeof`, `assert`, `extends`,
-  `finally`, `rethrow`, `runtimeType` or `noSuchMethod` is renamed with a `Token` suffix, as other reserved words are (so
+  `finally`, `rethrow`, `runtimeType`, `noSuchMethod`, `double`, `bool` or `lerpDouble` (a token or a mode) is renamed with
+  a `Token` suffix, as other reserved words are (so
   are Swift's `deinit`, `subscript`, `throws` and the like); two Compose collections whose mode instances or
   `Local…` names spelled the same top-level name (`Card` with a mode `Tokens A` and `Card tokens` with a mode `A`) now
   get one each, the later with a counter; a Flutter `lerp` reads its fields as `this.x`, so a token named `t` or

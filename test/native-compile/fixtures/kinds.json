@@ -5,7 +5,7 @@
     { "name": "Primitives", "modes": ["Value"], "default": "Value", "theming": false },
     { "name": "Theme", "key": "KT", "modes": ["Light", "Dark", "High contrast"], "default": "Light", "theming": true },
     { "name": "Brand", "key": "KX", "modes": ["Sunny", "Night"], "default": "Sunny", "theming": true, "extended": true, "parent": "Theme", "root": "Theme", "parentModes": { "Sunny": "Light", "Night": "Dark" } },
-    { "name": "Sizes", "modes": ["Desktop", "Mobile", "default", "class"], "default": "Mobile" },
+    { "name": "Sizes", "modes": ["Desktop", "Mobile", "default", "class", "Double", "Bool"], "default": "Mobile" },
     { "name": "Odd modes", "modes": ["Light", "light", "LIGHT", "__proto__", "constructor", "1st", ""], "default": "light" },
     { "name": "Big", "modes": ["Value"], "default": "Value" },
     { "name": "Theme tokens", "modes": ["A", "B"], "default": "A" },
@@ -79,11 +79,14 @@
     { "name": "component 1", "type": "FLOAT", "collection": "Theme", "scopes": ["GAP"], "values": { "Light": 1, "Dark": 2, "High contrast": 3 } },
     { "name": "type", "type": "FLOAT", "collection": "Theme", "scopes": ["GAP"], "values": { "Light": 1, "Dark": 2, "High contrast": 3 } },
     { "name": "lerp", "type": "FLOAT", "collection": "Theme", "scopes": ["GAP"], "values": { "Light": 1, "Dark": 2, "High contrast": 3 } },
+    { "name": "double", "type": "FLOAT", "collection": "Theme", "scopes": ["GAP"], "values": { "Light": 1, "Dark": 2, "High contrast": 3 } },
+    { "name": "bool", "type": "BOOLEAN", "collection": "Theme", "values": { "Light": true, "Dark": false, "High contrast": true } },
+    { "name": "lerp double", "type": "FLOAT", "collection": "Theme", "scopes": ["GAP"], "values": { "Light": 1, "Dark": 2, "High contrast": 3 } },
     { "name": "copy with", "type": "FLOAT", "collection": "Theme", "scopes": ["GAP"], "values": { "Light": 1, "Dark": 2, "High contrast": 3 } },
     { "name": "Theme tokens", "type": "COLOR", "collection": "Theme", "values": { "Light": "#ffffff", "Dark": "#000000", "High contrast": "#ffffff" } },
 
-    { "name": "gap", "type": "FLOAT", "collection": "Sizes", "scopes": ["GAP"], "values": { "Desktop": 24, "Mobile": 16, "default": 16, "class": 8 } },
-    { "name": "mobile", "type": "FLOAT", "collection": "Sizes", "scopes": ["GAP"], "values": { "Desktop": 1, "Mobile": 2, "default": 3, "class": 4 } },
+    { "name": "gap", "type": "FLOAT", "collection": "Sizes", "scopes": ["GAP"], "values": { "Desktop": 24, "Mobile": 16, "default": 16, "class": 8, "Double": 4, "Bool": 2 } },
+    { "name": "mobile", "type": "FLOAT", "collection": "Sizes", "scopes": ["GAP"], "values": { "Desktop": 1, "Mobile": 2, "default": 3, "class": 4, "Double": 5, "Bool": 6 } },
 
     { "name": "bg", "type": "COLOR", "collection": "Odd modes", "values": { "Light": "#fff", "light": "#eee", "LIGHT": "#ddd", "__proto__": "#ccc", "constructor": "#bbb", "1st": "#aaa", "": "#999" } },
 

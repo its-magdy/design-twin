@@ -1588,6 +1588,14 @@ console.log("map — SLOT props:");
     return ids.every((id) => kt.includes(`    val ${id}: Float = 1f //`) && kt.includes(`    val ${id}: Float, //`) && da.includes(`  static const double ${id} = 1; //`) && da.includes(`  final double ${id}; //`))
       && !/\bval (typeof|assert|extends|finally|rethrow|runtimeType|noSuchMethod):/.test(kt) && !/ (typeof|assert|extends|finally|rethrow|runtimeType|noSuchMethod)( =|;)/.test(da);
   })());
+  check("[native] flutter: a token or mode spelled like a name the class uses (double, bool, lerpDouble) is renamed, so it cannot shadow it", (() => {
+    const d = tokens({ collections: [{ name: "T", modes: ["Double", "Bool"], default: "Double" }], variables: [
+      { name: "double", type: "FLOAT", scopes: ["GAP"], collection: "T", values: { Double: 1, Bool: 2 } }, { name: "bool", type: "BOOLEAN", collection: "T", values: { Double: true, Bool: false } },
+      { name: "lerp double", type: "FLOAT", scopes: ["GAP"], collection: "T", values: { Double: 1, Bool: 2 } }] });
+    const da = toNative(d, "flutter").text;
+    return da.includes("  final double doubleToken; //") && da.includes("  final bool boolToken; //") && da.includes("      lerpDoubleToken: lerpDouble(this.lerpDoubleToken, other.lerpDoubleToken, t)!,")
+      && da.includes("  static const doubleTokenMode = TTokens(") && da.includes("  static const boolTokenMode = TTokens(") && !/ (double|bool|lerpDouble)( =|;|,|:)/.test(da.replace("import 'dart:ui' show lerpDouble;", ""));
+  })());
   check("[native] compose: two collections that spell one top-level name (Card + mode \"Tokens A\", Card tokens + mode \"A\"; Local<type> vs a collection \"Local card\") each get their own, used consistently", (() => {
     const d = tokens({ collections: [{ name: "Card", modes: ["Tokens A", "B"], default: "Tokens A" }, { name: "Card tokens", modes: ["A", "B"], default: "A" }, { name: "Local card", modes: ["V"], default: "V" }],
       variables: [{ name: "bg", type: "COLOR", collection: "Card", values: { "Tokens A": "#fff", B: "#000" } }, { name: "fg", type: "COLOR", collection: "Card tokens", values: { A: "#fff", B: "#000" } },
