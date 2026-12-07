@@ -212,6 +212,8 @@ function sameModeValues(a: Variable, b: Variable, collections: VariableCollectio
   for (const m of new Set([...Object.keys(a.values || {}), ...Object.keys(b.values || {})])) if (!sameValue(at(a, ba, m), at(b, bb, m))) return false;
   // Extended collections: each of a's extensions pairs with b's extension of the same collection, which overrides the
   // same modes (in any order) and holds the same value in every mode, by the rule above (an alias by what it means).
+  // Inherited values count too, though the emitters write only overrides: stricter than the output, so a pair it
+  // keeps apart is at worst emitted twice under keyed names, never folded onto a value one of them does not have.
   const extB = [...(b.extensions || [])];
   for (const ea of a.extensions || []) {
     const i = extB.findIndex((eb) => sameExtensionCollection(ea, eb));
