@@ -174,4 +174,67 @@ export const cases: Case[] = [{
       sent.every(([c]) => resultFor(posted, "t-" + c)) &&
       begun.join(",") === "exportFull,exportDesignSystem,exportLibrary,exportSelection,exportNode,screenshot,write");
   },
+}, {
+  // #249: a write is not wrapped in a read's complete-read scope (collect.ts withAllInstanceChildren), and needs no
+  // wrapping, because it can never run inside one. The bridge's `write` is an exclusive run (bridge.ts bridgeWrite), and
+  // what a review card runs — the approved batch, a preview, its put-back — is queued work (writes.ts queueWork): both
+  // on the run chain every read runs on. So a write that arrives while a read holds skipInvisibleInstanceChildren on (a
+  // catalogue walk does, across its awaits) waits for that read to end, and every lookup it makes sees the flag the
+  // read restored. Pinned for both entries: put either off the chain and its lookups run inside the read's window.
+  name: "[RUN-ORDER] a write never runs inside a read: the bridge's write and a card's approved batch both wait for the read ahead",
+  async run() {
+    for (const via of ["bridge write", "approved card"] as const) {
+      const card = via === "approved card";
+      // A writable layer on the page; every lookup the write makes records the flag it saw.
+      const target: FakeNode = { id: "wr:1", type: "FRAME", name: "Panel", visible: true, width: 40, height: 40, opacity: 1, children: [] };
+      const w = world({ nodes: { "wr:1": target }, ...(card ? { reviewer: "real" as const } : {}) });
+      const { api, figma, posted } = w;
+      const handler = must(figma.ui.onmessage, "figma.ui.onmessage");
+      await w.allowEdits();
+      const seen: boolean[] = [];
+      const lookup = figma.getNodeByIdAsync;
+      figma.getNodeByIdAsync = async (id: string) => { seen.push(figma.skipInvisibleInstanceChildren === true); return lookup(id); };
+      figma.skipInvisibleInstanceChildren = false;
+
+      // A card: the write resolves and waits for the designer (review is on by default) before any read starts.
+      let reply: Promise<unknown> | null = null;
+      let cardId: unknown;
+      if (card) {
+        posted.length = 0;
+        reply = handler({ type: "bridge", id: "wc-1", cmd: "write", args: { ops: [{ op: "patch", nodeId: "wr:1", set: { opacity: 0.5 } }], holdMs: 60_000 } });
+        await until(() => posted.some((m) => m.type === "review"));
+        cardId = posted.find((m) => m.type === "review")?.id;
+        ok(`[RUN-ORDER] ${via}: the write waits on a card, unapplied`, typeof cardId === "string" && target.opacity === 1 && !resultFor(posted, "wc-1"));
+      }
+
+      // The read ahead: holds the flag on across an await, as the component catalogue walk does.
+      const hold = gate();
+      const started = gate();
+      const read = settle(api.serializeRun(async () => {
+        figma.skipInvisibleInstanceChildren = true;
+        started.open();
+        try { await hold.p; } finally { figma.skipInvisibleInstanceChildren = false; }
+        return "read";
+      }, { source: "bridge", label: "exportDesignSystem", requestId: "wr-read" }));
+      await started.p;
+
+      seen.length = 0;
+      posted.length = 0;
+      if (card) void handler({ type: "review-answer", id: String(cardId), action: "apply" });
+      else reply = handler({ type: "bridge", id: "wb-1", cmd: "write", args: { ops: [{ op: "patch", nodeId: "wr:1", set: { opacity: 0.5 } }] } });
+      await turn();
+      await turn();
+      // pre-change (either entry off the chain): the write resolves and lands while the flag is on.
+      ok(`[RUN-ORDER] ${via}: while a read holds skipInvisibleInstanceChildren on, the write has not looked anything up or changed the layer (lookups ${JSON.stringify(seen)}, opacity ${String(target.opacity)})`,
+        seen.length === 0 && target.opacity === 1 && !resultFor(posted, card ? "wc-1" : "wb-1"));
+      hold.open();
+      ok(`[RUN-ORDER] ${via}: …the read answers first`, (await read).v === "read");
+      await reply;
+      await until(() => !!resultFor(posted, card ? "wc-1" : "wb-1"));
+      const res = resultFor(posted, card ? "wc-1" : "wb-1");
+      const result = isRecord(res?.result) ? res.result : {};
+      ok(`[RUN-ORDER] ${via}: …then the write runs, every lookup with the flag off, and lands (lookups ${JSON.stringify(seen)}, result ${JSON.stringify(result).slice(0, 160)})`,
+        seen.length > 0 && seen.every((on) => !on) && result.ok === true && target.opacity === 0.5);
+    }
+  },
 }];

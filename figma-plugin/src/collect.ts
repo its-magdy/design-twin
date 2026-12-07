@@ -554,7 +554,8 @@ function collectMeasurements(r: Run, pages?: ReadonlyArray<PageNode>): IrMeasure
 // The host may enter with this flag on (notably Dev Mode). It changes both `children` and
 // getNodeByIdAsync, so disable it before lookup, sizing heuristics or serialization. Catalog scans
 // may still enable it temporarily for speed; their own finally restores this complete-read scope.
-// Production entry points are serialized by state.ts, so this scope never overlaps another walk.
+// Production entry points are serialized by state.ts, so this scope never overlaps another walk —
+// nor a write, which runs on the same chain (writes.ts applyWrites says why it needs no scope).
 async function withAllInstanceChildren<T>(read: () => Promise<T>): Promise<T> {
   const previous = figma.skipInvisibleInstanceChildren;
   try {
