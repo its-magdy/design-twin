@@ -71,7 +71,7 @@
 // such mode — nothing else is guessed to be light or dark); the colour tokens whose last name segment spells a role
 // ("Schemes/On Primary Container" → onPrimaryContainer: case, spaces and dashes aside) all share one group path, no role
 // is spelled twice, and primary, onPrimary, surface and onSurface are among them. A role the file has not is left to
-// Material's baseline (lightColorScheme's own default), said in the file. The roles are lightColorScheme's from
+// Material's baseline (lightColorScheme's own default), said in the file and in a warning. The roles are lightColorScheme's from
 // material3 1.2 on; the fixed roles (primaryFixed…, material3 1.4) are left out with a note, so the file compiles
 // against either. Anything short of that writes no scheme — never a guess — and, when the collection has three or more
 // role-named colours (it looks like an attempt), a warning saying why.
@@ -115,6 +115,8 @@ interface NativeText {
   lineHeight?: Len; letterSpacing?: Len;
   /** Figma's text case (upper, lower, title, small_caps…) — no platform text style holds it; said in the member's comment */
   textCase?: string;
+  /** Figma values no platform text style holds (leading trim, paragraph spacing / indent, list spacing, text wrap): said in the comment */
+  extra: string[];
   decoration?: "underline" | "strikethrough";
 }
 /** One shadow of an effect style, its colour a validated hex. */
@@ -309,28 +311,40 @@ function uniqueIds<R extends { id: string; source: string }>(rows: R[], keyOf: (
 }
 // A style's `tokens` (its bound variables, by field) naming a variable of a multi-mode collection: the style's value is
 // the one mode Figma exported, and a native constant cannot follow the others.
-function modeBoundNote(what: string, name: string, tokens: unknown, ds: TokensDoc | null | undefined, warnings: string[]): void {
-  if (!tokens || typeof tokens !== "object") return;
-  const multi = new Set((ds && ds.collections || []).filter((c) => (c.modes || []).length > 1).map((c) => c.name));
+// A variable "varies" when it resolves to more than one value across its collection's modes, or an extended collection
+// overrides it.
+type BoundNote = (label: string, tokens: unknown) => void;
+function modeBoundNotes(ds: TokensDoc | null | undefined, warnings: string[]): BoundNote {
+  const modesOf = new Map((ds && ds.collections || []).map((c) => [c.name, (c.modes || []).map(String)]));
+  const resolver = variableResolver(ds);
   const byName = new Map<string, Variable[]>();
   for (const v of (ds && ds.variables) || []) { const l = byName.get(v.name); if (l) l.push(v); else byName.set(v.name, [v]); }
-  const fields: string[] = [];
-  for (const [field, bound] of Object.entries(tokens)) {
-    const names = (Array.isArray(bound) ? bound : [bound]).map(String);
-    const themed = names.filter((n) => (byName.get(n) || []).some((v) => (v.collection !== undefined && multi.has(v.collection)) || (v.extensions || []).length > 0));
-    if (themed.length) fields.push(`${field} → ${themed.join(", ")}`);
-  }
-  if (fields.length) warnings.push(`${what} "${name}": bound to a variable with more than one mode (${fields.join("; ")}) — the native value is the one mode Figma exported; a mode switch does not change it`);
+  const varies = (v: Variable): boolean => {
+    if ((v.extensions || []).length) return true;
+    const c = v.collection;
+    const modes = c === undefined ? [] : modesOf.get(c) || [];
+    return new Set(modes.map((m) => JSON.stringify(resolver.resolve(v, { mode: m, byCollection: { [c ?? ""]: m } }).value) ?? "")).size > 1;
+  };
+  return (label, tokens) => {
+    if (!tokens || typeof tokens !== "object") return;
+    const fields: string[] = [];
+    for (const [field, bound] of Object.entries(tokens)) {
+      const themed = (Array.isArray(bound) ? bound : [bound]).map(String).filter((n) => (byName.get(n) || []).some(varies));
+      if (themed.length) fields.push(`${field} → ${themed.join(", ")}`);
+    }
+    if (fields.length) warnings.push(`${label}: bound to a variable whose value differs between modes (${fields.join("; ")}) — the native value is the one mode Figma exported; a mode switch does not change it`);
+  };
 }
 // Figma's family for Apple's system font: written as the platform's own font (no family), since none of SwiftUI, Flutter
 // or React Native loads it by this name; Compose keeps it as a family parameter the app fills.
 const APPLE_SYSTEM_FAMILY = /^\.?SF (Pro|Compact)( (Text|Display))?$/i;
 const systemNote = (t: NativeText): string => t.family !== undefined && APPLE_SYSTEM_FAMILY.test(t.family) ? ` · "${commentText(t.family)}" is the system font: no family` : "";
 function textModel(styles: readonly TextStyle[] | undefined, ds: TokensDoc | null | undefined, typeName: string, warnings: string[]): NativeText[] {
+  const bound = modeBoundNotes(ds, warnings);
   const rows: Array<NativeText & { key?: string }> = [];
   for (const s of styles || []) {
     if (!s || typeof s !== "object" || typeof s.name !== "string" || !segs(s.name).length) continue;
-    const t: NativeText & { key?: string } = { id: camel(segs(s.name)), source: s.name, italic: false };
+    const t: NativeText & { key?: string } = { id: camel(segs(s.name)), source: s.name, italic: false, extra: [] };
     if (typeof s.key === "string") t.key = s.key;
     if (typeof s.font === "string" && s.font.trim()) t.family = s.font;
     if (finite(s.size) && s.size > 0) t.size = s.size;
@@ -346,7 +360,11 @@ function textModel(styles: readonly TextStyle[] | undefined, ds: TokensDoc | nul
     if (ls) t.letterSpacing = ls;
     if (typeof s.case === "string" && s.case) t.textCase = s.case;
     if (s.decoration === "underline" || s.decoration === "strikethrough") t.decoration = s.decoration;
-    modeBoundNote("text style", s.name, s.tokens, ds, warnings);
+    for (const [k, label] of [["leadingTrim", "leading trim"], ["paragraphSpacing", "paragraph spacing"], ["paragraphIndent", "paragraph indent"], ["listSpacing", "list spacing"], ["textWrap", "text wrap"]] as const) {
+      const v = s[k];
+      if (v !== undefined && v !== null && v !== "") t.extra.push(`${label} ${String(v)}`);
+    }
+    bound(`text style "${s.name}"`, s.tokens);
     rows.push(t);
   }
   return uniqueIds(rows, (r) => r.key, typeName, warnings);
@@ -354,6 +372,7 @@ function textModel(styles: readonly TextStyle[] | undefined, ds: TokensDoc | nul
 // Each style's shadows and blurs as members of the effects type (see the header).
 const EFFECT_SUFFIX: Record<NativeEffect["kind"], string[]> = { drop: [], inner: ["Inner"], blur: ["Blur"], backgroundBlur: ["Background", "Blur"] };
 function effectModel(styles: readonly EffectStyle[] | undefined, ds: TokensDoc | null | undefined, typeName: string, warnings: string[]): NativeEffect[] {
+  const bound = modeBoundNotes(ds, warnings);
   const rows: NativeEffect[] = [];
   for (const s of styles || []) {
     if (!s || typeof s !== "object" || typeof s.name !== "string" || !segs(s.name).length) continue;
@@ -368,7 +387,7 @@ function effectModel(styles: readonly EffectStyle[] | undefined, ds: TokensDoc |
         if (e.blendMode) warnings.push(`${what}: a ${e.type.replace("_", " ")}'s blend mode "${e.blendMode}" has no native token form — written as a normal shadow`);
         const n = (x: unknown): number => (finite(x) ? x : 0);
         shadows.push({ color, x: n(e.offset && e.offset.x), y: n(e.offset && e.offset.y), radius: n(e.radius), spread: n(e.spread), inner: e.type === "inner_shadow" });
-        modeBoundNote(`${what} (a ${e.type.replace("_", " ")})`, s.name, e.tokens, ds, warnings);
+        bound(`${what} (a ${e.type.replace("_", " ")})`, e.tokens);
       } else if (e.type === "layer_blur" || e.type === "background_blur") {
         const slot = e.type === "layer_blur" ? "blur" : "backgroundBlur";
         const label = e.type === "layer_blur" ? "layer blur" : "background blur";
@@ -376,12 +395,12 @@ function effectModel(styles: readonly EffectStyle[] | undefined, ds: TokensDoc |
         if (!finite(e.radius)) { warnings.push(`${what}: a ${label} with no radius — left out`); continue; }
         if (blurs[slot] !== undefined) { warnings.push(`${what}: a second ${label} — the first (${blurs[slot]}) is kept`); continue; }
         blurs[slot] = e.radius;
-        modeBoundNote(`${what} (a ${label})`, s.name, e.tokens, ds, warnings);
+        bound(`${what} (a ${label})`, e.tokens);
       } else {
         warnings.push(`${what}: a ${String(e.type)} effect has no native token form — left out`);
       }
     }
-    modeBoundNote("effect style", s.name, s.tokens, ds, warnings);
+    bound(what, s.tokens);
     const base = segs(s.name);
     const add = (row: NativeEffect): void => { rows.push(typeof s.key === "string" ? { ...row, key: s.key } : row); };
     const drop = shadows.filter((x) => !x.inner), inner = shadows.filter((x) => x.inner);
@@ -433,8 +452,10 @@ function m3Plan(cols: NativeCollection[], warnings: string[]): M3Plan | null {
       else if (M3_FIXED_BY_KEY.has(roleKey(last))) fixed.push(field.source);
     }
     if (!hits.length) continue;
-    const why = (reason: string): void => { if (hits.length >= M3_NOTE_AT) warnings.push(`Material 3 colour scheme not written from collection "${c.name}": ${reason} — its colour names do not map cleanly onto Material 3's roles, and none is guessed`); };
-    if (!schemes.length) { why(`no mode is named Light or Dark (${c.modes.map((m) => m.name).join(", ")}) — which one is light is not guessed`); continue; }
+    const why = (reason: string): void => { if (hits.length >= M3_NOTE_AT) warnings.push(`Material 3 colour scheme not written from collection "${c.name}": ${reason} — its colour names do not map cleanly onto Material 3's roles, and nothing is guessed`); };
+    // modes not named Light / Dark: said only for a collection that has every required role (an ordinary single-mode
+    // palette with a Brand/Primary and an Error is not an attempt at a scheme)
+    if (!schemes.length) { if (M3_REQUIRED.every((r) => hits.some((h) => h.role === r))) why(`no mode is named Light or Dark (${c.modes.map((m) => m.name).join(", ")})`); continue; }
     if (schemes.filter((x) => !x.dark).length > 1 || schemes.filter((x) => x.dark).length > 1) { why(`more than one mode is named Light or Dark (${schemes.map((x) => x.mode.name).join(", ")})`); continue; }
     const groups = [...new Set(hits.map((h) => h.group))];
     if (groups.length > 1) { why(`the role names sit under different groups (${groups.map((g) => g ? `"${g}/…"` : "top level").join(", ")})`); continue; }
@@ -461,6 +482,8 @@ function freeTypeName(base: string, cols: NativeCollection[]): NativeTypeName {
   return name;
 }
 /** A comment's note for what a platform's text style cannot hold. */
+/** The member's note for what no text style holds. */
+const extraNote = (t: NativeText): string => t.extra.length ? ` · not part of a text style: ${t.extra.map(commentText).join(", ")}` : "";
 const caseNote = (t: NativeText, how: string): string => t.textCase && !smallCaps(t).length ? ` · Figma case: ${t.textCase} (${how})` : "";
 /** Figma's small caps as OpenType features: smcp (lower case → small caps), and c2sc too when capitals are forced. */
 const smallCaps = (t: NativeText): string[] => t.textCase === "small_caps" ? ["smcp"] : t.textCase === "small_caps_forced" ? ["smcp", "c2sc"] : [];
@@ -527,8 +550,10 @@ function compose(cols: NativeCollection[], styles: NativeStyles, opts?: NativeOp
       "import androidx.compose.ui.text.font.FontWeight", "import androidx.compose.ui.text.style.LineHeightStyle", "import androidx.compose.ui.text.style.TextDecoration"] : []),
     "import androidx.compose.ui.unit.Dp", "import androidx.compose.ui.unit.TextUnit", "import androidx.compose.ui.unit.dp",
     ...(text.length ? ["import androidx.compose.ui.unit.em"] : []), "import androidx.compose.ui.unit.sp"];
-  if (styles.effects.length) L.splice(L.indexOf("import androidx.compose.ui.graphics.Color") + 1, 0, "import androidx.compose.ui.graphics.shadow.Shadow");
-  if (styles.effects.length) L.splice(L.indexOf("import androidx.compose.ui.unit.Dp") + 1, 0, "import androidx.compose.ui.unit.DpOffset");
+  if (styles.effects.some((e) => "shadows" in e)) {
+    L.splice(L.indexOf("import androidx.compose.ui.graphics.Color") + 1, 0, "import androidx.compose.ui.graphics.shadow.Shadow");
+    L.splice(L.indexOf("import androidx.compose.ui.unit.Dp") + 1, 0, "import androidx.compose.ui.unit.DpOffset");
+  }
   // A mode instance is a TOP-LEVEL val named <type><Mode>, so two collections can spell the same one: "Card" with a mode
   // "Tokens A" and "Card tokens" with a mode "A" are both CardTokensTokensA; and Local<type> can be another collection's
   // type ("X" → LocalXTokens, "Local X" → object LocalXTokens). kotlinc rejects either as a conflicting declaration
@@ -577,8 +602,9 @@ function compose(cols: NativeCollection[], styles: NativeStyles, opts?: NativeOp
     };
     const schemes = m3.schemes.map((x) => ({ ...x, inst: instOf(x.mode), name: claim(x.dark ? "DarkColorScheme" : "LightColorScheme") }));
     const light = schemes.find((x) => !x.dark), dark = schemes.find((x) => x.dark);
-    L.splice(L.indexOf("import androidx.compose.runtime.staticCompositionLocalOf"), 0, "import androidx.compose.material3.ColorScheme",
-      ...schemes.map((x) => `import androidx.compose.material3.${x.dark ? "dark" : "light"}ColorScheme`));
+    L.splice(L.indexOf("import androidx.compose.runtime.Immutable"), 0, "import androidx.compose.material3.ColorScheme",
+      ...(dark ? ["import androidx.compose.material3.darkColorScheme"] : []), ...(light ? ["import androidx.compose.material3.lightColorScheme"] : []));
+    if (m3.baseline.length) styles.warnings.push(`Material 3 colour schemes written from collection "${m3.col.name}" with ${m3.roles.length} of ${M3_ROLES.length} roles; the other ${m3.baseline.length} keep Material's baseline colours (${m3.baseline.join(", ")}) — a component that reads one (cards and navigation bars read surfaceContainer…) shows Material's default, not the design's colour`);
     L.push("", `// Material 3 colour schemes from Figma collection "${commentText(m3.col.name)}": ${m3.roles.length} of ${M3_ROLES.length} roles from it${m3.baseline.length ? `; the`
       + ` others keep Material's baseline (${m3.baseline.join(", ")})` : ""}.`,
       ...(m3.roles.some((r) => M3_SINCE_1_2.has(r.role)) ? ["// Needs androidx.compose.material3 1.2 or later (the surfaceBright / surfaceDim / surfaceContainer… roles)."] : []),
@@ -633,7 +659,7 @@ function composeTypography(L: string[], text: NativeText[], type: string, local:
     if (t.decoration) args.push(`textDecoration = TextDecoration.${t.decoration === "underline" ? "Underline" : "LineThrough"}`);
     if (smallCaps(t).length) args.push(`fontFeatureSettings = ${kotlinStr(smallCaps(t).join(", "))}`);
     if (!args.length) warnings.push(`text style "${t.source}": no value Compose's TextStyle holds — written as TextStyle()`);
-    L.push(...(i ? [""] : []), `    // ${commentText(t.source)}${caseNote(t, "not a TextStyle field: transform the string")}`,
+    L.push(...(i ? [""] : []), `    // ${commentText(t.source)}${caseNote(t, "not a TextStyle field: transform the string")}${extraNote(t)}`,
       `    val ${t.id}: TextStyle = TextStyle(`, ...args.map((a) => `        ${a},`), "    )");
   });
   L.push("}", "", `// Provide it once, near the root: CompositionLocalProvider(${local} provides ${type}(…)) { … }`, `val ${local} = staticCompositionLocalOf { ${type}() }`);
@@ -726,7 +752,7 @@ function swiftTypography(L: string[], text: NativeText[], type: string, warnings
     const family = t.family === undefined || APPLE_SYSTEM_FAMILY.test(t.family) ? "nil" : swiftStr(t.family);
     const lh = pts(t.lineHeight), ls = pts(t.letterSpacing);
     const notes = `${systemNote(t)}${t.decoration ? ` · Figma decoration: ${t.decoration} (apply .${t.decoration === "underline" ? "underline" : "strikethrough"}())` : ""}${t.textCase === "upper" || t.textCase === "lower" ? ` · Figma case: ${t.textCase} (apply .textCase(.${t.textCase}case))` : caseNote(t, "not a Font property: transform the string")}${smallCaps(t).length ? ` · Figma case: ${t.textCase} (apply .font(style.font.smallCaps()${smallCaps(t).length > 1 ? ".uppercaseSmallCaps()" : ""}))` : ""}`;
-    rows.push(`    /// ${commentText(t.source)}${notes}`,
+    rows.push(`    /// ${commentText(t.source)}${notes}${extraNote(t)}`,
       `    public static let ${t.id} = TextStyleToken(family: ${family}, size: ${num(size)}, weight: .${swiftWeight(t.weight ?? 400)}, italic: ${t.italic}, lineHeight: ${lh ?? "nil"}, tracking: ${ls ?? "0"})`);
   }
   if (!rows.length) return;
@@ -753,13 +779,16 @@ function swiftTypography(L: string[], text: NativeText[], type: string, warnings
     "        return italic ? base.weight(weight).italic() : base.weight(weight)",
     "    }",
     "",
-    "    /// What .lineSpacing adds between lines so each is `lineHeight` tall: the gap over the font's own line height.",
+    "    /// What .lineSpacing adds between lines so each is `lineHeight` tall: the gap over the family's own line height (the",
+    "    /// system font's when the family is not registered with the app).",
     "    public var lineSpacing: CGFloat {",
     "        guard let lineHeight else { return 0 }",
     "        #if canImport(UIKit)",
-    "        let natural = (family.flatMap { UIFont(name: $0, size: size) } ?? UIFont.systemFont(ofSize: size)).lineHeight",
+    "        let face = family.flatMap { UIFont.familyNames.contains($0) ? UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: $0]), size: size) : nil }",
+    "        let natural = (face ?? UIFont.systemFont(ofSize: size)).lineHeight",
     "        #elseif canImport(AppKit)",
-    "        let f = family.flatMap { NSFont(name: $0, size: size) } ?? NSFont.systemFont(ofSize: size)",
+    "        let face = family.flatMap { NSFontManager.shared.availableFontFamilies.contains($0) ? NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: $0]), size: size) : nil }",
+    "        let f = face ?? NSFont.systemFont(ofSize: size)",
     "        let natural = f.ascender - f.descender + f.leading",
     "        #else",
     "        let natural = lineHeight // no font metrics to measure against: no extra spacing",
@@ -791,7 +820,7 @@ function flutter(cols: NativeCollection[], styles: NativeStyles): string {
   // constants-only file needs material for Color alone.
   const themed = cols.filter((c) => c.modes.length > 1);
   const needsLerpDouble = themed.some((c) => c.fields.some((f) => f.kind !== "color" && T[f.kind] === "double"));
-  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color")) || styles.text.length > 0 || styles.effects.length > 0;
+  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color")) || styles.text.length > 0 || styles.effects.some((e) => "shadows" in e);
   const L = [`// ${HEADER}`, "// ignore_for_file: constant_identifier_names",
     ...(needsLerpDouble ? ["import 'dart:ui' show lerpDouble;"] : []), ...(needsLerpDouble && needsMaterial ? [""] : []),
     ...(needsMaterial ? ["import 'package:flutter/material.dart';"] : [])];
@@ -852,7 +881,7 @@ function flutterTypography(L: string[], text: NativeText[], type: string, warnin
     }
     if (t.decoration) args.push(`decoration: TextDecoration.${t.decoration === "underline" ? "underline" : "lineThrough"}`);
     if (smallCaps(t).length) args.push(`fontFeatures: [${smallCaps(t).map((x) => `FontFeature.enable(${dartStr(x)})`).join(", ")}]`);
-    L.push(...(i ? [""] : []), `  /// ${commentText(t.source)}${systemNote(t)}${caseNote(t, "not a TextStyle field: transform the string")}`,
+    L.push(...(i ? [""] : []), `  /// ${commentText(t.source)}${systemNote(t)}${caseNote(t, "not a TextStyle field: transform the string")}${extraNote(t)}`,
       `  static const TextStyle ${t.id} = TextStyle(`, ...args.map((a) => `    ${a},`), "  );");
   });
   L.push("}");
@@ -912,10 +941,11 @@ function rnTypography(L: string[], text: NativeText[], type: string, warnings: s
     if (t.decoration) props.push(`textDecorationLine: "${t.decoration === "underline" ? "underline" : "line-through"}"`);
     const tc = t.textCase === undefined ? undefined : RN_CASE.get(t.textCase);
     if (tc !== undefined) props.push(`textTransform: "${tc}"`);
-    // fontVariant small-caps is smcp; React Native has no c2sc, so forced small caps stays lower case → small caps only
-    if (smallCaps(t).length) props.push(`fontVariant: ["small-caps"]`);
+    // fontVariant small-caps is smcp; React Native has no c2sc, so forced small caps stays lower case → small caps only.
+    // Asserted mutable: `as const` would make it readonly, which React Native's TextStyle (fontVariant?: FontVariant[]) rejects.
+    if (smallCaps(t).length) props.push(`fontVariant: ["small-caps"] as "small-caps"[]`);
     const forced = t.textCase === "small_caps_forced" ? " · Figma case: small_caps_forced (React Native has no capitals-to-small-caps variant: capitals stay capitals)" : "";
-    L.push(`  /** ${commentText(t.source)}${systemNote(t)}${tc === undefined ? caseNote(t, "no textTransform for it") : ""}${forced} */`, `  ${t.id}: { ${props.join(", ")} },`);
+    L.push(`  /** ${commentText(t.source)}${systemNote(t)}${tc === undefined ? caseNote(t, "no textTransform for it") : ""}${forced}${extraNote(t)} */`, `  ${t.id}: { ${props.join(", ")} },`);
   }
   L.push("} as const;");
 }

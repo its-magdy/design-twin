@@ -92,6 +92,11 @@ console.log("native token files — text styles, per value:");
     sc.compose.text.includes(`fontFeatureSettings = "smcp, c2sc",`) && sc.flutter.text.includes(`fontFeatures: [FontFeature.enable("smcp"), FontFeature.enable("c2sc")],`)
     && sc["react-native"].text.includes(`fontVariant: ["small-caps"]`) && sc["react-native"].text.includes("small_caps_forced (React Native has no") && sc.swiftui.text.includes(".smallCaps().uppercaseSmallCaps()"));
   const dec = one({ name: "D", size: 12, decoration: "strikethrough" });
+  check("[text] react-native: small caps are a MUTABLE array (as const would make it readonly, which RN's TextStyle.fontVariant rejects)",
+    sc["react-native"].text.includes(`fontVariant: ["small-caps"] as "small-caps"[]`));
+  const ex = one({ name: "Para", size: 14, leadingTrim: "cap_height", paragraphSpacing: 8, textWrap: "balance" });
+  check("[text] what no text style holds (leading trim, paragraph spacing, text wrap) is named in the member's comment on every platform",
+    PLATFORMS.every((p) => ex[p].text.includes("not part of a text style: leading trim cap_height, paragraph spacing 8, text wrap balance")));
   check("[text] strikethrough: Compose LineThrough, Flutter lineThrough, React Native line-through",
     dec.compose.text.includes("TextDecoration.LineThrough") && dec.flutter.text.includes("TextDecoration.lineThrough") && dec["react-native"].text.includes(`textDecorationLine: "line-through"`));
 }
@@ -127,8 +132,11 @@ console.log("native token files — text styles, per value:");
   const doc = tokens({ collections: [{ name: "Scale", modes: ["S", "L"], default: "S" }, { name: "Fixed", modes: ["M"], default: "M" }],
     variables: [{ name: "fs/body", type: "FLOAT", collection: "Scale", values: { S: 14, L: 16 } }, { name: "fs/label", type: "FLOAT", collection: "Fixed", values: { M: 12 } }] });
   const w = toNative(doc, "compose", { textStyles: [{ name: "Body", size: 14, tokens: { fontSize: "fs/body" } }, { name: "Label", size: 12, tokens: { fontSize: "fs/label" } }] }).warnings;
-  check("[bound] a style bound to a multi-mode variable says the constant is one mode; one bound to a single-mode variable says nothing",
-    w.some((x) => /text style "Body": bound to a variable with more than one mode \(fontSize → fs\/body\)/.test(x)) && !w.some((x) => /"Label"/.test(x)));
+  check("[bound] a style bound to a variable whose value differs between modes says the constant is one mode; one bound to a single-mode variable says nothing",
+    w.some((x) => /text style "Body": bound to a variable whose value differs between modes \(fontSize → fs\/body\)/.test(x)) && !w.some((x) => /"Label"/.test(x)));
+  const flat = tokens({ collections: [{ name: "Scale", modes: ["S", "L"], default: "S" }], variables: [{ name: "fs/same", type: "FLOAT", collection: "Scale", values: { S: 14, L: 14 } }] });
+  check("[bound] bound to a multi-mode variable with the SAME value in every mode: nothing to say",
+    toNative(flat, "compose", { textStyles: [{ name: "Same", size: 14, tokens: { fontSize: "fs/same" } }] }).warnings.length === 0);
 }
 {
   // without text styles the file is what it was
@@ -166,6 +174,8 @@ const fx = (styles: EffectStyle[], extra: Partial<TokensDoc> = {}): Record<(type
     && r.swiftui.text.includes("public static let glassBackgroundBlur: CGFloat = 30") && r["react-native"].text.includes("glassBlur: 4,")
     && r.compose.warnings.some((w) => /"Glass": a second layer blur — the first \(4\) is kept/.test(w)));
   check("[fx] a file with blurs only: no ShadowToken type is needed but the effects type is there", r.swiftui.text.includes("public enum EffectTokens {"));
+  check("[fx] blurs only: Flutter imports no material (a double needs none; an unused import is a dart analyze warning), Compose no Shadow / DpOffset",
+    !r.flutter.text.includes("package:flutter/material.dart") && !r.compose.text.includes("graphics.shadow.Shadow") && !r.compose.text.includes("DpOffset"));
 }
 {
   const r = fx([{ name: "Odd", effects: [{ type: "noise", density: 1 }, { type: "layer_blur", radius: 10, blurType: "progressive" }, { type: "drop_shadow", color: "nope", radius: 2 }, { type: "glass", radius: 3 }] }]);
@@ -175,7 +185,7 @@ const fx = (styles: EffectStyle[], extra: Partial<TokensDoc> = {}): Record<(type
 {
   const doc = tokens({ collections: [{ name: "Mode", modes: ["Light", "Dark"], default: "Light" }], variables: [{ name: "shadow", type: "COLOR", collection: "Mode", values: { Light: "#0003", Dark: "#000a" } }] });
   const w = toNative(doc, "compose", { effectStyles: [{ name: "Lift", effects: [{ type: "drop_shadow", color: "#00000033", radius: 4, tokens: { color: "shadow" } }] }] }).warnings;
-  check("[fx] a shadow colour bound to a Light/Dark variable: the constant is one mode, said", w.some((x) => /effect style "Lift" \(a drop shadow\)/.test(x) && /more than one mode/.test(x)));
+  check("[fx] a shadow colour bound to a Light/Dark variable: the constant is one mode, said", w.some((x) => /effect style "Lift" \(a drop shadow\): bound to a variable whose value differs between modes/.test(x)));
   const named = toNative(tokens({ collections: [{ name: "Effect", modes: ["M"], default: "M" }], variables: [{ name: "x", type: "FLOAT", collection: "Effect", values: { M: 1 } }] }), "compose", { effectStyles: [{ name: "A", effects: [{ type: "layer_blur", radius: 2 }] }] }).text;
   check("[fx] a collection named Effect keeps EffectTokens; the effects type is EffectTokens2", named.includes("object EffectTokens {") && named.includes("object EffectTokens2 {"));
   const same = PLATFORMS.every((p) => toNative(ds, p, { textStyles }).text === toNative(ds, p, { textStyles, effectStyles: [] }).text);
@@ -221,6 +231,13 @@ const noScheme = (t: string): boolean => !t.includes("ColorScheme(") && !t.inclu
   check("[m3] two collections that both qualify: no scheme, both named", noScheme(two.text) && two.warnings.some((w) => /2 collections map onto its roles \("A", "B"\)/.test(w)));
   const plain = m3([{ name: "Theme", modes: ["Light", "Dark"] }], roles("Theme", ["Primary", "Background"], ["Light", "Dark"], ""));
   check("[m3] an ordinary theme with a Primary and a Background (two role names): no scheme and no warning", noScheme(plain.text) && !plain.warnings.some((w) => /Material 3/.test(w)));
+  const palette = m3([{ name: "Primitives", modes: ["Mode 1"] }], roles("Primitives", ["Primary", "Secondary", "Tertiary", "Error"], ["Mode 1"], "Brand/"));
+  check("[m3] a single-mode palette with Brand/Primary … Error (no onPrimary/surface): no scheme and no warning on every run", noScheme(palette.text) && palette.warnings.length === 0);
+  const four = m3([{ name: "Theme", modes: ["Light", "Dark"] }], roles("Theme", CORE, ["Light", "Dark"]));
+  check("[m3] written from only the 4 required roles: a warning names how many roles keep Material's baseline (32), not just a file comment",
+    four.text.includes("lightColorScheme(") && four.warnings.some((w) => /with 4 of 36 roles; the other 32 keep Material's baseline colours \(primaryContainer,/.test(w)));
+  check("[m3] imports in order: material3 before runtime, ColorScheme, darkColorScheme, lightColorScheme",
+    /import androidx\.compose\.material3\.ColorScheme\nimport androidx\.compose\.material3\.darkColorScheme\nimport androidx\.compose\.material3\.lightColorScheme\nimport androidx\.compose\.runtime\.Immutable\n/.test(four.text));
 }
 
 report();

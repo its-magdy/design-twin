@@ -87,7 +87,7 @@ export const typographyTokens = {
   /** Link */
   link: { fontFamily: "Inter", fontSize: 14, lineHeight: 20, textDecorationLine: "underline" },
   /** class */
-  classToken: { fontSize: 11, fontWeight: "300", textDecorationLine: "line-through", fontVariant: ["small-caps"] },
+  classToken: { fontSize: 11, fontWeight: "300", textDecorationLine: "line-through", fontVariant: ["small-caps"] as "small-caps"[] },
   /** Caption/Inherit */
   captionInherit: { fontWeight: "900", letterSpacing: 1 },
   /** Quote */

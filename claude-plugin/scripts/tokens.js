@@ -1458,30 +1458,39 @@ function uniqueIds(rows, keyOf, typeName, warnings, taken = /* @__PURE__ */ new 
   }
   return rows;
 }
-function modeBoundNote(what, name, tokens, ds, warnings) {
-  if (!tokens || typeof tokens !== "object") return;
-  const multi = new Set((ds && ds.collections || []).filter((c) => (c.modes || []).length > 1).map((c) => c.name));
+function modeBoundNotes(ds, warnings) {
+  const modesOf = new Map((ds && ds.collections || []).map((c) => [c.name, (c.modes || []).map(String)]));
+  const resolver = variableResolver(ds);
   const byName = /* @__PURE__ */ new Map();
   for (const v of ds && ds.variables || []) {
     const l = byName.get(v.name);
     if (l) l.push(v);
     else byName.set(v.name, [v]);
   }
-  const fields = [];
-  for (const [field2, bound] of Object.entries(tokens)) {
-    const names = (Array.isArray(bound) ? bound : [bound]).map(String);
-    const themed = names.filter((n) => (byName.get(n) || []).some((v) => v.collection !== void 0 && multi.has(v.collection) || (v.extensions || []).length > 0));
-    if (themed.length) fields.push(`${field2} \u2192 ${themed.join(", ")}`);
-  }
-  if (fields.length) warnings.push(`${what} "${name}": bound to a variable with more than one mode (${fields.join("; ")}) \u2014 the native value is the one mode Figma exported; a mode switch does not change it`);
+  const varies = (v) => {
+    if ((v.extensions || []).length) return true;
+    const c = v.collection;
+    const modes = c === void 0 ? [] : modesOf.get(c) || [];
+    return new Set(modes.map((m) => JSON.stringify(resolver.resolve(v, { mode: m, byCollection: { [c ?? ""]: m } }).value) ?? "")).size > 1;
+  };
+  return (label, tokens) => {
+    if (!tokens || typeof tokens !== "object") return;
+    const fields = [];
+    for (const [field2, bound] of Object.entries(tokens)) {
+      const themed = (Array.isArray(bound) ? bound : [bound]).map(String).filter((n) => (byName.get(n) || []).some(varies));
+      if (themed.length) fields.push(`${field2} \u2192 ${themed.join(", ")}`);
+    }
+    if (fields.length) warnings.push(`${label}: bound to a variable whose value differs between modes (${fields.join("; ")}) \u2014 the native value is the one mode Figma exported; a mode switch does not change it`);
+  };
 }
 var APPLE_SYSTEM_FAMILY = /^\.?SF (Pro|Compact)( (Text|Display))?$/i;
 var systemNote = (t) => t.family !== void 0 && APPLE_SYSTEM_FAMILY.test(t.family) ? ` \xB7 "${commentText(t.family)}" is the system font: no family` : "";
 function textModel(styles, ds, typeName, warnings) {
+  const bound = modeBoundNotes(ds, warnings);
   const rows = [];
   for (const s of styles || []) {
     if (!s || typeof s !== "object" || typeof s.name !== "string" || !segs(s.name).length) continue;
-    const t = { id: camel(segs(s.name)), source: s.name, italic: false };
+    const t = { id: camel(segs(s.name)), source: s.name, italic: false, extra: [] };
     if (typeof s.key === "string") t.key = s.key;
     if (typeof s.font === "string" && s.font.trim()) t.family = s.font;
     if (finite(s.size) && s.size > 0) t.size = s.size;
@@ -1497,13 +1506,18 @@ function textModel(styles, ds, typeName, warnings) {
     if (ls) t.letterSpacing = ls;
     if (typeof s.case === "string" && s.case) t.textCase = s.case;
     if (s.decoration === "underline" || s.decoration === "strikethrough") t.decoration = s.decoration;
-    modeBoundNote("text style", s.name, s.tokens, ds, warnings);
+    for (const [k, label] of [["leadingTrim", "leading trim"], ["paragraphSpacing", "paragraph spacing"], ["paragraphIndent", "paragraph indent"], ["listSpacing", "list spacing"], ["textWrap", "text wrap"]]) {
+      const v = s[k];
+      if (v !== void 0 && v !== null && v !== "") t.extra.push(`${label} ${String(v)}`);
+    }
+    bound(`text style "${s.name}"`, s.tokens);
     rows.push(t);
   }
   return uniqueIds(rows, (r) => r.key, typeName, warnings);
 }
 var EFFECT_SUFFIX = { drop: [], inner: ["Inner"], blur: ["Blur"], backgroundBlur: ["Background", "Blur"] };
 function effectModel(styles, ds, typeName, warnings) {
+  const bound = modeBoundNotes(ds, warnings);
   const rows = [];
   for (const s of styles || []) {
     if (!s || typeof s !== "object" || typeof s.name !== "string" || !segs(s.name).length) continue;
@@ -1521,7 +1535,7 @@ function effectModel(styles, ds, typeName, warnings) {
         if (e.blendMode) warnings.push(`${what}: a ${e.type.replace("_", " ")}'s blend mode "${e.blendMode}" has no native token form \u2014 written as a normal shadow`);
         const n = (x) => finite(x) ? x : 0;
         shadows.push({ color, x: n(e.offset && e.offset.x), y: n(e.offset && e.offset.y), radius: n(e.radius), spread: n(e.spread), inner: e.type === "inner_shadow" });
-        modeBoundNote(`${what} (a ${e.type.replace("_", " ")})`, s.name, e.tokens, ds, warnings);
+        bound(`${what} (a ${e.type.replace("_", " ")})`, e.tokens);
       } else if (e.type === "layer_blur" || e.type === "background_blur") {
         const slot = e.type === "layer_blur" ? "blur" : "backgroundBlur";
         const label = e.type === "layer_blur" ? "layer blur" : "background blur";
@@ -1538,12 +1552,12 @@ function effectModel(styles, ds, typeName, warnings) {
           continue;
         }
         blurs[slot] = e.radius;
-        modeBoundNote(`${what} (a ${label})`, s.name, e.tokens, ds, warnings);
+        bound(`${what} (a ${label})`, e.tokens);
       } else {
         warnings.push(`${what}: a ${String(e.type)} effect has no native token form \u2014 left out`);
       }
     }
-    modeBoundNote("effect style", s.name, s.tokens, ds, warnings);
+    bound(what, s.tokens);
     const base = segs(s.name);
     const add = (row) => {
       rows.push(typeof s.key === "string" ? { ...row, key: s.key } : row);
@@ -1636,10 +1650,10 @@ function m3Plan(cols, warnings) {
     }
     if (!hits.length) continue;
     const why = (reason) => {
-      if (hits.length >= M3_NOTE_AT) warnings.push(`Material 3 colour scheme not written from collection "${c.name}": ${reason} \u2014 its colour names do not map cleanly onto Material 3's roles, and none is guessed`);
+      if (hits.length >= M3_NOTE_AT) warnings.push(`Material 3 colour scheme not written from collection "${c.name}": ${reason} \u2014 its colour names do not map cleanly onto Material 3's roles, and nothing is guessed`);
     };
     if (!schemes.length) {
-      why(`no mode is named Light or Dark (${c.modes.map((m) => m.name).join(", ")}) \u2014 which one is light is not guessed`);
+      if (M3_REQUIRED.every((r) => hits.some((h) => h.role === r))) why(`no mode is named Light or Dark (${c.modes.map((m) => m.name).join(", ")})`);
       continue;
     }
     if (schemes.filter((x) => !x.dark).length > 1 || schemes.filter((x) => x.dark).length > 1) {
@@ -1684,6 +1698,7 @@ function freeTypeName(base, cols) {
   for (let n = 2; taken.has(name); n++) name = `${base}Tokens${n}`;
   return name;
 }
+var extraNote = (t) => t.extra.length ? ` \xB7 not part of a text style: ${t.extra.map(commentText).join(", ")}` : "";
 var caseNote = (t, how) => t.textCase && !smallCaps(t).length ? ` \xB7 Figma case: ${t.textCase} (${how})` : "";
 var smallCaps = (t) => t.textCase === "small_caps" ? ["smcp"] : t.textCase === "small_caps_forced" ? ["smcp", "c2sc"] : [];
 var num = (raw) => {
@@ -1758,8 +1773,10 @@ function compose(cols, styles, opts) {
     ...text.length ? ["import androidx.compose.ui.unit.em"] : [],
     "import androidx.compose.ui.unit.sp"
   ];
-  if (styles.effects.length) L.splice(L.indexOf("import androidx.compose.ui.graphics.Color") + 1, 0, "import androidx.compose.ui.graphics.shadow.Shadow");
-  if (styles.effects.length) L.splice(L.indexOf("import androidx.compose.ui.unit.Dp") + 1, 0, "import androidx.compose.ui.unit.DpOffset");
+  if (styles.effects.some((e) => "shadows" in e)) {
+    L.splice(L.indexOf("import androidx.compose.ui.graphics.Color") + 1, 0, "import androidx.compose.ui.graphics.shadow.Shadow");
+    L.splice(L.indexOf("import androidx.compose.ui.unit.Dp") + 1, 0, "import androidx.compose.ui.unit.DpOffset");
+  }
   const top = /* @__PURE__ */ new Set([...cols.map((c) => c.type), ...text.length ? [styles.textType] : [], ...styles.effects.length ? [styles.effectType] : []]);
   const claim = (base) => {
     let name = base;
@@ -1810,11 +1827,13 @@ function compose(cols, styles, opts) {
     const schemes = m3.schemes.map((x) => ({ ...x, inst: instOf(x.mode), name: claim(x.dark ? "DarkColorScheme" : "LightColorScheme") }));
     const light = schemes.find((x) => !x.dark), dark = schemes.find((x) => x.dark);
     L.splice(
-      L.indexOf("import androidx.compose.runtime.staticCompositionLocalOf"),
+      L.indexOf("import androidx.compose.runtime.Immutable"),
       0,
       "import androidx.compose.material3.ColorScheme",
-      ...schemes.map((x) => `import androidx.compose.material3.${x.dark ? "dark" : "light"}ColorScheme`)
+      ...dark ? ["import androidx.compose.material3.darkColorScheme"] : [],
+      ...light ? ["import androidx.compose.material3.lightColorScheme"] : []
     );
+    if (m3.baseline.length) styles.warnings.push(`Material 3 colour schemes written from collection "${m3.col.name}" with ${m3.roles.length} of ${M3_ROLES.length} roles; the other ${m3.baseline.length} keep Material's baseline colours (${m3.baseline.join(", ")}) \u2014 a component that reads one (cards and navigation bars read surfaceContainer\u2026) shows Material's default, not the design's colour`);
     L.push(
       "",
       `// Material 3 colour schemes from Figma collection "${commentText(m3.col.name)}": ${m3.roles.length} of ${M3_ROLES.length} roles from it${m3.baseline.length ? `; the others keep Material's baseline (${m3.baseline.join(", ")})` : ""}.`,
@@ -1887,7 +1906,7 @@ function composeTypography(L, text, type, local, warnings) {
     if (!args.length) warnings.push(`text style "${t.source}": no value Compose's TextStyle holds \u2014 written as TextStyle()`);
     L.push(
       ...i ? [""] : [],
-      `    // ${commentText(t.source)}${caseNote(t, "not a TextStyle field: transform the string")}`,
+      `    // ${commentText(t.source)}${caseNote(t, "not a TextStyle field: transform the string")}${extraNote(t)}`,
       `    val ${t.id}: TextStyle = TextStyle(`,
       ...args.map((a) => `        ${a},`),
       "    )"
@@ -2010,7 +2029,7 @@ function swiftTypography(L, text, type, warnings) {
     const lh = pts(t.lineHeight), ls = pts(t.letterSpacing);
     const notes = `${systemNote(t)}${t.decoration ? ` \xB7 Figma decoration: ${t.decoration} (apply .${t.decoration === "underline" ? "underline" : "strikethrough"}())` : ""}${t.textCase === "upper" || t.textCase === "lower" ? ` \xB7 Figma case: ${t.textCase} (apply .textCase(.${t.textCase}case))` : caseNote(t, "not a Font property: transform the string")}${smallCaps(t).length ? ` \xB7 Figma case: ${t.textCase} (apply .font(style.font.smallCaps()${smallCaps(t).length > 1 ? ".uppercaseSmallCaps()" : ""}))` : ""}`;
     rows.push(
-      `    /// ${commentText(t.source)}${notes}`,
+      `    /// ${commentText(t.source)}${notes}${extraNote(t)}`,
       `    public static let ${t.id} = TextStyleToken(family: ${family}, size: ${num(size)}, weight: .${swiftWeight(t.weight ?? 400)}, italic: ${t.italic}, lineHeight: ${lh ?? "nil"}, tracking: ${ls ?? "0"})`
     );
   }
@@ -2045,13 +2064,16 @@ function swiftTypography(L, text, type, warnings) {
     "        return italic ? base.weight(weight).italic() : base.weight(weight)",
     "    }",
     "",
-    "    /// What .lineSpacing adds between lines so each is `lineHeight` tall: the gap over the font's own line height.",
+    "    /// What .lineSpacing adds between lines so each is `lineHeight` tall: the gap over the family's own line height (the",
+    "    /// system font's when the family is not registered with the app).",
     "    public var lineSpacing: CGFloat {",
     "        guard let lineHeight else { return 0 }",
     "        #if canImport(UIKit)",
-    "        let natural = (family.flatMap { UIFont(name: $0, size: size) } ?? UIFont.systemFont(ofSize: size)).lineHeight",
+    "        let face = family.flatMap { UIFont.familyNames.contains($0) ? UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: $0]), size: size) : nil }",
+    "        let natural = (face ?? UIFont.systemFont(ofSize: size)).lineHeight",
     "        #elseif canImport(AppKit)",
-    "        let f = family.flatMap { NSFont(name: $0, size: size) } ?? NSFont.systemFont(ofSize: size)",
+    "        let face = family.flatMap { NSFontManager.shared.availableFontFamilies.contains($0) ? NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: $0]), size: size) : nil }",
+    "        let f = face ?? NSFont.systemFont(ofSize: size)",
     "        let natural = f.ascender - f.descender + f.leading",
     "        #else",
     "        let natural = lineHeight // no font metrics to measure against: no extra spacing",
@@ -2079,7 +2101,7 @@ function flutter(cols, styles) {
   const lerp = (f) => f.kind === "color" ? `Color.lerp(this.${f.id}, other.${f.id}, t)!` : T[f.kind] === "double" ? `lerpDouble(this.${f.id}, other.${f.id}, t)!` : `t < 0.5 ? this.${f.id} : other.${f.id}`;
   const themed = cols.filter((c) => c.modes.length > 1);
   const needsLerpDouble = themed.some((c) => c.fields.some((f) => f.kind !== "color" && T[f.kind] === "double"));
-  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color")) || styles.text.length > 0 || styles.effects.length > 0;
+  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color")) || styles.text.length > 0 || styles.effects.some((e) => "shadows" in e);
   const L = [
     `// ${HEADER}`,
     "// ignore_for_file: constant_identifier_names",
@@ -2175,7 +2197,7 @@ function flutterTypography(L, text, type, warnings) {
     if (smallCaps(t).length) args.push(`fontFeatures: [${smallCaps(t).map((x) => `FontFeature.enable(${dartStr(x)})`).join(", ")}]`);
     L.push(
       ...i ? [""] : [],
-      `  /// ${commentText(t.source)}${systemNote(t)}${caseNote(t, "not a TextStyle field: transform the string")}`,
+      `  /// ${commentText(t.source)}${systemNote(t)}${caseNote(t, "not a TextStyle field: transform the string")}${extraNote(t)}`,
       `  static const TextStyle ${t.id} = TextStyle(`,
       ...args.map((a) => `    ${a},`),
       "  );"
@@ -2248,9 +2270,9 @@ function rnTypography(L, text, type, warnings) {
     if (t.decoration) props.push(`textDecorationLine: "${t.decoration === "underline" ? "underline" : "line-through"}"`);
     const tc = t.textCase === void 0 ? void 0 : RN_CASE.get(t.textCase);
     if (tc !== void 0) props.push(`textTransform: "${tc}"`);
-    if (smallCaps(t).length) props.push(`fontVariant: ["small-caps"]`);
+    if (smallCaps(t).length) props.push(`fontVariant: ["small-caps"] as "small-caps"[]`);
     const forced = t.textCase === "small_caps_forced" ? " \xB7 Figma case: small_caps_forced (React Native has no capitals-to-small-caps variant: capitals stay capitals)" : "";
-    L.push(`  /** ${commentText(t.source)}${systemNote(t)}${tc === void 0 ? caseNote(t, "no textTransform for it") : ""}${forced} */`, `  ${t.id}: { ${props.join(", ")} },`);
+    L.push(`  /** ${commentText(t.source)}${systemNote(t)}${tc === void 0 ? caseNote(t, "no textTransform for it") : ""}${forced}${extraNote(t)} */`, `  ${t.id}: { ${props.join(", ")} },`);
   }
   L.push("} as const;");
 }
@@ -3227,8 +3249,8 @@ function stylesBeside(input) {
   return { text: text ? text.styles : [], effect: effect ? effect.styles : [] };
 }
 function stylesProvenance(s) {
-  const sorted = (list) => list.map(canonJson).sort(cmpStr2).join(",");
-  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${sorted(s.text)}],"effect":[${sorted(s.effect)}]}`).slice(0, 12) };
+  const inOrder = (list) => list.map(canonJson).join(",");
+  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${inOrder(s.text)}],"effect":[${inOrder(s.effect)}]}`).slice(0, 12) };
 }
 function sourceName(input) {
   const abs = path4.resolve(input);

@@ -98,7 +98,7 @@ file (`tokens.js --native compose`) also holds the design system's text styles a
 (`LocalTypographyTokens.current.bodyLarge`; pass the app's `FontFamily` for each Figma family to its constructor), and
 its effect styles in `EffectTokens`: `List<Shadow>` per style for `Modifier.dropShadow` (`…Inner` for `innerShadow`). When one collection's colour
 names map cleanly onto Material 3's roles (Light/Dark modes, `…/On Primary Container` style names) it also writes
-`LightColorScheme` / `DarkColorScheme` for `MaterialTheme(colorScheme = …)`; otherwise it warns why and writes none.
+`LightColorScheme` / `DarkColorScheme` for `MaterialTheme(colorScheme = …)`; anything less clean writes none (with a warning when it looks like an attempt at one).
 
 **Components** — your `@Composable`s per `design/codeconnect.local.json`; pass Figma `props` through.
 

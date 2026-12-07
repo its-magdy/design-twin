@@ -273,6 +273,13 @@ console.log("tokens CLI — --native and the style files beside the catalog:");
   fs.writeFileSync(effect, fxDoc(3));
   ok("--check: a changed effect style alone is stale", run(dir, cat, "--check", path.join(dir, "oute", "DesignTokens.kt")).status === 1);
   fs.rmSync(effect);
+  // two styles on one identifier: the first keeps the plain name, so a reorder changes what the name means — stale
+  const two = (a: string, b: string): string => JSON.stringify({ styles: [a, b].map((name, i) => ({ name, key: name === "Body/Large" ? "1111aaaa2222" : "3333bbbb4444", size: 12 + i })) });
+  fs.writeFileSync(text, two("Body/Large", "Body Large"));
+  const go = run(dir, cat, "outo", "--native", "compose");
+  const ord = path.join(dir, "outo", "DesignTokens.kt");
+  fs.writeFileSync(text, two("Body Large", "Body/Large"));
+  ok("--check: the same text styles in another order are stale (which style keeps a shared identifier follows the order)", go.status === 0 && run(dir, cat, "--check", ord).status === 1);
   // a file whose line has no styles part (a CSS file, a native file written before) is checked on its variables only
   fs.writeFileSync(text, textDoc(18));
   fs.writeFileSync(genKt, kt.replace(/ · 1 styles · sha256 [0-9a-f]{12}/, ""));

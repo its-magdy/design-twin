@@ -62,8 +62,9 @@ shadow radius as Figma's blur radius and blurs as Figma's value. A value that ca
 percent length with no font size, a weight name it cannot read, a progressive blur, noise or glass) is left out with a
 warning. A Compose file also gets Material 3 `LightColorScheme` / `DarkColorScheme` when exactly one collection has a
 Light and/or Dark mode and colour names that are Material 3 roles under one group (`Schemes/Primary`, `Schemes/On
-Primary`, … with at least primary, onPrimary, surface, onSurface); the roles it lacks keep Material's baseline. Anything
-less clean writes no scheme and the warning says why.
+Primary`, … with at least primary, onPrimary, surface, onSurface); the roles it lacks keep Material's baseline, and a warning names
+them. Anything less clean writes no scheme — never a guess — with a warning saying why when the collection looks like an
+attempt (three or more role-named colours); an ordinary theme with a `Primary` or two is left alone without one.
 
 ## Is the generated file current? Which variable is this colour?
 

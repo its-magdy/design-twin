@@ -65,7 +65,7 @@ Figma ──▶ extractor ─────┤                        ──▶ pe
   with one instance per mode and a `staticCompositionLocalOf`; Flutter a `ThemeExtension`; React Native
   typed objects keyed by mode. Text and effect styles (`styles.text.json`, `styles.effect.json` beside the catalog) ride in the same file as
   each platform's text style (`TypographyTokens`) and shadow type (`EffectTokens`). A Compose file also writes Material 3 `lightColorScheme()` /
-  `darkColorScheme()` when one collection's colour names map cleanly onto the roles (else a warning, never a guess). The
+  `darkColorScheme()` when one collection's colour names map cleanly onto the roles (else none — never a guess). The
   asset-catalog colours first planned here were not built.
 - **Color**: carry `display-p3` components when `documentColorProfile` is P3 (always with a `hex`
   sRGB fallback — do not downgrade at extraction). Keep alpha. (DTCG 2025.10 structured color.)

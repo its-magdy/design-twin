@@ -1427,7 +1427,7 @@ function catalogProvenance(ds: TokensDoc): { count: number; sha: string } {
   return { count: (ds.variables || []).length, sha };
 }
 // A native file also reads the style files beside its input (stylesBeside): its line carries their count and a hash
-// of them too (` · <n> styles · sha256 <12>`, the same canonical form), so --check says it is stale when a style changed.
+// of them too (` · <n> styles · sha256 <12>`, each style in the same canonical form, kept in file order), so --check says it is stale when a style changed.
 // A line without that part (a CSS file, or a native file from before) is checked on its variables only.
 const PROVENANCE_RE = /designtwin-source: (.+?) · (\d+) variables · sha256 ([0-9a-f]{12})(?: · (\d+) styles · sha256 ([0-9a-f]{12}))?/;
 /** The style files a native file reads: design-system/ and libraries/<dir>/ keep them beside tokens.json. */
@@ -1439,8 +1439,10 @@ function stylesBeside(input: string): SiblingStyles {
   return { text: text ? text.styles : [], effect: effect ? effect.styles : [] };
 }
 function stylesProvenance(s: SiblingStyles): { count: number; sha: string } {
-  const sorted = (list: readonly unknown[]): string => list.map(canonJson).sort(cmpStr).join(",");
-  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${sorted(s.text)}],"effect":[${sorted(s.effect)}]}`).slice(0, 12) };
+  // In ORDER, unlike the variables: two styles that spell one identifier are told apart by which comes first, so a
+  // reorder can change what a generated name means — and then the file is stale.
+  const inOrder = (list: readonly unknown[]): string => list.map(canonJson).join(",");
+  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${inOrder(s.text)}],"effect":[${inOrder(s.effect)}]}`).slice(0, 12) };
 }
 // The recorded source name: `<parent dir>/<basename>` of the input as resolved from cwd (basename alone at a filesystem root).
 function sourceName(input: string): string {

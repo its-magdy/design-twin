@@ -132,13 +132,16 @@ public struct TextStyleToken: Sendable, Equatable {
         return italic ? base.weight(weight).italic() : base.weight(weight)
     }
 
-    /// What .lineSpacing adds between lines so each is `lineHeight` tall: the gap over the font's own line height.
+    /// What .lineSpacing adds between lines so each is `lineHeight` tall: the gap over the family's own line height (the
+    /// system font's when the family is not registered with the app).
     public var lineSpacing: CGFloat {
         guard let lineHeight else { return 0 }
         #if canImport(UIKit)
-        let natural = (family.flatMap { UIFont(name: $0, size: size) } ?? UIFont.systemFont(ofSize: size)).lineHeight
+        let face = family.flatMap { UIFont.familyNames.contains($0) ? UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: $0]), size: size) : nil }
+        let natural = (face ?? UIFont.systemFont(ofSize: size)).lineHeight
         #elseif canImport(AppKit)
-        let f = family.flatMap { NSFont(name: $0, size: size) } ?? NSFont.systemFont(ofSize: size)
+        let face = family.flatMap { NSFontManager.shared.availableFontFamilies.contains($0) ? NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: $0]), size: size) : nil }
+        let f = face ?? NSFont.systemFont(ofSize: size)
         let natural = f.ascender - f.descender + f.leading
         #else
         let natural = lineHeight // no font metrics to measure against: no extra spacing

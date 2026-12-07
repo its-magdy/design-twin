@@ -22,8 +22,9 @@ list of merged PRs.
   progressive blurs are left out with a warning.
 - A Compose token file also writes Material 3 `LightColorScheme` / `DarkColorScheme` (`lightColorScheme()` /
   `darkColorScheme()`) when one collection's colour names map cleanly onto Material 3's roles: Light/Dark modes, role
-  names under one group with none spelled twice, at least primary, onPrimary, surface and onSurface. Otherwise no scheme
-  is written and a warning says why.
+  names under one group with none spelled twice, at least primary, onPrimary, surface and onSurface. Roles the file lacks keep
+  Material's baseline, and a warning names them. Anything less clean writes no scheme, with a warning saying why when the
+  collection looks like an attempt at one.
 - Skill evals for `design-in-figma`, `extract`, `audit-design`, `verify` and `sync-design` (`claude-plugin/skills/*/evals/`),
   in the same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes
   the traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is
