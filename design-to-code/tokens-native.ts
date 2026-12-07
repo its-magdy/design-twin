@@ -245,7 +245,7 @@ const isControl = (c: number): boolean => c < 0x20 || c === 0x7f;
 // Kotlin's escapes are \t \b \n \r \' \" \\ \$ and \uXXXX (kotlinlang.org/docs/characters.html) — no \f, so a form
 // feed and every other control character (DEL too) is \uXXXX. `$` starts a string template, so it is \$. A lone
 // surrogate is a valid UTF-16 unit in a Kotlin String, written as \uXXXX (a raw one cannot be written to a UTF-8 file).
-const KOTLIN_ESC: Record<number, string> = { 0x22: "\\\"", 0x5c: "\\\\", 0x0a: "\\n", 0x0d: "\\r", 0x09: "\\t", 0x08: "\\b" };
+const KOTLIN_ESC: Record<number, string> = { 0x22: "\\\"", 0x5c: "\\\\", 0x24: "\\$", 0x0a: "\\n", 0x0d: "\\r", 0x09: "\\t", 0x08: "\\b" };
 const kotlinStr = (raw: unknown): string => quoteWith(raw, (c) => KOTLIN_ESC[c] ?? (isControl(c) || isSurrogate(c) ? `\\u${hex4(c)}` : undefined));
 // Swift's escapes are \0 \\ \t \n \r \" \' and \u{n} with 1–8 hex digits (docs.swift.org, Strings and Characters) —
 // no \b or \f, so those and every other control character (DEL too) are \u{XXXX}. A backslash is always \\, so `\(`
@@ -258,7 +258,7 @@ const swiftStr = (raw: unknown): string => quoteWith(raw, (c) => SWIFT_ESC[c] ??
 // (a Dart String is UTF-16 units, as Kotlin's is). The bidirectional embedding/override/isolate controls
 // (U+202A–U+202E, U+2066–U+2069) are \uXXXX too: raw in a literal, dart analyze warns
 // (text_direction_code_point_in_literal) — they reorder how the code around them reads.
-const DART_ESC: Record<number, string> = { 0x22: "\\\"", 0x5c: "\\\\", 0x0a: "\\n", 0x0d: "\\r", 0x09: "\\t", 0x08: "\\b", 0x0c: "\\f", 0x0b: "\\v" };
+const DART_ESC: Record<number, string> = { 0x22: "\\\"", 0x5c: "\\\\", 0x24: "\\$", 0x0a: "\\n", 0x0d: "\\r", 0x09: "\\t", 0x08: "\\b", 0x0c: "\\f", 0x0b: "\\v" };
 const isBidiControl = (c: number): boolean => (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
 const dartStr = (raw: unknown): string => quoteWith(raw, (c) => DART_ESC[c] ?? (isControl(c) || isSurrogate(c) || isBidiControl(c) ? `\\u${hex4(c)}` : undefined));
 const bool = (raw: unknown): string => String(raw === true || raw === "true"); // every target spells it true/false
