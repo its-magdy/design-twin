@@ -94,9 +94,9 @@ console.log("native token files — text styles, per value:");
   const dec = one({ name: "D", size: 12, decoration: "strikethrough" });
   check("[text] react-native: small caps are a MUTABLE array (as const would make it readonly, which RN's TextStyle.fontVariant rejects)",
     sc["react-native"].text.includes(`fontVariant: ["small-caps"] as "small-caps"[]`));
-  const ex = one({ name: "Para", size: 14, leadingTrim: "cap_height", paragraphSpacing: 8, textWrap: "balance" });
-  check("[text] what no text style holds (leading trim, paragraph spacing, text wrap) is named in the member's comment on every platform",
-    PLATFORMS.every((p) => ex[p].text.includes("not part of a text style: leading trim cap_height, paragraph spacing 8, text wrap balance")));
+  const ex = one({ name: "Para", size: 14, leadingTrim: "cap_height", paragraphSpacing: 8, paragraphIndent: 12, listSpacing: 4, textWrap: "balance" });
+  check("[text] what no text style holds (leading trim, paragraph spacing / indent, list spacing, text wrap) is named in the member's comment on every platform",
+    PLATFORMS.every((p) => ex[p].text.includes("not part of a text style: leading trim cap_height, paragraph spacing 8, paragraph indent 12, list spacing 4, text wrap balance")));
   check("[text] strikethrough: Compose LineThrough, Flutter lineThrough, React Native line-through",
     dec.compose.text.includes("TextDecoration.LineThrough") && dec.flutter.text.includes("TextDecoration.lineThrough") && dec["react-native"].text.includes(`textDecorationLine: "line-through"`));
 }
@@ -142,6 +142,14 @@ console.log("native token files — text styles, per value:");
   const cw = toNative(chain, "compose", { textStyles: [{ name: "Via sem", size: 14, tokens: { fontSize: "sem/fs" } }, { name: "Via one", size: 14, tokens: { fontSize: "one/fs" } }, { name: "Fixed", size: 12, tokens: { fontSize: "one/fixed" } }] }).warnings;
   check("[bound] an alias chain counts: a variable whose modes alias one varying variable (and a single-mode alias of it) warns; a plain constant does not",
     cw.some((x) => /text style "Via sem": bound/.test(x)) && cw.some((x) => /text style "Via one": bound/.test(x)) && !cw.some((x) => /"Fixed"/.test(x)));
+  // extended collections: an override with a different value is a switch; one equal to the base (or inherited) is not
+  const ext = (over: number): TokensDoc => tokens({ collections: [{ name: "Base", modes: ["M"], default: "M" }, { name: "Brand", modes: ["M"], default: "M" }],
+    variables: [{ name: "fs/x", type: "FLOAT", collection: "Base", values: { M: 14 }, extensions: [{ collection: "Brand", values: { M: over }, overrides: over === 14 ? [] : ["M"] }] }] });
+  const extWarn = (over: number): boolean => toNative(ext(over), "compose", { textStyles: [{ name: "Ext", size: 14, tokens: { fontSize: "fs/x" } }] }).warnings.some((x) => /"Ext": bound/.test(x));
+  check("[bound] an extended collection that overrides the value differently warns; one that inherits it (same value) does not", extWarn(18) && !extWarn(14));
+  const hexes = tokens({ collections: [{ name: "Theme", modes: ["Light", "Dark"], default: "Light" }], variables: [{ name: "ink", type: "COLOR", collection: "Theme", values: { Light: "#000", Dark: "#000000ff" } }] });
+  check("[bound] one colour spelled two ways (#000 / #000000ff) is one value: no warning",
+    toNative(hexes, "compose", { effectStyles: [{ name: "Ink", effects: [{ type: "drop_shadow", color: "#000000", radius: 1, tokens: { color: "ink" } }] }] }).warnings.length === 0);
   // two collections named alike: the variable's own values decide, not a collection looked up by name
   const twin = tokens({ collections: [{ name: "Size", modes: ["S", "L"], default: "S" }, { name: "Size", modes: ["M"], default: "M" }],
     variables: [{ name: "size/body", type: "FLOAT", collection: "Size", values: { S: 14, L: 16 } }] });
@@ -248,6 +256,17 @@ const noScheme = (t: string): boolean => !t.includes("ColorScheme(") && !t.inclu
   const four = m3([{ name: "Theme", modes: ["Light", "Dark"] }], roles("Theme", CORE, ["Light", "Dark"]));
   check("[m3] written from only the 4 required roles: a warning names how many roles keep Material's baseline (32), not just a file comment",
     four.text.includes("lightColorScheme(") && four.warnings.some((w) => /with 4 of 36 roles; the other 32 keep Material's baseline colours \(primaryContainer,/.test(w)));
+  const textGroups = m3([{ name: "Theme", modes: ["Light", "Dark"] }], [...roles("Theme", ["Primary", "Secondary"], ["Light", "Dark"], "Text/"), ...roles("Theme", ["Primary", "Secondary"], ["Light", "Dark"], "Background/"), ...roles("Theme", ["Primary"], ["Light", "Dark"], "Border/")]);
+  const flat = m3([{ name: "Theme", modes: ["Light", "Dark"] }], roles("Theme", ["Primary", "Secondary", "Background", "Surface", "Error"], ["Light", "Dark"], ""));
+  check("[m3] ordinary Light/Dark themes (Text/Primary, Background/Primary…; flat Primary, Secondary, Background, Surface, Error) — no on-colour role: no scheme and no warning",
+    noScheme(textGroups.text) && noScheme(flat.text) && textGroups.warnings.length === 0 && flat.warnings.length === 0);
+  const allButScrim = m3([{ name: "Theme", modes: ["Light", "Dark"] }], roles("Theme", ["Primary", "On Primary", "Primary Container", "On Primary Container", "Inverse Primary", "Secondary", "On Secondary",
+    "Secondary Container", "On Secondary Container", "Tertiary", "On Tertiary", "Tertiary Container", "On Tertiary Container", "Background", "On Background", "Surface", "On Surface", "Surface Variant",
+    "On Surface Variant", "Surface Tint", "Inverse Surface", "Inverse On Surface", "Error", "On Error", "Error Container", "On Error Container", "Outline", "Outline Variant", "Surface Bright",
+    "Surface Container", "Surface Container High", "Surface Container Highest", "Surface Container Low", "Surface Container Lowest", "Surface Dim"], ["Light", "Dark"]));
+  check("[m3] the baseline warning names surfaceContainer… as an example only when one of those is left at the baseline",
+    allButScrim.warnings.some((w) => /35 of 36 roles; the other 1 keep Material's baseline colours \(scrim\)/.test(w) && !/navigation bars/.test(w))
+    && four.warnings.some((w) => /cards and navigation bars read surfaceContainer/.test(w)));
   check("[m3] imports in order: material3 before runtime, ColorScheme, darkColorScheme, lightColorScheme",
     /import androidx\.compose\.material3\.ColorScheme\nimport androidx\.compose\.material3\.darkColorScheme\nimport androidx\.compose\.material3\.lightColorScheme\nimport androidx\.compose\.runtime\.Immutable\n/.test(four.text));
 }

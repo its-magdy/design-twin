@@ -64,7 +64,8 @@ warning. A Compose file also gets Material 3 `LightColorScheme` / `DarkColorSche
 Light and/or Dark mode and colour names that are Material 3 roles under one group (`Schemes/Primary`, `Schemes/On
 Primary`, … with at least primary, onPrimary, surface, onSurface); the roles it lacks keep Material's baseline, and a warning names
 them. Anything less clean writes no scheme — never a guess — with a warning saying why when the collection looks like an
-attempt (three or more role-named colours); an ordinary theme with a `Primary` or two is left alone without one.
+attempt (an on-colour role such as `On Primary`, or all four required roles); an ordinary theme with `Primary`,
+`Secondary`, `Background` and the like is left alone without one.
 
 ## Is the generated file current? Which variable is this colour?
 

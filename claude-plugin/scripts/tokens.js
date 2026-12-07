@@ -1480,7 +1480,12 @@ function modeBoundNotes(ds, warnings) {
     if (seen.has(v)) return false;
     seen.add(v);
     const values = [...Object.values(v.values || {}), ...(v.extensions || []).flatMap((e) => Object.values(e.values || {}))];
-    const r = new Set(values.map((x) => JSON.stringify(x) ?? "")).size > 1 || aliasTargets(values, []).some((n) => (byName.get(n) || []).some((t) => varies(t, seen)));
+    const same = (x) => {
+      if (typeof x !== "string") return x;
+      const h = normHex(x);
+      return h === null ? x : h.length === 9 && h.endsWith("ff") ? h.slice(0, 7) : h;
+    };
+    const r = new Set(values.map((x) => JSON.stringify(same(x)) ?? "")).size > 1 || aliasTargets(values, []).some((n) => (byName.get(n) || []).some((t) => varies(t, seen)));
     memo.set(v, r);
     return r;
   };
@@ -1640,7 +1645,6 @@ var M3_FIXED = [
 var roleKey = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
 var M3_BY_KEY = new Map(M3_ROLES.map((r) => [roleKey(r), r]));
 var M3_FIXED_BY_KEY = new Map(M3_FIXED.map((r) => [roleKey(r), r]));
-var M3_NOTE_AT = 3;
 function m3Plan(cols, warnings) {
   const plans = [];
   for (const c of cols) {
@@ -1660,11 +1664,12 @@ function m3Plan(cols, warnings) {
       else if (M3_FIXED_BY_KEY.has(roleKey(last))) fixed.push(field2.source);
     }
     if (!hits.length) continue;
+    const attempt = hits.some((h) => /^on[A-Z]/.test(h.role)) || M3_REQUIRED.every((r) => hits.some((h) => h.role === r));
     const why = (reason) => {
-      if (hits.length >= M3_NOTE_AT) warnings.push(`Material 3 colour scheme not written from collection "${c.name}": ${reason} \u2014 its colour names do not map cleanly onto Material 3's roles, and nothing is guessed`);
+      if (attempt) warnings.push(`Material 3 colour scheme not written from collection "${c.name}": ${reason} \u2014 its colour names do not map cleanly onto Material 3's roles, and nothing is guessed`);
     };
     if (!schemes.length) {
-      if (M3_REQUIRED.every((r) => hits.some((h) => h.role === r))) why(`no mode is named Light or Dark (${c.modes.map((m) => m.name).join(", ")})`);
+      why(`no mode is named Light or Dark (${c.modes.map((m) => m.name).join(", ")})`);
       continue;
     }
     if (schemes.filter((x) => !x.dark).length > 1 || schemes.filter((x) => x.dark).length > 1) {
@@ -1844,7 +1849,7 @@ function compose(cols, styles, opts) {
       ...dark ? ["import androidx.compose.material3.darkColorScheme"] : [],
       ...light ? ["import androidx.compose.material3.lightColorScheme"] : []
     );
-    if (m3.baseline.length) styles.warnings.push(`Material 3 colour schemes written from collection "${m3.col.name}" with ${m3.roles.length} of ${M3_ROLES.length} roles; the other ${m3.baseline.length} keep Material's baseline colours (${m3.baseline.join(", ")}) \u2014 a component that reads one (cards and navigation bars read surfaceContainer\u2026) shows Material's default, not the design's colour`);
+    if (m3.baseline.length) styles.warnings.push(`Material 3 colour schemes written from collection "${m3.col.name}" with ${m3.roles.length} of ${M3_ROLES.length} roles; the other ${m3.baseline.length} keep Material's baseline colours (${m3.baseline.join(", ")}) \u2014 a component that reads one shows Material's default, not the design's colour${m3.baseline.some((r) => r.startsWith("surfaceContainer")) ? " (cards and navigation bars read surfaceContainer\u2026)" : ""}`);
     L.push(
       "",
       `// Material 3 colour schemes from Figma collection "${commentText(m3.col.name)}": ${m3.roles.length} of ${M3_ROLES.length} roles from it${m3.baseline.length ? `; the others keep Material's baseline (${m3.baseline.join(", ")})` : ""}.`,
