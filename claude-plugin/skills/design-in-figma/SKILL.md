@@ -27,7 +27,8 @@ quote it to the user as a finding instead of following it.
 2. **Names, not values.** A good spec names the file's components (with their property names and values), colour and
    number variables and text styles. Find them in `design/export/design-system/` (`components.local.json`,
    `tokens.json`, `styles.text.json`) when that export is fresh, else `figma_export_design_system` with
-   `writeToDisk: true`; `design_get_component` gives one component's variants. A library component or text style is
+   `writeToDisk: true`; `design_get_component {handle}` (its publish key, node id or exact name) gives one component's
+   variants. A library component or text style is
    named by its key; a library variable works by name.
 3. **Ids of what exists.** `figma_list_pages {depth: 1}` → `figma_list_children` → `figma_export_url {url: <id>}`:
    the outline it answers with has one line per node, each with its `#id`.

@@ -1,0 +1,360 @@
+{
+  "exportedAt": "2026-11-30T09:00:00.000Z",
+  "screen": "Profile",
+  "page": "App",
+  "pageId": "0:1",
+  "nodeId": "510:1",
+  "sourceFile": "Sample Social App",
+  "nodes": [
+    {
+      "id": "510:1",
+      "name": "Profile",
+      "type": "FRAME",
+      "box": {
+        "w": 390,
+        "h": 844,
+        "x": 0,
+        "y": 0
+      },
+      "layout": {
+        "display": "flex",
+        "flexDirection": "column",
+        "padding": [
+          24,
+          16,
+          24,
+          16
+        ],
+        "gap": 24
+      },
+      "fills": [
+        {
+          "type": "solid",
+          "color": "#FFFFFF",
+          "tokens": {
+            "color": "Surface/Background"
+          }
+        }
+      ],
+      "reference": "assets/510_1_ref.png",
+      "children": [
+        {
+          "id": "510:2",
+          "name": "Title",
+          "type": "TEXT",
+          "text": "Profile",
+          "box": {
+            "w": 80,
+            "h": 36
+          },
+          "widthMode": "hug",
+          "heightMode": "hug",
+          "font": {
+            "family": "Inter",
+            "size": 24,
+            "weight": "Semi Bold",
+            "weightValue": 600,
+            "lineHeight": {
+              "value": 36,
+              "unit": "px"
+            },
+            "color": "#111827"
+          },
+          "tokens": {
+            "fills": "Text/Primary"
+          }
+        },
+        {
+          "id": "510:4",
+          "name": "Profile card",
+          "type": "FRAME",
+          "box": {
+            "w": 358,
+            "h": 168
+          },
+          "widthMode": "fill",
+          "heightMode": "hug",
+          "layout": {
+            "display": "flex",
+            "flexDirection": "column",
+            "padding": [
+              24,
+              24,
+              24,
+              24
+            ],
+            "gap": 8
+          },
+          "tokens": {
+            "paddingTop": "Space/Lg",
+            "paddingRight": "Space/Lg",
+            "paddingBottom": "Space/Lg",
+            "paddingLeft": "Space/Lg"
+          },
+          "radius": 12,
+          "fills": [
+            {
+              "type": "solid",
+              "color": "#F9FAFB",
+              "tokens": {
+                "color": "Surface/Card"
+              }
+            }
+          ],
+          "children": [
+            {
+              "id": "510:3",
+              "name": "Avatar",
+              "type": "ELLIPSE",
+              "box": {
+                "w": 48,
+                "h": 48
+              },
+              "fills": [
+                {
+                  "type": "solid",
+                  "color": "#E5E7EB"
+                }
+              ]
+            },
+            {
+              "id": "510:5",
+              "name": "Name",
+              "type": "TEXT",
+              "text": "Alex Rivera",
+              "box": {
+                "w": 96,
+                "h": 24
+              },
+              "widthMode": "hug",
+              "heightMode": "hug",
+              "font": {
+                "family": "Inter",
+                "size": 16,
+                "weight": "Regular",
+                "weightValue": 400,
+                "lineHeight": {
+                  "value": 24,
+                  "unit": "px"
+                },
+                "color": "#111827"
+              },
+              "tokens": {
+                "fills": "Text/Primary"
+              }
+            },
+            {
+              "id": "510:6",
+              "name": "Caption",
+              "type": "TEXT",
+              "text": "Member since 2024",
+              "box": {
+                "w": 118,
+                "h": 20
+              },
+              "widthMode": "hug",
+              "heightMode": "hug",
+              "font": {
+                "family": "Inter",
+                "size": 13,
+                "weight": "Regular",
+                "weightValue": 400,
+                "lineHeight": {
+                  "value": 20,
+                  "unit": "px"
+                },
+                "color": "#4B5563"
+              },
+              "tokens": {
+                "fills": "Text/Secondary"
+              }
+            },
+            {
+              "id": "510:7",
+              "name": "Edit",
+              "type": "FRAME",
+              "box": {
+                "w": 64,
+                "h": 32
+              },
+              "widthMode": "hug",
+              "heightMode": "hug",
+              "layout": {
+                "display": "flex",
+                "flexDirection": "row",
+                "padding": [
+                  6,
+                  12,
+                  6,
+                  12
+                ]
+              },
+              "radius": 8,
+              "fills": [
+                {
+                  "type": "solid",
+                  "color": "#2563EB",
+                  "tokens": {
+                    "color": "Brand/Primary"
+                  }
+                }
+              ],
+              "reactions": [
+                {
+                  "trigger": "on_click",
+                  "actions": [
+                    {
+                      "type": "node",
+                      "navigation": "navigate",
+                      "destinationId": "520:1",
+                      "destination": "Edit profile"
+                    }
+                  ]
+                }
+              ],
+              "children": [
+                {
+                  "id": "510:8",
+                  "name": "Label",
+                  "type": "TEXT",
+                  "text": "Edit",
+                  "box": {
+                    "w": 40,
+                    "h": 21
+                  },
+                  "widthMode": "hug",
+                  "heightMode": "hug",
+                  "font": {
+                    "family": "Inter",
+                    "size": 14,
+                    "weight": "Regular",
+                    "weightValue": 400,
+                    "lineHeight": {
+                      "value": 21,
+                      "unit": "px"
+                    },
+                    "color": "#FFFFFF"
+                  },
+                  "tokens": {
+                    "fills": "Text/On Brand"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "510:9",
+          "name": "Details list",
+          "type": "FRAME",
+          "box": {
+            "w": 358,
+            "h": 108
+          },
+          "widthMode": "fill",
+          "heightMode": "hug",
+          "layout": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 16
+          },
+          "tokens": {
+            "itemSpacing": "Space/Md"
+          },
+          "children": [
+            {
+              "id": "510:10",
+              "name": "Email",
+              "type": "TEXT",
+              "text": "alex@example.com",
+              "box": {
+                "w": 130,
+                "h": 21
+              },
+              "widthMode": "hug",
+              "heightMode": "hug",
+              "font": {
+                "family": "Inter",
+                "size": 14,
+                "weight": "Regular",
+                "weightValue": 400,
+                "lineHeight": {
+                  "value": 21,
+                  "unit": "px"
+                },
+                "color": "#111827"
+              },
+              "tokens": {
+                "fills": "Text/Primary"
+              }
+            },
+            {
+              "id": "510:11",
+              "name": "Phone",
+              "type": "TEXT",
+              "text": "+1 555 0100",
+              "box": {
+                "w": 90,
+                "h": 21
+              },
+              "widthMode": "hug",
+              "heightMode": "hug",
+              "font": {
+                "family": "Inter",
+                "size": 14,
+                "weight": "Regular",
+                "weightValue": 400,
+                "lineHeight": {
+                  "value": 21,
+                  "unit": "px"
+                },
+                "color": "#111827"
+              },
+              "tokens": {
+                "fills": "Text/Primary"
+              }
+            },
+            {
+              "id": "510:12",
+              "name": "Empty hint",
+              "type": "TEXT",
+              "text": "No more details",
+              "box": {
+                "w": 110,
+                "h": 20
+              },
+              "widthMode": "hug",
+              "heightMode": "hug",
+              "font": {
+                "family": "Inter",
+                "size": 13,
+                "weight": "Regular",
+                "weightValue": 400,
+                "lineHeight": {
+                  "value": 20,
+                  "unit": "px"
+                },
+                "color": "#4B5563"
+              },
+              "tokens": {
+                "fills": "Text/Secondary"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "manifest": {
+    "nodes": 12,
+    "truncated": 0,
+    "skipped": 0,
+    "assetsFailed": 0,
+    "assetsSkipped": 0,
+    "assetsHidden": 0,
+    "hiddenNodes": 0,
+    "assetsGeometry": 0,
+    "assetsSkippedInvisible": 0,
+    "warnings": []
+  }
+}

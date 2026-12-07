@@ -1,0 +1,163 @@
+{
+  "name": "Settings",
+  "id": "700:1",
+  "exportedAt": "2026-10-14T09:00:00.000Z",
+  "manifest": {
+    "nodes": 7,
+    "assetsFailed": 0,
+    "assetsSkipped": 0,
+    "truncated": 0,
+    "warnings": []
+  },
+  "tree": {
+    "id": "700:1",
+    "name": "Settings",
+    "type": "FRAME",
+    "box": {
+      "w": 390,
+      "h": 844,
+      "x": 0,
+      "y": 0
+    },
+    "layout": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 12,
+      "padding": [
+        24,
+        16,
+        24,
+        16
+      ]
+    },
+    "fills": [
+      {
+        "type": "solid",
+        "color": "#FFFFFF",
+        "tokens": {
+          "color": "Surface/Background"
+        }
+      }
+    ],
+    "children": [
+      {
+        "id": "700:2",
+        "name": "Title",
+        "type": "TEXT",
+        "text": "Settings",
+        "font": {
+          "size": 24,
+          "weight": 600
+        },
+        "widthMode": "hug",
+        "heightMode": "hug",
+        "box": {
+          "w": 110,
+          "h": 32
+        }
+      },
+      {
+        "id": "700:3",
+        "name": "Notifications row",
+        "type": "FRAME",
+        "widthMode": "fill",
+        "box": {
+          "w": 358,
+          "h": 48
+        },
+        "layout": {
+          "display": "flex",
+          "flexDirection": "row",
+          "gap": 8,
+          "padding": [
+            12,
+            16,
+            12,
+            16
+          ],
+          "alignItems": "center",
+          "justifyContent": "space-between"
+        },
+        "children": [
+          {
+            "id": "700:4",
+            "name": "Row label",
+            "type": "TEXT",
+            "text": "Notifications",
+            "widthMode": "hug",
+            "heightMode": "hug",
+            "box": {
+              "w": 96,
+              "h": 20
+            }
+          },
+          {
+            "id": "700:5",
+            "name": "Toggle",
+            "type": "FRAME",
+            "box": {
+              "w": 44,
+              "h": 24
+            },
+            "fills": [
+              {
+                "type": "solid",
+                "color": "#16A34A",
+                "tokens": {
+                  "color": "Status/Success"
+                }
+              }
+            ],
+            "radius": 12
+          }
+        ]
+      },
+      {
+        "id": "700:6",
+        "name": "Sign out button",
+        "type": "FRAME",
+        "widthMode": "fill",
+        "box": {
+          "w": 358,
+          "h": 44
+        },
+        "layout": {
+          "display": "flex",
+          "flexDirection": "row",
+          "padding": [
+            12,
+            16,
+            12,
+            16
+          ],
+          "justifyContent": "center",
+          "alignItems": "center"
+        },
+        "fills": [
+          {
+            "type": "solid",
+            "color": "#DC2626",
+            "tokens": {
+              "color": "Danger/Default"
+            }
+          }
+        ],
+        "radius": 8,
+        "children": [
+          {
+            "id": "700:7",
+            "name": "Label",
+            "type": "TEXT",
+            "text": "Sign out",
+            "widthMode": "hug",
+            "heightMode": "hug",
+            "box": {
+              "w": 60,
+              "h": 20
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

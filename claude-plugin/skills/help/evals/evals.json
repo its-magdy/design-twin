@@ -44,11 +44,11 @@
     {
       "id": 4,
       "prompt": "i ran dtwin --list and it just dies with EADDRINUSE, port 8787 already in use. what now?",
-      "expected_output": "Diagnoses from the troubleshooting reference: only one bridge can hold 8787. Tells the user to check dtwin --daemon-status first (a daemon means ordinary commands route through it, and current MCP servers share the bridge too), otherwise something else holds the port: a one-shot dtwin pull still running, a stale bun process, or an MCP server from an older install. Wait for the pull or stop the stale process; if the error names a socket from an earlier dtwin version, dtwin --stop stops that daemon.",
+      "expected_output": "Diagnoses from the troubleshooting reference: only one bridge can hold 8787. Tells the user to run dtwin doctor first (troubleshooting.md's rule for connection-shaped problems, EADDRINUSE included: it checks the daemon, the port and who holds it), or dtwin --daemon-status / dtwin status to see whether a daemon is up (a daemon means ordinary commands route through it, and current MCP servers share the bridge too), otherwise something else holds the port: a one-shot dtwin pull still running, a stale bun process, or an MCP server from an older install. Wait for the pull or stop the stale process; if the error names a socket from an earlier dtwin version, dtwin --stop stops that daemon.",
       "files": [],
       "expectations": [
         "Explains that only one bridge process can hold port 8787 at a time",
-        "Suggests dtwin --daemon-status as the first check",
+        "Makes the first check `dtwin doctor` (it reports the daemon and who holds the port) or `dtwin --daemon-status` / `dtwin status`, before stopping or killing anything",
         "Says a running daemon and current MCP servers share the bridge, so neither needs stopping",
         "Names a one-shot pull still running, a stale bun process, or an MCP server from an older install as the likely holder",
         "Does not tell the user to kill a current MCP server",

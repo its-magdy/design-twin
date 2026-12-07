@@ -1,0 +1,176 @@
+{
+  "exportedAt": "2026-12-05T09:00:00.000Z",
+  "screen": "Profile",
+  "page": "App",
+  "pageId": "0:1",
+  "nodeId": "320:1",
+  "sourceFile": "Sample Store App",
+  "nodes": [
+    {
+      "id": "320:1",
+      "name": "Profile",
+      "type": "FRAME",
+      "box": {
+        "w": 390,
+        "h": 844,
+        "x": 0,
+        "y": 0
+      },
+      "layout": {
+        "display": "flex",
+        "flexDirection": "column",
+        "padding": [
+          24,
+          16,
+          24,
+          16
+        ],
+        "gap": 16
+      },
+      "tokens": {
+        "itemSpacing": "Space/Md"
+      },
+      "fills": [
+        {
+          "type": "solid",
+          "color": "#FFFFFF",
+          "tokens": {
+            "color": "Surface/Background"
+          }
+        }
+      ],
+      "reference": "assets/320_1_ref.png",
+      "children": [
+        {
+          "id": "320:2",
+          "name": "Title",
+          "type": "TEXT",
+          "text": "Profile",
+          "box": {
+            "w": 90,
+            "h": 36
+          },
+          "widthMode": "hug",
+          "heightMode": "hug",
+          "font": {
+            "family": "Inter",
+            "size": 24,
+            "weight": "Semi Bold",
+            "weightValue": 600,
+            "lineHeight": {
+              "value": 36,
+              "unit": "px"
+            },
+            "color": "#111827"
+          },
+          "tokens": {
+            "fills": "Text/Primary"
+          }
+        },
+        {
+          "id": "320:3",
+          "name": "Email",
+          "type": "TEXT",
+          "text": "sam@example.com",
+          "box": {
+            "w": 150,
+            "h": 24
+          },
+          "widthMode": "hug",
+          "heightMode": "hug",
+          "font": {
+            "family": "Inter",
+            "size": 16,
+            "weight": "Regular",
+            "weightValue": 400,
+            "lineHeight": {
+              "value": 24,
+              "unit": "px"
+            },
+            "color": "#111827"
+          },
+          "tokens": {
+            "fills": "Text/Primary"
+          }
+        },
+        {
+          "id": "320:4",
+          "name": "Primary button",
+          "type": "FRAME",
+          "box": {
+            "w": 358,
+            "h": 48
+          },
+          "widthMode": "fill",
+          "heightMode": "hug",
+          "layout": {
+            "display": "flex",
+            "flexDirection": "row",
+            "padding": [
+              12,
+              16,
+              12,
+              16
+            ],
+            "justifyContent": "center",
+            "alignItems": "center"
+          },
+          "tokens": {
+            "paddingLeft": "Space/Md",
+            "paddingRight": "Space/Md"
+          },
+          "radius": 8,
+          "fills": [
+            {
+              "type": "solid",
+              "color": "#1D4ED8",
+              "tokens": {
+                "color": "Brand/Primary"
+              }
+            }
+          ],
+          "children": [
+            {
+              "id": "320:5",
+              "name": "Label",
+              "type": "TEXT",
+              "text": "Edit profile",
+              "box": {
+                "w": 120,
+                "h": 24
+              },
+              "widthMode": "hug",
+              "heightMode": "hug",
+              "font": {
+                "family": "Inter",
+                "size": 16,
+                "weight": "Regular",
+                "weightValue": 400,
+                "lineHeight": {
+                  "value": 24,
+                  "unit": "px"
+                },
+                "color": "#FFFFFF"
+              },
+              "tokens": {
+                "fills": "Text/On Brand"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "manifest": {
+    "nodes": 5,
+    "truncated": 0,
+    "skipped": 0,
+    "assetsFailed": 0,
+    "assetsSkipped": 0,
+    "assetsHidden": 0,
+    "hiddenNodes": 0,
+    "assetsGeometry": 0,
+    "assetsSkippedInvisible": 0,
+    "warnings": []
+  }
+}

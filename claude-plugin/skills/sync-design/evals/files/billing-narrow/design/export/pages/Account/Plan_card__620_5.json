@@ -1,0 +1,94 @@
+{
+  "name": "Plan card",
+  "id": "620:5",
+  "exportedAt": "2026-12-01T15:42:00.000Z",
+  "manifest": {
+    "nodes": 5,
+    "assetsFailed": 0,
+    "assetsSkipped": 0,
+    "truncated": 0,
+    "warnings": []
+  },
+  "tree": {
+    "id": "620:5",
+    "name": "Plan card",
+    "type": "FRAME",
+    "box": {
+      "w": 358,
+      "h": 160
+    },
+    "layout": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 12,
+      "padding": [
+        20,
+        20,
+        20,
+        20
+      ]
+    },
+    "fills": [
+      {
+        "type": "solid",
+        "color": "#FFFFFF"
+      }
+    ],
+    "children": [
+      {
+        "id": "620:6",
+        "name": "Plan name",
+        "type": "TEXT",
+        "text": "Starter",
+        "widthMode": "hug",
+        "heightMode": "hug",
+        "box": {
+          "w": 60,
+          "h": 20
+        }
+      },
+      {
+        "id": "620:7",
+        "name": "Trial notice",
+        "type": "TEXT",
+        "text": "Your trial ends in 5 days",
+        "widthMode": "hug",
+        "heightMode": "hug",
+        "box": {
+          "w": 180,
+          "h": 16
+        },
+        "hidden": true
+      },
+      {
+        "id": "620:8",
+        "name": "Upgrade button",
+        "type": "FRAME",
+        "box": {
+          "w": 326,
+          "h": 44
+        },
+        "fills": [
+          {
+            "type": "solid",
+            "color": "#4F46E5"
+          }
+        ],
+        "children": [
+          {
+            "id": "620:9",
+            "name": "Upgrade label",
+            "type": "TEXT",
+            "text": "Upgrade",
+            "widthMode": "hug",
+            "heightMode": "hug",
+            "box": {
+              "w": 60,
+              "h": 20
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

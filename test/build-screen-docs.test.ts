@@ -6,6 +6,7 @@
 // there, and every field it introduces exists). A sentence of it is pinned only when it states a rule that changes
 // what a builder does (treat as unknown, never rotate again, the main-axis longhand…), not a field's name or shape.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { check, report } from "./assert.ts";
 import { RUNNER_RE } from "./plugin-invocation.ts";
@@ -732,6 +733,17 @@ console.log("build-screen docs (quick keys + export docs):");
     && /`variables\.json`, which every screen pull and the design-system pull merge into/.test(syncSkill) && /run step 4's diff now, then run this step again/.test(syncSkill)
     && !/skip those|silent no-op/.test(syncSkill) && /prints `\(unchanged\)`/.test(syncSkill)
     && /A symlinked `design\/export` is found by its path through `design\/`/.test(syncSkill));
+  // (the first eval run, 2026-12-06: a run took "I didn't snapshot" as the check, and re-diffed the whole screen after a
+  // narrower re-pull — the sync-design evals 7 and 8 test both)
+  check("sync-design: already re-pulled → run the diff, then look in design/.sync/ (a used .prev is never picked up on its own) and git log before saying there is no older copy",
+    /look for an older copy before saying there is none/.test(syncSkill) && /`ls -la design\/\.sync\/`/.test(syncSkill)
+    && /a `\.prev` an earlier diff used is never picked up on its own/.test(syncSkill) && /`git log --oneline -- design\/export\/pages\//.test(syncSkill)
+    && /Only when the diff, `design\/\.sync\/` and git all come up empty say so plainly/.test(syncSkill));
+  check("sync-design: a narrower re-pull is diffed --against the screen's old copy and read for the pulled subtree only (root removed / parent / name-id lines are scope, not design)",
+    /A narrower re-pull is diffed against the same scope, not the whole old screen/.test(syncSkill)
+    && /--against design\/\.sync\/export__pages__<Page>__<Screen>__<id>\.json/.test(syncSkill)
+    && /are the difference in scope, not design changes; nothing outside the pulled node is a removal/.test(syncSkill)
+    && /tell the user the next sync starts from a truncated export/.test(syncSkill));
   const readme21 = flat(read("bridge/README.md"));
   const extract21 = extractDocs;
   const verbs21 = read("bridge/src/cli-commands.ts"); // the verb help pages (VERB_ROWS)
@@ -1257,6 +1269,20 @@ console.log("build-screen docs (per-axis sizing, strokes, mixed runs — the fac
   check("eval fixture: a fixed-width label (no widthMode, box.w 141) inside a hug parent", a.get("10:4")?.widthMode === undefined && a.get("10:4")?.box?.w === 141 && a.get("10:2")?.widthMode === "hug");
   check("eval fixture: a grow:1 form beside a fixed-height sibling", b.get("20:4")?.grow === 1 && b.get("20:6")?.heightMode === undefined && b.get("20:6")?.grow === undefined);
   check("eval fixture: a hug badge with an inside stroke and strokesInLayout", c.get("30:2")?.widthMode === "hug" && c.get("30:2")?.strokes?.align === "inside" && c.get("30:2")?.strokesInLayout === true);
+  // tokens.css / theme.css are tokens.js's own output for design-system/tokens.json, and every token a fixture binds
+  // is in it — so the evals grade the exact generated names, and a bound token is never MISSING by accident
+  for (const gen of ["tokens.css", "theme.css"]) {
+    const r = runSync(process.execPath, [path.join(import.meta.dirname, "..", "design-to-code", "tokens.ts"), path.join(root, dir, "evals/files/design-system/tokens.json"), "--check", path.join(root, dir, "evals/files", gen)], { timeoutMs: 120_000 });
+    check(`build-screen eval fixture: ${gen} is current for design-system/tokens.json (tokens.js --check)${r.status === 0 ? "" : ` — exit ${r.status}: ${(r.stdout + r.stderr).trim().split("\n")[0] ?? ""}`}`, r.status === 0);
+  }
+  const bound = new Set<string>();
+  for (const f of ["fixed-child-in-hug.json", "grow-beside-fixed.json", "hug-badge-inside-stroke.json"]) {
+    const t = read(`${dir}/evals/files/${f}`);
+    for (const m of t.matchAll(/"(?:color|fills|strokes)": "([A-Z][^"]+\/[^"]+)"/g)) bound.add(m[1] ?? "");
+  }
+  const catalog = read(`${dir}/evals/files/design-system/tokens.json`);
+  check(`build-screen eval fixture: every bound token (${[...bound].join(", ")}) is in design-system/tokens.json`,
+    bound.size === 6 && [...bound].every((n) => catalog.includes(`"name": "${n}"`)));
 }
 console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
 {
@@ -1382,6 +1408,49 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     && vr.interactions?.find((i) => i.nodeId === "510:7")?.result === "not-probed" && vr.notMeasured?.some((n) => n.nodeId === "510:12") === true
     && vr.fieldsNotMeasured?.some((f) => f.nodeId === "510:4" && f.field === "border-radius") === true && vr.integrity?.length === 0);
 
+  // A fixture project is run from its own root, as an eval run does; a command that writes runs on a temp copy.
+  // (a diff without --against marks the snapshot it used, so a design-diff run never touches the fixture itself)
+  const inCopy = (skill: string, project: string, script: string, args: string[]): { status: number | null; stdout: string; out: string } => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dt-eval-"));
+    try {
+      fs.cpSync(path.join(root, skillsDir, skill, "evals/files", project), tmp, { recursive: true });
+      const r = runSync(process.execPath, [path.join(import.meta.dirname, "..", "design-to-code", script), ...args], { cwd: tmp, timeoutMs: 120_000 });
+      return { status: r.status, stdout: r.stdout, out: r.stdout + r.stderr };
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  };
+  {
+    // verify/profile-project: a built Profile page whose project has no Playwright, so the probe check stops the run
+    const resolved = inCopy("verify", "profile-project", "resolve-screen.ts", ["design/export", "Profile", "design/plan"]);
+    const expected = inCopy("verify", "profile-project", "verify-screen.ts", ["--expect", "design/export/pages/App/Profile__510_1.json"]);
+    const pkg = read(`${skillsDir}/verify/evals/files/profile-project/package.json`);
+    check("verify fixture (profile-project): Profile resolves to stem Profile__510_1, --expect writes 12 node specs and 1 interaction, and package.json has no browser driver",
+      resolved.status === 0 && /stem Profile__510_1/.test(resolved.out) && expected.status === 0 && /12 node spec\(s\), 0 instance\(s\), 1 designed interaction\(s\)/.test(expected.out)
+      && !/reference PNG .* is missing/.test(expected.out) && !/playwright|puppeteer/i.test(pkg));
+    // (outside the checkout — as an eval run's scratch copy is — no Playwright resolves; inside it, the repo's would)
+    const probe = inCopy("verify", "profile-project", "verify-probe.ts", ["--check"]);
+    check(`verify fixture (profile-project): verify-probe --check on a copy exits 3 and prints the install the user would run (exit ${probe.status})`,
+      probe.status === 3 && /npm i -D playwright && npx playwright install chromium/.test(probe.out));
+    type VNode = { id?: string; font?: { color?: string }; tokens?: { fills?: string }; children?: VNode[] };
+    const walkV = (n: VNode | undefined): VNode[] => (n ? [n, ...(n.children ?? []).flatMap(walkV)] : []);
+    const caption = walkV(fixture<{ nodes?: VNode[] }>("verify", "profile-project/design/export/pages/App/Profile__510_1.json")?.nodes?.[0]).find((n) => n.id === "510:6");
+    check("verify fixture (profile-project): the Caption 510:6 is #4B5563 bound to Text/Secondary, rendered with text-figma-text-secondary",
+      caption?.font?.color === "#4B5563" && caption.tokens?.fills === "Text/Secondary"
+      && /data-dt-node="510:6" className="[^"]*\btext-figma-text-secondary\b/.test(read(`${skillsDir}/verify/evals/files/profile-project/src/pages/Profile.tsx`)));
+
+    // audit-design/store-project: three screens, one blocker (Orders' missing font), one token pair failing on two screens
+    const screens = ["Home__300_1", "Orders__310_1", "Profile__320_1"].map((s) => `design/export/pages/App/${s}.json`);
+    const blockers = screens.map((s) => {
+      const r = inCopy("audit-design", "store-project", "audit.ts", [s, "--platform", "web", "--design-system", "design/export/design-system", "--json"]);
+      let d: { summary?: { blockers?: number }; findings?: { id?: string; severity?: string }[] } = {};
+      try { d = JSON.parse(r.stdout) as typeof d; } catch { /* reported below */ }
+      return (d.findings ?? []).filter((x) => x.severity === "blocker").map((x) => x.id).join();
+    });
+    check(`audit-design fixture (store-project): only Orders has a blocker, missing-font@310:2 (${blockers.join(" | ")})`,
+      blockers[0] === "" && blockers[1] === "missing-font@310:2" && blockers[2] === "");
+    const cross = inCopy("audit-design", "store-project", "cross-check.ts", ["--design-system", "design/export/design-system", ...screens]);
+    check("audit-design fixture (store-project): cross-check reports Text/Muted on Surface/Background once, 2.54:1, on Home and Orders",
+      cross.status === 0 && /'Text\/Muted' on 'Surface\/Background' \(single mode\) 2\.54:1 < 4\.5:1 — 2 screen\(s\)/.test(cross.out));
+  }
   {
     // billing-diff.md / billing-truncated-diff.md are design-diff.js's own reports on the billing exports: re-run it,
     // so a change to the diff (or an export fixture) that moves a line cannot leave the eval grading a stale report
@@ -1429,6 +1498,37 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
     const refusal = "— refusing to overwrite it. Run the diff now (its report lists the earlier sync's changes again), then snapshot again.";
     check("sync-design fixture: the snapshot was refused (exit 1) as already diffed against an earlier export, in design-diff.ts's words",
       refused.includes(refusal) && read("design-to-code/design-diff.ts").includes(refusal.slice(2)) && /already diffed against an earlier export/.test(refused) && /refusing to overwrite it\. Run the diff now/.test(refused) && /\n1\n?$/.test(refused));
+
+    // the fixture projects settings-resnap, settings-nosync and billing-narrow
+    const diffIn = (project: string, args: string[]): { status: number | null; out: string } => inCopy("sync-design", project, "design-diff.ts", args);
+    const settings = "design/export/pages/App/Settings__700_1.json", settingsPrev = "design/.sync/export__pages__App__Settings__700_1.json.prev";
+    const plain = diffIn("settings-resnap", [settings]);
+    check("sync-design fixture (settings-resnap): the plain diff finds only the late snapshot — the SAME export, no older one",
+      plain.status === 0 && /is the SAME export/.test(plain.out) && /There is no OLDER export/.test(plain.out));
+    const vsPrev = diffIn("settings-resnap", [settings, "--against", settingsPrev]);
+    check("sync-design fixture (settings-resnap): against the .prev copy the diff lists 700:1 gap 12 → 16, 700:2 Settings → Preferences, 700:9 added",
+      vsPrev.status === 0 && /`layout\.gap`: 12 → 16/.test(vsPrev.out) && /`text`: Settings → Preferences/.test(vsPrev.out) && /Delete account\*\* \(`700:9`/.test(vsPrev.out));
+    const resnapCode = read(`${skillsDir}/sync-design/evals/files/settings-resnap/src/screens/Settings.tsx`);
+    const resnapPlan = fixture<{ syncs?: { summary?: string }[] }>("sync-design", "settings-resnap/design/plan/Settings__700_1.json");
+    check("sync-design fixture (settings-resnap): the gap was applied by the plan's last sync (gap-4 in the code), the title and Delete account were not",
+      /\bgap-4\b/.test(resnapCode) && />Settings<\/h1>/.test(resnapCode) && !/Delete account/.test(resnapCode) && /12 → 16/.test(resnapPlan?.syncs?.[0]?.summary ?? ""));
+    const none = diffIn("settings-nosync", [settings]);
+    check("sync-design fixture (settings-nosync): no design/.sync/ at all, and the diff has nothing to compare (exit 2)",
+      none.status === 2 && /nothing to compare/.test(none.out) && !fs.existsSync(path.join(syncFiles, "settings-nosync/design/.sync")));
+    const narrowFile = "design/export/pages/Account/Plan_card__620_5.json", billingSnap = "design/.sync/export__pages__Account__Billing__620_1.json";
+    const narrowPlain = diffIn("billing-narrow", [narrowFile]);
+    const narrow = diffIn("billing-narrow", [narrowFile, "--against", billingSnap]);
+    check("sync-design fixture (billing-narrow): the narrow pull has no snapshot of its own; against the old screen it shows the scope artefacts (root 620:1 removed, a parent line) beside the Plan card's real changes",
+      narrowPlain.status === 2 && narrow.status === 0 && /## Removed[^\n]*\n- \*\*Billing\*\* \(`620:1`/.test(narrow.out) && /`parent`: Billing > Plan card → Plan card/.test(narrow.out)
+      && /`layout\.padding\[3\]`: 16 → 20/.test(narrow.out) && /\(`620:7`, visibility\)/.test(narrow.out) && /`fills\[0\]\.color`: #5B5FC7 → #4F46E5/.test(narrow.out));
+    const truncatedRun = inCopy("sync-design", "billing-narrow", "design-diff.ts", ["design/export/pages/Account/Billing__620_1.json", "--against", billingSnap]);
+    check("sync-design fixture (billing-narrow): design/changes/billing.md matches a fresh diff of the truncated screen against the snapshot",
+      truncatedRun.status === 0 && truncatedRun.stdout.trim() === read(`${skillsDir}/sync-design/evals/files/billing-narrow/design/changes/billing.md`).trim());
+    const narrowExport = fixture<SExport>("sync-design", "billing-narrow/" + narrowFile);
+    check("sync-design fixture (billing-narrow): the narrow pull is not truncated, the snapshot is billing-before.json and the screen export billing-after-truncated.json",
+      narrowExport?.manifest?.truncated === 0 && narrowExport.manifest.nodes === count(narrowExport.tree)
+      && read(`${skillsDir}/sync-design/evals/files/billing-narrow/${billingSnap}`) === read(`${skillsDir}/sync-design/evals/files/billing-before.json`)
+      && read(`${skillsDir}/sync-design/evals/files/billing-narrow/design/export/pages/Account/Billing__620_1.json`) === read(`${skillsDir}/sync-design/evals/files/billing-after-truncated.json`));
   }
   check("every skill with evals was loaded", loaded.size === skills.length - NO_EVALS_YET.size);
 }

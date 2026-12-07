@@ -15,11 +15,23 @@ list of merged PRs.
   in the same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes
   the traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is
   computed rather than claimed, patching instead of rebuilding from a snapshot-first diff). Every plugin skill now has evals.
+- More of those evals now run on data rather than on what the model says it would do: small fixture projects (a
+  three-screen export to audit, a built page with no browser driver to verify, sync projects with and without an older
+  copy, a narrower re-pull) and the token sources build-screen's fixtures bind to, with expectations that name the
+  exact files, values and commands. The suite re-runs the plugin's own scripts on each fixture so none can go stale.
+  `design-in-figma` now names `design_get_component`'s `handle` argument.
 - `dtwin list` (and `figma_list_pages`) now tells apart top-level frames that share name and size, as
   `dtwin list children` does: each gets a `title`, plus `distinctTexts` when the titles match too.
 
 ### Fixed
 
+- The `sync-design` skill no longer says "there is no older copy" on the user's word after a re-pull with no
+  snapshot: it runs the diff, then looks in `design/.sync/` (a `.prev` an earlier diff used is never picked up on its
+  own) and the export's git history, and diffs against what it finds with `--against`. After a narrower re-pull it
+  diffs that pull against the same scope of the old screen and reads the report for that subtree only, so the old
+  screen root is no longer read as "removed". New evals cover both, and two eval expectations that contradicted their
+  skill are corrected (audit-design #3, help #4; help's troubleshooting entry for `EADDRINUSE` now agrees with its
+  own doctor-first rule).
 - The `design-in-figma` skill no longer says a change across many layers by a rule is "not available yet": it routes
   that job to `patchWhere` (dry-run first, its `match` counts and `token`, the designer's review, and why layers inside
   instances and main components never match), and lists `patchWhere` among the ops that are dry-run first.
