@@ -66,6 +66,9 @@ list of merged PRs.
   fold to one declaration even when the export lists the modes or keys in a different order, and two whose override
   aliases spell the same name but mean different variables are no longer folded together (they used to be compared as
   raw JSON).
+- `dtwin doctor` no longer quits silently when another program takes the bridge port between its port check and its
+  plugin probe: the probe now reports the port as held. Doctor now finds the daemon and opens its probe bridge the same
+  way every other dtwin command does, so the two can't drift apart.
 
 ## [0.2.0] - 2026-12-01
 

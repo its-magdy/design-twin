@@ -92,8 +92,9 @@ probes or binds, publishes, watches whether anyone else used the socket, and let
 works from — port, effective token and its source, payload cap, idle window — is read once at the entry
 (`bridge/src/settings.ts`) and passed in; no bridge module reads them at load. `dtwin doctor` uses the holder's
 read-only side (`bridge/src/bridge-observer.ts`): the daemon at the settings' address, else what holds the port,
-else a probe bridge of its own for the wait — no publish, no token commit, no plugin refresh. Doctor only words
-what it says.
+else a probe bridge of its own for the wait — no publish, no token commit, no plugin refresh. It finds the daemon
+and binds through the holder's own `daemonSide` and `openBridge`, so the two cannot drift (a port taken between the
+check and the probe is the probe's error, never an exit). Doctor only words what it says.
 Neither front-end nor the daemon orders requests: which commands may run alongside which is declared once
 per command (`bridge/src/commands.ts` `runKind` — exclusive, scene read, identity read) and enforced by the
 plugin's run scheduler (`figma-plugin/src/state.ts` `scheduleRun`) for every caller, the plugin window's
