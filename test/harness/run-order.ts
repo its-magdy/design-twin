@@ -254,7 +254,10 @@ export const cases: Case[] = [{
         const after = via === "card preview" ? "previewing" : "waiting";
         await until(() => posted.slice(from).some((m) => m.type === "review-state" && m.state === after));
         const want = via === "card preview" ? targets.length : 0;
-        ok(`[RUN-ORDER] ${via}: …then it runs, every lookup with the flag off (${lookups()}, changed ${landed()} of ${targets.length}, card ${String(state())})`,
+        // A put-back changes the nodes it holds and looks nothing up: what pins it is the held check above (nothing put
+        // back while the read runs); here it only has to have finished.
+        const what = via === "card preview" ? "every lookup with the flag off" : "putting every layer back";
+        ok(`[RUN-ORDER] ${via}: …then it runs once the read has ended, ${what} (${lookups()}, changed ${landed()} of ${targets.length}, card ${String(state())})`,
           (via === "card put-back" || seen.length > 0) && seen.every((on) => !on) && state() === after && landed() === want);
         // End the card: keep the preview, or reject what was put back.
         await handler({ type: "review-answer", id: cardId, action: via === "card preview" ? "keep" : "reject" });
