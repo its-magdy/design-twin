@@ -1,0 +1,12 @@
+# The Compose jars kotlinc compiles the generated DesignTokens.kt against (Compose Multiplatform's desktop JVM builds of
+# the same androidx.compose.runtime / ui-graphics / ui-unit APIs an Android app imports; Google Maven stopped publishing
+# androidx's own -desktop jars after 1.7.0). Only what the file's imports reach at compile time: Immutable and
+# staticCompositionLocalOf (runtime, runtime-annotation), Color (ui-graphics), Dp / TextUnit / dp / sp (ui-unit, whose
+# signatures name ui-geometry types). .github/workflows/native-compile.yml downloads each and checks its SHA-256.
+# Move all five together (one Compose release), and re-take the hashes.
+# <sha256>  <url>
+b40c6e62669a9e7408183d7f3485531c51e873cd8cdfbde6df9494097f27c16d  https://dl.google.com/android/maven2/androidx/compose/runtime/runtime-desktop/1.13.0/runtime-desktop-1.13.0.jar
+d5afbc509919492ddfbb7dddd480a0fbcb5ed1e641a2c3fb52d17d1789921b89  https://dl.google.com/android/maven2/androidx/compose/runtime/runtime-annotation-jvm/1.13.0/runtime-annotation-jvm-1.13.0.jar
+18aed0065bc9e36100cd98a713ac9547994e334fb7e0016f46631d854bd3d015  https://repo1.maven.org/maven2/org/jetbrains/compose/ui/ui-unit-desktop/1.13.0/ui-unit-desktop-1.13.0.jar
+2e8fabd49660ca72835679b6227cc3257cb2ccb4d3a611e1749ce00eda3992bb  https://repo1.maven.org/maven2/org/jetbrains/compose/ui/ui-geometry-desktop/1.13.0/ui-geometry-desktop-1.13.0.jar
+f07735f0407ff1c320b0c470b86a64f7367b3edc3c1b69e4eda5e53134102bd3  https://repo1.maven.org/maven2/org/jetbrains/compose/ui/ui-graphics-desktop/1.13.0/ui-graphics-desktop-1.13.0.jar

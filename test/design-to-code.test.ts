@@ -1445,7 +1445,7 @@ console.log("map — SLOT props:");
     !/fromLibrary|loopA/.test(kt.text) && kt.warnings.filter((w) => /From\/Library|Loop\/A/.test(w)).length === 2);
   check("[native] swiftui: struct + static modes + EnvironmentValues entry", /public struct ThemeTokens: Sendable, Equatable \{/.test(sw.text) && /public init\(/.test(sw.text) && /static let defaultValue = ThemeTokens\.lightMode/.test(sw.text) && /var themeTokens: ThemeTokens \{/.test(sw.text)
     && /Color\(\.sRGB, red: 0\.102, green: 0\.1686, blue: 0\.2353, opacity: 1\)/.test(sw.text));
-  check("[native] flutter: ThemeExtension with copyWith + lerp", /class ThemeTokens extends ThemeExtension<ThemeTokens> \{/.test(da.text) && /ThemeTokens copyWith\(\{/.test(da.text) && /primaryPrimary: Color\.lerp\(primaryPrimary, other\.primaryPrimary, t\)!/.test(da.text));
+  check("[native] flutter: ThemeExtension with copyWith + lerp", /class ThemeTokens extends ThemeExtension<ThemeTokens> \{/.test(da.text) && /ThemeTokens copyWith\(\{/.test(da.text) && /primaryPrimary: Color\.lerp\(this\.primaryPrimary, other\.primaryPrimary, t\)!/.test(da.text));
   check("[native] react-native: typed per-mode record, colors as hex strings, numbers unitless", /export const themeTokens: Record<ThemeTokensMode, ThemeTokens> = \{/.test(ts.text) && /primaryPrimary: "#1a2b3c"/.test(ts.text) && /spaceMD: 16,/.test(ts.text));
   check("[native] swiftui: the usage hint only offers colorScheme for a light/dark pair — any other axis names a real member", (() => {
     const t = toNative(tokens({ collections: [{ name: "Sizes", modes: ["Desktop", "Mobile"], default: "Desktop" }, { name: "Theme", modes: ["Light", "Dark"], default: "Light" }], variables: [{ name: "gap", type: "FLOAT", collection: "Sizes", values: { Desktop: 24, Mobile: 16 } }, { name: "bg", type: "COLOR", collection: "Theme", values: { Light: "#fff", Dark: "#000" } }] }), "swiftui").text;
@@ -1514,6 +1514,37 @@ console.log("map — SLOT props:");
       kt.get("v12") === "\"a\\u000cb\"" && sw.get("v8") === "\"a\\u{0008}b\"" && sw.get("v12") === "\"a\\u{000c}b\"");
     check("[native] an escaped backslash before u1234 stays a backslash and letters (Swift \"\\\\u1234\", not \\u{1234}); Kotlin keeps \\$ for every $",
       sw.get(`v${0x20}`) === "\"\\\\u1234\"" && kt.get(`v${0x20}`) === "\"\\\\u1234\"" && kt.get(`v${0x20 + 12}`) === "\"\\${x}\"" && kt.get(`v${0x20 + 7}`) === "\"\\\\\\$\"");
+    // Dart (dart.dev/language/built-in-types#strings): \n \r \f \b \t \v \\ \" \' \$, \xHH, \uXXXX, \u{n}. A raw bidi control
+    // is legal but dart analyze warns on it (text_direction_code_point_in_literal), so the decoder rejects one too.
+    const dart: Decoder = (lit) => {
+      let out = "";
+      for (let i = 1; i < lit.length - 1; i++) {
+        const ch = lit.charAt(i);
+        const c = ch.charCodeAt(0);
+        if (ch === "\"" || ch === "$" || c < 0x20 || c === 0x7f || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)) throw new Error(`raw ${JSON.stringify(ch)}`);
+        if (ch !== "\\") { out += ch; continue; }
+        const e = lit.charAt(++i);
+        const named: Record<string, string> = { n: "\n", r: "\r", f: "\f", b: "\b", t: "\t", v: "\v", "'": "'", "\"": "\"", "\\": "\\", $: "$" };
+        if (named[e] !== undefined) { out += named[e]; continue; }
+        if (e === "x") { out += String.fromCharCode(parseInt(hexAt(lit.slice(i + 1), /^([0-9a-fA-F]{2})/), 16)); i += 2; continue; }
+        if (e !== "u") throw new Error(`no Dart escape \\${e}`);
+        if (lit.charAt(i + 1) === "{") { const h = hexAt(lit.slice(i + 1), /^\{([0-9a-fA-F]{1,6})\}/); out += String.fromCodePoint(parseInt(h, 16)); i += h.length + 2; continue; }
+        out += String.fromCharCode(parseInt(hexAt(lit.slice(i + 1), /^([0-9a-fA-F]{4})/), 16)); i += 4;
+      }
+      return out;
+    };
+    const bidi = ["a\u202ab\u202bc\u202cd\u202de\u202ef", "g\u2066h\u2067i\u2068j\u2069k"];
+    const dartDoc = tokens({ collections: [{ name: "Str", modes: ["M"], default: "M" }], variables: [...values, ...bidi].map((v, i) => ({ name: `v${i}`, type: "STRING", collection: "Str", values: { M: v } })) });
+    const da = lits(toNative(dartDoc, "flutter").text, /static const String (v\d+) = ("(?:[^"\\]|\\.)*")/g);
+    const daBad = [...values, ...bidi].flatMap((v, i) => {
+      const lit = da.get(`v${i}`);
+      if (lit === undefined) return [`v${i}: no literal`];
+      try { const got = dart(lit); return got === v ? [] : [`v${i}: ${lit} decodes to ${JSON.stringify(got)}`]; } catch (e) { return [`v${i}: ${lit} — ${e instanceof Error ? e.message : String(e)}`]; }
+    });
+    check(`[native] flutter: every string token (controls, backslashes, $, quotes, astral, lone surrogates, bidi controls) decodes back by Dart's documented escapes${daBad.length ? ` — ${daBad.join("; ")}` : ""}`,
+      daBad.length === 0 && da.size === values.length + bidi.length);
+    check("[native] flutter: a bidi control is a \\uXXXX escape, a form feed \\f, a lone surrogate \\uXXXX, $ is \\$",
+      da.get(`v${values.length + 1}`) === "\"g\\u2066h\\u2067i\\u2068j\\u2069k\"" && da.get("v12") === "\"a\\fb\"" && da.get(`v${values.indexOf("\ud800")}`) === "\"\\ud800\"" && da.get(`v${values.indexOf("${x}")}`) === "\"\\${x}\"");
   }
   check("[native] swiftui: a lone surrogate written as U+FFFD is a warning naming the token and mode; compose (\\uXXXX keeps it) does not warn", (() => {
     const d = tokens({ collections: [{ name: "S", modes: ["M"], default: "M" }], variables: [{ name: "half", type: "STRING", collection: "S", values: { M: "a\ud800b" } }, { name: "pair", type: "STRING", collection: "S", values: { M: "\u{1F600}" } }] });
@@ -1544,6 +1575,48 @@ console.log("map — SLOT props:");
   check("[native] compose: the JVM limit is counted in parameter UNITS (Color = 2) — 130 colors in a themed collection warns, 100 does not", (() => {
     const ds = (n: number) => tokens({ collections: [{ name: "Big", modes: ["Light", "Dark"], default: "Light" }], variables: Array.from({ length: n }, (_, i) => ({ name: "c/" + i, type: "COLOR", collection: "Big", values: { Light: "#fff", Dark: "#000" } })) });
     return toNative(ds(130), "android-compose").warnings.some((w) => /JVM parameter units/.test(w)) && !toNative(ds(100), "android-compose").warnings.some((w) => /JVM/.test(w));
+  })());
+  // Found by compiling the output (test/native-compile/, .github/workflows/native-compile.yml): each was a kotlinc or
+  // dart analyze error the string checks above did not catch.
+  check("[native] a Kotlin hard keyword (typeof), a Dart reserved word (assert, extends, finally, rethrow) or a Dart Object member (runtimeType, noSuchMethod) is renamed", (() => {
+    const names = ["typeof", "assert", "extends", "finally", "rethrow", "runtime type", "no such method"];
+    const d = tokens({ collections: [{ name: "K", modes: ["M"], default: "M" }, { name: "T", modes: ["A", "B"], default: "A" }],
+      // FONT_WEIGHT: a unitless number (Float / double), so the declaration is the same shape for every name
+      variables: names.flatMap((n) => [{ name: n, type: "FLOAT", scopes: ["FONT_WEIGHT"], collection: "K", values: { M: 1 } }, { name: n, type: "FLOAT", scopes: ["FONT_WEIGHT"], collection: "T", values: { A: 1, B: 2 } }]) });
+    const kt = toNative(d, "compose").text, da = toNative(d, "flutter").text;
+    const ids = ["typeofToken", "assertToken", "extendsToken", "finallyToken", "rethrowToken", "runtimeTypeToken", "noSuchMethodToken"];
+    return ids.every((id) => kt.includes(`    val ${id}: Float = 1f //`) && kt.includes(`    val ${id}: Float, //`) && da.includes(`  static const double ${id} = 1; //`) && da.includes(`  final double ${id}; //`))
+      && !/\bval (typeof|assert|extends|finally|rethrow|runtimeType|noSuchMethod):/.test(kt) && !/ (typeof|assert|extends|finally|rethrow|runtimeType|noSuchMethod)( =|;)/.test(da);
+  })());
+  check("[native] compose: two collections that spell one top-level name (Card + mode \"Tokens A\", Card tokens + mode \"A\"; Local<type> vs a collection \"Local card\") each get their own, used consistently", (() => {
+    const d = tokens({ collections: [{ name: "Card", modes: ["Tokens A", "B"], default: "Tokens A" }, { name: "Card tokens", modes: ["A", "B"], default: "A" }, { name: "Local card", modes: ["V"], default: "V" }],
+      variables: [{ name: "bg", type: "COLOR", collection: "Card", values: { "Tokens A": "#fff", B: "#000" } }, { name: "fg", type: "COLOR", collection: "Card tokens", values: { A: "#fff", B: "#000" } },
+        { name: "border", type: "COLOR", collection: "Local card", values: { V: "#ccc" } }] });
+    const kt = toNative(d, "compose").text;
+    const decls = [...kt.matchAll(/^(?:val|object|data class) (\w+)/gm)].map((m) => m[1]);
+    return decls.length === new Set(decls).size
+      && kt.includes("val CardTokensTokensA = CardTokens(") && kt.includes("val CardTokensTokensA2 = CardTokensTokens(")
+      && kt.includes("val LocalCardTokens2 = staticCompositionLocalOf { CardTokensTokensA }") && kt.includes("object LocalCardTokens {")
+      && kt.includes("val LocalCardTokensTokens = staticCompositionLocalOf { CardTokensTokensA2 }") && kt.includes("CompositionLocalProvider(LocalCardTokens2 provides CardTokensB)");
+  })());
+  check("[native] flutter: lerp reads the FIELD (this.x), so a token named `t` or `other` is not lerp's parameter", (() => {
+    const d = tokens({ collections: [{ name: "T", modes: ["A", "B"], default: "A" }], variables: [
+      { name: "t", type: "FLOAT", collection: "T", values: { A: 1, B: 2 } }, { name: "other", type: "FLOAT", collection: "T", values: { A: 1, B: 2 } },
+      { name: "c", type: "COLOR", collection: "T", values: { A: "#fff", B: "#000" } }, { name: "on", type: "BOOLEAN", collection: "T", values: { A: true, B: false } }] });
+    const da = toNative(d, "flutter").text;
+    return da.includes("      t: lerpDouble(this.t, other.t, t)!,") && da.includes("      other: lerpDouble(this.other, other.other, t)!,")
+      && da.includes("      c: Color.lerp(this.c, other.c, t)!,") && da.includes("      onToken: t < 0.5 ? this.onToken : other.onToken,");
+  })());
+  check("[native] flutter: dart:ui (lerpDouble) and material are imported only when the file uses them (an unused import is a dart analyze warning)", (() => {
+    const one = (vars: Omit<VariableInput, "collection">[], modes: [string, ...string[]]) => toNative(tokens({ collections: [{ name: "C", modes, default: modes[0] }],
+      variables: vars.map((v) => ({ ...v, collection: "C" })) }), "flutter").text;
+    const lerp = "import 'dart:ui' show lerpDouble;", mat = "import 'package:flutter/material.dart';";
+    const numbers = one([{ name: "gap", type: "FLOAT", values: { M: 4 } }], ["M"]);
+    const colours = one([{ name: "bg", type: "COLOR", values: { M: "#fff" } }], ["M"]);
+    const themedColours = one([{ name: "bg", type: "COLOR", values: { A: "#fff", B: "#000" } }], ["A", "B"]);
+    const themedNumbers = one([{ name: "gap", type: "FLOAT", values: { A: 4, B: 8 } }], ["A", "B"]);
+    return !numbers.includes(lerp) && !numbers.includes(mat) && !colours.includes(lerp) && colours.includes(mat)
+      && !themedColours.includes(lerp) && themedColours.includes(mat) && themedNumbers.includes(`${lerp}\n\n${mat}`);
   })());
   check("[native] prototype-named modes/tokens cannot break the emitter", (() => { try { toNative(tokens({ collections: [{ name: "__proto__", modes: ["__proto__", "constructor"], default: "__proto__" }], variables: [{ name: "__proto__", type: "COLOR", collection: "__proto__", values: { __proto__: "#fff", constructor: "#000" } }] }), "flutter"); return true; } catch { return false; } })());
 })();

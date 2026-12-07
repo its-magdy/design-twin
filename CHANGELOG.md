@@ -25,6 +25,14 @@ list of merged PRs.
 
 ### Fixed
 
+- Native token files (`tokens.js --native`) that did not compile, found by running `kotlinc` and `dart analyze` on
+  them (a new CI check now does this on every change to the emitter): a token named `typeof`, `assert`, `extends`,
+  `finally`, `rethrow`, `runtimeType` or `noSuchMethod` is renamed with a `Token` suffix, as other reserved words are (so
+  are Swift's `deinit`, `subscript`, `throws` and the like); two Compose collections whose mode instances or
+  `Local…` names spelled the same top-level name (`Card` with a mode `Tokens A` and `Card tokens` with a mode `A`) now
+  get one each, the later with a counter; a Flutter `lerp` reads its fields as `this.x`, so a token named `t` or
+  `other` no longer reads lerp's parameter; a Flutter file imports `dart:ui` and material only when it uses them; and a
+  bidirectional control character in a Flutter string is written as `\uXXXX` instead of raw.
 - The `sync-design` skill no longer says "there is no older copy" on the user's word after a re-pull with no
   snapshot: it runs the diff, then looks in `design/.sync/` (a `.prev` an earlier diff used is never picked up on its
   own) and the export's git history, and diffs against what it finds with `--against`. After a narrower re-pull it

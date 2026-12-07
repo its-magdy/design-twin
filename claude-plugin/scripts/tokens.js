@@ -945,7 +945,7 @@ function twSlug(name) {
   return slug || "token";
 }
 var tailwindVarName = (tokenName, kind) => "--" + (kind ? TW_NAMESPACE[kind] + "-" : "") + TW_PREFIX + twSlug(tokenName);
-var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description".split(","));
+var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
 var words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
 function nativeIdentifier(parts) {
   const w = parts.flatMap(words);
@@ -1176,6 +1176,9 @@ var KOTLIN_ESC = { 34: '\\"', 92: "\\\\", 36: "\\$", 10: "\\n", 13: "\\r", 9: "\
 var kotlinStr = (raw) => quoteWith(raw, (c) => KOTLIN_ESC[c] ?? (isControl(c) || isSurrogate(c) ? `\\u${hex4(c)}` : void 0));
 var SWIFT_ESC = { 34: '\\"', 92: "\\\\", 10: "\\n", 13: "\\r", 9: "\\t" };
 var swiftStr = (raw) => quoteWith(raw, (c) => SWIFT_ESC[c] ?? (isControl(c) ? `\\u{${hex4(c)}}` : isSurrogate(c) ? "\\u{fffd}" : void 0));
+var DART_ESC = { 34: '\\"', 92: "\\\\", 36: "\\$", 10: "\\n", 13: "\\r", 9: "\\t", 8: "\\b", 12: "\\f", 11: "\\v" };
+var isBidiControl = (c) => c >= 8234 && c <= 8238 || c >= 8294 && c <= 8297;
+var dartStr = (raw) => quoteWith(raw, (c) => DART_ESC[c] ?? (isControl(c) || isSurrogate(c) || isBidiControl(c) ? `\\u${hex4(c)}` : void 0));
 var bool = (raw) => String(raw === true || raw === "true");
 var hexOf = (raw) => {
   const h = normHex(raw);
@@ -1207,6 +1210,19 @@ function compose(cols, opts) {
     "import androidx.compose.ui.unit.dp",
     "import androidx.compose.ui.unit.sp"
   ];
+  const top = new Set(cols.map((c) => c.type));
+  const claim = (base) => {
+    let name = base;
+    for (let n = 2; top.has(name); n++) name = `${base}${n}`;
+    top.add(name);
+    return name;
+  };
+  const topOf = /* @__PURE__ */ new Map();
+  for (const c of cols) {
+    if (c.modes.length === 1) continue;
+    const local = claim(`Local${c.type}`);
+    topOf.set(c, { local, instances: new Map(c.modes.map((m) => [m.id, claim(`${c.type}${pascal([m.id])}`)])) });
+  }
   for (const c of cols) {
     L.push("", `// Figma collection "${commentText(c.name)}"`);
     const [m0, m1] = c.modes;
@@ -1214,13 +1230,20 @@ function compose(cols, opts) {
       L.push(`object ${c.type} {`, ...c.fields.map((f) => `    val ${f.id}: ${T[f.kind]} = ${lit(f.kind, valueIn(f, m0.name))} // ${commentText(f.source)}`), "}");
       continue;
     }
+    const names = topOf.get(c);
+    if (names === void 0) throw new Error(`tokens-native: no top-level names for ${c.type}`);
+    const inst = (id) => {
+      const n = names.instances.get(id);
+      if (n === void 0) throw new Error(`tokens-native: no instance name for mode ${id} of ${c.type}`);
+      return n;
+    };
     L.push("@Immutable", `data class ${c.type}(`, ...c.fields.map((f) => `    val ${f.id}: ${T[f.kind]}, // ${commentText(f.source)}`), ")");
-    for (const m of c.modes) L.push("", `val ${c.type}${pascal([m.id])} = ${c.type}(`, ...c.fields.map((f) => `    ${f.id} = ${lit(f.kind, valueIn(f, m.name))},`), ")");
+    for (const m of c.modes) L.push("", `val ${inst(m.id)} = ${c.type}(`, ...c.fields.map((f) => `    ${f.id} = ${lit(f.kind, valueIn(f, m.name))},`), ")");
     const active = c.modes.find((m) => m.name !== c.default) ?? m1;
     L.push(
       "",
-      `// Provide the active mode once, near the root: CompositionLocalProvider(Local${c.type} provides ${c.type}${pascal([active.id])}) { \u2026 }`,
-      `val Local${c.type} = staticCompositionLocalOf { ${c.type}${pascal([c.defaultId])} }`
+      `// Provide the active mode once, near the root: CompositionLocalProvider(${names.local} provides ${inst(active.id)}) { \u2026 }`,
+      `val ${names.local} = staticCompositionLocalOf { ${inst(c.defaultId)} }`
     );
   }
   return L.join("\n") + "\n";
@@ -1276,9 +1299,18 @@ function swiftui(cols) {
 }
 function flutter(cols) {
   const T = { color: "Color", dimension: "double", fontSize: "double", number: "double", bool: "bool", string: "String" };
-  const lit = (k, r) => r === FULL ? "double.infinity" : k === "color" ? `Color(${argb(r)})` : k === "bool" ? bool(r) : k === "string" ? str(r).replace(/\$/g, "\\$") : num(r);
-  const lerp = (f) => f.kind === "color" ? `Color.lerp(${f.id}, other.${f.id}, t)!` : T[f.kind] === "double" ? `lerpDouble(${f.id}, other.${f.id}, t)!` : `t < 0.5 ? ${f.id} : other.${f.id}`;
-  const L = [`// ${HEADER}`, "// ignore_for_file: constant_identifier_names", "import 'dart:ui' show lerpDouble;", "", "import 'package:flutter/material.dart';"];
+  const lit = (k, r) => r === FULL ? "double.infinity" : k === "color" ? `Color(${argb(r)})` : k === "bool" ? bool(r) : k === "string" ? dartStr(r) : num(r);
+  const lerp = (f) => f.kind === "color" ? `Color.lerp(this.${f.id}, other.${f.id}, t)!` : T[f.kind] === "double" ? `lerpDouble(this.${f.id}, other.${f.id}, t)!` : `t < 0.5 ? this.${f.id} : other.${f.id}`;
+  const themed = cols.filter((c) => c.modes.length > 1);
+  const needsLerpDouble = themed.some((c) => c.fields.some((f) => f.kind !== "color" && T[f.kind] === "double"));
+  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color"));
+  const L = [
+    `// ${HEADER}`,
+    "// ignore_for_file: constant_identifier_names",
+    ...needsLerpDouble ? ["import 'dart:ui' show lerpDouble;"] : [],
+    ...needsLerpDouble && needsMaterial ? [""] : [],
+    ...needsMaterial ? ["import 'package:flutter/material.dart';"] : []
+  ];
   for (const c of cols) {
     L.push("", `/// Figma collection "${commentText(c.name)}"`);
     if (c.modes.length === 1) {

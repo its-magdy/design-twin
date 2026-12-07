@@ -253,6 +253,14 @@ const kotlinStr = (raw: unknown): string => quoteWith(raw, (c) => KOTLIN_ESC[c] 
 // U+FFFD, the replacement character a UTF-8 file would hold for it anyway.
 const SWIFT_ESC: Record<number, string> = { 0x22: "\\\"", 0x5c: "\\\\", 0x0a: "\\n", 0x0d: "\\r", 0x09: "\\t" };
 const swiftStr = (raw: unknown): string => quoteWith(raw, (c) => SWIFT_ESC[c] ?? (isControl(c) ? `\\u{${hex4(c)}}` : isSurrogate(c) ? "\\u{fffd}" : undefined));
+// Dart's escapes are \n \r \f \b \t \v \\ \" \$ \xHH \uXXXX and \u{n} (dart.dev/language/built-in-types#strings); `$`
+// starts an interpolation, so it is \$. Every other control character (DEL too) is \uXXXX, and so is a lone surrogate
+// (a Dart String is UTF-16 units, as Kotlin's is). The bidirectional embedding/override/isolate controls
+// (U+202A–U+202E, U+2066–U+2069) are \uXXXX too: raw in a literal, dart analyze warns
+// (text_direction_code_point_in_literal) — they reorder how the code around them reads.
+const DART_ESC: Record<number, string> = { 0x22: "\\\"", 0x5c: "\\\\", 0x24: "\\$", 0x0a: "\\n", 0x0d: "\\r", 0x09: "\\t", 0x08: "\\b", 0x0c: "\\f", 0x0b: "\\v" };
+const isBidiControl = (c: number): boolean => (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
+const dartStr = (raw: unknown): string => quoteWith(raw, (c) => DART_ESC[c] ?? (isControl(c) || isSurrogate(c) || isBidiControl(c) ? `\\u${hex4(c)}` : undefined));
 const bool = (raw: unknown): string => String(raw === true || raw === "true"); // every target spells it true/false
 // Only ever called on a "color" field, whose every value model() has already passed through normHex
 // (a value that fails it drops the whole field) — so a null here is a bug in this file, said loudly.
@@ -270,6 +278,20 @@ function compose(cols: NativeCollection[], opts?: NativeOpts): string {
   const L = [`// ${HEADER}`, `package ${(opts && opts.package) || "design.tokens"}`, "",
     "import androidx.compose.runtime.Immutable", "import androidx.compose.runtime.staticCompositionLocalOf", "import androidx.compose.ui.graphics.Color",
     "import androidx.compose.ui.unit.Dp", "import androidx.compose.ui.unit.TextUnit", "import androidx.compose.ui.unit.dp", "import androidx.compose.ui.unit.sp"];
+  // A mode instance is a TOP-LEVEL val named <type><Mode>, so two collections can spell the same one: "Card" with a mode
+  // "Tokens A" and "Card tokens" with a mode "A" are both CardTokensTokensA; and Local<type> can be another collection's
+  // type ("X" → LocalXTokens, "Local X" → object LocalXTokens). kotlinc rejects either as a conflicting declaration
+  // (Swift and Dart keep the instances inside their type). Every top-level name is taken once: the types first (model()
+  // keeps them unique), then per collection its Local<type> and each instance; one that is taken gets a counter
+  // (CardTokensTokensA2).
+  const top = new Set<string>(cols.map((c) => c.type));
+  const claim = (base: string): string => { let name = base; for (let n = 2; top.has(name); n++) name = `${base}${n}`; top.add(name); return name; };
+  const topOf = new Map<NativeCollection, { local: string; instances: Map<string, string> }>();
+  for (const c of cols) {
+    if (c.modes.length === 1) continue;
+    const local = claim(`Local${c.type}`);
+    topOf.set(c, { local, instances: new Map(c.modes.map((m) => [m.id, claim(`${c.type}${pascal([m.id])}`)])) });
+  }
   for (const c of cols) {
     L.push("", `// Figma collection "${commentText(c.name)}"`);
     const [m0, m1] = c.modes;
@@ -277,14 +299,18 @@ function compose(cols: NativeCollection[], opts?: NativeOpts): string {
       L.push(`object ${c.type} {`, ...c.fields.map((f) => `    val ${f.id}: ${T[f.kind]} = ${lit(f.kind, valueIn(f, m0.name))} // ${commentText(f.source)}`), "}");
       continue;
     }
+    // topOf holds every multi-mode collection (built just above), so a miss is a bug in this file, said loudly
+    const names = topOf.get(c);
+    if (names === undefined) throw new Error(`tokens-native: no top-level names for ${c.type}`);
+    const inst = (id: string): string => { const n = names.instances.get(id); if (n === undefined) throw new Error(`tokens-native: no instance name for mode ${id} of ${c.type}`); return n; };
     L.push("@Immutable", `data class ${c.type}(`, ...c.fields.map((f) => `    val ${f.id}: ${T[f.kind]}, // ${commentText(f.source)}`), ")");
-    for (const m of c.modes) L.push("", `val ${c.type}${pascal([m.id])} = ${c.type}(`, ...c.fields.map((f) => `    ${f.id} = ${lit(f.kind, valueIn(f, m.name))},`), ")");
+    for (const m of c.modes) L.push("", `val ${inst(m.id)} = ${c.type}(`, ...c.fields.map((f) => `    ${f.id} = ${lit(f.kind, valueIn(f, m.name))},`), ")");
     // The first mode whose NAME is not the default's (the hint names a theme the way a designer would). If
     // every mode shares the default's name — a shape doc-guards.ts does not reject — fall back to the
     // second mode by id (ids are unique, modeIds above) instead of throwing a TypeError.
     const active = c.modes.find((m) => m.name !== c.default) ?? m1;
-    L.push("", `// Provide the active mode once, near the root: CompositionLocalProvider(Local${c.type} provides ${c.type}${pascal([active.id])}) { … }`,
-      `val Local${c.type} = staticCompositionLocalOf { ${c.type}${pascal([c.defaultId])} }`);
+    L.push("", `// Provide the active mode once, near the root: CompositionLocalProvider(${names.local} provides ${inst(active.id)}) { … }`,
+      `val ${names.local} = staticCompositionLocalOf { ${inst(c.defaultId)} }`);
   }
   return L.join("\n") + "\n";
 }
@@ -332,9 +358,19 @@ function swiftui(cols: NativeCollection[]): string {
 // ------------------------------------------------------------------------------------ flutter
 function flutter(cols: NativeCollection[]): string {
   const T: Record<NativeKind, string> = { color: "Color", dimension: "double", fontSize: "double", number: "double", bool: "bool", string: "String" };
-  const lit = (k: NativeKind, r: Concrete): string => r === FULL ? "double.infinity" : k === "color" ? `Color(${argb(r)})` : k === "bool" ? bool(r) : k === "string" ? str(r).replace(/\$/g, "\\$") : num(r);
-  const lerp = (f: NativeField): string => f.kind === "color" ? `Color.lerp(${f.id}, other.${f.id}, t)!` : T[f.kind] === "double" ? `lerpDouble(${f.id}, other.${f.id}, t)!` : `t < 0.5 ? ${f.id} : other.${f.id}`;
-  const L = [`// ${HEADER}`, "// ignore_for_file: constant_identifier_names", "import 'dart:ui' show lerpDouble;", "", "import 'package:flutter/material.dart';"];
+  const lit = (k: NativeKind, r: Concrete): string => r === FULL ? "double.infinity" : k === "color" ? `Color(${argb(r)})` : k === "bool" ? bool(r) : k === "string" ? dartStr(r) : num(r);
+  // `this.` on the field: lerp's parameters are `other` and `t`, so a token named either would otherwise read the
+  // parameter (lerpDouble(other, …) does not compile; lerpDouble(t, other.t, t) does, and lerps the wrong value).
+  const lerp = (f: NativeField): string => f.kind === "color" ? `Color.lerp(this.${f.id}, other.${f.id}, t)!` : T[f.kind] === "double" ? `lerpDouble(this.${f.id}, other.${f.id}, t)!` : `t < 0.5 ? this.${f.id} : other.${f.id}`;
+  // Each import only when the file uses it: an unused one is a dart analyze warning in the consumer's project. A themed
+  // collection needs material (ThemeExtension, @immutable) and, with a double field, dart:ui's lerpDouble; a
+  // constants-only file needs material for Color alone.
+  const themed = cols.filter((c) => c.modes.length > 1);
+  const needsLerpDouble = themed.some((c) => c.fields.some((f) => f.kind !== "color" && T[f.kind] === "double"));
+  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color"));
+  const L = [`// ${HEADER}`, "// ignore_for_file: constant_identifier_names",
+    ...(needsLerpDouble ? ["import 'dart:ui' show lerpDouble;"] : []), ...(needsLerpDouble && needsMaterial ? [""] : []),
+    ...(needsMaterial ? ["import 'package:flutter/material.dart';"] : [])];
   for (const c of cols) {
     L.push("", `/// Figma collection "${commentText(c.name)}"`);
     if (c.modes.length === 1) {
