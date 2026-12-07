@@ -135,6 +135,18 @@ console.log("native token files — text styles, per value:");
   check("[bound] a style bound to a variable whose value differs between modes says the constant is one mode; one bound to a single-mode variable says nothing",
     w.some((x) => /text style "Body": bound to a variable whose value differs between modes \(fontSize → fs\/body\)/.test(x)) && !w.some((x) => /"Label"/.test(x)));
   const flat = tokens({ collections: [{ name: "Scale", modes: ["S", "L"], default: "S" }], variables: [{ name: "fs/same", type: "FLOAT", collection: "Scale", values: { S: 14, L: 14 } }] });
+  // through an alias: a Light/Dark semantic whose modes both alias one brand variable that has two brand modes
+  const chain = tokens({ collections: [{ name: "Sem", modes: ["Light", "Dark"], default: "Light" }, { name: "Brand", modes: ["A", "B"], default: "A" }, { name: "One", modes: ["M"], default: "M" }],
+    variables: [{ name: "brand/fs", type: "FLOAT", collection: "Brand", values: { A: 14, B: 18 } }, { name: "sem/fs", type: "FLOAT", collection: "Sem", values: { Light: { aliasOf: "brand/fs" }, Dark: { aliasOf: "brand/fs" } } },
+      { name: "one/fs", type: "FLOAT", collection: "One", values: { M: { aliasOf: "brand/fs" } } }, { name: "one/fixed", type: "FLOAT", collection: "One", values: { M: 12 } }] });
+  const cw = toNative(chain, "compose", { textStyles: [{ name: "Via sem", size: 14, tokens: { fontSize: "sem/fs" } }, { name: "Via one", size: 14, tokens: { fontSize: "one/fs" } }, { name: "Fixed", size: 12, tokens: { fontSize: "one/fixed" } }] }).warnings;
+  check("[bound] an alias chain counts: a variable whose modes alias one varying variable (and a single-mode alias of it) warns; a plain constant does not",
+    cw.some((x) => /text style "Via sem": bound/.test(x)) && cw.some((x) => /text style "Via one": bound/.test(x)) && !cw.some((x) => /"Fixed"/.test(x)));
+  // two collections named alike: the variable's own values decide, not a collection looked up by name
+  const twin = tokens({ collections: [{ name: "Size", modes: ["S", "L"], default: "S" }, { name: "Size", modes: ["M"], default: "M" }],
+    variables: [{ name: "size/body", type: "FLOAT", collection: "Size", values: { S: 14, L: 16 } }] });
+  check("[bound] two collections share a name: the variable's own differing values still warn",
+    toNative(twin, "compose", { textStyles: [{ name: "Twin", size: 14, tokens: { fontSize: "size/body" } }] }).warnings.some((x) => /"Twin": bound/.test(x)));
   check("[bound] bound to a multi-mode variable with the SAME value in every mode: nothing to say",
     toNative(flat, "compose", { textStyles: [{ name: "Same", size: 14, tokens: { fontSize: "fs/same" } }] }).warnings.length === 0);
 }

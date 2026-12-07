@@ -311,25 +311,35 @@ function uniqueIds<R extends { id: string; source: string }>(rows: R[], keyOf: (
 }
 // A style's `tokens` (its bound variables, by field) naming a variable of a multi-mode collection: the style's value is
 // the one mode Figma exported, and a native constant cannot follow the others.
-// A variable "varies" when it resolves to more than one value across its collection's modes, or an extended collection
-// overrides it.
+// A variable "varies" when a mode switch can change it: its values differ between its modes or an extended collection's, or a value aliases a variable that varies (followed by name, every variable of that name, cycles cut).
+// Read off each variable's own values — never off a collection looked up by name, which two collections can share.
 type BoundNote = (label: string, tokens: unknown) => void;
+function aliasTargets(x: unknown, out: string[]): string[] {
+  if (Array.isArray(x)) for (const y of x) aliasTargets(y, out);
+  else if (x && typeof x === "object") for (const [k, y] of Object.entries(x)) { if (k === "aliasOf" && typeof y === "string") out.push(y); else aliasTargets(y, out); }
+  return out;
+}
 function modeBoundNotes(ds: TokensDoc | null | undefined, warnings: string[]): BoundNote {
-  const modesOf = new Map((ds && ds.collections || []).map((c) => [c.name, (c.modes || []).map(String)]));
-  const resolver = variableResolver(ds);
   const byName = new Map<string, Variable[]>();
   for (const v of (ds && ds.variables) || []) { const l = byName.get(v.name); if (l) l.push(v); else byName.set(v.name, [v]); }
-  const varies = (v: Variable): boolean => {
-    if ((v.extensions || []).length) return true;
-    const c = v.collection;
-    const modes = c === undefined ? [] : modesOf.get(c) || [];
-    return new Set(modes.map((m) => JSON.stringify(resolver.resolve(v, { mode: m, byCollection: { [c ?? ""]: m } }).value) ?? "")).size > 1;
+  const memo = new Map<Variable, boolean>();
+  const varies = (v: Variable, seen: Set<Variable> = new Set()): boolean => {
+    const known = memo.get(v);
+    if (known !== undefined) return known;
+    if (seen.has(v)) return false;
+    seen.add(v);
+    // its own modes' values and each extended collection's (inherited or overridden): one value everywhere is no switch
+    const values = [...Object.values(v.values || {}), ...(v.extensions || []).flatMap((e) => Object.values(e.values || {}))];
+    const r = new Set(values.map((x) => JSON.stringify(x) ?? "")).size > 1
+      || aliasTargets(values, []).some((n) => (byName.get(n) || []).some((t) => varies(t, seen)));
+    memo.set(v, r);
+    return r;
   };
   return (label, tokens) => {
     if (!tokens || typeof tokens !== "object") return;
     const fields: string[] = [];
     for (const [field, bound] of Object.entries(tokens)) {
-      const themed = (Array.isArray(bound) ? bound : [bound]).map(String).filter((n) => (byName.get(n) || []).some(varies));
+      const themed = (Array.isArray(bound) ? bound : [bound]).map(String).filter((n) => (byName.get(n) || []).some((v) => varies(v)));
       if (themed.length) fields.push(`${field} → ${themed.join(", ")}`);
     }
     if (fields.length) warnings.push(`${label}: bound to a variable whose value differs between modes (${fields.join("; ")}) — the native value is the one mode Figma exported; a mode switch does not change it`);

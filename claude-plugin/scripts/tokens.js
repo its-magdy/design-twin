@@ -1458,26 +1458,37 @@ function uniqueIds(rows, keyOf, typeName, warnings, taken = /* @__PURE__ */ new 
   }
   return rows;
 }
+function aliasTargets(x, out) {
+  if (Array.isArray(x)) for (const y of x) aliasTargets(y, out);
+  else if (x && typeof x === "object") for (const [k, y] of Object.entries(x)) {
+    if (k === "aliasOf" && typeof y === "string") out.push(y);
+    else aliasTargets(y, out);
+  }
+  return out;
+}
 function modeBoundNotes(ds, warnings) {
-  const modesOf = new Map((ds && ds.collections || []).map((c) => [c.name, (c.modes || []).map(String)]));
-  const resolver = variableResolver(ds);
   const byName = /* @__PURE__ */ new Map();
   for (const v of ds && ds.variables || []) {
     const l = byName.get(v.name);
     if (l) l.push(v);
     else byName.set(v.name, [v]);
   }
-  const varies = (v) => {
-    if ((v.extensions || []).length) return true;
-    const c = v.collection;
-    const modes = c === void 0 ? [] : modesOf.get(c) || [];
-    return new Set(modes.map((m) => JSON.stringify(resolver.resolve(v, { mode: m, byCollection: { [c ?? ""]: m } }).value) ?? "")).size > 1;
+  const memo = /* @__PURE__ */ new Map();
+  const varies = (v, seen = /* @__PURE__ */ new Set()) => {
+    const known = memo.get(v);
+    if (known !== void 0) return known;
+    if (seen.has(v)) return false;
+    seen.add(v);
+    const values = [...Object.values(v.values || {}), ...(v.extensions || []).flatMap((e) => Object.values(e.values || {}))];
+    const r = new Set(values.map((x) => JSON.stringify(x) ?? "")).size > 1 || aliasTargets(values, []).some((n) => (byName.get(n) || []).some((t) => varies(t, seen)));
+    memo.set(v, r);
+    return r;
   };
   return (label, tokens) => {
     if (!tokens || typeof tokens !== "object") return;
     const fields = [];
     for (const [field2, bound] of Object.entries(tokens)) {
-      const themed = (Array.isArray(bound) ? bound : [bound]).map(String).filter((n) => (byName.get(n) || []).some(varies));
+      const themed = (Array.isArray(bound) ? bound : [bound]).map(String).filter((n) => (byName.get(n) || []).some((v) => varies(v)));
       if (themed.length) fields.push(`${field2} \u2192 ${themed.join(", ")}`);
     }
     if (fields.length) warnings.push(`${label}: bound to a variable whose value differs between modes (${fields.join("; ")}) \u2014 the native value is the one mode Figma exported; a mode switch does not change it`);
