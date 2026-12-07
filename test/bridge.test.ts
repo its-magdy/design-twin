@@ -3622,6 +3622,16 @@ void (async () => {
   ok("[doctor] probePlugin: nobody there → empty after the wait, and a stale refusal from an earlier probe is not blamed",
     nobody.clients.length === 0 && !nobody.badToken && Date.now() - t0 >= 400);
   ok("[doctor] probePlugin always closes its bridge (the port is free again)", (await doctor.probePort(nextPort++)).free === true);
+  // The port taken between doctor's port check and its probe (another bridge got there first): the probe binds as the
+  // bridge holder does for a session (bridge-holder.ts openBridge), so the held port is its error, never server-core's
+  // exit — which, with doctor's stderr muted for the probe, ended the report with no word of why (#249).
+  const taken = core.createBridge(settingsAt(nextPort));
+  await sleep(50);
+  const lost = await doctor.probePlugin(settingsAt(nextPort), 400);
+  ok(`[doctor] probePlugin on a port another bridge took meanwhile: an error naming the held port, and doctor lives on (got ${JSON.stringify(lost).slice(0, 160)})`,
+    "error" in lost && /already in use/.test(lost.error) && taken.listClients().length === 0);
+  taken.close();
+  ok("[doctor] …and that failed probe leaves the port to its holder only (free again once the holder closed)", (await doctor.probePort(nextPort++)).free === true);
 
   console.log("\ndoctor — end to end (subprocess):");
   // Fresh config dir → no token → the plugin probe is skipped, so this never binds a port and cannot

@@ -5,22 +5,24 @@
 // copy, binds, and may publish on the daemon socket. `dtwin doctor` must do none of that — it is safe to run at any
 // moment, including while a daemon or the MCP server holds the port — so it used to re-derive the holder's order
 // itself (the daemon address, the socket check, its status, a port probe, a bridge of its own) and read the settings
-// again on the way. This module is that order, once, with the holder's own settings and no side effects:
+// again on the way. This module is that order, once, with the holder's own settings and no side effects. It finds the
+// daemon and binds through the holder's own pieces — daemonSide (the address the settings resolve to) and openBridge
+// (the one bind) — so doctor cannot look for the daemon somewhere else, or bind another way, than the holder does:
 //
 //   holder()  the daemon at the address the settings resolve to → { via: "daemon", status }; else the port: free
 //             → { via: "free" }, held by something else → { heldBy: websocket | http | unknown } (a plain HTTP GET:
 //             a bridge answers 426 — never a WebSocket, which would register as a plugin client on whoever holds it).
 //   watch()   only after holder() said free: a bridge of this process's own, with the token as resolved (never
 //             committed, so a token nobody saved is never minted to disk), for up to `waitMs`, then closed —
-//             { via: "own", clients, badToken, expected }, or { error } when it could not be opened.
+//             { via: "own", clients, badToken, expected }, or { error } when it could not be opened (the port taken
+//             since holder() looked, too: openBridge's held-port error, never server-core's exit).
 //
 // doctor.run takes an observer as a dependency (a suite passes a fake) and only words what it says.
 import net from "node:net";
 import http from "node:http";
-import * as daemon from "./daemon.ts";
 import type { DaemonStatusView } from "./daemon.ts";
-import { daemonAddressOf } from "./settings.ts";
 import type { BridgeSettings } from "./settings.ts";
+import { daemonSide, openBridge } from "./bridge-holder.ts";
 import { errMsg } from "./errmsg.ts";
 import type { Bridge, ClientRow } from "./server-core.ts";
 
@@ -56,12 +58,12 @@ export interface BridgeObserver {
 export function bridgeObserver(settings: BridgeSettings): BridgeObserver {
   return {
     async holder() {
-      // The daemon is looked up where every other command looks it up: the address the settings resolve to — its
+      // The daemon is looked up where the holder looks it up (daemonSide): the address the settings resolve to — its
       // socket, or on Windows the pipe named from the token as the settings have it. A refused socket location is
       // reported, not read as "no daemon" (status() alone would only warn on stderr and return null).
-      const at = daemonAddressOf(settings);
-      const refused = daemon.sockProblem(at);
-      const status = refused ? null : await daemon.status(at).catch(() => null);
+      const side = daemonSide(settings);
+      const refused = side.refused();
+      const status = refused ? null : await side.status().catch(() => null);
       const port = await probePort(settings.port);
       if (status) return { via: "daemon", status, port, refused: null };
       if (port.free) return { via: "free", port, refused };
@@ -92,14 +94,16 @@ export function probePort(port: number): Promise<PortProbe> {
 // Open a real bridge on the (free) port and see whether a plugin shows up. The plugin retries every second, one of
 // three ports at a time (slower in a background window), hence the wait. The bridge's own stderr chatter is muted for
 // the duration: doctor reports the same facts itself, in one place. server-core is imported lazily, so a doctor run
-// that never probes does not load it. ALWAYS closes.
+// that never probes does not load it. Bound as a session binds (openBridge, surviving): a port another process took
+// since holder() found it free is this probe's error — before, server-core's exit ended doctor, its message muted.
+// ALWAYS closes.
 export async function probePlugin(settings: BridgeSettings, waitMs: number): Promise<OwnView> {
   const realError = console.error;
   console.error = () => {};
   let bridge: Bridge | null = null;
   try {
     const core = await import("./server-core.ts");
-    const b = core.createBridge(settings);
+    const b = await openBridge(core.createBridge, settings, true);
     bridge = b;
     const start = Date.now();
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

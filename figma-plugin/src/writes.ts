@@ -349,6 +349,17 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
 // resolved, and either applied at once or put on a card — and the bridge's `write` runs only it, in its run; the card
 // then runs the rest as work of its own when the designer answers (the batch approved, a preview, its put-back).
 // applyWrites, the test surface, waits for the card's outcome.
+//
+// Unlike a read, a batch does not run inside the complete-read scope (collect.ts withAllInstanceChildren: the
+// skipInvisibleInstanceChildren flag held off for the read, and turned on for a while by a catalogue walk), and needs
+// no scope of its own: it can never run inside a read's. Every way a batch reaches the file is a run on the one run
+// chain (state.ts) that every read runs on — the bridge's `write` an exclusive run (bridge.ts bridgeWrite), and what a
+// card runs queued work (queueWork, below) — so a read always ends, its flag restored, before a batch starts, and a
+// read that arrives meanwhile waits for the batch. Nor does a batch read the run context (run.ts) a read fills. The
+// host itself enters with the flag on only in Dev Mode, which a batch refuses (batchWrites) before its first lookup.
+// The one caller off the chain is applyWrites itself, the __designExport test surface, whose harness drives one thing
+// at a time. Pinned by test/harness/run-order.ts ("a write never runs inside a read") for the bridge's write and a
+// card's approval, preview and put-back: put any of them off the chain and it runs inside the read's window.
 export async function applyWrites(ops: WriteOp[], images?: ImageTable): Promise<WriteResult> {
   const s = await submitWrites(ops, images);
   return "done" in s ? s.done : outcomeOf(s.card);

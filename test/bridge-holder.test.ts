@@ -5,11 +5,11 @@
 // test/mcp-lifecycle.test.ts and test/mcp-share.test.ts still boot the real MCP server for what only a process shows.
 //   bun test/bridge-holder.test.ts
 import { check, report } from "./assert.ts";
-import { bridgeHolder } from "../bridge/src/bridge-holder.ts";
+import { bridgeHolder, openBridge } from "../bridge/src/bridge-holder.ts";
 import type { BridgeFactory, DaemonSide, Lifetime, OwnBridge } from "../bridge/src/bridge-holder.ts";
 import type { BridgeSettings } from "../bridge/src/settings.ts";
 import type { DaemonActivity, DaemonBridge, DaemonConnection, ServeHandle } from "../bridge/src/daemon.ts";
-import type { ConnectionInfo } from "../bridge/src/server-core.ts";
+import type { BridgeOptions, ConnectionInfo } from "../bridge/src/server-core.ts";
 import { NO_DAEMON_TOKEN } from "../bridge/src/daemon.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
@@ -84,6 +84,7 @@ function daemonSide({ live = false, assert = null, serveMs = 0, serveFails = nul
     request: () => Promise.reject(new Error("unused")),
   };
   const side: DaemonSide = {
+    refused: () => null,
     async connect() { connects++; return live ? conn : null; },
     status: async () => null,
     async assertNoDaemon() { await sleep(assertMs); if (assert) throw new Error(assert); return "/tmp/fake-daemon.sock"; },
@@ -442,6 +443,24 @@ console.log("\nserve:");
   const err = await errOf(p);
   check("released while the socket was binding → the call fails, the bridge is closed and the late socket shut",
     err === "the bridge has been released" && b.made[0]?.closes === 1 && d.served[0]?.shutdowns === 1 && h.held().kind === "none");
+}
+
+// openBridge, the one bind the holder and doctor's probe (bridge-observer.ts) share (#249): surviving, a held port is the
+// caller's error with the bridge closed; a free one settles with the bridge, open; not surviving, no onListenError is
+// passed (server-core's own exit stands).
+{
+  const held = bridges({ held: true });
+  const err = await errOf(openBridge(held.factory, SETTINGS, true));
+  check("openBridge, surviving, on a held port → rejects with the bind error and closes the bridge",
+    err === "[bridge] port 8787 is already in use" && held.made.length === 1 && held.made[0]?.closes === 1);
+  const free = bridges();
+  const b = await openBridge(free.factory, SETTINGS, true);
+  check("openBridge on a free port → the bridge, bound and open", b === free.made[0] && free.made[0]?.closes === 0);
+  let given: BridgeOptions | null = null;
+  const plain: BridgeFactory = (s, o) => { given = o; return bridges().factory(s, o); };
+  await openBridge(plain, SETTINGS, false);
+  check("openBridge not surviving passes no onListenError (server-core prints the fix and exits, as a one-shot wants)",
+    given !== null && (given as BridgeOptions).onListenError === undefined);
 }
 
 fs.rmSync(configDir, { recursive: true, force: true });

@@ -42,6 +42,9 @@ export type BridgeFactory = (settings: BridgeSettings, opts: BridgeOptions) => O
 
 /** What the holder needs of the daemon socket, bound to one resolved address (daemonSide). */
 export interface DaemonSide {
+  /** why the socket's location cannot be used (daemon.sockProblem), or null. connect() and status() find no daemon
+   *  there and only warn on stderr, so a caller that must say why (doctor) asks first. */
+  refused(): string | null;
   /** the live daemon's connection, or null */
   connect(): Promise<DaemonConnection | null>;
   status(): Promise<DaemonStatusView | null>;
@@ -54,6 +57,7 @@ export interface DaemonSide {
 export function daemonSide(settings: BridgeSettings): DaemonSide {
   const at = daemonAddressOf(settings);
   return {
+    refused: () => daemon.sockProblem(at),
     connect: () => daemon.connect(at),
     status: () => daemon.status(at),
     assertNoDaemon: () => daemon.assertNoDaemon(at),
@@ -94,6 +98,24 @@ export interface Holder {
 
 const RELEASED = "the bridge has been released";
 
+/** Open a bridge of this process's own on the settings' port, settled once it holds the port. The one bind there is:
+ *  the holder's (bind, below — after committing the token and refreshing the plugin copy) and `dtwin doctor`'s probe
+ *  (bridge-observer.ts probePlugin — with neither) both go through it, so the two cannot drift. `survive`: a held port
+ *  (or any other bind failure) rejects with server-core's message, the bridge closed — the caller's error; without it
+ *  server-core prints that message and exits 1, which is what a one-shot command and `dtwin serve` want. */
+export async function openBridge<B extends OwnBridge>(create: (settings: BridgeSettings, opts: BridgeOptions) => B, settings: BridgeSettings, survive: boolean): Promise<B> {
+  let failed: (e: Error) => void = () => {};
+  const bindFailed = new Promise<never>((_, reject) => { failed = reject; });
+  const b = create(settings, survive ? { onListenError: (e) => failed(e) } : {});
+  try {
+    await (survive ? Promise.race([b.listening, bindFailed]) : b.listening);
+  } catch (e) {
+    b.close();
+    throw e;
+  }
+  return b;
+}
+
 export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   const { log } = deps;
   // The settings, with their token committed before our first bind (commitToken): a token minted then is saved from
@@ -123,8 +145,8 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     settle(why);
   };
 
-  // Open a bridge of our own. `survive`: a held port is this call's error (session), not an exit (one-shot, serve
-  // — server-core prints the fix and exits 1 when no onListenError is given).
+  // Open a bridge of our own (openBridge). `survive`: a held port is this call's error (session), not an exit
+  // (one-shot, serve).
   async function bind(survive: boolean): Promise<OwnBridge> {
     if (!committed) {
       committed = true;
@@ -135,15 +157,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     // About to hold the bridge, so no plugin is connected to this process yet: the moment to bring an installed
     // per-user copy of the plugin up to this package's (plugin-install.ts — once per process, never from a checkout).
     refreshInstalledPlugin(log);
-    let failed: (e: Error) => void = () => {};
-    const bindFailed = new Promise<never>((_, reject) => { failed = reject; });
-    const b = deps.createBridge(settings, survive ? { onListenError: (e) => failed(e) } : {});
-    try {
-      await (survive ? Promise.race([b.listening, bindFailed]) : b.listening);
-    } catch (e) {
-      b.close();
-      throw e;
-    }
+    const b = await openBridge(deps.createBridge, settings, survive);
     // Released while it was binding (the command finished, a signal, the client left): nobody is left to use it.
     if (done) { b.close(); throw new Error(RELEASED); }
     return b;
