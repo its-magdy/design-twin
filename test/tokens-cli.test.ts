@@ -251,7 +251,7 @@ console.log("tokens CLI — --native and the style files beside the catalog:");
   const g = run(dir, cat, "out", "--native", "compose");
   const kt = readOr(path.join(dir, "out", "DesignTokens.kt"));
   ok("--native reads styles.text.json beside tokens.json into the file's typography (and counts it in the summary)",
-    g.status === 0 && kt.includes("val bodyDefault: TextStyle = TextStyle(") && kt.includes("fontSize = 16.sp,") && /2 variables, 1 text styles\)/.test(g.out));
+    g.status === 0 && kt.includes("val bodyDefault: TextStyle = TextStyle(") && kt.includes("fontSize = 16.sp,") && /2 variables, 1 text styles, 0 effect styles\)/.test(g.out));
   ok("the native file's source line adds the style files' count and hash", /^\/\/ designtwin-source: design-system\/tokens\.json · 2 variables · sha256 [0-9a-f]{12} · 1 styles · sha256 [0-9a-f]{12}\n/.test(kt));
   const genKt = path.join(dir, "out", "DesignTokens.kt");
   ok("--check: current while neither the catalog nor a style file changed", run(dir, cat, "--check", genKt).status === 0);
@@ -261,6 +261,18 @@ console.log("tokens CLI — --native and the style files beside the catalog:");
     stale.status === 1 && /^stale .*generated from 1 styles .*the style files beside .* now hold 1/m.test(stale.err));
   fs.rmSync(text);
   ok("--check: the style file removed since is stale too", run(dir, cat, "--check", genKt).status === 1);
+  // styles.effect.json beside it: its shadows land in the file, and a change to it alone makes the file stale
+  fs.writeFileSync(text, textDoc(16));
+  const effect = path.join(dir, "design-system", "styles.effect.json");
+  const fxDoc = (y: number): string => JSON.stringify({ styles: [{ name: "Raised", effects: [{ type: "drop_shadow", color: "#00000033", offset: { x: 0, y }, radius: 4 }] }] });
+  fs.writeFileSync(effect, fxDoc(2));
+  const ge = run(dir, cat, "oute", "--native", "compose");
+  const kte = readOr(path.join(dir, "oute", "DesignTokens.kt"));
+  ok("--native reads styles.effect.json beside tokens.json too (2 styles in the line)",
+    ge.status === 0 && kte.includes("val raised: List<Shadow> = listOf(") && / · 2 styles · sha256 [0-9a-f]{12}\n/.test(kte) && /1 text styles, 1 effect styles\)/.test(ge.out));
+  fs.writeFileSync(effect, fxDoc(3));
+  ok("--check: a changed effect style alone is stale", run(dir, cat, "--check", path.join(dir, "oute", "DesignTokens.kt")).status === 1);
+  fs.rmSync(effect);
   // a file whose line has no styles part (a CSS file, a native file written before) is checked on its variables only
   fs.writeFileSync(text, textDoc(18));
   fs.writeFileSync(genKt, kt.replace(/ · 1 styles · sha256 [0-9a-f]{12}/, ""));

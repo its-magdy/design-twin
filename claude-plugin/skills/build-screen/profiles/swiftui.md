@@ -71,7 +71,7 @@ coordinate space rather than a bitmap `Image` — there is no asset file for tha
 **Tokens** — the right-hand value in `tokens.json` is a Swift reference (e.g. `Color("Primary")` from an
 asset catalog, or `Theme.spacing.md`). Emit these, not literals. The generated native token file (`tokens.js --native
 swiftui`) also holds the design system's text styles: `.textStyle(TypographyTokens.bodyLarge)` sets font, tracking and
-line spacing.
+line spacing; effect styles are `[ShadowToken]` in `EffectTokens` (`.fill(.white.shadow(token.style))`, radius halved).
 
 **Components** — your SwiftUI `View`s per `design/codeconnect.local.json`; pass Figma `props` via init params/modifiers.
 

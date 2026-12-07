@@ -46,3 +46,22 @@ export const typographyTokens = {
   /** Quote */
   quote: { fontFamily: "Source Serif 4", fontSize: 18, fontWeight: "400", fontStyle: "italic", lineHeight: 26, textTransform: "capitalize" },
 } as const;
+
+/** Figma effect styles. A shadow list is the boxShadow style (React Native 0.76+, New Architecture); blurRadius is Figma's
+ *  radius. A blur (…Blur, …BackgroundBlur) is Figma's value: the blur filter takes half of it. */
+export const effectTokens = {
+  /** Elevation/Card — drop shadows */
+  elevationCard: [{ offsetX: 0, offsetY: 2, blurRadius: 4, spreadDistance: 0, color: "#0000001a" }, { offsetX: 0, offsetY: 8, blurRadius: 24, spreadDistance: -4, color: "#00000026" }],
+  /** Elevation/Pressed — drop shadows */
+  elevationPressed: [{ offsetX: 0, offsetY: -1, blurRadius: 1, spreadDistance: 0, color: "#00000014" }],
+  /** Elevation/Pressed — inner shadows */
+  elevationPressedInner: [{ offsetX: 0, offsetY: 1, blurRadius: 2, spreadDistance: 0, color: "#14161a33", inset: true }],
+  /** Frosted — layer blur */
+  frostedBlur: 6,
+  /** Frosted — background blur */
+  frostedBackgroundBlur: 20,
+  /** Elevation Card — drop shadows */
+  elevationCard_c0ffee00: [{ offsetX: 1, offsetY: 1, blurRadius: 0, spreadDistance: 0, color: "#000000" }],
+  /** Focus ring — drop shadows */
+  focusRing: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 3, color: "#3d5afe" }],
+} as const;

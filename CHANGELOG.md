@@ -16,6 +16,10 @@ list of merged PRs.
   `TypographyTokens` type — a Compose `TextStyle` (each Figma family a `FontFamily` parameter the app fills), a SwiftUI
   `TextStyleToken` with a `.textStyle(_:)` modifier (font, tracking, line spacing), a Flutter `TextStyle`, a React
   Native style object. The file's source line also hashes the style files, so `--check` notices a changed style.
+- …and its effect styles, from `styles.effect.json`, in an `EffectTokens` type: each style's drop and inner shadows as the
+  platform's shadow type (Compose 1.9+ `Shadow`, a SwiftUI `ShadowToken` with its `ShadowStyle`, Flutter `BoxShadow`,
+  React Native `boxShadow` objects) and its layer and background blur as numbers. Noise, glass, texture, shader and
+  progressive blurs are left out with a warning.
 - Skill evals for `design-in-figma`, `extract`, `audit-design`, `verify` and `sync-design` (`claude-plugin/skills/*/evals/`),
   in the same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes
   the traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is

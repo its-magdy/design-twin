@@ -46,9 +46,9 @@
 // producing an illegal DTCG node or `--x: undefined;`. See docs/design-to-code-spec.md.
 import fs from "node:fs";
 import path from "node:path";
-import type { TextStyle, TokensDoc, Variable, VariableCollection, VariableExtension, VariableType, VariableValue } from "./types.ts";
+import type { EffectStyle, TextStyle, TokensDoc, Variable, VariableCollection, VariableExtension, VariableType, VariableValue } from "./types.ts";
 import { readOptionalDoc, readSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
-import { NUMERIC_TEXT, isAlias, isComposed, isTextStylesDoc, isTokensDoc } from "./doc-guards.ts";
+import { NUMERIC_TEXT, isAlias, isComposed, isEffectStylesDoc, isTextStylesDoc, isTokensDoc } from "./doc-guards.ts";
 import { STYLE_KIND_ROWS } from "../bridge/src/design-system-layout.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { parseArgs } from "node:util";
@@ -1431,15 +1431,16 @@ function catalogProvenance(ds: TokensDoc): { count: number; sha: string } {
 // A line without that part (a CSS file, or a native file from before) is checked on its variables only.
 const PROVENANCE_RE = /designtwin-source: (.+?) · (\d+) variables · sha256 ([0-9a-f]{12})(?: · (\d+) styles · sha256 ([0-9a-f]{12}))?/;
 /** The style files a native file reads: design-system/ and libraries/<dir>/ keep them beside tokens.json. */
-interface SiblingStyles { text: TextStyle[] }
+interface SiblingStyles { text: TextStyle[]; effect: EffectStyle[] }
 function stylesBeside(input: string): SiblingStyles {
   const dir = path.dirname(input);
   const text = readOptionalDoc(path.join(dir, STYLE_KIND_ROWS.text.file), "text styles", isTextStylesDoc);
-  return { text: text ? text.styles : [] };
+  const effect = readOptionalDoc(path.join(dir, STYLE_KIND_ROWS.effect.file), "effect styles", isEffectStylesDoc);
+  return { text: text ? text.styles : [], effect: effect ? effect.styles : [] };
 }
 function stylesProvenance(s: SiblingStyles): { count: number; sha: string } {
   const sorted = (list: readonly unknown[]): string => list.map(canonJson).sort(cmpStr).join(",");
-  return { count: s.text.length, sha: sha256Hex(`{"text":[${sorted(s.text)}]}`).slice(0, 12) };
+  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${sorted(s.text)}],"effect":[${sorted(s.effect)}]}`).slice(0, 12) };
 }
 // The recorded source name: `<parent dir>/<basename>` of the input as resolved from cwd (basename alone at a filesystem root).
 function sourceName(input: string): string {
@@ -1556,7 +1557,7 @@ export function main(args: string[]): number {
     "       With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to\n" +
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
-    "       --native also reads the style files beside the catalog (styles.text.json) into the file's typography.\n" +
+    "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects.\n" +
     "       Every CSS / native file it writes starts with a `designtwin-source:` line (input as <parent dir>/<name>, variable count, hash of its content;\n" +
     "       a native file's also counts and hashes those style files).\n" +
     `       ${scriptCmd("tokens")} <catalog> --check <generated file>   writes nothing: exit 0 when the file is current, 1 when the catalog has changed since, 2 when it has no source line or was generated from a different file or the command line is wrong\n` +
@@ -1641,9 +1642,9 @@ export function main(args: string[]): number {
     // The text styles beside the catalog (design-system/ and libraries/<dir>/ keep styles.text.json there; a
     // variables.json or a screen's .vars.json has none) become the file's typography.
     const styles = stylesBeside(input);
-    const n = toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined), textStyles: styles.text });
+    const n = toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined), textStyles: styles.text, effectStyles: styles.effect });
     fs.writeFileSync(path.join(outDir, n.file), provenanceLine(input, ds, "line", styles) + n.text);
-    styleCounts = `, ${styles.text.length} text styles`;
+    styleCounts = `, ${styles.text.length} text styles, ${styles.effect.length} effect styles`;
     warnings.push(...n.warnings);
     canonicalFile = n.file;
   }

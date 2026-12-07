@@ -123,7 +123,8 @@ Read raw values with `MediaQuery.viewPaddingOf(context)` only for custom geometr
 `ThemeExtension`; `resolvedModes`/`variableModes` → `theme`/`darkTheme`, or a nested `Theme` for a pinned
 subtree. The right-hand value in `tokens.json` is a Dart reference (`Theme.of(context).colorScheme.primary`,
 `AppSpacing.md`). Emit these, not literals. The generated native token file (`tokens.js --native flutter`) also holds
-the design system's text styles as `TextStyle`s (`TypographyTokens.bodyLarge`, for `textTheme` or a `Text`'s `style`).
+the design system's text styles as `TextStyle`s (`TypographyTokens.bodyLarge`, for `textTheme` or a `Text`'s `style`), and its effect styles as `BoxShadow` lists
+(`EffectTokens.card` for `BoxDecoration(boxShadow:)`).
 
 **Idiomatic Flutter — recognize Material 3 patterns by STRUCTURE, not node name.** Upgrade generic flex
 intent to real widgets; a node name is a hint, never the decision.

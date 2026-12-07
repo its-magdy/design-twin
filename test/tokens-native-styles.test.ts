@@ -1,5 +1,5 @@
 // test/tokens-native-styles.test.ts — what tokens-native.ts writes beside the variable collections: the text styles
-// (each platform's text-style type).
+// (each platform's text-style type) and the effect styles (shadows, blurs).
 //
 // Goldens: test/native-compile/fixtures/styles/ (an invented catalog + the style files beside it, the same input the
 // native-compile workflow puts through kotlinc and dart analyze) → golden/<platform file>, byte for byte.
@@ -7,9 +7,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { toNative } from "../design-to-code/tokens-native.ts";
-import { isTextStylesDoc, isTokensDoc } from "../design-to-code/doc-guards.ts";
+import { isEffectStylesDoc, isTextStylesDoc, isTokensDoc } from "../design-to-code/doc-guards.ts";
 import { readJsonOrNull } from "../bridge/src/read-json.ts";
-import type { TextStyle, TokensDoc } from "../design-to-code/types.ts";
+import type { EffectStyle, TextStyle, TokensDoc } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
 import { tokens } from "./fixtures.ts";
 
@@ -18,14 +18,15 @@ const GOLDEN = path.join(FIX, "golden");
 const PLATFORMS = ["compose", "swiftui", "flutter", "react-native"] as const;
 const ds = readJsonOrNull(path.join(FIX, "tokens.json"), isTokensDoc);
 const textDoc = readJsonOrNull(path.join(FIX, "styles.text.json"), isTextStylesDoc);
-if (!ds || !textDoc) throw new Error("fixture unreadable: test/native-compile/fixtures/styles/");
-const textStyles = textDoc.styles;
+const effectDoc = readJsonOrNull(path.join(FIX, "styles.effect.json"), isEffectStylesDoc);
+if (!ds || !textDoc || !effectDoc) throw new Error("fixture unreadable: test/native-compile/fixtures/styles/");
+const textStyles = textDoc.styles, effectStyles = effectDoc.styles;
 const UPDATE = process.env.DT_UPDATE_GOLDEN === "1";
 
 // ---------- goldens ----------
-console.log("native token files — text styles (goldens):");
+console.log("native token files — text and effect styles (goldens):");
 for (const p of PLATFORMS) {
-  const n = toNative(ds, p, { package: "designtwin.fixtures.styles", textStyles });
+  const n = toNative(ds, p, { package: "designtwin.fixtures.styles", textStyles, effectStyles });
   const file = path.join(GOLDEN, n.file);
   if (UPDATE) fs.writeFileSync(file, n.text);
   const want = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "<no golden>";
@@ -133,6 +134,52 @@ console.log("native token files — text styles, per value:");
   // without text styles the file is what it was
   const same = PLATFORMS.every((p) => toNative(ds, p).text === toNative(ds, p, { textStyles: [] }).text && !toNative(ds, p).text.includes("Typography"));
   check("[none] no text styles (or an empty list) → no typography type, no extra imports (Swift: no UIKit block)", same && !toNative(ds, "swiftui").text.includes("UIKit") && !toNative(ds, "compose").text.includes("ui.text"));
+}
+
+// ---------- effects ----------
+console.log("native token files — effect styles:");
+const fx = (styles: EffectStyle[], extra: Partial<TokensDoc> = {}): Record<(typeof PLATFORMS)[number], { text: string; warnings: string[] }> => {
+  const doc: TokensDoc = { collections: [], variables: [], ...extra };
+  const run = (p: (typeof PLATFORMS)[number]): { text: string; warnings: string[] } => toNative(doc, p, { effectStyles: styles });
+  return { compose: run("compose"), swiftui: run("swiftui"), flutter: run("flutter"), "react-native": run("react-native") };
+};
+{
+  const r = fx([{ name: "Card", effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 2, y: 4 }, radius: 8, spread: -1 }, { type: "inner_shadow", color: "#ffffff", offset: { x: 0, y: 1 }, radius: 0 }] }]);
+  check("[fx] compose: drop shadows → List<Shadow> (radius = Figma's blur, colour ARGB, spread, DpOffset); inner ones → …Inner",
+    r.compose.text.includes("val card: List<Shadow> = listOf(\n        Shadow(radius = 8.dp, color = Color(0x40000000), spread = -1.dp, offset = DpOffset(2.dp, 4.dp)),\n    )")
+    && r.compose.text.includes("val cardInner: List<Shadow> = listOf(\n        Shadow(radius = 0.dp, color = Color(0xFFFFFFFF), spread = 0.dp, offset = DpOffset(0.dp, 1.dp)),")
+    && r.compose.text.includes("import androidx.compose.ui.graphics.shadow.Shadow") && r.compose.text.includes("import androidx.compose.ui.unit.DpOffset"));
+  check("[fx] flutter: BoxShadow(color, offset, blurRadius = Figma's radius, spreadRadius)",
+    r.flutter.text.includes("static const List<BoxShadow> card = [\n    BoxShadow(color: Color(0x40000000), offset: Offset(2, 4), blurRadius: 8, spreadRadius: -1),\n  ];") && r.flutter.text.includes("import 'package:flutter/material.dart';"));
+  check("[fx] swiftui: ShadowToken keeps Figma's values; .style halves the radius (SwiftUI's shadow radius ≈ ½ Figma's blur)",
+    r.swiftui.text.includes("ShadowToken(color: Color(.sRGB, red: 0, green: 0, blue: 0, opacity: 0.251), radius: 8, x: 2, y: 4, spread: -1, inner: false)")
+    && r.swiftui.text.includes("inner: true)") && r.swiftui.text.includes(".inner(color: color, radius: radius / 2, x: x, y: y) : .drop(color: color, radius: radius / 2, x: x, y: y)"));
+  check("[fx] react-native: boxShadow objects, inset: true on the inner one",
+    r["react-native"].text.includes(`card: [{ offsetX: 2, offsetY: 4, blurRadius: 8, spreadDistance: -1, color: "#00000040" }],`)
+    && r["react-native"].text.includes(`cardInner: [{ offsetX: 0, offsetY: 1, blurRadius: 0, spreadDistance: 0, color: "#ffffff", inset: true }],`));
+  check("[fx] no warnings for plain shadows", PLATFORMS.every((p) => r[p].warnings.length === 0));
+}
+{
+  const r = fx([{ name: "Glass", effects: [{ type: "background_blur", radius: 30 }, { type: "layer_blur", radius: 4 }, { type: "layer_blur", radius: 9 }] }]);
+  check("[fx] blurs are Figma's value verbatim, as …Blur / …BackgroundBlur; a second layer blur is dropped with a warning naming the kept one",
+    r.compose.text.includes("val glassBlur: Dp = 4.dp") && r.compose.text.includes("val glassBackgroundBlur: Dp = 30.dp") && r.flutter.text.includes("static const double glassBlur = 4;")
+    && r.swiftui.text.includes("public static let glassBackgroundBlur: CGFloat = 30") && r["react-native"].text.includes("glassBlur: 4,")
+    && r.compose.warnings.some((w) => /"Glass": a second layer blur — the first \(4\) is kept/.test(w)));
+  check("[fx] a file with blurs only: no ShadowToken type is needed but the effects type is there", r.swiftui.text.includes("public enum EffectTokens {"));
+}
+{
+  const r = fx([{ name: "Odd", effects: [{ type: "noise", density: 1 }, { type: "layer_blur", radius: 10, blurType: "progressive" }, { type: "drop_shadow", color: "nope", radius: 2 }, { type: "glass", radius: 3 }] }]);
+  check("[fx] noise / glass, a progressive blur and an unreadable colour: each left out with its own warning; the style, empty, is said too — no member",
+    !r.compose.text.includes("EffectTokens") && ["noise effect", "progressive layer blur", "no readable colour", "glass effect", "no shadow or blur"].every((k) => r.compose.warnings.some((w) => w.includes(k))));
+}
+{
+  const doc = tokens({ collections: [{ name: "Mode", modes: ["Light", "Dark"], default: "Light" }], variables: [{ name: "shadow", type: "COLOR", collection: "Mode", values: { Light: "#0003", Dark: "#000a" } }] });
+  const w = toNative(doc, "compose", { effectStyles: [{ name: "Lift", effects: [{ type: "drop_shadow", color: "#00000033", radius: 4, tokens: { color: "shadow" } }] }] }).warnings;
+  check("[fx] a shadow colour bound to a Light/Dark variable: the constant is one mode, said", w.some((x) => /effect style "Lift" \(a drop shadow\)/.test(x) && /more than one mode/.test(x)));
+  const named = toNative(tokens({ collections: [{ name: "Effect", modes: ["M"], default: "M" }], variables: [{ name: "x", type: "FLOAT", collection: "Effect", values: { M: 1 } }] }), "compose", { effectStyles: [{ name: "A", effects: [{ type: "layer_blur", radius: 2 }] }] }).text;
+  check("[fx] a collection named Effect keeps EffectTokens; the effects type is EffectTokens2", named.includes("object EffectTokens {") && named.includes("object EffectTokens2 {"));
+  const same = PLATFORMS.every((p) => toNative(ds, p, { textStyles }).text === toNative(ds, p, { textStyles, effectStyles: [] }).text);
+  check("[fx] no effect styles → no effects type, nothing else changes", same && !toNative(ds, "compose", { textStyles }).text.includes("DpOffset"));
 }
 
 report();

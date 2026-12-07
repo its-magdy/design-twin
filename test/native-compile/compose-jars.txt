@@ -2,7 +2,7 @@
 # androidx.compose.runtime / ui-graphics / ui-unit APIs an Android app imports. The runtime jars are androidx's own
 # (Google Maven); the ui-* desktop jars are JetBrains' Compose Multiplatform builds (Maven Central — Google Maven has no
 # androidx ui-*-desktop past 1.7.0). Only what the file's imports reach at compile time: Immutable and
-# staticCompositionLocalOf (runtime, runtime-annotation), Color (ui-graphics), Dp / TextUnit / dp / sp / em (ui-unit, whose
+# staticCompositionLocalOf (runtime, runtime-annotation), Color and shadow.Shadow (ui-graphics), Dp / DpOffset / TextUnit / dp / sp / em (ui-unit, whose
 # signatures name ui-geometry types), TextStyle / FontFamily / FontWeight / LineHeightStyle (ui-text). .github/workflows/native-compile.yml downloads each and checks its SHA-256.
 # Two release trains: move the ui-* jars to a Compose Multiplatform release and the runtime jars to the androidx runtime
 # version its ui-unit-desktop .pom names (org.jetbrains.compose.runtime:runtime-desktop → androidx runtime-desktop), then

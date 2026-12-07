@@ -1,4 +1,4 @@
-// tokens-native.ts — Figma variables (and the text styles beside them) → ONE checked-in native token file per platform.
+// tokens-native.ts — Figma variables (and the text and effect styles beside them) → ONE checked-in native token file per platform.
 //
 // Why this exists: tokens.ts emits DTCG + CSS, which is all a web build needs. A native build has
 // nothing else — so the agent would hand-map "color/primary" to a Swift/Kotlin/Dart symbol per screen, and two
@@ -52,7 +52,19 @@
 // a name it cannot read is left out with a warning. A percent length needs the size to become points on the platforms
 // that have no em unit — without a size it is left out with a warning, never guessed. A style's value bound to a
 // variable of a multi-mode collection is the one mode Figma exported, said in a warning (a constant cannot follow a mode).
-import type { LengthSpec, TextStyle, TokensDoc, Variable } from "./types.ts";
+//
+// Effects. Figma EFFECT STYLES (design-system/styles.effect.json, opts.effectStyles) become an EffectTokens type: per
+// style its drop shadows (`<style>`), its inner shadows (`<style>Inner`), its layer blur (`<style>Blur`) and its
+// background blur (`<style>BackgroundBlur`), each only when the style has one. A shadow's radius is Figma's blur radius —
+// CSS box-shadow's blur, and the blur radius Compose's Shadow, Flutter's BoxShadow and React Native's boxShadow take as
+// it is; SwiftUI's shadow radius is about half of it (the build-screen swiftui profile), which ShadowToken.style applies.
+// A blur is Figma's value, verbatim: CSS's blur() takes half of it (a Gaussian's standard deviation).
+//   compose       androidx.compose.ui.graphics.shadow.Shadow (Compose 1.9+), for Modifier.dropShadow / Modifier.innerShadow
+//   swiftui       a ShadowToken struct (colour, radius, x, y, spread, inner); `.style` is SwiftUI's ShadowStyle (iOS 16+)
+//   flutter       BoxShadow for BoxDecoration.boxShadow; an inner shadow has no BoxShadow form, so its list is its values only
+//   react-native  boxShadow style objects (React Native 0.76+, New Architecture), `inset: true` on an inner shadow
+// Noise, glass, texture and shader effects and a progressive blur have no native token form: left out with a warning.
+import type { EffectStyle, LengthSpec, TextStyle, TokensDoc, Variable } from "./types.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
 import { fontWeightOf } from "./verify-shared.ts";
 
@@ -70,6 +82,8 @@ export interface NativeOpts extends UnitOpts {
   package?: string;
   /** Figma text styles (design-system/styles.text.json `styles`): each becomes a member of the file's typography type. */
   textStyles?: readonly TextStyle[];
+  /** Figma effect styles (design-system/styles.effect.json `styles`): each becomes members of the file's effects type. */
+  effectStyles?: readonly EffectStyle[];
 }
 
 type NativeKind = "color" | "bool" | "string" | "fontSize" | "dimension" | "number";
@@ -92,8 +106,13 @@ interface NativeText {
   textCase?: string;
   decoration?: "underline" | "strikethrough";
 }
+/** One shadow of an effect style, its colour a validated hex. */
+interface NativeShadow { color: string; x: number; y: number; radius: number; spread: number; inner: boolean }
+/** One member of the effects type: a style's drop or inner shadows (in Figma's order), or one of its blurs. */
+interface EffectRow { id: string; source: string; key?: string }
+type NativeEffect = (EffectRow & { kind: "drop" | "inner"; shadows: NativeShadow[] }) | (EffectRow & { kind: "blur" | "backgroundBlur"; radius: number });
 /** What the files carry beside the variable collections, and the warnings the emitters add (one list with toNative's). */
-interface NativeStyles { text: NativeText[]; textType: NativeTypeName; warnings: string[] }
+interface NativeStyles { text: NativeText[]; textType: NativeTypeName; effects: NativeEffect[]; effectType: NativeTypeName; warnings: string[] }
 type Emit = (cols: NativeCollection[], styles: NativeStyles, opts?: NativeOpts) => string;
 export interface NativeFile { file: string; text: string; warnings: string[] }
 
@@ -321,6 +340,51 @@ function textModel(styles: readonly TextStyle[] | undefined, ds: TokensDoc | nul
   }
   return uniqueIds(rows, (r) => r.key, typeName, warnings);
 }
+// Each style's shadows and blurs as members of the effects type (see the header).
+const EFFECT_SUFFIX: Record<NativeEffect["kind"], string[]> = { drop: [], inner: ["Inner"], blur: ["Blur"], backgroundBlur: ["Background", "Blur"] };
+function effectModel(styles: readonly EffectStyle[] | undefined, ds: TokensDoc | null | undefined, typeName: string, warnings: string[]): NativeEffect[] {
+  const rows: NativeEffect[] = [];
+  for (const s of styles || []) {
+    if (!s || typeof s !== "object" || typeof s.name !== "string" || !segs(s.name).length) continue;
+    const what = `effect style "${s.name}"`;
+    const shadows: NativeShadow[] = [];
+    const blurs: { blur?: number; backgroundBlur?: number } = {};
+    for (const e of Array.isArray(s.effects) ? s.effects : []) {
+      if (!e || typeof e !== "object") continue;
+      if (e.type === "drop_shadow" || e.type === "inner_shadow") {
+        const color = normHex(e.color);
+        if (color === null) { warnings.push(`${what}: a ${e.type.replace("_", " ")} with no readable colour (${JSON.stringify(e.color)}) — left out`); continue; }
+        if (e.blendMode) warnings.push(`${what}: a ${e.type.replace("_", " ")}'s blend mode "${e.blendMode}" has no native token form — written as a normal shadow`);
+        const n = (x: unknown): number => (finite(x) ? x : 0);
+        shadows.push({ color, x: n(e.offset && e.offset.x), y: n(e.offset && e.offset.y), radius: n(e.radius), spread: n(e.spread), inner: e.type === "inner_shadow" });
+        modeBoundNote(`${what} (a ${e.type.replace("_", " ")})`, s.name, e.tokens, ds, warnings);
+      } else if (e.type === "layer_blur" || e.type === "background_blur") {
+        const slot = e.type === "layer_blur" ? "blur" : "backgroundBlur";
+        const label = e.type === "layer_blur" ? "layer blur" : "background blur";
+        if (e.blurType === "progressive") { warnings.push(`${what}: a progressive ${label} has no native token form (a uniform blur would not be it) — left out`); continue; }
+        if (!finite(e.radius)) { warnings.push(`${what}: a ${label} with no radius — left out`); continue; }
+        if (blurs[slot] !== undefined) { warnings.push(`${what}: a second ${label} — the first (${blurs[slot]}) is kept`); continue; }
+        blurs[slot] = e.radius;
+        modeBoundNote(`${what} (a ${label})`, s.name, e.tokens, ds, warnings);
+      } else {
+        warnings.push(`${what}: a ${String(e.type)} effect has no native token form — left out`);
+      }
+    }
+    modeBoundNote("effect style", s.name, s.tokens, ds, warnings);
+    const base = segs(s.name);
+    const add = (row: NativeEffect): void => { rows.push(typeof s.key === "string" ? { ...row, key: s.key } : row); };
+    const drop = shadows.filter((x) => !x.inner), inner = shadows.filter((x) => x.inner);
+    if (drop.length) add({ id: camel([...base, ...EFFECT_SUFFIX.drop]), source: s.name, kind: "drop", shadows: drop });
+    if (inner.length) add({ id: camel([...base, ...EFFECT_SUFFIX.inner]), source: s.name, kind: "inner", shadows: inner });
+    if (blurs.blur !== undefined) add({ id: camel([...base, ...EFFECT_SUFFIX.blur]), source: s.name, kind: "blur", radius: blurs.blur });
+    if (blurs.backgroundBlur !== undefined) add({ id: camel([...base, ...EFFECT_SUFFIX.backgroundBlur]), source: s.name, kind: "backgroundBlur", radius: blurs.backgroundBlur });
+    if (!drop.length && !inner.length && blurs.blur === undefined && blurs.backgroundBlur === undefined) warnings.push(`${what}: no shadow or blur a native file can hold — left out`);
+  }
+  return uniqueIds(rows, (r) => r.key, typeName, warnings);
+}
+/** What a member of the effects type is, for its comment. */
+const EFFECT_LABEL: Record<NativeEffect["kind"], string> = { drop: "drop shadows", inner: "inner shadows", blur: "layer blur", backgroundBlur: "background blur" };
+
 /** The first `<base>`, `<base>2`, … no collection type took. */
 function freeTypeName(base: string, cols: NativeCollection[]): NativeTypeName {
   const taken = new Set(cols.map((c) => c.type));
@@ -395,13 +459,15 @@ function compose(cols: NativeCollection[], styles: NativeStyles, opts?: NativeOp
       "import androidx.compose.ui.text.font.FontWeight", "import androidx.compose.ui.text.style.LineHeightStyle", "import androidx.compose.ui.text.style.TextDecoration"] : []),
     "import androidx.compose.ui.unit.Dp", "import androidx.compose.ui.unit.TextUnit", "import androidx.compose.ui.unit.dp",
     ...(text.length ? ["import androidx.compose.ui.unit.em"] : []), "import androidx.compose.ui.unit.sp"];
+  if (styles.effects.length) L.splice(L.indexOf("import androidx.compose.ui.graphics.Color") + 1, 0, "import androidx.compose.ui.graphics.shadow.Shadow");
+  if (styles.effects.length) L.splice(L.indexOf("import androidx.compose.ui.unit.Dp") + 1, 0, "import androidx.compose.ui.unit.DpOffset");
   // A mode instance is a TOP-LEVEL val named <type><Mode>, so two collections can spell the same one: "Card" with a mode
   // "Tokens A" and "Card tokens" with a mode "A" are both CardTokensTokensA; and Local<type> can be another collection's
   // type ("X" → LocalXTokens, "Local X" → object LocalXTokens). kotlinc rejects either as a conflicting declaration
   // (Swift and Dart keep the instances inside their type). Every top-level name is taken once: the types first (model()
   // keeps them unique), then per collection its Local<type> and each instance; one that is taken gets a counter
   // (CardTokensTokensA2).
-  const top = new Set<string>([...cols.map((c) => c.type), ...(text.length ? [styles.textType] : [])]);
+  const top = new Set<string>([...cols.map((c) => c.type), ...(text.length ? [styles.textType] : []), ...(styles.effects.length ? [styles.effectType] : [])]);
   const claim = (base: string): string => { let name = base; for (let n = 2; top.has(name); n++) name = `${base}${n}`; top.add(name); return name; };
   const topOf = new Map<NativeCollection, { local: string; instances: Map<string, string> }>();
   for (const c of cols) {
@@ -430,7 +496,21 @@ function compose(cols: NativeCollection[], styles: NativeStyles, opts?: NativeOp
       `val ${names.local} = staticCompositionLocalOf { ${inst(c.defaultId)} }`);
   }
   if (text.length) composeTypography(L, text, styles.textType, claim(`Local${styles.textType}`), styles.warnings);
+  if (styles.effects.length) composeEffects(L, styles.effects, styles.effectType);
   return L.join("\n") + "\n";
+}
+function composeEffects(L: string[], effects: NativeEffect[], type: string): void {
+  L.push("", "// Figma effect styles. A shadow is Compose's Shadow (1.9+): Modifier.dropShadow(shape, it) for each drop shadow, before the",
+    "// background; Modifier.innerShadow(shape, it) for each inner one (…Inner), after it. Its radius is Figma's blur radius. A blur",
+    "// (…Blur, …BackgroundBlur) is Figma's value: CSS's blur() takes half of it. Compose has no background blur built in.",
+    `object ${type} {`);
+  effects.forEach((e, i) => {
+    L.push(...(i ? [""] : []), `    // ${commentText(e.source)} — ${EFFECT_LABEL[e.kind]}`);
+    if (!("shadows" in e)) { L.push(`    val ${e.id}: Dp = ${num(e.radius)}.dp`); return; }
+    L.push(`    val ${e.id}: List<Shadow> = listOf(`,
+      ...e.shadows.map((x) => `        Shadow(radius = ${num(x.radius)}.dp, color = Color(${argb(x.color)}), spread = ${num(x.spread)}.dp, offset = DpOffset(${num(x.x)}.dp, ${num(x.y)}.dp)),`), "    )");
+  });
+  L.push("}");
 }
 // The text styles as one class: each Figma family a constructor parameter (Compose loads fonts from the app's resources,
 // never by name), each style a TextStyle member. Lengths in px → sp, in percent of the size → em.
@@ -477,12 +557,16 @@ function swiftModeHint(c: NativeCollection): string {
   return `.${(c.modes.find((m) => m.name !== c.default) || c.modes[0]).id} /* one of: ${ids.map((i) => "." + i).join(", ")} — the app picks */`;
 }
 
+const swiftColor = (raw: unknown): string => {
+  const h = hexOf(raw);
+  const chan = (i: number): string => num(parseInt(h.slice(i, i + 2), 16) / 255);
+  return `Color(.sRGB, red: ${chan(1)}, green: ${chan(3)}, blue: ${chan(5)}, opacity: ${h.length === 9 ? chan(7) : "1"})`;
+};
 function swiftui(cols: NativeCollection[], styles: NativeStyles): string {
   const T: Record<NativeKind, string> = { color: "Color", dimension: "CGFloat", fontSize: "CGFloat", number: "Double", bool: "Bool", string: "String" };
-  const chan = (h: string, i: number): string => num(parseInt(h.slice(i, i + 2), 16) / 255);
   const lit = (k: NativeKind, r: Concrete): string => {
     if (r === FULL) return ".infinity";
-    if (k === "color") { const h = hexOf(r); return `Color(.sRGB, red: ${chan(h, 1)}, green: ${chan(h, 3)}, blue: ${chan(h, 5)}, opacity: ${h.length === 9 ? chan(h, 7) : "1"})`; }
+    if (k === "color") return swiftColor(r);
     return k === "bool" ? bool(r) : k === "string" ? swiftStr(r) : num(r);
   };
   const L = [`// ${HEADER}`, "import SwiftUI"];
@@ -506,7 +590,33 @@ function swiftui(cols: NativeCollection[], styles: NativeStyles): string {
       `    var ${env}: ${c.type} {`, `        get { self[${c.type}Key.self] }`, `        set { self[${c.type}Key.self] = newValue }`, "    }", "}");
   }
   if (styles.text.length) swiftTypography(L, styles.text, styles.textType, styles.warnings);
+  if (styles.effects.length) swiftEffects(L, styles.effects, styles.effectType);
   return L.join("\n") + "\n";
+}
+function swiftEffects(L: string[], effects: NativeEffect[], type: string): void {
+  L.push("", "// Figma effect styles. A ShadowToken keeps Figma's values; `.style` is SwiftUI's ShadowStyle (radius halved, as SwiftUI's",
+    "// shadow radius is about half of Figma's blur): Rectangle().fill(.white.shadow(token.style)). SwiftUI's shadows have no",
+    "// spread — kept here for a shape drawn that much larger. A blur (…Blur, …BackgroundBlur) is Figma's value: CSS's blur() takes half.",
+    "public struct ShadowToken: Sendable, Equatable {",
+    "    public let color: Color", "    /// Figma's blur radius", "    public let radius: CGFloat", "    public let x: CGFloat", "    public let y: CGFloat",
+    "    public let spread: CGFloat", "    public let inner: Bool", "",
+    "    public init(color: Color, radius: CGFloat, x: CGFloat, y: CGFloat, spread: CGFloat, inner: Bool) {",
+    "        self.color = color", "        self.radius = radius", "        self.x = x", "        self.y = y", "        self.spread = spread", "        self.inner = inner", "    }",
+    "}", "",
+    "@available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)",
+    "public extension ShadowToken {",
+    "    var style: ShadowStyle {",
+    "        inner ? .inner(color: color, radius: radius / 2, x: x, y: y) : .drop(color: color, radius: radius / 2, x: x, y: y)",
+    "    }",
+    "}", "",
+    `public enum ${type} {`);
+  for (const e of effects) {
+    L.push(`    /// ${commentText(e.source)} — ${EFFECT_LABEL[e.kind]}`);
+    if (!("shadows" in e)) { L.push(`    public static let ${e.id}: CGFloat = ${num(e.radius)}`); continue; }
+    L.push(`    public static let ${e.id}: [ShadowToken] = [`,
+      ...e.shadows.map((x) => `        ShadowToken(color: ${swiftColor(x.color)}, radius: ${num(x.radius)}, x: ${num(x.x)}, y: ${num(x.y)}, spread: ${num(x.spread)}, inner: ${x.inner}),`), "    ]");
+  }
+  L.push("}");
 }
 // SwiftUI.Font.Weight for a CSS weight: the nearest hundred (SwiftUI has nine; 100 is .thin, 200 .ultraLight as the
 // font files name them — Thin, ExtraLight/UltraLight).
@@ -590,7 +700,7 @@ function flutter(cols: NativeCollection[], styles: NativeStyles): string {
   // constants-only file needs material for Color alone.
   const themed = cols.filter((c) => c.modes.length > 1);
   const needsLerpDouble = themed.some((c) => c.fields.some((f) => f.kind !== "color" && T[f.kind] === "double"));
-  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color")) || styles.text.length > 0;
+  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color")) || styles.text.length > 0 || styles.effects.length > 0;
   const L = [`// ${HEADER}`, "// ignore_for_file: constant_identifier_names",
     ...(needsLerpDouble ? ["import 'dart:ui' show lerpDouble;"] : []), ...(needsLerpDouble && needsMaterial ? [""] : []),
     ...(needsMaterial ? ["import 'package:flutter/material.dart';"] : [])];
@@ -610,7 +720,21 @@ function flutter(cols: NativeCollection[], styles: NativeStyles): string {
       ...c.fields.map((f) => `      ${f.id}: ${lerp(f)},`), "    );", "  }", "}");
   }
   if (styles.text.length) flutterTypography(L, styles.text, styles.textType, styles.warnings);
+  if (styles.effects.length) flutterEffects(L, styles.effects, styles.effectType);
   return L.join("\n") + "\n";
+}
+function flutterEffects(L: string[], effects: NativeEffect[], type: string): void {
+  L.push("", "/// Figma effect styles. A shadow list is BoxDecoration(boxShadow: …); BoxShadow's blurRadius is Figma's radius. An inner",
+    "/// shadow (…Inner) has no BoxShadow form — Flutter has no inset shadow — so that list is its values, for a package or a",
+    "/// CustomPainter. A blur (…Blur, …BackgroundBlur) is Figma's value: ImageFilter.blur's sigma is half of it.",
+    `abstract final class ${type} {`);
+  effects.forEach((e, i) => {
+    L.push(...(i ? [""] : []), `  /// ${commentText(e.source)} — ${EFFECT_LABEL[e.kind]}`);
+    if (!("shadows" in e)) { L.push(`  static const double ${e.id} = ${num(e.radius)};`); return; }
+    L.push(`  static const List<BoxShadow> ${e.id} = [`,
+      ...e.shadows.map((x) => `    BoxShadow(color: Color(${argb(x.color)}), offset: Offset(${num(x.x)}, ${num(x.y)}), blurRadius: ${num(x.radius)}, spreadRadius: ${num(x.spread)}),`), "  ];");
+  });
+  L.push("}");
 }
 // FontWeight.w100 … w900: the nearest hundred.
 const hundred = (w: number): number => Math.min(900, Math.max(100, Math.round(w / 100) * 100));
@@ -662,7 +786,19 @@ function reactNative(cols: NativeCollection[], styles: NativeStyles): string {
     L.push("};");
   }
   if (styles.text.length) rnTypography(L, styles.text, styles.textType, styles.warnings);
+  if (styles.effects.length) rnEffects(L, styles.effects, styles.effectType);
   return L.join("\n") + "\n";
+}
+function rnEffects(L: string[], effects: NativeEffect[], type: string): void {
+  const v = type.charAt(0).toLowerCase() + type.slice(1);
+  L.push("", "/** Figma effect styles. A shadow list is the boxShadow style (React Native 0.76+, New Architecture); blurRadius is Figma's",
+    " *  radius. A blur (…Blur, …BackgroundBlur) is Figma's value: the blur filter takes half of it. */", `export const ${v} = {`);
+  for (const e of effects) {
+    L.push(`  /** ${commentText(e.source)} — ${EFFECT_LABEL[e.kind]} */`);
+    if (!("shadows" in e)) { L.push(`  ${e.id}: ${num(e.radius)},`); continue; }
+    L.push(`  ${e.id}: [${e.shadows.map((x) => `{ offsetX: ${num(x.x)}, offsetY: ${num(x.y)}, blurRadius: ${num(x.radius)}, spreadDistance: ${num(x.spread)}, color: ${str(hexOf(x.color))}${x.inner ? ", inset: true" : ""} }`).join(", ")}],`);
+  }
+  L.push("} as const;");
 }
 // React Native's text style: lengths in dp (a percent of the font size needs the size), fontWeight a string,
 // textTransform for Figma's upper / lower / title case.
@@ -708,7 +844,11 @@ function toNative(designSystem: TokensDoc | null | undefined, platform: unknown,
   const warnings: string[] = [];
   const cols = model(designSystem, warnings, opts);
   const textType = freeTypeName("Typography", cols);
-  const styles: NativeStyles = { text: textModel(opts && opts.textStyles, designSystem, textType, warnings), textType, warnings };
+  const effectType = freeTypeName("Effect", cols);
+  const styles: NativeStyles = {
+    text: textModel(opts && opts.textStyles, designSystem, textType, warnings), textType,
+    effects: effectModel(opts && opts.effectStyles, designSystem, effectType, warnings), effectType, warnings,
+  };
   // Swift's \u{n} names a Unicode scalar, which a lone UTF-16 surrogate is not: swiftStr writes U+FFFD for it — said here
   if (p === "swiftui") for (const c of cols) for (const f of c.fields) if (f.kind === "string") for (const [m, v] of Object.entries(f.values)) {
     if (v !== FULL && LONE_SURROGATE.test(String(v))) warnings.push(`${f.source} (mode ${m}): a lone UTF-16 surrogate has no Swift spelling (\\u{n} takes Unicode scalars only), so it is written as U+FFFD`);

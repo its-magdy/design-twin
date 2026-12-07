@@ -126,3 +126,40 @@ abstract final class TypographyTokens {
     leadingDistribution: TextLeadingDistribution.even,
   );
 }
+
+/// Figma effect styles. A shadow list is BoxDecoration(boxShadow: …); BoxShadow's blurRadius is Figma's radius. An inner
+/// shadow (…Inner) has no BoxShadow form — Flutter has no inset shadow — so that list is its values, for a package or a
+/// CustomPainter. A blur (…Blur, …BackgroundBlur) is Figma's value: ImageFilter.blur's sigma is half of it.
+abstract final class EffectTokens {
+  /// Elevation/Card — drop shadows
+  static const List<BoxShadow> elevationCard = [
+    BoxShadow(color: Color(0x1A000000), offset: Offset(0, 2), blurRadius: 4, spreadRadius: 0),
+    BoxShadow(color: Color(0x26000000), offset: Offset(0, 8), blurRadius: 24, spreadRadius: -4),
+  ];
+
+  /// Elevation/Pressed — drop shadows
+  static const List<BoxShadow> elevationPressed = [
+    BoxShadow(color: Color(0x14000000), offset: Offset(0, -1), blurRadius: 1, spreadRadius: 0),
+  ];
+
+  /// Elevation/Pressed — inner shadows
+  static const List<BoxShadow> elevationPressedInner = [
+    BoxShadow(color: Color(0x3314161A), offset: Offset(0, 1), blurRadius: 2, spreadRadius: 0),
+  ];
+
+  /// Frosted — layer blur
+  static const double frostedBlur = 6;
+
+  /// Frosted — background blur
+  static const double frostedBackgroundBlur = 20;
+
+  /// Elevation Card — drop shadows
+  static const List<BoxShadow> elevationCard_c0ffee00 = [
+    BoxShadow(color: Color(0xFF000000), offset: Offset(1, 1), blurRadius: 0, spreadRadius: 0),
+  ];
+
+  /// Focus ring — drop shadows
+  static const List<BoxShadow> focusRing = [
+    BoxShadow(color: Color(0xFF3D5AFE), offset: Offset(0, 0), blurRadius: 0, spreadRadius: 3),
+  ];
+}

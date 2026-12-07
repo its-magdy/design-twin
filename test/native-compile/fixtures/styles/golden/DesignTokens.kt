@@ -4,6 +4,7 @@ package designtwin.fixtures.styles
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -11,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -129,3 +131,40 @@ class TypographyTokens(
 
 // Provide it once, near the root: CompositionLocalProvider(LocalTypographyTokens provides TypographyTokens(…)) { … }
 val LocalTypographyTokens = staticCompositionLocalOf { TypographyTokens() }
+
+// Figma effect styles. A shadow is Compose's Shadow (1.9+): Modifier.dropShadow(shape, it) for each drop shadow, before the
+// background; Modifier.innerShadow(shape, it) for each inner one (…Inner), after it. Its radius is Figma's blur radius. A blur
+// (…Blur, …BackgroundBlur) is Figma's value: CSS's blur() takes half of it. Compose has no background blur built in.
+object EffectTokens {
+    // Elevation/Card — drop shadows
+    val elevationCard: List<Shadow> = listOf(
+        Shadow(radius = 4.dp, color = Color(0x1A000000), spread = 0.dp, offset = DpOffset(0.dp, 2.dp)),
+        Shadow(radius = 24.dp, color = Color(0x26000000), spread = -4.dp, offset = DpOffset(0.dp, 8.dp)),
+    )
+
+    // Elevation/Pressed — drop shadows
+    val elevationPressed: List<Shadow> = listOf(
+        Shadow(radius = 1.dp, color = Color(0x14000000), spread = 0.dp, offset = DpOffset(0.dp, -1.dp)),
+    )
+
+    // Elevation/Pressed — inner shadows
+    val elevationPressedInner: List<Shadow> = listOf(
+        Shadow(radius = 2.dp, color = Color(0x3314161A), spread = 0.dp, offset = DpOffset(0.dp, 1.dp)),
+    )
+
+    // Frosted — layer blur
+    val frostedBlur: Dp = 6.dp
+
+    // Frosted — background blur
+    val frostedBackgroundBlur: Dp = 20.dp
+
+    // Elevation Card — drop shadows
+    val elevationCard_c0ffee00: List<Shadow> = listOf(
+        Shadow(radius = 0.dp, color = Color(0xFF000000), spread = 0.dp, offset = DpOffset(1.dp, 1.dp)),
+    )
+
+    // Focus ring — drop shadows
+    val focusRing: List<Shadow> = listOf(
+        Shadow(radius = 0.dp, color = Color(0xFF3D5AFE), spread = 3.dp, offset = DpOffset(0.dp, 0.dp)),
+    )
+}

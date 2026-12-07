@@ -107,3 +107,60 @@ public enum TypographyTokens {
     /// Quote · Figma case: title (not a Font property: transform the string)
     public static let quote = TextStyleToken(family: "Source Serif 4", size: 18, weight: .regular, italic: true, lineHeight: 26, tracking: 0)
 }
+
+// Figma effect styles. A ShadowToken keeps Figma's values; `.style` is SwiftUI's ShadowStyle (radius halved, as SwiftUI's
+// shadow radius is about half of Figma's blur): Rectangle().fill(.white.shadow(token.style)). SwiftUI's shadows have no
+// spread — kept here for a shape drawn that much larger. A blur (…Blur, …BackgroundBlur) is Figma's value: CSS's blur() takes half.
+public struct ShadowToken: Sendable, Equatable {
+    public let color: Color
+    /// Figma's blur radius
+    public let radius: CGFloat
+    public let x: CGFloat
+    public let y: CGFloat
+    public let spread: CGFloat
+    public let inner: Bool
+
+    public init(color: Color, radius: CGFloat, x: CGFloat, y: CGFloat, spread: CGFloat, inner: Bool) {
+        self.color = color
+        self.radius = radius
+        self.x = x
+        self.y = y
+        self.spread = spread
+        self.inner = inner
+    }
+}
+
+@available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)
+public extension ShadowToken {
+    var style: ShadowStyle {
+        inner ? .inner(color: color, radius: radius / 2, x: x, y: y) : .drop(color: color, radius: radius / 2, x: x, y: y)
+    }
+}
+
+public enum EffectTokens {
+    /// Elevation/Card — drop shadows
+    public static let elevationCard: [ShadowToken] = [
+        ShadowToken(color: Color(.sRGB, red: 0, green: 0, blue: 0, opacity: 0.102), radius: 4, x: 0, y: 2, spread: 0, inner: false),
+        ShadowToken(color: Color(.sRGB, red: 0, green: 0, blue: 0, opacity: 0.149), radius: 24, x: 0, y: 8, spread: -4, inner: false),
+    ]
+    /// Elevation/Pressed — drop shadows
+    public static let elevationPressed: [ShadowToken] = [
+        ShadowToken(color: Color(.sRGB, red: 0, green: 0, blue: 0, opacity: 0.0784), radius: 1, x: 0, y: -1, spread: 0, inner: false),
+    ]
+    /// Elevation/Pressed — inner shadows
+    public static let elevationPressedInner: [ShadowToken] = [
+        ShadowToken(color: Color(.sRGB, red: 0.0784, green: 0.0863, blue: 0.102, opacity: 0.2), radius: 2, x: 0, y: 1, spread: 0, inner: true),
+    ]
+    /// Frosted — layer blur
+    public static let frostedBlur: CGFloat = 6
+    /// Frosted — background blur
+    public static let frostedBackgroundBlur: CGFloat = 20
+    /// Elevation Card — drop shadows
+    public static let elevationCard_c0ffee00: [ShadowToken] = [
+        ShadowToken(color: Color(.sRGB, red: 0, green: 0, blue: 0, opacity: 1), radius: 0, x: 1, y: 1, spread: 0, inner: false),
+    ]
+    /// Focus ring — drop shadows
+    public static let focusRing: [ShadowToken] = [
+        ShadowToken(color: Color(.sRGB, red: 0.2392, green: 0.3529, blue: 0.9961, opacity: 1), radius: 0, x: 0, y: 0, spread: 3, inner: false),
+    ]
+}
