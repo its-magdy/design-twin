@@ -790,6 +790,8 @@ The generated `tokens.css` / `theme.css` start with a provenance line (`designtw
 variables · sha256 <12>`); `tokens.js <input> --check <file>` exits 0 when the file is current, 1 when the
 input has changed since (stale), 2 when the file has no such line (regenerate once) or names a different source file (pass that one; a design-system `tokens.json` and a library's are told apart by their parent directory) or the command line is wrong (usage errors are 2 there, never 1). `--lookup <hex>`
 (repeatable; `ffbc1c` or a quoted `'#ffbc1c'`) lists the COLOR variables with that exact value, per mode, following aliases.
+With `--native <platform>` it also reads the style files beside the input (`styles.text.json`: each text style
+becomes the platform's text style), and the native file's line adds ` · <n> styles · sha256 <12>` for them.
 
 Scope note: the **design system** (variables, styles, component catalog) always spans the whole
 file. **Frame trees** default to the current page; `--all-pages` walks every page (each screen is

@@ -1,4 +1,4 @@
-// tokens-native.ts — Figma variables → ONE checked-in native token file per platform.
+// tokens-native.ts — Figma variables (and the text styles beside them) → ONE checked-in native token file per platform.
 //
 // Why this exists: tokens.ts emits DTCG + CSS, which is all a web build needs. A native build has
 // nothing else — so the agent would hand-map "color/primary" to a Swift/Kotlin/Dart symbol per screen, and two
@@ -37,8 +37,24 @@
 // does in tokens.css. A COMPOSED colour is folded into one colour literal: the colour half's alpha ×
 // clamp(opacity)/100 (variable-resolve.ts folds it with color.ts composeAlpha — the multiply is an inference,
 // see there), each half resolved through the same alias resolution as a plain colour.
-import type { TokensDoc, Variable } from "./types.ts";
+//
+// Typography. Figma TEXT STYLES (design-system/styles.text.json, opts.textStyles) become one more type per file, each
+// style a member in that platform's own text-style shape:
+//   compose       TextStyle (androidx.compose.ui.text). Compose loads a font from the app's resources, never by family
+//                 name, so each Figma family is a constructor parameter of the class (FontFamily.Default until the app
+//                 passes its own). Line height and letter spacing in px → sp, in percent of the font size → em (both
+//                 scale with the font, as Figma's do); half-leading as Figma draws it: LineHeightStyle(Center, None).
+//   swiftui       a TextStyleToken struct (family, size, weight, italic, line height, tracking) with its `font`, and a
+//                 View.textStyle(_:) modifier — SwiftUI's Font holds no line height or letter spacing, so they ride beside it.
+//   flutter       TextStyle (painting). `height` is a multiple of the font size; leadingDistribution even = Figma's half-leading.
+//   react-native  a text style object (fontFamily, fontSize, fontWeight as a string, lineHeight / letterSpacing in dp).
+// Weight is the number Figma's style name stands for (verify-shared.ts fontWeightOf: "Semi Bold Italic" → 600, italic);
+// a name it cannot read is left out with a warning. A percent length needs the size to become points on the platforms
+// that have no em unit — without a size it is left out with a warning, never guessed. A style's value bound to a
+// variable of a multi-mode collection is the one mode Figma exported, said in a warning (a constant cannot follow a mode).
+import type { LengthSpec, TextStyle, TokensDoc, Variable } from "./types.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
+import { fontWeightOf } from "./verify-shared.ts";
 
 // Names, aliases and classes must agree with the DTCG/CSS output, so they come from the same readers
 // tokens.ts uses (tokens-core.ts, variable-class.ts, variable-resolve.ts).
@@ -52,6 +68,8 @@ import { disambiguated, keyTag, nativeIdentifier } from "./token-naming.ts";
 export interface NativeOpts extends UnitOpts {
   /** Kotlin package of the Compose file (default `design.tokens`). */
   package?: string;
+  /** Figma text styles (design-system/styles.text.json `styles`): each becomes a member of the file's typography type. */
+  textStyles?: readonly TextStyle[];
 }
 
 type NativeKind = "color" | "bool" | "string" | "fontSize" | "dimension" | "number";
@@ -63,7 +81,20 @@ interface NativeField { id: string; kind: NativeKind; source: string; values: Re
 type NativeTypeName = `${string}Tokens` | `${string}Tokens${number}`;
 interface NativeCollection { name: string; type: NativeTypeName; modes: [NativeMode, ...NativeMode[]]; default: string; defaultId: string; fields: NativeField[] }
 interface Candidate { v: Variable; kind: NativeKind; values: Record<string, Concrete>; id: string; final?: string }
-type Emit = (cols: NativeCollection[], opts?: NativeOpts) => string;
+/** A length as Figma gives it: points, or a percentage of the font size. */
+type Len = { px: number } | { pct: number };
+/** One text style, read once for every platform (each converts what it needs, see the header). */
+interface NativeText {
+  id: string; source: string;
+  family?: string; size?: number; weight?: number; italic: boolean;
+  lineHeight?: Len; letterSpacing?: Len;
+  /** Figma's text case (upper, lower, title, small_caps…) — no platform text style holds it; said in the member's comment */
+  textCase?: string;
+  decoration?: "underline" | "strikethrough";
+}
+/** What the files carry beside the variable collections, and the warnings the emitters add (one list with toNative's). */
+interface NativeStyles { text: NativeText[]; textType: NativeTypeName; warnings: string[] }
+type Emit = (cols: NativeCollection[], styles: NativeStyles, opts?: NativeOpts) => string;
 export interface NativeFile { file: string; text: string; warnings: string[] }
 
 // Figma's "fully rounded" corner exports as 1e9 (see isSentinel in variable-class.ts). A field holding it is
@@ -220,6 +251,88 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
   return out;
 }
 
+// ------------------------------------------------------------------------------------ styles
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+/** A Figma LengthSpec as a Len; undefined for `auto`, a missing value or an unknown unit (the platform's own then). */
+function lenOf(spec: LengthSpec | undefined): Len | undefined {
+  if (!spec || typeof spec !== "object" || !finite(spec.value)) return undefined;
+  return spec.unit === "px" ? { px: spec.value } : spec.unit === "percent" ? { pct: spec.value } : undefined;
+}
+/** A Len in points: a percentage is of the font size, so it needs one (null without). */
+const lenPx = (l: Len, size: number | undefined): number | null => "px" in l ? l.px : size === undefined ? null : size * l.pct / 100;
+/** Each row's identifier, unique within its type: a later row on a taken one gets its key tag (as a colliding variable
+ *  does), else a counter — said in a warning naming both. */
+function uniqueIds<R extends { id: string; source: string }>(rows: R[], keyOf: (r: R) => unknown, typeName: string, warnings: string[], taken: Set<string> = new Set()): R[] {
+  const first = new Map<string, R>();
+  for (const r of rows) {
+    if (!taken.has(r.id)) { taken.add(r.id); first.set(r.id, r); continue; }
+    const was = r.id, t = keyTag(keyOf(r));
+    const base = t ? disambiguated(was, t, "native") : was;
+    let next = t ? base : `${was}2`;
+    for (let n = 2; taken.has(next); n++) next = `${base}${n}`;
+    taken.add(next);
+    r.id = next;
+    const other = first.get(was);
+    warnings.push(`${other ? `"${other.source}" and ` : ""}"${r.source}" both spell "${was}" in ${typeName}: the later one is "${next}"`);
+  }
+  return rows;
+}
+// A style's `tokens` (its bound variables, by field) naming a variable of a multi-mode collection: the style's value is
+// the one mode Figma exported, and a native constant cannot follow the others.
+function modeBoundNote(what: string, name: string, tokens: unknown, ds: TokensDoc | null | undefined, warnings: string[]): void {
+  if (!tokens || typeof tokens !== "object") return;
+  const multi = new Set((ds && ds.collections || []).filter((c) => (c.modes || []).length > 1).map((c) => c.name));
+  const byName = new Map<string, Variable[]>();
+  for (const v of (ds && ds.variables) || []) { const l = byName.get(v.name); if (l) l.push(v); else byName.set(v.name, [v]); }
+  const fields: string[] = [];
+  for (const [field, bound] of Object.entries(tokens)) {
+    const names = (Array.isArray(bound) ? bound : [bound]).map(String);
+    const themed = names.filter((n) => (byName.get(n) || []).some((v) => (v.collection !== undefined && multi.has(v.collection)) || (v.extensions || []).length > 0));
+    if (themed.length) fields.push(`${field} → ${themed.join(", ")}`);
+  }
+  if (fields.length) warnings.push(`${what} "${name}": bound to a variable with more than one mode (${fields.join("; ")}) — the native value is the one mode Figma exported; a mode switch does not change it`);
+}
+// Figma's family for Apple's system font: written as the platform's own font (no family), since none of SwiftUI, Flutter
+// or React Native loads it by this name; Compose keeps it as a family parameter the app fills.
+const APPLE_SYSTEM_FAMILY = /^\.?SF (Pro|Compact)( (Text|Display))?$/i;
+const systemNote = (t: NativeText): string => t.family !== undefined && APPLE_SYSTEM_FAMILY.test(t.family) ? ` · "${commentText(t.family)}" is the system font: no family` : "";
+function textModel(styles: readonly TextStyle[] | undefined, ds: TokensDoc | null | undefined, typeName: string, warnings: string[]): NativeText[] {
+  const rows: Array<NativeText & { key?: string }> = [];
+  for (const s of styles || []) {
+    if (!s || typeof s !== "object" || typeof s.name !== "string" || !segs(s.name).length) continue;
+    const t: NativeText & { key?: string } = { id: camel(segs(s.name)), source: s.name, italic: false };
+    if (typeof s.key === "string") t.key = s.key;
+    if (typeof s.font === "string" && s.font.trim()) t.family = s.font;
+    if (finite(s.size) && s.size > 0) t.size = s.size;
+    else if (s.size !== undefined) warnings.push(`text style "${s.name}": font size ${JSON.stringify(s.size)} is not a positive number — left out`);
+    if (typeof s.weight === "string" && s.weight.trim()) {
+      const w = fontWeightOf({ weight: s.weight });
+      if (w === null) warnings.push(`text style "${s.name}": font style "${s.weight}" names no weight this emitter can read — written without one (the platform's regular)`);
+      else t.weight = w;
+      t.italic = /italic|oblique/i.test(s.weight);
+    }
+    const lh = lenOf(s.lineHeight), ls = lenOf(s.letterSpacing);
+    if (lh) t.lineHeight = lh;
+    if (ls) t.letterSpacing = ls;
+    if (typeof s.case === "string" && s.case) t.textCase = s.case;
+    if (s.decoration === "underline" || s.decoration === "strikethrough") t.decoration = s.decoration;
+    modeBoundNote("text style", s.name, s.tokens, ds, warnings);
+    rows.push(t);
+  }
+  return uniqueIds(rows, (r) => r.key, typeName, warnings);
+}
+/** The first `<base>`, `<base>2`, … no collection type took. */
+function freeTypeName(base: string, cols: NativeCollection[]): NativeTypeName {
+  const taken = new Set(cols.map((c) => c.type));
+  let name: NativeTypeName = `${base}Tokens`;
+  for (let n = 2; taken.has(name); n++) name = `${base}Tokens${n}`;
+  return name;
+}
+/** A comment's note for what a platform's text style cannot hold. */
+const caseNote = (t: NativeText, how: string): string => t.textCase && !smallCaps(t).length ? ` · Figma case: ${t.textCase} (${how})` : "";
+/** Figma's small caps as OpenType features: smcp (lower case → small caps), and c2sc too when capitals are forced. */
+const smallCaps = (t: NativeText): string[] => t.textCase === "small_caps" ? ["smcp"] : t.textCase === "small_caps_forced" ? ["smcp", "c2sc"] : [];
+
 const num = (raw: unknown): string => { const n = Number(raw); return Number.isFinite(n) ? String(Math.round(n * 10000) / 10000) : "0"; };
 const str = (raw: unknown): string => JSON.stringify(String(raw));
 const hex4 = (c: number): string => c.toString(16).padStart(4, "0");
@@ -272,19 +385,23 @@ const valueIn = (f: NativeField, mode: string): Concrete => { const r = f.values
 const HEADER = "GENERATED by Design Twin (tokens.js --native) from design-system/tokens.json — do not edit by hand; re-run after a token pull.";
 
 // ------------------------------------------------------------------------------------ compose
-function compose(cols: NativeCollection[], opts?: NativeOpts): string {
+function compose(cols: NativeCollection[], styles: NativeStyles, opts?: NativeOpts): string {
   const T: Record<NativeKind, string> = { color: "Color", dimension: "Dp", fontSize: "TextUnit", number: "Float", bool: "Boolean", string: "String" };
   const lit = (k: NativeKind, r: Concrete): string => r === FULL ? (k === "fontSize" ? "9999.sp" : k === "number" ? "9999f" : "9999.dp /* Figma 'fully rounded' — use CircleShape */") : k === "color" ? `Color(${argb(r)})` : k === "dimension" ? `${num(r)}.dp` : k === "fontSize" ? `${num(r)}.sp` : k === "number" ? `${num(r)}f` : k === "bool" ? bool(r) : kotlinStr(r);
+  const text = styles.text;
   const L = [`// ${HEADER}`, `package ${(opts && opts.package) || "design.tokens"}`, "",
     "import androidx.compose.runtime.Immutable", "import androidx.compose.runtime.staticCompositionLocalOf", "import androidx.compose.ui.graphics.Color",
-    "import androidx.compose.ui.unit.Dp", "import androidx.compose.ui.unit.TextUnit", "import androidx.compose.ui.unit.dp", "import androidx.compose.ui.unit.sp"];
+    ...(text.length ? ["import androidx.compose.ui.text.TextStyle", "import androidx.compose.ui.text.font.FontFamily", "import androidx.compose.ui.text.font.FontStyle",
+      "import androidx.compose.ui.text.font.FontWeight", "import androidx.compose.ui.text.style.LineHeightStyle", "import androidx.compose.ui.text.style.TextDecoration"] : []),
+    "import androidx.compose.ui.unit.Dp", "import androidx.compose.ui.unit.TextUnit", "import androidx.compose.ui.unit.dp",
+    ...(text.length ? ["import androidx.compose.ui.unit.em"] : []), "import androidx.compose.ui.unit.sp"];
   // A mode instance is a TOP-LEVEL val named <type><Mode>, so two collections can spell the same one: "Card" with a mode
   // "Tokens A" and "Card tokens" with a mode "A" are both CardTokensTokensA; and Local<type> can be another collection's
   // type ("X" → LocalXTokens, "Local X" → object LocalXTokens). kotlinc rejects either as a conflicting declaration
   // (Swift and Dart keep the instances inside their type). Every top-level name is taken once: the types first (model()
   // keeps them unique), then per collection its Local<type> and each instance; one that is taken gets a counter
   // (CardTokensTokensA2).
-  const top = new Set<string>(cols.map((c) => c.type));
+  const top = new Set<string>([...cols.map((c) => c.type), ...(text.length ? [styles.textType] : [])]);
   const claim = (base: string): string => { let name = base; for (let n = 2; top.has(name); n++) name = `${base}${n}`; top.add(name); return name; };
   const topOf = new Map<NativeCollection, { local: string; instances: Map<string, string> }>();
   for (const c of cols) {
@@ -312,7 +429,43 @@ function compose(cols: NativeCollection[], opts?: NativeOpts): string {
     L.push("", `// Provide the active mode once, near the root: CompositionLocalProvider(${names.local} provides ${inst(active.id)}) { … }`,
       `val ${names.local} = staticCompositionLocalOf { ${inst(c.defaultId)} }`);
   }
+  if (text.length) composeTypography(L, text, styles.textType, claim(`Local${styles.textType}`), styles.warnings);
   return L.join("\n") + "\n";
+}
+// The text styles as one class: each Figma family a constructor parameter (Compose loads fonts from the app's resources,
+// never by name), each style a TextStyle member. Lengths in px → sp, in percent of the size → em.
+function composeTypography(L: string[], text: NativeText[], type: string, local: string, warnings: string[]): void {
+  const famIds = new Map<string, string>();
+  const taken = new Set(text.map((t) => t.id));
+  for (const t of text) {
+    if (t.family === undefined || famIds.has(t.family)) continue;
+    let id = camel([t.family, "Family"]);
+    for (let n = 2, base = id; taken.has(id); n++) id = `${base}${n}`;
+    taken.add(id);
+    famIds.set(t.family, id);
+  }
+  const len = (l: Len): string => "px" in l ? `${num(l.px)}.sp` : `${num(l.pct / 100)}.em`;
+  const [firstFam] = famIds.values();
+  L.push("", ...(firstFam === undefined ? ["// Figma text styles (none names a family: the platform font)."] : [
+    "// Figma text styles. Compose loads a font from the app's resources (res/font, downloadable fonts), never by family name,",
+    `// so each family is a parameter — ${type}(${firstFam} = FontFamily(Font(R.font.…), …)); FontFamily.Default until the app passes one.`]),
+  "@Immutable", `class ${type}(`, ...[...famIds].map(([name, id]) => `    val ${id}: FontFamily = FontFamily.Default, // ${commentText(name)}`), ") {");
+  text.forEach((t, i) => {
+    const args: string[] = [];
+    const famId = t.family === undefined ? undefined : famIds.get(t.family);
+    if (famId !== undefined) args.push(`fontFamily = ${famId}`);
+    if (t.weight !== undefined) args.push(`fontWeight = FontWeight(${Math.round(t.weight)})`);
+    if (t.italic) args.push("fontStyle = FontStyle.Italic");
+    if (t.size !== undefined) args.push(`fontSize = ${num(t.size)}.sp`);
+    if (t.lineHeight) args.push(`lineHeight = ${len(t.lineHeight)}`, "lineHeightStyle = LineHeightStyle(alignment = LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.None)");
+    if (t.letterSpacing) args.push(`letterSpacing = ${len(t.letterSpacing)}`);
+    if (t.decoration) args.push(`textDecoration = TextDecoration.${t.decoration === "underline" ? "Underline" : "LineThrough"}`);
+    if (smallCaps(t).length) args.push(`fontFeatureSettings = ${kotlinStr(smallCaps(t).join(", "))}`);
+    if (!args.length) warnings.push(`text style "${t.source}": no value Compose's TextStyle holds — written as TextStyle()`);
+    L.push(...(i ? [""] : []), `    // ${commentText(t.source)}${caseNote(t, "not a TextStyle field: transform the string")}`,
+      `    val ${t.id}: TextStyle = TextStyle(`, ...args.map((a) => `        ${a},`), "    )");
+  });
+  L.push("}", "", `// Provide it once, near the root: CompositionLocalProvider(${local} provides ${type}(…)) { … }`, `val ${local} = staticCompositionLocalOf { ${type}() }`);
 }
 
 // ------------------------------------------------------------------------------------ swiftui
@@ -324,7 +477,7 @@ function swiftModeHint(c: NativeCollection): string {
   return `.${(c.modes.find((m) => m.name !== c.default) || c.modes[0]).id} /* one of: ${ids.map((i) => "." + i).join(", ")} — the app picks */`;
 }
 
-function swiftui(cols: NativeCollection[]): string {
+function swiftui(cols: NativeCollection[], styles: NativeStyles): string {
   const T: Record<NativeKind, string> = { color: "Color", dimension: "CGFloat", fontSize: "CGFloat", number: "Double", bool: "Bool", string: "String" };
   const chan = (h: string, i: number): string => num(parseInt(h.slice(i, i + 2), 16) / 255);
   const lit = (k: NativeKind, r: Concrete): string => {
@@ -352,11 +505,81 @@ function swiftui(cols: NativeCollection[]): string {
       "public extension EnvironmentValues {", `    // Set once near the root: .environment(\\.${env}, ${swiftModeHint(c)}); read with @Environment(\\.${env}).`,
       `    var ${env}: ${c.type} {`, `        get { self[${c.type}Key.self] }`, `        set { self[${c.type}Key.self] = newValue }`, "    }", "}");
   }
+  if (styles.text.length) swiftTypography(L, styles.text, styles.textType, styles.warnings);
   return L.join("\n") + "\n";
+}
+// SwiftUI.Font.Weight for a CSS weight: the nearest hundred (SwiftUI has nine; 100 is .thin, 200 .ultraLight as the
+// font files name them — Thin, ExtraLight/UltraLight).
+const SWIFT_WEIGHTS = ["thin", "ultraLight", "light", "regular", "medium", "semibold", "bold", "heavy", "black"];
+const swiftWeight = (w: number): string => SWIFT_WEIGHTS[Math.min(8, Math.max(0, Math.round(w / 100) - 1))] ?? "regular";
+// SwiftUI's Font holds the face and size only; line height and tracking are View modifiers. So a style is a struct of
+// all of it, and .textStyle(_:) applies the three. Line height becomes lineSpacing — the space SwiftUI adds BETWEEN
+// lines — measured against the font's own line height (UIKit / AppKit metrics). The support types are emitted only
+// with the styles, so a file without any stays SwiftUI-only.
+function swiftTypography(L: string[], text: NativeText[], type: string, warnings: string[]): void {
+  const rows: string[] = [];
+  for (const t of text) {
+    if (t.size === undefined) { warnings.push(`text style "${t.source}": no font size — SwiftUI's Font needs one, so it is left out of the Swift file`); continue; }
+    const size = t.size;
+    const pts = (l: Len | undefined): string | null => l === undefined ? null : num("px" in l ? l.px : size * l.pct / 100);
+    const family = t.family === undefined || APPLE_SYSTEM_FAMILY.test(t.family) ? "nil" : swiftStr(t.family);
+    const lh = pts(t.lineHeight), ls = pts(t.letterSpacing);
+    const notes = `${systemNote(t)}${t.decoration ? ` · Figma decoration: ${t.decoration} (apply .${t.decoration === "underline" ? "underline" : "strikethrough"}())` : ""}${t.textCase === "upper" || t.textCase === "lower" ? ` · Figma case: ${t.textCase} (apply .textCase(.${t.textCase}case))` : caseNote(t, "not a Font property: transform the string")}${smallCaps(t).length ? ` · Figma case: ${t.textCase} (apply .font(style.font.smallCaps()${smallCaps(t).length > 1 ? ".uppercaseSmallCaps()" : ""}))` : ""}`;
+    rows.push(`    /// ${commentText(t.source)}${notes}`,
+      `    public static let ${t.id} = TextStyleToken(family: ${family}, size: ${num(size)}, weight: .${swiftWeight(t.weight ?? 400)}, italic: ${t.italic}, lineHeight: ${lh ?? "nil"}, tracking: ${ls ?? "0"})`);
+  }
+  if (!rows.length) return;
+  L.splice(L.indexOf("import SwiftUI") + 1, 0, "#if canImport(UIKit)", "import UIKit", "#elseif canImport(AppKit)", "import AppKit", "#endif");
+  L.push("", "// Figma text styles. SwiftUI's Font holds the face and size; line height and letter spacing are separate modifiers,",
+    "// so each style is a TextStyleToken and Text(…).textStyle(_:) applies all three. A family must be registered with the app",
+    "// (UIAppFonts / ATSApplicationFontsPath); nil is the system font.",
+    "public struct TextStyleToken: Sendable, Equatable {",
+    "    public let family: String?",
+    "    public let size: CGFloat",
+    "    public let weight: Font.Weight",
+    "    public let italic: Bool",
+    "    /// Figma's line height in points; nil is the font's own (Figma \"Auto\")",
+    "    public let lineHeight: CGFloat?",
+    "    /// letter spacing in points",
+    "    public let tracking: CGFloat",
+    "",
+    "    public init(family: String?, size: CGFloat, weight: Font.Weight, italic: Bool, lineHeight: CGFloat?, tracking: CGFloat) {",
+    "        self.family = family", "        self.size = size", "        self.weight = weight", "        self.italic = italic",
+    "        self.lineHeight = lineHeight", "        self.tracking = tracking", "    }",
+    "",
+    "    public var font: Font {",
+    "        let base = family.map { Font.custom($0, size: size) } ?? Font.system(size: size)",
+    "        return italic ? base.weight(weight).italic() : base.weight(weight)",
+    "    }",
+    "",
+    "    /// What .lineSpacing adds between lines so each is `lineHeight` tall: the gap over the font's own line height.",
+    "    public var lineSpacing: CGFloat {",
+    "        guard let lineHeight else { return 0 }",
+    "        #if canImport(UIKit)",
+    "        let natural = (family.flatMap { UIFont(name: $0, size: size) } ?? UIFont.systemFont(ofSize: size)).lineHeight",
+    "        #elseif canImport(AppKit)",
+    "        let f = family.flatMap { NSFont(name: $0, size: size) } ?? NSFont.systemFont(ofSize: size)",
+    "        let natural = f.ascender - f.descender + f.leading",
+    "        #else",
+    "        let natural = lineHeight // no font metrics to measure against: no extra spacing",
+    "        #endif",
+    "        return max(0, lineHeight - natural)",
+    "    }",
+    "}",
+    "",
+    "@available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)",
+    "public extension View {",
+    "    /// A Figma text style: its font, tracking and line spacing.",
+    "    func textStyle(_ style: TextStyleToken) -> some View {",
+    "        font(style.font).tracking(style.tracking).lineSpacing(style.lineSpacing)",
+    "    }",
+    "}",
+    "",
+    `public enum ${type} {`, ...rows, "}");
 }
 
 // ------------------------------------------------------------------------------------ flutter
-function flutter(cols: NativeCollection[]): string {
+function flutter(cols: NativeCollection[], styles: NativeStyles): string {
   const T: Record<NativeKind, string> = { color: "Color", dimension: "double", fontSize: "double", number: "double", bool: "bool", string: "String" };
   const lit = (k: NativeKind, r: Concrete): string => r === FULL ? "double.infinity" : k === "color" ? `Color(${argb(r)})` : k === "bool" ? bool(r) : k === "string" ? dartStr(r) : num(r);
   // `this.` on the field: lerp's parameters are `other` and `t`, so a token named either would otherwise read the
@@ -367,7 +590,7 @@ function flutter(cols: NativeCollection[]): string {
   // constants-only file needs material for Color alone.
   const themed = cols.filter((c) => c.modes.length > 1);
   const needsLerpDouble = themed.some((c) => c.fields.some((f) => f.kind !== "color" && T[f.kind] === "double"));
-  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color"));
+  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color")) || styles.text.length > 0;
   const L = [`// ${HEADER}`, "// ignore_for_file: constant_identifier_names",
     ...(needsLerpDouble ? ["import 'dart:ui' show lerpDouble;"] : []), ...(needsLerpDouble && needsMaterial ? [""] : []),
     ...(needsMaterial ? ["import 'package:flutter/material.dart';"] : [])];
@@ -386,11 +609,42 @@ function flutter(cols: NativeCollection[]): string {
       `  ${c.type} lerp(ThemeExtension<${c.type}>? other, double t) {`, `    if (other is! ${c.type}) return this;`, `    return ${c.type}(`,
       ...c.fields.map((f) => `      ${f.id}: ${lerp(f)},`), "    );", "  }", "}");
   }
+  if (styles.text.length) flutterTypography(L, styles.text, styles.textType, styles.warnings);
   return L.join("\n") + "\n";
+}
+// FontWeight.w100 … w900: the nearest hundred.
+const hundred = (w: number): number => Math.min(900, Math.max(100, Math.round(w / 100) * 100));
+// Flutter's `height` is a multiple of the font size and its letterSpacing is in logical pixels; leadingDistribution
+// even splits the extra line height above and below the text, as Figma does.
+function flutterTypography(L: string[], text: NativeText[], type: string, warnings: string[]): void {
+  L.push("", "/// Figma text styles. A family is the name declared under `fonts:` in pubspec.yaml.", `abstract final class ${type} {`);
+  text.forEach((t, i) => {
+    const args: string[] = [];
+    if (t.family !== undefined && !APPLE_SYSTEM_FAMILY.test(t.family)) args.push(`fontFamily: ${dartStr(t.family)}`);
+    if (t.size !== undefined) args.push(`fontSize: ${num(t.size)}`);
+    if (t.weight !== undefined) args.push(`fontWeight: FontWeight.w${hundred(t.weight)}`);
+    if (t.italic) args.push("fontStyle: FontStyle.italic");
+    if (t.lineHeight) {
+      const lh = t.lineHeight;
+      const height = "pct" in lh ? lh.pct / 100 : t.size === undefined ? null : lh.px / t.size;
+      if (height === null) warnings.push(`text style "${t.source}": a line height in px has no Flutter \`height\` (a multiple of the font size) without a font size — left out of the Dart file`);
+      else args.push(`height: ${num(height)}`, "leadingDistribution: TextLeadingDistribution.even");
+    }
+    if (t.letterSpacing) {
+      const ls = lenPx(t.letterSpacing, t.size);
+      if (ls === null) warnings.push(`text style "${t.source}": a percent letter spacing has no logical-pixel value without a font size — left out of the Dart file`);
+      else args.push(`letterSpacing: ${num(ls)}`);
+    }
+    if (t.decoration) args.push(`decoration: TextDecoration.${t.decoration === "underline" ? "underline" : "lineThrough"}`);
+    if (smallCaps(t).length) args.push(`fontFeatures: [${smallCaps(t).map((x) => `FontFeature.enable(${dartStr(x)})`).join(", ")}]`);
+    L.push(...(i ? [""] : []), `  /// ${commentText(t.source)}${systemNote(t)}${caseNote(t, "not a TextStyle field: transform the string")}`,
+      `  static const TextStyle ${t.id} = TextStyle(`, ...args.map((a) => `    ${a},`), "  );");
+  });
+  L.push("}");
 }
 
 // ------------------------------------------------------------------------------------ react-native
-function reactNative(cols: NativeCollection[]): string {
+function reactNative(cols: NativeCollection[], styles: NativeStyles): string {
   const T: Record<NativeKind, string> = { color: "string", dimension: "number", fontSize: "number", number: "number", bool: "boolean", string: "string" };
   const lit = (k: NativeKind, r: Concrete): string => r === FULL ? "9999" : k === "color" ? str(hexOf(r)) : k === "bool" ? bool(r) : k === "string" ? str(r) : num(r);
   const L = [`// ${HEADER}`, "// Numbers are density-independent units, as React Native styles expect. Pick a mode with useColorScheme()."];
@@ -407,7 +661,36 @@ function reactNative(cols: NativeCollection[]): string {
     for (const m of c.modes) L.push(`  ${m.id}: {`, ...c.fields.map((f) => `    ${f.id}: ${lit(f.kind, valueIn(f, m.name))},`), "  },");
     L.push("};");
   }
+  if (styles.text.length) rnTypography(L, styles.text, styles.textType, styles.warnings);
   return L.join("\n") + "\n";
+}
+// React Native's text style: lengths in dp (a percent of the font size needs the size), fontWeight a string,
+// textTransform for Figma's upper / lower / title case.
+const RN_CASE = new Map([["upper", "uppercase"], ["lower", "lowercase"], ["title", "capitalize"]]);
+function rnTypography(L: string[], text: NativeText[], type: string, warnings: string[]): void {
+  const v = type.charAt(0).toLowerCase() + type.slice(1);
+  L.push("", "/** Figma text styles, as React Native text style objects. A family is the font's name as linked into the app. */", `export const ${v} = {`);
+  for (const t of text) {
+    const props: string[] = [];
+    if (t.family !== undefined && !APPLE_SYSTEM_FAMILY.test(t.family)) props.push(`fontFamily: ${str(t.family)}`);
+    if (t.size !== undefined) props.push(`fontSize: ${num(t.size)}`);
+    if (t.weight !== undefined) props.push(`fontWeight: "${hundred(t.weight)}"`);
+    if (t.italic) props.push(`fontStyle: "italic"`);
+    for (const [what, prop, l] of [["line height", "lineHeight", t.lineHeight], ["letter spacing", "letterSpacing", t.letterSpacing]] as const) {
+      if (!l) continue;
+      const px = lenPx(l, t.size);
+      if (px === null) warnings.push(`text style "${t.source}": a percent ${what} has no dp value without a font size — left out of the React Native file`);
+      else props.push(`${prop}: ${num(px)}`);
+    }
+    if (t.decoration) props.push(`textDecorationLine: "${t.decoration === "underline" ? "underline" : "line-through"}"`);
+    const tc = t.textCase === undefined ? undefined : RN_CASE.get(t.textCase);
+    if (tc !== undefined) props.push(`textTransform: "${tc}"`);
+    // fontVariant small-caps is smcp; React Native has no c2sc, so forced small caps stays lower case → small caps only
+    if (smallCaps(t).length) props.push(`fontVariant: ["small-caps"]`);
+    const forced = t.textCase === "small_caps_forced" ? " · Figma case: small_caps_forced (React Native has no capitals-to-small-caps variant: capitals stay capitals)" : "";
+    L.push(`  /** ${commentText(t.source)}${systemNote(t)}${tc === undefined ? caseNote(t, "no textTransform for it") : ""}${forced} */`, `  ${t.id}: { ${props.join(", ")} },`);
+  }
+  L.push("} as const;");
 }
 
 const EMIT: Record<string, Emit> = { compose, swiftui, flutter, "react-native": reactNative };
@@ -424,6 +707,8 @@ function toNative(designSystem: TokensDoc | null | undefined, platform: unknown,
   if (!p) throw new Error(`unknown native platform "${String(platform)}" — use one of: ${Object.keys(PLATFORMS).join(", ")}`);
   const warnings: string[] = [];
   const cols = model(designSystem, warnings, opts);
+  const textType = freeTypeName("Typography", cols);
+  const styles: NativeStyles = { text: textModel(opts && opts.textStyles, designSystem, textType, warnings), textType, warnings };
   // Swift's \u{n} names a Unicode scalar, which a lone UTF-16 surrogate is not: swiftStr writes U+FFFD for it — said here
   if (p === "swiftui") for (const c of cols) for (const f of c.fields) if (f.kind === "string") for (const [m, v] of Object.entries(f.values)) {
     if (v !== FULL && LONE_SURROGATE.test(String(v))) warnings.push(`${f.source} (mode ${m}): a lone UTF-16 surrogate has no Swift spelling (\\u{n} takes Unicode scalars only), so it is written as U+FFFD`);
@@ -432,7 +717,7 @@ function toNative(designSystem: TokensDoc | null | undefined, platform: unknown,
   // inherited ones), so this never fires
   const target = PLATFORMS[p], emit = EMIT[p];
   if (target === undefined || emit === undefined) throw new Error(`tokens-native: platform "${p}" has no emitter`);
-  return { file: target.file, text: emit(cols, opts), warnings };
+  return { file: target.file, text: emit(cols, styles, opts), warnings };
 }
 
 export { toNative, platformOf, PLATFORMS };

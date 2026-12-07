@@ -11,6 +11,11 @@ list of merged PRs.
 
 ### Added
 
+- Native token files (`tokens.js --native`) now carry the design system's text styles: `tokens.js` reads
+  `styles.text.json` beside the `tokens.json` it is given and writes each style as the platform's own text style in a
+  `TypographyTokens` type — a Compose `TextStyle` (each Figma family a `FontFamily` parameter the app fills), a SwiftUI
+  `TextStyleToken` with a `.textStyle(_:)` modifier (font, tracking, line spacing), a Flutter `TextStyle`, a React
+  Native style object. The file's source line also hashes the style files, so `--check` notices a changed style.
 - Skill evals for `design-in-figma`, `extract`, `audit-design`, `verify` and `sync-design` (`claude-plugin/skills/*/evals/`),
   in the same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes
   the traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is

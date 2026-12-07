@@ -1,0 +1,138 @@
+// test/tokens-native-styles.test.ts — what tokens-native.ts writes beside the variable collections: the text styles
+// (each platform's text-style type).
+//
+// Goldens: test/native-compile/fixtures/styles/ (an invented catalog + the style files beside it, the same input the
+// native-compile workflow puts through kotlinc and dart analyze) → golden/<platform file>, byte for byte.
+// DT_UPDATE_GOLDEN=1 rewrites them; read the diff before committing one.
+import fs from "node:fs";
+import path from "node:path";
+import { toNative } from "../design-to-code/tokens-native.ts";
+import { isTextStylesDoc, isTokensDoc } from "../design-to-code/doc-guards.ts";
+import { readJsonOrNull } from "../bridge/src/read-json.ts";
+import type { TextStyle, TokensDoc } from "../design-to-code/types.ts";
+import { check, report } from "./assert.ts";
+import { tokens } from "./fixtures.ts";
+
+const FIX = path.join(import.meta.dirname, "native-compile", "fixtures", "styles");
+const GOLDEN = path.join(FIX, "golden");
+const PLATFORMS = ["compose", "swiftui", "flutter", "react-native"] as const;
+const ds = readJsonOrNull(path.join(FIX, "tokens.json"), isTokensDoc);
+const textDoc = readJsonOrNull(path.join(FIX, "styles.text.json"), isTextStylesDoc);
+if (!ds || !textDoc) throw new Error("fixture unreadable: test/native-compile/fixtures/styles/");
+const textStyles = textDoc.styles;
+const UPDATE = process.env.DT_UPDATE_GOLDEN === "1";
+
+// ---------- goldens ----------
+console.log("native token files — text styles (goldens):");
+for (const p of PLATFORMS) {
+  const n = toNative(ds, p, { package: "designtwin.fixtures.styles", textStyles });
+  const file = path.join(GOLDEN, n.file);
+  if (UPDATE) fs.writeFileSync(file, n.text);
+  const want = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "<no golden>";
+  const at = [...n.text].findIndex((c, i) => c !== want[i]);
+  check(`[golden] ${p}: ${n.file} matches the golden${n.text === want ? "" : ` — first difference at offset ${at}: ${JSON.stringify(n.text.slice(Math.max(0, at - 40), at + 40))}`}`, n.text === want);
+}
+
+// ---------- the model, every platform ----------
+const one = (style: TextStyle, extra: Partial<TokensDoc> = {}): Record<(typeof PLATFORMS)[number], { text: string; warnings: string[] }> => {
+  const doc: TokensDoc = { collections: [], variables: [], ...extra };
+  return { compose: toNative(doc, "compose", { textStyles: [style] }), swiftui: toNative(doc, "swiftui", { textStyles: [style] }), flutter: toNative(doc, "flutter", { textStyles: [style] }), "react-native": toNative(doc, "react-native", { textStyles: [style] }) };
+};
+console.log("native token files — text styles, per value:");
+{
+  const r = one({ name: "Heading/Medium", size: 20, font: "Inter", weight: "Extra Bold Italic", lineHeight: { value: 150, unit: "percent" }, letterSpacing: { value: 10, unit: "percent" } });
+  check("[text] a percent line height: Compose 1.5.em, Flutter height 1.5, SwiftUI 30 points, React Native lineHeight 30",
+    r.compose.text.includes("lineHeight = 1.5.em,") && r.flutter.text.includes("height: 1.5,") && r.swiftui.text.includes("lineHeight: 30, tracking: 2)") && r["react-native"].text.includes("lineHeight: 30, letterSpacing: 2"));
+  check("[text] a percent letter spacing: Compose 0.1.em, Flutter 2 (logical px of a 20 size), SwiftUI tracking 2",
+    r.compose.text.includes("letterSpacing = 0.1.em,") && r.flutter.text.includes("letterSpacing: 2,") && r.swiftui.text.includes("tracking: 2)"));
+  check("[text] \"Extra Bold Italic\" is weight 800 and italic on every platform",
+    r.compose.text.includes("fontWeight = FontWeight(800),") && r.compose.text.includes("fontStyle = FontStyle.Italic,") && r.flutter.text.includes("fontWeight: FontWeight.w800,") && r.flutter.text.includes("fontStyle: FontStyle.italic,")
+    && r.swiftui.text.includes("weight: .heavy, italic: true") && r["react-native"].text.includes(`fontWeight: "800", fontStyle: "italic"`));
+  check("[text] Figma's half-leading: Compose LineHeightStyle Center/None and Flutter leadingDistribution even, only with a line height",
+    r.compose.text.includes("LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.None") && r.flutter.text.includes("leadingDistribution: TextLeadingDistribution.even")
+    && !one({ name: "A", size: 12 }).compose.text.includes("lineHeightStyle =") && !one({ name: "A", size: 12 }).flutter.text.includes("leadingDistribution"));
+  check("[text] no warnings for a fully readable style", PLATFORMS.every((p) => r[p].warnings.length === 0));
+}
+{
+  const r = one({ name: "Px", size: 16, lineHeight: { value: 24, unit: "px" }, letterSpacing: { value: -0.5, unit: "px" } });
+  check("[text] a px line height: Compose 24.sp, Flutter 1.5 (24/16), SwiftUI 24, React Native 24",
+    r.compose.text.includes("lineHeight = 24.sp,") && r.flutter.text.includes("height: 1.5,") && r.swiftui.text.includes("lineHeight: 24,") && r["react-native"].text.includes("lineHeight: 24,"));
+  check("[text] a px letter spacing stays px: Compose -0.5.sp, Flutter -0.5, SwiftUI tracking -0.5, RN -0.5",
+    r.compose.text.includes("letterSpacing = -0.5.sp,") && r.flutter.text.includes("letterSpacing: -0.5,") && r.swiftui.text.includes("tracking: -0.5)") && r["react-native"].text.includes("letterSpacing: -0.5 }"));
+}
+{
+  const r = one({ name: "Auto", size: 16, lineHeight: { unit: "auto" } });
+  check("[text] Figma's Auto line height is the font's own: no lineHeight anywhere (SwiftUI nil)",
+    !r.compose.text.includes("lineHeight =") && !r.flutter.text.includes("height:") && r.swiftui.text.includes("lineHeight: nil") && !r["react-native"].text.includes("lineHeight"));
+}
+{
+  const r = one({ name: "No size", weight: "Bold", lineHeight: { value: 20, unit: "px" }, letterSpacing: { value: 5, unit: "percent" } });
+  check("[text] no size: SwiftUI leaves the style out with a warning (Font needs one); its typography type is not emitted",
+    !r.swiftui.text.includes("TypographyTokens") && !r.swiftui.text.includes("TextStyleToken") && r.swiftui.warnings.some((w) => /"No size": no font size — SwiftUI/.test(w)));
+  check("[text] no size: a px line height has no Flutter height and a percent letter spacing no px — each left out with a warning, never guessed",
+    !r.flutter.text.includes("height:") && !r.flutter.text.includes("letterSpacing") && r.flutter.warnings.filter((w) => /"No size"/.test(w)).length === 2);
+  check("[text] no size: Compose keeps both (sp and em need no size), React Native keeps the px line height and warns about the percent spacing",
+    r.compose.text.includes("lineHeight = 20.sp,") && r.compose.text.includes("letterSpacing = 0.05.em,") && r.compose.warnings.length === 0
+    && r["react-native"].text.includes("lineHeight: 20") && !r["react-native"].text.includes("letterSpacing") && r["react-native"].warnings.some((w) => /percent letter spacing/.test(w)));
+}
+{
+  const r = one({ name: "Odd", size: 14, weight: "Condensed" });
+  check("[text] a weight name it cannot read: no weight written, a warning names it",
+    !r.compose.text.includes("FontWeight(") && !r.flutter.text.includes("FontWeight.w") && r.swiftui.text.includes("weight: .regular") && r.compose.warnings.some((w) => /"Odd": font style "Condensed"/.test(w)));
+  const it = one({ name: "It", size: 14, weight: "Italic" });
+  check("[text] a bare \"Italic\" style is the regular weight, italic", it.compose.text.includes("FontWeight(400)") && it.compose.text.includes("FontStyle.Italic"));
+}
+{
+  const up = one({ name: "Up", size: 12, case: "upper" }), title = one({ name: "T", size: 12, case: "title" }), sc = one({ name: "Sc", size: 12, case: "small_caps_forced" });
+  check("[text] Figma case: React Native textTransform (upper → uppercase, title → capitalize); elsewhere a comment, SwiftUI's naming .textCase",
+    up["react-native"].text.includes(`textTransform: "uppercase"`) && title["react-native"].text.includes(`textTransform: "capitalize"`)
+    && up.compose.text.includes("Figma case: upper") && up.swiftui.text.includes("apply .textCase(.uppercase)") && title.swiftui.text.includes("Figma case: title (not a Font property"));
+  check("[text] small caps are OpenType features: Compose fontFeatureSettings \"smcp, c2sc\", Flutter FontFeature.enable, React Native small-caps (and a note that it has no c2sc)",
+    sc.compose.text.includes(`fontFeatureSettings = "smcp, c2sc",`) && sc.flutter.text.includes(`fontFeatures: [FontFeature.enable("smcp"), FontFeature.enable("c2sc")],`)
+    && sc["react-native"].text.includes(`fontVariant: ["small-caps"]`) && sc["react-native"].text.includes("small_caps_forced (React Native has no") && sc.swiftui.text.includes(".smallCaps().uppercaseSmallCaps()"));
+  const dec = one({ name: "D", size: 12, decoration: "strikethrough" });
+  check("[text] strikethrough: Compose LineThrough, Flutter lineThrough, React Native line-through",
+    dec.compose.text.includes("TextDecoration.LineThrough") && dec.flutter.text.includes("TextDecoration.lineThrough") && dec["react-native"].text.includes(`textDecorationLine: "line-through"`));
+}
+{
+  const sf = one({ name: "System", size: 13, font: "SF Pro Text" });
+  check("[text] Apple's system family (SF Pro Text) is the platform's own font on SwiftUI, Flutter and React Native — no family name",
+    sf.swiftui.text.includes("TextStyleToken(family: nil,") && !sf.flutter.text.includes("fontFamily") && !sf["react-native"].text.includes("fontFamily") && sf.flutter.text.includes("is the system font"));
+}
+{
+  // Compose: one constructor parameter per family, shared by its styles; a family named like a style gets a counter
+  const doc: TokensDoc = { collections: [], variables: [] };
+  const kt = toNative(doc, "compose", { textStyles: [{ name: "A", size: 12, font: "Inter" }, { name: "B", size: 13, font: "Inter" }, { name: "Inter Family", size: 14, font: "Other" }, { name: "C", size: 15, font: "Inter Family" }] }).text;
+  check("[text] compose: each family once as a FontFamily parameter (FontFamily.Default), its styles read it; a style keeps its own name, the parameter gets a counter",
+    (kt.match(/val interFamily2: FontFamily = FontFamily\.Default, \/\/ Inter\n/g) || []).length === 1 && (kt.match(/fontFamily = interFamily2,/g) || []).length === 2
+    && kt.includes("val interFamily: TextStyle = TextStyle(") && kt.includes("val interFamilyFamily: FontFamily = FontFamily.Default, // Inter Family") && kt.includes("fontFamily = interFamilyFamily,")
+    && kt.includes("val otherFamily: FontFamily") && kt.includes("val LocalTypographyTokens = staticCompositionLocalOf { TypographyTokens() }"));
+}
+{
+  // names
+  const doc = tokens({ collections: [{ name: "Typography", modes: ["M"], default: "M" }], variables: [{ name: "size", type: "FLOAT", collection: "Typography", values: { M: 4 } }] });
+  const styles: TextStyle[] = [{ name: "Body", size: 12, key: "AAAA1111bbbb" }, { name: "body", size: 13, key: "CCCC2222dddd" }, { name: "Body ", size: 14 }, { name: "__proto__", size: 9, case: "constructor" }, { name: "constructor", size: 10 }];
+  const r = PLATFORMS.map((p) => toNative(doc, p, { textStyles: styles }));
+  const [kt, sw, da, ts] = r.map((x) => x.text);
+  check("[names] a collection named Typography keeps TypographyTokens; the styles' type is TypographyTokens2 on every platform",
+    /object TypographyTokens \{/.test(kt ?? "") && /class TypographyTokens2\(/.test(kt ?? "") && /public enum TypographyTokens2 \{/.test(sw ?? "") && /abstract final class TypographyTokens2 \{/.test(da ?? "") && /export const typographyTokens2 = \{/.test(ts ?? ""));
+  check("[names] three styles on one identifier: the first keeps it, the next carries its key tag, one without a key a counter — each said",
+    (kt ?? "").includes("val body: TextStyle") && (kt ?? "").includes("val body_cccc2222: TextStyle") && (kt ?? "").includes("val body2: TextStyle")
+    && (r[0]?.warnings ?? []).filter((w) => /both spell "body" in TypographyTokens2/.test(w)).length === 2);
+  check("[names] __proto__ / constructor as a style name or a case value cannot break any emitter", r.every((x) => /proto/.test(x.text) && /constructorToken|constructor/.test(x.text)));
+}
+{
+  // a value bound to a variable: a warning only when that variable has more than one mode
+  const doc = tokens({ collections: [{ name: "Scale", modes: ["S", "L"], default: "S" }, { name: "Fixed", modes: ["M"], default: "M" }],
+    variables: [{ name: "fs/body", type: "FLOAT", collection: "Scale", values: { S: 14, L: 16 } }, { name: "fs/label", type: "FLOAT", collection: "Fixed", values: { M: 12 } }] });
+  const w = toNative(doc, "compose", { textStyles: [{ name: "Body", size: 14, tokens: { fontSize: "fs/body" } }, { name: "Label", size: 12, tokens: { fontSize: "fs/label" } }] }).warnings;
+  check("[bound] a style bound to a multi-mode variable says the constant is one mode; one bound to a single-mode variable says nothing",
+    w.some((x) => /text style "Body": bound to a variable with more than one mode \(fontSize → fs\/body\)/.test(x)) && !w.some((x) => /"Label"/.test(x)));
+}
+{
+  // without text styles the file is what it was
+  const same = PLATFORMS.every((p) => toNative(ds, p).text === toNative(ds, p, { textStyles: [] }).text && !toNative(ds, p).text.includes("Typography"));
+  check("[none] no text styles (or an empty list) → no typography type, no extra imports (Swift: no UIKit block)", same && !toNative(ds, "swiftui").text.includes("UIKit") && !toNative(ds, "compose").text.includes("ui.text"));
+}
+
+report();

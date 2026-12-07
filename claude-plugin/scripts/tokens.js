@@ -2,8 +2,11 @@
 
 
 // design-to-code/tokens.ts
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import path4 from "node:path";
+
+// design-to-code/catalog-input.ts
+import fs2 from "node:fs";
 
 // design-to-code/types.ts
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
@@ -221,6 +224,9 @@ function manifestProblem(doc, givenPath, payloadKey, wantFile) {
        Since the design-system split it carries only a stamp, a \`files\` map and \`counts\`.
        Pass the split file instead \u2014 e.g. ${doc.files[payloadKey === "variables" ? "tokens" : "componentsLocal"] || wantFile} (relative to the export dir that holds ${givenPath}).`;
 }
+function readDocFile(file, what, guard, hint) {
+  return docOrExit(loadDocFile(file, what, guard, hint));
+}
 function loadDocFile(file, what, guard, hint, readAt = file) {
   const r = readJson(readAt, guard);
   if ("doc" in r) return r;
@@ -232,6 +238,9 @@ function docOrExit(r) {
   if ("doc" in r) return r.doc;
   console.error(`error  ${r.error}`);
   exitCli(2);
+}
+function readOptionalDoc(file, what, guard) {
+  return fs2.existsSync(file) ? readDocFile(file, what, guard) : null;
 }
 function readSplitFile(file, what, guard, payloadKey, wantFile, hint) {
   return docOrExit(loadSplitFile(file, what, guard, payloadKey, wantFile, hint));
@@ -468,6 +477,23 @@ function isStringRecord(x) {
 }
 isStringRecord.expected = "an object of strings";
 
+// bridge/src/design-system-layout.ts
+var TOKENS = "tokens.json";
+var COMPONENTS_LOCAL = "components.local.json";
+var COMPONENTS_LIBRARY = "components.library.json";
+var HYGIENE = "hygiene.json";
+var MANIFEST = "design-system.json";
+var STYLE_KIND_ROWS = {
+  paint: { kind: "paint", file: "styles.paint.json", key: "stylesPaint" },
+  text: { kind: "text", file: "styles.text.json", key: "stylesText" },
+  effect: { kind: "effect", file: "styles.effect.json", key: "stylesEffect" },
+  grid: { kind: "grid", file: "styles.grid.json", key: "stylesGrid" },
+  animation: { kind: "animation", file: "styles.animation.json", key: "stylesAnimation" }
+  // local custom animation styles
+};
+var STYLE_KINDS = Object.values(STYLE_KIND_ROWS);
+var DESIGN_SYSTEM_FILE_NAMES = [TOKENS, ...STYLE_KINDS.map((row) => row.file), COMPONENTS_LOCAL, COMPONENTS_LIBRARY, HYGIENE, MANIFEST];
+
 // design-to-code/cli-args.ts
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -585,23 +611,6 @@ var VITE_WATCH_IGNORED_NOTE = `With Tailwind v4's automatic source detection, re
 var slashed = (p) => p.split(path2.sep).join("/");
 var VERIFY_GITIGNORE_NOTE = `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) \u2014 consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
 
-// bridge/src/design-system-layout.ts
-var TOKENS = "tokens.json";
-var COMPONENTS_LOCAL = "components.local.json";
-var COMPONENTS_LIBRARY = "components.library.json";
-var HYGIENE = "hygiene.json";
-var MANIFEST = "design-system.json";
-var STYLE_KIND_ROWS = {
-  paint: { kind: "paint", file: "styles.paint.json", key: "stylesPaint" },
-  text: { kind: "text", file: "styles.text.json", key: "stylesText" },
-  effect: { kind: "effect", file: "styles.effect.json", key: "stylesEffect" },
-  grid: { kind: "grid", file: "styles.grid.json", key: "stylesGrid" },
-  animation: { kind: "animation", file: "styles.animation.json", key: "stylesAnimation" }
-  // local custom animation styles
-};
-var STYLE_KINDS = Object.values(STYLE_KIND_ROWS);
-var DESIGN_SYSTEM_FILE_NAMES = [TOKENS, ...STYLE_KINDS.map((row) => row.file), COMPONENTS_LOCAL, COMPONENTS_LIBRARY, HYGIENE, MANIFEST];
-
 // design-to-code/slice-sources.ts
 function sourcesOf(doc, docPath) {
   const out = /* @__PURE__ */ new Map();
@@ -668,6 +677,51 @@ var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
 var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
+var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
+var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
+function parseCssColor(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim().toLowerCase();
+  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+  if (t.startsWith("#")) return parseHex(t);
+  const leg = RGB_LEGACY.exec(t);
+  const rgb = leg ? leg[1] !== void 0 ? leg.slice(1, 5) : leg.slice(5, 9) : RGB_MODERN.exec(t)?.slice(1, 5);
+  if (rgb) {
+    const ch = (x) => clamp(comp(x, 255), 255);
+    const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const ok = OK.exec(t);
+  if (ok) {
+    const L = comp(ok[2], 1);
+    let a, b;
+    if (ok[1] === "oklab") {
+      a = comp(ok[3], 0.4);
+      b = comp(ok[4], 0.4);
+    } else {
+      const C = comp(ok[3], 0.4), h = comp(ok[4], 1) * Math.PI / 180;
+      a = C * Math.cos(h);
+      b = C * Math.sin(h);
+    }
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const enc = (c2) => Math.round(255 * clamp(c2 <= 31308e-7 ? 12.92 * c2 : 1.055 * c2 ** (1 / 2.4) - 0.055, 1));
+    const c = {
+      r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
+      g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
+      b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
+      a: alphaOf(ok[5])
+    };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const srgb = SRGB.exec(t);
+  if (srgb) {
+    const ch = (x) => Math.round(clamp(comp(x, 1) * 255, 255));
+    const c = { r: ch(srgb[1]), g: ch(srgb[2]), b: ch(srgb[3]), a: alphaOf(srgb[4]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  return null;
+}
 function clampOpacityPct(n) {
   return Math.min(100, Math.max(0, n));
 }
@@ -917,6 +971,233 @@ function variableResolver(input) {
   };
 }
 
+// design-to-code/verify-shared.ts
+var TOLERANCE = {
+  fontSize: 0.5,
+  // a browser rounds; a different token does not
+  fontWeight: 0,
+  // 500 vs 600 is a different style, never a rendering artifact
+  lineHeight: 2,
+  // normal/unitless line-heights and font-metric rounding genuinely differ
+  letterSpacing: 0.2,
+  radius: 0.5,
+  padding: 1,
+  gap: 1,
+  // 1, not 2: a 2px box error is exactly a border put on the wrong side of the box — the filter button
+  // measured 111.83×38 against 110×36, which an inclusive 2px tolerance would let through.
+  size: 1,
+  // Frame-relative x/y. Loose enough for sub-pixel layout and a glyph's side-bearing, tight enough that
+  // a column 18.94px out of place or a bar 130px below the frame cannot hide.
+  position: 2,
+  opacity: 0.02,
+  // a stroke's own tolerance, inclusive — a lost 1px border (1 → 0) is a delta; the padding tolerance (1) would let it pass
+  stroke: 0.5,
+  // a fixed/fill-width TEXT's INK width (renderBox.w) against a Range's width (the layout advance box,
+  // side bearings included). Empirical: hand-written textBox.w − renderBox.w was −0.63..+2.41 px (p5..p95, n=157)
+  // in the field runs. Known miss: heavy italics/overhang can exceed it.
+  textInk: 3
+};
+function normColor(v) {
+  if (v == null) return null;
+  const s = String(v).trim().toLowerCase();
+  const key = colorKey(s);
+  if (key) return key;
+  const c = parseCssColor(s);
+  if (c === null) return s;
+  if (c.a === 0) return "transparent";
+  return colorKey(formatHex(c)) ?? s;
+}
+var WEIGHTS = {
+  thin: 100,
+  extralight: 200,
+  ultralight: 200,
+  light: 300,
+  normal: 400,
+  regular: 400,
+  book: 400,
+  medium: 500,
+  semibold: 600,
+  demibold: 600,
+  bold: 700,
+  extrabold: 800,
+  ultrabold: 800,
+  black: 900,
+  heavy: 900
+};
+function normWeight(v) {
+  if (v == null) return null;
+  if (typeof v === "number") return v;
+  const s = String(v).trim();
+  if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
+  const name = s.toLowerCase().replace(/[^a-z]/g, "");
+  const key = name === "italic" || name === "oblique" ? "regular" : name.replace(/(italic|oblique)$/, "");
+  return WEIGHTS[key] != null ? WEIGHTS[key] : null;
+}
+var cssWeight = (v) => typeof v === "number" && Number.isFinite(v) && v >= 1 && v <= 1e3 ? v : null;
+function fontWeightOf(f) {
+  return cssWeight(f.weightValue) ?? cssWeight(f.variationSettings ? f.variationSettings.wght : void 0) ?? cssWeight(normWeight(f.weight));
+}
+function normFamily(v) {
+  if (v == null) return null;
+  const s = String(v).trim();
+  const q = s[0];
+  if (q === '"' || q === "'") {
+    let out = "";
+    for (let i = 1; i < s.length; i++) {
+      const c = s[i];
+      if (c === "\\" && i + 1 < s.length) {
+        out += s[++i];
+        continue;
+      }
+      if (c === q) return out.trim().toLowerCase();
+      out += c;
+    }
+    return out.trim().toLowerCase();
+  }
+  return (s.split(",")[0] ?? "").trim().toLowerCase();
+}
+var PAD_SIDES = ["top", "right", "bottom", "left"];
+var BOX_RULES = ["leaf", "inline"];
+var ASSET_IDENTITY = "asset identity";
+var CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
+var field = (key, label, tol, extra = {}) => ({ spec: key, label, measured: key, census: key, parse: tol !== null && !extra.parse ? "px" : "norm", compare: "field", tol, ...extra });
+var PROPERTIES = [
+  { key: "fontFamily", norm: normFamily, typography: true, applies: [], shapes: [field("fontFamily", "font-family", null)] },
+  { key: "fontSize", unit: "px", high: true, typography: true, applies: [], shapes: [field("fontSize", "font-size", TOLERANCE.fontSize, { nonNegative: true, paints: true })] },
+  { key: "fontWeight", norm: normWeight, high: true, typography: true, applies: [], shapes: [field("fontWeight", "font-weight", TOLERANCE.fontWeight, { parse: "norm" })] },
+  { key: "lineHeight", unit: "px", typography: true, applies: [], shapes: [field("lineHeight", "line-height", TOLERANCE.lineHeight, { nonNegative: true })] },
+  { key: "letterSpacing", unit: "px", typography: true, applies: [], shapes: [field("letterSpacing", "letter-spacing", TOLERANCE.letterSpacing)] },
+  { key: "color", norm: normColor, high: true, colour: true, typography: true, applies: ["drawnState"], shapes: [field("color", "color", null, { paints: true })] },
+  { key: "backgroundColor", norm: normColor, high: true, colour: true, applies: ["drawnState", "leaf"], shapes: [field("backgroundColor", "background", null, { paints: true })] },
+  { key: "fill", norm: normColor, high: true, colour: true, pixels: true, applies: ["drawnState"], shapes: [field("fill", "fill (SVG paint)", null, { paints: true, doc: "an SVG's paint" })] },
+  {
+    key: "placeholderColor",
+    norm: normColor,
+    high: true,
+    colour: true,
+    optional: true,
+    applies: ["drawnState"],
+    shapes: [field("placeholderColor", "placeholder colour", null, {
+      doc: "the ::placeholder colour",
+      absentWhy: "a ::placeholder colour is not readable from getComputedStyle(el) \u2014 report placeholderColor to have it checked"
+    })]
+  },
+  { key: "borderColor", norm: normColor, colour: true, applies: ["drawnState", "leaf"], shapes: [field("borderColor", "border-color", null, { paints: true })] },
+  // one border width, or four sides (a divider with only a bottom stroke) — read off a border, or a ring (box-shadow/outline)
+  { key: "border", unit: "px", applies: ["leaf"], shapes: [
+    field("borderWidth", "border-width", TOLERANCE.stroke, { nonNegative: true, paints: true }),
+    {
+      spec: "borderWidths",
+      label: "border-width",
+      parts: PAD_SIDES,
+      measured: "borderWidths",
+      census: "borderWidths",
+      parse: "sides",
+      compare: "sides",
+      tol: TOLERANCE.stroke,
+      as: "px border widths [t,r,b,l]",
+      noun: "a border width",
+      doc: "[t,r,b,l] \u2014 a ring's sides when it draws the stroke",
+      paints: true
+    }
+  ] },
+  // one radius, or four unequal corners (a table header rounded only at the top) — both read off borderRadius
+  { key: "radius", unit: "px", applies: [...BOX_RULES, "rowTag"], shapes: [
+    field("borderRadius", "border-radius", TOLERANCE.radius, { parse: "corners", as: "a px radius", noun: "a radius", doc: "number | [tl,tr,br,bl]", paints: true }),
+    {
+      spec: "radiusCorners",
+      label: "border-radius",
+      parts: CORNERS,
+      measured: "borderRadius",
+      census: "borderRadius",
+      parse: "corners",
+      compare: "corners",
+      tol: TOLERANCE.radius,
+      as: "a px radius",
+      noun: "a radius",
+      paints: true
+    }
+  ] },
+  { key: "gap", unit: "px", applies: ["leaf", "tableGap"], shapes: [field("gap", "gap", TOLERANCE.gap, { read: "gapVisual", nonNegative: true })] },
+  { key: "width", unit: "px", box: true, applies: [...BOX_RULES, "textDiffers", "textBoxAbsent", "textOnContainer"], shapes: [
+    field("width", "width (text ink)", TOLERANCE.textInk, { when: "textInk", read: "textBox", nonNegative: true }),
+    field("width", "width", TOLERANCE.size, { read: "textBox", nonNegative: true })
+  ] },
+  { key: "height", unit: "px", box: true, applies: [...BOX_RULES, "textOnContainer", "textHeight"], shapes: [field("height", "height", TOLERANCE.size, { nonNegative: true })] },
+  { key: "x", unit: "px", box: true, applies: [...BOX_RULES, "textDiffers", "textBoxAbsent", "textOnContainer"], shapes: [field("x", "x (frame-relative)", TOLERANCE.position, { read: "textBox" })] },
+  { key: "y", unit: "px", box: true, applies: [...BOX_RULES, "textOnContainer"], shapes: [field("y", "y (frame-relative)", TOLERANCE.position)] },
+  { key: "opacity", applies: ["revealed"], shapes: [field("opacity", "opacity", TOLERANCE.opacity, { nonNegative: true, paints: true })] },
+  // a fixed-width TEXT's box in a parent that hugs its width: the width of the text's own element
+  {
+    key: "textBoxWidth",
+    unit: "px",
+    applies: ["boxOnContainer"],
+    shapes: [{ spec: "boxWidth", label: "width (text box)", measured: "width", census: "width", parse: "px", compare: "textBox", tol: TOLERANCE.size, nonNegative: true }]
+  },
+  {
+    key: "padding",
+    unit: "px",
+    applies: ["tableRow", ...BOX_RULES],
+    shapes: [{ spec: "padding", label: "padding", measured: "padding", census: "padding", parse: "sides", compare: "padding", tol: TOLERANCE.padding, as: "px padding [t,r,b,l]", noun: "padding", doc: "[t,r,b,l]" }]
+  },
+  { key: "placeholderText", applies: [], shapes: [{
+    spec: "placeholderText",
+    label: "placeholder text",
+    measured: "placeholderText",
+    census: "placeholderText",
+    parse: "string",
+    compare: "placeholder",
+    tol: null,
+    doc: "el.placeholder",
+    absentWhy: "this layer is an input placeholder: report el.placeholder as placeholderText (textContent of an empty input is '')",
+    paints: true
+  }] },
+  { key: "text", applies: [], shapes: [{
+    spec: "text",
+    label: "text",
+    measured: "text",
+    census: "text",
+    parse: "string",
+    compare: "copy",
+    tol: null,
+    absent: "unlisted",
+    nullWhy: "the probe reported text: null \u2014 an element with child elements still has text; report its textContent",
+    paints: true
+  }] },
+  // the exported file this node draws: never a CSS property, so a probe that cannot say leaves it unverified, not unmeasured
+  { key: "assetIdentity", optional: true, applies: [], shapes: [{
+    spec: "assetIdentity",
+    label: ASSET_IDENTITY,
+    measured: "assetIdentity",
+    census: "assetIdentity",
+    parse: "string",
+    compare: "asset",
+    tol: null,
+    doc: "{from, src?, id?, why?} \u2014 what draws the node and its content identity (content-hash.ts assetIdentity)",
+    absentWhy: "the probe did not report which file this node draws (a native or hand-written measurement) \u2014 compare the asset by eye"
+  }] }
+];
+var SHAPES = PROPERTIES.flatMap((p) => p.shapes.map((s) => ({ p, s })));
+var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
+var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
+  key: s.spec,
+  tol: s.tol,
+  ...p.norm ? { norm: p.norm } : {},
+  label: s.label,
+  ...p.unit ? { unit: p.unit } : {},
+  ...p.high ? { high: true } : {},
+  ...p.colour ? { colour: true } : {},
+  ...p.box ? { box: true } : {},
+  ...p.optional ? { optional: true } : {}
+}] : []);
+var STYLE_KEYS = [...FIELDS.map((f) => f.key), "borderWidths", "padding", "gapVisual", "text", "tag", "textBox", "placeholderText", "display", "assetIdentity"];
+var STYLE_KEY_SHAPE = {
+  ...Object.fromEntries(SHAPES.flatMap(({ s }) => s.doc ? [[s.measured, s.doc]] : [])),
+  textBox: "{x,w} of a Range over the text",
+  tag: "tagName, lower-case",
+  display: "getComputedStyle(el).display"
+};
+
 // design-to-code/map-util.ts
 function getOrInit(m, k, init) {
   const have = m.get(k);
@@ -1148,6 +1429,83 @@ function model(designSystem, warnings, opts) {
   }
   return out;
 }
+var finite = (x) => typeof x === "number" && Number.isFinite(x);
+function lenOf(spec) {
+  if (!spec || typeof spec !== "object" || !finite(spec.value)) return void 0;
+  return spec.unit === "px" ? { px: spec.value } : spec.unit === "percent" ? { pct: spec.value } : void 0;
+}
+var lenPx = (l, size) => "px" in l ? l.px : size === void 0 ? null : size * l.pct / 100;
+function uniqueIds(rows, keyOf, typeName, warnings, taken = /* @__PURE__ */ new Set()) {
+  const first = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    if (!taken.has(r.id)) {
+      taken.add(r.id);
+      first.set(r.id, r);
+      continue;
+    }
+    const was = r.id, t = keyTag(keyOf(r));
+    const base = t ? disambiguated(was, t, "native") : was;
+    let next = t ? base : `${was}2`;
+    for (let n = 2; taken.has(next); n++) next = `${base}${n}`;
+    taken.add(next);
+    r.id = next;
+    const other = first.get(was);
+    warnings.push(`${other ? `"${other.source}" and ` : ""}"${r.source}" both spell "${was}" in ${typeName}: the later one is "${next}"`);
+  }
+  return rows;
+}
+function modeBoundNote(what, name, tokens, ds, warnings) {
+  if (!tokens || typeof tokens !== "object") return;
+  const multi = new Set((ds && ds.collections || []).filter((c) => (c.modes || []).length > 1).map((c) => c.name));
+  const byName = /* @__PURE__ */ new Map();
+  for (const v of ds && ds.variables || []) {
+    const l = byName.get(v.name);
+    if (l) l.push(v);
+    else byName.set(v.name, [v]);
+  }
+  const fields = [];
+  for (const [field2, bound] of Object.entries(tokens)) {
+    const names = (Array.isArray(bound) ? bound : [bound]).map(String);
+    const themed = names.filter((n) => (byName.get(n) || []).some((v) => v.collection !== void 0 && multi.has(v.collection) || (v.extensions || []).length > 0));
+    if (themed.length) fields.push(`${field2} \u2192 ${themed.join(", ")}`);
+  }
+  if (fields.length) warnings.push(`${what} "${name}": bound to a variable with more than one mode (${fields.join("; ")}) \u2014 the native value is the one mode Figma exported; a mode switch does not change it`);
+}
+var APPLE_SYSTEM_FAMILY = /^\.?SF (Pro|Compact)( (Text|Display))?$/i;
+var systemNote = (t) => t.family !== void 0 && APPLE_SYSTEM_FAMILY.test(t.family) ? ` \xB7 "${commentText(t.family)}" is the system font: no family` : "";
+function textModel(styles, ds, typeName, warnings) {
+  const rows = [];
+  for (const s of styles || []) {
+    if (!s || typeof s !== "object" || typeof s.name !== "string" || !segs(s.name).length) continue;
+    const t = { id: camel(segs(s.name)), source: s.name, italic: false };
+    if (typeof s.key === "string") t.key = s.key;
+    if (typeof s.font === "string" && s.font.trim()) t.family = s.font;
+    if (finite(s.size) && s.size > 0) t.size = s.size;
+    else if (s.size !== void 0) warnings.push(`text style "${s.name}": font size ${JSON.stringify(s.size)} is not a positive number \u2014 left out`);
+    if (typeof s.weight === "string" && s.weight.trim()) {
+      const w = fontWeightOf({ weight: s.weight });
+      if (w === null) warnings.push(`text style "${s.name}": font style "${s.weight}" names no weight this emitter can read \u2014 written without one (the platform's regular)`);
+      else t.weight = w;
+      t.italic = /italic|oblique/i.test(s.weight);
+    }
+    const lh = lenOf(s.lineHeight), ls = lenOf(s.letterSpacing);
+    if (lh) t.lineHeight = lh;
+    if (ls) t.letterSpacing = ls;
+    if (typeof s.case === "string" && s.case) t.textCase = s.case;
+    if (s.decoration === "underline" || s.decoration === "strikethrough") t.decoration = s.decoration;
+    modeBoundNote("text style", s.name, s.tokens, ds, warnings);
+    rows.push(t);
+  }
+  return uniqueIds(rows, (r) => r.key, typeName, warnings);
+}
+function freeTypeName(base, cols) {
+  const taken = new Set(cols.map((c) => c.type));
+  let name = `${base}Tokens`;
+  for (let n = 2; taken.has(name); n++) name = `${base}Tokens${n}`;
+  return name;
+}
+var caseNote = (t, how) => t.textCase && !smallCaps(t).length ? ` \xB7 Figma case: ${t.textCase} (${how})` : "";
+var smallCaps = (t) => t.textCase === "small_caps" ? ["smcp"] : t.textCase === "small_caps_forced" ? ["smcp", "c2sc"] : [];
 var num = (raw) => {
   const n = Number(raw);
   return Number.isFinite(n) ? String(Math.round(n * 1e4) / 1e4) : "0";
@@ -1195,9 +1553,10 @@ var valueIn = (f, mode) => {
   return r;
 };
 var HEADER = "GENERATED by Design Twin (tokens.js --native) from design-system/tokens.json \u2014 do not edit by hand; re-run after a token pull.";
-function compose(cols, opts) {
+function compose(cols, styles, opts) {
   const T = { color: "Color", dimension: "Dp", fontSize: "TextUnit", number: "Float", bool: "Boolean", string: "String" };
   const lit = (k, r) => r === FULL ? k === "fontSize" ? "9999.sp" : k === "number" ? "9999f" : "9999.dp /* Figma 'fully rounded' \u2014 use CircleShape */" : k === "color" ? `Color(${argb(r)})` : k === "dimension" ? `${num(r)}.dp` : k === "fontSize" ? `${num(r)}.sp` : k === "number" ? `${num(r)}f` : k === "bool" ? bool(r) : kotlinStr(r);
+  const text = styles.text;
   const L = [
     `// ${HEADER}`,
     `package ${opts && opts.package || "design.tokens"}`,
@@ -1205,12 +1564,21 @@ function compose(cols, opts) {
     "import androidx.compose.runtime.Immutable",
     "import androidx.compose.runtime.staticCompositionLocalOf",
     "import androidx.compose.ui.graphics.Color",
+    ...text.length ? [
+      "import androidx.compose.ui.text.TextStyle",
+      "import androidx.compose.ui.text.font.FontFamily",
+      "import androidx.compose.ui.text.font.FontStyle",
+      "import androidx.compose.ui.text.font.FontWeight",
+      "import androidx.compose.ui.text.style.LineHeightStyle",
+      "import androidx.compose.ui.text.style.TextDecoration"
+    ] : [],
     "import androidx.compose.ui.unit.Dp",
     "import androidx.compose.ui.unit.TextUnit",
     "import androidx.compose.ui.unit.dp",
+    ...text.length ? ["import androidx.compose.ui.unit.em"] : [],
     "import androidx.compose.ui.unit.sp"
   ];
-  const top = new Set(cols.map((c) => c.type));
+  const top = /* @__PURE__ */ new Set([...cols.map((c) => c.type), ...text.length ? [styles.textType] : []]);
   const claim = (base) => {
     let name = base;
     for (let n = 2; top.has(name); n++) name = `${base}${n}`;
@@ -1246,14 +1614,60 @@ function compose(cols, opts) {
       `val ${names.local} = staticCompositionLocalOf { ${inst(c.defaultId)} }`
     );
   }
+  if (text.length) composeTypography(L, text, styles.textType, claim(`Local${styles.textType}`), styles.warnings);
   return L.join("\n") + "\n";
+}
+function composeTypography(L, text, type, local, warnings) {
+  const famIds = /* @__PURE__ */ new Map();
+  const taken = new Set(text.map((t) => t.id));
+  for (const t of text) {
+    if (t.family === void 0 || famIds.has(t.family)) continue;
+    let id = camel([t.family, "Family"]);
+    for (let n = 2, base = id; taken.has(id); n++) id = `${base}${n}`;
+    taken.add(id);
+    famIds.set(t.family, id);
+  }
+  const len = (l) => "px" in l ? `${num(l.px)}.sp` : `${num(l.pct / 100)}.em`;
+  const [firstFam] = famIds.values();
+  L.push(
+    "",
+    ...firstFam === void 0 ? ["// Figma text styles (none names a family: the platform font)."] : [
+      "// Figma text styles. Compose loads a font from the app's resources (res/font, downloadable fonts), never by family name,",
+      `// so each family is a parameter \u2014 ${type}(${firstFam} = FontFamily(Font(R.font.\u2026), \u2026)); FontFamily.Default until the app passes one.`
+    ],
+    "@Immutable",
+    `class ${type}(`,
+    ...[...famIds].map(([name, id]) => `    val ${id}: FontFamily = FontFamily.Default, // ${commentText(name)}`),
+    ") {"
+  );
+  text.forEach((t, i) => {
+    const args = [];
+    const famId = t.family === void 0 ? void 0 : famIds.get(t.family);
+    if (famId !== void 0) args.push(`fontFamily = ${famId}`);
+    if (t.weight !== void 0) args.push(`fontWeight = FontWeight(${Math.round(t.weight)})`);
+    if (t.italic) args.push("fontStyle = FontStyle.Italic");
+    if (t.size !== void 0) args.push(`fontSize = ${num(t.size)}.sp`);
+    if (t.lineHeight) args.push(`lineHeight = ${len(t.lineHeight)}`, "lineHeightStyle = LineHeightStyle(alignment = LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.None)");
+    if (t.letterSpacing) args.push(`letterSpacing = ${len(t.letterSpacing)}`);
+    if (t.decoration) args.push(`textDecoration = TextDecoration.${t.decoration === "underline" ? "Underline" : "LineThrough"}`);
+    if (smallCaps(t).length) args.push(`fontFeatureSettings = ${kotlinStr(smallCaps(t).join(", "))}`);
+    if (!args.length) warnings.push(`text style "${t.source}": no value Compose's TextStyle holds \u2014 written as TextStyle()`);
+    L.push(
+      ...i ? [""] : [],
+      `    // ${commentText(t.source)}${caseNote(t, "not a TextStyle field: transform the string")}`,
+      `    val ${t.id}: TextStyle = TextStyle(`,
+      ...args.map((a) => `        ${a},`),
+      "    )"
+    );
+  });
+  L.push("}", "", `// Provide it once, near the root: CompositionLocalProvider(${local} provides ${type}(\u2026)) { \u2026 }`, `val ${local} = staticCompositionLocalOf { ${type}() }`);
 }
 function swiftModeHint(c) {
   const ids = c.modes.map((m) => m.id);
   if (ids.includes("light") && ids.includes("dark")) return "colorScheme == .dark ? .dark : .light" + (ids.length > 2 ? ` /* also: ${ids.filter((i) => i !== "light" && i !== "dark").map((i) => "." + i).join(", ")} */` : "");
   return `.${(c.modes.find((m) => m.name !== c.default) || c.modes[0]).id} /* one of: ${ids.map((i) => "." + i).join(", ")} \u2014 the app picks */`;
 }
-function swiftui(cols) {
+function swiftui(cols, styles) {
   const T = { color: "Color", dimension: "CGFloat", fontSize: "CGFloat", number: "Double", bool: "Bool", string: "String" };
   const chan = (h, i) => num(parseInt(h.slice(i, i + 2), 16) / 255);
   const lit = (k, r) => {
@@ -1295,15 +1709,94 @@ function swiftui(cols) {
       "}"
     );
   }
+  if (styles.text.length) swiftTypography(L, styles.text, styles.textType, styles.warnings);
   return L.join("\n") + "\n";
 }
-function flutter(cols) {
+var SWIFT_WEIGHTS = ["thin", "ultraLight", "light", "regular", "medium", "semibold", "bold", "heavy", "black"];
+var swiftWeight = (w) => SWIFT_WEIGHTS[Math.min(8, Math.max(0, Math.round(w / 100) - 1))] ?? "regular";
+function swiftTypography(L, text, type, warnings) {
+  const rows = [];
+  for (const t of text) {
+    if (t.size === void 0) {
+      warnings.push(`text style "${t.source}": no font size \u2014 SwiftUI's Font needs one, so it is left out of the Swift file`);
+      continue;
+    }
+    const size = t.size;
+    const pts = (l) => l === void 0 ? null : num("px" in l ? l.px : size * l.pct / 100);
+    const family = t.family === void 0 || APPLE_SYSTEM_FAMILY.test(t.family) ? "nil" : swiftStr(t.family);
+    const lh = pts(t.lineHeight), ls = pts(t.letterSpacing);
+    const notes = `${systemNote(t)}${t.decoration ? ` \xB7 Figma decoration: ${t.decoration} (apply .${t.decoration === "underline" ? "underline" : "strikethrough"}())` : ""}${t.textCase === "upper" || t.textCase === "lower" ? ` \xB7 Figma case: ${t.textCase} (apply .textCase(.${t.textCase}case))` : caseNote(t, "not a Font property: transform the string")}${smallCaps(t).length ? ` \xB7 Figma case: ${t.textCase} (apply .font(style.font.smallCaps()${smallCaps(t).length > 1 ? ".uppercaseSmallCaps()" : ""}))` : ""}`;
+    rows.push(
+      `    /// ${commentText(t.source)}${notes}`,
+      `    public static let ${t.id} = TextStyleToken(family: ${family}, size: ${num(size)}, weight: .${swiftWeight(t.weight ?? 400)}, italic: ${t.italic}, lineHeight: ${lh ?? "nil"}, tracking: ${ls ?? "0"})`
+    );
+  }
+  if (!rows.length) return;
+  L.splice(L.indexOf("import SwiftUI") + 1, 0, "#if canImport(UIKit)", "import UIKit", "#elseif canImport(AppKit)", "import AppKit", "#endif");
+  L.push(
+    "",
+    "// Figma text styles. SwiftUI's Font holds the face and size; line height and letter spacing are separate modifiers,",
+    "// so each style is a TextStyleToken and Text(\u2026).textStyle(_:) applies all three. A family must be registered with the app",
+    "// (UIAppFonts / ATSApplicationFontsPath); nil is the system font.",
+    "public struct TextStyleToken: Sendable, Equatable {",
+    "    public let family: String?",
+    "    public let size: CGFloat",
+    "    public let weight: Font.Weight",
+    "    public let italic: Bool",
+    `    /// Figma's line height in points; nil is the font's own (Figma "Auto")`,
+    "    public let lineHeight: CGFloat?",
+    "    /// letter spacing in points",
+    "    public let tracking: CGFloat",
+    "",
+    "    public init(family: String?, size: CGFloat, weight: Font.Weight, italic: Bool, lineHeight: CGFloat?, tracking: CGFloat) {",
+    "        self.family = family",
+    "        self.size = size",
+    "        self.weight = weight",
+    "        self.italic = italic",
+    "        self.lineHeight = lineHeight",
+    "        self.tracking = tracking",
+    "    }",
+    "",
+    "    public var font: Font {",
+    "        let base = family.map { Font.custom($0, size: size) } ?? Font.system(size: size)",
+    "        return italic ? base.weight(weight).italic() : base.weight(weight)",
+    "    }",
+    "",
+    "    /// What .lineSpacing adds between lines so each is `lineHeight` tall: the gap over the font's own line height.",
+    "    public var lineSpacing: CGFloat {",
+    "        guard let lineHeight else { return 0 }",
+    "        #if canImport(UIKit)",
+    "        let natural = (family.flatMap { UIFont(name: $0, size: size) } ?? UIFont.systemFont(ofSize: size)).lineHeight",
+    "        #elseif canImport(AppKit)",
+    "        let f = family.flatMap { NSFont(name: $0, size: size) } ?? NSFont.systemFont(ofSize: size)",
+    "        let natural = f.ascender - f.descender + f.leading",
+    "        #else",
+    "        let natural = lineHeight // no font metrics to measure against: no extra spacing",
+    "        #endif",
+    "        return max(0, lineHeight - natural)",
+    "    }",
+    "}",
+    "",
+    "@available(iOS 16, macOS 13, tvOS 16, watchOS 9, *)",
+    "public extension View {",
+    "    /// A Figma text style: its font, tracking and line spacing.",
+    "    func textStyle(_ style: TextStyleToken) -> some View {",
+    "        font(style.font).tracking(style.tracking).lineSpacing(style.lineSpacing)",
+    "    }",
+    "}",
+    "",
+    `public enum ${type} {`,
+    ...rows,
+    "}"
+  );
+}
+function flutter(cols, styles) {
   const T = { color: "Color", dimension: "double", fontSize: "double", number: "double", bool: "bool", string: "String" };
   const lit = (k, r) => r === FULL ? "double.infinity" : k === "color" ? `Color(${argb(r)})` : k === "bool" ? bool(r) : k === "string" ? dartStr(r) : num(r);
   const lerp = (f) => f.kind === "color" ? `Color.lerp(this.${f.id}, other.${f.id}, t)!` : T[f.kind] === "double" ? `lerpDouble(this.${f.id}, other.${f.id}, t)!` : `t < 0.5 ? this.${f.id} : other.${f.id}`;
   const themed = cols.filter((c) => c.modes.length > 1);
   const needsLerpDouble = themed.some((c) => c.fields.some((f) => f.kind !== "color" && T[f.kind] === "double"));
-  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color"));
+  const needsMaterial = themed.length > 0 || cols.some((c) => c.fields.some((f) => f.kind === "color")) || styles.text.length > 0;
   const L = [
     `// ${HEADER}`,
     "// ignore_for_file: constant_identifier_names",
@@ -1349,9 +1842,42 @@ function flutter(cols) {
       "}"
     );
   }
+  if (styles.text.length) flutterTypography(L, styles.text, styles.textType, styles.warnings);
   return L.join("\n") + "\n";
 }
-function reactNative(cols) {
+var hundred = (w) => Math.min(900, Math.max(100, Math.round(w / 100) * 100));
+function flutterTypography(L, text, type, warnings) {
+  L.push("", "/// Figma text styles. A family is the name declared under `fonts:` in pubspec.yaml.", `abstract final class ${type} {`);
+  text.forEach((t, i) => {
+    const args = [];
+    if (t.family !== void 0 && !APPLE_SYSTEM_FAMILY.test(t.family)) args.push(`fontFamily: ${dartStr(t.family)}`);
+    if (t.size !== void 0) args.push(`fontSize: ${num(t.size)}`);
+    if (t.weight !== void 0) args.push(`fontWeight: FontWeight.w${hundred(t.weight)}`);
+    if (t.italic) args.push("fontStyle: FontStyle.italic");
+    if (t.lineHeight) {
+      const lh = t.lineHeight;
+      const height = "pct" in lh ? lh.pct / 100 : t.size === void 0 ? null : lh.px / t.size;
+      if (height === null) warnings.push(`text style "${t.source}": a line height in px has no Flutter \`height\` (a multiple of the font size) without a font size \u2014 left out of the Dart file`);
+      else args.push(`height: ${num(height)}`, "leadingDistribution: TextLeadingDistribution.even");
+    }
+    if (t.letterSpacing) {
+      const ls = lenPx(t.letterSpacing, t.size);
+      if (ls === null) warnings.push(`text style "${t.source}": a percent letter spacing has no logical-pixel value without a font size \u2014 left out of the Dart file`);
+      else args.push(`letterSpacing: ${num(ls)}`);
+    }
+    if (t.decoration) args.push(`decoration: TextDecoration.${t.decoration === "underline" ? "underline" : "lineThrough"}`);
+    if (smallCaps(t).length) args.push(`fontFeatures: [${smallCaps(t).map((x) => `FontFeature.enable(${dartStr(x)})`).join(", ")}]`);
+    L.push(
+      ...i ? [""] : [],
+      `  /// ${commentText(t.source)}${systemNote(t)}${caseNote(t, "not a TextStyle field: transform the string")}`,
+      `  static const TextStyle ${t.id} = TextStyle(`,
+      ...args.map((a) => `    ${a},`),
+      "  );"
+    );
+  });
+  L.push("}");
+}
+function reactNative(cols, styles) {
   const T = { color: "string", dimension: "number", fontSize: "number", number: "number", bool: "boolean", string: "string" };
   const lit = (k, r) => r === FULL ? "9999" : k === "color" ? str(hexOf(r)) : k === "bool" ? bool(r) : k === "string" ? str(r) : num(r);
   const L = [`// ${HEADER}`, "// Numbers are density-independent units, as React Native styles expect. Pick a mode with useColorScheme()."];
@@ -1375,7 +1901,33 @@ function reactNative(cols) {
     for (const m of c.modes) L.push(`  ${m.id}: {`, ...c.fields.map((f) => `    ${f.id}: ${lit(f.kind, valueIn(f, m.name))},`), "  },");
     L.push("};");
   }
+  if (styles.text.length) rnTypography(L, styles.text, styles.textType, styles.warnings);
   return L.join("\n") + "\n";
+}
+var RN_CASE = /* @__PURE__ */ new Map([["upper", "uppercase"], ["lower", "lowercase"], ["title", "capitalize"]]);
+function rnTypography(L, text, type, warnings) {
+  const v = type.charAt(0).toLowerCase() + type.slice(1);
+  L.push("", "/** Figma text styles, as React Native text style objects. A family is the font's name as linked into the app. */", `export const ${v} = {`);
+  for (const t of text) {
+    const props = [];
+    if (t.family !== void 0 && !APPLE_SYSTEM_FAMILY.test(t.family)) props.push(`fontFamily: ${str(t.family)}`);
+    if (t.size !== void 0) props.push(`fontSize: ${num(t.size)}`);
+    if (t.weight !== void 0) props.push(`fontWeight: "${hundred(t.weight)}"`);
+    if (t.italic) props.push(`fontStyle: "italic"`);
+    for (const [what, prop, l] of [["line height", "lineHeight", t.lineHeight], ["letter spacing", "letterSpacing", t.letterSpacing]]) {
+      if (!l) continue;
+      const px = lenPx(l, t.size);
+      if (px === null) warnings.push(`text style "${t.source}": a percent ${what} has no dp value without a font size \u2014 left out of the React Native file`);
+      else props.push(`${prop}: ${num(px)}`);
+    }
+    if (t.decoration) props.push(`textDecorationLine: "${t.decoration === "underline" ? "underline" : "line-through"}"`);
+    const tc = t.textCase === void 0 ? void 0 : RN_CASE.get(t.textCase);
+    if (tc !== void 0) props.push(`textTransform: "${tc}"`);
+    if (smallCaps(t).length) props.push(`fontVariant: ["small-caps"]`);
+    const forced = t.textCase === "small_caps_forced" ? " \xB7 Figma case: small_caps_forced (React Native has no capitals-to-small-caps variant: capitals stay capitals)" : "";
+    L.push(`  /** ${commentText(t.source)}${systemNote(t)}${tc === void 0 ? caseNote(t, "no textTransform for it") : ""}${forced} */`, `  ${t.id}: { ${props.join(", ")} },`);
+  }
+  L.push("} as const;");
 }
 var EMIT = { compose, swiftui, flutter, "react-native": reactNative };
 function platformOf(name) {
@@ -1388,6 +1940,8 @@ function toNative(designSystem, platform, opts) {
   if (!p) throw new Error(`unknown native platform "${String(platform)}" \u2014 use one of: ${Object.keys(PLATFORMS).join(", ")}`);
   const warnings = [];
   const cols = model(designSystem, warnings, opts);
+  const textType = freeTypeName("Typography", cols);
+  const styles = { text: textModel(opts && opts.textStyles, designSystem, textType, warnings), textType, warnings };
   if (p === "swiftui") {
     for (const c of cols) for (const f of c.fields) if (f.kind === "string") for (const [m, v] of Object.entries(f.values)) {
       if (v !== FULL && LONE_SURROGATE.test(String(v))) warnings.push(`${f.source} (mode ${m}): a lone UTF-16 surrogate has no Swift spelling (\\u{n} takes Unicode scalars only), so it is written as U+FFFD`);
@@ -1395,7 +1949,7 @@ function toNative(designSystem, platform, opts) {
   }
   const target = PLATFORMS[p], emit = EMIT[p];
   if (target === void 0 || emit === void 0) throw new Error(`tokens-native: platform "${p}" has no emitter`);
-  return { file: target.file, text: emit(cols, opts), warnings };
+  return { file: target.file, text: emit(cols, styles, opts), warnings };
 }
 
 // bridge/src/hash.ts
@@ -2333,15 +2887,25 @@ function catalogProvenance(ds) {
   const sha = sha256Hex(`{"collections":[${collections.join(",")}],"variables":[${variables.join(",")}]}`).slice(0, 12);
   return { count: (ds.variables || []).length, sha };
 }
-var PROVENANCE_RE = /designtwin-source: (.+?) · (\d+) variables · sha256 ([0-9a-f]{12})/;
+var PROVENANCE_RE = /designtwin-source: (.+?) · (\d+) variables · sha256 ([0-9a-f]{12})(?: · (\d+) styles · sha256 ([0-9a-f]{12}))?/;
+function stylesBeside(input) {
+  const dir = path4.dirname(input);
+  const text = readOptionalDoc(path4.join(dir, STYLE_KIND_ROWS.text.file), "text styles", isTextStylesDoc);
+  return { text: text ? text.styles : [] };
+}
+function stylesProvenance(s) {
+  const sorted = (list) => list.map(canonJson).sort(cmpStr2).join(",");
+  return { count: s.text.length, sha: sha256Hex(`{"text":[${sorted(s.text)}]}`).slice(0, 12) };
+}
 function sourceName(input) {
   const abs = path4.resolve(input);
   const parent = path4.basename(path4.dirname(abs));
   return parent ? `${parent}/${path4.basename(abs)}` : path4.basename(abs);
 }
-function provenanceLine(input, ds, comment) {
+function provenanceLine(input, ds, comment, styles) {
   const { count, sha } = catalogProvenance(ds);
-  const body = `designtwin-source: ${commentText(sourceName(input))} \xB7 ${count} variables \xB7 sha256 ${sha}`;
+  const st = styles && stylesProvenance(styles);
+  const body = `designtwin-source: ${commentText(sourceName(input))} \xB7 ${count} variables \xB7 sha256 ${sha}${st ? ` \xB7 ${st.count} styles \xB7 sha256 ${st.sha}` : ""}`;
   return comment === "css" ? `/* ${body} */
 ` : `// ${body}
 `;
@@ -2393,7 +2957,7 @@ function mixedRootModes(ds) {
 function checkGenerated(ds, input, generated, cmd) {
   let head;
   try {
-    head = fs2.readFileSync(generated, "utf8").slice(0, 4096);
+    head = fs3.readFileSync(generated, "utf8").slice(0, 4096);
   } catch (e) {
     console.error(`error  --check: '${generated}' could not be read (${errMsg(e)}).`);
     return 2;
@@ -2404,8 +2968,10 @@ function checkGenerated(ds, input, generated, cmd) {
     return 2;
   }
   const now = catalogProvenance(ds);
-  if (m[3] === now.sha) {
-    console.log(`current  ${generated} was generated from ${m[1]} (${m[2]} variables, sha ${m[3]}) \u2014 same content as ${input}`);
+  const stylesNow = m[5] === void 0 ? null : stylesProvenance(stylesBeside(input));
+  const stylesSame = stylesNow === null || stylesNow.sha === m[5];
+  if (m[3] === now.sha && stylesSame) {
+    console.log(`current  ${generated} was generated from ${m[1]} (${m[2]} variables, sha ${m[3]}${stylesNow ? `; ${m[4]} styles, sha ${m[5]}` : ""}) \u2014 same content as ${input}${stylesNow ? " and the style files beside it" : ""}`);
     return 0;
   }
   const here = sourceName(input);
@@ -2413,7 +2979,11 @@ function checkGenerated(ds, input, generated, cmd) {
     console.error(`other source  ${generated} was generated from ${m[1]}, not ${here} \u2014 pass that file: ${scriptCmd("tokens")} <path to ${m[1]}> --check ${shellArg(generated)}`);
     return 2;
   }
-  console.error(`stale  ${generated} was generated from ${m[2]} variables (sha ${m[3]}); ${input} now has ${now.count} (sha ${now.sha}) \u2014 re-run ${cmd} <outDir> [the same flags]`);
+  if (m[3] === now.sha && stylesNow !== null) {
+    console.error(`stale  ${generated} was generated from ${m[4]} styles (sha ${m[5]}); the style files beside ${input} now hold ${stylesNow.count} (sha ${stylesNow.sha}) \u2014 re-run ${cmd} <outDir> [the same flags]`);
+    return 1;
+  }
+  console.error(`stale  ${generated} was generated from ${m[2]} variables (sha ${m[3]}); ${input} now has ${now.count} (sha ${now.sha})${stylesSame ? "" : ", and the style files beside it changed too"} \u2014 re-run ${cmd} <outDir> [the same flags]`);
   return 1;
 }
 function main(args) {
@@ -2422,7 +2992,9 @@ function main(args) {
        With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to
        additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).
        Without a target flag, only the generic set is written (unchanged).
-       Every CSS / native file it writes starts with a \`designtwin-source:\` line (input as <parent dir>/<name>, variable count, hash of its content).
+       --native also reads the style files beside the catalog (styles.text.json) into the file's typography.
+       Every CSS / native file it writes starts with a \`designtwin-source:\` line (input as <parent dir>/<name>, variable count, hash of its content;
+       a native file's also counts and hashes those style files).
        ${scriptCmd("tokens")} <catalog> --check <generated file>   writes nothing: exit 0 when the file is current, 1 when the catalog has changed since, 2 when it has no source line or was generated from a different file or the command line is wrong
        ${scriptCmd("tokens")} <catalog> --lookup <hex> [--lookup <hex> \u2026]   writes nothing (ffbc1c, or quote '#ffbc1c': an unquoted # is a shell comment): every COLOR variable that resolves to that hex, per mode, directly or through an alias (exit 1 when none, 2 on a usage error)`;
   const OPTIONS = { native: { type: "string" }, web: { type: "string" }, package: { type: "string" }, "also-generic": { type: "boolean" }, check: { type: "string" }, lookup: { type: "string", multiple: true }, help: { type: "boolean", short: "h" } };
@@ -2485,34 +3057,37 @@ ${USAGE}`);
     }
     return status;
   }
-  fs2.mkdirSync(outDir, { recursive: true });
+  fs3.mkdirSync(outDir, { recursive: true });
   const hasTarget = web !== void 0 || native !== void 0;
   const writeGeneric = !hasTarget || alsoGeneric;
   const cssFiles = [...writeGeneric ? ["tokens.css"] : [], ...webFile !== void 0 ? [webFile] : []];
   const { dtcg, css, tailwind, resolver, resolverFiles, warnings } = emitTokens(ds, { tailwind: web !== void 0, sources: sourcesOf(ds, input), cssFiles });
   const genericCount = Object.keys(resolverFiles).length;
   if (writeGeneric) {
-    fs2.writeFileSync(path4.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
-    fs2.writeFileSync(path4.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);
-    fs2.writeFileSync(path4.join(outDir, "tokens.resolver.json"), JSON.stringify(resolver, null, 2));
+    fs3.writeFileSync(path4.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
+    fs3.writeFileSync(path4.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);
+    fs3.writeFileSync(path4.join(outDir, "tokens.resolver.json"), JSON.stringify(resolver, null, 2));
     for (const rel of Object.keys(resolverFiles)) {
       const dest = path4.join(outDir, ...rel.split("/"));
-      fs2.mkdirSync(path4.dirname(dest), { recursive: true });
-      fs2.writeFileSync(dest, JSON.stringify(resolverFiles[rel], null, 2));
+      fs3.mkdirSync(path4.dirname(dest), { recursive: true });
+      fs3.writeFileSync(dest, JSON.stringify(resolverFiles[rel], null, 2));
     }
   }
   let canonicalFile = null;
   const tw = tailwind;
   if (web !== void 0 && webFile !== void 0 && tw !== void 0) {
     const file = webFile;
-    fs2.writeFileSync(path4.join(outDir, file), provenanceLine(input, ds, "css") + tw.text);
+    fs3.writeFileSync(path4.join(outDir, file), provenanceLine(input, ds, "css") + tw.text);
     canonicalFile = file;
     if (tw.tokens && !tw.utilities) warnings.push(`--web ${web}: no variable mapped to a Tailwind namespace, so ${file} generates no utilities \u2014 every token is a plain custom property you must reference with var()`);
     else if (tw.tokens > tw.utilities) warnings.push(`--web ${web}: ${tw.tokens - tw.utilities} of ${tw.tokens} token(s) match no Tailwind namespace (unitless FLOATs like opacity/font-weight, booleans, strings a font family aliases) \u2014 emitted as plain --figma-* properties, usable via var() but generating no utility`);
   }
+  let styleCounts = "";
   if (native !== void 0) {
-    const n = toNative(ds, native, { ...ifDefined("package", kotlinPackage || void 0) });
-    fs2.writeFileSync(path4.join(outDir, n.file), provenanceLine(input, ds, "line") + n.text);
+    const styles = stylesBeside(input);
+    const n = toNative(ds, native, { ...ifDefined("package", kotlinPackage || void 0), textStyles: styles.text });
+    fs3.writeFileSync(path4.join(outDir, n.file), provenanceLine(input, ds, "line", styles) + n.text);
+    styleCounts = `, ${styles.text.length} text styles`;
     warnings.push(...n.warnings);
     canonicalFile = n.file;
   }
@@ -2527,7 +3102,7 @@ ${USAGE}`);
   if (webFile !== void 0) console.error("note  " + TAILWIND_SOURCE_NOT_NOTE);
   if (hasTarget) {
     const genericNote = writeGeneric ? ` (+ the generic set: tokens.dtcg.json, tokens.css, tokens.resolver.json, ${genericCount} file(s) under ${RESOLVER_DIR}/ \u2014 also written here because --also-generic was passed)` : ` \u2014 the generic handoff set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/) was NOT written here; it belongs under design/, not the app's source tree (pass --also-generic to also write it to ${outDir})`;
-    console.log(`wrote ${canonicalFile} to ${outDir} \u2014 this is the file your app should import${genericNote} (${(ds.variables || []).length} variables)`);
+    console.log(`wrote ${canonicalFile} to ${outDir} \u2014 this is the file your app should import${genericNote} (${(ds.variables || []).length} variables${styleCounts})`);
   } else {
     console.log(`wrote tokens.dtcg.json + tokens.css + tokens.resolver.json (+${genericCount} set files under ${RESOLVER_DIR}/) (${(ds.variables || []).length} variables)`);
   }

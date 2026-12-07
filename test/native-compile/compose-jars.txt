@@ -2,8 +2,8 @@
 # androidx.compose.runtime / ui-graphics / ui-unit APIs an Android app imports. The runtime jars are androidx's own
 # (Google Maven); the ui-* desktop jars are JetBrains' Compose Multiplatform builds (Maven Central — Google Maven has no
 # androidx ui-*-desktop past 1.7.0). Only what the file's imports reach at compile time: Immutable and
-# staticCompositionLocalOf (runtime, runtime-annotation), Color (ui-graphics), Dp / TextUnit / dp / sp (ui-unit, whose
-# signatures name ui-geometry types). .github/workflows/native-compile.yml downloads each and checks its SHA-256.
+# staticCompositionLocalOf (runtime, runtime-annotation), Color (ui-graphics), Dp / TextUnit / dp / sp / em (ui-unit, whose
+# signatures name ui-geometry types), TextStyle / FontFamily / FontWeight / LineHeightStyle (ui-text). .github/workflows/native-compile.yml downloads each and checks its SHA-256.
 # Two release trains: move the ui-* jars to a Compose Multiplatform release and the runtime jars to the androidx runtime
 # version its ui-unit-desktop .pom names (org.jetbrains.compose.runtime:runtime-desktop → androidx runtime-desktop), then
 # re-take the hashes.
@@ -13,3 +13,4 @@ d5afbc509919492ddfbb7dddd480a0fbcb5ed1e641a2c3fb52d17d1789921b89  https://dl.goo
 18aed0065bc9e36100cd98a713ac9547994e334fb7e0016f46631d854bd3d015  https://repo1.maven.org/maven2/org/jetbrains/compose/ui/ui-unit-desktop/1.13.0/ui-unit-desktop-1.13.0.jar
 2e8fabd49660ca72835679b6227cc3257cb2ccb4d3a611e1749ce00eda3992bb  https://repo1.maven.org/maven2/org/jetbrains/compose/ui/ui-geometry-desktop/1.13.0/ui-geometry-desktop-1.13.0.jar
 f07735f0407ff1c320b0c470b86a64f7367b3edc3c1b69e4eda5e53134102bd3  https://repo1.maven.org/maven2/org/jetbrains/compose/ui/ui-graphics-desktop/1.13.0/ui-graphics-desktop-1.13.0.jar
+f39e48ec0c896b502187bef8c707ef6c8922f63c46d2d47045f94f8575669315  https://repo1.maven.org/maven2/org/jetbrains/compose/ui/ui-text-desktop/1.13.0/ui-text-desktop-1.13.0.jar

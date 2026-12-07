@@ -49,9 +49,18 @@ only that target's file to the given directory by default — pass `--also-gener
 generic handoff set (`tokens.dtcg.json`, `tokens.css`, `tokens.resolver.json`, `tokens/`) written
 there, and keep that set under `design/`, not the app's source tree.
 
+A `--native` file also carries the design system's **text styles**: `tokens.js` reads `styles.text.json` from the
+directory of the `tokens.json` it is given (`design-system/` and `libraries/<dir>/` both keep it there; a
+`variables.json` or `.vars.json` has none beside it, so feed the design system's `tokens.json` when the screen needs
+its type scale). Each style becomes that platform's text style — Compose `TextStyle` (each Figma family a `FontFamily`
+constructor parameter the app fills), SwiftUI a `TextStyleToken` applied with `.textStyle(_:)`, Flutter `TextStyle`,
+React Native a style object — in a `TypographyTokens` type. A value that cannot be written without guessing (a
+percent length with no font size, a weight name it cannot read) is left out with a warning.
+
 ## Is the generated file current? Which variable is this colour?
 
-Each CSS / native file starts with a `designtwin-source: <dir>/<input> · <n> variables · sha256 <12>` line.
+Each CSS / native file starts with a `designtwin-source: <dir>/<input> · <n> variables · sha256 <12>` line (a native
+file's adds ` · <n> styles · sha256 <12>` for the style files it read, so a changed style makes it stale too).
 `bun --no-install --no-env-file "<scripts>/tokens.js" <tokens.json> --check <generated file>` writes nothing and
 says whether the file is still current (exit 0), stale after a re-pull (1) or has no such line (2,
 regenerate once) — also 2 when it was generated from a different file (it names that file: check against it,

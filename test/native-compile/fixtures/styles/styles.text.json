@@ -1,0 +1,14 @@
+{
+  "exportedAt": "2026-12-01T00:00:00.000Z",
+  "styles": [
+    { "name": "Display/Large", "key": "d1a2b3c4e5f60718", "size": 57, "font": "Inter", "weight": "Bold", "lineHeight": { "value": 64, "unit": "px" }, "letterSpacing": { "value": -0.25, "unit": "px" } },
+    { "name": "Heading/Medium", "key": "e2b3c4d5f6071829", "size": 28, "font": "Inter", "weight": "Semi Bold Italic", "lineHeight": { "value": 125, "unit": "percent" }, "letterSpacing": { "value": -2, "unit": "percent" } },
+    { "name": "Body/Default", "key": "a3c4d5e6f708192a", "size": 16, "font": "Source Serif 4", "weight": "Regular", "lineHeight": { "unit": "auto" }, "tokens": { "fontSize": "Font size/Body" } },
+    { "name": "Body Default", "key": "b4d5e6f708192a3b", "size": 15, "font": "Source Serif 4", "weight": "Regular" },
+    { "name": "Label/Caps", "key": "c5e6f708192a3b4c", "size": 12, "font": "SF Pro Text", "weight": "Medium", "case": "upper", "letterSpacing": { "value": 5, "unit": "percent" }, "tokens": { "fontSize": "Font size/Label" } },
+    { "name": "Link", "size": 14, "font": "Inter", "weight": "Condensed", "decoration": "underline", "lineHeight": { "value": 20, "unit": "px" } },
+    { "name": "class", "size": 11, "weight": "Light", "decoration": "strikethrough", "case": "small_caps" },
+    { "name": "Caption/Inherit", "weight": "Black", "lineHeight": { "value": 150, "unit": "percent" }, "letterSpacing": { "value": 1, "unit": "px" } },
+    { "name": "Quote", "size": 18, "font": "Source Serif 4", "weight": "Italic", "case": "title", "lineHeight": { "value": 26, "unit": "px" } }
+  ]
+}
