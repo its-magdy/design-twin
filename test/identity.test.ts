@@ -183,6 +183,44 @@ console.log("tokens.js — same-named aliases are compared by the variable they 
   const ms = performance.now() - t0;
   ok(`a ${depth}-hop alias chain duplicated in two collections folds once per name, in well under a second (${Math.round(ms)} ms)`,
     ms < 1000 && (chainCss.match(/^ {2}--L0(-[a-z0-9]+)?: /gm) || []).length === 1);
+
+  // Extended-collection overrides follow the same rule as base values (#243): an override alias is compared by the
+  // variable it means, and neither key order nor the order `overrides` lists its modes matters.
+  const EXT_COLLS: VariableCollection[] = [
+    ...LIB_LOCAL.map((c) => ({ ...c, modes: ["Light", "Dark"], default: "Light" })),
+    { name: "Brand", modes: ["Light", "Dark"], default: "Light", theming: true, extended: true, parent: "Lib" },
+  ];
+  const extRow = (name: string, collection: string, key: string, value: string, extensions?: Variable["extensions"]): Variable =>
+    ({ name, type: "COLOR", tier: "primitive", collection, key, values: { Light: value, Dark: value }, ...(extensions ? { extensions } : {}) });
+  const extDoc = (localBlue: string, libExt: NonNullable<Variable["extensions"]>, localExt: NonNullable<Variable["extensions"]>): VariablesDoc => ({
+    collections: EXT_COLLS,
+    variables: [
+      extRow("Blue", "Lib", "aaaa1111aaaa1111", "#2563eb"),
+      extRow("Blue", "Local", "bbbb2222bbbb2222", localBlue),
+      extRow("Primary", "Lib", "cccc3333cccc3333", "#000000", libExt),
+      extRow("Primary", "Local", "dddd4444dddd4444", "#000000", localExt),
+    ],
+  });
+  const rootPrimaries = (doc: VariablesDoc): number =>
+    (must(toCSS(doc).split("}")[0], "root block").match(/^ {2}--Primary(-[a-z0-9]+)?: /gm) || []).length;
+  const ext = (values: Record<string, Variable["values"][string]>, overrides: string[], key?: string): NonNullable<Variable["extensions"]> =>
+    [key ? { collectionKey: key, values, overrides, collection: "Brand" } : { collection: "Brand", values, overrides }];
+  ok("equal overrides written differently (key order, override order) fold to ONE declaration",
+    rootPrimaries(extDoc("#2563eb",
+      ext({ Light: { aliasOf: "Blue" }, Dark: "#111111" }, ["Light", "Dark"]),
+      ext({ Dark: "#111111", Light: { aliasOf: "Blue" } }, ["Dark", "Light"]))) === 1);
+  ok("…and overrides whose same-spelled aliases mean different values do NOT fold (they used to, on the raw JSON)",
+    rootPrimaries(extDoc("#ff0000",
+      ext({ Light: { aliasOf: "Blue" }, Dark: "#111111" }, ["Light"]),
+      ext({ Light: { aliasOf: "Blue" }, Dark: "#111111" }, ["Light"]))) === 2);
+  ok("…and overrides that really differ do NOT fold",
+    rootPrimaries(extDoc("#2563eb",
+      ext({ Light: "#111111", Dark: "#000000" }, ["Light"]),
+      ext({ Light: "#222222", Dark: "#000000" }, ["Light"]))) === 2);
+  ok("…and the same values overridden in different modes do NOT fold",
+    rootPrimaries(extDoc("#2563eb",
+      ext({ Light: "#111111", Dark: "#111111" }, ["Light"]),
+      ext({ Light: "#111111", Dark: "#111111" }, ["Dark"]))) === 2);
 }
 
 // ------------------------------------------------------------------ design-diff.ts

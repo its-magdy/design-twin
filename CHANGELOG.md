@@ -53,6 +53,10 @@ list of merged PRs.
   name: they are compared by the variable each alias actually means. When those targets differ, both are emitted under
   their keys and each points at its own target, where before the local one silently pointed at the library colour.
   When the targets match, the pair is still emitted once.
+- Extended-collection overrides now follow the same rule. Two same-named tokens whose overrides hold the same values
+  fold to one declaration even when the export lists the modes or keys in a different order, and two whose override
+  aliases spell the same name but mean different variables are no longer folded together (they used to be compared as
+  raw JSON).
 
 ## [0.2.0] - 2026-12-01
 
