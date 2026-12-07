@@ -42,7 +42,7 @@ console.log("tokens CLI — provenance line in every generated file, --check:");
   const nat = run(dir, vars, "outn", "--native", "swiftui");
   const swiftFile = fs.existsSync(path.join(dir, "outn")) ? fs.readdirSync(path.join(dir, "outn")).find((f) => f.endsWith(".swift")) : undefined;
   const swiftText = swiftFile ? readOr(path.join(dir, "outn", swiftFile)) : "<no .swift file written>";
-  ok("a native file starts with a // source line", nat.status === 0 && /^\/\/ designtwin-source: [^/ ]+\/variables\.json · 2 variables · sha256 [0-9a-f]{12}\n/.test(swiftText));
+  ok("a native file starts with a // source line (with the style files beside it: none here, 0 styles)", nat.status === 0 && /^\/\/ designtwin-source: [^/ ]+\/variables\.json · 2 variables · sha256 [0-9a-f]{12} · 0 styles · sha256 [0-9a-f]{12}\n/.test(swiftText));
 
   const theme1 = path.join(dir, "out", "theme.css");
   const fresh = run(dir, vars, "--check", theme1);
@@ -238,6 +238,62 @@ console.log("\ntokens CLI — :root mixes modes:");
     warnOf("float", [{ name: "Spacing", modes: ["Desktop", "Mobile"], default: "Desktop" }, { name: "Sizes", modes: ["Mobile", "Desktop"], default: "Mobile" }], "FLOAT").length === 0);
   ok("no shared mode name (Dark/Light vs Brand 1/Brand 2) -> silent",
     warnOf("vocab", [{ name: "Theme", modes: ["Dark", "Light"], default: "Dark" }, { name: "Brand", modes: ["Brand 1", "Brand 2"], default: "Brand 1" }]).length === 0);
+}
+
+// ---------- --native reads the style files beside the catalog ----------
+console.log("tokens CLI — --native and the style files beside the catalog:");
+{
+  const dir = path.join(tmp, "styles"); fs.mkdirSync(path.join(dir, "design-system"), { recursive: true });
+  const cat = path.join(dir, "design-system", "tokens.json"), text = path.join(dir, "design-system", "styles.text.json");
+  fs.writeFileSync(cat, catalog(BASE));
+  const textDoc = (size: number): string => JSON.stringify({ styles: [{ name: "Body/Default", size, font: "Inter", weight: "Regular" }] });
+  fs.writeFileSync(text, textDoc(16));
+  const g = run(dir, cat, "out", "--native", "compose");
+  const kt = readOr(path.join(dir, "out", "DesignTokens.kt"));
+  ok("--native reads styles.text.json beside tokens.json into the file's typography (and counts it in the summary)",
+    g.status === 0 && kt.includes("val bodyDefault: TextStyle = TextStyle(") && kt.includes("fontSize = 16.sp,") && /2 variables, 1 text styles, 0 effect styles\)/.test(g.out));
+  ok("the native file's source line adds the style files' count and hash", /^\/\/ designtwin-source: design-system\/tokens\.json · 2 variables · sha256 [0-9a-f]{12} · 1 styles · sha256 [0-9a-f]{12}\n/.test(kt));
+  const genKt = path.join(dir, "out", "DesignTokens.kt");
+  ok("--check: current while neither the catalog nor a style file changed", run(dir, cat, "--check", genKt).status === 0);
+  fs.writeFileSync(text, textDoc(17));
+  const stale = run(dir, cat, "--check", genKt);
+  ok(`--check: a changed text style (same variables) is stale, exit 1, and says it was the styles (got ${stale.status}: ${stale.err.trim()})`,
+    stale.status === 1 && /^stale .*generated from 1 styles .*the style files beside .* now hold 1/m.test(stale.err));
+  fs.rmSync(text);
+  ok("--check: the style file removed since is stale too", run(dir, cat, "--check", genKt).status === 1);
+  // styles.effect.json beside it: its shadows land in the file, and a change to it alone makes the file stale
+  fs.writeFileSync(text, textDoc(16));
+  const effect = path.join(dir, "design-system", "styles.effect.json");
+  const fxDoc = (y: number): string => JSON.stringify({ styles: [{ name: "Raised", effects: [{ type: "drop_shadow", color: "#00000033", offset: { x: 0, y }, radius: 4 }] }] });
+  fs.writeFileSync(effect, fxDoc(2));
+  const ge = run(dir, cat, "oute", "--native", "compose");
+  const kte = readOr(path.join(dir, "oute", "DesignTokens.kt"));
+  ok("--native reads styles.effect.json beside tokens.json too (2 styles in the line)",
+    ge.status === 0 && kte.includes("val raised: List<Shadow> = listOf(") && / · 2 styles · sha256 [0-9a-f]{12}\n/.test(kte) && /1 text styles, 1 effect styles\)/.test(ge.out));
+  fs.writeFileSync(effect, fxDoc(3));
+  ok("--check: a changed effect style alone is stale", run(dir, cat, "--check", path.join(dir, "oute", "DesignTokens.kt")).status === 1);
+  fs.rmSync(effect);
+  // two styles on one identifier: the first keeps the plain name, so a reorder changes what the name means — stale
+  // identical but for name and key, so only the ORDER changes (a sorted hash would call this current)
+  const two = (a: string, b: string): string => JSON.stringify({ styles: [a, b].map((name) => ({ name, key: name === "Body/Large" ? "1111aaaa2222" : "3333bbbb4444", size: 12 })) });
+  fs.writeFileSync(text, two("Body/Large", "Body Large"));
+  const go = run(dir, cat, "outo", "--native", "compose");
+  const ord = path.join(dir, "outo", "DesignTokens.kt");
+  fs.writeFileSync(text, two("Body Large", "Body/Large"));
+  ok("--check: the same text styles in another order are stale (which style keeps a shared identifier follows the order)", go.status === 0 && run(dir, cat, "--check", ord).status === 1);
+  // a file whose line has no styles part (a CSS file, a native file written before) is checked on its variables only
+  fs.writeFileSync(text, textDoc(18));
+  fs.writeFileSync(genKt, kt.replace(/ · 1 styles · sha256 [0-9a-f]{12}/, ""));
+  ok("--check: a line without a styles part is checked on the variables only (current)", run(dir, cat, "--check", genKt).status === 0);
+  // a variables.json (no style files beside it): no typography, a 0-styles line
+  const vars = path.join(dir, "variables.json");
+  fs.writeFileSync(vars, catalog(BASE));
+  const v = run(dir, vars, "outv", "--native", "swiftui");
+  const sw = readOr(path.join(dir, "outv", "DesignTokens.swift"));
+  ok("no style files beside the input: no typography, and the line says 0 styles", v.status === 0 && !sw.includes("TypographyTokens") && / · 0 styles · sha256 [0-9a-f]{12}\n/.test(sw));
+  fs.writeFileSync(path.join(dir, "styles.text.json"), "{ not json");
+  const bad = run(dir, vars, "outb", "--native", "swiftui");
+  ok(`a style file that is not JSON fails loud (exit 2, names it) rather than being skipped (got ${bad.status}: ${bad.err.trim()})`, bad.status === 2 && /styles\.text\.json/.test(bad.err));
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

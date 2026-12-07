@@ -46,9 +46,10 @@
 // producing an illegal DTCG node or `--x: undefined;`. See docs/design-to-code-spec.md.
 import fs from "node:fs";
 import path from "node:path";
-import type { TokensDoc, Variable, VariableCollection, VariableExtension, VariableType, VariableValue } from "./types.ts";
-import { readSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
-import { NUMERIC_TEXT, isAlias, isComposed, isTokensDoc } from "./doc-guards.ts";
+import type { EffectStyle, TextStyle, TokensDoc, Variable, VariableCollection, VariableExtension, VariableType, VariableValue } from "./types.ts";
+import { readOptionalDoc, readSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
+import { NUMERIC_TEXT, isAlias, isComposed, isEffectStylesDoc, isTextStylesDoc, isTokensDoc } from "./doc-guards.ts";
+import { STYLE_KIND_ROWS } from "../bridge/src/design-system-layout.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { sourcesOf, type SliceSources } from "./slice-sources.ts";
@@ -1425,16 +1426,34 @@ function catalogProvenance(ds: TokensDoc): { count: number; sha: string } {
   const sha = sha256Hex(`{"collections":[${collections.join(",")}],"variables":[${variables.join(",")}]}`).slice(0, 12);
   return { count: (ds.variables || []).length, sha };
 }
-const PROVENANCE_RE = /designtwin-source: (.+?) · (\d+) variables · sha256 ([0-9a-f]{12})/;
+// A native file also reads the style files beside its input (stylesBeside): its line carries their count and a hash
+// of them too (` · <n> styles · sha256 <12>`, each style in the same canonical form, kept in file order), so --check says it is stale when a style changed.
+// A line without that part (a CSS file, or a native file from before) is checked on its variables only.
+const PROVENANCE_RE = /designtwin-source: (.+?) · (\d+) variables · sha256 ([0-9a-f]{12})(?: · (\d+) styles · sha256 ([0-9a-f]{12}))?/;
+/** The style files a native file reads: design-system/ and libraries/<dir>/ keep them beside tokens.json. */
+interface SiblingStyles { text: TextStyle[]; effect: EffectStyle[] }
+function stylesBeside(input: string): SiblingStyles {
+  const dir = path.dirname(input);
+  const text = readOptionalDoc(path.join(dir, STYLE_KIND_ROWS.text.file), "text styles", isTextStylesDoc);
+  const effect = readOptionalDoc(path.join(dir, STYLE_KIND_ROWS.effect.file), "effect styles", isEffectStylesDoc);
+  return { text: text ? text.styles : [], effect: effect ? effect.styles : [] };
+}
+function stylesProvenance(s: SiblingStyles): { count: number; sha: string } {
+  // In ORDER, unlike the variables: two styles that spell one identifier are told apart by which comes first, so a
+  // reorder can change what a generated name means — and then the file is stale.
+  const inOrder = (list: readonly unknown[]): string => list.map(canonJson).join(",");
+  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${inOrder(s.text)}],"effect":[${inOrder(s.effect)}]}`).slice(0, 12) };
+}
 // The recorded source name: `<parent dir>/<basename>` of the input as resolved from cwd (basename alone at a filesystem root).
 function sourceName(input: string): string {
   const abs = path.resolve(input);
   const parent = path.basename(path.dirname(abs));
   return parent ? `${parent}/${path.basename(abs)}` : path.basename(abs);
 }
-function provenanceLine(input: string, ds: TokensDoc, comment: "css" | "line"): string {
+function provenanceLine(input: string, ds: TokensDoc, comment: "css" | "line", styles?: SiblingStyles): string {
   const { count, sha } = catalogProvenance(ds);
-  const body = `designtwin-source: ${commentText(sourceName(input))} · ${count} variables · sha256 ${sha}`;
+  const st = styles && stylesProvenance(styles);
+  const body = `designtwin-source: ${commentText(sourceName(input))} · ${count} variables · sha256 ${sha}${st ? ` · ${st.count} styles · sha256 ${st.sha}` : ""}`;
   return comment === "css" ? `/* ${body} */\n` : `// ${body}\n`;
 }
 
@@ -1507,7 +1526,9 @@ function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: st
     return 2;
   }
   const now = catalogProvenance(ds);
-  if (m[3] === now.sha) { console.log(`current  ${generated} was generated from ${m[1]} (${m[2]} variables, sha ${m[3]}) — same content as ${input}`); return 0; }
+  const stylesNow = m[5] === undefined ? null : stylesProvenance(stylesBeside(input));
+  const stylesSame = stylesNow === null || stylesNow.sha === m[5];
+  if (m[3] === now.sha && stylesSame) { console.log(`current  ${generated} was generated from ${m[1]} (${m[2]} variables, sha ${m[3]}${stylesNow ? `; ${m[4]} styles, sha ${m[5]}` : ""}) — same content as ${input}${stylesNow ? " and the style files beside it" : ""}`); return 0; }
   // A different source is not "stale": regenerating from THIS input would narrow (or swap) the theme's catalog —
   // e.g. a theme made from the library tokens.json checked against the per-screen variables.json.
   // The recorded name is `<parent dir>/<basename>`; a basename-only line (an earlier run) is compared by basename. The
@@ -1517,14 +1538,19 @@ function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: st
     console.error(`other source  ${generated} was generated from ${m[1]}, not ${here} — pass that file: ${scriptCmd("tokens")} <path to ${m[1]}> --check ${shellArg(generated)}`);
     return 2;
   }
-  console.error(`stale  ${generated} was generated from ${m[2]} variables (sha ${m[3]}); ${input} now has ${now.count} (sha ${now.sha}) — re-run ${cmd} <outDir> [the same flags]`);
+  if (m[3] === now.sha && stylesNow !== null) {
+    console.error(`stale  ${generated} was generated from ${m[4]} styles (sha ${m[5]}); the style files beside ${input} now hold ${stylesNow.count} (sha ${stylesNow.sha}) — re-run ${cmd} <outDir> [the same flags]`);
+    return 1;
+  }
+  console.error(`stale  ${generated} was generated from ${m[2]} variables (sha ${m[3]}); ${input} now has ${now.count} (sha ${now.sha})${stylesSame ? "" : ", and the style files beside it changed too"} — re-run ${cmd} <outDir> [the same flags]`);
   return 1;
 }
 
 // CLI: bun design-to-code/tokens.ts <design-system/tokens.json> [outDir] [--native <platform>] [--package <kotlin.package>]
 // --native swiftui | compose | flutter | react-native (a build-screen profile name works too) also
 // writes ONE native token file next to the others — move it into the app's source tree and import it
-// from every screen (see tokens-native.ts for why and for the shape of each file).
+// from every screen (see tokens-native.ts for why and for the shape of each file). It also reads the style files beside
+// the catalog (stylesBeside) into that file.
 // The input is the SPLIT token file — design-system.json is a slim pointer manifest
 // with no `variables` array (see bridge/src/design-system-layout.ts).
 export function main(args: string[]): number {
@@ -1533,7 +1559,9 @@ export function main(args: string[]): number {
     "       With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to\n" +
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
-    "       Every CSS / native file it writes starts with a `designtwin-source:` line (input as <parent dir>/<name>, variable count, hash of its content).\n" +
+    "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects.\n" +
+    "       Every CSS / native file it writes starts with a `designtwin-source:` line (input as <parent dir>/<name>, variable count, hash of its content;\n" +
+    "       a native file's also counts and hashes those style files).\n" +
     `       ${scriptCmd("tokens")} <catalog> --check <generated file>   writes nothing: exit 0 when the file is current, 1 when the catalog has changed since, 2 when it has no source line or was generated from a different file or the command line is wrong\n` +
     `       ${scriptCmd("tokens")} <catalog> --lookup <hex> [--lookup <hex> …]   writes nothing (ffbc1c, or quote '#ffbc1c': an unquoted # is a shell comment): every COLOR variable that resolves to that hex, per mode, directly or through an alias (exit 1 when none, 2 on a usage error)`;
   const OPTIONS = { native: { type: "string" }, web: { type: "string" }, package: { type: "string" }, "also-generic": { type: "boolean" }, check: { type: "string" }, lookup: { type: "string", multiple: true }, help: { type: "boolean", short: "h" } } as const;
@@ -1611,9 +1639,14 @@ export function main(args: string[]): number {
     if (tw.tokens && !tw.utilities) warnings.push(`--web ${web}: no variable mapped to a Tailwind namespace, so ${file} generates no utilities — every token is a plain custom property you must reference with var()`);
     else if (tw.tokens > tw.utilities) warnings.push(`--web ${web}: ${tw.tokens - tw.utilities} of ${tw.tokens} token(s) match no Tailwind namespace (unitless FLOATs like opacity/font-weight, booleans, strings a font family aliases) — emitted as plain --figma-* properties, usable via var() but generating no utility`);
   }
+  let styleCounts = "";
   if (native !== undefined) {
-    const n = toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined) });
-    fs.writeFileSync(path.join(outDir, n.file), provenanceLine(input, ds, "line") + n.text);
+    // The text styles beside the catalog (design-system/ and libraries/<dir>/ keep styles.text.json there; a
+    // variables.json or a screen's .vars.json has none) become the file's typography.
+    const styles = stylesBeside(input);
+    const n = toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined), textStyles: styles.text, effectStyles: styles.effect });
+    fs.writeFileSync(path.join(outDir, n.file), provenanceLine(input, ds, "line", styles) + n.text);
+    styleCounts = `, ${styles.text.length} text styles, ${styles.effect.length} effect styles`;
     warnings.push(...n.warnings);
     canonicalFile = n.file;
   }
@@ -1635,7 +1668,7 @@ export function main(args: string[]): number {
     const genericNote = writeGeneric
       ? ` (+ the generic set: tokens.dtcg.json, tokens.css, tokens.resolver.json, ${genericCount} file(s) under ${RESOLVER_DIR}/ — also written here because --also-generic was passed)`
       : ` — the generic handoff set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/) was NOT written here; it belongs under design/, not the app's source tree (pass --also-generic to also write it to ${outDir})`;
-    console.log(`wrote ${canonicalFile} to ${outDir} — this is the file your app should import${genericNote} (${(ds.variables || []).length} variables)`);
+    console.log(`wrote ${canonicalFile} to ${outDir} — this is the file your app should import${genericNote} (${(ds.variables || []).length} variables${styleCounts})`);
   } else {
     console.log(`wrote tokens.dtcg.json + tokens.css + tokens.resolver.json (+${genericCount} set files under ${RESOLVER_DIR}/) (${(ds.variables || []).length} variables)`);
   }

@@ -150,7 +150,9 @@ unless clearly intentional.
 **Units** — unitless density-independent numbers (no `px`).
 
 **Tokens** — the right-hand value in `tokens.json` is a JS theme reference (e.g. `theme.colors.primary`,
-`theme.space.md`). No CSS variables. Emit via `StyleSheet.create` or inline style.
+`theme.space.md`). No CSS variables. Emit via `StyleSheet.create` or inline style. The generated native token file
+(`tokens.js --native react-native`) also holds the design system's text styles as style objects
+(`typographyTokens.bodyLarge`) and its effect styles as `boxShadow` lists (`effectTokens.card`).
 
 **Components** — import per `design/codeconnect.local.json` (RN components / your kit); pass Figma `props` through.
 

@@ -14,9 +14,10 @@
 // Each file comes from the real CLI (design-to-code/tokens.ts --native), the way a consumer project gets it. The
 // fixtures are the repo's own token catalogs (eval and live-test inputs) plus fixtures/*.json here: escaping.json
 // (control characters, `$`, backslash runs, lone surrogates) and kinds.json (every native kind, reserved words, mode
-// and type names that collide). Exit 1 when the CLI fails or writes no file.
+// and type names that collide), and fixtures/styles/ (a catalog with the style files beside it, which --native reads; its
+// golden/ is what test/tokens-native-styles.test.ts compares against). Exit 1 when the CLI fails or writes no file.
 //
-// Locally (kotlinc and flutter on PATH, the five jars of compose-jars.txt in <jars>), the same checks as CI:
+// Locally (kotlinc and flutter on PATH, the jars of compose-jars.txt in <jars>), the same checks as CI:
 //   kotlinc -jvm-target 17 -Werror -cp <jars joined by ':'> -d <tmp>/tokens.jar <outDir>/kotlin
 //   cd <outDir>/flutter, then: flutter pub get, then: dart analyze --fatal-warnings .
 import fs from "node:fs";
@@ -30,6 +31,8 @@ const TOKENS = path.join(ROOT, "design-to-code", "tokens.ts");
 const FIXTURES: Record<string, string> = {
   escaping: "test/native-compile/fixtures/escaping.json",
   kinds: "test/native-compile/fixtures/kinds.json",
+  // with the style files beside it (styles.text.json …), which --native reads into the file's typography
+  styles: "test/native-compile/fixtures/styles/tokens.json",
   livetest3: "test/fixtures/livetest3/design-system/tokens.json",
   build_screen: "claude-plugin/skills/build-screen/evals/files/design-system/tokens.json",
   design_in_figma: "claude-plugin/skills/design-in-figma/evals/files/design-system/tokens.json",

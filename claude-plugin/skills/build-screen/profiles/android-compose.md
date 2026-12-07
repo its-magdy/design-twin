@@ -93,7 +93,12 @@ space rather than a bitmap — there is no asset file for that node.
 **Units** — `.dp` for size/spacing, `.sp` for text.
 
 **Tokens** — the right-hand value in `tokens.json` is a Compose reference (e.g.
-`MaterialTheme.colorScheme.primary`, or your `Tokens.space.md`). Emit these, not literals.
+`MaterialTheme.colorScheme.primary`, or your `Tokens.space.md`). Emit these, not literals. The generated native token
+file (`tokens.js --native compose`) also holds the design system's text styles as `TextStyle`s in `TypographyTokens`
+(`LocalTypographyTokens.current.bodyLarge`; pass the app's `FontFamily` for each Figma family to its constructor), and
+its effect styles in `EffectTokens`: `List<Shadow>` per style for `Modifier.dropShadow` (`…Inner` for `innerShadow`). When one collection's colour
+names map cleanly onto Material 3's roles (Light/Dark modes, `…/On Primary Container` style names) it also writes
+`LightColorScheme` / `DarkColorScheme` for `MaterialTheme(colorScheme = …)`; anything less clean writes none (with a warning when it looks like an attempt at one).
 
 **Components** — your `@Composable`s per `design/codeconnect.local.json`; pass Figma `props` through.
 

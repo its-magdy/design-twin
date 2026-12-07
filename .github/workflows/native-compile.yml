@@ -18,6 +18,7 @@ on:
       - test/native-compile/**
       - test/fixtures/livetest3/design-system/tokens.json
       - claude-plugin/skills/*/evals/files/**/design-system/tokens.json
+      - claude-plugin/skills/*/evals/files/**/design-system/styles.*.json
       - .github/workflows/native-compile.yml
       - package.json
       - bun.lock
@@ -29,6 +30,7 @@ on:
       - test/native-compile/**
       - test/fixtures/livetest3/design-system/tokens.json
       - claude-plugin/skills/*/evals/files/**/design-system/tokens.json
+      - claude-plugin/skills/*/evals/files/**/design-system/styles.*.json
       - .github/workflows/native-compile.yml
       - package.json
       - bun.lock

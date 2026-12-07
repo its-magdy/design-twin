@@ -49,9 +49,28 @@ only that target's file to the given directory by default — pass `--also-gener
 generic handoff set (`tokens.dtcg.json`, `tokens.css`, `tokens.resolver.json`, `tokens/`) written
 there, and keep that set under `design/`, not the app's source tree.
 
+A `--native` file also carries the design system's **text and effect styles**: `tokens.js` reads `styles.text.json`
+and `styles.effect.json` from the
+directory of the `tokens.json` it is given (`design-system/` and `libraries/<dir>/` both keep it there; a
+`variables.json` or `.vars.json` has none beside it, so feed the design system's `tokens.json` when the screen needs
+its type scale). Each style becomes that platform's text style — Compose `TextStyle` (each Figma family a `FontFamily`
+constructor parameter the app fills), SwiftUI a `TextStyleToken` applied with `.textStyle(_:)`, Flutter `TextStyle`,
+React Native a style object — in a `TypographyTokens` type. Effect styles go in `EffectTokens`: each style's drop
+shadows (`card`), inner shadows (`cardInner`), layer and background blur (`cardBlur`, `cardBackgroundBlur`) as the
+platform's shadow type (Compose 1.9+ `Shadow`, SwiftUI `ShadowToken`, Flutter `BoxShadow`, React Native `boxShadow`),
+shadow radius as Figma's blur radius and blurs as Figma's value. A value that cannot be written without guessing (a
+percent length with no font size, a weight name it cannot read, a progressive blur, noise or glass) is left out with a
+warning. A Compose file also gets Material 3 `LightColorScheme` / `DarkColorScheme` when exactly one collection has a
+Light and/or Dark mode and colour names that are Material 3 roles under one group (`Schemes/Primary`, `Schemes/On
+Primary`, … with at least primary, onPrimary, surface, onSurface); the roles it lacks keep Material's baseline, and a warning names
+them. Anything less clean writes no scheme — never a guess — with a warning saying why when the collection looks like an
+attempt (an on-colour role such as `On Primary`, or all four required roles); an ordinary theme with `Primary`,
+`Secondary`, `Background` and the like is left alone without one.
+
 ## Is the generated file current? Which variable is this colour?
 
-Each CSS / native file starts with a `designtwin-source: <dir>/<input> · <n> variables · sha256 <12>` line.
+Each CSS / native file starts with a `designtwin-source: <dir>/<input> · <n> variables · sha256 <12>` line (a native
+file's adds ` · <n> styles · sha256 <12>` for the style files it read, so a changed style makes it stale too).
 `bun --no-install --no-env-file "<scripts>/tokens.js" <tokens.json> --check <generated file>` writes nothing and
 says whether the file is still current (exit 0), stale after a re-pull (1) or has no such line (2,
 regenerate once) — also 2 when it was generated from a different file (it names that file: check against it,

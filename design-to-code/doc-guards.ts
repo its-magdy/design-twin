@@ -15,7 +15,7 @@ import { isStringArray } from "../bridge/src/json-util.ts";
 import type { VariableComposedColor } from "../bridge/src/doc-types.ts";
 import type {
   AuditOverridesDoc, VariableAlias, AuditReport, BehaviourCheck, BehaviourStatus, BuildIdentity, CatalogComponent, ComponentDetailFile, ComponentProposal, ComponentsCatalog, InteractionEvidence, MeasuredComponent, Plan,
-  PageOverflow, PlanDescope, PlanWaiver, ProbeFrame, ProbeReach, ProbeIdentity, MeasuredBehaviour, MeasuredVisual, Rect4, ReportBehaviour, ScreenAssetsDoc, TextStylesDoc, TokensDoc, Variable, VariableCollection, VerifyMeasured, VerifyReferenceImage, VerifyReferenceUnusable, VerifyReport, VisualRegion,
+  PageOverflow, PlanDescope, PlanWaiver, ProbeFrame, ProbeReach, ProbeIdentity, MeasuredBehaviour, MeasuredVisual, Rect4, ReportBehaviour, ScreenAssetsDoc, EffectStylesDoc, TextStylesDoc, TokensDoc, Variable, VariableCollection, VerifyMeasured, VerifyReferenceImage, VerifyReferenceUnusable, VerifyReport, VisualRegion,
 } from "./types.ts";
 import type { Expectation } from "./verify-shared.ts";
 
@@ -78,6 +78,12 @@ export function isTextStylesDoc(x: unknown): x is TextStylesDoc {
   return isJsonObject(x) && Array.isArray(x.styles) && x.styles.every((s) => isJsonObject(s) && typeof s.name === "string");
 }
 isTextStylesDoc.expected = "a text-style sheet: an object with a `styles` array of {name, …}";
+
+/** design-system/styles.effect.json */
+export function isEffectStylesDoc(x: unknown): x is EffectStylesDoc {
+  return isJsonObject(x) && Array.isArray(x.styles) && x.styles.every((s) => isJsonObject(s) && typeof s.name === "string" && (s.effects === undefined || Array.isArray(s.effects)));
+}
+isEffectStylesDoc.expected = "an effect-style sheet: an object with a `styles` array of {name, effects?: […]}";
 
 // ---------------------------------------------------------------- <Screen>.assets.json (write-out.ts writeScreenAssets)
 export function isScreenAssetsDoc(x: unknown): x is ScreenAssetsDoc {
