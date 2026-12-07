@@ -46,7 +46,7 @@
 // producing an illegal DTCG node or `--x: undefined;`. See docs/design-to-code-spec.md.
 import fs from "node:fs";
 import path from "node:path";
-import type { TokensDoc, Variable, VariableCollection, VariableType, VariableValue } from "./types.ts";
+import type { TokensDoc, Variable, VariableCollection, VariableExtension, VariableType, VariableValue } from "./types.ts";
 import { readSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
 import { NUMERIC_TEXT, isAlias, isComposed, isTokensDoc } from "./doc-guards.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
@@ -176,7 +176,7 @@ const suffixSlug = (s: string | null | undefined): string => String(s || "").toL
 // real difference and is kept at once; the `true`s are kept when the outermost comparison comes back true.
 interface EquivMemo { memo: Map<string, boolean>; assumed: Set<string> | null }
 function equivalentVars(a: Variable, b: Variable, collections: VariableCollection[] | undefined, resolver?: VariableResolver, ctx: EquivMemo = { memo: new Map(), assumed: null }): boolean {
-  if (a.type !== b.type || JSON.stringify(a.extensions) !== JSON.stringify(b.extensions)) return false;
+  if (a.type !== b.type || (a.extensions || []).length !== (b.extensions || []).length) return false;
   const pair = identityOf(a) + "\u0001" + identityOf(b);
   const known = ctx.memo.get(pair);
   if (known !== undefined) return known;
@@ -210,8 +210,27 @@ function sameModeValues(a: Variable, b: Variable, collections: VariableCollectio
   if (!sameValue(ba, bb)) return false;
   const at = (v: Variable, base: VariableValue | undefined, m: string): VariableValue | undefined => { const x = (v.values || {})[m]; return x === undefined ? base : x; };
   for (const m of new Set([...Object.keys(a.values || {}), ...Object.keys(b.values || {})])) if (!sameValue(at(a, ba, m), at(b, bb, m))) return false;
+  // Extended collections: each of a's extensions pairs with b's extension of the same collection, which overrides the
+  // same modes (in any order) and holds the same value in every mode, by the rule above (an alias by what it means).
+  // Inherited values count too, though the emitters write only overrides: stricter than the output, so a pair it
+  // keeps apart is at worst emitted twice under keyed names, never folded onto a value one of them does not have.
+  const extB = [...(b.extensions || [])];
+  for (const ea of a.extensions || []) {
+    const i = extB.findIndex((eb) => sameExtensionCollection(ea, eb));
+    const eb = extB[i];
+    if (!eb) return false;
+    extB.splice(i, 1);
+    const oa = new Set(ea.overrides || []), ob = new Set(eb.overrides || []);
+    if (oa.size !== ob.size || [...oa].some((m) => !ob.has(m))) return false;
+    const va = ea.values || {}, vb = eb.values || {};
+    for (const m of new Set([...Object.keys(va), ...Object.keys(vb)])) {
+      if ((va[m] === undefined) !== (vb[m] === undefined) || !sameValue(va[m], vb[m])) return false;
+    }
+  }
   return true;
 }
+const sameExtensionCollection = (x: VariableExtension, y: VariableExtension): boolean =>
+  x.collectionKey && y.collectionKey ? x.collectionKey === y.collectionKey : x.collection === y.collection;
 
 /** One identifier collision planIds found: the records that fold onto `id` in `output`, and what each was emitted as. */
 export interface CollisionNote { output: string; id: string; differ: boolean; members: Array<{ v: Variable; id: string }> }

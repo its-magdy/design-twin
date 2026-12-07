@@ -1381,7 +1381,7 @@ function identityOf(v) {
 var shortKey = (v) => v ? keyTag(v.key) : null;
 var suffixSlug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 function equivalentVars(a, b, collections, resolver, ctx = { memo: /* @__PURE__ */ new Map(), assumed: null }) {
-  if (a.type !== b.type || JSON.stringify(a.extensions) !== JSON.stringify(b.extensions)) return false;
+  if (a.type !== b.type || (a.extensions || []).length !== (b.extensions || []).length) return false;
   const pair = identityOf(a) + "" + identityOf(b);
   const known = ctx.memo.get(pair);
   if (known !== void 0) return known;
@@ -1418,8 +1418,22 @@ function sameModeValues(a, b, collections, resolver, ctx) {
     return x === void 0 ? base : x;
   };
   for (const m of /* @__PURE__ */ new Set([...Object.keys(a.values || {}), ...Object.keys(b.values || {})])) if (!sameValue(at(a, ba, m), at(b, bb, m))) return false;
+  const extB = [...b.extensions || []];
+  for (const ea of a.extensions || []) {
+    const i = extB.findIndex((eb2) => sameExtensionCollection(ea, eb2));
+    const eb = extB[i];
+    if (!eb) return false;
+    extB.splice(i, 1);
+    const oa = new Set(ea.overrides || []), ob = new Set(eb.overrides || []);
+    if (oa.size !== ob.size || [...oa].some((m) => !ob.has(m))) return false;
+    const va = ea.values || {}, vb = eb.values || {};
+    for (const m of /* @__PURE__ */ new Set([...Object.keys(va), ...Object.keys(vb)])) {
+      if (va[m] === void 0 !== (vb[m] === void 0) || !sameValue(va[m], vb[m])) return false;
+    }
+  }
   return true;
 }
+var sameExtensionCollection = (x, y) => x.collectionKey && y.collectionKey ? x.collectionKey === y.collectionKey : x.collection === y.collection;
 function planIds(vars, idOf, suffix, collections, output, exact) {
   const groups = /* @__PURE__ */ new Map();
   for (const v of vars) {
