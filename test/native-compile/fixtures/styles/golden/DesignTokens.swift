@@ -39,6 +39,72 @@ public extension EnvironmentValues {
     }
 }
 
+// Figma collection "Schemes"
+public struct SchemesTokens: Sendable, Equatable {
+    public let schemesPrimary: Color // Schemes/Primary
+    public let schemesOnPrimary: Color // Schemes/On Primary
+    public let schemesPrimaryContainer: Color // Schemes/Primary Container
+    public let schemesOnPrimaryContainer: Color // Schemes/On Primary Container
+    public let schemesSurface: Color // Schemes/Surface
+    public let schemesOnSurface: Color // Schemes/On Surface
+    public let schemesSurfaceContainerHigh: Color // Schemes/Surface Container High
+    public let schemesInverseOnSurface: Color // Schemes/Inverse On Surface
+    public let schemesOutline: Color // Schemes/Outline
+    public let schemesPrimaryFixed: Color // Schemes/Primary Fixed
+    public let schemesBrandAccent: Color // Schemes/Brand Accent
+
+    public init(schemesPrimary: Color, schemesOnPrimary: Color, schemesPrimaryContainer: Color, schemesOnPrimaryContainer: Color, schemesSurface: Color, schemesOnSurface: Color, schemesSurfaceContainerHigh: Color, schemesInverseOnSurface: Color, schemesOutline: Color, schemesPrimaryFixed: Color, schemesBrandAccent: Color) {
+        self.schemesPrimary = schemesPrimary
+        self.schemesOnPrimary = schemesOnPrimary
+        self.schemesPrimaryContainer = schemesPrimaryContainer
+        self.schemesOnPrimaryContainer = schemesOnPrimaryContainer
+        self.schemesSurface = schemesSurface
+        self.schemesOnSurface = schemesOnSurface
+        self.schemesSurfaceContainerHigh = schemesSurfaceContainerHigh
+        self.schemesInverseOnSurface = schemesInverseOnSurface
+        self.schemesOutline = schemesOutline
+        self.schemesPrimaryFixed = schemesPrimaryFixed
+        self.schemesBrandAccent = schemesBrandAccent
+    }
+
+    public static let light = SchemesTokens(
+        schemesPrimary: Color(.sRGB, red: 0.2392, green: 0.3529, blue: 0.9961, opacity: 1),
+        schemesOnPrimary: Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 1),
+        schemesPrimaryContainer: Color(.sRGB, red: 0.8706, green: 0.8824, blue: 1, opacity: 1),
+        schemesOnPrimaryContainer: Color(.sRGB, red: 0, green: 0.0627, blue: 0.3608, opacity: 1),
+        schemesSurface: Color(.sRGB, red: 0.9843, green: 0.9725, blue: 1, opacity: 1),
+        schemesOnSurface: Color(.sRGB, red: 0.0784, green: 0.0863, blue: 0.102, opacity: 1),
+        schemesSurfaceContainerHigh: Color(.sRGB, red: 0.9137, green: 0.9059, blue: 0.9373, opacity: 1),
+        schemesInverseOnSurface: Color(.sRGB, red: 0.949, green: 0.9412, blue: 0.9686, opacity: 1),
+        schemesOutline: Color(.sRGB, red: 0.4627, green: 0.4627, blue: 0.502, opacity: 1),
+        schemesPrimaryFixed: Color(.sRGB, red: 0.8706, green: 0.8824, blue: 1, opacity: 1),
+        schemesBrandAccent: Color(.sRGB, red: 1, green: 0.4275, blue: 0, opacity: 1)
+    )
+
+    public static let dark = SchemesTokens(
+        schemesPrimary: Color(.sRGB, red: 0.7216, green: 0.7647, blue: 1, opacity: 1),
+        schemesOnPrimary: Color(.sRGB, red: 0, green: 0.1373, blue: 0.5333, opacity: 1),
+        schemesPrimaryContainer: Color(.sRGB, red: 0, green: 0.1961, blue: 0.7451, opacity: 1),
+        schemesOnPrimaryContainer: Color(.sRGB, red: 0.8706, green: 0.8824, blue: 1, opacity: 1),
+        schemesSurface: Color(.sRGB, red: 0.0706, green: 0.0745, blue: 0.0941, opacity: 1),
+        schemesOnSurface: Color(.sRGB, red: 0.8902, green: 0.8824, blue: 0.9137, opacity: 1),
+        schemesSurfaceContainerHigh: Color(.sRGB, red: 0.1608, green: 0.1647, blue: 0.1843, opacity: 1),
+        schemesInverseOnSurface: Color(.sRGB, red: 0.1843, green: 0.1882, blue: 0.2118, opacity: 1),
+        schemesOutline: Color(.sRGB, red: 0.5647, green: 0.5647, blue: 0.6039, opacity: 1),
+        schemesPrimaryFixed: Color(.sRGB, red: 0.8706, green: 0.8824, blue: 1, opacity: 1),
+        schemesBrandAccent: Color(.sRGB, red: 1, green: 0.7137, blue: 0.5412, opacity: 1)
+    )
+}
+
+private struct SchemesTokensKey: EnvironmentKey { static let defaultValue = SchemesTokens.light }
+public extension EnvironmentValues {
+    // Set once near the root: .environment(\.schemesTokens, colorScheme == .dark ? .dark : .light); read with @Environment(\.schemesTokens).
+    var schemesTokens: SchemesTokens {
+        get { self[SchemesTokensKey.self] }
+        set { self[SchemesTokensKey.self] = newValue }
+    }
+}
+
 // Figma text styles. SwiftUI's Font holds the face and size; line height and letter spacing are separate modifiers,
 // so each style is a TextStyleToken and Text(…).textStyle(_:) applies all three. A family must be registered with the app
 // (UIAppFonts / ATSApplicationFontsPath); nil is the system font.

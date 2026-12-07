@@ -47,6 +47,112 @@ class TypeScaleTokens extends ThemeExtension<TypeScaleTokens> {
   }
 }
 
+/// Figma collection "Schemes"
+/// Register per theme: ThemeData(extensions: [SchemesTokens.light]); read: Theme.of(context).extension<SchemesTokens>()!
+@immutable
+class SchemesTokens extends ThemeExtension<SchemesTokens> {
+  const SchemesTokens({
+    required this.schemesPrimary,
+    required this.schemesOnPrimary,
+    required this.schemesPrimaryContainer,
+    required this.schemesOnPrimaryContainer,
+    required this.schemesSurface,
+    required this.schemesOnSurface,
+    required this.schemesSurfaceContainerHigh,
+    required this.schemesInverseOnSurface,
+    required this.schemesOutline,
+    required this.schemesPrimaryFixed,
+    required this.schemesBrandAccent,
+  });
+
+  final Color schemesPrimary; // Schemes/Primary
+  final Color schemesOnPrimary; // Schemes/On Primary
+  final Color schemesPrimaryContainer; // Schemes/Primary Container
+  final Color schemesOnPrimaryContainer; // Schemes/On Primary Container
+  final Color schemesSurface; // Schemes/Surface
+  final Color schemesOnSurface; // Schemes/On Surface
+  final Color schemesSurfaceContainerHigh; // Schemes/Surface Container High
+  final Color schemesInverseOnSurface; // Schemes/Inverse On Surface
+  final Color schemesOutline; // Schemes/Outline
+  final Color schemesPrimaryFixed; // Schemes/Primary Fixed
+  final Color schemesBrandAccent; // Schemes/Brand Accent
+
+  static const light = SchemesTokens(
+    schemesPrimary: Color(0xFF3D5AFE),
+    schemesOnPrimary: Color(0xFFFFFFFF),
+    schemesPrimaryContainer: Color(0xFFDEE1FF),
+    schemesOnPrimaryContainer: Color(0xFF00105C),
+    schemesSurface: Color(0xFFFBF8FF),
+    schemesOnSurface: Color(0xFF14161A),
+    schemesSurfaceContainerHigh: Color(0xFFE9E7EF),
+    schemesInverseOnSurface: Color(0xFFF2F0F7),
+    schemesOutline: Color(0xFF767680),
+    schemesPrimaryFixed: Color(0xFFDEE1FF),
+    schemesBrandAccent: Color(0xFFFF6D00),
+  );
+
+  static const dark = SchemesTokens(
+    schemesPrimary: Color(0xFFB8C3FF),
+    schemesOnPrimary: Color(0xFF002388),
+    schemesPrimaryContainer: Color(0xFF0032BE),
+    schemesOnPrimaryContainer: Color(0xFFDEE1FF),
+    schemesSurface: Color(0xFF121318),
+    schemesOnSurface: Color(0xFFE3E1E9),
+    schemesSurfaceContainerHigh: Color(0xFF292A2F),
+    schemesInverseOnSurface: Color(0xFF2F3036),
+    schemesOutline: Color(0xFF90909A),
+    schemesPrimaryFixed: Color(0xFFDEE1FF),
+    schemesBrandAccent: Color(0xFFFFB68A),
+  );
+
+  @override
+  SchemesTokens copyWith({
+    Color? schemesPrimary,
+    Color? schemesOnPrimary,
+    Color? schemesPrimaryContainer,
+    Color? schemesOnPrimaryContainer,
+    Color? schemesSurface,
+    Color? schemesOnSurface,
+    Color? schemesSurfaceContainerHigh,
+    Color? schemesInverseOnSurface,
+    Color? schemesOutline,
+    Color? schemesPrimaryFixed,
+    Color? schemesBrandAccent,
+  }) {
+    return SchemesTokens(
+      schemesPrimary: schemesPrimary ?? this.schemesPrimary,
+      schemesOnPrimary: schemesOnPrimary ?? this.schemesOnPrimary,
+      schemesPrimaryContainer: schemesPrimaryContainer ?? this.schemesPrimaryContainer,
+      schemesOnPrimaryContainer: schemesOnPrimaryContainer ?? this.schemesOnPrimaryContainer,
+      schemesSurface: schemesSurface ?? this.schemesSurface,
+      schemesOnSurface: schemesOnSurface ?? this.schemesOnSurface,
+      schemesSurfaceContainerHigh: schemesSurfaceContainerHigh ?? this.schemesSurfaceContainerHigh,
+      schemesInverseOnSurface: schemesInverseOnSurface ?? this.schemesInverseOnSurface,
+      schemesOutline: schemesOutline ?? this.schemesOutline,
+      schemesPrimaryFixed: schemesPrimaryFixed ?? this.schemesPrimaryFixed,
+      schemesBrandAccent: schemesBrandAccent ?? this.schemesBrandAccent,
+    );
+  }
+
+  @override
+  SchemesTokens lerp(ThemeExtension<SchemesTokens>? other, double t) {
+    if (other is! SchemesTokens) return this;
+    return SchemesTokens(
+      schemesPrimary: Color.lerp(this.schemesPrimary, other.schemesPrimary, t)!,
+      schemesOnPrimary: Color.lerp(this.schemesOnPrimary, other.schemesOnPrimary, t)!,
+      schemesPrimaryContainer: Color.lerp(this.schemesPrimaryContainer, other.schemesPrimaryContainer, t)!,
+      schemesOnPrimaryContainer: Color.lerp(this.schemesOnPrimaryContainer, other.schemesOnPrimaryContainer, t)!,
+      schemesSurface: Color.lerp(this.schemesSurface, other.schemesSurface, t)!,
+      schemesOnSurface: Color.lerp(this.schemesOnSurface, other.schemesOnSurface, t)!,
+      schemesSurfaceContainerHigh: Color.lerp(this.schemesSurfaceContainerHigh, other.schemesSurfaceContainerHigh, t)!,
+      schemesInverseOnSurface: Color.lerp(this.schemesInverseOnSurface, other.schemesInverseOnSurface, t)!,
+      schemesOutline: Color.lerp(this.schemesOutline, other.schemesOutline, t)!,
+      schemesPrimaryFixed: Color.lerp(this.schemesPrimaryFixed, other.schemesPrimaryFixed, t)!,
+      schemesBrandAccent: Color.lerp(this.schemesBrandAccent, other.schemesBrandAccent, t)!,
+    );
+  }
+}
+
 /// Figma text styles. A family is the name declared under `fonts:` in pubspec.yaml.
 abstract final class TypographyTokens {
   /// Display/Large

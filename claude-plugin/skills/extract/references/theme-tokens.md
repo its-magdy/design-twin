@@ -60,7 +60,10 @@ shadows (`card`), inner shadows (`cardInner`), layer and background blur (`cardB
 platform's shadow type (Compose 1.9+ `Shadow`, SwiftUI `ShadowToken`, Flutter `BoxShadow`, React Native `boxShadow`),
 shadow radius as Figma's blur radius and blurs as Figma's value. A value that cannot be written without guessing (a
 percent length with no font size, a weight name it cannot read, a progressive blur, noise or glass) is left out with a
-warning.
+warning. A Compose file also gets Material 3 `LightColorScheme` / `DarkColorScheme` when exactly one collection has a
+Light and/or Dark mode and colour names that are Material 3 roles under one group (`Schemes/Primary`, `Schemes/On
+Primary`, … with at least primary, onPrimary, surface, onSurface); the roles it lacks keep Material's baseline. Anything
+less clean writes no scheme and the warning says why.
 
 ## Is the generated file current? Which variable is this colour?
 

@@ -64,6 +64,17 @@
 //   flutter       BoxShadow for BoxDecoration.boxShadow; an inner shadow has no BoxShadow form, so its list is its values only
 //   react-native  boxShadow style objects (React Native 0.76+, New Architecture), `inset: true` on an inner shadow
 // Noise, glass, texture and shader effects and a progressive blur have no native token form: left out with a warning.
+//
+// Material 3 (Compose only). When ONE collection's colour names map cleanly onto Material 3's colour roles, the Compose
+// file also writes LightColorScheme = lightColorScheme(…) / DarkColorScheme = darkColorScheme(…) from it, each role
+// reading that mode's instance. "Cleanly" (m3Plan): the collection has a mode named Light and/or Dark (one scheme per
+// such mode — nothing else is guessed to be light or dark); the colour tokens whose last name segment spells a role
+// ("Schemes/On Primary Container" → onPrimaryContainer: case, spaces and dashes aside) all share one group path, no role
+// is spelled twice, and primary, onPrimary, surface and onSurface are among them. A role the file has not is left to
+// Material's baseline (lightColorScheme's own default), said in the file. The roles are lightColorScheme's from
+// material3 1.2 on; the fixed roles (primaryFixed…, material3 1.4) are left out with a note, so the file compiles
+// against either. Anything short of that writes no scheme — never a guess — and, when the collection has three or more
+// role-named colours (it looks like an attempt), a warning saying why.
 import type { EffectStyle, LengthSpec, TextStyle, TokensDoc, Variable } from "./types.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
 import { fontWeightOf } from "./verify-shared.ts";
@@ -385,6 +396,63 @@ function effectModel(styles: readonly EffectStyle[] | undefined, ds: TokensDoc |
 /** What a member of the effects type is, for its comment. */
 const EFFECT_LABEL: Record<NativeEffect["kind"], string> = { drop: "drop shadows", inner: "inner shadows", blur: "layer blur", backgroundBlur: "background blur" };
 
+// ------------------------------------------------------------------------------------ Material 3 colour scheme
+// lightColorScheme()'s parameters from material3 1.2 (the 36 roles); primary, onPrimary, surface, onSurface are required.
+const M3_ROLES = ["primary", "onPrimary", "primaryContainer", "onPrimaryContainer", "inversePrimary", "secondary", "onSecondary",
+  "secondaryContainer", "onSecondaryContainer", "tertiary", "onTertiary", "tertiaryContainer", "onTertiaryContainer", "background",
+  "onBackground", "surface", "onSurface", "surfaceVariant", "onSurfaceVariant", "surfaceTint", "inverseSurface", "inverseOnSurface",
+  "error", "onError", "errorContainer", "onErrorContainer", "outline", "outlineVariant", "scrim", "surfaceBright", "surfaceContainer",
+  "surfaceContainerHigh", "surfaceContainerHighest", "surfaceContainerLow", "surfaceContainerLowest", "surfaceDim"] as const;
+// roles lightColorScheme() has only from material3 1.2
+const M3_SINCE_1_2 = new Set(["surfaceBright", "surfaceContainer", "surfaceContainerHigh", "surfaceContainerHighest", "surfaceContainerLow", "surfaceContainerLowest", "surfaceDim"]);
+const M3_REQUIRED = ["primary", "onPrimary", "surface", "onSurface"] as const;
+// material3 1.4's fixed roles: not in lightColorScheme() before it, so not written (a note names them)
+const M3_FIXED = ["primaryFixed", "primaryFixedDim", "onPrimaryFixed", "onPrimaryFixedVariant", "secondaryFixed", "secondaryFixedDim",
+  "onSecondaryFixed", "onSecondaryFixedVariant", "tertiaryFixed", "tertiaryFixedDim", "onTertiaryFixed", "onTertiaryFixedVariant"];
+const roleKey = (x: string): string => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+const M3_BY_KEY = new Map<string, string>(M3_ROLES.map((r) => [roleKey(r), r]));
+const M3_FIXED_BY_KEY = new Map<string, string>(M3_FIXED.map((r) => [roleKey(r), r]));
+interface M3Plan { col: NativeCollection; schemes: Array<{ dark: boolean; mode: NativeMode }>; roles: Array<{ role: string; field: NativeField }>; baseline: string[]; fixed: string[] }
+// The one collection whose colour roles map cleanly (see the header), or null — with a warning saying why when a
+// collection looked like an attempt (M3_NOTE_AT role-named colours or more) but did not qualify. Fewer is an ordinary
+// theme that happens to have a "Primary" or a "Background": no scheme, and nothing to say.
+const M3_NOTE_AT = 3;
+function m3Plan(cols: NativeCollection[], warnings: string[]): M3Plan | null {
+  const plans: M3Plan[] = [];
+  for (const c of cols) {
+    const schemes = c.modes.flatMap((m) => { const k = roleKey(m.name); return k === "light" ? [{ dark: false, mode: m }] : k === "dark" ? [{ dark: true, mode: m }] : []; });
+    const hits: Array<{ role: string; field: NativeField; group: string }> = [];
+    const fixed: string[] = [];
+    for (const field of c.fields) {
+      if (field.kind !== "color") continue;
+      const parts = segs(field.source);
+      const last = parts[parts.length - 1];
+      if (last === undefined) continue;
+      const role = M3_BY_KEY.get(roleKey(last));
+      if (role !== undefined) hits.push({ role, field, group: parts.slice(0, -1).join("/") });
+      else if (M3_FIXED_BY_KEY.has(roleKey(last))) fixed.push(field.source);
+    }
+    if (!hits.length) continue;
+    const why = (reason: string): void => { if (hits.length >= M3_NOTE_AT) warnings.push(`Material 3 colour scheme not written from collection "${c.name}": ${reason} — its colour names do not map cleanly onto Material 3's roles, and none is guessed`); };
+    if (!schemes.length) { why(`no mode is named Light or Dark (${c.modes.map((m) => m.name).join(", ")}) — which one is light is not guessed`); continue; }
+    if (schemes.filter((x) => !x.dark).length > 1 || schemes.filter((x) => x.dark).length > 1) { why(`more than one mode is named Light or Dark (${schemes.map((x) => x.mode.name).join(", ")})`); continue; }
+    const groups = [...new Set(hits.map((h) => h.group))];
+    if (groups.length > 1) { why(`the role names sit under different groups (${groups.map((g) => g ? `"${g}/…"` : "top level").join(", ")})`); continue; }
+    const byRole = new Map<string, NativeField[]>();
+    for (const h of hits) { const l = byRole.get(h.role); if (l) l.push(h.field); else byRole.set(h.role, [h.field]); }
+    const twice = [...byRole].filter(([, l]) => l.length > 1);
+    if (twice.length) { why(`a role is spelled by more than one token (${twice.map(([r, l]) => `${r}: ${l.map((x) => x.source).join(" and ")}`).join("; ")})`); continue; }
+    const missing = M3_REQUIRED.filter((r) => !byRole.has(r));
+    if (missing.length) { why(`it has no ${missing.join(", ")}`); continue; }
+    plans.push({ col: c, schemes, roles: M3_ROLES.flatMap((r) => { const l = byRole.get(r); return l && l[0] ? [{ role: r, field: l[0] }] : []; }), baseline: M3_ROLES.filter((r) => !byRole.has(r)), fixed });
+  }
+  if (plans.length > 1) {
+    warnings.push(`Material 3 colour scheme not written: ${plans.length} collections map onto its roles (${plans.map((p) => `"${p.col.name}"`).join(", ")}) and which one the app's theme is cannot be told — none is guessed`);
+    return null;
+  }
+  return plans[0] ?? null;
+}
+
 /** The first `<base>`, `<base>2`, … no collection type took. */
 function freeTypeName(base: string, cols: NativeCollection[]): NativeTypeName {
   const taken = new Set(cols.map((c) => c.type));
@@ -497,6 +565,29 @@ function compose(cols: NativeCollection[], styles: NativeStyles, opts?: NativeOp
   }
   if (text.length) composeTypography(L, text, styles.textType, claim(`Local${styles.textType}`), styles.warnings);
   if (styles.effects.length) composeEffects(L, styles.effects, styles.effectType);
+  const m3 = m3Plan(cols, styles.warnings);
+  if (m3) {
+    // a single-mode collection is an object (its fields read off the type); a themed one has an instance per mode
+    const names = topOf.get(m3.col);
+    const instOf = (m: NativeMode): string => {
+      if (m3.col.modes.length === 1) return m3.col.type;
+      const n = names && names.instances.get(m.id);
+      if (n === undefined) throw new Error(`tokens-native: no instance name for mode ${m.id} of ${m3.col.type}`);
+      return n;
+    };
+    const schemes = m3.schemes.map((x) => ({ ...x, inst: instOf(x.mode), name: claim(x.dark ? "DarkColorScheme" : "LightColorScheme") }));
+    const light = schemes.find((x) => !x.dark), dark = schemes.find((x) => x.dark);
+    L.splice(L.indexOf("import androidx.compose.runtime.staticCompositionLocalOf"), 0, "import androidx.compose.material3.ColorScheme",
+      ...schemes.map((x) => `import androidx.compose.material3.${x.dark ? "dark" : "light"}ColorScheme`));
+    L.push("", `// Material 3 colour schemes from Figma collection "${commentText(m3.col.name)}": ${m3.roles.length} of ${M3_ROLES.length} roles from it${m3.baseline.length ? `; the`
+      + ` others keep Material's baseline (${m3.baseline.join(", ")})` : ""}.`,
+      ...(m3.roles.some((r) => M3_SINCE_1_2.has(r.role)) ? ["// Needs androidx.compose.material3 1.2 or later (the surfaceBright / surfaceDim / surfaceContainer… roles)."] : []),
+      ...(m3.fixed.length ? [`// Not written: ${m3.fixed.map((x) => commentText(x)).join(", ")} — the fixed roles are not in lightColorScheme() before material3 1.4.`] : []),
+      `// MaterialTheme(colorScheme = ${light && dark ? `if (isSystemInDarkTheme()) ${dark.name} else ${light.name}` : (light || dark || { name: "" }).name}) { … }`);
+    for (const x of schemes) {
+      L.push("", `val ${x.name}: ColorScheme = ${x.dark ? "dark" : "light"}ColorScheme(`, ...m3.roles.map((r) => `    ${r.role} = ${x.inst}.${r.field.id},`), ")");
+    }
+  }
   return L.join("\n") + "\n";
 }
 function composeEffects(L: string[], effects: NativeEffect[], type: string): void {

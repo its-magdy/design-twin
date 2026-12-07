@@ -2,6 +2,9 @@
 package designtwin.fixtures.styles
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -41,6 +44,53 @@ val TypeScaleTokensRegular = TypeScaleTokens(
 
 // Provide the active mode once, near the root: CompositionLocalProvider(LocalTypeScaleTokens provides TypeScaleTokensCompact) { … }
 val LocalTypeScaleTokens = staticCompositionLocalOf { TypeScaleTokensRegular }
+
+// Figma collection "Schemes"
+@Immutable
+data class SchemesTokens(
+    val schemesPrimary: Color, // Schemes/Primary
+    val schemesOnPrimary: Color, // Schemes/On Primary
+    val schemesPrimaryContainer: Color, // Schemes/Primary Container
+    val schemesOnPrimaryContainer: Color, // Schemes/On Primary Container
+    val schemesSurface: Color, // Schemes/Surface
+    val schemesOnSurface: Color, // Schemes/On Surface
+    val schemesSurfaceContainerHigh: Color, // Schemes/Surface Container High
+    val schemesInverseOnSurface: Color, // Schemes/Inverse On Surface
+    val schemesOutline: Color, // Schemes/Outline
+    val schemesPrimaryFixed: Color, // Schemes/Primary Fixed
+    val schemesBrandAccent: Color, // Schemes/Brand Accent
+)
+
+val SchemesTokensLight = SchemesTokens(
+    schemesPrimary = Color(0xFF3D5AFE),
+    schemesOnPrimary = Color(0xFFFFFFFF),
+    schemesPrimaryContainer = Color(0xFFDEE1FF),
+    schemesOnPrimaryContainer = Color(0xFF00105C),
+    schemesSurface = Color(0xFFFBF8FF),
+    schemesOnSurface = Color(0xFF14161A),
+    schemesSurfaceContainerHigh = Color(0xFFE9E7EF),
+    schemesInverseOnSurface = Color(0xFFF2F0F7),
+    schemesOutline = Color(0xFF767680),
+    schemesPrimaryFixed = Color(0xFFDEE1FF),
+    schemesBrandAccent = Color(0xFFFF6D00),
+)
+
+val SchemesTokensDark = SchemesTokens(
+    schemesPrimary = Color(0xFFB8C3FF),
+    schemesOnPrimary = Color(0xFF002388),
+    schemesPrimaryContainer = Color(0xFF0032BE),
+    schemesOnPrimaryContainer = Color(0xFFDEE1FF),
+    schemesSurface = Color(0xFF121318),
+    schemesOnSurface = Color(0xFFE3E1E9),
+    schemesSurfaceContainerHigh = Color(0xFF292A2F),
+    schemesInverseOnSurface = Color(0xFF2F3036),
+    schemesOutline = Color(0xFF90909A),
+    schemesPrimaryFixed = Color(0xFFDEE1FF),
+    schemesBrandAccent = Color(0xFFFFB68A),
+)
+
+// Provide the active mode once, near the root: CompositionLocalProvider(LocalSchemesTokens provides SchemesTokensDark) { … }
+val LocalSchemesTokens = staticCompositionLocalOf { SchemesTokensLight }
 
 // Figma text styles. Compose loads a font from the app's resources (res/font, downloadable fonts), never by family name,
 // so each family is a parameter — TypographyTokens(interFamily = FontFamily(Font(R.font.…), …)); FontFamily.Default until the app passes one.
@@ -168,3 +218,32 @@ object EffectTokens {
         Shadow(radius = 0.dp, color = Color(0xFF3D5AFE), spread = 3.dp, offset = DpOffset(0.dp, 0.dp)),
     )
 }
+
+// Material 3 colour schemes from Figma collection "Schemes": 9 of 36 roles from it; the others keep Material's baseline (inversePrimary, secondary, onSecondary, secondaryContainer, onSecondaryContainer, tertiary, onTertiary, tertiaryContainer, onTertiaryContainer, background, onBackground, surfaceVariant, onSurfaceVariant, surfaceTint, inverseSurface, error, onError, errorContainer, onErrorContainer, outlineVariant, scrim, surfaceBright, surfaceContainer, surfaceContainerHighest, surfaceContainerLow, surfaceContainerLowest, surfaceDim).
+// Needs androidx.compose.material3 1.2 or later (the surfaceBright / surfaceDim / surfaceContainer… roles).
+// Not written: Schemes/Primary Fixed — the fixed roles are not in lightColorScheme() before material3 1.4.
+// MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColorScheme else LightColorScheme) { … }
+
+val LightColorScheme: ColorScheme = lightColorScheme(
+    primary = SchemesTokensLight.schemesPrimary,
+    onPrimary = SchemesTokensLight.schemesOnPrimary,
+    primaryContainer = SchemesTokensLight.schemesPrimaryContainer,
+    onPrimaryContainer = SchemesTokensLight.schemesOnPrimaryContainer,
+    surface = SchemesTokensLight.schemesSurface,
+    onSurface = SchemesTokensLight.schemesOnSurface,
+    inverseOnSurface = SchemesTokensLight.schemesInverseOnSurface,
+    outline = SchemesTokensLight.schemesOutline,
+    surfaceContainerHigh = SchemesTokensLight.schemesSurfaceContainerHigh,
+)
+
+val DarkColorScheme: ColorScheme = darkColorScheme(
+    primary = SchemesTokensDark.schemesPrimary,
+    onPrimary = SchemesTokensDark.schemesOnPrimary,
+    primaryContainer = SchemesTokensDark.schemesPrimaryContainer,
+    onPrimaryContainer = SchemesTokensDark.schemesOnPrimaryContainer,
+    surface = SchemesTokensDark.schemesSurface,
+    onSurface = SchemesTokensDark.schemesOnSurface,
+    inverseOnSurface = SchemesTokensDark.schemesInverseOnSurface,
+    outline = SchemesTokensDark.schemesOutline,
+    surfaceContainerHigh = SchemesTokensDark.schemesSurfaceContainerHigh,
+)

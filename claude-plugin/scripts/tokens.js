@@ -1558,6 +1558,126 @@ function effectModel(styles, ds, typeName, warnings) {
   return uniqueIds(rows, (r) => r.key, typeName, warnings);
 }
 var EFFECT_LABEL = { drop: "drop shadows", inner: "inner shadows", blur: "layer blur", backgroundBlur: "background blur" };
+var M3_ROLES = [
+  "primary",
+  "onPrimary",
+  "primaryContainer",
+  "onPrimaryContainer",
+  "inversePrimary",
+  "secondary",
+  "onSecondary",
+  "secondaryContainer",
+  "onSecondaryContainer",
+  "tertiary",
+  "onTertiary",
+  "tertiaryContainer",
+  "onTertiaryContainer",
+  "background",
+  "onBackground",
+  "surface",
+  "onSurface",
+  "surfaceVariant",
+  "onSurfaceVariant",
+  "surfaceTint",
+  "inverseSurface",
+  "inverseOnSurface",
+  "error",
+  "onError",
+  "errorContainer",
+  "onErrorContainer",
+  "outline",
+  "outlineVariant",
+  "scrim",
+  "surfaceBright",
+  "surfaceContainer",
+  "surfaceContainerHigh",
+  "surfaceContainerHighest",
+  "surfaceContainerLow",
+  "surfaceContainerLowest",
+  "surfaceDim"
+];
+var M3_SINCE_1_2 = /* @__PURE__ */ new Set(["surfaceBright", "surfaceContainer", "surfaceContainerHigh", "surfaceContainerHighest", "surfaceContainerLow", "surfaceContainerLowest", "surfaceDim"]);
+var M3_REQUIRED = ["primary", "onPrimary", "surface", "onSurface"];
+var M3_FIXED = [
+  "primaryFixed",
+  "primaryFixedDim",
+  "onPrimaryFixed",
+  "onPrimaryFixedVariant",
+  "secondaryFixed",
+  "secondaryFixedDim",
+  "onSecondaryFixed",
+  "onSecondaryFixedVariant",
+  "tertiaryFixed",
+  "tertiaryFixedDim",
+  "onTertiaryFixed",
+  "onTertiaryFixedVariant"
+];
+var roleKey = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+var M3_BY_KEY = new Map(M3_ROLES.map((r) => [roleKey(r), r]));
+var M3_FIXED_BY_KEY = new Map(M3_FIXED.map((r) => [roleKey(r), r]));
+var M3_NOTE_AT = 3;
+function m3Plan(cols, warnings) {
+  const plans = [];
+  for (const c of cols) {
+    const schemes = c.modes.flatMap((m) => {
+      const k = roleKey(m.name);
+      return k === "light" ? [{ dark: false, mode: m }] : k === "dark" ? [{ dark: true, mode: m }] : [];
+    });
+    const hits = [];
+    const fixed = [];
+    for (const field2 of c.fields) {
+      if (field2.kind !== "color") continue;
+      const parts = segs(field2.source);
+      const last = parts[parts.length - 1];
+      if (last === void 0) continue;
+      const role = M3_BY_KEY.get(roleKey(last));
+      if (role !== void 0) hits.push({ role, field: field2, group: parts.slice(0, -1).join("/") });
+      else if (M3_FIXED_BY_KEY.has(roleKey(last))) fixed.push(field2.source);
+    }
+    if (!hits.length) continue;
+    const why = (reason) => {
+      if (hits.length >= M3_NOTE_AT) warnings.push(`Material 3 colour scheme not written from collection "${c.name}": ${reason} \u2014 its colour names do not map cleanly onto Material 3's roles, and none is guessed`);
+    };
+    if (!schemes.length) {
+      why(`no mode is named Light or Dark (${c.modes.map((m) => m.name).join(", ")}) \u2014 which one is light is not guessed`);
+      continue;
+    }
+    if (schemes.filter((x) => !x.dark).length > 1 || schemes.filter((x) => x.dark).length > 1) {
+      why(`more than one mode is named Light or Dark (${schemes.map((x) => x.mode.name).join(", ")})`);
+      continue;
+    }
+    const groups = [...new Set(hits.map((h) => h.group))];
+    if (groups.length > 1) {
+      why(`the role names sit under different groups (${groups.map((g) => g ? `"${g}/\u2026"` : "top level").join(", ")})`);
+      continue;
+    }
+    const byRole = /* @__PURE__ */ new Map();
+    for (const h of hits) {
+      const l = byRole.get(h.role);
+      if (l) l.push(h.field);
+      else byRole.set(h.role, [h.field]);
+    }
+    const twice = [...byRole].filter(([, l]) => l.length > 1);
+    if (twice.length) {
+      why(`a role is spelled by more than one token (${twice.map(([r, l]) => `${r}: ${l.map((x) => x.source).join(" and ")}`).join("; ")})`);
+      continue;
+    }
+    const missing = M3_REQUIRED.filter((r) => !byRole.has(r));
+    if (missing.length) {
+      why(`it has no ${missing.join(", ")}`);
+      continue;
+    }
+    plans.push({ col: c, schemes, roles: M3_ROLES.flatMap((r) => {
+      const l = byRole.get(r);
+      return l && l[0] ? [{ role: r, field: l[0] }] : [];
+    }), baseline: M3_ROLES.filter((r) => !byRole.has(r)), fixed });
+  }
+  if (plans.length > 1) {
+    warnings.push(`Material 3 colour scheme not written: ${plans.length} collections map onto its roles (${plans.map((p) => `"${p.col.name}"`).join(", ")}) and which one the app's theme is cannot be told \u2014 none is guessed`);
+    return null;
+  }
+  return plans[0] ?? null;
+}
 function freeTypeName(base, cols) {
   const taken = new Set(cols.map((c) => c.type));
   let name = `${base}Tokens`;
@@ -1678,6 +1798,34 @@ function compose(cols, styles, opts) {
   }
   if (text.length) composeTypography(L, text, styles.textType, claim(`Local${styles.textType}`), styles.warnings);
   if (styles.effects.length) composeEffects(L, styles.effects, styles.effectType);
+  const m3 = m3Plan(cols, styles.warnings);
+  if (m3) {
+    const names = topOf.get(m3.col);
+    const instOf = (m) => {
+      if (m3.col.modes.length === 1) return m3.col.type;
+      const n = names && names.instances.get(m.id);
+      if (n === void 0) throw new Error(`tokens-native: no instance name for mode ${m.id} of ${m3.col.type}`);
+      return n;
+    };
+    const schemes = m3.schemes.map((x) => ({ ...x, inst: instOf(x.mode), name: claim(x.dark ? "DarkColorScheme" : "LightColorScheme") }));
+    const light = schemes.find((x) => !x.dark), dark = schemes.find((x) => x.dark);
+    L.splice(
+      L.indexOf("import androidx.compose.runtime.staticCompositionLocalOf"),
+      0,
+      "import androidx.compose.material3.ColorScheme",
+      ...schemes.map((x) => `import androidx.compose.material3.${x.dark ? "dark" : "light"}ColorScheme`)
+    );
+    L.push(
+      "",
+      `// Material 3 colour schemes from Figma collection "${commentText(m3.col.name)}": ${m3.roles.length} of ${M3_ROLES.length} roles from it${m3.baseline.length ? `; the others keep Material's baseline (${m3.baseline.join(", ")})` : ""}.`,
+      ...m3.roles.some((r) => M3_SINCE_1_2.has(r.role)) ? ["// Needs androidx.compose.material3 1.2 or later (the surfaceBright / surfaceDim / surfaceContainer\u2026 roles)."] : [],
+      ...m3.fixed.length ? [`// Not written: ${m3.fixed.map((x) => commentText(x)).join(", ")} \u2014 the fixed roles are not in lightColorScheme() before material3 1.4.`] : [],
+      `// MaterialTheme(colorScheme = ${light && dark ? `if (isSystemInDarkTheme()) ${dark.name} else ${light.name}` : (light || dark || { name: "" }).name}) { \u2026 }`
+    );
+    for (const x of schemes) {
+      L.push("", `val ${x.name}: ColorScheme = ${x.dark ? "dark" : "light"}ColorScheme(`, ...m3.roles.map((r) => `    ${r.role} = ${x.inst}.${r.field.id},`), ")");
+    }
+  }
   return L.join("\n") + "\n";
 }
 function composeEffects(L, effects, type) {

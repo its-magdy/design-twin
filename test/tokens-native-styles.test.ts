@@ -1,5 +1,5 @@
 // test/tokens-native-styles.test.ts — what tokens-native.ts writes beside the variable collections: the text styles
-// (each platform's text-style type) and the effect styles (shadows, blurs).
+// (each platform's text-style type), the effect styles (shadows, blurs), and Compose's Material 3 colour schemes.
 //
 // Goldens: test/native-compile/fixtures/styles/ (an invented catalog + the style files beside it, the same input the
 // native-compile workflow puts through kotlinc and dart analyze) → golden/<platform file>, byte for byte.
@@ -180,6 +180,47 @@ const fx = (styles: EffectStyle[], extra: Partial<TokensDoc> = {}): Record<(type
   check("[fx] a collection named Effect keeps EffectTokens; the effects type is EffectTokens2", named.includes("object EffectTokens {") && named.includes("object EffectTokens2 {"));
   const same = PLATFORMS.every((p) => toNative(ds, p, { textStyles }).text === toNative(ds, p, { textStyles, effectStyles: [] }).text);
   check("[fx] no effect styles → no effects type, nothing else changes", same && !toNative(ds, "compose", { textStyles }).text.includes("DpOffset"));
+}
+
+// ---------- Material 3 colour schemes (Compose) ----------
+console.log("native token files — Material 3 colour schemes (Compose):");
+type V = { name: string; type: "COLOR"; collection: string; values: Record<string, string>; key?: string };
+const roles = (collection: string, names: string[], modes: string[], prefix = "Schemes/"): V[] =>
+  names.map((n, i) => ({ name: prefix + n, type: "COLOR", collection, values: Object.fromEntries(modes.map((m, j) => [m, `#${String(10 + i).padStart(2, "0")}${j ? "ff" : "00"}aa`])) }));
+const CORE = ["Primary", "On Primary", "Surface", "On Surface"];
+const m3 = (collections: Array<{ name: string; modes: string[] }>, variables: V[]): { text: string; warnings: string[] } =>
+  toNative(tokens({ collections: collections.map((c) => ({ ...c, default: c.modes[0] ?? "" })), variables }), "compose");
+const noScheme = (t: string): boolean => !t.includes("ColorScheme(") && !t.includes("material3");
+{
+  const g = toNative(ds, "compose", { textStyles, effectStyles });
+  check("[m3] the fixture: Light/Dark schemes read each mode's instance; a non-role colour (Brand Accent) is not a role; Primary Fixed is named as left out",
+    g.text.includes("val LightColorScheme: ColorScheme = lightColorScheme(\n    primary = SchemesTokensLight.schemesPrimary,") && g.text.includes("    onSurface = SchemesTokensDark.schemesOnSurface,")
+    && g.text.includes("    inverseOnSurface = SchemesTokensLight.schemesInverseOnSurface,") && !/= SchemesTokens\w+\.schemesBrandAccent/.test(g.text)
+    && g.text.includes("// Not written: Schemes/Primary Fixed") && g.text.includes("9 of 36 roles from it") && g.text.includes("Needs androidx.compose.material3 1.2")
+    && g.text.includes("import androidx.compose.material3.lightColorScheme") && g.text.includes("if (isSystemInDarkTheme()) DarkColorScheme else LightColorScheme"));
+  check("[m3] only Compose writes a scheme; the other platforms neither write nor warn about one",
+    (["swiftui", "flutter", "react-native"] as const).every((p) => { const r = toNative(ds, p, { textStyles, effectStyles }); return !/(light|dark)ColorScheme/.test(r.text) && !r.warnings.some((w) => /Material 3/.test(w)); }));
+}
+{
+  const r = m3([{ name: "Colors", modes: ["Light"] }], roles("Colors", CORE, ["Light"]));
+  check("[m3] a single-mode collection whose mode is Light: lightColorScheme only, reading the object's fields",
+    r.text.includes("val LightColorScheme: ColorScheme = lightColorScheme(\n    primary = ColorsTokens.schemesPrimary,") && !r.text.includes("darkColorScheme") && r.text.includes("MaterialTheme(colorScheme = LightColorScheme)") && !r.text.includes("Needs androidx.compose.material3 1.2"));
+  const lower = m3([{ name: "C", modes: ["light", "dark", "Light high contrast"] }], roles("C", CORE, ["light", "dark", "Light high contrast"]));
+  check("[m3] modes are matched by name (case aside); a third mode (Light high contrast) is not a scheme", lower.text.includes("lightColorScheme(") && lower.text.includes("darkColorScheme(") && (lower.text.match(/ColorScheme = /g) || []).length === 2);
+}
+{
+  const missing = m3([{ name: "Theme", modes: ["Light", "Dark"] }], roles("Theme", ["Primary", "On Primary", "Surface"], ["Light", "Dark"]));
+  check("[m3] no onSurface: no scheme, a warning naming what is missing", noScheme(missing.text) && missing.warnings.some((w) => /collection "Theme": it has no onSurface/.test(w)));
+  const groups = m3([{ name: "Theme", modes: ["Light", "Dark"] }], [...roles("Theme", ["Primary", "On Primary"], ["Light", "Dark"]), ...roles("Theme", ["Surface", "On Surface"], ["Light", "Dark"], "Text/")]);
+  check("[m3] role names under two groups (Schemes/…, Text/…): no scheme, said", noScheme(groups.text) && groups.warnings.some((w) => /different groups \("Schemes\/…", "Text\/…"\)/.test(w)));
+  const twice = m3([{ name: "Theme", modes: ["Light", "Dark"] }], [...roles("Theme", CORE, ["Light", "Dark"]), { name: "Schemes/primary", type: "COLOR", collection: "Theme", values: { Light: "#000000", Dark: "#ffffff" } }]);
+  check("[m3] a role spelled by two tokens (Primary, primary): no scheme, both named", noScheme(twice.text) && twice.warnings.some((w) => /primary: Schemes\/Primary and Schemes\/primary/.test(w)));
+  const dayNight = m3([{ name: "Theme", modes: ["Day", "Night"] }], roles("Theme", CORE, ["Day", "Night"]));
+  check("[m3] modes Day/Night: which is light is not guessed — no scheme, said", noScheme(dayNight.text) && dayNight.warnings.some((w) => /no mode is named Light or Dark \(Day, Night\)/.test(w)));
+  const two = m3([{ name: "A", modes: ["Light", "Dark"] }, { name: "B", modes: ["Light", "Dark"] }], [...roles("A", CORE, ["Light", "Dark"]), ...roles("B", CORE, ["Light", "Dark"])]);
+  check("[m3] two collections that both qualify: no scheme, both named", noScheme(two.text) && two.warnings.some((w) => /2 collections map onto its roles \("A", "B"\)/.test(w)));
+  const plain = m3([{ name: "Theme", modes: ["Light", "Dark"] }], roles("Theme", ["Primary", "Background"], ["Light", "Dark"], ""));
+  check("[m3] an ordinary theme with a Primary and a Background (two role names): no scheme and no warning", noScheme(plain.text) && !plain.warnings.some((w) => /Material 3/.test(w)));
 }
 
 report();

@@ -20,6 +20,10 @@ list of merged PRs.
   platform's shadow type (Compose 1.9+ `Shadow`, a SwiftUI `ShadowToken` with its `ShadowStyle`, Flutter `BoxShadow`,
   React Native `boxShadow` objects) and its layer and background blur as numbers. Noise, glass, texture, shader and
   progressive blurs are left out with a warning.
+- A Compose token file also writes Material 3 `LightColorScheme` / `DarkColorScheme` (`lightColorScheme()` /
+  `darkColorScheme()`) when one collection's colour names map cleanly onto Material 3's roles: Light/Dark modes, role
+  names under one group with none spelled twice, at least primary, onPrimary, surface and onSurface. Otherwise no scheme
+  is written and a warning says why.
 - Skill evals for `design-in-figma`, `extract`, `audit-design`, `verify` and `sync-design` (`claude-plugin/skills/*/evals/`),
   in the same skill-creator format as the `help` and `build-screen` ones, with small invented fixtures; each set includes
   the traps its skill warns about (the write path and its dry run, discover-then-scope, severity overrides, a pass that is

@@ -25,6 +25,53 @@ export const typeScaleTokens: Record<TypeScaleTokensMode, TypeScaleTokens> = {
   },
 };
 
+/** Figma collection "Schemes" */
+export interface SchemesTokens {
+  schemesPrimary: string; // Schemes/Primary
+  schemesOnPrimary: string; // Schemes/On Primary
+  schemesPrimaryContainer: string; // Schemes/Primary Container
+  schemesOnPrimaryContainer: string; // Schemes/On Primary Container
+  schemesSurface: string; // Schemes/Surface
+  schemesOnSurface: string; // Schemes/On Surface
+  schemesSurfaceContainerHigh: string; // Schemes/Surface Container High
+  schemesInverseOnSurface: string; // Schemes/Inverse On Surface
+  schemesOutline: string; // Schemes/Outline
+  schemesPrimaryFixed: string; // Schemes/Primary Fixed
+  schemesBrandAccent: string; // Schemes/Brand Accent
+}
+
+export type SchemesTokensMode = "light" | "dark";
+export const schemesTokensDefaultMode: SchemesTokensMode = "light";
+
+export const schemesTokens: Record<SchemesTokensMode, SchemesTokens> = {
+  light: {
+    schemesPrimary: "#3d5afe",
+    schemesOnPrimary: "#ffffff",
+    schemesPrimaryContainer: "#dee1ff",
+    schemesOnPrimaryContainer: "#00105c",
+    schemesSurface: "#fbf8ff",
+    schemesOnSurface: "#14161a",
+    schemesSurfaceContainerHigh: "#e9e7ef",
+    schemesInverseOnSurface: "#f2f0f7",
+    schemesOutline: "#767680",
+    schemesPrimaryFixed: "#dee1ff",
+    schemesBrandAccent: "#ff6d00",
+  },
+  dark: {
+    schemesPrimary: "#b8c3ff",
+    schemesOnPrimary: "#002388",
+    schemesPrimaryContainer: "#0032be",
+    schemesOnPrimaryContainer: "#dee1ff",
+    schemesSurface: "#121318",
+    schemesOnSurface: "#e3e1e9",
+    schemesSurfaceContainerHigh: "#292a2f",
+    schemesInverseOnSurface: "#2f3036",
+    schemesOutline: "#90909a",
+    schemesPrimaryFixed: "#dee1ff",
+    schemesBrandAccent: "#ffb68a",
+  },
+};
+
 /** Figma text styles, as React Native text style objects. A family is the font's name as linked into the app. */
 export const typographyTokens = {
   /** Display/Large */
