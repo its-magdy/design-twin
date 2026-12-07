@@ -52,11 +52,18 @@ function twSlug(name: string): string {
 /** The theme.css variable of a token name filed under `kind`: `--<namespace>-figma-<slug>`, or `--figma-<slug>` for none. */
 export const tailwindVarName = (tokenName: string, kind: TwKind | null): string => "--" + (kind ? TW_NAMESPACE[kind] + "-" : "") + TW_PREFIX + twSlug(tokenName);
 
-// --- native. Union of the four languages' reserved words that a token path can realistically spell.
+// --- native. Union of the four languages' reserved words that a token path can realistically spell, and the members a
+// generated type inherits (Dart's Object and ThemeExtension: a field cannot be named like one). `typeof` is a Kotlin hard
+// keyword; `assert`, `extends`, `finally` and `rethrow` are Dart reserved words (kotlinc and dart analyze reject each as a
+// field name — .github/workflows/native-compile.yml). `double`, `bool` and `lerpDouble` are names the Flutter file uses
+// inside its class (field types, lerp's helper): a member spelled like one shadows it there. The Swift keywords after
+// them are from The Swift Programming Language's Lexical Structure.
 const RESERVED = new Set(("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break," +
   "continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator," +
   "typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete," +
-  "export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description").split(","));
+  "export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description," +
+  "typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble," +
+  "associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws").split(","));
 const words = (s: string): string[] => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
 /** The native identifier for a name's parts (a token's segments, a mode name): camelCase, legal in all four languages. */
 export function nativeIdentifier(parts: readonly string[]): string {

@@ -1,0 +1,139 @@
+name: native-compile
+
+# The Compose (Kotlin) and Flutter (Dart) token files design-to-code/tokens-native.ts writes, put through a real compiler.
+# test/design-to-code.test.ts checks their text (each string literal decoded by the language's documented escapes); only
+# kotlinc and dart analyze show that the whole file parses and type-checks — a keyword used as a name, two top-level
+# names that collide, an import left unused. test/native-compile/generate.ts writes one file per token fixture (the
+# repo's token catalogs, plus test/native-compile/fixtures/: escaping edge cases and naming traps) by the real CLI.
+# Not part of `test` (and not its required `test result`): on a pull request or push that touches the emitter, its
+# inputs or this check, and on demand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - design-to-code/**
+      # design-to-code/tokens.ts imports helpers from here
+      - bridge/src/**
+      - test/native-compile/**
+      - test/fixtures/livetest3/design-system/tokens.json
+      - claude-plugin/skills/*/evals/files/**/design-system/tokens.json
+      - .github/workflows/native-compile.yml
+      - package.json
+      - bun.lock
+  # the same paths as push
+  pull_request:
+    paths:
+      - design-to-code/**
+      - bridge/src/**
+      - test/native-compile/**
+      - test/fixtures/livetest3/design-system/tokens.json
+      - claude-plugin/skills/*/evals/files/**/design-system/tokens.json
+      - .github/workflows/native-compile.yml
+      - package.json
+      - bun.lock
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  kotlin:
+    name: native-compile (kotlinc)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # https://github.com/JetBrains/kotlin/releases — the zip's SHA-256 is the one that release publishes
+      KOTLIN_VERSION: 2.5.0
+      KOTLIN_SHA256: eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Bun as in `test` (package.json packageManager).
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Generate the native token files
+        run: bun test/native-compile/generate.ts "$RUNNER_TEMP/native"
+
+      # The compiler zip and the Compose jars (test/native-compile/compose-jars.txt) are fetched by URL and checked
+      # against a pinned SHA-256: no third-party action, and a moved or replaced file fails here.
+      - name: Install kotlinc
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kotlin.zip" "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN_VERSION/kotlin-compiler-$KOTLIN_VERSION.zip"
+          echo "$KOTLIN_SHA256  $RUNNER_TEMP/kotlin.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the Compose jars
+        run: |
+          mkdir -p "$RUNNER_TEMP/jars"
+          grep -v '^#' test/native-compile/compose-jars.txt | while read -r sha url; do
+            [ -n "$url" ] || continue
+            jar="$RUNNER_TEMP/jars/${url##*/}"
+            curl -fsSL --retry 3 -o "$jar" "$url"
+            echo "$sha  $jar" | sha256sum -c -
+          done
+
+      # -Werror: a warning fails too. -jvm-target 17: the Compose jars' inline functions (dp, sp) are JVM 11+ bytecode,
+      # and the runner's default java is 17.
+      - name: kotlinc
+        run: |
+          java -version
+          kotlinc -version
+          cp=$(find "$RUNNER_TEMP/jars" -name '*.jar' | sort | paste -sd: -)
+          find "$RUNNER_TEMP/native/kotlin" -name '*.kt' | sort
+          kotlinc -jvm-target 17 -Werror -cp "$cp" -d "$RUNNER_TEMP/tokens.jar" "$RUNNER_TEMP/native/kotlin"
+
+  dart:
+    name: native-compile (dart analyze)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json — version and SHA-256 of the
+      # stable archive. Flutter, not the bare Dart SDK: the files import package:flutter/material.dart.
+      FLUTTER_ARCHIVE: stable/linux/flutter_linux_3.50.2-stable.tar.xz
+      FLUTTER_SHA256: 7a625ddf6a3370342e36e9a8b81092150f02455457ba81a17286e1ad0fd71462
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Generate the native token files
+        run: bun test/native-compile/generate.ts "$RUNNER_TEMP/native"
+
+      - name: Install Flutter
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/flutter.tar.xz" "https://storage.googleapis.com/flutter_infra_release/releases/$FLUTTER_ARCHIVE"
+          echo "$FLUTTER_SHA256  $RUNNER_TEMP/flutter.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/flutter.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      # --fatal-warnings (dart analyze's default, spelled out): an error or a warning fails, an info is printed only —
+      # package:flutter/material.dart itself is an info (deprecated for package:material_ui since Flutter 3.47) that the
+      # emitter keeps for the Flutter versions before it.
+      - name: dart analyze
+        working-directory: ${{ runner.temp }}/native/flutter
+        run: |
+          flutter --disable-analytics
+          flutter --version
+          flutter pub get
+          find lib -name '*.dart' | sort
+          dart analyze --fatal-warnings .
