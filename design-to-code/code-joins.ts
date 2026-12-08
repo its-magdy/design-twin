@@ -82,7 +82,7 @@ function stylesheetTokens(text: string, out: Map<string, CodeTokenValue>): void 
   }
 }
 
-const VAR_REF = /^var\(\s*(--[\w-]+)\s*(?:,[\s\S]*)?\)$/;
+const VAR_REF = /^var\(\s*(--[\w-]+)\s*(?:,([\s\S]*))?\)$/;
 
 /** The code's tokens from its files (`rel` names the format: .json, else a stylesheet), with whole-value var() followed. */
 export function codeTokensOf(files: ReadonlyArray<{ rel: string; text: string }>): CodeTokens {
@@ -105,7 +105,8 @@ export function codeTokensOf(files: ReadonlyArray<{ rel: string; text: string }>
     for (let ref = typeof cur === "string" ? VAR_REF.exec(cur.trim()) : null; ref && ref[1] !== undefined; ref = typeof cur === "string" ? VAR_REF.exec(cur.trim()) : null) {
       if (seen.has(ref[1])) { cur = undefined; break; }
       seen.add(ref[1]);
-      cur = raw.get(ref[1]);
+      const fallback = ref[2]?.trim();
+      cur = raw.get(ref[1]) ?? (fallback ? fallback : undefined); // var(--x, <fallback>): the fallback when --x is not defined
     }
     if (cur === undefined) warnings.push(`${name}: its var() does not resolve to a value — not joined`);
     else tokens.set(name, cur);
@@ -118,12 +119,17 @@ export function codeTokensOf(files: ReadonlyArray<{ rel: string; text: string }>
 const LENGTH_KINDS = new Set(["spacing", "size", "radius", "borderWidth", "fontSize"]);
 const NUMBER_KINDS = new Set(["fontWeight", "number"]); // not opacity: Figma's are 0–100 percentages, CSS's 0–1
 const STRING_KINDS = new Set(["string", "fontStyle"]);
-const num = (n: number): string => String(Math.round(n * 1000) / 1000);
+// Rounded only past float noise (0.3rem × 16 = 4.800000000000001): 16.0004px is not 16px.
+const num = (n: number): string => String(Math.round(n * 1e9) / 1e9);
 const NUMBER = "-?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
 
-/** A code value as a comparison key: "color:#rrggbbaa", "len:<px>", "num:<n>" or "str:<lowercased>". */
-function codeKey(v: CodeTokenValue): string {
-  if (typeof v === "number") return "num:" + num(v);
+/** A code value's comparison keys: "color:#rrggbbaa", "len:<px>", "num:<n>" or "str:<lowercased>". A number (a JSON
+ *  token file's: a native stack writes dimensions unitless) is both a length and a bare number. */
+function codeKeys(v: CodeTokenValue): string[] {
+  if (typeof v === "number") return ["num:" + num(v), "len:" + num(v)];
+  return [codeKey(v)];
+}
+function codeKey(v: string): string {
   const s = v.trim().replace(/^(["'])([\s\S]*)\1$/, "$2").trim();
   const c = parseCssColor(s);
   if (c) return "color:" + (colorKey(formatHex(c)) ?? "");
@@ -152,7 +158,11 @@ function tailwindStep(kind: string, value: JsonValue | null | undefined): string
 // ---------------------------------------------------------------- the joins
 
 export interface JoinContext { map: CodeMap; codeTokens: Map<string, CodeTokenValue> }
-export interface TokenJoinInput { figmaName: string; key?: string | null; kind: string; value: JsonValue | null | undefined }
+export interface TokenJoinInput {
+  figmaName: string; key?: string | null; kind: string; value: JsonValue | null | undefined;
+  /** several same-named variables (plan-skeleton's keyCandidates): `value` is only the first one's */
+  keyCandidates?: ReadonlyArray<{ value: JsonValue }>;
+}
 export interface TokenJoinResult { join: CodeJoin | null; warnings: CodeJoinWarning[] }
 
 /** The code tokens keyed by value, built once per token map. */
@@ -161,7 +171,7 @@ function byValue(tokens: Map<string, CodeTokenValue>): Map<string, string[]> {
   let idx = byValueCache.get(tokens);
   if (!idx) {
     idx = new Map();
-    for (const [name, v] of tokens) { const k = codeKey(v); idx.set(k, [...(idx.get(k) ?? []), name]); }
+    for (const [name, v] of tokens) for (const k of codeKeys(v)) idx.set(k, [...(idx.get(k) ?? []), name]);
     byValueCache.set(tokens, idx);
   }
   return idx;
@@ -173,6 +183,8 @@ export function joinToken(row: TokenJoinInput, ctx: JoinContext): TokenJoinResul
   const fromMap = own(row.key) ?? own(row.figmaName);
   if (fromMap !== undefined) return { join: { codeToken: fromMap, by: "token-map" }, warnings: [] };
   const shown = JSON.stringify(row.value ?? null);
+  const values = new Set((row.keyCandidates || []).map((c) => JSON.stringify(c.value)));
+  if (values.size > 1) return { join: null, warnings: [{ code: "ambiguous-value", message: `'${row.figmaName}': ${row.keyCandidates?.length ?? 0} variables of this name hold different values (${[...values].join(", ")}) — not joined by value; decide which one the design means, or name its code token in the code map's tokens` }] };
   const fk = figmaKey(row.kind, row.value);
   const hits = fk === null ? [] : (byValue(ctx.codeTokens).get(fk) ?? []);
   const one = hits[0];

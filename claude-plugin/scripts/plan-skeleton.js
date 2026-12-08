@@ -2467,7 +2467,7 @@ function stylesheetTokens(text, out) {
     }
   }
 }
-var VAR_REF = /^var\(\s*(--[\w-]+)\s*(?:,[\s\S]*)?\)$/;
+var VAR_REF = /^var\(\s*(--[\w-]+)\s*(?:,([\s\S]*))?\)$/;
 function codeTokensOf(files) {
   const raw = /* @__PURE__ */ new Map();
   const warnings = [];
@@ -2502,7 +2502,8 @@ function codeTokensOf(files) {
         break;
       }
       seen.add(ref[1]);
-      cur = raw.get(ref[1]);
+      const fallback = ref[2]?.trim();
+      cur = raw.get(ref[1]) ?? (fallback ? fallback : void 0);
     }
     if (cur === void 0) warnings.push(`${name}: its var() does not resolve to a value \u2014 not joined`);
     else tokens.set(name, cur);
@@ -2512,10 +2513,13 @@ function codeTokensOf(files) {
 var LENGTH_KINDS = /* @__PURE__ */ new Set(["spacing", "size", "radius", "borderWidth", "fontSize"]);
 var NUMBER_KINDS = /* @__PURE__ */ new Set(["fontWeight", "number"]);
 var STRING_KINDS = /* @__PURE__ */ new Set(["string", "fontStyle"]);
-var num = (n) => String(Math.round(n * 1e3) / 1e3);
+var num = (n) => String(Math.round(n * 1e9) / 1e9);
 var NUMBER = "-?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
+function codeKeys(v) {
+  if (typeof v === "number") return ["num:" + num(v), "len:" + num(v)];
+  return [codeKey(v)];
+}
 function codeKey(v) {
-  if (typeof v === "number") return "num:" + num(v);
   const s = v.trim().replace(/^(["'])([\s\S]*)\1$/, "$2").trim();
   const c = parseCssColor(s);
   if (c) return "color:" + (colorKey(formatHex(c)) ?? "");
@@ -2544,10 +2548,7 @@ function byValue(tokens) {
   let idx = byValueCache.get(tokens);
   if (!idx) {
     idx = /* @__PURE__ */ new Map();
-    for (const [name, v] of tokens) {
-      const k = codeKey(v);
-      idx.set(k, [...idx.get(k) ?? [], name]);
-    }
+    for (const [name, v] of tokens) for (const k of codeKeys(v)) idx.set(k, [...idx.get(k) ?? [], name]);
     byValueCache.set(tokens, idx);
   }
   return idx;
@@ -2558,6 +2559,8 @@ function joinToken(row, ctx) {
   const fromMap = own(row.key) ?? own(row.figmaName);
   if (fromMap !== void 0) return { join: { codeToken: fromMap, by: "token-map" }, warnings: [] };
   const shown = JSON.stringify(row.value ?? null);
+  const values = new Set((row.keyCandidates || []).map((c) => JSON.stringify(c.value)));
+  if (values.size > 1) return { join: null, warnings: [{ code: "ambiguous-value", message: `'${row.figmaName}': ${row.keyCandidates?.length ?? 0} variables of this name hold different values (${[...values].join(", ")}) \u2014 not joined by value; decide which one the design means, or name its code token in the code map's tokens` }] };
   const fk = figmaKey(row.kind, row.value);
   const hits = fk === null ? [] : byValue(ctx.codeTokens).get(fk) ?? [];
   const one = hits[0];

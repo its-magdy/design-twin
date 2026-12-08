@@ -69,6 +69,16 @@ console.log("value-unique: a raw value equal to exactly one code token:");
   const none = joinToken(row("Teal", "color", "#008080"), c);
   check("a value no code token holds stays raw, with a warning", none.join === null && none.warnings[0]?.code === "no-code-token");
   check("an alpha difference is a different colour", joinToken(row("Faint", "color", "#5b5fc780"), c).join === null);
+  check("a near value is not the value (16.0004px is not 16)", joinToken(row("Near", "spacing", 16), ctx({}, [{ rel: "t.css", text: ":root { --n: 16.0004px; }" }])).join === null);
+  check("rem arithmetic still compares exactly (0.3rem = 4.8px)", joinToken(row("R", "spacing", 4.8), ctx({}, [{ rel: "t.css", text: ":root { --r: 0.3rem; }" }])).join?.codeToken === "--r");
+  const json = ctx({}, [{ rel: "tokens.json", text: JSON.stringify({ "space.4": 16, "weight.bold": 700 }) }]);
+  check("a JSON number is stack-neutral: it joins a length row and a weight row", joinToken(row("Space 4", "spacing", 16), json).join?.codeToken === "space.4" && joinToken(row("Bold", "fontWeight", 700), json).join?.codeToken === "weight.bold");
+  const fb = codeTokensOf([{ rel: "t.css", text: ":root { --a: var(--missing, 16px); --b: 16px; }" }]).tokens;
+  check("a var() fallback is the value when its property is not defined", fb.get("--a") === "16px");
+  const split = joinToken({ ...row("Space 2", "spacing", 8), keyCandidates: [{ value: 8 }, { value: 12 }] }, ctx({ tailwind: true }, [{ rel: "t.css", text: ":root { --s: 8px; }" }]));
+  check("two same-named variables with different values join nothing by value or scale", split.join === null && split.warnings[0]?.code === "ambiguous-value");
+  const same = joinToken({ ...row("Space 2", "spacing", 8), keyCandidates: [{ value: 8 }, { value: 8 }] }, ctx({}, [{ rel: "t.css", text: ":root { --s: 8px; }" }]));
+  check("…with the same value they still join", same.join?.codeToken === "--s");
 }
 
 console.log("Tailwind scale steps:");
