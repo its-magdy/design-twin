@@ -2497,13 +2497,18 @@ function codeTokensOf(files) {
     let cur = v;
     const seen = /* @__PURE__ */ new Set([name]);
     for (let ref = typeof cur === "string" ? VAR_REF.exec(cur.trim()) : null; ref && ref[1] !== void 0; ref = typeof cur === "string" ? VAR_REF.exec(cur.trim()) : null) {
+      const fallback = ref[2]?.trim();
+      const declared = raw.get(ref[1]);
+      if (declared === void 0) {
+        cur = fallback ? fallback : void 0;
+        continue;
+      }
       if (seen.has(ref[1])) {
         cur = void 0;
         break;
       }
       seen.add(ref[1]);
-      const fallback = ref[2]?.trim();
-      cur = raw.get(ref[1]) ?? (fallback ? fallback : void 0);
+      cur = declared;
     }
     if (cur === void 0) warnings.push(`${name}: its var() does not resolve to a value \u2014 not joined`);
     else tokens.set(name, cur);

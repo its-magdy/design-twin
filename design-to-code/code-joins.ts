@@ -103,10 +103,14 @@ export function codeTokensOf(files: ReadonlyArray<{ rel: string; text: string }>
     let cur: CodeTokenValue | undefined = v;
     const seen = new Set([name]);
     for (let ref = typeof cur === "string" ? VAR_REF.exec(cur.trim()) : null; ref && ref[1] !== undefined; ref = typeof cur === "string" ? VAR_REF.exec(cur.trim()) : null) {
+      const fallback = ref[2]?.trim();
+      const declared = raw.get(ref[1]);
+      // var(--x, <fallback>): the fallback when --x is not defined (a strictly shorter text, so no loop); a loop can only
+      // run through declared properties
+      if (declared === undefined) { cur = fallback ? fallback : undefined; continue; }
       if (seen.has(ref[1])) { cur = undefined; break; }
       seen.add(ref[1]);
-      const fallback = ref[2]?.trim();
-      cur = raw.get(ref[1]) ?? (fallback ? fallback : undefined); // var(--x, <fallback>): the fallback when --x is not defined
+      cur = declared;
     }
     if (cur === undefined) warnings.push(`${name}: its var() does not resolve to a value — not joined`);
     else tokens.set(name, cur);

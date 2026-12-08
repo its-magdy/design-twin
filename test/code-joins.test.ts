@@ -75,6 +75,8 @@ console.log("value-unique: a raw value equal to exactly one code token:");
   check("a JSON number is stack-neutral: it joins a length row and a weight row", joinToken(row("Space 4", "spacing", 16), json).join?.codeToken === "space.4" && joinToken(row("Bold", "fontWeight", 700), json).join?.codeToken === "weight.bold");
   const fb = codeTokensOf([{ rel: "t.css", text: ":root { --a: var(--missing, 16px); --b: 16px; }" }]).tokens;
   check("a var() fallback is the value when its property is not defined", fb.get("--a") === "16px");
+  const nested = codeTokensOf([{ rel: "t.css", text: ":root { --a: var(--missing, var(--missing, 16px)); }" }]);
+  check("a nested fallback through the same undefined property is not a loop", nested.tokens.get("--a") === "16px" && nested.warnings.length === 0);
   const split = joinToken({ ...row("Space 2", "spacing", 8), keyCandidates: [{ value: 8 }, { value: 12 }] }, ctx({ tailwind: true }, [{ rel: "t.css", text: ":root { --s: 8px; }" }]));
   check("two same-named variables with different values join nothing by value or scale", split.join === null && split.warnings[0]?.code === "ambiguous-value");
   const same = joinToken({ ...row("Space 2", "spacing", 8), keyCandidates: [{ value: 8 }, { value: 8 }] }, ctx({}, [{ rel: "t.css", text: ":root { --s: 8px; }" }]));
