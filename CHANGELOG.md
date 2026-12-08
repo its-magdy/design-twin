@@ -11,6 +11,14 @@ list of merged PRs.
 
 ### Added
 
+- `plan-skeleton` now joins a plan to the project's own code through a committed code map, `design/code-map.json` (or
+  `--code-map`). Each visible token row gets `codeJoin`, the code token the project already has for it, found in this
+  order: the map's `tokens`, then the one code token whose value matches (read from the stylesheets or JSON its
+  `tokenFiles` name), then, with `tailwind: true`, a step on Tailwind's default spacing scale (16px → `4`). A value
+  that two code tokens hold, or none, stays raw with a `codeJoinWarnings` entry, never a guess. An instance the
+  component map does not cover but the map's `icons` names gets its `codeUsage`. A join is a lead: `codeToken` is
+  still yours to fill.
+
 - Native token files (`tokens.js --native`) now carry the design system's text styles: `tokens.js` reads
   `styles.text.json` beside the `tokens.json` it is given and writes each style as the platform's own text style in a
   `TypographyTokens` type — a Compose `TextStyle` (each Figma family a `FontFamily` parameter the app fills), a SwiftUI

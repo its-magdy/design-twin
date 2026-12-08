@@ -13,8 +13,11 @@ layers, mistyped token names and wrong values "pass"):
 
 ```
 bun --no-install --no-env-file "<scripts>/plan-skeleton.js" <screen json> <screen .vars.json> \
-  design/export/design-system --out design/plan/<Layer>__<id>.json [--route /<route>] [--seed-from design/plan/<sibling>.json]
+  design/export/design-system --out design/plan/<Layer>__<id>.json [--route /<route>] [--seed-from design/plan/<sibling>.json] \
+  [--code-map design/code-map.json]
 ```
+
+`design/code-map.json` is read without the flag when it is there (the token map below says what it holds).
 
 The `.vars.json` argument is the screen's variable slice beside it. When that file is not there (a screen that binds no
 variables, or an export that never wrote one), pass the path anyway: the plan is built with no screen variables, stderr
@@ -69,7 +72,9 @@ still being filled in mid-session. Sections to decide (show large-screen plans t
   name match is a lead, not a mapping: such a row is `verdict:"new"` with `matchedByName`. A row the map covers
   already has `codeUsage` (`module`, `export`, translated code `props`, `slots`): use those values as they are. A
   `status` other than `active` is a translation nobody confirmed, and `codeUsageWarnings` names what it left out
-  (an option with no mapping, an unmapped prop): fix those in the map and re-run, do not guess the value.
+  (an option with no mapping, an unmapped prop): fix those in the map and re-run, do not guess the value. An instance
+  the component map does not cover but the code map's `icons` names (below) gets `codeUsage` with `via: "icon-map"`:
+  that module and export, no props (each prop it carries is named in `codeUsageWarnings`).
 - **Token map** → `tokens[]` (every bound variable, already listed with its `figmaName` and `key`;
   add a row, `figmaName: null`, for a raw unbound value you write as a literal; *Names come from
   Figma* says why the name carries the weight). Prefer `codeSyntax.{WEB,ANDROID,iOS}` (the designer's
@@ -89,6 +94,34 @@ still being filled in mid-session. Sections to decide (show large-screen plans t
   **blocks step 3**: set the plan's `status` to `"awaiting-user"`, stop and ask the user whether to add the
   token or which specific fallback to use; on the answer, record it as that row's `decision` and set `status`
   back to `"pending"`.
+
+  **The code map** (`design/code-map.json`, or `--code-map <file>`) lets the skeleton do that lookup for you. It is
+  a file the project commits once and keeps:
+
+  ```json
+  { "version": 1,
+    "tokens": { "Colors/Brand": "--color-brand" },
+    "icons": { "Icons/Close": "@/components/icons#CloseIcon" },
+    "tokenFiles": ["src/styles/theme.css"],
+    "tailwind": true }
+  ```
+
+  `tokens` maps a Figma variable name (or key) to the code token the project uses for it. `icons` maps a Figma
+  component name, key or set key to `<module>#<export>`. `tokenFiles` are the project's token definitions,
+  project-relative: a stylesheet (custom properties in `:root`, `@theme` or `@layer`, not in a mode block or a media
+  query; top-level SCSS `$variables`) or, on any stack, a flat JSON `{ "<code token>": <value> }`. With it, each
+  visible token row gets `codeJoin`. The skeleton tries these in order:
+  1. The map's `tokens` (`by: "token-map"`).
+  2. The one code token whose value is the row's (`by: "value"`). A colour is compared as a colour, a length in px
+     with `1rem` = 16px, and a weight as a bare number.
+  3. With `tailwind: true`, a spacing or size value on Tailwind's default spacing scale (`by: "tailwind-scale"`:
+     16 → `4`, 1 → `px`).
+
+  A value that two code tokens hold, or none, joins nothing: `codeJoin: null` and a `codeJoinWarnings` entry that says
+  why. That value stays raw, and the skeleton never guesses. `codeJoin` is a lead the skeleton refreshes on every run.
+  Copy it into `codeToken` yourself when the names rule below agrees, because two Figma names joining one code token
+  by value is still a decision. For a row that did not join, ask the code map to know it (add it to `tokens`) rather
+  than picking a near value.
 
   **"MISSING" means the token was expected and is not there — not "this value has no token".** A
   raw value with no variable bound is built exactly as exported with a one-line `decision` ("no
