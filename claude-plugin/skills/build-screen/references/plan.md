@@ -112,7 +112,7 @@ still being filled in mid-session. Sections to decide (show large-screen plans t
   query; top-level SCSS `$variables`) or, on any stack, a flat JSON `{ "<code token>": <value> }`. With it, each
   visible token row gets `codeJoin`. The skeleton tries these in order:
   1. The map's `tokens` (`by: "token-map"`).
-  2. The one code token whose value is the row's (`by: "value"`). A colour is compared as a colour, a length in px
+  2. The one code token whose value is the row's (`by: "value"`). A colour is compared as a colour, a number to within float noise (1e-9), a length in px
      with `1rem` = 16px, and a weight as a bare number.
   3. With `tailwind: true`, a spacing or size value on Tailwind's default spacing scale (`by: "tailwind-scale"`:
      16 → `4`, 1 → `px`).
