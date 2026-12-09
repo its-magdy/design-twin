@@ -1458,7 +1458,7 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   mode name from two of them is one mode. Another `data-` attribute (`[data-density="compact"]`) is a set of modes of
   its own. The tokens no theme selector sets go into `collection` (one mode); the ones a set of modes changes go into
   a collection of their own whose first mode is the base, `Default` (or the mode a selector list names with `:root`:
-  `:root, [data-theme="light"]` makes it `light`), and a mode that does not set a token takes its base value, as the
+  `:root, [data-theme="light"]` makes it `light`; a file mode named `Default` otherwise is refused, as it would take the base's place), and a mode that does not set a token takes its base value, as the
   cascade does. A set of modes' collection is named by it, `<collection> (theme)` (`<collection> (density)` for
   `[data-density]`), so a mode added later seeds into the same collection. A token two sets of modes change is seeded
   in the first (`partly` says so). A theme selector not on `:root` or `html` (`.dark`, `[data-theme="dark"]`) is
