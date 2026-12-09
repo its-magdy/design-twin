@@ -483,42 +483,68 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
 
 type Looks = SceneNode & MinimalFillsMixin & MinimalStrokesMixin & BlendMixin;
 const STYLE_ID = { fill: "fillStyleId", stroke: "strokeStyleId", effect: "effectStyleId" } as const;
-/** A kept node's effects (the new spec's, raw) and its paint and effect style links (the ones the new spec names, set over
- *  the raw paints and effects; one it drops was left by the patch's raw paints or the raw effects set here). Put back as
- *  it was: the effects, then each link it had. */
-async function applyLooks(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[], refs: ResolvedRefs, consent: () => void, changes: Change[]): Promise<void> {
-  if (!("effects" in n) || !("fillStyleId" in n) || !("setEffectStyleIdAsync" in n)) return;
-  const node = n as Looks;
-  const read = (k: "fill" | "stroke" | "effect"): string => { const v: unknown = Reflect.get(node, STYLE_ID[k]); return typeof v === "string" ? v : ""; };
-  const was = { effects: node.effects, fill: read("fill"), stroke: read("stroke"), effect: read("effect") };
+const LINK_OF = { fill: "linkFill", stroke: "linkStroke", effect: "linkEffect" } as const;
+const lookFields = (fields: readonly ExtraField[]): boolean => fields.some((f) => f === "effects" || f === "linkFill" || f === "linkStroke" || f === "linkEffect");
+const asLooks = (n: SceneNode): Looks | null => ("effects" in n && "fillStyleId" in n && "setEffectStyleIdAsync" in n ? n : null);
+const styleIdOf = (n: Looks, k: "fill" | "stroke" | "effect"): string => { const v: unknown = Reflect.get(n, STYLE_ID[k]); return typeof v === "string" ? v : ""; };
+async function setLink(n: Looks, k: "fill" | "stroke" | "effect", id: string): Promise<void> {
+  if (k === "fill") await n.setFillStyleIdAsync(id);
+  else if (k === "stroke") await n.setStrokeStyleIdAsync(id);
+  else await n.setEffectStyleIdAsync(id);
+}
+
+/**
+ * A kept node's effects and paint and effect style links, as they are before the update touches it (taken before its patch,
+ * so it is put back last, once the patch's own put-back has brought back the fills and clipping a shadow's spread needs):
+ * each part is put back as it was — the style it was linked to, or, with none, its own paints or effects. Consent is
+ * checked after every await of the put-back.
+ */
+function keepLooks(n: SceneNode, changes: Change[]): void {
+  const node = asLooks(n);
+  if (!node) return;
+  const fills: unknown = node.fills;
+  const was = { fills, strokes: node.strokes, effects: node.effects, fill: styleIdOf(node, "fill"), stroke: styleIdOf(node, "stroke"), effect: styleIdOf(node, "effect") };
   changes.push({
     applied: { id: n.id },
     kind: "updated node",
     what: "the effects and paint or effect styles of " + label(n),
     on: n,
-    async restore() {
-      stillToRestore(n);
-      if (fields.indexOf("effects") >= 0) node.effects = was.effects;
+    async restore(allowed) {
       for (const k of ["fill", "stroke", "effect"] as const) {
-        if (read(k) === was[k]) continue;
-        if (k === "fill") await node.setFillStyleIdAsync(was[k]);
-        else if (k === "stroke") await node.setStrokeStyleIdAsync(was[k]);
-        else await node.setEffectStyleIdAsync(was[k]);
         stillToRestore(n);
+        const id = was[k];
+        if (styleIdOf(node, k) !== id) {
+          if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
+          await setLink(node, k, id);
+          stillToRestore(n);
+        }
+        if (id) continue; // the style it was linked to shows what it showed
+        if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
+        // Its own values (a text's paints that differ run by run are its runs', put back by its patch: left alone).
+        // Assigned only when they differ (assigning a bound paint again can reset its opacity: write-plane notes).
+        const same = (x: unknown, y: unknown): boolean => JSON.stringify(x) === JSON.stringify(y);
+        if (k === "fill" && was.fills !== figma.mixed && Array.isArray(was.fills) && !same(node.fills, was.fills)) node.fills = was.fills;
+        else if (k === "stroke" && !same(node.strokes, was.strokes)) node.strokes = was.strokes;
+        else if (k === "effect" && !same(node.effects, was.effects)) node.effects = was.effects;
       }
     },
   });
+}
+
+/** A kept node's new raw effects (the new spec's) and each style link its update names (set over the patch's raw paints
+ *  and the effects; keepLooks took what it had). Consent after each await. */
+async function applyLooks(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[], refs: ResolvedRefs, consent: () => void): Promise<void> {
+  const node = asLooks(n);
+  if (!node) return;
   if (fields.indexOf("effects") >= 0) node.effects = (s.effects || []).map(effectOf);
   const st = s.styles || {};
   for (const k of ["fill", "stroke", "effect"] as const) {
     const ref = st[k];
-    if (ref === undefined) continue;
+    if (ref === undefined || fields.indexOf(LINK_OF[k]) < 0) continue;
     const style = k === "effect" ? refs.effectStyles.get(ref) : refs.paintStyles.get(ref);
     if (!style) throw new Error((k === "effect" ? "effect" : "paint") + " style '" + ref + "' was not resolved before the batch ran");
-    if (read(k) === style.id) continue;
-    if (k === "fill") await node.setFillStyleIdAsync(style.id);
-    else if (k === "stroke") await node.setStrokeStyleIdAsync(style.id);
-    else await node.setEffectStyleIdAsync(style.id);
+    if (styleIdOf(node, k) === style.id) continue;
+    await setLink(node, k, style.id);
     stillInDocument(n);
     consent();
   }
@@ -606,10 +632,11 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const [i, up] of plan.updates.entries()) {
     const p = u.patches.get(i);
     stillInDocument(up.ref);
+    if (lookFields(up.extras)) keepLooks(up.ref, changes);
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, PLACE_FIELDS, t.refs.variables, changes); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
     if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); }
-    if (up.extras.indexOf("effects") >= 0 || up.extras.indexOf("styleLinks") >= 0) { stillInDocument(up.ref); consent(); await applyLooks(up.ref, up.spec, up.extras, t.refs, consent, changes); }
+    if (lookFields(up.extras)) { stillInDocument(up.ref); consent(); await applyLooks(up.ref, up.spec, up.extras, t.refs, consent); }
     changed.push({ id: up.ref.id, ...(up.spec.handle !== undefined ? { handle: up.spec.handle } : {}), fields: up.fields });
   }
   const made = newMade(t.refs, t.clones);

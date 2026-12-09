@@ -3785,8 +3785,14 @@ function checkTreeWith(spec, patch) {
       for (const k of ["component", "props"]) if (n[k] !== void 0 && !isCompRoot && !(isVariant && k === "props")) say("`" + k + "` is only on an INSTANCE node");
     }
     if (isObj4(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say("`styles.text` is only on a TEXT node");
-    if (kind === "TEXT" && Array.isArray(n.effects)) n.effects.forEach((e, i) => {
-      if (isObj4(e) && isNum(e.spread) && e.spread !== 0) say("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)");
+    if ((kind === "TEXT" || kind === "FRAME") && Array.isArray(n.effects)) n.effects.forEach((e, i) => {
+      if (!isObj4(e) || !isNum(e.spread) || e.spread === 0) return;
+      if (kind === "TEXT") {
+        say("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)");
+        return;
+      }
+      const filled = Array.isArray(n.fills) && n.fills.some((p) => isObj4(p)) || isObj4(n.styles) && n.styles.fill !== void 0;
+      if (n.clip !== true || !filled) say("`effects[" + i + "].spread` needs the frame to clip its content (`clip: true`) and have a fill (Figma draws a shadow's spread only then)");
     });
     if (isObj4(n.styles) && (kind === "FRAME" || kind === "TEXT")) {
       const st = n.styles;

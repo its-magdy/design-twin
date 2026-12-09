@@ -246,8 +246,9 @@ console.log("\nthe tree spec: effects and paint/effect styles (tree-spec.ts):");
   check("…a fill style on a text with runs is refused", /runs/.test(ok({ name: "R", children: [{ runs: [{ text: "a" }], styles: { fill: "Ink" } }] }).join()));
   check("…an instance takes neither", ok({ name: "R", children: [{ component: "Button", effects: [] }] }).length > 0 && ok({ name: "R", children: [{ component: "Button", styles: { fill: "Ink" } }] }).length > 0);
   check("…a layout-grid style is still refused", ok({ name: "R", styles: { grid: "G" } }).length > 0);
-  check("…a shadow's spread is refused on a text, accepted on a frame", /spread/.test(ok({ name: "R", children: [{ text: "x", effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }] }).join()) &&
-    ok({ name: "R", effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }).length === 0);
+  check("…a shadow's spread is refused on a text, and on a frame without clipping and a fill", /spread/.test(ok({ name: "R", children: [{ text: "x", effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }] }).join()) &&
+    ok({ name: "R", clip: true, fills: [{ type: "solid", color: "#ffffff" }], effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }).length === 0 &&
+    /clip/.test(ok({ name: "R", effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }).join()));
   check("a raw effect counts as unbound; under an effect style it does not", checkTree({ name: "R", effects: [{ type: "layer_blur", radius: 2 }] }).summary.unbound === 1 &&
     checkTree({ name: "R", effects: [{ type: "layer_blur", radius: 2 }], styles: { effect: "E" } }).summary.unbound === 0);
 }

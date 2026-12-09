@@ -2606,8 +2606,14 @@
         for (const k of ["component", "props"]) if (n[k] !== void 0 && !isCompRoot && !(isVariant && k === "props")) say2("`" + k + "` is only on an INSTANCE node");
       }
       if (isObj4(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say2("`styles.text` is only on a TEXT node");
-      if (kind === "TEXT" && Array.isArray(n.effects)) n.effects.forEach((e, i) => {
-        if (isObj4(e) && isNum(e.spread) && e.spread !== 0) say2("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)");
+      if ((kind === "TEXT" || kind === "FRAME") && Array.isArray(n.effects)) n.effects.forEach((e, i) => {
+        if (!isObj4(e) || !isNum(e.spread) || e.spread === 0) return;
+        if (kind === "TEXT") {
+          say2("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)");
+          return;
+        }
+        const filled = Array.isArray(n.fills) && n.fills.some((p) => isObj4(p)) || isObj4(n.styles) && n.styles.fill !== void 0;
+        if (n.clip !== true || !filled) say2("`effects[" + i + "].spread` needs the frame to clip its content (`clip: true`) and have a fill (Figma draws a shadow's spread only then)");
       });
       if (isObj4(n.styles) && (kind === "FRAME" || kind === "TEXT")) {
         const st = n.styles;
@@ -7813,8 +7819,10 @@
     }
     if (kind === "TEXT") {
       for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
-      if (changed.indexOf("styles") >= 0 && !(b.styles && b.styles.text !== void 0)) return "its text style was dropped";
-      if ((runsOf(a) || runsOf(b)) && ["styles", "fills", "tokens"].some((f) => changed.indexOf(f) >= 0)) return "the text style or paint of a text with runs changed";
+      const textStyleOf = (n) => n.styles ? n.styles.text : void 0;
+      const textStyleChanged = textStyleOf(a) !== textStyleOf(b);
+      if (textStyleChanged && textStyleOf(b) === void 0) return "its text style was dropped";
+      if ((runsOf(a) || runsOf(b)) && (textStyleChanged || ["fills", "tokens"].some((f) => changed.indexOf(f) >= 0))) return "the text style or paint of a text with runs changed";
       if (changed.indexOf("strokes") >= 0 && a.strokes && a.strokes.align !== void 0 && !(b.strokes && b.strokes.align !== void 0)) return "its stroke alignment was dropped";
     }
     return null;
@@ -7833,7 +7841,6 @@
     const at3 = a.tokens || {};
     const link = (n, k) => n.styles ? n.styles[k] : void 0;
     const dropped = (k) => link(a, k) !== void 0 && link(b, k) === void 0;
-    const relink = ["fill", "stroke", "effect"].some((k) => link(a, k) !== link(b, k));
     if (has2("name")) {
       set.name = b.name !== void 0 ? b.name : kind === "TEXT" ? textOf(b) : "Frame";
       touch("name");
@@ -7850,7 +7857,7 @@
       set.text = b.text;
       touch("text");
     }
-    if (has2("styles") && b.styles && b.styles.text !== void 0) {
+    if (has2("styles") && b.styles && b.styles.text !== void 0 && (a.styles ? a.styles.text : void 0) !== b.styles.text) {
       set.styles = { text: b.styles.text };
       touch("styles");
     }
@@ -7946,10 +7953,12 @@
         extras.push("effects");
         touch("effects");
       }
-      const linked = ["fill", "stroke", "effect"].some((k) => link(b, k) !== void 0);
-      if (relink || linked && fields2.some((f) => f === "fills" || f === "strokes" || f === "effects")) {
-        extras.push("styleLinks");
-        touch("styles");
+      const under2 = { fill: "fills", stroke: "strokes", effect: "effects" };
+      const field = { fill: "linkFill", stroke: "linkStroke", effect: "linkEffect" };
+      for (const k of ["fill", "stroke", "effect"]) {
+        const moved = link(a, k) !== link(b, k);
+        if (moved) touch("styles");
+        if (link(b, k) !== void 0 && (moved || fields2.indexOf(under2[k]) >= 0)) extras.push(field[k]);
       }
     }
     return { set, extras, fields: fields2 };
@@ -13454,42 +13463,59 @@
     }
   }
   var STYLE_ID = { fill: "fillStyleId", stroke: "strokeStyleId", effect: "effectStyleId" };
-  async function applyLooks(n, s, fields2, refs2, consent2, changes) {
-    if (!("effects" in n) || !("fillStyleId" in n) || !("setEffectStyleIdAsync" in n)) return;
-    const node = n;
-    const read = (k) => {
-      const v = Reflect.get(node, STYLE_ID[k]);
-      return typeof v === "string" ? v : "";
-    };
-    const was = { effects: node.effects, fill: read("fill"), stroke: read("stroke"), effect: read("effect") };
+  var LINK_OF = { fill: "linkFill", stroke: "linkStroke", effect: "linkEffect" };
+  var lookFields = (fields2) => fields2.some((f) => f === "effects" || f === "linkFill" || f === "linkStroke" || f === "linkEffect");
+  var asLooks = (n) => "effects" in n && "fillStyleId" in n && "setEffectStyleIdAsync" in n ? n : null;
+  var styleIdOf = (n, k) => {
+    const v = Reflect.get(n, STYLE_ID[k]);
+    return typeof v === "string" ? v : "";
+  };
+  async function setLink(n, k, id) {
+    if (k === "fill") await n.setFillStyleIdAsync(id);
+    else if (k === "stroke") await n.setStrokeStyleIdAsync(id);
+    else await n.setEffectStyleIdAsync(id);
+  }
+  function keepLooks(n, changes) {
+    const node = asLooks(n);
+    if (!node) return;
+    const fills = node.fills;
+    const was = { fills, strokes: node.strokes, effects: node.effects, fill: styleIdOf(node, "fill"), stroke: styleIdOf(node, "stroke"), effect: styleIdOf(node, "effect") };
     changes.push({
       applied: { id: n.id },
       kind: "updated node",
       what: "the effects and paint or effect styles of " + label5(n),
       on: n,
-      async restore() {
-        stillToRestore(n);
-        if (fields2.indexOf("effects") >= 0) node.effects = was.effects;
+      async restore(allowed2) {
         for (const k of ["fill", "stroke", "effect"]) {
-          if (read(k) === was[k]) continue;
-          if (k === "fill") await node.setFillStyleIdAsync(was[k]);
-          else if (k === "stroke") await node.setStrokeStyleIdAsync(was[k]);
-          else await node.setEffectStyleIdAsync(was[k]);
           stillToRestore(n);
+          const id = was[k];
+          if (styleIdOf(node, k) !== id) {
+            if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
+            await setLink(node, k, id);
+            stillToRestore(n);
+          }
+          if (id) continue;
+          if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
+          const same3 = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+          if (k === "fill" && was.fills !== figma.mixed && Array.isArray(was.fills) && !same3(node.fills, was.fills)) node.fills = was.fills;
+          else if (k === "stroke" && !same3(node.strokes, was.strokes)) node.strokes = was.strokes;
+          else if (k === "effect" && !same3(node.effects, was.effects)) node.effects = was.effects;
         }
       }
     });
+  }
+  async function applyLooks(n, s, fields2, refs2, consent2) {
+    const node = asLooks(n);
+    if (!node) return;
     if (fields2.indexOf("effects") >= 0) node.effects = (s.effects || []).map(effectOf);
     const st = s.styles || {};
     for (const k of ["fill", "stroke", "effect"]) {
       const ref2 = st[k];
-      if (ref2 === void 0) continue;
+      if (ref2 === void 0 || fields2.indexOf(LINK_OF[k]) < 0) continue;
       const style = k === "effect" ? refs2.effectStyles.get(ref2) : refs2.paintStyles.get(ref2);
       if (!style) throw new Error((k === "effect" ? "effect" : "paint") + " style '" + ref2 + "' was not resolved before the batch ran");
-      if (read(k) === style.id) continue;
-      if (k === "fill") await node.setFillStyleIdAsync(style.id);
-      else if (k === "stroke") await node.setStrokeStyleIdAsync(style.id);
-      else await node.setEffectStyleIdAsync(style.id);
+      if (styleIdOf(node, k) === style.id) continue;
+      await setLink(node, k, style.id);
       stillInDocument(n);
       consent2();
     }
@@ -13566,6 +13592,7 @@
     for (const [i, up] of plan.updates.entries()) {
       const p = u.patches.get(i);
       stillInDocument(up.ref);
+      if (lookFields(up.extras)) keepLooks(up.ref, changes);
       if (up.extras.length) {
         consent2();
         applyExtras(up.ref, up.spec, up.extras, PLACE_FIELDS, t.refs.variables, changes);
@@ -13579,10 +13606,10 @@
         consent2();
         applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes);
       }
-      if (up.extras.indexOf("effects") >= 0 || up.extras.indexOf("styleLinks") >= 0) {
+      if (lookFields(up.extras)) {
         stillInDocument(up.ref);
         consent2();
-        await applyLooks(up.ref, up.spec, up.extras, t.refs, consent2, changes);
+        await applyLooks(up.ref, up.spec, up.extras, t.refs, consent2);
       }
       changed.push({ id: up.ref.id, ...up.spec.handle !== void 0 ? { handle: up.spec.handle } : {}, fields: up.fields });
     }

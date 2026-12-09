@@ -32,10 +32,10 @@ export interface OldNode<T> { ref: T; spec: TreeNodeSpec; children: Array<OldNod
 
 /** The fields a re-send sets on the node itself, one Figma property each (no patch sets them). */
 export const EXTRA_FIELDS = ["x", "y", "absolute", "grow", "alignSelf", "clip", "sizeLimits", "strokesInLayout"] as const;
-/** What a re-send sets on the node itself besides: its effects, and its paint and effect style links (set last, over the
- *  patch's raw paints: a paint the patch sets takes the node out of its style, so the link the new spec names is set
- *  again after it). Neither is a patch field. */
-export const LOOK_FIELDS = ["effects", "styleLinks"] as const;
+/** What a re-send sets on the node itself besides: its raw effects, and each paint or effect style link (`linkFill`,
+ *  `linkStroke`, `linkEffect`) the new spec names when it is new or changed, or when the update writes the raw paints or
+ *  effects under it (which takes the node out of the style). Set last, over the patch. None is a patch field. */
+export const LOOK_FIELDS = ["effects", "linkFill", "linkStroke", "linkEffect"] as const;
 export type ExtraField = (typeof EXTRA_FIELDS)[number] | (typeof LOOK_FIELDS)[number];
 
 /** A kept node whose fields change. */
@@ -183,10 +183,12 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
   if (kind === "TEXT") {
     // Mixed formatting (runs, a uniform link or list) is not a field a patch puts back as it was: built anew.
     for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
-    if (changed.indexOf("styles") >= 0 && !(b.styles && b.styles.text !== undefined)) return "its text style was dropped";
+    const textStyleOf = (n: TreeNodeSpec): string | undefined => (n.styles ? n.styles.text : undefined);
+    const textStyleChanged = textStyleOf(a) !== textStyleOf(b);
+    if (textStyleChanged && textStyleOf(b) === undefined) return "its text style was dropped";
     // A text with runs: a patch of its whole style or paints would wipe the runs' own formatting (a text style or a paint
     // set on the node is every character's), so it is built anew with them.
-    if ((runsOf(a) || runsOf(b)) && ["styles", "fills", "tokens"].some((f) => changed.indexOf(f) >= 0)) return "the text style or paint of a text with runs changed";
+    if ((runsOf(a) || runsOf(b)) && (textStyleChanged || ["fills", "tokens"].some((f) => changed.indexOf(f) >= 0))) return "the text style or paint of a text with runs changed";
     if (changed.indexOf("strokes") >= 0 && a.strokes && a.strokes.align !== undefined && !(b.strokes && b.strokes.align !== undefined)) return "its stroke alignment was dropped";
   }
   return null;
@@ -208,13 +210,13 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
   // node out of the style; one it adds or changes is set after the patch (LOOK_FIELDS).
   const link = (n: TreeNodeSpec, k: "fill" | "stroke" | "effect"): string | undefined => (n.styles ? n.styles[k] : undefined);
   const dropped = (k: "fill" | "stroke" | "effect"): boolean => link(a, k) !== undefined && link(b, k) === undefined;
-  const relink = (["fill", "stroke", "effect"] as const).some((k) => link(a, k) !== link(b, k));
 
   if (has("name")) { set.name = b.name !== undefined ? b.name : kind === "TEXT" ? textOf(b) : "Frame"; touch("name"); }
   if (has("hidden")) { set.hidden = b.hidden === true; touch("hidden"); }
   if (has("opacity")) { set.opacity = b.opacity !== undefined ? b.opacity : 1; touch("opacity"); }
   if (has("text") && b.text !== undefined) { set.text = b.text; touch("text"); }
-  if (has("styles") && b.styles && b.styles.text !== undefined) { set.styles = { text: b.styles.text }; touch("styles"); }
+  // Only a text style that changed is set again (setting it resets the text's own formatting to the style's).
+  if (has("styles") && b.styles && b.styles.text !== undefined && (a.styles ? a.styles.text : undefined) !== b.styles.text) { set.styles = { text: b.styles.text }; touch("styles"); }
   if (has("props") && b.props) { set.props = valueProps(b.props); touch("props"); }
   if (has("layout") && kind === "FRAME") { set.layout = layoutOf(b); touch("layout"); }
   if (has("radius")) {
@@ -307,9 +309,15 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
   }
   if (kind === "FRAME" || kind === "TEXT") {
     if (has("effects") || dropped("effect")) { extras.push("effects"); touch("effects"); }
-    // Set again after anything that may have taken the node out of a style it keeps (its paints, strokes or effects).
-    const linked = (["fill", "stroke", "effect"] as const).some((k) => link(b, k) !== undefined);
-    if (relink || (linked && fields.some((f) => f === "fills" || f === "strokes" || f === "effects"))) { extras.push("styleLinks"); touch("styles"); }
+    // Each link the new spec names: set when it is new or changed, or again when the update wrote the raw values under it
+    // (a link it keeps and nothing under it changed is left as the file has it). A link set or dropped is a `styles` change.
+    const under = { fill: "fills", stroke: "strokes", effect: "effects" } as const;
+    const field = { fill: "linkFill", stroke: "linkStroke", effect: "linkEffect" } as const;
+    for (const k of ["fill", "stroke", "effect"] as const) {
+      const moved = link(a, k) !== link(b, k);
+      if (moved) touch("styles");
+      if (link(b, k) !== undefined && (moved || fields.indexOf(under[k]) >= 0)) extras.push(field[k]);
+    }
   }
   return { set, extras, fields };
 }

@@ -1106,7 +1106,13 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
     if (kind !== "INSTANCE") for (const k of ["component", "props"]) if (n[k] !== undefined && !isCompRoot && !(isVariant && k === "props")) say("`" + k + "` is only on an INSTANCE node");
     if (isObj(n.styles) && n.styles.text !== undefined && kind !== "TEXT") say("`styles.text` is only on a TEXT node");
     // Figma draws a shadow's spread only on frames and shapes: on a text it is refused before anything is built.
-    if (kind === "TEXT" && Array.isArray(n.effects)) n.effects.forEach((e, i) => { if (isObj(e) && isNum(e.spread) && e.spread !== 0) say("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)"); });
+    // On a frame, Figma's typings ask for clipping and a visible fill (DropShadowEffect.spread): without both, refused.
+    if ((kind === "TEXT" || kind === "FRAME") && Array.isArray(n.effects)) n.effects.forEach((e, i) => {
+      if (!isObj(e) || !isNum(e.spread) || e.spread === 0) return;
+      if (kind === "TEXT") { say("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)"); return; }
+      const filled = (Array.isArray(n.fills) && n.fills.some((p) => isObj(p))) || (isObj(n.styles) && n.styles.fill !== undefined);
+      if (n.clip !== true || !filled) say("`effects[" + i + "].spread` needs the frame to clip its content (`clip: true`) and have a fill (Figma draws a shadow's spread only then)");
+    });
     if (isObj(n.styles) && (kind === "FRAME" || kind === "TEXT")) {
       const st = n.styles;
       const tk = isObj(n.tokens) ? n.tokens : {};
