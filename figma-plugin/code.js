@@ -2137,7 +2137,7 @@
       const bad = effectsCheck(v);
       if (bad !== null) return bad;
       const i = Array.isArray(v) ? v.findIndex((e) => isObj4(e) && e.tokens !== void 0) : -1;
-      return i >= 0 ? "[" + i + "].tokens: an effect bound to variables cannot be written in a tree spec yet; name an effect style in `styles.effect`" : null;
+      return i >= 0 ? "[" + i + "].tokens: an effect bound to variables cannot be written in a tree spec yet; name an effect style in `styles.effect` (with one named, drop the effects' `tokens`: the style sets them)" : null;
     },
     // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
     svg: (v) => svgProblem(v),
@@ -2606,11 +2606,14 @@
         for (const k of ["component", "props"]) if (n[k] !== void 0 && !isCompRoot && !(isVariant && k === "props")) say2("`" + k + "` is only on an INSTANCE node");
       }
       if (isObj4(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say2("`styles.text` is only on a TEXT node");
+      if (kind === "TEXT" && Array.isArray(n.effects)) n.effects.forEach((e, i) => {
+        if (isObj4(e) && isNum(e.spread) && e.spread !== 0) say2("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)");
+      });
       if (isObj4(n.styles) && (kind === "FRAME" || kind === "TEXT")) {
         const st = n.styles;
         const tk = isObj4(n.tokens) ? n.tokens : {};
-        if (st.fill !== void 0 && (tk.fills !== void 0 || Array.isArray(n.fills) && n.fills.some((p) => isObj4(p) && p.tokens !== void 0))) say2("`styles.fill` and a variable on the fills (`fills[i].tokens.color` or `tokens.fills`): give one (the paint style sets the paints)");
-        if (st.stroke !== void 0 && tk.strokes !== void 0) say2("`styles.stroke` and `tokens.strokes`: give one (the paint style sets the stroke colours)");
+        if (st.fill !== void 0 && (tk.fills !== void 0 || Array.isArray(n.fills) && n.fills.some((p) => isObj4(p) && p.tokens !== void 0))) say2("`styles.fill` and a variable on the fills (`fills[i].tokens.color` or `tokens.fills`): give one \u2014 to keep the paint style, drop the paints' variables (the style sets them)");
+        if (st.stroke !== void 0 && tk.strokes !== void 0) say2("`styles.stroke` and `tokens.strokes`: give one \u2014 to keep the paint style, drop `tokens.strokes` (the style sets the stroke colours)");
         if (st.fill !== void 0 && kind === "TEXT" && Array.isArray(n.runs) && n.runs.length) say2("`styles.fill` is not on a text with `runs` yet (give each run its `color`)");
       }
       for (const axis of ["widthMode", "heightMode"]) {
@@ -7808,10 +7811,6 @@
       for (const f of ["svg", "color", "tokens", "box", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "its `" + f + "` changed";
       if (changed.indexOf("name") >= 0 && b.name === void 0) return "its name was dropped";
     }
-    if (changed.indexOf("effects") >= 0) return "its effects changed";
-    const linked = (n) => n.styles ? JSON.stringify([n.styles.fill, n.styles.stroke, n.styles.effect]) : "[null,null,null]";
-    if (linked(a) !== linked(b)) return "its paint or effect style changed";
-    if (b.styles && (b.styles.fill !== void 0 && changed.indexOf("fills") >= 0 || b.styles.stroke !== void 0 && changed.indexOf("strokes") >= 0)) return "a paint under its paint style changed";
     if (kind === "TEXT") {
       for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
       if (changed.indexOf("styles") >= 0 && !(b.styles && b.styles.text !== void 0)) return "its text style was dropped";
@@ -7832,6 +7831,9 @@
     };
     const bt = b.tokens || {};
     const at3 = a.tokens || {};
+    const link = (n, k) => n.styles ? n.styles[k] : void 0;
+    const dropped = (k) => link(a, k) !== void 0 && link(b, k) === void 0;
+    const relink = ["fill", "stroke", "effect"].some((k) => link(a, k) !== link(b, k));
     if (has2("name")) {
       set.name = b.name !== void 0 ? b.name : kind === "TEXT" ? textOf(b) : "Frame";
       touch("name");
@@ -7895,13 +7897,13 @@
       set[axis] = m !== void 0 ? m : "fixed";
       touch(axis);
     }
-    if (kind !== "INSTANCE" && (has2("fills") || !same(at3.fills, bt.fills))) {
+    if (kind !== "INSTANCE" && (has2("fills") || !same(at3.fills, bt.fills) || dropped("fill"))) {
       if (b.fills) set.fills = b.fills;
       else if (bt.fills !== void 0) tokens.fills = bt.fills;
       else set.fills = kind === "TEXT" ? [{ type: "solid", color: b.font && b.font.color !== void 0 ? b.font.color : "#000000" }] : [];
       touch("fills");
     }
-    if (kind !== "INSTANCE" && (has2("strokes") || !same(at3.strokes, bt.strokes))) {
+    if (kind !== "INSTANCE" && (has2("strokes") || !same(at3.strokes, bt.strokes) || dropped("stroke"))) {
       const sa = a.strokes || {};
       const sb = b.strokes || {};
       const st = {};
@@ -7938,6 +7940,17 @@
       if ((f === "clip" || f === "sizeLimits" || f === "strokesInLayout") && kind !== "FRAME") continue;
       extras.push(f);
       touch(f);
+    }
+    if (kind === "FRAME" || kind === "TEXT") {
+      if (has2("effects") || dropped("effect")) {
+        extras.push("effects");
+        touch("effects");
+      }
+      const linked = ["fill", "stroke", "effect"].some((k) => link(b, k) !== void 0);
+      if (relink || linked && fields2.some((f) => f === "fills" || f === "strokes" || f === "effects")) {
+        extras.push("styleLinks");
+        touch("styles");
+      }
     }
     return { set, extras, fields: fields2 };
   }
@@ -10511,13 +10524,13 @@
       const runs = Array.isArray(n.runs) && n.runs.length > 0;
       const fillKind = kind === "TEXT" ? "text" : "fill";
       const paintPicks = [];
-      (n.fills || []).forEach((p, i) => {
+      if (styles.fill === void 0) (n.fills || []).forEach((p, i) => {
         if (p.type !== "solid" || p.tokens !== void 0 || p.opacity !== void 0 && p.opacity !== 1) return;
         const hex2 = canonicalHex(p.color);
         if (hex2 !== null) paintPicks.push({ i, value: hex2, pick: color(hex2, fillKind) });
       });
       const fills = n.fills;
-      const byVariable = paintPicks.some((x) => "one" in x.pick);
+      const byVariable = paintPicks.some((x) => !("none" in x.pick));
       let fillStyle = null;
       if (fills && fills.length && !byVariable && styles.fill === void 0 && t.fills === void 0 && !runs && fills.every((p) => p.type === "solid" && p.tokens === void 0)) {
         const want = fills.map((p) => p.type === "solid" ? bindPaint2(p.color, p.opacity) : null);
@@ -10539,7 +10552,7 @@
           const hex2 = canonicalHex(font.color);
           const pick = hex2 === null ? null : color(hex2, "text");
           const one = font.color !== void 0 ? bindPaint2(font.color) : null;
-          const viaStyle = pick && !("one" in pick) && one && !runs ? styleOne(paintHits([one]), path, "styles.fill", describe([one]), 1) : null;
+          const viaStyle = pick && "none" in pick && one && !runs ? styleOne(paintHits([one]), path, "styles.fill", describe([one]), 1) : null;
           if (viaStyle !== null) setStyle(n, "fill", viaStyle);
           else if (pick && "one" in pick) {
             tokensOf(n).fills = pick.one.ref;
@@ -10552,7 +10565,7 @@
             const hits = table.textStyles.filter((s) => sameFont(s, want));
             const one = hits[0];
             if (hits.length === 1 && one) {
-              n.styles = { text: one.ref };
+              n.styles = { ...n.styles || {}, text: one.ref };
               if (font) {
                 for (const k of STYLE_SET_FIELDS) delete font[k];
                 if (!Object.keys(font).length) delete n.font;
@@ -10575,7 +10588,7 @@
         }
         const want = st.colors.map((c) => bindPaint2(c));
         const paints3 = want.every((p) => p !== null) ? want : null;
-        const viaStyle = !picks.some((x) => x.pick && "one" in x.pick) && paints3 ? styleOne(paintHits(paints3), path, "styles.stroke", describe(paints3), paints3.length) : null;
+        const viaStyle = picks.every((x) => x.pick !== null && "none" in x.pick) && paints3 ? styleOne(paintHits(paints3), path, "styles.stroke", describe(paints3), paints3.length) : null;
         if (viaStyle !== null) setStyle(n, "stroke", viaStyle);
         else if (refs2.length === st.colors.length) {
           const only = refs2[0];
@@ -13440,6 +13453,47 @@
       else if ((f === "x" || f === "y") && s[f] !== void 0 && (onPage || !inFlex || s.absolute === true)) put2(f, s[f]);
     }
   }
+  var STYLE_ID = { fill: "fillStyleId", stroke: "strokeStyleId", effect: "effectStyleId" };
+  async function applyLooks(n, s, fields2, refs2, consent2, changes) {
+    if (!("effects" in n) || !("fillStyleId" in n) || !("setEffectStyleIdAsync" in n)) return;
+    const node = n;
+    const read = (k) => {
+      const v = Reflect.get(node, STYLE_ID[k]);
+      return typeof v === "string" ? v : "";
+    };
+    const was = { effects: node.effects, fill: read("fill"), stroke: read("stroke"), effect: read("effect") };
+    changes.push({
+      applied: { id: n.id },
+      kind: "updated node",
+      what: "the effects and paint or effect styles of " + label5(n),
+      on: n,
+      async restore() {
+        stillToRestore(n);
+        if (fields2.indexOf("effects") >= 0) node.effects = was.effects;
+        for (const k of ["fill", "stroke", "effect"]) {
+          if (read(k) === was[k]) continue;
+          if (k === "fill") await node.setFillStyleIdAsync(was[k]);
+          else if (k === "stroke") await node.setStrokeStyleIdAsync(was[k]);
+          else await node.setEffectStyleIdAsync(was[k]);
+          stillToRestore(n);
+        }
+      }
+    });
+    if (fields2.indexOf("effects") >= 0) node.effects = (s.effects || []).map(effectOf);
+    const st = s.styles || {};
+    for (const k of ["fill", "stroke", "effect"]) {
+      const ref2 = st[k];
+      if (ref2 === void 0) continue;
+      const style = k === "effect" ? refs2.effectStyles.get(ref2) : refs2.paintStyles.get(ref2);
+      if (!style) throw new Error((k === "effect" ? "effect" : "paint") + " style '" + ref2 + "' was not resolved before the batch ran");
+      if (read(k) === style.id) continue;
+      if (k === "fill") await node.setFillStyleIdAsync(style.id);
+      else if (k === "stroke") await node.setStrokeStyleIdAsync(style.id);
+      else await node.setEffectStyleIdAsync(style.id);
+      stillInDocument(n);
+      consent2();
+    }
+  }
   var childOf = (n, parent) => !n.removed && n.parent === parent;
   function arrange(parent, want) {
     for (const [i, n] of want.entries()) {
@@ -13524,6 +13578,11 @@
         stillInDocument(up.ref);
         consent2();
         applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes);
+      }
+      if (up.extras.indexOf("effects") >= 0 || up.extras.indexOf("styleLinks") >= 0) {
+        stillInDocument(up.ref);
+        consent2();
+        await applyLooks(up.ref, up.spec, up.extras, t.refs, consent2, changes);
       }
       changed.push({ id: up.ref.id, ...up.spec.handle !== void 0 ? { handle: up.spec.handle } : {}, fields: up.fields });
     }
@@ -13911,7 +13970,10 @@
     const todo = bindsOf(ops);
     if (!todo.length) return out;
     const table = await bindTable(creates, ops);
-    for (const [i, spec] of todo) out.set(i, bindSpec(spec, table));
+    for (const [i, spec] of todo) {
+      const b = bindSpec(spec, table);
+      out.set(i, checkTree(b.spec).problems.length ? { spec, outcome: { bound: 0, ambiguous: { count: 0, samples: [] }, styles: { count: 0, samples: [] } } } : b);
+    }
     return out;
   }
   async function bindImpact(ops, creates) {

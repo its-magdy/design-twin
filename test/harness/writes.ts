@@ -334,6 +334,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     // A paint or effect style: the node takes its paints or effects (a copy) and its id; new raw paints or effects set
     // afterwards detach it again (the proxy below), as in Figma.
     const linkStyle = (want: "PAINT" | "EFFECT", idField: string, valueField: string, from: string) => async (id: string): Promise<void> => {
+      if (id === "") { fields[idField] = ""; return; } // "" detaches the style, keeping what it shows (as in Figma)
       const st = styleById(id);
       if (!st || st.type !== want) throw new Error("in Figma: no " + want.toLowerCase() + " style " + id);
       fields[valueField] = JSON.parse(JSON.stringify(st[from] ?? [])) as unknown[];

@@ -41,7 +41,12 @@ export async function bindTreeOps(ops: readonly WriteOp[], creates: CreateResolu
   const todo = bindsOf(ops);
   if (!todo.length) return out;
   const table = await bindTable(creates, ops);
-  for (const [i, spec] of todo) out.set(i, bindSpec(spec, table));
+  for (const [i, spec] of todo) {
+    const b = bindSpec(spec, table);
+    // A bound spec the check would refuse (a binding that clashes with a reference the spec gives itself) is never sent
+    // on: the spec is built as written, nothing bound, so the dry run and the write agree.
+    out.set(i, checkTree(b.spec).problems.length ? { spec, outcome: { bound: 0, ambiguous: { count: 0, samples: [] }, styles: { count: 0, samples: [] } } } : b);
+  }
   return out;
 }
 

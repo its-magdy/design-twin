@@ -285,13 +285,15 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
     // it. When none of them does, the paints as a whole bind to the one paint style that has the same solid paints.
     const fillKind: FieldKind = kind === "TEXT" ? "text" : "fill";
     const paintPicks: Array<{ i: number; value: string; pick: Pick }> = [];
-    (n.fills || []).forEach((p, i) => {
+    // A node that names its own paint style: its paints are the style's, never bound to a variable (checkTree refuses both).
+    if (styles.fill === undefined) (n.fills || []).forEach((p, i) => {
       if (p.type !== "solid" || p.tokens !== undefined || (p.opacity !== undefined && p.opacity !== 1)) return;
       const hex = canonicalHex(p.color);
       if (hex !== null) paintPicks.push({ i, value: hex, pick: color(hex, fillKind) });
     });
     const fills = n.fills;
-    const byVariable = paintPicks.some((x) => "one" in x.pick);
+    // A paint some variable equals (one, or several: ambiguous) is the variables' to decide: no paint style then.
+    const byVariable = paintPicks.some((x) => !("none" in x.pick));
     let fillStyle: string | null = null;
     if (fills && fills.length && !byVariable && styles.fill === undefined && t.fills === undefined && !runs && fills.every((p) => p.type === "solid" && p.tokens === undefined)) {
       const want = fills.map((p) => (p.type === "solid" ? bindPaint(p.color, p.opacity) : null));
@@ -313,7 +315,7 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
         const pick = hex === null ? null : color(hex, "text");
         const one = font.color !== undefined ? bindPaint(font.color) : null;
         // No variable equals it: the one paint style that is just this colour.
-        const viaStyle = pick && !("one" in pick) && one && !runs ? styleOne(paintHits([one]), path, "styles.fill", describe([one]), 1) : null;
+        const viaStyle = pick && "none" in pick && one && !runs ? styleOne(paintHits([one]), path, "styles.fill", describe([one]), 1) : null;
         if (viaStyle !== null) setStyle(n, "fill", viaStyle);
         else if (pick && "one" in pick) { tokensOf(n).fills = pick.one.ref; outcome.bound++; }
         else if (pick && hex !== null && "many" in pick) unsure(path, "font.color", hex, pick.many);
@@ -324,7 +326,7 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
           const hits = table.textStyles.filter((s) => sameFont(s, want));
           const one = hits[0];
           if (hits.length === 1 && one) {
-            n.styles = { text: one.ref };
+            n.styles = { ...(n.styles || {}), text: one.ref };
             if (font) {
               for (const k of STYLE_SET_FIELDS) delete font[k];
               if (!Object.keys(font).length) delete n.font;
@@ -344,7 +346,7 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
       for (const x of picks) { if (!x.pick || !("one" in x.pick)) break; refs.push(x.pick.one.ref); }
       const want = st.colors.map((c) => bindPaint(c));
       const paints = want.every((p): p is BindPaint => p !== null) ? want : null;
-      const viaStyle = !picks.some((x) => x.pick && "one" in x.pick) && paints ? styleOne(paintHits(paints), path, "styles.stroke", describe(paints), paints.length) : null;
+      const viaStyle = picks.every((x) => x.pick !== null && "none" in x.pick) && paints ? styleOne(paintHits(paints), path, "styles.stroke", describe(paints), paints.length) : null;
       if (viaStyle !== null) setStyle(n, "stroke", viaStyle);
       else if (refs.length === st.colors.length) {
         const only = refs[0];

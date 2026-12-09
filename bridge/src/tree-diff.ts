@@ -32,7 +32,11 @@ export interface OldNode<T> { ref: T; spec: TreeNodeSpec; children: Array<OldNod
 
 /** The fields a re-send sets on the node itself, one Figma property each (no patch sets them). */
 export const EXTRA_FIELDS = ["x", "y", "absolute", "grow", "alignSelf", "clip", "sizeLimits", "strokesInLayout"] as const;
-export type ExtraField = (typeof EXTRA_FIELDS)[number];
+/** What a re-send sets on the node itself besides: its effects, and its paint and effect style links (set last, over the
+ *  patch's raw paints: a paint the patch sets takes the node out of its style, so the link the new spec names is set
+ *  again after it). Neither is a patch field. */
+export const LOOK_FIELDS = ["effects", "styleLinks"] as const;
+export type ExtraField = (typeof EXTRA_FIELDS)[number] | (typeof LOOK_FIELDS)[number];
 
 /** A kept node whose fields change. */
 export interface NodeUpdate<T> {
@@ -176,12 +180,6 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
     for (const f of ["svg", "color", "tokens", "box", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "its `" + f + "` changed";
     if (changed.indexOf("name") >= 0 && b.name === undefined) return "its name was dropped";
   }
-  // Effects, and a paint or effect style, are set when a node is built, never by a patch: a change is a new node. So is a
-  // new paint under a paint style (a patch of the paints would take the node out of its style).
-  if (changed.indexOf("effects") >= 0) return "its effects changed";
-  const linked = (n: TreeNodeSpec): string => (n.styles ? JSON.stringify([n.styles.fill, n.styles.stroke, n.styles.effect]) : "[null,null,null]");
-  if (linked(a) !== linked(b)) return "its paint or effect style changed";
-  if (b.styles && ((b.styles.fill !== undefined && changed.indexOf("fills") >= 0) || (b.styles.stroke !== undefined && changed.indexOf("strokes") >= 0))) return "a paint under its paint style changed";
   if (kind === "TEXT") {
     // Mixed formatting (runs, a uniform link or list) is not a field a patch puts back as it was: built anew.
     for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
@@ -206,6 +204,11 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
   const touch = (f: string): void => { if (fields.indexOf(f) < 0) fields.push(f); };
   const bt = b.tokens || {};
   const at = a.tokens || {};
+  // A paint or effect style link: one the new spec drops puts the spec's raw paints (or effects) back, which takes the
+  // node out of the style; one it adds or changes is set after the patch (LOOK_FIELDS).
+  const link = (n: TreeNodeSpec, k: "fill" | "stroke" | "effect"): string | undefined => (n.styles ? n.styles[k] : undefined);
+  const dropped = (k: "fill" | "stroke" | "effect"): boolean => link(a, k) !== undefined && link(b, k) === undefined;
+  const relink = (["fill", "stroke", "effect"] as const).some((k) => link(a, k) !== link(b, k));
 
   if (has("name")) { set.name = b.name !== undefined ? b.name : kind === "TEXT" ? textOf(b) : "Frame"; touch("name"); }
   if (has("hidden")) { set.hidden = b.hidden === true; touch("hidden"); }
@@ -253,7 +256,7 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
     touch(axis);
   }
   // Paints: `fills` and `tokens.fills` are one thing (the paints and the variables they are bound to).
-  if (kind !== "INSTANCE" && (has("fills") || !same(at.fills, bt.fills))) {
+  if (kind !== "INSTANCE" && (has("fills") || !same(at.fills, bt.fills) || dropped("fill"))) {
     if (b.fills) set.fills = b.fills;
     else if (bt.fills !== undefined) tokens.fills = bt.fills;
     else set.fills = kind === "TEXT" ? [{ type: "solid", color: b.font && b.font.color !== undefined ? b.font.color : "#000000" }] : [];
@@ -261,7 +264,7 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
   }
   // Strokes: the colours with the variables bound to them, the weights, the alignment. A part the new spec drops goes
   // back to a new node's (weight 1, inside).
-  if (kind !== "INSTANCE" && (has("strokes") || !same(at.strokes, bt.strokes))) {
+  if (kind !== "INSTANCE" && (has("strokes") || !same(at.strokes, bt.strokes) || dropped("stroke"))) {
     const sa = a.strokes || {};
     const sb = b.strokes || {};
     const st: PatchStrokes = {};
@@ -301,6 +304,12 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
     if ((f === "clip" || f === "sizeLimits" || f === "strokesInLayout") && kind !== "FRAME") continue;
     extras.push(f);
     touch(f);
+  }
+  if (kind === "FRAME" || kind === "TEXT") {
+    if (has("effects") || dropped("effect")) { extras.push("effects"); touch("effects"); }
+    // Set again after anything that may have taken the node out of a style it keeps (its paints, strokes or effects).
+    const linked = (["fill", "stroke", "effect"] as const).some((k) => link(b, k) !== undefined);
+    if (relink || (linked && fields.some((f) => f === "fills" || f === "strokes" || f === "effects"))) { extras.push("styleLinks"); touch("styles"); }
   }
   return { set, extras, fields };
 }

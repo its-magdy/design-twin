@@ -3316,7 +3316,7 @@ var NODE_RULES = {
     const bad = effectsCheck(v);
     if (bad !== null) return bad;
     const i = Array.isArray(v) ? v.findIndex((e) => isObj4(e) && e.tokens !== void 0) : -1;
-    return i >= 0 ? "[" + i + "].tokens: an effect bound to variables cannot be written in a tree spec yet; name an effect style in `styles.effect`" : null;
+    return i >= 0 ? "[" + i + "].tokens: an effect bound to variables cannot be written in a tree spec yet; name an effect style in `styles.effect` (with one named, drop the effects' `tokens`: the style sets them)" : null;
   },
   // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
   svg: (v) => svgProblem(v),
@@ -3785,11 +3785,14 @@ function checkTreeWith(spec, patch) {
       for (const k of ["component", "props"]) if (n[k] !== void 0 && !isCompRoot && !(isVariant && k === "props")) say("`" + k + "` is only on an INSTANCE node");
     }
     if (isObj4(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say("`styles.text` is only on a TEXT node");
+    if (kind === "TEXT" && Array.isArray(n.effects)) n.effects.forEach((e, i) => {
+      if (isObj4(e) && isNum(e.spread) && e.spread !== 0) say("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)");
+    });
     if (isObj4(n.styles) && (kind === "FRAME" || kind === "TEXT")) {
       const st = n.styles;
       const tk = isObj4(n.tokens) ? n.tokens : {};
-      if (st.fill !== void 0 && (tk.fills !== void 0 || Array.isArray(n.fills) && n.fills.some((p) => isObj4(p) && p.tokens !== void 0))) say("`styles.fill` and a variable on the fills (`fills[i].tokens.color` or `tokens.fills`): give one (the paint style sets the paints)");
-      if (st.stroke !== void 0 && tk.strokes !== void 0) say("`styles.stroke` and `tokens.strokes`: give one (the paint style sets the stroke colours)");
+      if (st.fill !== void 0 && (tk.fills !== void 0 || Array.isArray(n.fills) && n.fills.some((p) => isObj4(p) && p.tokens !== void 0))) say("`styles.fill` and a variable on the fills (`fills[i].tokens.color` or `tokens.fills`): give one \u2014 to keep the paint style, drop the paints' variables (the style sets them)");
+      if (st.stroke !== void 0 && tk.strokes !== void 0) say("`styles.stroke` and `tokens.strokes`: give one \u2014 to keep the paint style, drop `tokens.strokes` (the style sets the stroke colours)");
       if (st.fill !== void 0 && kind === "TEXT" && Array.isArray(n.runs) && n.runs.length) say("`styles.fill` is not on a text with `runs` yet (give each run its `color`)");
     }
     for (const axis of ["widthMode", "heightMode"]) {

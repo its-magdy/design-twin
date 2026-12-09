@@ -683,7 +683,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
     const bad = effectsCheck(v);
     if (bad !== null) return bad;
     const i = Array.isArray(v) ? v.findIndex((e) => isObj(e) && e.tokens !== undefined) : -1;
-    return i >= 0 ? "[" + i + "].tokens: an effect bound to variables cannot be written in a tree spec yet; name an effect style in `styles.effect`" : null;
+    return i >= 0 ? "[" + i + "].tokens: an effect bound to variables cannot be written in a tree spec yet; name an effect style in `styles.effect` (with one named, drop the effects' `tokens`: the style sets them)" : null;
   },
   // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
   svg: (v) => svgProblem(v),
@@ -1105,12 +1105,14 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
     }
     if (kind !== "INSTANCE") for (const k of ["component", "props"]) if (n[k] !== undefined && !isCompRoot && !(isVariant && k === "props")) say("`" + k + "` is only on an INSTANCE node");
     if (isObj(n.styles) && n.styles.text !== undefined && kind !== "TEXT") say("`styles.text` is only on a TEXT node");
+    // Figma draws a shadow's spread only on frames and shapes: on a text it is refused before anything is built.
+    if (kind === "TEXT" && Array.isArray(n.effects)) n.effects.forEach((e, i) => { if (isObj(e) && isNum(e.spread) && e.spread !== 0) say("`effects[" + i + "].spread` is not on a TEXT node (Figma draws a shadow's spread only on frames and shapes)"); });
     if (isObj(n.styles) && (kind === "FRAME" || kind === "TEXT")) {
       const st = n.styles;
       const tk = isObj(n.tokens) ? n.tokens : {};
       // A paint style sets the paints whole: a variable on one of them would be replaced by it.
-      if (st.fill !== undefined && (tk.fills !== undefined || (Array.isArray(n.fills) && n.fills.some((p) => isObj(p) && p.tokens !== undefined)))) say("`styles.fill` and a variable on the fills (`fills[i].tokens.color` or `tokens.fills`): give one (the paint style sets the paints)");
-      if (st.stroke !== undefined && tk.strokes !== undefined) say("`styles.stroke` and `tokens.strokes`: give one (the paint style sets the stroke colours)");
+      if (st.fill !== undefined && (tk.fills !== undefined || (Array.isArray(n.fills) && n.fills.some((p) => isObj(p) && p.tokens !== undefined)))) say("`styles.fill` and a variable on the fills (`fills[i].tokens.color` or `tokens.fills`): give one — to keep the paint style, drop the paints' variables (the style sets them)");
+      if (st.stroke !== undefined && tk.strokes !== undefined) say("`styles.stroke` and `tokens.strokes`: give one — to keep the paint style, drop `tokens.strokes` (the style sets the stroke colours)");
       if (st.fill !== undefined && kind === "TEXT" && Array.isArray(n.runs) && n.runs.length) say("`styles.fill` is not on a text with `runs` yet (give each run its `color`)");
     }
     for (const axis of ["widthMode", "heightMode"] as const) {

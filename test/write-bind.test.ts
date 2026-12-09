@@ -212,6 +212,26 @@ console.log("\npaint and effect styles (bind-values.ts):");
   check("a node that names its own paint style keeps it", own.spec.styles?.fill === "Other" && own.outcome.styles.count === 0);
 }
 
+{
+  // review regressions (#237)
+  const ps1 = (ref: string, name: string, hex: string): BindPaintStyle => ({ ref, name, paints: [{ color: hex, alpha: 1 }] });
+  const font = { family: "Inter", weight: "Bold", size: 24, color: "#2563eb", lineHeight: { unit: "px" as const, value: 32 } };
+  const ts = textStyleEntry("S:h1", "Heading", { family: "Inter", style: "Bold", size: 24, lineHeight: { unit: "PIXELS", value: 32 }, letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE" });
+  const both = bindSpec({ name: "R", children: [{ text: "T", font }] }, table({ paintStyles: [ps1("S:brand", "Brand", "#2563eb")], textStyles: [ts] }));
+  const tx = both.spec.children?.[0];
+  check("a text bound to a text style keeps the paint style its colour bound to (both kept)", same(tx?.styles, { fill: "S:brand", text: "S:h1" }) && checkTree(both.spec).summary.unbound === 0);
+  const own = bindSpec({ name: "R", children: [{ text: "T", font, styles: { fill: "Mine" } }] }, table({ textStyles: [ts] }));
+  check("…and a paint style the text names itself", same(own.spec.children?.[0]?.styles, { fill: "Mine", text: "S:h1" }));
+  const red = "#ff0000";
+  const amb = bindSpec({ name: "R", fills: [{ type: "solid", color: red }], strokes: { colors: [red] }, children: [{ text: "T", font: { color: red } }] },
+    table({ colors: [v("A", "red/a", red), v("B", "red/b", red)], paintStyles: [ps1("S:red", "Red", red)] }));
+  check("several equal variables are the variables' to decide: no paint style, each listed as ambiguous (fill, stroke, text colour)",
+    amb.spec.styles === undefined && amb.spec.children?.[0]?.styles === undefined && amb.outcome.styles.count === 0 && amb.outcome.ambiguous.count === 3);
+  const explicit = bindSpec({ name: "R", fills: [{ type: "solid", color: red }], styles: { fill: "Blue" } }, table({ colors: [v("A", "red", red)] }));
+  check("a node that names its own paint style: its paints are never bound to a variable (the spec stays valid)",
+    !("tokens" in (explicit.spec.fills?.[0] ?? {})) && checkTree(explicit.spec).problems.length === 0 && explicit.outcome.bound === 0);
+}
+
 // ---------------------------------------------------------------- the spec takes them (#237)
 console.log("\nthe tree spec: effects and paint/effect styles (tree-spec.ts):");
 {
@@ -226,6 +246,8 @@ console.log("\nthe tree spec: effects and paint/effect styles (tree-spec.ts):");
   check("…a fill style on a text with runs is refused", /runs/.test(ok({ name: "R", children: [{ runs: [{ text: "a" }], styles: { fill: "Ink" } }] }).join()));
   check("…an instance takes neither", ok({ name: "R", children: [{ component: "Button", effects: [] }] }).length > 0 && ok({ name: "R", children: [{ component: "Button", styles: { fill: "Ink" } }] }).length > 0);
   check("…a layout-grid style is still refused", ok({ name: "R", styles: { grid: "G" } }).length > 0);
+  check("…a shadow's spread is refused on a text, accepted on a frame", /spread/.test(ok({ name: "R", children: [{ text: "x", effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }] }).join()) &&
+    ok({ name: "R", effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }).length === 0);
   check("a raw effect counts as unbound; under an effect style it does not", checkTree({ name: "R", effects: [{ type: "layer_blur", radius: 2 }] }).summary.unbound === 1 &&
     checkTree({ name: "R", effects: [{ type: "layer_blur", radius: 2 }], styles: { effect: "E" } }).summary.unbound === 0);
 }
@@ -434,6 +456,32 @@ void (async () => {
     const softId = w8.scene.localStyles.effect.find((x) => x.name === "Soft")?.id;
     check(`styles a createStyles of the same batch makes: the strokes bind to its paint style, the blur to its effect style (${JSON.stringify(r9.applied[1] ?? r9.error)})`,
       r9.ok && lineId !== undefined && made9?.strokeStyleId === lineId && made9?.effectStyleId === softId && r9.applied[1]?.bind?.styles?.count === 2);
+    // keyed re-sends change effects and style links in place (same ids), and a variant keeps its id
+    const w9 = await treeWorld();
+    const ps = (id: string, name: string, hex: string): FakeNode => ({ id, name, key: "k-" + id, type: "PAINT", paints: [solidPaint(hex)] });
+    for (const st of [ps("S:pa,", "Paint/A", "#2563eb"), ps("S:pb,", "Paint/B", "#dc2626")]) { w9.scene.localStyles.paint.push(st); w9.scene.styles[String(st.id)] = st; }
+    const keyed = (fill: string, blur: number, stroke?: string) => ({ op: "createTree", tree: { name: "K", key: "k:looks", fills: [{ type: "solid", color: "#ffffff" }], effects: [{ type: "layer_blur", radius: blur }],
+      styles: { fill, ...(stroke ? { stroke } : {}) }, strokes: { colors: ["#000000"] }, children: [{ name: "Kid", effects: [{ type: "layer_blur", radius: blur }] }] } });
+    const k1: WriteResult = await w9.api.applyWrites([keyed("Paint/A", 4)]);
+    const kRoot = (): FakeNode | undefined => w9.alive().find((n) => n.name === "K");
+    const id1 = kRoot()?.id;
+    const k2: WriteResult = await w9.api.applyWrites([keyed("Paint/B", 8, "Paint/A")]);
+    const blurOf = (n: FakeNode | undefined): unknown => (n?.effects as Array<{ radius?: number }> | undefined)?.[0]?.radius;
+    check(`a keyed re-send with a new blur and new paint styles updates the root and its child in place (${JSON.stringify(k2.applied[0] ?? k2.error)})`,
+      k1.ok && k2.ok && k2.applied[0]?.unchanged !== true && kRoot()?.id === id1 && blurOf(kRoot()) === 8 && blurOf(kids(kRoot())[0]) === 8 && kRoot()?.fillStyleId === "S:pb," && kRoot()?.strokeStyleId === "S:pa,");
+    const k3: WriteResult = await w9.api.applyWrites([keyed("Paint/B", 8)]);
+    check(`…a style link the spec drops: the raw paints are set again (out of the style) (${JSON.stringify(k3.applied[0] ?? k3.error)})`, k3.ok && kRoot()?.id === id1 && !kRoot()?.strokeStyleId && kRoot()?.fillStyleId === "S:pb,");
+    w9.trap.add("clipsContent");
+    const bad: WriteResult = await w9.api.applyWrites([keyed("Paint/A", 2, "Paint/B"), { op: "createTree", tree: { name: "Bad", clip: true } }]);
+    w9.trap.clear();
+    check(`…a batch that fails after the update puts it back (styles, blur) (${bad.error?.split("\n")[0]})`,
+      !bad.ok && bad.applied.length === 0 && kRoot()?.fillStyleId === "S:pb," && !kRoot()?.strokeStyleId && blurOf(kRoot()) === 8);
+    const setSpec = (blur: number) => ({ op: "createTree", tree: { type: "COMPONENT_SET", name: "Chip", variant: { box: { w: 40, h: 20 } }, columns: ["Size"], rows: [["sm", { effects: [{ type: "layer_blur", radius: blur }] }], ["md"]] } });
+    const c1: WriteResult = await w9.api.applyWrites([setSpec(4)]);
+    const sm = (): FakeNode | undefined => w9.alive().find((n) => n.name === "Size=sm");
+    const smId = sm()?.id;
+    const c2: WriteResult = await w9.api.applyWrites([setSpec(8)]);
+    check(`a variant whose effect changes keeps its id (its instances keep their main) (${JSON.stringify(c2.applied[0] ?? c2.error)})`, c1.ok && c2.ok && sm()?.id === smId && blurOf(sm()) === 8);
     // without bind nothing binds (the op is as before)
     const r3: WriteResult = await w2.api.applyWrites([{ op: "createTree", tree: { ...spec2, name: "Three" } }]);
     check("without bind: nothing is bound, the reply as before (`unbound`, no `bind`)", r3.ok && r3.applied[0]?.bind === undefined && r3.applied[0]?.unbound === 4);

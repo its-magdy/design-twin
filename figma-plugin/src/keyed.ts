@@ -41,6 +41,8 @@ import { arrangeVariants, componentReply, existingComponent, planDefs, planWirin
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
+import { effectOf } from "./effect-of";
+import type { ResolvedRefs } from "./tree-refs";
 import { matchByName } from "../../bridge/src/name-match.ts";
 import { idLike } from "../../bridge/src/place-spec.ts";
 
@@ -479,6 +481,49 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
   }
 }
 
+type Looks = SceneNode & MinimalFillsMixin & MinimalStrokesMixin & BlendMixin;
+const STYLE_ID = { fill: "fillStyleId", stroke: "strokeStyleId", effect: "effectStyleId" } as const;
+/** A kept node's effects (the new spec's, raw) and its paint and effect style links (the ones the new spec names, set over
+ *  the raw paints and effects; one it drops was left by the patch's raw paints or the raw effects set here). Put back as
+ *  it was: the effects, then each link it had. */
+async function applyLooks(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[], refs: ResolvedRefs, consent: () => void, changes: Change[]): Promise<void> {
+  if (!("effects" in n) || !("fillStyleId" in n) || !("setEffectStyleIdAsync" in n)) return;
+  const node = n as Looks;
+  const read = (k: "fill" | "stroke" | "effect"): string => { const v: unknown = Reflect.get(node, STYLE_ID[k]); return typeof v === "string" ? v : ""; };
+  const was = { effects: node.effects, fill: read("fill"), stroke: read("stroke"), effect: read("effect") };
+  changes.push({
+    applied: { id: n.id },
+    kind: "updated node",
+    what: "the effects and paint or effect styles of " + label(n),
+    on: n,
+    async restore() {
+      stillToRestore(n);
+      if (fields.indexOf("effects") >= 0) node.effects = was.effects;
+      for (const k of ["fill", "stroke", "effect"] as const) {
+        if (read(k) === was[k]) continue;
+        if (k === "fill") await node.setFillStyleIdAsync(was[k]);
+        else if (k === "stroke") await node.setStrokeStyleIdAsync(was[k]);
+        else await node.setEffectStyleIdAsync(was[k]);
+        stillToRestore(n);
+      }
+    },
+  });
+  if (fields.indexOf("effects") >= 0) node.effects = (s.effects || []).map(effectOf);
+  const st = s.styles || {};
+  for (const k of ["fill", "stroke", "effect"] as const) {
+    const ref = st[k];
+    if (ref === undefined) continue;
+    const style = k === "effect" ? refs.effectStyles.get(ref) : refs.paintStyles.get(ref);
+    if (!style) throw new Error((k === "effect" ? "effect" : "paint") + " style '" + ref + "' was not resolved before the batch ran");
+    if (read(k) === style.id) continue;
+    if (k === "fill") await node.setFillStyleIdAsync(style.id);
+    else if (k === "stroke") await node.setStrokeStyleIdAsync(style.id);
+    else await node.setEffectStyleIdAsync(style.id);
+    stillInDocument(n);
+    consent();
+  }
+}
+
 /** Whether `n` is one of `parent`'s children now. A removed node is no one's (and Figma throws on reading any field of
  *  it but `id`, `removed` and `type`, its `parent` included: so `removed` is read first). */
 const childOf = (n: SceneNode, parent: BaseNode): boolean => !n.removed && n.parent === parent;
@@ -564,6 +609,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, PLACE_FIELDS, t.refs.variables, changes); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
     if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); }
+    if (up.extras.indexOf("effects") >= 0 || up.extras.indexOf("styleLinks") >= 0) { stillInDocument(up.ref); consent(); await applyLooks(up.ref, up.spec, up.extras, t.refs, consent, changes); }
     changed.push({ id: up.ref.id, ...(up.spec.handle !== undefined ? { handle: up.spec.handle } : {}), fields: up.fields });
   }
   const made = newMade(t.refs, t.clones);
