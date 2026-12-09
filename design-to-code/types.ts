@@ -431,7 +431,17 @@ export interface PlanTokenRow {
   acknowledged?: string;
   /** the sibling plan (`--seed-from`) this row's person-owned answer was copied from */
   seededFrom?: string;
+  /** skeleton-owned, present only when a code map was read (code-joins.ts): the code token the project already has for
+   *  this row, or null when none joined (codeJoinWarnings says why). A lead for `codeToken`, never written into it. */
+  codeJoin?: CodeJoin | null;
+  codeJoinWarnings?: CodeJoinWarning[];
 }
+/** How a token row joined the project's code: its committed code map, the one code token holding its value, or a step
+ *  of Tailwind's default spacing scale. */
+export type CodeJoinBy = "token-map" | "value" | "tailwind-scale";
+export interface CodeJoin { codeToken: string; by: CodeJoinBy }
+export type CodeJoinWarningCode = "ambiguous-value" | "no-code-token";
+export interface CodeJoinWarning { code: CodeJoinWarningCode; message: string }
 /** A component row's catalog entry. `by:"ambiguous"` names the same-named candidates a person must
  *  choose between — it is NEVER a match (no id/key/name of its own); narrow on `by` before reading `name`. */
 export type PlanComponentMatch =
@@ -454,6 +464,8 @@ export interface CodeUsage {
   slots: Record<string, string>;
   /** the entry's per-platform targets, when present */
   targets?: Record<string, Partial<MapCodeTarget>>;
+  /** "icon-map": from the code map's `icons` (code-joins.ts), not the component map */
+  via?: "icon-map";
 }
 export interface PlanComponentRow {
   nodeId?: string;

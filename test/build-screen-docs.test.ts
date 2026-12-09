@@ -615,6 +615,7 @@ console.log("build-screen docs:");
   // Each new flag a doc mentions is registered in the script's own OPTIONS.
   const flags: ReadonlyArray<readonly [string, string, string]> = [
     ["--seed-from", "design-to-code/plan-skeleton.ts", '"seed-from"'],
+    ["--code-map", "design-to-code/plan-skeleton.ts", '"code-map"'],
     ["--lookup", "design-to-code/tokens.ts", "lookup:"],
     ["--check", "design-to-code/tokens.ts", "check:"],
     ["--map", "design-to-code/cross-check.ts", "map:"],

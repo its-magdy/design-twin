@@ -70,6 +70,51 @@ var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
 var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
+var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
+var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
+function parseCssColor(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim().toLowerCase();
+  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+  if (t.startsWith("#")) return parseHex(t);
+  const leg = RGB_LEGACY.exec(t);
+  const rgb = leg ? leg[1] !== void 0 ? leg.slice(1, 5) : leg.slice(5, 9) : RGB_MODERN.exec(t)?.slice(1, 5);
+  if (rgb) {
+    const ch = (x) => clamp(comp(x, 255), 255);
+    const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const ok = OK.exec(t);
+  if (ok) {
+    const L = comp(ok[2], 1);
+    let a, b;
+    if (ok[1] === "oklab") {
+      a = comp(ok[3], 0.4);
+      b = comp(ok[4], 0.4);
+    } else {
+      const C = comp(ok[3], 0.4), h = comp(ok[4], 1) * Math.PI / 180;
+      a = C * Math.cos(h);
+      b = C * Math.sin(h);
+    }
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const enc = (c2) => Math.round(255 * clamp(c2 <= 31308e-7 ? 12.92 * c2 : 1.055 * c2 ** (1 / 2.4) - 0.055, 1));
+    const c = {
+      r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
+      g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
+      b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
+      a: alphaOf(ok[5])
+    };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const srgb = SRGB.exec(t);
+  if (srgb) {
+    const ch = (x) => Math.round(clamp(comp(x, 1) * 255, 255));
+    const c = { r: ch(srgb[1]), g: ch(srgb[2]), b: ch(srgb[3]), a: alphaOf(srgb[4]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  return null;
+}
 function clampOpacityPct(n) {
   return Math.min(100, Math.max(0, n));
 }
@@ -2369,9 +2414,188 @@ function codeUsageOf(entry, instance) {
   return { usage: target ? { ...target, status: entry.status ?? null, props, slots } : null, warnings };
 }
 
+// design-to-code/code-joins.ts
+var CODE_MAP_FILE = "design/code-map.json";
+function splitTarget(s) {
+  const i = s.lastIndexOf("#");
+  const module = s.slice(0, i).trim(), exp = s.slice(i + 1).trim();
+  return i > 0 && module && exp ? { module, export: exp } : null;
+}
+var isStringRecord2 = (x, ok) => isJsonObject(x) && Object.values(x).every((v) => typeof v === "string" && ok(v));
+function codeMapProblem(x) {
+  if (!isJsonObject(x)) return "is not a JSON object";
+  if (x.version !== 1) return 'has no "version": 1';
+  if (x.tokens !== void 0 && !isStringRecord2(x.tokens, (v) => v.trim() !== "")) return '"tokens" must map each Figma variable name or key to a code token name';
+  if (x.icons !== void 0 && !isStringRecord2(x.icons, (v) => splitTarget(v) !== null)) return '"icons" must map each Figma component to "<module>#<export>"';
+  if (x.tokenFiles !== void 0 && !(Array.isArray(x.tokenFiles) && x.tokenFiles.every((f) => typeof f === "string" && f.trim() !== ""))) return '"tokenFiles" must be a list of project-relative paths';
+  if (x.tailwind !== void 0 && typeof x.tailwind !== "boolean") return '"tailwind" must be true or false';
+  return null;
+}
+function isCodeMap(x) {
+  return codeMapProblem(x) === null;
+}
+isCodeMap.expected = 'a code map: {"version": 1, "tokens"?, "icons"?, "tokenFiles"?, "tailwind"?}';
+var ROOTISH = /^(?::root|html|:host|@theme(?:\s+[\w-]+)*|@layer(?:\s[\s\S]*)?)$/i;
+var rootish = (prelude) => prelude.split(",").every((p) => ROOTISH.test(p.trim()));
+function stylesheetTokens(text, out) {
+  const src = text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+  const stack = [];
+  let start = 0;
+  const declare = (raw) => {
+    const m = /^(--[\w-]+|\$[\w-]+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$/.exec(raw.trim());
+    if (!m || m[1] === void 0 || m[2] === void 0 || m[2] === "") return;
+    const scss = m[1].startsWith("$");
+    if (scss ? stack.length === 0 : stack.length > 0 && stack.every(rootish)) out.set(m[1], m[2]);
+  };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      const j = src.indexOf(c, i + 1);
+      i = j < 0 ? src.length : j;
+      continue;
+    }
+    if (c === "{") {
+      stack.push(src.slice(start, i).trim());
+      start = i + 1;
+    } else if (c === "}") {
+      declare(src.slice(start, i));
+      stack.pop();
+      start = i + 1;
+    } else if (c === ";") {
+      declare(src.slice(start, i));
+      start = i + 1;
+    }
+  }
+}
+var VAR_REF = /^var\(\s*(--[\w-]+)\s*(?:,([\s\S]*))?\)$/;
+function codeTokensOf(files) {
+  const raw = /* @__PURE__ */ new Map();
+  const warnings = [];
+  for (const f of files) {
+    if (/\.json$/i.test(f.rel)) {
+      let doc;
+      try {
+        doc = JSON.parse(f.text);
+      } catch (e) {
+        warnings.push(`${f.rel}: not JSON (${String(e)}) \u2014 no tokens read from it`);
+        continue;
+      }
+      if (!isJsonObject(doc)) {
+        warnings.push(`${f.rel}: not a name -> value object \u2014 no tokens read from it`);
+        continue;
+      }
+      const skipped = [];
+      for (const [k, v] of Object.entries(doc)) {
+        if (typeof v === "string" || typeof v === "number") raw.set(k, v);
+        else skipped.push(k);
+      }
+      if (skipped.length) warnings.push(`${f.rel}: ${skipped.length} entr${skipped.length === 1 ? "y is" : "ies are"} not a string or number value (${skipped.slice(0, 3).join(", ")}) \u2014 a token file is a flat name -> value object`);
+    } else stylesheetTokens(f.text, raw);
+  }
+  const tokens = /* @__PURE__ */ new Map();
+  for (const [name, v] of raw) {
+    let cur = v;
+    const seen = /* @__PURE__ */ new Set([name]);
+    for (let ref = typeof cur === "string" ? VAR_REF.exec(cur.trim()) : null; ref && ref[1] !== void 0; ref = typeof cur === "string" ? VAR_REF.exec(cur.trim()) : null) {
+      const fallback = ref[2]?.trim();
+      const declared = raw.get(ref[1]);
+      if (declared === void 0) {
+        cur = fallback ? fallback : void 0;
+        continue;
+      }
+      if (seen.has(ref[1])) {
+        cur = void 0;
+        break;
+      }
+      seen.add(ref[1]);
+      cur = declared;
+    }
+    if (cur === void 0) warnings.push(`${name}: its var() does not resolve to a value \u2014 not joined`);
+    else tokens.set(name, cur);
+  }
+  return { tokens, warnings };
+}
+var LENGTH_KINDS = /* @__PURE__ */ new Set(["spacing", "size", "radius", "borderWidth", "fontSize"]);
+var NUMBER_KINDS = /* @__PURE__ */ new Set(["fontWeight", "number"]);
+var STRING_KINDS = /* @__PURE__ */ new Set(["string", "fontStyle"]);
+var num = (n) => String(Math.round(n * 1e9) / 1e9);
+var NUMBER = "-?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
+function codeKeys(v) {
+  if (typeof v === "number") return ["num:" + num(v), "len:" + num(v)];
+  return [codeKey(v)];
+}
+function codeKey(v) {
+  const s = v.trim().replace(/^(["'])([\s\S]*)\1$/, "$2").trim();
+  const c = parseCssColor(s);
+  if (c) return "color:" + (colorKey(formatHex(c)) ?? "");
+  const len = new RegExp(`^(${NUMBER})(px|rem)$`, "i").exec(s);
+  if (len && len[1] !== void 0) return "len:" + num(Number(len[1]) * (len[2]?.toLowerCase() === "rem" ? 16 : 1));
+  if (new RegExp(`^${NUMBER}$`).test(s)) return "num:" + num(Number(s));
+  return "str:" + s.toLowerCase();
+}
+function figmaKey(kind, value) {
+  if (kind === "color" && typeof value === "string") {
+    const k = colorKey(value);
+    return k ? "color:" + k : null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) return LENGTH_KINDS.has(kind) ? "len:" + num(value) : NUMBER_KINDS.has(kind) ? "num:" + num(value) : null;
+  if (STRING_KINDS.has(kind) && typeof value === "string") return "str:" + value.trim().toLowerCase();
+  return null;
+}
+var TAILWIND_STEPS = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 96];
+function tailwindStep(kind, value) {
+  if (kind !== "spacing" && kind !== "size" || typeof value !== "number") return null;
+  if (value === 1) return "px";
+  return TAILWIND_STEPS.includes(value / 4) ? String(value / 4) : null;
+}
+var byValueCache = /* @__PURE__ */ new WeakMap();
+function byValue(tokens) {
+  let idx = byValueCache.get(tokens);
+  if (!idx) {
+    idx = /* @__PURE__ */ new Map();
+    for (const [name, v] of tokens) for (const k of codeKeys(v)) idx.set(k, [...idx.get(k) ?? [], name]);
+    byValueCache.set(tokens, idx);
+  }
+  return idx;
+}
+function joinToken(row, ctx) {
+  const mapped = ctx.map.tokens;
+  const own = (k) => k && mapped && Object.hasOwn(mapped, k) ? mapped[k] : void 0;
+  const fromMap = own(row.key) ?? own(row.figmaName);
+  if (fromMap !== void 0) return { join: { codeToken: fromMap, by: "token-map" }, warnings: [] };
+  const shown = JSON.stringify(row.value ?? null);
+  const values = new Set((row.keyCandidates || []).map((c) => JSON.stringify(c.value)));
+  if (values.size > 1) return { join: null, warnings: [{ code: "ambiguous-value", message: `'${row.figmaName}': ${row.keyCandidates?.length ?? 0} variables of this name hold different values (${[...values].join(", ")}) \u2014 not joined by value; decide which one the design means, or name its code token in the code map's tokens` }] };
+  const fk = figmaKey(row.kind, row.value);
+  const hits = fk === null ? [] : byValue(ctx.codeTokens).get(fk) ?? [];
+  const one = hits[0];
+  if (hits.length === 1 && one !== void 0) return { join: { codeToken: one, by: "value" }, warnings: [] };
+  if (hits.length > 1) {
+    const list = [...hits].sort();
+    return { join: null, warnings: [{ code: "ambiguous-value", message: `'${row.figmaName}' ${shown}: ${hits.length} code tokens hold this value (${list.slice(0, 5).join(", ")}${list.length > 5 ? ", \u2026" : ""}) \u2014 not joined; name one in the code map's tokens` }] };
+  }
+  const step = ctx.map.tailwind ? tailwindStep(row.kind, row.value) : null;
+  if (step !== null) return { join: { codeToken: step, by: "tailwind-scale" }, warnings: [] };
+  const why = fk === null && !(ctx.map.tailwind && (row.kind === "spacing" || row.kind === "size")) ? `a ${row.kind} value is not compared by value` : "no code token holds this value" + (ctx.map.tailwind && (row.kind === "spacing" || row.kind === "size") ? " and it is not a Tailwind spacing step" : "");
+  return { join: null, warnings: [{ code: "no-code-token", message: `'${row.figmaName}' ${shown}: ${why} \u2014 stays raw; add it to the code map's tokens if the code has it` }] };
+}
+function iconUsageOf(inst, map) {
+  const icons = map.icons;
+  if (!icons) return null;
+  const hit = [inst.key, inst.setKey, inst.name].find((k) => !!k && Object.hasOwn(icons, k));
+  const target = hit !== void 0 ? splitTarget(icons[hit] ?? "") : null;
+  if (!target) return null;
+  const warnings = Object.entries(inst.props || {}).map(([p, v]) => ({
+    code: "uncovered-prop",
+    prop: p.replace(/#[^#]*$/, ""),
+    message: `'${inst.name}': the code map's icons entry has no prop table, so Figma prop '${p.replace(/#[^#]*$/, "")}' (${JSON.stringify(v)}) is not translated \u2014 map the component in the component map to translate it`
+  }));
+  return { usage: { module: target.module, export: target.export, status: "active", props: nullProto(), slots: nullProto(), via: "icon-map" }, warnings };
+}
+
 // design-to-code/plan-skeleton.ts
 var USAGE = [
-  `usage: ${scriptCmd("plan-skeleton")} <screen.json> <screen.vars.json> <design-system dir> [--out <plan.json>] [--map <codeconnect.local.json>] [--route <route>] [--seed-from <plan.json>]...`,
+  `usage: ${scriptCmd("plan-skeleton")} <screen.json> <screen.vars.json> <design-system dir> [--out <plan.json>] [--map <codeconnect.local.json>] [--code-map <code-map.json>] [--route <route>] [--seed-from <plan.json>]...`,
   "",
   "  Emits the build-screen plan skeleton for one screen, derived from the export:",
   "    tokens[]      every bound variable (keyed by Figma key, value in the frame's mode, design-system match)",
@@ -2401,6 +2625,11 @@ var USAGE = [
   "                       another name, or a second plan of a node that already has one, is refused (exit 2).",
   "  --map <file>         codeconnect.local.json (default: design/codeconnect.local.json or",
   "                       codeconnect.local.json in the current directory, when present).",
+  "  --code-map <file>    the project's code map (default: design/code-map.json, when present): its token map,",
+  "                       icon map, tokenFiles and tailwind flag join each visible token row to the code token",
+  "                       the project already has (codeJoin: by token-map, value, or tailwind-scale) and give an",
+  "                       icon instance its codeUsage. An ambiguous or unmatched value joins nothing and is",
+  "                       named in codeJoinWarnings. A join is a lead: codeToken stays yours to fill.",
   "  --route <route>      the app route this screen will live at (else left null for you to fill).",
   "  --seed-from <plan>   a sibling screen's plan (repeatable; the first that has an answer wins). A row still",
   "                       empty here takes that plan's answer when it is the SAME thing: a token with the same",
@@ -2560,7 +2789,7 @@ function mapKeysOf(map) {
   }
   return keys;
 }
-function buildComponents(doc, catalog, library, mapKeys) {
+function buildComponents(doc, catalog, library, mapKeys, codeMap) {
   const insts = [];
   walkNodes2(doc, (n, ctx) => {
     if (ctx.hidden || n.type !== "INSTANCE") return;
@@ -2591,7 +2820,7 @@ function buildComponents(doc, catalog, library, mapKeys) {
       match = { by: r.evidence || "name+signature", ...ifDefined("id", r.match.id), ...ifDefined("key", r.match.key), name: r.match.name, confirmed: false };
     } else if (r && verdict === "ambiguous") match = { by: "ambiguous", candidates: r.candidates || [] };
     const mapped = [i.key, i.setKey].map((x) => x && mapKeys.get(x)).find(Boolean) || null;
-    const translated = mapped ? codeUsageOf(mapped.entry, i) : null;
+    const translated = mapped ? codeUsageOf(mapped.entry, i) : codeMap ? iconUsageOf(i, codeMap) : null;
     const row = {
       nodeId: i.nodeId,
       name: i.name,
@@ -2665,14 +2894,20 @@ function suggestAnchors(doc, vis) {
   }
   return out;
 }
-function skeleton({ doc, vars, ds, catalog, library, mapKeys, screenFile, cwd, route, indexRow }) {
+function skeleton({ doc, vars, ds, catalog, library, mapKeys, screenFile, cwd, route, indexRow, joins }) {
   const vis = visibility(screenRoots(doc));
   const roots = screenRoots(doc);
   const root = roots[0];
   const exp = screenExportOf(doc);
   const resolvedModes = root && root.resolvedModes || {};
   const tokens = buildTokens(doc, vars, ds, resolvedModes);
-  const components = buildComponents(doc, catalog, library, mapKeys || /* @__PURE__ */ new Map());
+  if (joins) for (const t of tokens) {
+    if (t.verdict === "hidden-only") continue;
+    const j = joinToken(t, joins);
+    t.codeJoin = j.join;
+    if (j.warnings.length) t.codeJoinWarnings = j.warnings;
+  }
+  const components = buildComponents(doc, catalog, library, mapKeys || /* @__PURE__ */ new Map(), joins?.map);
   const anchors = {};
   for (const [id, v] of vis.visible) anchors[id] = { name: v.node.name, type: v.node.type, parent: v.parentId, mapModule: "" };
   const nodeId = exp && exp.nodeId || root && root.id || null;
@@ -2811,16 +3046,17 @@ var cannotRead = (what, file, error) => {
 };
 var MAX_USAGE_WARNINGS = 20;
 function main(argv) {
-  const OPTIONS = { out: { type: "string" }, map: { type: "string" }, route: { type: "string" }, "seed-from": { type: "string", multiple: true }, help: { type: "boolean", short: "h" } };
+  const OPTIONS = { out: { type: "string" }, map: { type: "string" }, "code-map": { type: "string" }, route: { type: "string" }, "seed-from": { type: "string", multiple: true }, help: { type: "boolean", short: "h" } };
   const { values: flags, positionals } = cliParse("plan-skeleton", argv, OPTIONS, USAGE, 2, (args) => parseArgs2({ args, options: OPTIONS, allowPositionals: true }));
   if (flags.help) {
     console.log(USAGE);
     return 0;
   }
   const { out, map: mapFlag, route } = flags;
+  const codeMapFlag = flags["code-map"];
   const seedFiles = flags["seed-from"] || [];
   const [screenFile, varsFile, dsDir] = positionals;
-  if (positionals.length !== 3 || screenFile === void 0 || varsFile === void 0 || dsDir === void 0 || [out, mapFlag, route, ...seedFiles].some((v) => v === "")) {
+  if (positionals.length !== 3 || screenFile === void 0 || varsFile === void 0 || dsDir === void 0 || [out, mapFlag, codeMapFlag, route, ...seedFiles].some((v) => v === "")) {
     console.error(USAGE);
     return 2;
   }
@@ -2856,6 +3092,25 @@ function main(argv) {
     if (!("doc" in m)) return cannotRead("the component map", mapFile, m.error);
     mapKeys = mapKeysOf(m.doc);
   }
+  const codeMapFile = codeMapFlag ?? (fs13.existsSync(CODE_MAP_FILE) ? CODE_MAP_FILE : void 0);
+  let joins = null;
+  if (codeMapFile) {
+    const m = readJson(codeMapFile, anyJson);
+    if (!("doc" in m)) return cannotRead("the code map", codeMapFile, m.error);
+    const map = m.doc;
+    if (!isCodeMap(map)) return cannotRead("the code map", codeMapFile, codeMapProblem(map) ?? "is not a code map");
+    const files = [];
+    for (const f of map.tokenFiles || []) {
+      try {
+        files.push({ rel: f, text: fs13.readFileSync(path12.resolve(f), "utf8") });
+      } catch (e) {
+        return cannotRead(`the code map's token file (${codeMapFile} tokenFiles)`, f, errMsg(e));
+      }
+    }
+    const code = codeTokensOf(files);
+    for (const w of code.warnings.slice(0, MAX_USAGE_WARNINGS)) console.error(`plan-skeleton: warn  [code-map] ${w}`);
+    joins = { map, codeTokens: code.tokens };
+  }
   const seeds = [];
   for (const f of seedFiles) {
     const r = readJson(f, anyJson);
@@ -2870,7 +3125,7 @@ function main(argv) {
   const exp = screenExportOf(doc), root = screenRoots(doc)[0];
   const nodeId = exp?.nodeId || root?.id;
   const indexRow = findIndexRow(screenFile, nodeId);
-  const fresh = skeleton({ doc, vars, ds: dsRead.doc, catalog: catRead.doc, library: libRead.doc, mapKeys, screenFile, cwd: process.cwd(), ...ifDefined("route", route), indexRow });
+  const fresh = skeleton({ doc, vars, ds: dsRead.doc, catalog: catRead.doc, library: libRead.doc, mapKeys, screenFile, cwd: process.cwd(), ...ifDefined("route", route), indexRow, joins });
   const c = fresh.counts;
   if (out && !fs13.existsSync(out)) {
     const why = newPlanProblem(out, nodeId, indexRow?.name ?? exp?.screen ?? root?.name ?? "");
@@ -2913,9 +3168,18 @@ function main(argv) {
   console.error(`plan-skeleton: ${c.tokens} bound token(s) (${c.tokensVisible} on visible nodes), ${c.instances} visible instance(s), ${c.anchors} visible node anchor slot(s), ${c.hiddenNodes} hidden node(s) excluded, ${fresh.anchorsSuggested.length} suggested anchor root(s) (anchorsSuggested)`);
   const translated = fresh.components.filter((row) => row.codeUsage).length;
   const usageWarnings = [...new Set(fresh.components.flatMap((row) => (row.codeUsageWarnings || []).map((w) => `[${w.code}] ${w.message}`)))];
-  if (fresh.components.some((row) => row.codeUsage !== void 0)) console.error(`plan-skeleton: ${translated} instance(s) translated through the component map (codeUsage), ${usageWarnings.length} distinct warning(s)`);
+  const icons = fresh.components.filter((row) => row.codeUsage?.via === "icon-map").length;
+  if (fresh.components.some((row) => row.codeUsage !== void 0)) console.error(`plan-skeleton: ${translated} instance(s) translated through the component map${icons ? ` or the code map's icons (${icons})` : ""} (codeUsage), ${usageWarnings.length} distinct warning(s)`);
   for (const w of usageWarnings.slice(0, MAX_USAGE_WARNINGS)) console.error(`plan-skeleton: warn  ${w}`);
   if (usageWarnings.length > MAX_USAGE_WARNINGS) console.error(`plan-skeleton: warn  \u2026 and ${usageWarnings.length - MAX_USAGE_WARNINGS} more (components[].codeUsageWarnings)`);
+  if (joins) {
+    const rows = fresh.tokens.filter((t) => t.codeJoin !== void 0);
+    const by = (b) => rows.filter((t) => t.codeJoin?.by === b).length;
+    const joinWarnings = [...new Set(rows.flatMap((t) => (t.codeJoinWarnings || []).map((w) => `[${w.code}] ${w.message}`)))];
+    console.error(`plan-skeleton: ${rows.length - rows.filter((t) => t.codeJoin === null).length} of ${rows.length} visible token row(s) joined to the project's code (codeJoin: ${by("token-map")} by the code map's tokens, ${by("value")} by value, ${by("tailwind-scale")} by Tailwind scale), ${joinWarnings.length} left raw with a warning \u2014 a join is a lead for codeToken, not an answer`);
+    for (const w of joinWarnings.slice(0, MAX_USAGE_WARNINGS)) console.error(`plan-skeleton: warn  ${w}`);
+    if (joinWarnings.length > MAX_USAGE_WARNINGS) console.error(`plan-skeleton: warn  \u2026 and ${joinWarnings.length - MAX_USAGE_WARNINGS} more (tokens[].codeJoinWarnings)`);
+  }
   return 0;
 }
 if (import.meta.main) runCli(main, { name: "plan-skeleton" });

@@ -170,6 +170,54 @@ check("each row carries key/setKey/name/variant/props and an empty mapModule/ver
   check("--out merge: codeUsage follows the map, a filled verdict stays", merged.codeUsage?.props.mode === "night" && merged.verdict === "reused");
 }
 
+console.log("--code-map — tokens and icons joined to the project's own code (#242):");
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-skel-codemap-"));
+  fs.mkdirSync(path.join(dir, "design"));
+  fs.mkdirSync(path.join(dir, "src"));
+  fs.writeFileSync(path.join(dir, "src", "theme.css"), ":root { --surface-side: #121319; --dup-a: #ffffff; --dup-b: #FFF; }\n");
+  const codeMap = { version: 1, tokens: { Medium: "--font-medium" }, icons: { "Component 1": "@/icons#Sidebar" }, tokenFiles: ["src/theme.css"], tailwind: true };
+  fs.writeFileSync(path.join(dir, "design", "code-map.json"), JSON.stringify(codeMap));
+  const cr = run([screen(JR), vars(JR), DS], { cwd: dir }); // design/code-map.json found in the cwd
+  const p = planOf(cr.stdout);
+  const t = (n: string) => must(p.tokens.find((x) => x.figmaName === n), `token '${n}'`);
+  check("a token-map row joins by name", cr.status === 0 && t("Medium").codeJoin?.codeToken === "--font-medium" && t("Medium").codeJoin?.by === "token-map");
+  check("a colour joins the one code token of its value", t("Backgrounds/Side menu").codeJoin?.codeToken === "--surface-side" && t("Backgrounds/Side menu").codeJoin?.by === "value");
+  check("Space 4 (24px) joins Tailwind's step 6", t("Space 4").codeJoin?.codeToken === "6" && t("Space 4").codeJoin?.by === "tailwind-scale");
+  check("a join never fills codeToken — a person still answers", p.tokens.every((x) => x.codeToken === null));
+  check("a hidden-only row is not joined", p.tokens.filter((x) => x.verdict === "hidden-only").every((x) => x.codeJoin === undefined && x.codeJoinWarnings === undefined));
+  const unjoined = p.tokens.filter((x) => x.sites.visible > 0 && !x.codeJoin);
+  check("every visible row that did not join says why, and stays raw", unjoined.length > 0 && unjoined.every((x) => x.codeJoin === null && (x.codeJoinWarnings?.length ?? 0) > 0));
+  check("stderr counts the joins", /token row\(s\) joined to the project's code/.test(cr.stderr));
+  const icon = must(p.components[0], "components[0]");
+  check("an instance the icon map names gets codeUsage and mapModule from it", icon.codeUsage?.module === "@/icons" && icon.codeUsage.export === "Sidebar" && icon.codeUsage.via === "icon-map" && icon.mapModule === "@/icons");
+  // the component map wins over the icon map
+  const ccmap = path.join(dir, "cc.json");
+  fs.writeFileSync(ccmap, JSON.stringify({ version: 1, components: { [must(first.key, "first.key")]: { figma: { key: first.key, name: "Component 1" }, code: { module: "app/Sidebar.tsx", export: "Sidebar" }, status: "active" } } }));
+  const both = must(planOf(run([screen(JR), vars(JR), DS, "--map", ccmap], { cwd: dir }).stdout).components[0], "components[0]");
+  check("the component map wins over the icon map", both.codeUsage?.module === "app/Sidebar.tsx" && both.codeUsage.via === undefined);
+  // merge: the join is skeleton-owned (refreshed), a filled codeToken stays
+  const out = path.join(dir, "design", JR + ".json");
+  run([screen(JR), vars(JR), DS, "--out", out], { cwd: dir });
+  const filled = read(out, isSkeletonPlan);
+  must(filled.tokens.find((x) => x.figmaName === "Medium"), "Medium").codeToken = "--my-medium";
+  fs.writeFileSync(out, JSON.stringify(filled, null, 2));
+  fs.writeFileSync(path.join(dir, "design", "code-map.json"), JSON.stringify({ ...codeMap, tokens: { Medium: "--font-medium-2" } }));
+  run([screen(JR), vars(JR), DS, "--out", out], { cwd: dir });
+  const mergedMedium = must(read(out, isSkeletonPlan).tokens.find((x) => x.figmaName === "Medium"), "Medium");
+  check("--out merge: codeJoin follows the map, a filled codeToken stays", mergedMedium.codeJoin?.codeToken === "--font-medium-2" && mergedMedium.codeToken === "--my-medium");
+  // refusals
+  const bad = path.join(dir, "bad.json");
+  fs.writeFileSync(bad, JSON.stringify({ version: 1, icons: { X: "no-hash" } }));
+  const badRun = run([screen(JR), vars(JR), DS, "--code-map", bad], { cwd: dir });
+  check("an invalid code map is refused (exit 1)", badRun.status === 1 && /code map/.test(badRun.stderr));
+  const gone = path.join(dir, "gone.json");
+  fs.writeFileSync(gone, JSON.stringify({ version: 1, tokenFiles: ["src/missing.css"] }));
+  const goneRun = run([screen(JR), vars(JR), DS, "--code-map", gone], { cwd: dir });
+  check("a token file the code map names but that is not there is refused (exit 1)", goneRun.status === 1 && /missing\.css/.test(goneRun.stderr));
+  check("without a code map no row has a join field", plan.tokens.every((x) => !("codeJoin" in x) && !("codeJoinWarnings" in x)));
+}
+
 console.log("determinism, merge, and the second screen:");
 check("byte-identical output on the same input (no timestamps of its own)", run([screen(JR), vars(JR), DS]).stdout === r.stdout);
 {
