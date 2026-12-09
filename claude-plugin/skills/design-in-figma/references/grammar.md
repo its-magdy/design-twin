@@ -194,7 +194,8 @@ held to it): there Figma refuses a fourth, and the batch is put back.
 A FRAME or TEXT also takes `effects`, in the effect style's own form (`createStyles` below): a list of
 `{type: "drop_shadow" | "inner_shadow", color, offset: {x, y}, radius, spread?, behindNode?: true}` or
 `{type: "layer_blur" | "background_blur", radius}`, with no `tokens` (an effect bound to variables is an effect style's).
-A keyed re-send that changes a node's effects or its paint or effect style builds that node anew.
+A keyed re-send that changes a node's effects or its paint or effect style updates them in place (the node keeps its
+id); a style link it keeps, with nothing under it changed, is left as the file has it.
 
 - Each name is exact (case-sensitive) or a key or id. A library variable is found by name; a library component or text
   style only by its key. An item from a library is imported when the batch applies — itself a write, run only after

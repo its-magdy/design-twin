@@ -249,6 +249,9 @@ console.log("\nthe tree spec: effects and paint/effect styles (tree-spec.ts):");
   check("…a shadow's spread is refused on a text, and on a frame without clipping and a fill", /spread/.test(ok({ name: "R", children: [{ text: "x", effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }] }).join()) &&
     ok({ name: "R", clip: true, fills: [{ type: "solid", color: "#ffffff" }], effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }).length === 0 &&
     /clip/.test(ok({ name: "R", effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }).join()));
+  check("…a frame's spread with clipping but no fill is refused; a paint style counts as its fill",
+    /clip/.test(ok({ name: "R", clip: true, effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }).join()) &&
+    ok({ name: "R", clip: true, styles: { fill: "Brand" }, effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2, spread: 4 }] }).length === 0);
   check("a raw effect counts as unbound; under an effect style it does not", checkTree({ name: "R", effects: [{ type: "layer_blur", radius: 2 }] }).summary.unbound === 1 &&
     checkTree({ name: "R", effects: [{ type: "layer_blur", radius: 2 }], styles: { effect: "E" } }).summary.unbound === 0);
 }
@@ -483,6 +486,55 @@ void (async () => {
     const smId = sm()?.id;
     const c2: WriteResult = await w9.api.applyWrites([setSpec(8)]);
     check(`a variant whose effect changes keeps its id (its instances keep their main) (${JSON.stringify(c2.applied[0] ?? c2.error)})`, c1.ok && c2.ok && sm()?.id === smId && blurOf(sm()) === 8);
+    // a kept node's looks put back after a failure: its own values, a link it had, consent, and no needless relink
+    const w10 = await treeWorld();
+    for (const st of [ps("S:pa,", "Paint/A", "#2563eb"), ps("S:pb,", "Paint/B", "#dc2626")]) { w10.scene.localStyles.paint.push(st); w10.scene.styles[String(st.id)] = st; }
+    const es = (id: string, name: string, radius: number): FakeNode => ({ id, name, key: "k-" + id, type: "EFFECT", effects: [{ type: "LAYER_BLUR", radius, visible: true }] });
+    for (const st of [es("S:ea,", "Blur/A", 2), es("S:eb,", "Blur/B", 6)]) { w10.scene.localStyles.effect.push(st); w10.scene.styles[String(st.id)] = st; }
+    const looks = (styles?: Record<string, string>, blur = 4, textEffect = "Blur/A") => ({ op: "createTree", tree: { name: "L", key: "k:rollback", fills: [{ type: "solid", color: "#ffffff" }],
+      strokes: { colors: ["#000000"] }, effects: [{ type: "layer_blur", radius: blur }], ...(styles ? { styles } : {}), children: [{ text: "T", styles: { effect: textEffect } }] } });
+    const fail10 = { op: "createTree", tree: { name: "Bad", clip: true } };
+    const lRoot = (): FakeNode | undefined => w10.alive().find((n) => n.name === "L");
+    const hexOf = (ps0: unknown): string => JSON.stringify((ps0 as Array<{ color?: unknown }> | undefined)?.map((p) => p.color));
+    const l1: WriteResult = await w10.api.applyWrites([looks()]);
+    const raw = { fills: hexOf(lRoot()?.fills), strokes: hexOf(lRoot()?.strokes) };
+    w10.trap.add("clipsContent");
+    const styleOnly: WriteResult = await w10.api.applyWrites([looks({ fill: "Paint/A", stroke: "Paint/B" }), fail10]);
+    w10.trap.clear();
+    check(`a style-only update, then the batch fails: the links are undone and the node's own fills, strokes and effects are back (${styleOnly.error?.split("\n")[0]})`,
+      l1.ok && !styleOnly.ok && !lRoot()?.fillStyleId && !lRoot()?.strokeStyleId && hexOf(lRoot()?.fills) === raw.fills && hexOf(lRoot()?.strokes) === raw.strokes && blurOf(lRoot()) === 4);
+    // Allow edits turned off while the links are being put back: it stops before the next change
+    const node10 = lRoot();
+    const linkFill = node10?.setFillStyleIdAsync as ((id: string) => Promise<void>) | undefined;
+    if (node10 && linkFill) node10.setFillStyleIdAsync = async (id: string): Promise<void> => { await linkFill(id); if (id === "") await w10.allowEdits(false); };
+    w10.trap.add("clipsContent");
+    const stopped10: WriteResult = await w10.api.applyWrites([looks({ fill: "Paint/A", stroke: "Paint/B" }), fail10]);
+    w10.trap.clear();
+    await w10.allowEdits(true);
+    if (node10 && linkFill) node10.setFillStyleIdAsync = linkFill;
+    check(`…Allow edits turned off during that put-back: it stops there (the fills are not rewritten, the stroke style stays), and the error says so (${stopped10.error?.split("\n").slice(-1)[0]})`,
+      !stopped10.ok && /'Allow edits' was turned off while the batch was being put back/.test(stopped10.error ?? "") && !lRoot()?.fillStyleId && hexOf(lRoot()?.fills) !== raw.fills && lRoot()?.strokeStyleId === "S:pb,");
+    // back to a clean state, linked to Paint/A
+    const l2: WriteResult = await w10.api.applyWrites([looks({ fill: "Paint/A" })]);
+    await (lRoot()?.setFillStyleIdAsync as (id: string) => Promise<void>)(""); // the designer detaches the fill style by hand
+    const l3: WriteResult = await w10.api.applyWrites([looks({ fill: "Paint/A" }, 8)]);
+    check(`an effects-only re-send leaves a kept fill style as the file has it (detached by hand: not linked again) (${JSON.stringify(l3.applied[0] ?? l3.error)})`,
+      l2.ok && l3.ok && !lRoot()?.fillStyleId && blurOf(lRoot()) === 8);
+    const textId = kids(lRoot())[0]?.id;
+    const l4: WriteResult = await w10.api.applyWrites([looks({ fill: "Paint/A" }, 8, "Blur/B")]);
+    check(`a text whose effect style changes keeps its id (${JSON.stringify(l4.applied[0] ?? l4.error)})`,
+      l4.ok && textId !== undefined && kids(lRoot())[0]?.id === textId && kids(lRoot())[0]?.effectStyleId === "S:eb,");
+    // a frame's spread shadow (clip + fill) put back as it was when a keyed update of it fails
+    const spreadSpec = (spread: number) => ({ op: "createTree", tree: { name: "Sp", key: "k:spread", clip: true, fills: [{ type: "solid", color: "#ffffff" }],
+      effects: [{ type: "drop_shadow", color: "#00000033", offset: { x: 0, y: 2 }, radius: 4, spread }] } });
+    const s1: WriteResult = await w10.api.applyWrites([spreadSpec(2)]);
+    const spRoot = (): FakeNode | undefined => w10.alive().find((n) => n.name === "Sp");
+    const spreadOf = (n: FakeNode | undefined): unknown => (n?.effects as Array<{ spread?: number }> | undefined)?.[0]?.spread;
+    w10.trap.add("clipsContent");
+    const s2: WriteResult = await w10.api.applyWrites([spreadSpec(6), { op: "createTree", tree: { name: "Bad2", clip: true } }]);
+    w10.trap.clear();
+    check(`a keyed update of a frame's spread, then the batch fails: the spread is put back, clipping and fill kept (${s2.error?.split("\n")[0]})`,
+      s1.ok && spreadOf(spRoot()) === 2 && !s2.ok && spRoot()?.clipsContent === true && hexOf(spRoot()?.fills) !== "[]");
     // without bind nothing binds (the op is as before)
     const r3: WriteResult = await w2.api.applyWrites([{ op: "createTree", tree: { ...spec2, name: "Three" } }]);
     check("without bind: nothing is bound, the reply as before (`unbound`, no `bind`)", r3.ok && r3.applied[0]?.bind === undefined && r3.applied[0]?.unbound === 4);

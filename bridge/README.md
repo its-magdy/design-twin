@@ -1146,7 +1146,9 @@ back.
 The reply is small: `{id, created: {frames, texts, instances, clones}, handles, unbound}` for the tree (`instances`,
 `clones`, `handles` and `unbound` only when there are any), plus `warnings` for anything that had no effect (an `x`/`y` inside auto-layout,
 `strokesInLayout` without auto-layout, `maxLines` without `truncate`, a `font` field a text style sets). So a
-read node can be fed back in: what the read writes on an ordinary frame or text is accepted. The dry run says the change in one sentence: the frame, its size and layout,
+read node can be fed back in: what the read writes on an ordinary frame or text is accepted — except that a node linked
+to a paint style whose paints are bound to variables reads with both `styles.fill` (or `styles.stroke`) and the paints'
+`tokens`, which a spec refuses together: drop the paints' `tokens` to keep the style (it sets them). The dry run says the change in one sentence: the frame, its size and layout,
 the node counts, where it lands, the handles, the fonts, the components, variables and text, paint and effect styles it names, and how
 many raw values stay unbound (it does not read the file, so the names are checked when applied). A spec holds at most 500 nodes.
 
@@ -1237,7 +1239,8 @@ same key comes back and the result is still in the file, it is updated instead o
 - each node is matched to the one built from the spec sent last time — by `handle`, then by a `name` unique among its
   siblings on both sides, then in order (two named nodes pair only when the names are the same);
 - a matched node keeps its id, and only the fields that differ from the spec sent last time are set (through the same
-  code as `patch`, plus `x`/`y`, `absolute`, `grow`, `alignSelf`, `clip`, `sizeLimits` and `strokesInLayout`), so
+  code as `patch`, plus `x`/`y`, `absolute`, `grow`, `alignSelf`, `clip`, `sizeLimits`, `strokesInLayout`, `effects`
+  and the `styles.fill` / `styles.stroke` / `styles.effect` links — each link set only when it changed), so
   whatever the designer changed by hand in the meantime stays unless the new spec changes that field; a field the new
   spec drops goes back to what a fresh build leaves it at (no fills on a frame, opacity 1, no auto-layout, …);
 - a node the new spec adds is built in its frame; one it drops is removed; one that changed type or component, or whose
