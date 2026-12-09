@@ -192,6 +192,39 @@ void (async () => {
     const restyled = json(await call({ ops: [{ op: "seedTokens", file: "styled/tokens.dtcg.json", collection: "Kit" }] }));
     check("seeded again: the styles unchanged too", same(list(list(restyled.applied)[0]?.tables).map((t) => t.unchanged), [3, 2]) && !JSON.stringify(restyled.applied).includes("\"created\"") && !JSON.stringify(restyled.applied).includes("\"updated\""));
 
+    // ---- a CSS file (#240): light and dark with aliases, the dry run, one write, the same seed again
+    w = await treeWorld();
+    await w.allowEdits();
+    put("src/styles/tokens.css", [
+      "/* the kit's tokens */",
+      ":root, [data-theme=\"light\"] {",
+      "  --blue-600: #2563eb; --gray-0: #ffffff; --gray-900: rgb(17 17 17);",
+      "  --space-md: 0.75rem; --font-body: \"Inter\", system-ui, sans-serif;",
+      "  --bg: var(--gray-0); --text: var(--gray-900); --shadow: 0 1px 2px #0003;",
+      "}",
+      "[data-theme=\"dark\"] { --bg: var(--gray-900); --text: oklch(100% 0 0); }",
+    ].join("\n"));
+    const cssDry = json(await call({ dryRun: true, ops: [{ op: "seedTokens", file: "src/styles/tokens.css", collection: "Kit" }] }));
+    const cstep = list(cssDry.steps)[0];
+    check(`a CSS file's dry run: its two tables with the plugin's plan, what is not seeded and what is in part listed, nothing written (${JSON.stringify(list(cstep?.tables).map((t) => t.plan))} ${JSON.stringify(cstep?.unmapped)} ${JSON.stringify(cstep?.partly)})`,
+      cstep?.op === "seedTokens" && same(list(cstep.tables).map((t) => t.plan), [
+        { create: ["collection 'Kit'", "blue-600", "gray-0", "gray-900", "space-md", "font-body"], update: [] }, { create: ["collection 'Kit (theme)'", "mode 'dark'", "bg", "text"], update: [] }])
+      && same(list(cstep.unmapped).map((u) => u.token), ["shadow"]) && same(list(cstep.partly).map((u) => u.token), ["font-body"]) && collNamed("Kit") === undefined);
+    const writesBefore = writes.length;
+    const cssFirst = await call({ ops: [{ op: "seedTokens", file: "src/styles/tokens.css", collection: "Kit" }] });
+    const cssApplied = list(json(cssFirst).applied);
+    const kitTheme = collNamed("Kit (theme)");
+    check(`a CSS file lands in one write: the base collection, the themed one with its modes, values and aliases${cssFirst.isError ? " (" + cssFirst.text.slice(0, 300) + ")" : ""}`, !cssFirst.isError
+      && writes.length === writesBefore + 1 && cssApplied.length === 1 && cssApplied[0]?.seeded === "src/styles/tokens.css"
+      && same(kitTheme?.modes.map((m) => m.name), ["light", "dark"]) && collNamed("Kit")?.modes.length === 1
+      && same(valueIn("bg", "light"), aliasTo("gray-0")) && same(valueIn("bg", "dark"), aliasTo("gray-900"))
+      && same(valueIn("text", "dark"), { r: 1, g: 1, b: 1, a: 1 }) && valueIn("space-md", collNamed("Kit")?.modes[0]?.name ?? "") === 12
+      && valueIn("font-body", collNamed("Kit")?.modes[0]?.name ?? "") === "Inter");
+    const cssSent = writes.at(-1) ?? [];
+    check("the plugin got the tables, never the CSS path or its text", same(cssSent.map((o) => o.op), ["createVariables", "createVariables"]) && !JSON.stringify(cssSent).includes("tokens.css") && !JSON.stringify(cssSent).includes("var(--"));
+    const cssAgain = json(await call({ ops: [{ op: "seedTokens", file: "src/styles/tokens.css", collection: "Kit" }] }));
+    check("the CSS file seeded again as it is: nothing created or updated", cssAgain.ok === true && same(list(list(cssAgain.applied)[0]?.tables).map((t) => [t.collection, t.unchanged, t.created, t.updated]), [["Kit", 5, undefined, undefined], ["Kit (theme)", 2, undefined, undefined]]));
+
     // ---- names that are Object.prototype's
     put("proto.dtcg.json", '{ "__proto__": { "$type": "color", "$value": "#000000" }, "constructor": { "$value": "{__proto__}" }, "toString": { "hasOwnProperty": { "$type": "number", "$value": 1 } } }');
     const proto = await call({ ops: [{ op: "seedTokens", file: "proto.dtcg.json", collection: "__proto__" }] });
@@ -209,7 +242,8 @@ void (async () => {
 
     // ---- refusals: each before the plugin is asked
     const before = writes.length;
-    put("tokens.css", ":root { --color-bg: #fff; }");
+    put("tokens.scss", ":root { --color-bg: #fff; }");
+    put("broken.css", ":root { --color-bg: #fff;");
     put("broken.json", "{");
     put("huge.json", " ".repeat(MAX_SPEC_FILE_BYTES + 1));
     put("url.resolver.json", { version: "2025.10", sets: { A: { sources: [{ $ref: "https://example.com/t.json" }] } }, resolutionOrder: [{ $ref: "#/sets/A" }] });
@@ -218,7 +252,8 @@ void (async () => {
       ["outside the directory", { ops: [{ op: "seedTokens", file: "../elsewhere.json" }] }, /ops\[0\]\.file must stay inside the directory this server was started in/],
       ["a URL $ref", { ops: [{ op: "seedTokens", file: "url.resolver.json" }] }, /set 'A': 'https:\/\/example\.com\/t\.json' is a URL/],
       ["a $ref out of the directory", { ops: [{ op: "seedTokens", file: "out.resolver.json" }] }, /\$ref '\.\.\/\.\.\/elsewhere\.json' must stay inside the directory/],
-      ["a CSS file", { ops: [{ op: "seedTokens", file: "tokens.css" }] }, /'tokens\.css' is not read .*tokens\.dtcg\.json/],
+      ["a Sass file", { ops: [{ op: "seedTokens", file: "tokens.scss" }] }, /'tokens\.scss' is not read .*tokens\.dtcg\.json/],
+      ["a CSS file that cannot be read", { dryRun: true, ops: [{ op: "seedTokens", file: "broken.css" }] }, /broken\.css cannot be read as CSS: the '\{' at line 1 is never closed/],
       ["a file too big", { ops: [{ op: "seedTokens", file: "huge.json" }] }, /huge\.json is \d+ bytes; a token file is at most/],
       ["a file that is not JSON", { dryRun: true, ops: [{ op: "seedTokens", file: "broken.json" }] }, /broken\.json is not valid JSON/],
       ["after another op", { ops: [{ op: "createFrame", name: "F" }, { op: "seedTokens", file: "tokens.resolver.json" }] }, /ops\[1\]: seedTokens goes before every other op of a batch/],
