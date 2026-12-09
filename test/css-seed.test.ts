@@ -11,7 +11,7 @@ import { tokens } from "./fixtures.ts";
 import { toCSS, toTailwind } from "../design-to-code/tokens.ts";
 import { checkCreateVariables } from "../bridge/src/create-spec.ts";
 import { cssColor, cssDeclarations, cssTokenValue, MAX_CSS_DEPTH } from "../bridge/src/css-tokens.ts";
-import { MAX_CSS_MODES, MAX_SEED_BYTES, MAX_SEED_TOKENS, seedFromCss, type SeedOutcome, type SeedResult, type SeedRow, type SeedVariablesOp } from "../bridge/src/token-seed.ts";
+import { MAX_CSS_MODES, MAX_SEED_BYTES, MAX_SEED_TOKENS, seedBytes, seedFromCss, seedFromDtcg, type SeedOutcome, type SeedResult, type SeedRow, type SeedVariablesOp } from "../bridge/src/token-seed.ts";
 import { loadSeedTokens } from "../bridge/src/seed-file.ts";
 import { MAX_SPEC_FILE_BYTES } from "../bridge/src/spec-file.ts";
 
@@ -162,12 +162,17 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   check(`a token only a theme sets, with a :root for the rest: not seeded, with why (${reasonOf(themeOnly, "b")})`, rowOf(themeOnly, "a") !== undefined && /no value in mode 'Default'/.test(reasonOf(themeOnly, "b")));
 
   const defaultClash = css(`:root { --a: 1px } [data-theme="Default"] { --a: 2px }`);
-  check(`a theme mode named Default: the base stays Default, the file's is 'Default 2' (${JSON.stringify(tables(defaultClash)[0]?.modes)})`, same(tables(defaultClash)[0]?.modes, ["Default", "Default 2"]) && same(rowOf(defaultClash, "a"), ["a", "number", 1, 2]));
+  check(`a theme mode named Default, the base's name, is refused, saying how to fix it (${errOf(defaultClash)})`, /sets a mode named 'Default' under the theme selectors .* the name of the base \(:root\) mode: rename it, or name the base/.test(errOf(defaultClash)));
+  check("named with :root, a mode may be called Default", same(tables(css(`:root, [data-theme="Default"] { --a: 1px } [data-theme="dark"] { --a: 2px }`))[0]?.modes, ["Default", "dark"]));
 
   const clash = css(`:root { --a: 1px; --b: 2px } [data-theme="x"] { --a: 2px } [data-x="x"] { --b: 3px }`);
   check("two sets of modes with the same modes: each named by its own", same(tables(clash).map((t) => t.collection), ["Tokens (theme)", "Tokens (x)"]));
-  const moreModes = css(":root { --x: 1 } .dark { --x: 2 } [data-theme=\"Default\"] { --x: 3 }");
-  check(`a file mode named Default added later: the base keeps Default, its value kept (${JSON.stringify(rowOf(moreModes, "x"))})`, same(tables(moreModes)[0]?.modes, ["Default", "dark", "Default 2"]) && same(rowOf(moreModes, "x"), ["x", "number", 1, 2, 3]));
+  check("a file mode named Default added later is refused, not put in the base's place", /sets a mode named 'Default'/.test(errOf(css(":root { --x: 1 } .dark { --x: 2 } [data-theme=\"Default\"] { --x: 3 }"))));
+  check(`a named default that changes a base-only token: the base is its value (${JSON.stringify(rowOf(css(":root, :root.light { --x: 1 } :root { --x: 2 }"), "x"))})`, same(rowOf(css(":root, :root.light { --x: 1 } :root { --x: 2 }"), "x"), ["x", "number", 1]));
+  const sameConv = css(":root, :root.light { --x: 1.0 } :root { --x: 1; --y: 0 } :root.dark { --y: 3 }");
+  check(`the same value written two ways does not move a token (${JSON.stringify(tables(sameConv).map((t) => [t.collection, t.variables.map((r) => r[0])]))})`, tables(sameConv).find((t) => t.collection === "Tokens")?.variables.some((r) => r[0] === "x") === true);
+  const twoNamed = css(":root, :root.light, :root[data-density=\"roomy\"] { --x: 1 } :root { --x: 2 } :root.dark { --y: 3 } :root[data-density=\"tight\"] { --y: 4 } :root { --y: 0 }");
+  check(`a token two named defaults change: the first seeded, the other said (${partOf(twoNamed, "x")})`, /differs too; a token has one set of modes/.test(partOf(twoNamed, "x")));
   const onlyNamed = css(":root, :root.light { --x: 1 } :root { --x: 2; --y: 0 } :root.dark { --y: 3 }");
   check(`a token only the named default mode's specificity changes is in that set of modes (${JSON.stringify(res(onlyNamed))})`, same(rowOf(onlyNamed, "x"), ["x", "number", 1, 2]) && same(rowOf(onlyNamed, "y"), ["y", "number", 0, 3]));
   const before = css(":root { --prim: 1; --x: 2 } .dark { --x: 3 }"), after = css(":root { --prim: 1; --x: 2 } .dark { --x: 3 } :root.dim { --x: 4 }");
@@ -180,6 +185,8 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const bare = css(":root { --x: 1 !important } .dark { --x: 2 }");
   check(`a bare .dark the base outranks on the root: the root's value, and where the class sits said (${partOf(bare, "x")})`, same(rowOf(bare, "x"), ["x", "number", 1, 1]) && /in mode 'dark': on the root element its base value \(line 1\) wins .* element inside the root/.test(partOf(bare, "x")));
   check(`a list with :root.dark and a bare .dark: still said (${partOf(css(":root { --x: 1 !important } :root.dark, .dark { --x: 3 }"), "x")})`, /in mode 'dark': on the root element/.test(partOf(css(":root { --x: 1 !important } :root.dark, .dark { --x: 3 }"), "x")));
+  const bareLines = css(":root { --x: 1 !important }\n:root.dark { --x: 2 }\n.dark { --x: 3 }");
+  check(`the note names the declaration a descendant with the class takes (${partOf(bareLines, "x")})`, /takes its own \(line 3\)/.test(partOf(bareLines, "x")));
   check("on :root itself, the same is not said", partOf(css(":root { --x: 1 !important } :root.dark { --x: 2 }"), "x") === "");
   const nModes = (n: number): string => ":root { --a: 1 }" + Array.from({ length: n }, (_v, i) => "[data-theme=\"m" + i + "\"] { --a: 2 }").join("");
   check(`${MAX_CSS_MODES} modes are read; one more is refused (${errOf(css(nModes(MAX_CSS_MODES)))})`, tables(css(nModes(MAX_CSS_MODES - 1)))[0]?.modes?.length === MAX_CSS_MODES
@@ -226,6 +233,10 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     && rowOf(css("@/**/layer base { :root { --x: 1 } } :root { --ok: 1 }"), "x") === undefined);
   const deepLayer = "@layer " + Array.from({ length: 3000 }, (_v, i) => "l" + i).join(".") + " { :root { --x: 1 } }";
   check(`a layer name nested past the depth bound is refused (${errOf(css(deepLayer))})`, /the layer at line 1 is nested more than 32 deep/.test(errOf(css(deepLayer))));
+  check("a layer first named under @container takes its place; an escaped '.' is part of a layer's name, at any length",
+    same(cascade("@container (min-width: 1px) { @layer a { :root { --x: #000 } } } @layer b { :root { --x: #00f } } @layer a { :root { --x: #f00 } }"), ["#0000ff"])
+    && same(cascade("@layer a\\.b, c; @layer c { :root { --x: #00f } } @layer a\\2e b { :root { --x: #f00 } }"), ["#0000ff"])
+    && rowOf(css("@layer a" + "\\.x".repeat(40) + " { :root { --x: 1 } }"), "x") !== undefined);
   check("!important in a layer wins over !important outside one", same(cascade("@layer a { :root { --x: #f00 !important } } :root { --x: #00f !important }"), ["#ff0000"]));
   const oneLine = css(":root, .light { --x: 0 } .light { --x: 1 } :root { --x: 2 } .dark { --x: 3 }");
   check(`ties go by place in the file, the same on one line or many (${JSON.stringify(rowOf(oneLine, "x"))})`, same(rowOf(oneLine, "x"), ["x", "number", 2, 3])
@@ -265,6 +276,8 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const escMode = css(":root { --a: 1 } [data-theme=\"\\64\nark\"] { --a: 2 }");
   check(`a quoted mode with a hex escape ended by a line feed (${JSON.stringify(tables(escMode)[0]?.modes)})`, same(tables(escMode)[0]?.modes, ["Default", "dark"]));
   check(`a long bad dimension is cut in its reason (${reasonOf(css(":root { --x: 1" + "q".repeat(90) + "; --ok: 1 }"), "x").length})`, reasonOf(css(":root { --x: 1" + "q".repeat(90) + "; --ok: 1 }"), "x").length < 200);
+  const longRef = reasonOf(css(":root { --w: \"{" + "a".repeat(300) + "}\"; --ok: 1 }"), "w"), longDur = reasonOf(css(":root { --d: 1" + "0".repeat(100) + "ms; --ok: 1 }"), "d");
+  check(`a long {reference} string and a long duration are cut in their reasons (${longRef.length}, ${longDur.length})`, /reads as a \{reference\}/.test(longRef) && longRef.length < 120 && /a duration/.test(longDur) && longDur.length < 100);
   check("1.px and two strings are not values", /several parts/.test(reasonOf(css(":root { --x: 1.px; --ok: 1 }"), "x")) && /several parts/.test(reasonOf(css(":root { --y: \"one\" \"two\"; --ok: 1 }"), "y")));
   check(`a comment in a selector joins it; a quoted mode keeps its spaces (${JSON.stringify(tables(sel).map((t) => t.modes))})`, same(tables(sel)[0]?.modes, ["Default", "dark", "dark  mode", "dark mode"]) && same(rowOf(sel, "a"), ["a", "number", 1, 2, 3, 4]));
   const crlf = css(":root {\r\n  --s: \"line\\\r\ncontinued\";\r\n  --n: 1;\r\n}\r\n");
@@ -288,6 +301,10 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const longStr = "a".repeat(300_000);
   const fat = ":root { --s: \"" + longStr + "\"; --n: 1 } .dark { --s: \"x\" }" + Array.from({ length: 38 }, (_v, i) => "[data-theme=\"m" + i + "\"] { --n: 2 }").join("");
   check(`a long string in many modes past the bytes a seed sends is refused (${errOf(css(fat)).slice(0, 140)})`, new RegExp("would take about \\d+ bytes of names and values as JSON .* more than the " + MAX_SEED_BYTES).test(errOf(css(fat))));
+  const exact = (ops: SeedResult["ops"]): boolean => seedBytes(ops) === Buffer.byteLength(JSON.stringify(ops), "utf8");
+  const mixed = res(css(":root { --a: \"é€😀\\1 \\a tab\\9 q\\\"\\\\\"; --b: var(--c); --c: #fff; --n: 1.5; --e: \"\\d800\" } .dark { --c: #000; --a: \"ok\" }"));
+  const dtcg = seedFromDtcg({ font: { $type: "typography", $value: { fontFamily: "Inter", fontSize: "16px", fontWeight: 400, lineHeight: 1.5, letterSpacing: "0px" } }, c: { $type: "color", $value: "#123456" }, al: { $type: "color", $value: "{c}" } });
+  check(`the seed byte count is JSON.stringify's, exactly: UTF-8, escapes, aliases, modes, styles (${seedBytes(mixed.ops)} vs ${Buffer.byteLength(JSON.stringify(mixed.ops))})`, exact(mixed.ops) && "ops" in dtcg && exact(dtcg.ops) && exact([]));
   const typedRing = ":root {" + Array.from({ length: 300 }, (_v, i) => "--c" + i + ": 1px;").join("") + " --ok: 1 } .dark {" + Array.from({ length: 300 }, (_v, i) => "--c" + i + ": var(--c" + ((i + 1) % 300) + ");").join("") + "}";
   check(`a loop of aliases in one mode only: its note bounded too (${reasonOf(css(typedRing), "c5").slice(0, 80)}…)`, /^its aliases loop: .*… \(300 in all\)/.test(reasonOf(css(typedRing), "c5")) && reasonOf(css(typedRing), "c5").length < 600);
   const proto = css(":root { --__proto__: #000; --constructor: var(--__proto__); --toString: 1px }");
@@ -333,7 +350,9 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dtcss-")));
   const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dtcss-out-")));
   const put = (name: string, content: string | Buffer): void => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), content); };
+  const resolved: string[] = [];
   const resolve = (p: string, what: string): string => {
+    resolved.push(p);
     const abs = path.resolve(dir, p);
     if (path.relative(dir, abs).startsWith("..")) throw new Error(what + " must stay inside the directory this server was started in");
     return abs;
@@ -369,6 +388,9 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     put("half1.css", half);
     put("half2.css", half);
     check("one such file is under the bytes a seed sends", "ops" in load([{ op: "seedTokens", file: "half1.css" }]));
+    resolved.length = 0;
+    const three = load([{ op: "seedTokens", file: "half1.css" }, { op: "seedTokens", file: "half2.css", collection: "B" }, { op: "seedTokens", file: "never.css", collection: "C" }]);
+    check(`the batch stops at the file that passes the bound: a later one is never opened (${JSON.stringify(resolved)})`, "error" in three && resolved.indexOf("never.css") < 0);
     check(`two together are refused: the bound is the batch's (${err(load([{ op: "seedTokens", file: "half1.css" }, { op: "seedTokens", file: "half2.css", collection: "B" }])).slice(0, 120)})`,
       new RegExp("^ops\\[1\\] \\(seedTokens\\): the batch's seedTokens tables would take about \\d+ bytes .*once half2\\.css is added \\(half1\\.css, half2\\.css\\), more than the " + MAX_SEED_BYTES).test(err(load([{ op: "seedTokens", file: "half1.css" }, { op: "seedTokens", file: "half2.css", collection: "B" }]))));
     put("empty.css", "/* nothing */");

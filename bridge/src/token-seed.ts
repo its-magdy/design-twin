@@ -48,7 +48,7 @@ import { cellProblem, MAX_TABLE_ROWS, type VariableTypeName } from "./create-spe
 import { formatHex, parseHexColor } from "./hex-color.ts";
 import { isUnknownArray } from "./json-util.ts";
 import { checkStyleSet, type EffectSpec, type SourceValue, type StyleSet } from "./source-spec.ts";
-import { cssDeclarations, cssTokenValue, cssWins, THEME_AXIS, type CssDecl, type CssValue } from "./css-tokens.ts";
+import { cssDeclarations, cssExcerpt, cssTokenValue, cssWins, THEME_AXIS, type CssDecl, type CssValue } from "./css-tokens.ts";
 
 /** A token that is not seeded (or, in `partly`, seeded only in part), and why. */
 export interface SeedUnmapped { token: string; reason: string }
@@ -83,12 +83,23 @@ export const MAX_SEED_WORK = 1_500_000;
 /** The most modes a CSS file gives one set of modes (its default counted): Figma's own most for a collection (a
  *  file's plan may allow fewer, and the plugin refuses those). More is refused before anything is built. */
 export const MAX_CSS_MODES = 40;
-/** The most characters a seed's tables may send (names, strings and aliases, a value once per mode it is in), and a
- *  batch's seeds together: a long string in many modes is sent once per mode. */
+/** The most UTF-8 bytes a seed's tables may take as JSON (a value once per mode it is in), and a batch's seeds
+ *  together: a long string in many modes is sent once per mode. */
 export const MAX_SEED_BYTES = 8 * 1024 * 1024;
-/** The mode a CSS file's base makes when no selector list names it, before it is shown as "Default". */
-const CSS_ROOT_MODE = "\0default";
-/** The UTF-8 bytes of `s` as a JSON string (its quotes and escapes counted), without making that string. */
+/** The UTF-8 bytes of `s` (as it is, no escapes). */
+function utf8Bytes(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) <= 0xdfff) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
+/** The UTF-8 bytes of `s` as a JSON string (its quotes and escapes counted, as JSON.stringify writes them), without
+ *  making that string. */
 function jsonStringBytes(s: string): number {
   let n = 2;
   for (let i = 0; i < s.length; i++) {
@@ -103,18 +114,22 @@ function jsonStringBytes(s: string): number {
   }
   return n;
 }
-/** The UTF-8 bytes a seed's tables take as JSON: every name, mode, value, alias and style, and the JSON around them. */
+/** The UTF-8 bytes of `JSON.stringify(ops)`, exactly, without making that string (a long value in many modes is
+ *  measured once): each table's other fields as JSON, then its rows. */
 export function seedBytes(ops: readonly SeedOp[]): number {
   const known = new Map<string, number>();
-  const str = (x: string): number => { let b = known.get(x); if (b === undefined) { b = jsonStringBytes(x); known.set(x, b); } return b; };
-  const any = (v: unknown): number => (typeof v === "string" ? str(v) : jsonStringBytes(JSON.stringify(v) ?? "null") - 2);
-  let n = 2;
+  const cell = (c: unknown): number => {
+    if (typeof c !== "string") return utf8Bytes(JSON.stringify(c) ?? "null");
+    let b = known.get(c);
+    if (b === undefined) { b = jsonStringBytes(c); known.set(c, b); }
+    return b;
+  };
+  let n = 2 + Math.max(0, ops.length - 1);
   for (const o of ops) {
-    n += 40;
-    if (o.op !== "createVariables") { n += any(o.styles); continue; }
-    n += str(o.collection);
-    for (const m of o.modes ?? []) n += 1 + str(m);
-    for (const r of o.variables) { n += 3; for (const c of r) n += 1 + any(c); }
+    if (o.op !== "createVariables") { n += utf8Bytes(JSON.stringify(o)); continue; }
+    // The op with no rows, then the rows inside its `[]`: each `[cell,cell]`, with commas between.
+    n += utf8Bytes(JSON.stringify({ ...o, variables: [] })) + Math.max(0, o.variables.length - 1);
+    for (const r of o.variables) { n += 2 + Math.max(0, r.length - 1); for (const c of r) n += cell(c); }
   }
   return n;
 }
@@ -1139,6 +1154,15 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     for (const a of list) if (!best || cssWins(a.d, a.spec, best.d, best.spec)) best = a;
     return best;
   };
+  /** Each value read once (a value many tokens or modes repeat is one entry). */
+  const valueCache = new Map<string, CssValue>();
+  const valueOf = (raw: string): CssValue => {
+    let v = valueCache.get(raw);
+    if (v === undefined) { v = cssTokenValue(raw); valueCache.set(raw, v); }
+    return v;
+  };
+  /** Two declarations that seed the same (`1.0` and `1`, `#fff` and `white`). */
+  const sameValue = (a: At, b: At): boolean => a.d.value === b.d.value || JSON.stringify(valueOf(a.d.value)) === JSON.stringify(valueOf(b.d.value));
   /** The base declarations as they weigh on an element in set `axis`'s default mode named with :root. */
   const asNamed = (root: readonly RootAt[], axis: string): At[] => root.map((a) => ({ d: a.d, spec: Math.max(a.spec, a.named?.get(axis) ?? 0), bare: false }));
   /** Every declaration of one name, by where it sets its value. */
@@ -1171,37 +1195,40 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     axisOf.set(n.name, first);
     for (const o of others) g.part(n.name, "it is also set under " + axisLabel(o) + " (" + [...(n.axes.get(o)?.keys() ?? [])].map((m) => "'" + m + "'").join(", ") + "); a token has one set of modes, and its first, " + axisLabel(first) + ", is seeded", true);
   }
-  // A token no mode changes, but whose value in a default mode named with :root (`:root, :root.light { … }`) is not
-  // its plain :root one: it is in that set of modes too, its other modes taking the plain :root value.
+  // A default mode named with :root (`:root, :root.light { … }`) can change a token by its specificity alone. Such a
+  // token no theme selector sets is in that set of modes (its other modes take the plain :root value); when the set has
+  // no other mode, the base is that default mode's value. Only the sets each token's own lists name are weighed, and
+  // that work is bounded with the rest.
+  /** The set of modes whose named default seeds a base-only token's value (no other mode in it). */
+  const baseNamed = new Map<string, string>();
+  let weighed = 0;
   for (const n of byName.values()) {
-    if (axisOf.has(n.name) || !n.root.some((a) => a.named !== null)) continue;
+    const axes = new Set<string>();
+    for (const a of n.root) if (a.named) for (const ax of a.named.keys()) axes.add(ax);
+    if (!axes.size) continue;
+    weighed += n.root.length * axes.size;
+    if (weighed > MAX_SEED_WORK) return { error: source + " would weigh more than " + MAX_SEED_WORK + " declarations against the default modes its :root selector lists name: split it into smaller files" };
     const plain = pick(n.root);
-    for (const [axis] of rootNames) {
-      if (!axisModes.has(axis)) continue;
-      const there = pick(asNamed(n.root, axis));
-      if (there && plain && there.d.value !== plain.d.value) { axisOf.set(n.name, axis); break; }
-    }
+    const changed = [...axes].filter((ax) => { const there = pick(asNamed(n.root, ax)); return there !== undefined && plain !== undefined && !sameValue(there, plain); });
+    const own = axisOf.get(n.name);
+    const chosen = own ?? changed.find((ax) => axisModes.has(ax)) ?? changed[0];
+    if (chosen === undefined) continue;
+    if (own === undefined) { if (axisModes.has(chosen)) axisOf.set(n.name, chosen); else baseNamed.set(n.name, chosen); }
+    for (const ax of changed) if (ax !== chosen) g.part(n.name, "its value in the default mode '" + String(rootNames.get(ax)) + "' that :root names for " + axisLabel(ax) + " differs too; a token has one set of modes, and " + axisLabel(chosen) + " is seeded", true);
   }
   // Each set of modes' modes, the base first: named by the selector list that named it with :root, else "Default".
   const modesOf = new Map<string, string[]>();
   const rootModeOf = new Map<string, string>();
-  /** How a mode is shown, where it is not its name in the file: the base made here is "Default" (always, so that a
-   *  file's later mode named Default does not take its place in a collection seeded before), and a file's mode named
-   *  Default is "Default 2". */
-  const shownAs = new Map<string, Map<string, string>>();
   for (const [axis, modes] of axisModes) {
     const named = rootNames.get(axis);
     if (named === undefined && ![...byName.values()].some((n) => axisOf.get(n.name) === axis && n.root.length)) { modesOf.set(axis, modes.slice()); continue; }
-    const rootMode = named ?? CSS_ROOT_MODE;
+    // The base is "Default" whatever modes the file has, so that a collection seeded before keeps its default mode: a
+    // file mode of that name is refused rather than renamed (a renamed mode would move when the file changes).
+    if (named === undefined && modes.indexOf("Default") >= 0) return { error: source + " sets a mode named 'Default' under " + axisLabel(axis) + ", the name of the base (:root) mode: rename it, or name the base with a selector list (:root, [data-theme=\"light\"])" };
+    const rootMode = named ?? "Default";
     rootModeOf.set(axis, rootMode);
     modesOf.set(axis, [rootMode, ...modes.filter((m) => m !== rootMode)]);
-    if (named === undefined) {
-      const shown = new Map<string, string>([[CSS_ROOT_MODE, "Default"]]);
-      if (modes.indexOf("Default") >= 0) { let alt = "Default 2"; for (let c = 3; modes.indexOf(alt) >= 0; c++) alt = "Default " + c; shown.set("Default", alt); }
-      shownAs.set(axis, shown);
-    }
   }
-  const showMode = (axis: string | null, m: string): string => (axis === null ? m : shownAs.get(axis)?.get(m) ?? m);
   for (const [axis, modes] of modesOf) {
     if (modes.length > MAX_CSS_MODES) return { error: source + " gives " + axisLabel(axis) + " " + modes.length + " modes (the default counted), and a Figma collection holds at most " + MAX_CSS_MODES + " (fewer on some plans): split it into smaller files" };
   }
@@ -1230,20 +1257,13 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   const made = new Map<string | null, Coll>();
   const collOf = (k: string | null) => (): Coll => {
     let c = made.get(k);
-    if (!c) { c = g.coll(collName.get(k) ?? base, k === null ? [] : (modesOf.get(k) ?? []).map((m) => showMode(k, m))); made.set(k, c); }
+    if (!c) { c = g.coll(collName.get(k) ?? base, k === null ? [] : modesOf.get(k) ?? []); made.set(k, c); }
     return c;
   };
   /** Said when a list sets more than one value: the cascade's pick is seeded. */
   const noteRepeats = (n: string, list: readonly At[], where: string): void => {
     const best = pick(list);
     if (best && list.some((a) => a.d.value !== best.d.value)) g.part(n, "it is set " + list.length + " times in " + where + " with different values; the one the cascade picks (line " + best.d.line + ") is seeded");
-  };
-  /** Each value read once (a value many tokens or modes repeat is one entry). */
-  const valueCache = new Map<string, CssValue>();
-  const valueOf = (raw: string): CssValue => {
-    let v = valueCache.get(raw);
-    if (v === undefined) { v = cssTokenValue(raw); valueCache.set(raw, v); }
-    return v;
   };
   const NAME_BAD = /[.{}]/;
   /** A value's kind for the check that every mode holds the same one (a px value and a bare number are both numbers). */
@@ -1264,9 +1284,9 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     // gives that mode).
     const rootBest = pick(n.root);
     const perMode = modes.map((m) => {
-      if (m === null) return { mode: null, at: rootBest };
+      if (m === null) { const ax = baseNamed.get(n.name); return { mode: null, at: ax === undefined ? rootBest : pick(asNamed(n.root, ax)) }; }
       const mine = own(m);
-      const shown = showMode(k, m);
+      const shown = m;
       let rootWin = rootBest;
       if (m === rootMode && k !== null) {
         const asMode = asNamed(n.root, k);
@@ -1277,12 +1297,13 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
       const at = pick([...(rootWin ? [rootWin] : []), ...(mineBest ? [mineBest] : [])]);
       // A bare `.dark` is read as on the root element, where the base's declaration wins here; on an element inside
       // the root, the mode's own declaration is that element's, and wins.
-      if (at !== undefined && at === rootWin && mineBest && mine.some((a) => a.bare)) g.part(n.name, "in mode '" + shown + "': on the root element its base value (line " + at.d.line + ") wins over the mode's (line " + mineBest.d.line + ") and is seeded; where the mode's selector is on an element inside the root, that element takes the mode's");
+      const bareBest = pick(mine.filter((a) => a.bare));
+      if (at !== undefined && at === rootWin && bareBest && !sameValue(bareBest, at)) g.part(n.name, "in mode '" + shown + "': on the root element its base value (line " + at.d.line + ") wins and is seeded; where the mode's selector is on an element inside the root, that element takes its own (line " + bareBest.d.line + ")");
       return { mode: shown, at };
     });
     const missing = perMode.find((p) => p.at === undefined);
     if (missing) {
-      g.unmapped.push({ token: n.name, reason: "it has no value in mode '" + String(missing.mode) + "': it is not set in :root, only under " + axisLabel(k ?? "") + " (" + [...(n.axes.get(k ?? "")?.keys() ?? [])].map((m) => "'" + showMode(k, m) + "'").join(", ") + ")" });
+      g.unmapped.push({ token: n.name, reason: "it has no value in mode '" + String(missing.mode) + "': it is not set in :root, only under " + axisLabel(k ?? "") + " (" + [...(n.axes.get(k ?? "")?.keys() ?? [])].map((m) => "'" + m + "'").join(", ") + ")" });
       g.known.add(n.name);
       continue;
     }
@@ -1298,7 +1319,7 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
         if (NAME_BAD.test(v.alias) || !v.alias.trim()) { bad = at + "its var() names '--" + v.alias + "', which is not seeded (a name with '.', '{' or '}')"; break; }
         values.push({ value: "{" + v.alias + "}", opacity: undefined, ...mode });
       } else {
-        if (v.type === "string" && typeof v.value === "string" && ALIAS_RE.test(v.value.trim())) { bad = at + "a string that reads as a {reference}: " + v.value; break; }
+        if (v.type === "string" && typeof v.value === "string" && ALIAS_RE.test(v.value.trim())) { bad = at + "a string that reads as a {reference}: " + cssExcerpt(v.value); break; }
         types.push({ type: v.type, mode: p.mode });
         values.push({ value: v.value, opacity: undefined, ...mode });
       }

@@ -125,6 +125,9 @@ const SCHEME_MEDIA = /^@media\s*\(\s*prefers-color-scheme\s*:\s*([A-Za-z-]+)\s*\
 const SCHEMES = new Set(["light", "dark"]);
 /** At-rules whose body is rules, read as not holding tokens: a custom property in them is listed with where it was. */
 const SKIPPED_AT = new Set(["media", "supports", "container", "scope", "document", "starting-style", "-moz-document"]);
+/** Of those, the conditions on the whole page (not on an element): a layer first named under one that is not read
+ *  takes no place in the order. A layer under @container or @scope takes its place wherever it is named. */
+const PAGE_CONDITIONS = new Set(["media", "supports", "document", "-moz-document"]);
 
 /** Where `sel` sets its custom properties: the base (root), a mode of a set of modes, or null (not read). */
 function selectorTarget(sel: string): { root: true; spec: number } | { axis: string; mode: string; spec: number; bare: boolean } | null {
@@ -189,7 +192,17 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
     return key;
   };
   /** A layer name's parts (`a.b` is b inside a), their escapes read (`\61` is `a`). */
-  const layerPath = (name: string): string[] => name.split(".").map((x) => cssUnescape(x.trim()));
+  const layerPath = (name: string): string[] => {
+    // Each part is a CSS name read through its escapes (an escaped `.` is part of the name, not a separator).
+    const t = name.trim(), parts: string[] = [];
+    for (let i = 0; ;) {
+      const e = cssNameEnd(t, i);
+      parts.push(cssUnescape(t.slice(i, e)));
+      if (t.charAt(e) !== ".") break;
+      i = e + 1;
+    }
+    return parts;
+  };
   let anonymous = 0;
   const rootNames = new Map<string, string>();
   const breaks: number[] = [];
@@ -310,10 +323,13 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
     return out.trim();
   };
   /** `layer`: the path of the cascade layer the rules are in (empty: no layer). */
-  type Ctx = ({ kind: "plain" } | { kind: "scheme"; mode: string } | { kind: "skip"; where: string }) & { layer: readonly string[] };
+  /** `noLayers`: under a page condition that is not read (PAGE_CONDITIONS), where no layer takes its place. A layer
+   *  first named under @media (prefers-color-scheme) is ranked as if it applied in every mode. */
+  type Ctx = ({ kind: "plain" } | { kind: "scheme"; mode: string } | { kind: "skip"; where: string; noLayers: boolean }) & { layer: readonly string[] };
+  const noLayers = (ctx: Ctx): boolean => ctx.kind === "skip" && ctx.noLayers;
   /** A context's layer key. Under a condition that is not read (`skip`) no layer is named: a layer first named under
    *  `@media print` takes its place only where that applies, and the declarations there are not seeded anyway. */
-  const rankOf = (ctx: Ctx, at: number): readonly number[] => (ctx.kind === "skip" ? [OWN_LAYER] : layerKey(ctx.layer, at));
+  const rankOf = (ctx: Ctx, at: number): readonly number[] => (noLayers(ctx) ? [OWN_LAYER] : layerKey(ctx.layer, at));
   /** The declarations of a block at [i, end): each custom property, set at `target` (null: listed as `skipped`). */
   let depth = 0;
   /** One block deeper; past MAX_CSS_DEPTH the file is refused (each level is scanned once more). */
@@ -356,7 +372,7 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
       if (ch === ";") {
         // `@layer a, b;` names layers (and so ranks them) before their blocks come; @import, @charset pass by.
         const st = squash(text(k, j, true));
-        if (ctx.kind !== "skip" && /^@layer\s/i.test(st)) for (const n of st.slice(6).split(",")) if (n.trim()) layerKey([...ctx.layer, ...layerPath(n)], k);
+        if (!noLayers(ctx) && /^@layer\s/i.test(st)) for (const n of st.slice(6).split(",")) if (n.trim()) layerKey([...ctx.layer, ...layerPath(n)], k);
         k = j + 1;
         continue;
       }
@@ -367,7 +383,7 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
         const name = (/^@([\w-]+)/.exec(prelude)?.[1] ?? "").toLowerCase();
         if (name === "layer") {
           const own = prelude.slice(6).trim();
-          if (ctx.kind === "skip") { readRules(j + 1, close, ctx); continue; }
+          if (noLayers(ctx)) { readRules(j + 1, close, ctx); continue; }
           const path = [...ctx.layer, ...(own ? layerPath(own) : ["\0anonymous " + ++anonymous])];
           layerKey(path, j);
           readRules(j + 1, close, { ...ctx, layer: path });
@@ -375,7 +391,7 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
         }
         if (name === "theme") {
           // Tailwind puts @theme in `@layer theme`: an unlayered :root wins over it.
-          const layer = ctx.kind === "skip" ? [OWN_LAYER] : layerKey([...ctx.layer, "theme"], j);
+          const layer = noLayers(ctx) ? [OWN_LAYER] : layerKey([...ctx.layer, "theme"], j);
           if (ctx.kind === "plain") readDecls(j + 1, close, { root: true, rootSpec: 100, modes: [] }, null, layer);
           else readDecls(j + 1, close, null, ctx.kind === "skip" ? ctx.where : prelude + " inside @media (prefers-color-scheme)", layer);
           continue;
@@ -385,7 +401,7 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
           const mode = m?.[1]?.toLowerCase();
           if (mode !== undefined && SCHEMES.has(mode)) { readRules(j + 1, close, { kind: "scheme", mode, layer: ctx.layer }); continue; }
         }
-        if (SKIPPED_AT.has(name)) { readRules(j + 1, close, { kind: "skip", where: ctx.kind === "skip" ? ctx.where : prelude, layer: ctx.layer }); continue; }
+        if (SKIPPED_AT.has(name)) { readRules(j + 1, close, { kind: "skip", where: ctx.kind === "skip" ? ctx.where : prelude, noLayers: noLayers(ctx) || PAGE_CONDITIONS.has(name), layer: ctx.layer }); continue; }
         continue; // @font-face, @keyframes, @property, @page, …: no tokens
       }
       if (ctx.kind === "skip") { readDecls(j + 1, close, null, ctx.where, rankOf(ctx, j)); continue; }
@@ -438,7 +454,9 @@ const NUM_RE = new RegExp("^" + NUM + "$");
 const DIM_RE = new RegExp("^(" + NUM + ")([A-Za-z%]+)$");
 const WORDS_RE = /^-?[A-Za-z_][\w-]*(?:\s+-?[A-Za-z_][\w-]*)*$/;
 const CSS_WIDE = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
-const shown = (s: string): string => (s.length > 60 ? s.slice(0, 57) + "…" : s);
+/** A piece of the file as a reason quotes it: at most 60 characters. */
+export const cssExcerpt = (s: string): string => (s.length > 60 ? s.slice(0, 57) + "…" : s);
+const shown = cssExcerpt;
 
 /** The CSS named colours (CSS Color 4), by name: their sRGB hex. */
 const NAMED = new Map<string, string>(("aliceblue:f0f8ff antiquewhite:faebd7 aqua:00ffff aquamarine:7fffd4 azure:f0ffff beige:f5f5dc bisque:ffe4c4 " +
