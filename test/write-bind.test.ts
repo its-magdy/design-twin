@@ -4,7 +4,7 @@
 //   bun test/write-bind.test.ts
 import { check, report } from "./assert.ts";
 import { treeWorld } from "./harness/writes.ts";
-import type { FakeNode, FakeVariable } from "./fake-figma.ts";
+import { MIXED, type FakeNode, type FakeVariable } from "./fake-figma.ts";
 import { bindCounts, bindSpec, canonicalHex, textStyleEntry, type BindEffectStyle, type BindPaintStyle, type BindTable, type BindVariable } from "../bridge/src/bind-values.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import type { EffectSpec, TreeNodeSpec } from "../bridge/src/tree-spec.ts";
@@ -535,6 +535,23 @@ void (async () => {
     w10.trap.clear();
     check(`a keyed update of a frame's spread, then the batch fails: the spread is put back, clipping and fill kept (${s2.error?.split("\n")[0]})`,
       s1.ok && spreadOf(spRoot()) === 2 && !s2.ok && spRoot()?.clipsContent === true && hexOf(spRoot()?.fills) !== "[]");
+    // a text coloured run by run by hand, then linked to a paint style by a re-send of a batch that fails: its runs come back
+    const w11 = await treeWorld({ rich: true });
+    const pa11 = ps("S:pa,", "Paint/A", "#2563eb");
+    w11.scene.localStyles.paint.push(pa11);
+    w11.scene.styles["S:pa,"] = pa11;
+    const textKeyed = (styles?: Record<string, string>) => ({ op: "createTree", tree: { name: "TK", key: "k:text-runs", children: [{ name: "Words", text: "Hello", font: { color: "#111111" }, ...(styles ? { styles } : {}) }] } });
+    const t1: WriteResult = await w11.api.applyWrites([textKeyed()]);
+    const words = (): FakeNode | undefined => w11.alive().find((n) => n.name === "Words");
+    const setRange = words()?.setRangeFills as ((s: number, e: number, v: unknown) => void) | undefined;
+    if (setRange) setRange(0, 2, [{ type: "SOLID", color: { r: 1, g: 0, b: 0 }, opacity: 1, visible: true, blendMode: "NORMAL" }]); // the designer colours "He" red
+    const segs = (): string => JSON.stringify((words()?.getStyledTextSegments as ((f: string[]) => unknown[]) | undefined)?.(["fills"]));
+    const before11 = segs();
+    w11.trap.add("clipsContent");
+    const t2: WriteResult = await w11.api.applyWrites([textKeyed({ fill: "Paint/A" }), { op: "createTree", tree: { name: "Bad", clip: true } }]);
+    w11.trap.clear();
+    check(`a text coloured run by run, linked to a paint style by a re-send that then fails: the runs' colours and no style come back (${t2.error?.split("\n")[0]})`,
+      t1.ok && setRange !== undefined && words()?.fills === MIXED && !t2.ok && segs() === before11 && !words()?.fillStyleId);
     // without bind nothing binds (the op is as before)
     const r3: WriteResult = await w2.api.applyWrites([{ op: "createTree", tree: { ...spec2, name: "Three" } }]);
     check("without bind: nothing is bound, the reply as before (`unbound`, no `bind`)", r3.ok && r3.applied[0]?.bind === undefined && r3.applied[0]?.unbound === 4);

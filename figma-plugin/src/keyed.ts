@@ -34,7 +34,8 @@ import { checkTree } from "../../bridge/src/tree-check.ts";
 import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type Plan } from "../../bridge/src/tree-diff.ts";
 import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { ID_DATA, keyBuilt, ownership, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
-import { applyPatch, resolvePatchNode, type PatchTarget } from "./patch";
+import { applyPatch, keepText, resolvePatchNode, type PatchTarget, type Restore } from "./patch";
+import { setFills, setStrokes } from "./util";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, existingComponent, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
@@ -497,12 +498,16 @@ async function setLink(n: Looks, k: "fill" | "stroke" | "effect", id: string): P
  * A kept node's effects and paint and effect style links, as they are before the update touches it (taken before its patch,
  * so it is put back last, once the patch's own put-back has brought back the fills and clipping a shadow's spread needs):
  * each part is put back as it was — the style it was linked to, or, with none, its own paints or effects. Consent is
- * checked after every await of the put-back.
+ * checked after every await of the put-back. A text whose paints or paint styles differ run by run, about to be linked
+ * to a paint style, is kept run by run too (keepText; no patch of it may run to keep them) and put back after the links.
  */
-function keepLooks(n: SceneNode, changes: Change[]): void {
+async function keepLooks(n: SceneNode, extras: readonly ExtraField[], changes: Change[]): Promise<void> {
   const node = asLooks(n);
   if (!node) return;
   const fills: unknown = node.fills;
+  const fillStyle: unknown = node.fillStyleId;
+  const runs: Restore | null = n.type === "TEXT" && extras.indexOf("linkFill") >= 0 && (fills === figma.mixed || fillStyle === figma.mixed)
+    ? await keepText(n, () => stillInDocument(n)) : null;
   const was = { fills, strokes: node.strokes, effects: node.effects, fill: styleIdOf(node, "fill"), stroke: styleIdOf(node, "stroke"), effect: styleIdOf(node, "effect") };
   changes.push({
     applied: { id: n.id },
@@ -520,13 +525,15 @@ function keepLooks(n: SceneNode, changes: Change[]): void {
         }
         if (id) continue; // the style it was linked to shows what it showed
         if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
-        // Its own values (a text's paints that differ run by run are its runs', put back by its patch: left alone).
-        // Assigned only when they differ (assigning a bound paint again can reset its opacity: write-plane notes).
+        // Its own values (a text's paints that differ run by run are its runs': put back by `runs` below, or by its patch).
+        // Assigned only when they differ, through setFills / setStrokes (assigning a bound paint can reset its opacity:
+        // they set it again).
         const same = (x: unknown, y: unknown): boolean => JSON.stringify(x) === JSON.stringify(y);
-        if (k === "fill" && was.fills !== figma.mixed && Array.isArray(was.fills) && !same(node.fills, was.fills)) node.fills = was.fills;
-        else if (k === "stroke" && !same(node.strokes, was.strokes)) node.strokes = was.strokes;
+        if (k === "fill" && was.fills !== figma.mixed && Array.isArray(was.fills) && !same(node.fills, was.fills)) setFills(node, (was.fills as Paint[]).slice());
+        else if (k === "stroke" && !same(node.strokes, was.strokes)) setStrokes(node, was.strokes.slice());
         else if (k === "effect" && !same(node.effects, was.effects)) node.effects = was.effects;
       }
+      if (runs) { stillToRestore(n); await runs(allowed); }
     },
   });
 }
@@ -632,7 +639,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const [i, up] of plan.updates.entries()) {
     const p = u.patches.get(i);
     stillInDocument(up.ref);
-    if (lookFields(up.extras)) keepLooks(up.ref, changes);
+    if (lookFields(up.extras)) { await keepLooks(up.ref, up.extras, changes); stillInDocument(up.ref); }
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, PLACE_FIELDS, t.refs.variables, changes); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
     if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); }

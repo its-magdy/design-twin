@@ -13475,10 +13475,12 @@
     else if (k === "stroke") await n.setStrokeStyleIdAsync(id);
     else await n.setEffectStyleIdAsync(id);
   }
-  function keepLooks(n, changes) {
+  async function keepLooks(n, extras, changes) {
     const node = asLooks(n);
     if (!node) return;
     const fills = node.fills;
+    const fillStyle = node.fillStyleId;
+    const runs = n.type === "TEXT" && extras.indexOf("linkFill") >= 0 && (fills === figma.mixed || fillStyle === figma.mixed) ? await keepText(n, () => stillInDocument(n)) : null;
     const was = { fills, strokes: node.strokes, effects: node.effects, fill: styleIdOf(node, "fill"), stroke: styleIdOf(node, "stroke"), effect: styleIdOf(node, "effect") };
     changes.push({
       applied: { id: n.id },
@@ -13497,9 +13499,13 @@
           if (id) continue;
           if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
           const same3 = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-          if (k === "fill" && was.fills !== figma.mixed && Array.isArray(was.fills) && !same3(node.fills, was.fills)) node.fills = was.fills;
-          else if (k === "stroke" && !same3(node.strokes, was.strokes)) node.strokes = was.strokes;
+          if (k === "fill" && was.fills !== figma.mixed && Array.isArray(was.fills) && !same3(node.fills, was.fills)) setFills(node, was.fills.slice());
+          else if (k === "stroke" && !same3(node.strokes, was.strokes)) setStrokes(node, was.strokes.slice());
           else if (k === "effect" && !same3(node.effects, was.effects)) node.effects = was.effects;
+        }
+        if (runs) {
+          stillToRestore(n);
+          await runs(allowed2);
         }
       }
     });
@@ -13592,7 +13598,10 @@
     for (const [i, up] of plan.updates.entries()) {
       const p = u.patches.get(i);
       stillInDocument(up.ref);
-      if (lookFields(up.extras)) keepLooks(up.ref, changes);
+      if (lookFields(up.extras)) {
+        await keepLooks(up.ref, up.extras, changes);
+        stillInDocument(up.ref);
+      }
       if (up.extras.length) {
         consent2();
         applyExtras(up.ref, up.spec, up.extras, PLACE_FIELDS, t.refs.variables, changes);
