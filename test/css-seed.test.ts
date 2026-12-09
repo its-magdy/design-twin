@@ -53,7 +53,7 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
 
   const val = (v: string): unknown => { const r = cssTokenValue(v); return "bad" in r ? "bad" : "alias" in r ? { alias: r.alias } : [r.type, r.value]; };
   check("px, rem and em are dimensions; a bare number a number; a negative and a 0", same(["12px", "1.5rem", "2em", "-4px", "0", "1.5", "600"].map(val),
-    [["dimension", "12px"], ["dimension", "1.5rem"], ["dimension", "2em"], ["dimension", "-4px"], ["number", 0], ["number", 1.5], ["number", 600]]));
+    [["dimension", { value: 12, unit: "px" }], ["dimension", { value: 1.5, unit: "rem" }], ["dimension", { value: 2, unit: "em" }], ["dimension", { value: -4, unit: "px" }], ["number", 0], ["number", 1.5], ["number", 600]]));
   check("a quoted string, words, a font stack (its first family), an escaped quote", same(['"Inter"', "Inter", "Open Sans", "'Fira Code', ui-monospace, monospace", '"a \\"b\\""', "bold"].map(val),
     [["string", "Inter"], ["string", "Inter"], ["string", "Open Sans"], ["string", "Fira Code"], ["string", 'a "b"'], ["string", "bold"]]));
   const stack = cssTokenValue('"Inter", system-ui, sans-serif');
@@ -183,15 +183,30 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   check(`an alias chain is typed by where it ends (${JSON.stringify(res(a))})`, clean(a) && same(rowOf(a, "link"), ["link", "color", { aliasOf: "brand" }]) && same(rowOf(a, "pad-lg"), ["pad-lg", "number", { aliasOf: "pad" }]));
   check("an alias to no token: not seeded, with why", /its alias \{nowhere\} names no token here/.test(reasonOf(a, "missing")));
   check("an alias to a token that is not seeded: not seeded, with why", /names a token that is not seeded/.test(reasonOf(a, "uses-calc")) && /calc\(\) value/.test(reasonOf(a, "calc")));
-  check(`an alias of itself and a loop: not seeded, said as such (${reasonOf(a, "self")}; ${reasonOf(a, "x")})`, reasonOf(a, "self") === "it aliases itself" && reasonOf(a, "x") === "its aliases loop: 'x' → 'y' → 'x'" && reasonOf(a, "y") === "its aliases loop: 'y' → 'x' → 'y'");
-  check(`a mode of another type: not seeded (${reasonOf(a, "wrong")}; ${reasonOf(a, "mixed")})`, /not a colour/.test(reasonOf(a, "wrong")) && /names a color token, and it is a number one/.test(reasonOf(a, "mixed")));
+  check(`an alias of itself and a loop: not seeded, said as such (${reasonOf(a, "self")}; ${reasonOf(a, "x")})`, reasonOf(a, "self") === "it aliases itself" && reasonOf(a, "x") === "its aliases loop: 'x' → 'y' → 'x'" && reasonOf(a, "y") === "its aliases loop: 'x' → 'y' → 'x'");
+  check(`a mode of another type: not seeded (${reasonOf(a, "wrong")}; ${reasonOf(a, "mixed")})`, /its modes hold different kinds of value: 'Default' a color, 'dark' a dimension/.test(reasonOf(a, "wrong")) && /names a color token, and it is a number one/.test(reasonOf(a, "mixed")));
   check("a fallback: the alias seeded, the fallback said", same(rowOf(a, "fallback"), ["fallback", "color", { aliasOf: "blue" }]) && /fallback \(#000\) is not seeded/.test(partOf(a, "fallback")));
   check("a name with '.': not seeded, and an alias to it says why", /a name with '\.'/.test(reasonOf(a, "bad.name")) && /names '--bad\.name', which is not seeded/.test(reasonOf(a, "to-bad")));
   check("a string that would read as a {reference} is not seeded", /reads as a \{reference\}/.test(reasonOf(a, "weird")));
 
   const dup = css(`:root { --a: #000; --a: #fff; --b: 1px; --b: 1px } :root { --a: #eee }`);
-  check(`a name set twice with different values: the last (the cascade's), and said (${partOf(dup, "a")})`, same(rowOf(dup, "a"), ["a", "color", "#eeeeee"]) && /set 3 times in :root with different values; the last \(line 1\) is seeded/.test(partOf(dup, "a"))
+  check(`a name set twice with different values: the last (the cascade's), and said (${partOf(dup, "a")})`, same(rowOf(dup, "a"), ["a", "color", "#eeeeee"]) && /set 3 times in :root with different values; the one the cascade picks \(line 1\) is seeded/.test(partOf(dup, "a"))
     && same(rowOf(dup, "b"), ["b", "number", 1]) && partOf(dup, "b") === "");
+  // The cascade, not the place alone (review findings): !important, specificity (:root over html), layers, ties by order.
+  const cascade = (text: string): unknown => rowOf(css(text + " :root { --ok: 1 }"), "x")?.slice(2);
+  check("!important wins over a later declaration", same(cascade(":root { --x: #f00 !important; --x: #00f }"), ["#ff0000"]));
+  check(":root (a pseudo-class) wins over a later html (an element)", same(cascade(":root { --x: #f00 } html { --x: #00f }"), ["#ff0000"]));
+  check("an unlayered :root wins over a later layered one; a later layer over an earlier one; @layer a, b; ranks first",
+    same(cascade(":root { --x: #f00 } @layer base { :root { --x: #00f } }"), ["#ff0000"]) && same(cascade("@layer a { :root { --x: #f00 } } @layer b { :root { --x: #00f } }"), ["#0000ff"])
+    && same(cascade("@layer b, a; @layer a { :root { --x: #f00 } } @layer b { :root { --x: #00f } }"), ["#ff0000"]) && same(cascade("@theme { --x: #f00 } :root { --x: #00f }"), ["#0000ff"]));
+  check("!important in a layer wins over !important outside one", same(cascade("@layer a { :root { --x: #f00 !important } } :root { --x: #00f !important }"), ["#ff0000"]));
+  const oneLine = css(":root, .light { --x: 0 } .light { --x: 1 } :root { --x: 2 } .dark { --x: 3 }");
+  check(`ties go by place in the file, the same on one line or many (${JSON.stringify(rowOf(oneLine, "x"))})`, same(rowOf(oneLine, "x"), ["x", "number", 2, 3])
+    && same(rowOf(css(":root, .light { --x: 0 }\n.light { --x: 1 }\n:root { --x: 2 }\n.dark { --x: 3 }"), "x"), ["x", "number", 2, 3]));
+  const lowTheme = css(":root { --ok: 1 } [data-theme=\"dark\"] { --x: #000 } :root { --x: #fff }");
+  check("a theme block the base outranks later: the mode takes the base's value, as the browser would", same(rowOf(lowTheme, "x"), ["x", "color", "#ffffff", "#ffffff"]));
+  const kinds = css(":root { --a: 4px; --b: bright; --ok: 1 } .dark { --a: \"12px\"; --b: red }");
+  check(`modes of different kinds are not seeded, with why (${reasonOf(kinds, "a")}; ${reasonOf(kinds, "b")})`, /'Default' a dimension, 'dark' a string/.test(reasonOf(kinds, "a")) && /'Default' a string, 'dark' a color/.test(reasonOf(kinds, "b")));
   const dupMode = css(`:root { --a: 1px } [data-theme="dark"] { --a: 2px } .dark { --a: 3px }`);
   check("set twice in one mode: the last, and said", same(rowOf(dupMode, "a"), ["a", "number", 1, 3]) && /set 2 times in mode 'dark'/.test(partOf(dupMode, "a")));
 
@@ -205,6 +220,28 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const zero = css(`:root { --a: 0 } [data-theme="dark"] { --a: 4px }`);
   check("a 0 and a px value in two modes: one number variable", same(rowOf(zero, "a"), ["a", "number", 0, 4]));
 
+  const varShapes = css(":root { --x: red; --\\61 bc: blue; --short: var(--x, blue) solid var(--x); --esc: var(--\\61 bc); --label: \"var(--x)\"; --shape: { --inner: 1 }; --ok: 2 }");
+  check(`var(): a shorthand that starts with one is not an alias; an escaped name is read (${JSON.stringify([reasonOf(varShapes, "short"), rowOf(varShapes, "esc")])})`,
+    /mixes var\(\) with more/.test(reasonOf(varShapes, "short")) && same(rowOf(varShapes, "esc"), ["esc", "color", { aliasOf: "abc" }]));
+  check("a quoted string with var( in it is a string", same(rowOf(varShapes, "label"), ["label", "string", "var(--x)"]));
+  check(`a value that is a {} block is listed under its own name, not its insides (${reasonOf(varShapes, "shape")})`, /a \{\} block/.test(reasonOf(varShapes, "shape")) && reasonOf(varShapes, "inner") === "" && rowOf(varShapes, "ok") !== undefined);
+  const sel = css(":root { --a: 1 } :root/**/.dark { --a: 2 } [data-theme=\"dark  mode\"] { --a: 3 } [data-theme=\"dark mode\"] { --a: 4 }");
+  check(`a comment in a selector joins it; a quoted mode keeps its spaces (${JSON.stringify(tables(sel).map((t) => t.modes))})`, same(tables(sel)[0]?.modes, ["Default", "dark", "dark  mode", "dark mode"]) && same(rowOf(sel, "a"), ["a", "number", 1, 2, 3, 4]));
+  const crlf = css(":root {\r\n  --s: \"line\\\r\ncontinued\";\r\n  --n: 1;\r\n}\r\n");
+  check(`CR LF line ends, and a string continued over one (${JSON.stringify(res(crlf))})`, same(rowOf(crlf, "s"), ["s", "string", "linecontinued"]));
+  check("oklch: a negative chroma and a lightness past 1 are clamped first", same([colOf("oklch(.5 -.1 30)"), colOf("oklch(1.5 0 0)")], ["#636363", "#ffffff"]));
+  check("a dimension with an exponent", same(rowOf(css(":root { --size: 1e-7px; --big: 1.5E2rem }"), "size"), ["size", "number", 1e-7]) && same(rowOf(css(":root { --big: 1.5E2rem }"), "big"), ["big", "number", 2400]));
+  const ring = 1600;
+  const ringCss = ":root {" + Array.from({ length: ring }, (_v, i) => "--r" + i + ": var(--r" + ((i + 1) % ring) + ");").join("") + " --into: var(--r0); --ok: 1 }";
+  const t1 = Date.now();
+  const ringOut = css(ringCss);
+  check(`a ring of ${ring} aliases: said once per token, in good time, its note bounded (${Date.now() - t1} ms)`, Date.now() - t1 < 2000 && /^its aliases loop: 'r0' → .*… \(1600 in all\) → 'r0'$/.test(reasonOf(ringOut, "r5"))
+    && reasonOf(ringOut, "r5").length < 200 && /its alias \{r0\} names a token that is not seeded/.test(reasonOf(ringOut, "into")));
+  const t2 = Date.now();
+  cssTokenValue("1".repeat(32000) + "?");
+  check(`a long bad number is read in linear time (${Date.now() - t2} ms)`, Date.now() - t2 < 200);
+  const wide = ":root {" + Array.from({ length: 1000 }, (_v, i) => "--w" + i + ": 1;").join("") + "}" + Array.from({ length: 1501 }, (_v, i) => "[data-theme=\"m" + i + "\"] { --w" + (i % 1000) + ": 2 }").join("");
+  check(`modes past the build bound are refused before a value is made (${errOf(css(wide)).slice(0, 120)})`, /would read \d+ values in one build/.test(errOf(css(wide))));
   const proto = css(":root { --__proto__: #000; --constructor: var(--__proto__); --toString: 1px }");
   check("__proto__, constructor and toString are names like any other", clean(proto) && same(rowOf(proto, "constructor"), ["constructor", "color", { aliasOf: "__proto__" }]) && rowOf(proto, "toString") !== undefined);
   const grouped = css(":root { --color\\/brand\\/primary: #4f46e5; --link: var(--color\\/brand\\/primary) }");

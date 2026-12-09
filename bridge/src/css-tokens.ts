@@ -25,7 +25,7 @@
 /** One set of modes: the theme (data-theme, a class, prefers-color-scheme), or another attribute's name. */
 export const THEME_AXIS = "theme";
 /** Where one declaration of a custom property sets its value. */
-export interface CssTarget { root: boolean; modes: Array<{ axis: string; mode: string }> }
+export interface CssTarget { root: boolean; rootSpec: number; modes: Array<{ axis: string; mode: string; spec: number }> }
 export interface CssDecl {
   /** the property's name without its leading `--`, escapes read */
   name: string;
@@ -34,6 +34,21 @@ export interface CssDecl {
   target: CssTarget | null;
   skipped: string | null;
   line: number;
+  /** what the cascade weighs (cssWins): `!important`, the cascade layer's rank, and the place in the file */
+  important: boolean;
+  layer: number;
+  order: number;
+}
+/** The rank of a declaration outside any @layer: above every layer (below every layer for an !important one). */
+export const UNLAYERED = 1e9;
+/** Does declaration `a`, of specificity `sa`, win the cascade over `b` (of `sb`) on one element? Importance, then the
+ *  layer (a later layer wins; reversed for !important, where unlayered loses), then specificity, then the later one.
+ *  Nested layers are ranked by where their full name first appears, which orders sibling layers as CSS does. */
+export function cssWins(a: CssDecl, sa: number, b: CssDecl, sb: number): boolean {
+  if (a.important !== b.important) return a.important;
+  if (a.layer !== b.layer) return a.important ? a.layer < b.layer : a.layer > b.layer;
+  if (sa !== sb) return sa > sb;
+  return a.order > b.order;
 }
 export interface CssRead {
   decls: CssDecl[];
@@ -68,17 +83,19 @@ const SCHEME_MEDIA = /^@media\s*\(\s*prefers-color-scheme\s*:\s*([A-Za-z-]+)\s*\
 const SKIPPED_AT = new Set(["media", "supports", "container", "scope", "document", "starting-style", "-moz-document"]);
 
 /** Where `sel` sets its custom properties: the base (root), a mode of a set of modes, or null (not read). */
-function selectorTarget(sel: string): { root: true } | { axis: string; mode: string } | null {
-  const s = sel.trim().replace(/\s+/g, " ");
-  if (ROOT_SEL.test(s)) return { root: true };
+function selectorTarget(sel: string): { root: true; spec: number } | { axis: string; mode: string; spec: number } | null {
+  const s = sel.trim();
+  // Specificity as a number (ids unused): a pseudo-class, a class or an attribute 100, an element 1.
+  const spec = (/^:root/i.test(s) ? 100 : /^html/i.test(s) ? 1 : 0) + (/^(?::root|html)?[.[]/i.test(s) ? 100 : 0);
+  if (ROOT_SEL.test(s)) return { root: true, spec };
   const a = ATTR_SEL.exec(s);
   if (a && a[1]) {
     const attr = a[1].toLowerCase();
     const mode = cssUnescape(a[2] ?? a[3] ?? a[4] ?? "");
-    return mode.trim() ? { axis: attr === "data-theme" ? THEME_AXIS : attr, mode } : null;
+    return mode.trim() ? { axis: attr === "data-theme" ? THEME_AXIS : attr, mode, spec } : null;
   }
   const c = CLASS_SEL.exec(s) ?? BARE_MODE_CLASS.exec(s);
-  if (c && c[1]) return { axis: THEME_AXIS, mode: cssUnescape(c[1]) };
+  if (c && c[1]) return { axis: THEME_AXIS, mode: cssUnescape(c[1]), spec };
   return null;
 }
 
@@ -103,8 +120,14 @@ function splitTop(s: string, sep: "," | "space"): string[] {
 
 /** Every custom property of a CSS file, where it is declared and what it sets, or why the file cannot be read (a block
  *  never closed, a `}` closing nothing, a comment or string never ended). */
-export function cssDeclarations(src: string): { read: CssRead } | { error: string } {
+export function cssDeclarations(input: string): { read: CssRead } | { error: string } {
+  // CSS's own input preprocessing: CR LF, CR and FF are a line feed, NUL a replacement character.
+  const src = input.replace(/\r\n?|\f/g, "\n").replace(/\0/g, "\ufffd");
   const decls: CssDecl[] = [];
+  /** Every cascade layer's full name, in the order the file first names it (its rank is its place). */
+  const layers: string[] = [];
+  const layerRank = (name: string): number => { let i = layers.indexOf(name); if (i < 0) { layers.push(name); i = layers.length - 1; } return i; };
+  let anonymous = 0;
   const rootNames = new Map<string, string>();
   const breaks: number[] = [];
   for (let k = src.indexOf("\n"); k >= 0; k = src.indexOf("\n", k + 1)) breaks.push(k);
@@ -164,40 +187,60 @@ export function cssDeclarations(src: string): { read: CssRead } | { error: strin
     }
     throw new CssError("the '{' at line " + lineAt(open) + " is never closed");
   };
-  /** The text of [a, b) with its comments (not a string's `/*`) read as a space. */
-  const text = (a: number, b: number): string => {
+  /** The text of [a, b) with its comments (not a string's `/*`) read as `comment` (a space; nothing in a selector,
+   *  where `:root/**\/.dark` is one compound selector). */
+  const text = (a: number, b: number, comment = " "): string => {
     let out = "";
     for (let k = a; k < b;) {
       const past = skipOver(k, b);
-      if (past !== k) { out += src.charAt(k) === "/" ? " " : src.slice(k, past); k = past; continue; }
+      if (past !== k) { out += src.charAt(k) === "/" ? comment : src.slice(k, past); k = past; continue; }
       if (src.charAt(k) === "\\") { out += src.slice(k, k + 2); k += 2; continue; }
       out += src.charAt(k);
       k++;
     }
     return out.trim();
   };
-  type Ctx = { kind: "plain" } | { kind: "scheme"; mode: string } | { kind: "skip"; where: string };
+  /** Runs of white space as one space, outside strings (a quoted attribute value keeps its own). */
+  const squash = (t: string): string => {
+    let out = "", quote = "";
+    for (let k = 0; k < t.length; k++) {
+      const ch = t.charAt(k);
+      if (quote) { out += ch; if (ch === "\\") { out += t.charAt(k + 1); k++; } else if (ch === quote) quote = ""; continue; }
+      if (ch === "\\") { out += ch + t.charAt(k + 1); k++; continue; }
+      if (ch === "\"" || ch === "'") { quote = ch; out += ch; continue; }
+      if (/\s/.test(ch)) { if (!out.endsWith(" ")) out += " "; continue; }
+      out += ch;
+    }
+    return out.trim();
+  };
+  type Ctx = ({ kind: "plain" } | { kind: "scheme"; mode: string } | { kind: "skip"; where: string }) & { layer: string | null };
+  const rankOf = (ctx: Ctx): number => (ctx.layer === null ? UNLAYERED : layerRank(ctx.layer));
   /** The declarations of a block at [i, end): each custom property, set at `target` (null: listed as `skipped`). */
   let depth = 0;
   /** One block deeper; past MAX_CSS_DEPTH the file is refused (each level is scanned once more). */
   const deeper = (at: number): void => { if (++depth > MAX_CSS_DEPTH) throw new CssError("the block at line " + lineAt(at) + " is nested more than " + MAX_CSS_DEPTH + " deep"); };
-  const readDecls = (i: number, end: number, target: CssTarget | null, skipped: string | null): void => {
+  const readDecls = (i: number, end: number, target: CssTarget | null, skipped: string | null, layer: number): void => {
     deeper(i);
     for (let k = i; k < end;) {
-      const j = scanTo(k, end, ";{");
-      if (j < end && src.charAt(j) === "{") {
+      let j = scanTo(k, end, ";{");
+      const colon = scanTo(k, j, ":");
+      const rawName = text(k, colon);
+      const custom = colon < j && rawName.startsWith("--");
+      if (j < end && src.charAt(j) === "{" && !custom) {
         const close = closeOf(j, end);
-        const prelude = text(k, j);
+        const prelude = squash(text(k, j));
         // CSS nesting: a nested rule (or @media) holds declarations, and none of them is read.
-        readDecls(j + 1, close, null, "a rule nested in a rule ('" + prelude + "')");
+        readDecls(j + 1, close, null, "a rule nested in a rule ('" + prelude + "')", layer);
         k = close + 1;
         continue;
       }
-      const colon = scanTo(k, j, ":");
-      const rawName = text(k, colon);
-      if (colon < j && rawName.startsWith("--")) {
-        const value = text(colon + 1, j).replace(/\s*!\s*important\s*$/i, "");
-        decls.push({ name: cssUnescape(rawName.slice(2)), value, target, skipped, line: lineAt(colon) });
+      // A custom property's value may hold a {} block: it runs on to the `;` after it.
+      while (j < end && src.charAt(j) === "{") j = scanTo(closeOf(j, end) + 1, end, ";{");
+      if (custom) {
+        let value = text(colon + 1, j);
+        const imp = /\s*!\s*important\s*$/i.exec(value);
+        if (imp) value = value.slice(0, imp.index);
+        decls.push({ name: cssUnescape(rawName.slice(2)), value, target, skipped, line: lineAt(colon), important: imp !== null, layer, order: decls.length });
       }
       k = j + 1;
     }
@@ -210,49 +253,65 @@ export function cssDeclarations(src: string): { read: CssRead } | { error: strin
       if (j >= end) break; // a trailing statement with no `;` holds no token
       const ch = src.charAt(j);
       if (ch === "}") throw new CssError("the '}' at line " + lineAt(j) + " closes no block");
-      if (ch === ";") { k = j + 1; continue; } // @import, @charset, @layer a, b; …
+      if (ch === ";") {
+        // `@layer a, b;` names layers (and so ranks them) before their blocks come; @import, @charset pass by.
+        const st = squash(text(k, j, ""));
+        if (/^@layer\s/i.test(st)) for (const n of st.slice(6).split(",")) if (n.trim()) layerRank((ctx.layer === null ? "" : ctx.layer + ".") + n.trim());
+        k = j + 1;
+        continue;
+      }
       const close = closeOf(j, end);
-      const prelude = text(k, j).replace(/\s+/g, " ");
+      const prelude = squash(text(k, j, ""));
       k = close + 1;
       if (prelude.startsWith("@")) {
         const name = (/^@([\w-]+)/.exec(prelude)?.[1] ?? "").toLowerCase();
-        if (name === "layer") { readRules(j + 1, close, ctx); continue; }
+        if (name === "layer") {
+          const own = prelude.slice(6).trim();
+          const full = (ctx.layer === null ? "" : ctx.layer + ".") + (own || "\0anonymous " + ++anonymous);
+          layerRank(full);
+          readRules(j + 1, close, { ...ctx, layer: full });
+          continue;
+        }
         if (name === "theme") {
-          if (ctx.kind === "plain") readDecls(j + 1, close, { root: true, modes: [] }, null);
-          else readDecls(j + 1, close, null, ctx.kind === "skip" ? ctx.where : prelude + " inside @media (prefers-color-scheme)");
+          // Tailwind puts @theme in `@layer theme`: an unlayered :root wins over it.
+          const layer = layerRank((ctx.layer === null ? "" : ctx.layer + ".") + "theme");
+          if (ctx.kind === "plain") readDecls(j + 1, close, { root: true, rootSpec: 100, modes: [] }, null, layer);
+          else readDecls(j + 1, close, null, ctx.kind === "skip" ? ctx.where : prelude + " inside @media (prefers-color-scheme)", layer);
           continue;
         }
         if (name === "media" && ctx.kind === "plain") {
           const m = SCHEME_MEDIA.exec(prelude);
-          if (m && m[1]) { readRules(j + 1, close, { kind: "scheme", mode: m[1] }); continue; }
+          if (m && m[1]) { readRules(j + 1, close, { kind: "scheme", mode: m[1], layer: ctx.layer }); continue; }
         }
-        if (SKIPPED_AT.has(name)) { readRules(j + 1, close, { kind: "skip", where: ctx.kind === "skip" ? ctx.where : prelude }); continue; }
+        if (SKIPPED_AT.has(name)) { readRules(j + 1, close, { kind: "skip", where: ctx.kind === "skip" ? ctx.where : prelude, layer: ctx.layer }); continue; }
         continue; // @font-face, @keyframes, @property, @page, …: no tokens
       }
-      if (ctx.kind === "skip") { readDecls(j + 1, close, null, ctx.where); continue; }
-      const target: CssTarget = { root: false, modes: [] };
+      if (ctx.kind === "skip") { readDecls(j + 1, close, null, ctx.where, rankOf(ctx)); continue; }
+      const target: CssTarget = { root: false, rootSpec: 0, modes: [] };
       for (const sel of splitTop(prelude, ",")) {
         const t = selectorTarget(sel);
         if (t === null) continue;
         if (ctx.kind === "scheme") {
-          if ("root" in t) target.modes.push({ axis: THEME_AXIS, mode: ctx.mode });
+          const at = target.modes.find((m) => m.mode === ctx.mode);
+          if ("root" in t) { if (at) at.spec = Math.max(at.spec, t.spec); else target.modes.push({ axis: THEME_AXIS, mode: ctx.mode, spec: t.spec }); }
           continue;
         }
-        if ("root" in t) target.root = true;
-        else if (!target.modes.some((m) => m.axis === t.axis && m.mode === t.mode)) target.modes.push(t);
+        if ("root" in t) { target.root = true; target.rootSpec = Math.max(target.rootSpec, t.spec); continue; }
+        const at = target.modes.find((m) => m.axis === t.axis && m.mode === t.mode);
+        if (at) at.spec = Math.max(at.spec, t.spec); else target.modes.push(t);
       }
       if (!target.root && !target.modes.length) {
-        readDecls(j + 1, close, null, ctx.kind === "scheme" ? "'" + prelude + "' inside @media (prefers-color-scheme: " + ctx.mode + ")" : "'" + prelude + "'");
+        readDecls(j + 1, close, null, ctx.kind === "scheme" ? "'" + prelude + "' inside @media (prefers-color-scheme: " + ctx.mode + ")" : "'" + prelude + "'", rankOf(ctx));
         continue;
       }
       // `:root, [data-theme="light"]`: the default mode of that set of modes is `light` (the first list to name it).
       if (target.root) for (const m of target.modes) if (!rootNames.has(m.axis)) rootNames.set(m.axis, m.mode);
-      readDecls(j + 1, close, target, null);
+      readDecls(j + 1, close, target, null, rankOf(ctx));
     }
     depth--;
   };
   try {
-    readRules(0, src.length, { kind: "plain" });
+    readRules(0, src.length, { kind: "plain", layer: null });
   } catch (e) {
     if (e instanceof CssError) return { error: e.message };
     throw e;
@@ -265,10 +324,12 @@ export function cssDeclarations(src: string): { read: CssRead } | { error: strin
 /** What one custom property's value is: an alias, a typed value, or why it is neither. `note` is what was left out. */
 export type CssValue =
   | { alias: string; note?: string }
-  | { type: "color" | "dimension" | "number" | "string"; value: string | number; note?: string }
+  | { type: "color" | "number" | "string"; value: string | number; note?: string }
+  | { type: "dimension"; value: { value: number; unit: "px" | "rem" | "em" }; note?: string }
   | { bad: string };
 
-const NUM = "[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?";
+// `\d+(?:\.\d*)?`, not `\d+\.?\d*`: one way to split a digit run, so a long bad value is read in linear time.
+const NUM = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
 const NUM_RE = new RegExp("^" + NUM + "$");
 const DIM_RE = new RegExp("^(" + NUM + ")([A-Za-z%]+)$");
 const WORDS_RE = /^-?[A-Za-z_][\w-]*(?:\s+-?[A-Za-z_][\w-]*)*$/;
@@ -401,10 +462,11 @@ export function cssColor(raw: string): { hex: string; note?: string } | { bad: s
       if (x + y >= 1) { const g = x / (x + y); rgb = [g, g, g]; } else rgb = hslRgb(hue, 1, 0.5).map((ch) => ch * (1 - x - y) + x) as [number, number, number];
     } else rgb = hslRgb(hue, Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y)));
   } else if (name === "oklab" || name === "oklch") {
-    const L = component(c0, 1);
+    // CSS Color 4 clamps the lightness to 0–1 and a negative chroma to 0 before the conversion.
+    const L = Math.min(1, Math.max(0, component(c0, 1)));
     let a: number, b: number;
     if (name === "oklab") { a = component(c1, 0.4); b = component(c2, 0.4); } else {
-      const C = component(c1, 0.4), H = component(c2, NaN, true) * Math.PI / 180;
+      const C = Math.max(0, component(c1, 0.4)), H = component(c2, NaN, true) * Math.PI / 180;
       a = C * Math.cos(H); b = C * Math.sin(H);
     }
     rgb = oklabRgb(L, a, b);
@@ -431,16 +493,47 @@ function familyOf(s: string): string | null {
   return WORDS_RE.test(t) ? t.replace(/\s+/g, " ") : null;
 }
 
+/** `v` with every quoted string emptied (`"a;b"` → `""`), to look for syntax outside them. */
+function outsideStrings(v: string): string {
+  return v.replace(/"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g, "\"\"");
+}
+/** An escaped name as CSS writes one: letters, digits, `-`, `_`, non-ASCII, and escapes (a hex escape may end in one
+ *  space). */
+const ESCAPED_NAME = /^(?:[\w-]|[^\x00-\x7f]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n0-9a-fA-F])+$/;
+/** The value as one whole `var(--name[, fallback])` (its `)` the value's last character), or null when it is not one;
+ *  a `var(` whose name cannot be read is a reason. */
+function wholeVar(v: string): { name: string; fallback?: string } | { bad: string } | null {
+  if (!/^var\(/i.test(v)) return null;
+  let depth = 0, comma = -1, close = -1, quote = "";
+  for (let k = 3; k < v.length; k++) {
+    const ch = v.charAt(k);
+    if (quote) { if (ch === "\\") k++; else if (ch === quote) quote = ""; continue; }
+    if (ch === "\\") { k++; continue; }
+    if (ch === "\"" || ch === "'") { quote = ch; continue; }
+    if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) { close = k; break; }
+    else if (ch === "," && depth === 1 && comma < 0) comma = k;
+  }
+  if (close !== v.length - 1) return null;
+  const rawName = v.slice(4, comma >= 0 ? comma : close).replace(/^\s+/, "");
+  // Trailing white space ends the name, unless it is the one space that ends a hex escape.
+  const trimmed = /\\[0-9a-fA-F]{1,6} $/.test(rawName) ? rawName : rawName.replace(/\s+$/, "");
+  if (!trimmed.startsWith("--") || !ESCAPED_NAME.test(trimmed.slice(2))) return { bad: "a var() whose name cannot be read: " + shown(v) };
+  const name = cssUnescape(trimmed.slice(2));
+  return comma >= 0 ? { name, fallback: v.slice(comma + 1, close).trim() } : { name };
+}
+
 /** What one custom property's value is (see the header). */
 export function cssTokenValue(raw: string): CssValue {
   const v = raw.trim();
   if (!v) return { bad: "an empty value" };
-  const alias = /^var\(\s*--((?:[\w-]|\\[\s\S]|[^\x00-\x7f])+)\s*(?:,([\s\S]*))?\)$/.exec(v);
-  if (alias && alias[1] !== undefined) {
-    const name = cssUnescape(alias[1]);
-    return alias[2] !== undefined ? { alias: name, note: "its var() fallback (" + shown(alias[2].trim()) + ") is not seeded; the alias is" } : { alias: name };
+  const alias = wholeVar(v);
+  if (alias !== null) {
+    if ("bad" in alias) return alias;
+    return alias.fallback !== undefined ? { alias: alias.name, note: "its var() fallback (" + shown(alias.fallback) + ") is not seeded; the alias is" } : { alias: alias.name };
   }
-  if (/\bvar\(/i.test(v)) return { bad: "a value that mixes var() with more (calc(), a shorthand, a colour function…): a Figma variable holds one value or one alias (" + shown(v) + ")" };
+  if (/[{}]/.test(outsideStrings(v))) return { bad: "a value holding a {} block (" + shown(v) + "); a Figma variable holds one colour, number or string" };
+  if (/\bvar\(/i.test(outsideStrings(v))) return { bad: "a value that mixes var() with more (calc(), a shorthand, a colour function…): a Figma variable holds one value or one alias (" + shown(v) + ")" };
   const lower = v.toLowerCase();
   if (CSS_WIDE.has(lower)) return { bad: "'" + v + "' is a CSS-wide keyword, not a value" };
   const color = cssColor(v);
@@ -449,7 +542,7 @@ export function cssTokenValue(raw: string): CssValue {
   const d = DIM_RE.exec(v);
   if (d && d[1] !== undefined && d[2] !== undefined) {
     const unit = d[2].toLowerCase();
-    if (unit === "px" || unit === "rem" || unit === "em") return { type: "dimension", value: Number(d[1]) + unit };
+    if (unit === "px" || unit === "rem" || unit === "em") return { type: "dimension", value: { value: Number(d[1]), unit } };
     if (unit === "ms" || unit === "s") return { bad: "a duration has no Figma variable (" + v + ")" };
     return { bad: "a dimension in '" + d[2] + "' (px, rem and em are read): " + v };
   }

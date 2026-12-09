@@ -506,7 +506,7 @@ passes through the call. It goes first in a batch, like the tables; the 50-op li
   or `html` and `@media (prefers-color-scheme: dark) { :root {…} }` are the theme's modes (another `data-` attribute is
   a set of its own). Untouched tokens go into `collection`; themed ones into `<collection> (Default / dark)` (the base
   mode is `Default`, or the mode `:root, [data-theme="light"]` names), a mode that does not set a token taking its base
-  value. A name is the property's without `--` (`\/` keeps a group); `var(--x)` is an alias of `x`; hex, `rgb()`,
+  value (where a name is set twice, the cascade's pick: `!important`, layer, specificity, then the later). A name is the property's without `--` (`\/` keeps a group); `var(--x)` is an alias of `x`; hex, `rgb()`,
   `hsl()`, `hwb()`, `oklch()`, `oklab()`, named colours → colour; px / rem / em → number; words or a quoted string →
   string. `calc()`, shorthands, other units and other selectors are listed in `unmapped`, with why.
 - Names: the path joined with `/`; `{a.b}` is an alias of `a/b`. color → hex, dimension → px (rem × 16), number,

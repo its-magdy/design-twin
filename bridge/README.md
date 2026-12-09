@@ -1460,8 +1460,10 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   a collection of their own whose first mode is the base, `Default` (or the mode a selector list names with `:root`:
   `:root, [data-theme="light"]` makes it `light`), and a mode that does not set a token takes its base value, as the
   cascade does. Several collections are named as above, `<collection> (<mode> / <mode>)`. A token two sets of modes
-  change is seeded in the first (`partly` says so). A name set twice in one place takes the last value, and `partly`
-  says so when they differ. Values: `var(--x)` is an alias of `x` (a fallback is not read, and said); hex, `rgb()`,
+  change is seeded in the first (`partly` says so). Where a name is set more than once, each mode takes the value the
+  browser's cascade would give an element in that mode (`!important`, then `@layer` order, then specificity, so
+  `:root` over `html`, then the later one), and `partly` says so when the values differ. A `\r\n` file reads like a
+  `\n` one. Values: `var(--x)` is an alias of `x` (a fallback is not read, and said); hex, `rgb()`,
   `hsl()`, `hwb()`, `oklab()`, `oklch()`, `color(srgb …)`, a named colour and `transparent` are a colour (an `oklab`
   or `oklch` colour outside sRGB is clipped, and said); px, rem and em are a dimension (rem and em count 16 px); a
   bare number is a number; a quoted string or plain words are a string (a font stack's first family, and said).
