@@ -779,7 +779,7 @@ const writeOpShape = z.object({
   modes: z.array(z.string()).optional(),
   variables: z.array(z.array(z.unknown())).optional(),
   styles: z.array(z.record(z.string(), z.unknown())).optional(),
-  // seedTokens: a project's token file (DTCG, or a DTCG resolver), read by this server into the create tables above.
+  // seedTokens: a project's token file (DTCG, a DTCG resolver, or CSS custom properties), read by this server into the create tables above.
   file: z.string().optional(),
 }).passthrough();
 
@@ -996,7 +996,7 @@ registerTool(
       "patchWhere {where:{text|fill|variable|instanceOf|name}, scope?, set, token?}: the same patch on every layer a rule matches (scope selection|page|file|[pages]); its dry run counts per page and gives a token, needed over " + RULE_TOKEN_MIN + " matches | " +
       "setVariable {variable, values|value} / setStyle {style, set}: change a local variable or style once; everything bound to it follows | " +
       "createVariables {collection, modes?, variables:[[name, type, …a value per mode]]} / createStyles {styles:[{name, kind, set}]}: variables or styles as one table, first in a batch; a name the file has updates in place | " +
-      "seedTokens {file, collection?}: those tables from the project's tokens.dtcg.json or tokens.resolver.json | " +
+      "seedTokens {file, collection?}: those tables from the project's tokens.dtcg.json, tokens.resolver.json or tokens.css | " +
       "setVariableMode {nodeId, collection, mode} / clearVariableMode {nodeId, collection}: a frame's variable mode | " +
       "setReactions {nodeId, reactions} / setFlowStart {nodeId, name} / clearFlowStart {nodeId}: a layer's prototype links (read form, replaced whole) and flow starts | " +
       "move {nodeId, parentId, index?} / delete {nodeId}: a layer, not a locked one or one inside an instance; deleting one this session did not create waits for the designer | " +

@@ -1,0 +1,291 @@
+// seedTokens from a CSS file of custom properties (#240): bridge/src/css-tokens.ts reads the file, token-seed.ts
+// seedFromCss builds the create tables with the same checks as a DTCG file, seed-file.ts reads it from disk with the
+// same file rules. A round trip through design-to-code's own toCSS and toTailwind. The tool end to end is
+// test/write-seed.test.ts.
+//   bun test/css-seed.test.ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { check, report } from "./assert.ts";
+import { tokens } from "./fixtures.ts";
+import { toCSS, toTailwind } from "../design-to-code/tokens.ts";
+import { checkCreateVariables } from "../bridge/src/create-spec.ts";
+import { cssColor, cssDeclarations, cssTokenValue, MAX_CSS_DEPTH } from "../bridge/src/css-tokens.ts";
+import { MAX_SEED_TOKENS, seedFromCss, type SeedOutcome, type SeedResult, type SeedRow, type SeedVariablesOp } from "../bridge/src/token-seed.ts";
+import { loadSeedTokens } from "../bridge/src/seed-file.ts";
+import { MAX_SPEC_FILE_BYTES } from "../bridge/src/spec-file.ts";
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const res = (o: SeedOutcome): SeedResult => ("error" in o ? { ops: [], unmapped: [{ token: "(error)", reason: o.error }], partly: [] } : o);
+const tables = (o: SeedOutcome): SeedVariablesOp[] => res(o).ops.filter((x): x is SeedVariablesOp => x.op === "createVariables");
+const rowOf = (o: SeedOutcome, name: string): SeedRow | undefined => tables(o).flatMap((t) => t.variables).find((r) => r[0] === name);
+const reasonOf = (o: SeedOutcome, name: string): string => res(o).unmapped.find((u) => u.token === name)?.reason ?? "";
+const partOf = (o: SeedOutcome, name: string): string => res(o).partly.filter((u) => u.token === name).map((u) => u.reason).join(" | ");
+const errOf = (o: SeedOutcome): string => ("error" in o ? o.error : "");
+const css = (text: string, collection?: string): SeedOutcome => seedFromCss(text, { collection, source: "tokens.css" });
+/** Every table passes the create tables' own check; no name both seeded and unmapped; every `partly` name seeded. */
+const clean = (o: SeedOutcome): boolean => {
+  if ("error" in o) return false;
+  const rows = tables(o).flatMap((t) => t.variables.map((r) => r[0]));
+  const seeded = new Set(rows);
+  return rows.length === seeded.size && tables(o).every((t) => checkCreateVariables(t).problems.length === 0)
+    && o.unmapped.every((u) => !seeded.has(u.token)) && o.partly.every((u) => seeded.has(u.token));
+};
+const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" in c ? c.hex : c && "bad" in c ? "bad: " + c.bad : "null"; };
+
+// ---- values
+{
+  check("hex: #rgb, #rgba, #rrggbb, #rrggbbaa (an opaque alpha dropped), any case", same(["#abc", "#abcd", "#A1B2C3", "#a1b2c3ff", "#a1b2c380"].map(colOf), ["#aabbcc", "#aabbccdd", "#a1b2c3", "#a1b2c3", "#a1b2c380"]));
+  check(`rgb() and rgba(): commas or spaces, numbers or percentages, / alpha or a legacy fourth (${["rgb(255 0 0)", "rgba(0, 0, 0, .5)", "rgb(100% 0% 0% / 50%)", "rgb(0 128 255 / 0.25)", "RGB(255,255,255)"].map(colOf).join(" ")})`,
+    same(["rgb(255 0 0)", "rgba(0, 0, 0, .5)", "rgb(100% 0% 0% / 50%)", "rgb(0 128 255 / 0.25)", "RGB(255,255,255)"].map(colOf), ["#ff0000", "#00000080", "#ff000080", "#0080ff40", "#ffffff"]));
+  check(`hsl(), hsla() and hwb(), with angle units (${["hsl(120 100% 50%)", "hsla(0deg, 100%, 50%, 0.5)", "hsl(0.5turn 100% 50%)", "hwb(0 0% 0%)", "hwb(0 50% 50%)"].map(colOf).join(" ")})`,
+    same(["hsl(120 100% 50%)", "hsla(0deg, 100%, 50%, 0.5)", "hsl(0.5turn 100% 50%)", "hwb(0 0% 0%)", "hwb(0 50% 50%)"].map(colOf), ["#00ff00", "#ff000080", "#00ffff", "#ff0000", "#808080"]));
+  check(`oklch() and oklab(), as Tailwind writes them (${["oklch(62.8% 0.2577 29.23)", "oklab(1 0 0)", "oklch(0 0 0)", "oklch(100% 0 0 / 50%)"].map(colOf).join(" ")})`,
+    same(["oklch(62.8% 0.2577 29.23)", "oklab(1 0 0)", "oklch(0 0 0)", "oklch(100% 0 0 / 50%)"].map(colOf), ["#ff0000", "#ffffff", "#000000", "#ffffff80"]));
+  const p3 = cssColor("oklch(0.7 0.4 150)");
+  check("an oklch colour outside sRGB is clipped, and said", p3 !== null && "hex" in p3 && /outside sRGB; it was clipped/.test(p3.note ?? ""));
+  check("color(srgb …), named colours and transparent", same(["color(srgb 1 0 0)", "color(srgb 0 0 1 / 50%)", "rebeccapurple", "White", "transparent"].map(colOf), ["#ff0000", "#0000ff80", "#663399", "#ffffff", "#00000000"]));
+  const badColors: Array<[string, RegExp]> = [
+    ["lab(50% 40 59)", /lab\(\) colour \(a Figma variable holds sRGB/], ["color(display-p3 1 0 0)", /color\(display-p3 …\) colour/], ["color-mix(in srgb, red, blue)", /color-mix\(\) is worked out/],
+    ["light-dark(#fff, #000)", /light-dark\(\) holds two modes/], ["currentColor", /currentColor is the text colour/], ["#ggg", /not a hex colour/], ["rgb(1 2)", /not a colour/], ["rgb(from red r g b)", /relative colour/],
+  ];
+  for (const [v, want] of badColors) check(`not a colour, with why: ${v} (${colOf(v)})`, want.test(colOf(v)));
+
+  const val = (v: string): unknown => { const r = cssTokenValue(v); return "bad" in r ? "bad" : "alias" in r ? { alias: r.alias } : [r.type, r.value]; };
+  check("px, rem and em are dimensions; a bare number a number; a negative and a 0", same(["12px", "1.5rem", "2em", "-4px", "0", "1.5", "600"].map(val),
+    [["dimension", "12px"], ["dimension", "1.5rem"], ["dimension", "2em"], ["dimension", "-4px"], ["number", 0], ["number", 1.5], ["number", 600]]));
+  check("a quoted string, words, a font stack (its first family), an escaped quote", same(['"Inter"', "Inter", "Open Sans", "'Fira Code', ui-monospace, monospace", '"a \\"b\\""', "bold"].map(val),
+    [["string", "Inter"], ["string", "Inter"], ["string", "Open Sans"], ["string", "Fira Code"], ["string", 'a "b"'], ["string", "bold"]]));
+  const stack = cssTokenValue('"Inter", system-ui, sans-serif');
+  check("a font stack says its other families are not seeded", "note" in stack && /a list of 3 \(a font stack\): only its first, 'Inter', is seeded/.test(stack.note ?? ""));
+  check("var(--x) is an alias; a fallback is noted, not seeded; an escaped name read", same([val("var(--brand)"), val("var( --brand-600 )"), val("var(--color\\/bg)")], [{ alias: "brand" }, { alias: "brand-600" }, { alias: "color/bg" }])
+    && /fallback \(#fff\) is not seeded/.test((() => { const r = cssTokenValue("var(--brand, #fff)"); return "note" in r ? r.note ?? "" : ""; })()));
+  const badValues: Array<[string, RegExp]> = [
+    ["calc(var(--a) * 2)", /mixes var\(\) with more/], ["calc(4px * 2)", /a calc\(\) value is worked out/], ["50%", /a dimension in '%'/], ["10vh", /a dimension in 'vh'/],
+    ["200ms", /a duration has no Figma variable/], ["0 1px 2px rgba(0,0,0,.1)", /several parts/], ["1px solid red", /several parts/], ["inherit", /CSS-wide keyword/],
+    ["", /an empty value/], ["linear-gradient(red, blue)", /linear-gradient\(\) value is worked out/], ["1px, 2px", /a list of several values/],
+  ];
+  for (const [v, want] of badValues) { const r = cssTokenValue(v); check(`not a value, with why: '${v}' (${"bad" in r ? r.bad : "read"})`, "bad" in r && want.test(r.bad)); }
+}
+
+// ---- where a value is declared
+{
+  const d = cssDeclarations(`
+    /* a comment with { braces } and --not-a-token: 1 */
+    @import "tailwindcss";
+    @charset "utf-8";
+    :root { --a: 1px; color: red; --b: "x;y}" !important; }
+    @layer base { html { --c: #fff } }
+    @theme inline { --d: 2px; }
+    [data-theme="dark"], .dim { --a: 2px }
+    :root[data-theme='hc'] { --a: 3px }
+    html.sepia { --a: 4px }
+    @media (prefers-color-scheme: dark) { :root { --e: 5px } .x { --f: 6px } }
+    @media (min-width: 600px) { :root { --g: 7px } }
+    @supports (display: grid) { :root { --h: 8px } }
+    .button { --i: 9px; padding: var(--a) }
+    [type="x"] { --n: 1px } .theme-x { --o: 1px } body.dark { --p: 1px }
+    :root { &.nested { --j: 10px } }
+    @font-face { font-family: X; src: url("x;}.woff") }
+    @keyframes k { from { --k: 1 } }
+    [data-density=compact i] { --l: 11px }
+    :root, [data-theme="light"] { --m: 12px }
+  `);
+  const read = "read" in d ? d.read : null;
+  const at = (name: string): unknown[] | undefined => read?.decls.filter((x) => x.name === name).map((x) => (x.target ? [x.target.root, x.target.modes.map((m) => m.axis + ":" + m.mode)] : "skipped: " + x.skipped));
+  check("the file reads", read !== null);
+  check(":root, html and @theme are the base; a non-custom property, a comment, @import and @charset pass by; !important dropped; a string keeps its ; and }",
+    same(at("a")?.[0], [true, []]) && same(at("c"), [[true, []]]) && same(at("d"), [[true, []]]) && read?.decls.find((x) => x.name === "b")?.value === '"x;y}"' && !read.decls.some((x) => x.name === "not-a-token"));
+  check("[data-theme=…], .dark, .dim on :root, :root[…] and html.… are modes of the theme", same(at("a"), [[true, []], [false, ["theme:dark"]], [false, ["theme:hc"]], [false, ["theme:sepia"]]]));
+  check("a bare class other than .dark and .light, another element's class, and an attribute that is not data-: not read",
+    /skipped: '\.theme-x'/.test(String(at("o"))) && /skipped: 'body\.dark'/.test(String(at("p"))) && /skipped: '\[type="x"\]'/.test(String(at("n"))));
+  check("@media (prefers-color-scheme: dark) { :root } is the theme's dark; another selector in it is not read", same(at("e"), [[false, ["theme:dark"]]]) && /'\.x' inside @media \(prefers-color-scheme: dark\)/.test(String(at("f"))));
+  check("another @media, @supports, another selector and a nested rule are not read, each said with where",
+    /skipped: @media \(min-width: 600px\)/.test(String(at("g"))) && /skipped: @supports/.test(String(at("h"))) && /skipped: '\.button'/.test(String(at("i"))) && /skipped: a rule nested in a rule \('&\.nested'\)/.test(String(at("j"))));
+  check("@font-face and @keyframes hold no tokens (a string with ; and } in a url passes by)", same(at("k"), []));
+  check("another attribute is a set of modes of its own; the i flag is read", same(at("l"), [[false, ["data-density:compact"]]]));
+  check("`:root, [data-theme=light]` names the theme's default mode", read?.rootNames.get("theme") === "light" && same(at("m"), [[true, ["theme:light"]]]));
+  check("a declaration's line is kept", read?.decls.find((x) => x.name === "a")?.line === 5);
+
+  const broken: Array<[string, RegExp]> = [
+    [":root { --a: 1px;", /the '\{' at line 1 is never closed/], [":root { --a: 1px; } }", /the '\}' at line 1 closes no block/],
+    [":root { --a: 1px; /* never closed }", /a comment that starts at line 1 is never closed/], [':root { --a: "x; }', /a string that starts at line 1 is never closed/],
+    ["@layer a {".repeat(MAX_CSS_DEPTH + 1) + "}".repeat(MAX_CSS_DEPTH + 1), new RegExp("nested more than " + MAX_CSS_DEPTH + " deep")],
+  ];
+  for (const [text, want] of broken) { const r = cssDeclarations(text); check(`refused, with where: ${JSON.stringify(text.slice(0, 40))} (${"error" in r ? r.error : "read"})`, "error" in r && want.test(r.error)); }
+  const r = css(":root { --a: 1px;");
+  check("seedFromCss names the file in a refusal", /^tokens\.css cannot be read as CSS: the '\{' at line 1 is never closed/.test(errOf(r)));
+}
+
+// ---- collections and modes
+{
+  const one = css(":root { --space-sm: 8px; --brand: #4f46e5; --font: 'Inter'; --ratio: 1.5; }");
+  check("a :root only: one collection with one mode, named Tokens; names kept as written without the --", clean(one) && tables(one).length === 1 && tables(one)[0]?.collection === "Tokens" && tables(one)[0]?.modes === undefined
+    && same(tables(one)[0]?.variables, [["space-sm", "number", 8], ["brand", "color", "#4f46e5"], ["font", "string", "Inter"], ["ratio", "number", 1.5]]));
+  check("`collection` names it", tables(css(":root { --a: 1px }", "Theme"))[0]?.collection === "Theme");
+
+  const themed = css(`
+    :root { --gray-0: #ffffff; --gray-900: #111111; --bg: var(--gray-0); --text: var(--gray-900); --radius: 4px; }
+    [data-theme="dark"] { --bg: var(--gray-900); --text: var(--gray-0); }
+  `);
+  check(`light and dark: the base tokens in Tokens, the themed ones in 'Tokens (Default / dark)', aliases across them (${JSON.stringify(res(themed))})`, clean(themed)
+    && same(tables(themed).map((t) => [t.collection, t.modes ?? null, t.variables.map((r) => r[0])]), [["Tokens", null, ["gray-0", "gray-900", "radius"]], ["Tokens (Default / dark)", ["Default", "dark"], ["bg", "text"]]])
+    && same(rowOf(themed, "bg"), ["bg", "color", { aliasOf: "gray-0" }, { aliasOf: "gray-900" }]) && res(themed).unmapped.length === 0 && res(themed).partly.length === 0);
+
+  const named = css(`:root, [data-theme="light"] { --bg: #fff; --fg: #000; --pad: 4px }  [data-theme="dark"] { --bg: #000; --fg: #fff }`, "Theme");
+  check("`:root, [data-theme=light]` names the default mode light (the tables in the order the file first sets them)", same(tables(named).map((t) => [t.collection, t.modes ?? null]), [["Theme (light / dark)", ["light", "dark"]], ["Theme", null]])
+    && same(rowOf(named, "fg"), ["fg", "color", "#000000", "#ffffff"]) && same(rowOf(named, "pad"), ["pad", "number", 4]));
+
+  const onlyThemed = css(`:root { --bg: #fff } [data-theme="dark"] { --bg: #000 }`);
+  check("every token themed: one collection, named `collection`", same(tables(onlyThemed).map((t) => [t.collection, t.modes]), [["Tokens", ["Default", "dark"]]]));
+
+  const inherit = css(`:root { --a: 1px; --b: 2px } [data-theme="dark"] { --a: 10px } [data-theme="hc"] { --b: 20px }`);
+  check("a mode a token is not set in takes its base value, as the cascade does", same(tables(inherit).map((t) => t.modes), [["Default", "dark", "hc"]])
+    && same(rowOf(inherit, "a"), ["a", "number", 1, 10, 1]) && same(rowOf(inherit, "b"), ["b", "number", 2, 2, 20]));
+
+  const kinds = css(`:root { --a: #fff } .dark { --a: #000 } @media (prefers-color-scheme: dark) { :root { --a: #000 } } [data-theme="dim"] { --a: #333 }`);
+  check("a class, prefers-color-scheme and data-theme are one set of modes; the same mode from two of them is one mode", same(tables(kinds).map((t) => t.modes), [["Default", "dark", "dim"]]) && same(rowOf(kinds, "a"), ["a", "color", "#ffffff", "#000000", "#333333"]) && partOf(kinds, "a") === "");
+
+  const axes = css(`:root { --bg: #fff; --pad: 8px; --gap: 4px } [data-theme="dark"] { --bg: #000 } [data-density="compact"] { --pad: 4px; --gap: 2px }`);
+  check(`another attribute: a collection of its own (${JSON.stringify(tables(axes).map((t) => [t.collection, t.modes ?? null]))})`, clean(axes)
+    && same(tables(axes).map((t) => [t.collection, t.modes ?? null]), [["Tokens (Default / dark)", ["Default", "dark"]], ["Tokens (Default / compact)", ["Default", "compact"]]]) && same(rowOf(axes, "gap"), ["gap", "number", 4, 2]));
+
+  const twoAxes = css(`:root { --pad: 8px } [data-theme="dark"] { --pad: 6px } [data-density="compact"] { --pad: 4px }`);
+  check(`a token two sets of modes change: seeded in the first, the other said (${partOf(twoAxes, "pad")})`, clean(twoAxes) && same(rowOf(twoAxes, "pad"), ["pad", "number", 8, 6])
+    && /also set under \[data-density\] \('compact'\); a token has one set of modes, and its first, the theme selectors/.test(partOf(twoAxes, "pad")));
+
+  const noRoot = css(`[data-theme="light"] { --bg: #fff; --fg: #000 } [data-theme="dark"] { --bg: #000 }`);
+  check(`no :root: the first mode is the default; a token missing a mode is not seeded, with why (${reasonOf(noRoot, "fg")})`, same(tables(noRoot).map((t) => t.modes), [["light", "dark"]])
+    && same(rowOf(noRoot, "bg"), ["bg", "color", "#ffffff", "#000000"]) && /no value in mode 'dark': it is not set in :root, only under the theme selectors .* \('light'\)/.test(reasonOf(noRoot, "fg")));
+
+  const themeOnly = css(`:root { --a: #fff } [data-theme="dark"] { --a: #000; --b: #111 }`);
+  check(`a token only a theme sets, with a :root for the rest: not seeded, with why (${reasonOf(themeOnly, "b")})`, rowOf(themeOnly, "a") !== undefined && /no value in mode 'Default'/.test(reasonOf(themeOnly, "b")));
+
+  const defaultClash = css(`:root { --a: 1px } [data-theme="Default"] { --a: 2px }`);
+  check("a theme mode named Default: the base is 'Default 2'", same(tables(defaultClash)[0]?.modes, ["Default 2", "Default"]));
+
+  const clash = css(`:root { --a: 1px; --b: 2px } [data-theme="x"] { --a: 2px } [data-x="x"] { --b: 3px }`);
+  check("two sets of modes whose names join alike get a number", same(tables(clash).map((t) => t.collection), ["Tokens (Default / x)", "Tokens (Default / x) 2"]));
+}
+
+// ---- aliases, duplicates and what is not seeded
+{
+  const a = css(`:root {
+    --blue: #2563eb; --brand: var(--blue); --link: var(--brand); --pad: 4px; --pad-lg: var(--pad);
+    --missing: var(--nowhere); --calc: calc(1px + 2px); --uses-calc: var(--calc);
+    --self: var(--self); --x: var(--y); --y: var(--x);
+    --mixed: var(--pad); --wrong: #fff;
+    --fallback: var(--blue, #000);
+    --bad\\.name: 1px; --to-bad: var(--bad\\.name);
+    --weird: "{blue}";
+  }
+  [data-theme="dark"] { --wrong: 4px; --mixed: var(--blue) }`);
+  check(`an alias chain is typed by where it ends (${JSON.stringify(res(a))})`, clean(a) && same(rowOf(a, "link"), ["link", "color", { aliasOf: "brand" }]) && same(rowOf(a, "pad-lg"), ["pad-lg", "number", { aliasOf: "pad" }]));
+  check("an alias to no token: not seeded, with why", /its alias \{nowhere\} names no token here/.test(reasonOf(a, "missing")));
+  check("an alias to a token that is not seeded: not seeded, with why", /names a token that is not seeded/.test(reasonOf(a, "uses-calc")) && /calc\(\) value/.test(reasonOf(a, "calc")));
+  check(`an alias of itself and a loop: not seeded, said as such (${reasonOf(a, "self")}; ${reasonOf(a, "x")})`, reasonOf(a, "self") === "it aliases itself" && reasonOf(a, "x") === "its aliases loop: 'x' → 'y' → 'x'" && reasonOf(a, "y") === "its aliases loop: 'y' → 'x' → 'y'");
+  check(`a mode of another type: not seeded (${reasonOf(a, "wrong")}; ${reasonOf(a, "mixed")})`, /not a colour/.test(reasonOf(a, "wrong")) && /names a color token, and it is a number one/.test(reasonOf(a, "mixed")));
+  check("a fallback: the alias seeded, the fallback said", same(rowOf(a, "fallback"), ["fallback", "color", { aliasOf: "blue" }]) && /fallback \(#000\) is not seeded/.test(partOf(a, "fallback")));
+  check("a name with '.': not seeded, and an alias to it says why", /a name with '\.'/.test(reasonOf(a, "bad.name")) && /names '--bad\.name', which is not seeded/.test(reasonOf(a, "to-bad")));
+  check("a string that would read as a {reference} is not seeded", /reads as a \{reference\}/.test(reasonOf(a, "weird")));
+
+  const dup = css(`:root { --a: #000; --a: #fff; --b: 1px; --b: 1px } :root { --a: #eee }`);
+  check(`a name set twice with different values: the last (the cascade's), and said (${partOf(dup, "a")})`, same(rowOf(dup, "a"), ["a", "color", "#eeeeee"]) && /set 3 times in :root with different values; the last \(line 1\) is seeded/.test(partOf(dup, "a"))
+    && same(rowOf(dup, "b"), ["b", "number", 1]) && partOf(dup, "b") === "");
+  const dupMode = css(`:root { --a: 1px } [data-theme="dark"] { --a: 2px } .dark { --a: 3px }`);
+  check("set twice in one mode: the last, and said", same(rowOf(dupMode, "a"), ["a", "number", 1, 3]) && /set 2 times in mode 'dark'/.test(partOf(dupMode, "a")));
+
+  const skipped = css(`:root { --a: 1px } .card { --a: 2px; --b: 3px } @media (min-width: 40em) { :root { --c: 4px } } :root { --d: var(--b) }`);
+  check(`a token set elsewhere too: seeded from :root, the rest said (${partOf(skipped, "a")})`, same(rowOf(skipped, "a"), ["a", "number", 1]) && /set under '\.card', which is not read/.test(partOf(skipped, "a")));
+  check("a token set only where nothing is read: not seeded, with where; an alias to it says it is not seeded", /set under '\.card', which is not read/.test(reasonOf(skipped, "b"))
+    && /set under @media \(min-width: 40em\), which is not read/.test(reasonOf(skipped, "c")) && /\{b\} names a token that is not seeded/.test(reasonOf(skipped, "d")));
+
+  const badMode = css(`:root { --a: 1px; --b: 2px } [data-theme="dark"] { --a: calc(2px * 2) }`);
+  check("a value no mode can hold: not seeded, naming the mode", /^in mode 'dark': a calc\(\) value/.test(reasonOf(badMode, "a")));
+  const zero = css(`:root { --a: 0 } [data-theme="dark"] { --a: 4px }`);
+  check("a 0 and a px value in two modes: one number variable", same(rowOf(zero, "a"), ["a", "number", 0, 4]));
+
+  const proto = css(":root { --__proto__: #000; --constructor: var(--__proto__); --toString: 1px }");
+  check("__proto__, constructor and toString are names like any other", clean(proto) && same(rowOf(proto, "constructor"), ["constructor", "color", { aliasOf: "__proto__" }]) && rowOf(proto, "toString") !== undefined);
+  const grouped = css(":root { --color\\/brand\\/primary: #4f46e5; --link: var(--color\\/brand\\/primary) }");
+  check("an escaped '/' keeps a group", same(rowOf(grouped, "color/brand/primary"), ["color/brand/primary", "color", "#4f46e5"]) && same(rowOf(grouped, "link"), ["link", "color", { aliasOf: "color/brand/primary" }]));
+
+  check("a file with no custom property is refused, saying so", /no token in tokens\.css could be seeded \(it holds no tokens\)/.test(errOf(css(".a { color: red }"))));
+  check("a file whose every token fails is refused with the first reasons", /no token in tokens\.css could be seeded \('a': a calc\(\) value/.test(errOf(css(":root { --a: calc(1px) }"))));
+  const many = ":root {" + Array.from({ length: MAX_SEED_TOKENS + 1 }, (_v, i) => "--t" + i + ": 1px;").join("") + "}";
+  check("more custom properties than a seed reads: refused before anything is built", new RegExp("tokens\\.css holds more than " + MAX_SEED_TOKENS + " tokens").test(errOf(css(many))));
+  const t0 = Date.now();
+  const big = ":root {" + Array.from({ length: 900 }, (_v, i) => "--c" + i + ": #" + (i % 4096).toString(16).padStart(3, "0") + "; --a" + i + ": var(--c" + i + ");").join("") + "}";
+  const bigR = css(big);
+  check(`1,800 tokens read in good time (${Date.now() - t0} ms)`, tables(bigR)[0]?.variables.length === 1000 || /would have 1800 variables/.test(errOf(bigR)));
+}
+
+// ---- a round trip through design-to-code's own CSS
+{
+  const ds = tokens({
+    collections: [{ name: "Primitives", modes: ["Value"], default: "Value" }, { name: "Theme", modes: ["Light", 'Dark "OLED"'], default: "Light" }],
+    variables: [
+      { name: "blue/600", type: "COLOR" as const, collection: "Primitives", values: { Value: "#2563eb" } },
+      { name: "gray/0", type: "COLOR" as const, collection: "Primitives", values: { Value: "#ffffff" } },
+      { name: "space/md", type: "FLOAT" as const, collection: "Primitives", scopes: ["GAP"], values: { Value: 12 } },
+      { name: "font/body", type: "STRING" as const, collection: "Primitives", values: { Value: "Inter" } },
+      { name: "color/bg", type: "COLOR" as const, collection: "Theme", values: { Light: { aliasOf: "gray/0" }, 'Dark "OLED"': { aliasOf: "blue/600" } } },
+      { name: "color/text", type: "COLOR" as const, collection: "Theme", values: { Light: "#111111", 'Dark "OLED"': "#fafafa" } },
+    ],
+  });
+  const out = css(toCSS(ds));
+  check(`toCSS back: the primitives, the themed tokens with a mode whose name has quotes, aliases kept (${JSON.stringify(res(out))})`, clean(out)
+    && same(tables(out).map((t) => [t.collection, t.modes ?? null]), [["Tokens", null], ['Tokens (Default / Dark "OLED")', ["Default", 'Dark "OLED"']]])
+    && same(rowOf(out, "color-bg"), ["color-bg", "color", { aliasOf: "gray-0" }, { aliasOf: "blue-600" }]) && same(rowOf(out, "space-md"), ["space-md", "number", 12]) && same(rowOf(out, "font-body"), ["font-body", "string", "Inter"]));
+  const tw = toTailwind(ds);
+  const twOut = css(tw.text);
+  check(`toTailwind's theme.css back: @theme is the base (${JSON.stringify(tables(twOut).map((t) => [t.collection, t.variables.length]))})`, clean(twOut) && rowOf(twOut, "color-figma-blue-600") !== undefined
+    && same(rowOf(twOut, "color-figma-color-bg")?.slice(2), [{ aliasOf: "color-figma-gray-0" }, { aliasOf: "color-figma-blue-600" }]));
+}
+
+// ---- from disk: loadSeedTokens
+{
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dtcss-")));
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dtcss-out-")));
+  const put = (name: string, content: string | Buffer): void => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), content); };
+  const resolve = (p: string, what: string): string => {
+    const abs = path.resolve(dir, p);
+    if (path.relative(dir, abs).startsWith("..")) throw new Error(what + " must stay inside the directory this server was started in");
+    return abs;
+  };
+  const load = (ops: Array<Record<string, unknown> & { op: string }>): ReturnType<typeof loadSeedTokens> => loadSeedTokens(ops, resolve, dir);
+  const err = (r: ReturnType<typeof loadSeedTokens>): string => ("error" in r ? r.error : "");
+  try {
+    put("src/styles/tokens.css", "﻿:root { --a: #fff; --b: 4px } [data-theme=\"dark\"] { --a: #000 }");
+    const r = load([{ op: "seedTokens", file: "src/styles/tokens.css", collection: "Theme" }, { op: "createFrame", name: "F" }]);
+    check(`a .css file is read (a byte-order mark dropped): its tables in place of the op, the frame after them (${err(r)})`, "ops" in r
+      && same(r.ops.map((o) => [o.op, "collection" in o ? o.collection : null]), [["createVariables", "Theme (Default / dark)"], ["createVariables", "Theme"], ["createFrame", null]])
+      && same(r.seeds.map((s) => [s.index, s.file, s.first, s.count]), [[0, "src/styles/tokens.css", 0, 2]]));
+    put("THEME.CSS", ":root { --a: 1px }");
+    check("the extension in any case", "ops" in load([{ op: "seedTokens", file: "THEME.CSS" }]));
+    for (const f of ["tokens.scss", "tokens.less", "Tokens.swift", "Tokens.kt", "tokens.dart", "tokens.ts"]) {
+      put(f, ":root { --a: 1px }");
+      check(`${f} is refused, naming what is read`, new RegExp("'" + f.replace(".", "\\.") + "' is not read \\(Sass, Less, script and native Swift, Kotlin or Dart token files are not\\); seedTokens reads .*tokens\\.css").test(err(load([{ op: "seedTokens", file: f }]))));
+    }
+    put("latin1.css", Buffer.from([0x3a, 0x72, 0x6f, 0x6f, 0x74, 0x7b, 0x2d, 0x2d, 0x61, 0x3a, 0xe9, 0x7d]));
+    check("bytes that are not UTF-8 are refused", /latin1\.css is not UTF-8 text/.test(err(load([{ op: "seedTokens", file: "latin1.css" }]))));
+    put("huge.css", " ".repeat(MAX_SPEC_FILE_BYTES + 1));
+    check("a file over the size cap is refused", /huge\.css is \d+ bytes; a token file is at most/.test(err(load([{ op: "seedTokens", file: "huge.css" }]))));
+    fs.writeFileSync(path.join(outside, "secret.css"), ":root { --secret: #000 }");
+    fs.symlinkSync(path.join(outside, "secret.css"), path.join(dir, "link.css"));
+    check("a symbolic link out of the directory is refused, by its real path", /link\.css leads, through a symbolic link, to .*secret\.css, outside the directory/.test(err(load([{ op: "seedTokens", file: "link.css" }]))));
+    check("a path out of the directory is refused by name", /must stay inside the directory/.test(err(load([{ op: "seedTokens", file: "../x.css" }]))));
+    fs.mkdirSync(path.join(dir, "dir.css"));
+    check("a directory is refused", /dir\.css is not a file/.test(err(load([{ op: "seedTokens", file: "dir.css" }]))));
+    check("a missing file is refused", /no file at .*gone\.css/.test(err(load([{ op: "seedTokens", file: "gone.css" }]))));
+    put("broken.css", ":root { --a: 1px");
+    check("a file that cannot be read as CSS is refused, naming the file and the line", /^ops\[0\] \(seedTokens\): broken\.css cannot be read as CSS: the '\{' at line 1 is never closed/.test(err(load([{ op: "seedTokens", file: "broken.css" }]))));
+    put("empty.css", "/* nothing */");
+    check("a file with no token is refused", /no token in empty\.css could be seeded/.test(err(load([{ op: "seedTokens", file: "empty.css" }]))));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+}
+
+report();

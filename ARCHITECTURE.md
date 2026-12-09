@@ -573,8 +573,8 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   the file has is updated in place rather than duplicated (only local collections and styles count; a library's with
   the same name is left alone), and everything a table made is removed again, with what it changed set back, when any
   op of the batch fails. The same `writeImpact` dry run says which names each table would create and which it would
-  update. The tables can come from the project's own token file (`seedTokens`): the MCP server reads a DTCG file or a
-  DTCG resolver, inside the directory it was started in, and the token values never pass through the model.
+  update. The tables can come from the project's own token file (`seedTokens`): the MCP server reads a DTCG file, a
+  DTCG resolver or a CSS file of custom properties (`css-tokens.ts`), inside the directory it was started in, and the token values never pass through the model.
 - Write server is opt-in and isolated. We prefer our own read-only tools over the community read-**write**
   MCPs (larger, arbitrary-code surfaces; one REST-based server shipped an RCE, CVE-2025-53967).
 - File must be **open in Figma** with the plugin running for any live path (never headless).

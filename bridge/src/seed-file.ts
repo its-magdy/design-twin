@@ -6,7 +6,7 @@
 // Every file read — the token file, a resolver's every `$ref` — stays inside the directory the server was started in
 // (the `resolve` callback refuses the rest by name; then its real path, its symbolic links followed, must be inside
 // the directory's real path, and that real path is opened without following a final link), is a regular file, at most
-// MAX_SPEC_FILE_BYTES, and JSON. The threat is a static link (or `..`) leading out of the project; a process that
+// MAX_SPEC_FILE_BYTES, and JSON (or, for a `.css` file, UTF-8 text read as CSS: css-tokens.ts). The threat is a static link (or `..`) leading out of the project; a process that
 // rewrites the project directory while it is read is out of scope. A `$ref` that is
 // a URL, an absolute path, a pointer into the resolver or a fragment is refused (token-seed.ts refProblem).
 //
@@ -18,7 +18,7 @@ import path from "node:path";
 import type { AppliedWrite, CreateOutcome, WritePreviewStep, WriteResult } from "./commands.ts";
 import { MAX_SPEC_FILE_BYTES, parseProjectJson } from "./spec-file.ts";
 import { nodeProjectIo, readProjectFile, type ProjectIo } from "./project-file.ts";
-import { isResolverDoc, resolverRefs, SEED_FORMATS, seedFromDtcg, seedFromResolver, type SeedOp, type SeedUnmapped } from "./token-seed.ts";
+import { isResolverDoc, resolverRefs, SEED_FORMATS, seedFromCss, seedFromDtcg, seedFromResolver, type SeedOp, type SeedUnmapped } from "./token-seed.ts";
 
 /** The most files one resolver may name (its sets' and contexts' `$ref`s). */
 export const MAX_SEED_FILES = 200;
@@ -39,8 +39,10 @@ export interface SeedRecord {
 }
 type InOp = { op: string; file?: unknown; collection?: unknown } & Record<string, unknown>;
 
-/** The extensions of the formats this does not read: CSS, Tailwind's theme.css and the native token files. */
-const NOT_READ = /\.(css|scss|sass|less|swift|kt|kts|dart|js|jsx|ts|tsx|mjs|cjs)$/i;
+/** The extensions of the formats this does not read: Sass, Less, script and native (Swift, Kotlin, Dart) token files. */
+const NOT_READ = /\.(scss|sass|less|styl|swift|kt|kts|dart|js|jsx|ts|tsx|mjs|cjs)$/i;
+/** A CSS file of custom properties (tokens.css, Tailwind's theme.css): told by its extension. */
+const CSS_FILE = /\.css$/i;
 
 /** The file system calls readSeedJson makes (project-file.ts, shared with the image reader). */
 export type SeedIo = ProjectIo;
@@ -57,6 +59,16 @@ export function readSeedJson(file: string, at: string, realRoot: string, io: See
   if ("error" in r) return r;
   const parsed = parseProjectJson(r.bytes);
   return parsed ?? { error: `${at}: ${file} is not valid JSON; seedTokens reads ${SEED_FORMATS}` };
+}
+
+/** A CSS file read whole as UTF-8 text (a byte-order mark dropped), or why it is not: readSeedJson's checks, then
+ *  bytes that are not UTF-8. */
+export function readSeedCss(file: string, at: string, realRoot: string, io: SeedIo = nodeSeedIo): { text: string } | { error: string } {
+  const r = readProjectFile(file, at, realRoot, MAX_SPEC_FILE_BYTES, SEED_WORDS, io);
+  if ("error" in r) return r;
+  let text: string;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(r.bytes); } catch { return { error: `${at}: ${file} is not UTF-8 text; a CSS token file must be` }; }
+  return { text: text.charCodeAt(0) === 0xfeff ? text.slice(1) : text };
 }
 
 /**
@@ -77,13 +89,18 @@ export function loadSeedTokens<T extends InOp>(ops: readonly T[], resolve: (p: s
     if (firstOther >= 0 && i > firstOther) return { error: `${at}: seedTokens goes before every other op of a batch (it comes after ops[${firstOther}], a ${String(ops[firstOther]?.op)}): its tables run first, so the ops after them can name what they make` };
     if (typeof o.file !== "string" || !o.file.trim()) return { error: `${at}.file: must be the path of the token file (${SEED_FORMATS})` };
     if (o.collection !== undefined && (typeof o.collection !== "string" || !o.collection.trim())) return { error: `${at}.collection: must be a collection name (a non-empty string)` };
-    if (NOT_READ.test(o.file)) return { error: `${at}.file: '${o.file}' is not read (CSS and native token files lose the '/' grouping of the names); seedTokens reads ${SEED_FORMATS}` };
+    if (NOT_READ.test(o.file)) return { error: `${at}.file: '${o.file}' is not read (Sass, Less, script and native Swift, Kotlin or Dart token files are not); seedTokens reads ${SEED_FORMATS}` };
     let file: string;
     try { file = resolve(o.file, `${at}.file`); } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
-    const top = readSeedJson(file, `${at}.file`, realRoot);
-    if ("error" in top) return top;
+    const collection = typeof o.collection === "string" ? o.collection : undefined;
     const result = (() => {
-      if (!isResolverDoc(top.json)) return seedFromDtcg(top.json, { collection: typeof o.collection === "string" ? o.collection : undefined, source: o.file });
+      if (CSS_FILE.test(o.file)) {
+        const css = readSeedCss(file, `${at}.file`, realRoot);
+        return "error" in css ? css : seedFromCss(css.text, { collection, source: o.file });
+      }
+      const top = readSeedJson(file, `${at}.file`, realRoot);
+      if ("error" in top) return top;
+      if (!isResolverDoc(top.json)) return seedFromDtcg(top.json, { collection, source: o.file });
       if (o.collection !== undefined) return { error: `${at}.collection: a resolver names its collections (each set's); leave \`collection\` out` };
       const refs = resolverRefs(top.json);
       if ("error" in refs) return { error: `${o.file}: ${refs.error}` };

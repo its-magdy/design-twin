@@ -1001,7 +1001,7 @@ the current page):
 | `setStyle` | `style` (a local paint, text or effect style's exact name, key or id), `set` (the fields to change, below) | — |
 | `createVariables` | `collection` (a local collection's exact name or id; made when the file has none), `variables` (rows `[name, type, …a value per mode]`, below) | `modes` (the mode names, in the order of each row's values; leave it out for a collection with one mode) |
 | `createStyles` | `styles` (rows `{name, kind: "paint" \| "text" \| "effect", set}`, below) | — |
-| `seedTokens` | `file` (the project's `tokens.dtcg.json` or `tokens.resolver.json`, below) | `collection` (for a `tokens.dtcg.json`: the collection's name; `Tokens` when absent) |
+| `seedTokens` | `file` (the project's `tokens.dtcg.json`, `tokens.resolver.json` or `tokens.css`, below) | `collection` (for a `tokens.dtcg.json` or a CSS file: the collection's name; `Tokens` when absent) |
 
 In Claude Code, the `designtwin` plugin's `design-in-figma` skill tells an agent which op fits which job, the dry-run
 rule, and carries this grammar in a reference file the agent reads only when it is about to write, so the tool's own
@@ -1412,12 +1412,13 @@ the file and puts the tables it makes in the batch in its place, before anything
 value passes through the model, and the dry run, every check, the one undo step and the put-back are the create
 tables' own. It goes first in a batch, like them; the 50-op limit counts the tables it made.
 
-- Files read: a DTCG token file (`tokens.dtcg.json`, as design-to-code writes it, or a hand-written DTCG 2025.10 file)
-  and a DTCG resolver (`tokens.resolver.json` with its set and context files). Which one is told by the content. CSS
-  (`tokens.css`, Tailwind's `theme.css`) and the native token files are refused: a CSS name has lost the `/` grouping.
+- Files read: a DTCG token file (`tokens.dtcg.json`, as design-to-code writes it, or a hand-written DTCG 2025.10 file),
+  a DTCG resolver (`tokens.resolver.json` with its set and context files), and a CSS file of custom properties
+  (`tokens.css`, Tailwind's `theme.css`; any file ending in `.css`, below). A JSON file's kind is told by its content.
+  Sass, Less, script files and native token files (Swift, Kotlin, Dart) are refused: they are out of scope.
   Every file read (the resolver and each `$ref`) stays inside the directory the server was started in, with its
   symbolic links followed (a link inside the directory to a file outside it is refused; the real path is then opened
-  without following a final link), is a regular file of at most 2 MB, and is JSON. This guards against a link (or
+  without following a final link), is a regular file of at most 2 MB, and is JSON (a `.css` file: UTF-8 text). This guards against a link (or
   `..`) in the project leading out of it, not against a process that rewrites the project directory while it is read. A `$ref` that is a URL, an absolute path, a pointer into the resolver (`#/…`) or
   has a `#fragment` is refused.
 - Collections and modes: from a resolver, each set is a collection (its `$extensions["figma.com"].collection`, else
@@ -1449,9 +1450,31 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   token inside another token (a token cannot also be a group; DTCG puts a group's own token in `$root`; a `$root`
   with no `$value` is read as the group itself), a `$value` on the document root (a token needs a name), a name that is
   empty or has `.`, `{` or `}` in it, and every token under such a name. A description is not carried. A collection over 1,000 variables is refused.
+- From a CSS file: each custom property is a token, named as written without its `--` (`--color-bg` is `color-bg`; CSS
+  has no groups, so write `\/` in a name to keep one: `--color\/bg` is `color/bg`). `:root`, `html` and Tailwind's
+  `@theme` (and `@layer` around them) give the base values. A theme selector gives a mode: `[data-theme="dark"]`
+  (alone, or on `:root` or `html`), `.dark` or `.light`, a class on `:root` or `html` (`html.sepia`), and
+  `@media (prefers-color-scheme: dark) { :root { … } }`; all of them are one set of modes, the theme's, and the same
+  mode name from two of them is one mode. Another `data-` attribute (`[data-density="compact"]`) is a set of modes of
+  its own. The tokens no theme selector sets go into `collection` (one mode); the ones a set of modes changes go into
+  a collection of their own whose first mode is the base, `Default` (or the mode a selector list names with `:root`:
+  `:root, [data-theme="light"]` makes it `light`), and a mode that does not set a token takes its base value, as the
+  cascade does. Several collections are named as above, `<collection> (<mode> / <mode>)`. A token two sets of modes
+  change is seeded in the first (`partly` says so). A name set twice in one place takes the last value, and `partly`
+  says so when they differ. Values: `var(--x)` is an alias of `x` (a fallback is not read, and said); hex, `rgb()`,
+  `hsl()`, `hwb()`, `oklab()`, `oklch()`, `color(srgb …)`, a named colour and `transparent` are a colour (an `oklab`
+  or `oklch` colour outside sRGB is clipped, and said); px, rem and em are a dimension (rem and em count 16 px); a
+  bare number is a number; a quoted string or plain words are a string (a font stack's first family, and said).
+  Listed in `unmapped` with the reason: `calc()` and any other value the browser works out, a value that mixes `var()`
+  with more, a shorthand of several parts (a shadow, a border), another unit (`%`, `vh`, `ms`), `lab()`, `lch()` and
+  other colour spaces, `light-dark()`, `color-mix()`, `currentColor`, a CSS-wide keyword (`inherit`), a name with `.`,
+  `{` or `}`, a token only a theme sets when the base has none, and a custom property set anywhere else (another
+  selector, a nested rule, another `@media`, `@supports`, `@container`), said with where. A file that is not
+  well-formed CSS (a block or comment never closed, a `}` that closes nothing, blocks nested more than 32 deep) is
+  refused, naming the line.
 - Limits, checked before anything is built (token-seed.ts): a resolver makes at most 50 collections
   (`MAX_SEED_COLLECTIONS`: one `createVariables` op each, and a batch takes 50 ops) and names at most 200 files
-  (`MAX_SEED_FILES`); a seed reads at most 20,000 tokens (`MAX_SEED_TOKENS`: a `tokens.dtcg.json`'s, or a resolver's
+  (`MAX_SEED_FILES`); a seed reads at most 20,000 tokens (`MAX_SEED_TOKENS`: a `tokens.dtcg.json`'s or a CSS file's custom properties, or a resolver's
   across its sets and every context; every token counts, one that is not seeded too, and the read stops once it is
   past the limit). A resolver's build reads at most 1,500,000 values (`MAX_SEED_WORK`: a value per mode of each name a
   collection seeds). Past a limit, the seed is refused and the reason says which.
