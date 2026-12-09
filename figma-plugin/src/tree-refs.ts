@@ -43,11 +43,15 @@ export interface ResolvedRefs {
   variables: Map<string, Variable>;
   /** a text style reference → the style */
   textStyles: Map<string, TextStyle>;
+  /** a paint style reference (a fill's or a stroke's) → the style */
+  paintStyles: Map<string, PaintStyle>;
+  /** an effect style reference → the style */
+  effectStyles: Map<string, EffectStyle>;
   /** a component a component root's swap property names (its default, a suggestion) → the component or set */
   components: Map<string, ComponentNode | ComponentSetNode>;
 }
 /** An empty resolution. */
-export const noRefs = (): ResolvedRefs => ({ instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map() });
+export const noRefs = (): ResolvedRefs => ({ instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map(), paintStyles: new Map(), effectStyles: new Map() });
 
 /** One place a spec or a patch names something, with what it needs. */
 export interface Use {
@@ -55,7 +59,7 @@ export interface Use {
   /** the op that names it (createTree, patch), for the refusal */
   op: string;
   path: string;
-  kind: "component" | "variable" | "textStyle";
+  kind: "component" | "variable" | "textStyle" | "paintStyle" | "effectStyle";
   ref: string;
   /** a variable: the type the field takes */
   type?: VariableResolvedDataType;
@@ -91,6 +95,11 @@ function usesOf(index: number, s: TreeNodeSpec, at: string, out: Use[], labels: 
   }
   if (kind === "TEXT" && s.styles && s.styles.text !== undefined) out.push({ index, op, path: path + ".styles.text", kind: "textStyle", ref: s.styles.text });
   if (kind === "TEXT" && s.runs) out.push(...runUses(index, op, path, s.runs));
+  if ((kind === "FRAME" || kind === "TEXT") && s.styles) {
+    if (s.styles.fill !== undefined) out.push({ index, op, path: path + ".styles.fill", kind: "paintStyle", ref: s.styles.fill });
+    if (s.styles.stroke !== undefined) out.push({ index, op, path: path + ".styles.stroke", kind: "paintStyle", ref: s.styles.stroke });
+    if (s.styles.effect !== undefined) out.push({ index, op, path: path + ".styles.effect", kind: "effectStyle", ref: s.styles.effect });
+  }
   (s.fills || []).forEach((f, i) => { if (f.type !== "image" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" }); });
   const t = s.tokens || {};
   for (const k of Object.keys(t) as Array<keyof typeof t>) {
@@ -203,7 +212,8 @@ export async function resolveRefs(uses: readonly Use[], loadFont: (f: FontName) 
     const f: Found<unknown> = u.kind === "component" && (u.suggestion || u.swapDefault) ? await lookup(u.kind, (u.swapDefault ? "default" : "suggest") + "\u0000" + u.ref, () => file.swapDef(u.ref, u.swapDefault === true))
       : u.kind === "component" ? await lookup(u.kind, u.ref, () => file.component(u.ref))
       : u.kind === "variable" ? await lookup(u.kind, u.ref, () => file.variable(u.ref))
-      : await lookup(u.kind, u.ref, () => file.textStyle(u.ref));
+      : u.kind === "textStyle" ? await lookup(u.kind, u.ref, () => file.textStyle(u.ref))
+      : await lookup(u.kind, u.ref, () => file.style(u.ref, u.kind === "paintStyle" ? "PAINT" : "EFFECT"));
     if ("error" in f) { bad(u, f.error); continue; }
     if ("later" in f) {
       // A library variable listed by name says its type before it is imported: a wrong one is refused now.
@@ -268,7 +278,7 @@ function reporter(out: OpProblem[]): { bad: (u: Use, message: string) => void; f
 }
 
 function importFailed(u: Use, e: unknown): string {
-  const what = u.kind === "component" ? "component" : u.kind === "variable" ? "variable" : "text style";
+  const what = u.kind === "component" ? "component" : u.kind === "variable" ? "variable" : u.kind === "paintStyle" ? "paint style" : u.kind === "effectStyle" ? "effect style" : "text style";
   return "no " + what + " in this file or an enabled library has the key '" + u.ref + "'" + (e instanceof Error && e.message ? " (" + e.message + ")" : "");
 }
 
@@ -290,6 +300,17 @@ async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: F
     const err = await loadFont(font);
     if (err) return "text style '" + st.name + "': its " + err;
     refs.textStyles.set(u.ref, st);
+    return null;
+  }
+  if (u.kind === "paintStyle" || u.kind === "effectStyle") {
+    const st = item as BaseStyle;
+    if (u.kind === "paintStyle") {
+      if (st.type !== "PAINT") return "'" + u.ref + "' is a " + st.type.toLowerCase() + " style, not a paint style";
+      refs.paintStyles.set(u.ref, st);
+    } else {
+      if (st.type !== "EFFECT") return "'" + u.ref + "' is a " + st.type.toLowerCase() + " style, not an effect style";
+      refs.effectStyles.set(u.ref, st);
+    }
     return null;
   }
   const c = item as ComponentNode | ComponentSetNode;
@@ -418,6 +439,7 @@ function fileLookups() {
   let components: Promise<Array<ComponentNode | ComponentSetNode>> | null = null;
   let variables: Promise<Variable[]> | null = null;
   let styles: Promise<TextStyle[]> | null = null;
+  const kindStyles = new Map<"PAINT" | "EFFECT", Promise<BaseStyle[]>>();
   let library: Promise<Array<LibraryVariable & { libraryName: string }>> | null = null;
   const libraryTypes = new Map<string, VariableResolvedDataType>();
 
@@ -535,6 +557,27 @@ function fileLookups() {
       if (lib.length > 1) return { error: "variable '" + ref + "' matches " + lib.length + " library variables — pass one's key: " + lib.slice(0, 3).map((v) => "'" + v.name + "' in '" + v.libraryName + "' (" + v.key + ")").join(", ") };
       const near = nearestNames(ref, [...locals.map((v) => v.name), ...(await libraryVariables()).map((v) => v.name)]);
       return none("variable", ref, near, "in this file or an enabled library");
+    },
+    /** A paint or effect style, found as a text style is (textStyle below): by id or key, else by its exact name among
+     *  the file's local styles of that kind, or one a create op of the batch makes. */
+    async style(ref: string, kind: "PAINT" | "EFFECT"): Promise<Found<BaseStyle>> {
+      let list = kindStyles.get(kind);
+      if (!list) { list = kind === "PAINT" ? figma.getLocalPaintStylesAsync() : figma.getLocalEffectStylesAsync(); kindStyles.set(kind, list); }
+      const locals: BaseStyle[] = await list;
+      const exact = locals.filter((st) => st.id === ref || st.key === ref);
+      const first = exact[0];
+      if (first && exact.length === 1) return { ok: first };
+      let byId: BaseStyle | null = null;
+      try { byId = ref.indexOf("S:") === 0 ? await figma.getStyleByIdAsync(ref) : null; } catch { byId = null; }
+      if (byId) return { ok: byId };
+      if (isKey(ref)) return { later: () => figma.importStyleByKeyAsync(ref) };
+      const what = kind === "PAINT" ? "paint style" : "effect style";
+      const m = matchByName(ref, locals, (st) => st.name);
+      const planned = plannedStyles(ref, kind);
+      if (planned.length) return later(what, ref, planned, m.kind === "one" ? 1 : m.kind === "many" ? m.matches.length : 0, libraryTypes);
+      if (m.kind === "one") return { ok: m.item };
+      if (m.kind === "many") return ambiguous(what, ref, m.matches);
+      return none(what, ref, m.candidates, "in this file (a library style is named by its key)");
     },
     async textStyle(ref: string): Promise<Found<BaseStyle>> {
       if (!styles) styles = figma.getLocalTextStylesAsync();

@@ -331,12 +331,31 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         if (hooks.onStyle) await hooks.onStyle();
       };
     }
+    // A paint or effect style: the node takes its paints or effects (a copy) and its id; new raw paints or effects set
+    // afterwards detach it again (the proxy below), as in Figma.
+    const linkStyle = (want: "PAINT" | "EFFECT", idField: string, valueField: string, from: string) => async (id: string): Promise<void> => {
+      const st = styleById(id);
+      if (!st || st.type !== want) throw new Error("in Figma: no " + want.toLowerCase() + " style " + id);
+      fields[valueField] = JSON.parse(JSON.stringify(st[from] ?? [])) as unknown[];
+      fields[idField] = id;
+    };
+    if (type !== "INSTANCE") {
+      fields.fillStyleId = fields.fillStyleId ?? "";
+      fields.strokeStyleId = "";
+      fields.effectStyleId = "";
+      fields.effects = [];
+      fields.setFillStyleIdAsync = linkStyle("PAINT", "fillStyleId", "fills", "paints");
+      fields.setStrokeStyleIdAsync = linkStyle("PAINT", "strokeStyleId", "strokes", "paints");
+      fields.setEffectStyleIdAsync = linkStyle("EFFECT", "effectStyleId", "effects", "effects");
+    }
     const quiet = new Set(["parent", "removed", "x", "y", "visible", "name", "children", "boundVariables"]);
     const numberFields: readonly string[] = NUMBER_TOKEN_FIELDS;
     const n = new Proxy<FakeNode>(fields, {
       set(t, k, v) {
         const key = String(k);
         if (trap.has(key)) throw new Error("in Figma: cannot set " + key + " to " + JSON.stringify(v));
+        // New raw paints or effects take the node out of its paint or effect style (as Figma's do).
+        if (type !== "INSTANCE" && (key === "fills" || key === "strokes" || key === "effects")) t[key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : "effectStyleId"] = "";
         // A field bound to a component property follows the property: Figma refuses writing it (change the default).
         const bound = t.componentPropertyReferences;
         if ((key === "characters" || key === "visible") && !followsDefault() && isNode(bound) && Object.prototype.hasOwnProperty.call(bound, key) && typeof bound[key] === "string") {
@@ -1124,14 +1143,14 @@ export const cases: Case[] = [{
     };
     // Spec problems (the shared check): read fields refused by name, unknown keys with candidates, rules of the tree.
     const many = await refused("read fields refused by name, unknown keys with candidates, every problem at once", [{ op: "createTree", tree: {
-      name: "S", effects: [], children: [
+      name: "S", layoutGrids: [], children: [
         { text: "Hi", font: { size: 14, colour: "#000" } },
         { type: "RECTANGLE" },
         { name: "Pill", widthMode: "hug", mainComponent: { name: "Pill" } },
         { text: "Mixed", runs: [] },
       ] } }], /^6 problems in the tree spec — nothing was changed:\n/);
     ok("[TREE-REFUSE] …each named by its path, read fields with the reason",
-      many.includes("ops[0].tree.effects: a read field a write cannot set yet")
+      many.includes("ops[0].tree.layoutGrids: a read field a write cannot set yet")
       && many.includes("ops[0].tree.children[0].font.colour: not a field the write accepts; closest: 'color'")
       && many.includes("ops[0].tree.children[1].type: 'RECTANGLE' cannot be written yet (FRAME, TEXT, INSTANCE and SVG can; COMPONENT and COMPONENT_SET on the root)")
       && many.includes("ops[0].tree.children[2].mainComponent: a read field a write cannot set yet — name the component in `component`")
@@ -1278,11 +1297,11 @@ export const cases: Case[] = [{
     const onPage = writeOpPreview({ op: "createTree", page: "Screens", tree: { name: "A", x: 0, y: 0, layout: { display: "flex" }, children: [{ name: "B", x: 1 }] } }, 3);
     ok("[TREE-DRY] a named page and explicit coordinates are said; warnings are carried",
       onPage.target === "new frame on page 'Screens'" && /on page 'Screens' at 0,0/.test(onPage.change ?? "") && onPage.warnings?.length === 1);
-    const bad = writeOpPreview({ op: "createTree", tree: { effects: [] } }, 0);
-    ok("[TREE-DRY] an invalid spec: the same problem the plugin refuses with", bad.invalid === "tree.effects: a read field a write cannot set yet" && bad.change === undefined);
+    const bad = writeOpPreview({ op: "createTree", tree: { layoutGrids: [] } }, 0);
+    ok("[TREE-DRY] an invalid spec: the same problem the plugin refuses with", bad.invalid === "tree.layoutGrids: a read field a write cannot set yet" && bad.change === undefined);
     // The wire check (handleBridge's gate) refuses what the dry run calls invalid, with the op's path.
-    ok("[TREE-DRY] the wire check refuses the same spec, by path", argsShapeError("write", { ops: [{ op: "createTree", tree: { effects: [] } }] })
-      === "bad write args: ops[0].tree.effects: a read field a write cannot set yet. Nothing was changed.");
+    ok("[TREE-DRY] the wire check refuses the same spec, by path", argsShapeError("write", { ops: [{ op: "createTree", tree: { layoutGrids: [] } }] })
+      === "bad write args: ops[0].tree.layoutGrids: a read field a write cannot set yet. Nothing was changed.");
     ok("[TREE-DRY] …and passes a valid one", argsShapeError("write", { ops: [{ op: "createTree", tree: signIn() }] }) === null);
     ok("[TREE-DRY] a non-object tree is refused", /tree: must be a node object/.test(argsShapeError("write", { ops: [{ op: "createTree", tree: "screen" }] }) ?? ""));
   },
@@ -1431,7 +1450,7 @@ export const cases: Case[] = [{
 }, {
   name: "design-system references (createTree): the shape is checked by the dry run, the wire check and the plugin alike",
   async run() {
-    const bad = { layout: { display: "flex" }, tokens: { counterAxisSpacing: "space/md", cornerRadius: "radius/md" }, styles: { text: "Body", fill: "Brand" }, children: [
+    const bad = { layout: { display: "flex" }, tokens: { counterAxisSpacing: "space/md", cornerRadius: "radius/md" }, styles: { text: "Body", grid: "Columns" }, children: [
       { component: "Button", children: [{ text: "x" }], fills: [] },
       { name: "Box", props: { a: "b" }, tokens: { itemSpacing: "space/md", fills: "color/brand" }, fills: [{ type: "solid", color: "#fff" }] },
       { text: "t", tokens: { itemSpacing: "space/md" }, strokes: { colors: ["#000", "#111"] }, styles: {} },
@@ -1443,7 +1462,7 @@ export const cases: Case[] = [{
     const lines = (step.invalid ?? "").split("\n");
     const want = [
       "tree.tokens.cornerRadius: a read field a write cannot set yet — bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius",
-      "tree.styles.fill: a read field a write cannot set yet — bind the paint to a colour variable instead: `fills[].tokens.color`",
+      "tree.styles.grid: a read field a write cannot set yet — layout grids cannot be written yet",
       "tree: `styles.text` is only on a TEXT node",
       "tree: `tokens.counterAxisSpacing` is the gap between wrapped tracks: it needs `layout.flexWrap: \"wrap\"`",
       "tree.children[0]: `children` is not on an INSTANCE node (its content comes from its component; set its `props`)",

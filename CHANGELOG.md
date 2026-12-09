@@ -11,6 +11,12 @@ list of merged PRs.
 
 ### Added
 
+- `figma_write` `createTree` with `bind: true` now binds to paint and effect styles too. When no variable equals a
+  node's colours, its fills (or a text's colour) bind to the one local paint style with the same solid paints, its
+  stroke colours the same way, and its effects to the one effect style with the same shadows and blurs. Two equal
+  styles leave the value raw and listed in `bind.ambiguous`; each style bind is listed in `bind.styles`, in the dry run
+  and the reply. A paint style holding an image fill is never matched. To carry these, a tree spec now takes `effects`
+  (shadows and blurs) and `styles.fill`, `styles.stroke` and `styles.effect` on frames and texts.
 - `plan-skeleton` now joins a plan to the project's own code through a committed code map, `design/code-map.json` (or
   `--code-map`). Each visible token row gets `codeJoin`, the code token the project already has for it, found in this
   order: the map's `tokens`, then the one code token whose value matches (read from the stylesheets or JSON its

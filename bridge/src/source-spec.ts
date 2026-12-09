@@ -18,18 +18,11 @@
 // Pure and dependency-free (bar pure siblings): the plugin bundle imports it, so it must type-check under
 // figma-plugin/tsconfig.json (ES2019 lib, no Node types).
 import { nearestNames, quoteList } from "./name-match.ts";
-import { fillsCheck, hex, isObj, nonNeg, objectProblems, oneOf, ref, refuse, str, type Rule, type TreeFill } from "./tree-spec.ts";
+import { effectsCheck, fillsCheck, isObj, nonNeg, objectProblems, oneOf, ref, str, type EffectSpec, type Rule, type TreeFill } from "./tree-spec.ts";
+export { SHADOW_TOKEN_FIELDS, type EffectSpec, type ShadowTokenField } from "./tree-spec.ts";
 
 /** One value of a variable in one mode, as the read export writes it. */
 export type SourceValue = string | number | boolean | { aliasOf: string };
-/** A shadow or blur, in the read export's effect fields (effects.ts). */
-export type EffectSpec =
-  | { type: "drop_shadow" | "inner_shadow"; color: string; offset: { x: number; y: number }; radius: number; spread?: number; behindNode?: true; tokens?: { [K in ShadowTokenField]?: string } }
-  | { type: "layer_blur" | "background_blur"; radius: number; tokens?: { radius?: string } };
-/** The fields of a shadow a variable can be bound to, as the read writes an effect's `tokens` (Figma's
- *  VariableBindableEffectField): the colour takes a colour variable, the rest a number one. A blur binds its radius. */
-export const SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"] as const;
-export type ShadowTokenField = (typeof SHADOW_TOKEN_FIELDS)[number];
 /** What a setStyle sets. Every field is optional; at least one is given, and they belong to one kind of style. */
 export interface StyleSet {
   name?: string;
@@ -61,8 +54,6 @@ export type StyleField = keyof StyleSet;
 export type StyleKindName = "paint" | "text" | "effect";
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const num = (v: unknown): string | null => (isNum(v) ? null : "must be a number");
-const xy = (v: unknown): string | null => (isObj(v) && isNum(v.x) && isNum(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}");
 /** A `{unit, value}` length, as the read writes a text style's (LengthSpec): both present, `auto` alone. */
 const length = (units: readonly string[], auto: boolean) => (v: unknown): string | null => {
   if (!isObj(v)) return "must be an object {unit, value}";
@@ -72,46 +63,6 @@ const length = (units: readonly string[], auto: boolean) => (v: unknown): string
   if (extra.length) return "." + extra[0] + ": not a field of a length (it is {unit, value})";
   if (!isNum(v.value)) return "is missing value (a number)";
   return auto && v.value < 0 ? "value must be ≥ 0" : null;
-};
-
-/** An effect's `tokens`: each of `fields` → a variable's name, key or id. */
-const effectTokens = (fields: readonly string[]) => (v: unknown): string | null => {
-  if (!isObj(v)) return "must be an object of field → variable (" + fields.join(", ") + ")";
-  const keys = Object.keys(v).filter((k) => v[k] !== undefined);
-  if (!keys.length) return "is empty";
-  for (const k of keys) {
-    if (fields.indexOf(k) < 0) { const near = nearestNames(k, fields); return "." + k + ": not a field a variable binds to here" + (near.length ? "; closest: " + quoteList(near) : ""); }
-    if (typeof v[k] !== "string" || !String(v[k]).trim()) return "." + k + " must be a variable's name, key or id";
-  }
-  return null;
-};
-const SHADOW_RULES: Readonly<Record<string, Rule>> = {
-  type: oneOf("drop_shadow", "inner_shadow"), color: hex, offset: xy, radius: nonNeg, spread: num,
-  behindNode: (v) => (v === true ? null : "must be true (omit it for false)"),
-  blendMode: refuse("a shadow's blend mode cannot be written yet"),
-  tokens: effectTokens(SHADOW_TOKEN_FIELDS),
-};
-const BLUR_RULES: Readonly<Record<string, Rule>> = {
-  type: oneOf("layer_blur", "background_blur"), radius: nonNeg,
-  blurType: refuse("a progressive blur cannot be written yet"), startOffset: refuse("a progressive blur cannot be written yet"),
-  endOffset: refuse("a progressive blur cannot be written yet"), startRadius: refuse("a progressive blur cannot be written yet"),
-  tokens: effectTokens(["radius"]),
-};
-const effectsCheck = (v: unknown): string | null => {
-  if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
-  for (const [i, e] of v.entries()) {
-    const at = "[" + i + "]";
-    if (!isObj(e)) return at + " must be an effect object";
-    const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
-    const blur = e.type === "layer_blur" || e.type === "background_blur";
-    if (!shadow && !blur) return at + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
-    const bad = objectProblems(e, shadow ? SHADOW_RULES : BLUR_RULES, "")[0];
-    if (bad) return at + (bad.startsWith(".") ? "" : " ") + bad;
-    const need = shadow ? ["color", "offset", "radius"] : ["radius"];
-    for (const k of need) if (e[k] === undefined) return at + " is missing " + k;
-    if (e.behindNode !== undefined && e.type !== "drop_shadow") return at + ".behindNode: only a drop_shadow shows behind its node";
-  }
-  return null;
 };
 
 /** Every field a setStyle sets, with its rule and the kind of style it belongs to, in the order the plugin sets them

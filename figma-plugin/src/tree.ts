@@ -50,6 +50,7 @@ import { bindCounts, type BindCounts } from "../../bridge/src/bind-values.ts";
 import { destGone, holdingDest, land, resolveDests, type Dest, type Landed } from "./places";
 import { holding, idsOf, inDocument, noNode, removedWith, stillInDocument, takeBack } from "./node-lookup";
 import { isList, setFills, setStrokes } from "./util";
+import { effectOf } from "./effect-of";
 
 /** A createTree op whose page (and section) resolved, whose fonts loaded and whose design-system names resolved. */
 export interface TreeTarget {
@@ -388,13 +389,13 @@ export function createdCount(made: Made): { frames: number; texts: number; insta
 
 /** An empty build record over the resolved names `refs` and copies `clones`. */
 export function newMade(refs: ResolvedRefs, clones: ReadonlyMap<TreeNodeSpec, CloneTarget>): Made {
-  return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: new Map<string, string>(), refs, copies: clones, styled: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
+  return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: new Map<string, string>(), refs, copies: clones, styled: [], linked: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
 }
 
 /** Where a build's own entries start in `made` (a keyed re-send builds several subtrees into one record). */
-export interface MadeFrom { styled: number; rich: number; patches: number; pairs: number; layers: number; strays: number }
-const START: MadeFrom = { styled: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
-export const madeFrom = (made: Made): MadeFrom => ({ styled: made.styled.length, rich: made.rich.length, patches: made.patches.length, pairs: made.pairs.length, layers: made.layers.length, strays: made.strays.length });
+export interface MadeFrom { styled: number; linked: number; rich: number; patches: number; pairs: number; layers: number; strays: number }
+const START: MadeFrom = { styled: 0, linked: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
+export const madeFrom = (made: Made): MadeFrom => ({ styled: made.styled.length, linked: made.linked.length, rich: made.rich.length, patches: made.patches.length, pairs: made.pairs.length, layers: made.layers.length, strays: made.strays.length });
 
 /** Every node `made` holds from `from` on is still in the document (stillInDocument throws as missing): each node it
  *  made, and each layer of a copy it patched. Run once a build's last await is done (finish), and once a keyed re-send's
@@ -415,6 +416,14 @@ async function finish(made: Made, from: MadeFrom, consent: () => void): Promise<
   for (const [text, style] of made.styled.slice(from.styled)) {
     stillInDocument(text);
     await text.setTextStyleIdAsync(style.id);
+    consent();
+  }
+  // Paint and effect styles: over the raw paints and effects the node was built with (the style replaces them).
+  for (const [node, field, style] of made.linked.slice(from.linked)) {
+    stillInDocument(node);
+    if (field === "fill") await node.setFillStyleIdAsync(style.id);
+    else if (field === "stroke") await node.setStrokeStyleIdAsync(style.id);
+    else await node.setEffectStyleIdAsync(style.id);
     consent();
   }
   // Mixed formatting, over each text's style (set above: a style set after would replace it).
@@ -539,6 +548,9 @@ export interface Made {
   copies: ReadonlyMap<TreeNodeSpec, CloneTarget>;
   /** the texts that name a text style, set once every node is made (it awaits) */
   styled: Array<[TextNode, TextStyle]>;
+  /** the frames and texts that name a paint style (for their fills or strokes) or an effect style, set once every node
+   *  is made, after the text styles (it awaits) */
+  linked: Array<[Built, "fill" | "stroke" | "effect", PaintStyle | EffectStyle]>;
   /** the texts with runs (or a uniform link or list), set once their text styles are (text-runs.ts), with the style each
    *  node has */
   rich: Array<[TextNode, TreeNodeSpec, TextStyle | null]>;
@@ -632,6 +644,19 @@ function common(n: Built, s: TreeNodeSpec, parent: Parent | null, made: Made): v
       if (w.left !== undefined) n.strokeLeftWeight = w.left;
     }
     if (s.strokes.align) n.strokeAlign = s.strokes.align === "inside" ? "INSIDE" : s.strokes.align === "outside" ? "OUTSIDE" : "CENTER";
+  }
+  if (s.effects) n.effects = s.effects.map(effectOf);
+  const st = s.styles;
+  if (st) {
+    const link = (field: "fill" | "stroke" | "effect", ref: string | undefined): void => {
+      if (ref === undefined) return;
+      const style = field === "effect" ? made.refs.effectStyles.get(ref) : made.refs.paintStyles.get(ref);
+      if (!style) throw new Error((field === "effect" ? "effect" : "paint") + " style '" + ref + "' was not resolved before the batch ran");
+      made.linked.push([n, field, style]);
+    };
+    link("fill", st.fill);
+    link("stroke", st.stroke);
+    link("effect", st.effect);
   }
   if (s.handle) made.handles.set(s.handle, n.id);
   if (parent) place(n, s, parent);

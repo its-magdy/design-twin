@@ -176,6 +176,12 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
     for (const f of ["svg", "color", "tokens", "box", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "its `" + f + "` changed";
     if (changed.indexOf("name") >= 0 && b.name === undefined) return "its name was dropped";
   }
+  // Effects, and a paint or effect style, are set when a node is built, never by a patch: a change is a new node. So is a
+  // new paint under a paint style (a patch of the paints would take the node out of its style).
+  if (changed.indexOf("effects") >= 0) return "its effects changed";
+  const linked = (n: TreeNodeSpec): string => (n.styles ? JSON.stringify([n.styles.fill, n.styles.stroke, n.styles.effect]) : "[null,null,null]");
+  if (linked(a) !== linked(b)) return "its paint or effect style changed";
+  if (b.styles && ((b.styles.fill !== undefined && changed.indexOf("fills") >= 0) || (b.styles.stroke !== undefined && changed.indexOf("strokes") >= 0))) return "a paint under its paint style changed";
   if (kind === "TEXT") {
     // Mixed formatting (runs, a uniform link or list) is not a field a patch puts back as it was: built anew.
     for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
