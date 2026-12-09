@@ -14,8 +14,8 @@ list of merged PRs.
 - `figma_write`'s `seedTokens` now reads a CSS file of custom properties (`tokens.css`, Tailwind's `theme.css`, any
   `.css` file) as well as DTCG JSON. `:root`, `html` and `@theme` give the base values; `[data-theme="…"]`, `.dark` /
   `.light`, a class on `:root` or `html` and `@media (prefers-color-scheme)` give the theme's modes, and another `data-`
-  attribute a set of modes of its own. Untouched tokens go into one collection, themed ones into a collection with
-  those modes, through the same create tables, checks, dry run and single undo step as a DTCG file, with the same
+  attribute a set of modes of its own. Untouched tokens go into one collection, themed ones into a collection named
+  by their set of modes (`Tokens (theme)`), with each mode's value the one the cascade would give, through the same create tables, checks, dry run and single undo step as a DTCG file, with the same
   file-safety rules. `var()` is an alias; hex, `rgb()`, `hsl()`, `hwb()`, `oklch()`, `oklab()` and named colours are
   colours; px, rem and em are numbers. What cannot be mapped (`calc()`, shorthands, other units, other selectors) is
   listed in `unmapped` with the reason. Sass, Less and native token files (Swift, Kotlin, Dart) are still not read.

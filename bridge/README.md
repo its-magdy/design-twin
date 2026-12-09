@@ -1459,10 +1459,13 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   its own. The tokens no theme selector sets go into `collection` (one mode); the ones a set of modes changes go into
   a collection of their own whose first mode is the base, `Default` (or the mode a selector list names with `:root`:
   `:root, [data-theme="light"]` makes it `light`), and a mode that does not set a token takes its base value, as the
-  cascade does. Several collections are named as above, `<collection> (<mode> / <mode>)`. A token two sets of modes
-  change is seeded in the first (`partly` says so). Where a name is set more than once, each mode takes the value the
-  browser's cascade would give an element in that mode (`!important`, then `@layer` order, then specificity, so
-  `:root` over `html`, then the later one), and `partly` says so when the values differ. A `\r\n` file reads like a
+  cascade does. A set of modes' collection is named by it, `<collection> (theme)` (`<collection> (density)` for
+  `[data-density]`), so a mode added later seeds into the same collection. A token two sets of modes change is seeded
+  in the first (`partly` says so). A theme selector not on `:root` or `html` (`.dark`, `[data-theme="dark"]`) is
+  read as if it were on the root element; where the base's declaration wins there (an `!important` one, say) and
+  would not on an element inside the root that has the class, `partly` says so. Where a name is set more than once, each mode takes the value the
+  browser's cascade would give an element in that mode (`!important`, then `@layer` order, a layer's own declarations
+  after its sublayers', then specificity, so `:root` over `html`, then the later one), and `partly` says so when the values differ. A `\r\n` file reads like a
   `\n` one. Values: `var(--x)` is an alias of `x` (a fallback is not read, and said); hex, `rgb()`,
   `hsl()`, `hwb()`, `oklab()`, `oklch()`, `color(srgb …)`, a named colour and `transparent` are a colour (an `oklab`
   or `oklch` colour outside sRGB is clipped, and said); px, rem and em are a dimension (rem and em count 16 px); a
@@ -1478,8 +1481,13 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   (`MAX_SEED_COLLECTIONS`: one `createVariables` op each, and a batch takes 50 ops) and names at most 200 files
   (`MAX_SEED_FILES`); a seed reads at most 20,000 tokens (`MAX_SEED_TOKENS`: a `tokens.dtcg.json`'s or a CSS file's custom properties, or a resolver's
   across its sets and every context; every token counts, one that is not seeded too, and the read stops once it is
-  past the limit). A resolver's build reads at most 1,500,000 values (`MAX_SEED_WORK`: a value per mode of each name a
-  collection seeds). Past a limit, the seed is refused and the reason says which.
+  past the limit). A resolver's or a CSS file's build reads at most 1,500,000 values (`MAX_SEED_WORK`: a value per mode
+  of each name a collection seeds; for a CSS file, checked once the file is parsed, and also counting each declaration
+  once per theme selector of its rule). A CSS file gives one set of modes at most 40 modes, its default counted
+  (`MAX_CSS_MODES`, Figma's own most for a collection; a plan may allow fewer). One seed's tables, and a batch's seeds
+  together, send at most 8 MiB of names and values (`MAX_SEED_BYTES`, a value counted once per mode it is in). Past a
+  limit, the seed is refused and the reason says which. The `unmapped` and `partly` reasons quote the file: a value
+  (cut to 60 characters) or a font family can appear in them.
 - Seeded in part, and listed in `partly` with what was left out: a style's other modes, a token's
   extended-collection overrides, a name two paths make once joined (one value is read for it), a token a second set or
   another collection's modifier also gives (the first is seeded), a

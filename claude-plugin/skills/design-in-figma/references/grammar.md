@@ -504,7 +504,7 @@ passes through the call. It goes first in a batch, like the tables; the 50-op li
   on a clash.
 - A CSS file: `:root`, `html` and `@theme` are the base; `[data-theme="dark"]`, `.dark` / `.light`, a class on `:root`
   or `html` and `@media (prefers-color-scheme: dark) { :root {…} }` are the theme's modes (another `data-` attribute is
-  a set of its own). Untouched tokens go into `collection`; themed ones into `<collection> (Default / dark)` (the base
+  a set of its own). Untouched tokens go into `collection`; themed ones into `<collection> (theme)` (the base
   mode is `Default`, or the mode `:root, [data-theme="light"]` names), a mode that does not set a token taking its base
   value (where a name is set twice, the cascade's pick: `!important`, layer, specificity, then the later). A name is the property's without `--` (`\/` keeps a group); `var(--x)` is an alias of `x`; hex, `rgb()`,
   `hsl()`, `hwb()`, `oklch()`, `oklab()`, named colours → colour; px / rem / em → number; words or a quoted string →

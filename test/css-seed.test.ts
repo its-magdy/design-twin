@@ -11,7 +11,7 @@ import { tokens } from "./fixtures.ts";
 import { toCSS, toTailwind } from "../design-to-code/tokens.ts";
 import { checkCreateVariables } from "../bridge/src/create-spec.ts";
 import { cssColor, cssDeclarations, cssTokenValue, MAX_CSS_DEPTH } from "../bridge/src/css-tokens.ts";
-import { MAX_SEED_TOKENS, seedFromCss, type SeedOutcome, type SeedResult, type SeedRow, type SeedVariablesOp } from "../bridge/src/token-seed.ts";
+import { MAX_CSS_MODES, MAX_SEED_BYTES, MAX_SEED_TOKENS, seedFromCss, type SeedOutcome, type SeedResult, type SeedRow, type SeedVariablesOp } from "../bridge/src/token-seed.ts";
 import { loadSeedTokens } from "../bridge/src/seed-file.ts";
 import { MAX_SPEC_FILE_BYTES } from "../bridge/src/spec-file.ts";
 
@@ -128,16 +128,16 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     :root { --gray-0: #ffffff; --gray-900: #111111; --bg: var(--gray-0); --text: var(--gray-900); --radius: 4px; }
     [data-theme="dark"] { --bg: var(--gray-900); --text: var(--gray-0); }
   `);
-  check(`light and dark: the base tokens in Tokens, the themed ones in 'Tokens (Default / dark)', aliases across them (${JSON.stringify(res(themed))})`, clean(themed)
-    && same(tables(themed).map((t) => [t.collection, t.modes ?? null, t.variables.map((r) => r[0])]), [["Tokens", null, ["gray-0", "gray-900", "radius"]], ["Tokens (Default / dark)", ["Default", "dark"], ["bg", "text"]]])
+  check(`light and dark: the base tokens in Tokens, the themed ones in 'Tokens (theme)', aliases across them (${JSON.stringify(res(themed))})`, clean(themed)
+    && same(tables(themed).map((t) => [t.collection, t.modes ?? null, t.variables.map((r) => r[0])]), [["Tokens", null, ["gray-0", "gray-900", "radius"]], ["Tokens (theme)", ["Default", "dark"], ["bg", "text"]]])
     && same(rowOf(themed, "bg"), ["bg", "color", { aliasOf: "gray-0" }, { aliasOf: "gray-900" }]) && res(themed).unmapped.length === 0 && res(themed).partly.length === 0);
 
   const named = css(`:root, [data-theme="light"] { --bg: #fff; --fg: #000; --pad: 4px }  [data-theme="dark"] { --bg: #000; --fg: #fff }`, "Theme");
-  check("`:root, [data-theme=light]` names the default mode light (the tables in the order the file first sets them)", same(tables(named).map((t) => [t.collection, t.modes ?? null]), [["Theme (light / dark)", ["light", "dark"]], ["Theme", null]])
+  check("`:root, [data-theme=light]` names the default mode light (the tables in the order the file first sets them)", same(tables(named).map((t) => [t.collection, t.modes ?? null]), [["Theme (theme)", ["light", "dark"]], ["Theme", null]])
     && same(rowOf(named, "fg"), ["fg", "color", "#000000", "#ffffff"]) && same(rowOf(named, "pad"), ["pad", "number", 4]));
 
   const onlyThemed = css(`:root { --bg: #fff } [data-theme="dark"] { --bg: #000 }`);
-  check("every token themed: one collection, named `collection`", same(tables(onlyThemed).map((t) => [t.collection, t.modes]), [["Tokens", ["Default", "dark"]]]));
+  check("every token themed: one collection, still named by its set of modes", same(tables(onlyThemed).map((t) => [t.collection, t.modes]), [["Tokens (theme)", ["Default", "dark"]]]));
 
   const inherit = css(`:root { --a: 1px; --b: 2px } [data-theme="dark"] { --a: 10px } [data-theme="hc"] { --b: 20px }`);
   check("a mode a token is not set in takes its base value, as the cascade does", same(tables(inherit).map((t) => t.modes), [["Default", "dark", "hc"]])
@@ -148,7 +148,7 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
 
   const axes = css(`:root { --bg: #fff; --pad: 8px; --gap: 4px } [data-theme="dark"] { --bg: #000 } [data-density="compact"] { --pad: 4px; --gap: 2px }`);
   check(`another attribute: a collection of its own (${JSON.stringify(tables(axes).map((t) => [t.collection, t.modes ?? null]))})`, clean(axes)
-    && same(tables(axes).map((t) => [t.collection, t.modes ?? null]), [["Tokens (Default / dark)", ["Default", "dark"]], ["Tokens (Default / compact)", ["Default", "compact"]]]) && same(rowOf(axes, "gap"), ["gap", "number", 4, 2]));
+    && same(tables(axes).map((t) => [t.collection, t.modes ?? null]), [["Tokens (theme)", ["Default", "dark"]], ["Tokens (density)", ["Default", "compact"]]]) && same(rowOf(axes, "gap"), ["gap", "number", 4, 2]));
 
   const twoAxes = css(`:root { --pad: 8px } [data-theme="dark"] { --pad: 6px } [data-density="compact"] { --pad: 4px }`);
   check(`a token two sets of modes change: seeded in the first, the other said (${partOf(twoAxes, "pad")})`, clean(twoAxes) && same(rowOf(twoAxes, "pad"), ["pad", "number", 8, 6])
@@ -165,7 +165,20 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   check("a theme mode named Default: the base is 'Default 2'", same(tables(defaultClash)[0]?.modes, ["Default 2", "Default"]));
 
   const clash = css(`:root { --a: 1px; --b: 2px } [data-theme="x"] { --a: 2px } [data-x="x"] { --b: 3px }`);
-  check("two sets of modes whose names join alike get a number", same(tables(clash).map((t) => t.collection), ["Tokens (Default / x)", "Tokens (Default / x) 2"]));
+  check("two sets of modes with the same modes: each named by its own", same(tables(clash).map((t) => t.collection), ["Tokens (theme)", "Tokens (x)"]));
+  const before = css(":root { --prim: 1; --x: 2 } .dark { --x: 3 }"), after = css(":root { --prim: 1; --x: 2 } .dark { --x: 3 } :root.dim { --x: 4 }");
+  check(`a mode added later: the same collections, the token in the same one (${JSON.stringify(tables(after).map((t) => [t.collection, t.modes ?? null]))})`,
+    same(tables(before).map((t) => t.collection), tables(after).map((t) => t.collection)) && tables(after).find((t) => t.variables.some((r) => r[0] === "x"))?.collection === "Tokens (theme)");
+  const scheme = css(":root { --a: 1 } @media (prefers-color-scheme: DARK) { :root { --a: 2 } } .dark { --a: 3 } @media (prefers-color-scheme: sepia) { :root { --a: 4 } }");
+  check(`prefers-color-scheme in any case is one mode with the class; a value it never matches is not read (${JSON.stringify(tables(scheme).map((t) => t.modes))})`, same(tables(scheme)[0]?.modes, ["Default", "dark"]) && /prefers-color-scheme: sepia/.test(partOf(scheme, "a")));
+  const namedSpec = css(":root, :root.light { --x: 1 } :root { --x: 2 } :root.dark { --x: 3 }");
+  check(`a default mode named with :root keeps its selector's specificity there (${JSON.stringify(rowOf(namedSpec, "x"))})`, same(tables(namedSpec)[0]?.modes, ["light", "dark"]) && same(rowOf(namedSpec, "x"), ["x", "number", 1, 3]));
+  const bare = css(":root { --x: 1 !important } .dark { --x: 2 }");
+  check(`a bare .dark the base outranks on the root: the root's value, and where the class sits said (${partOf(bare, "x")})`, same(rowOf(bare, "x"), ["x", "number", 1, 1]) && /in mode 'dark': on the root element its base value \(line 1\) wins .* element inside the root/.test(partOf(bare, "x")));
+  check("on :root itself, the same is not said", partOf(css(":root { --x: 1 !important } :root.dark { --x: 2 }"), "x") === "");
+  const nModes = (n: number): string => ":root { --a: 1 }" + Array.from({ length: n }, (_v, i) => "[data-theme=\"m" + i + "\"] { --a: 2 }").join("");
+  check(`${MAX_CSS_MODES} modes are read; one more is refused (${errOf(css(nModes(MAX_CSS_MODES)))})`, tables(css(nModes(MAX_CSS_MODES - 1)))[0]?.modes?.length === MAX_CSS_MODES
+    && new RegExp("gives the theme selectors .* " + (MAX_CSS_MODES + 1) + " modes \\(the default counted\\), and a Figma collection holds at most " + MAX_CSS_MODES).test(errOf(css(nModes(MAX_CSS_MODES)))));
 }
 
 // ---- aliases, duplicates and what is not seeded
@@ -199,6 +212,9 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   check("an unlayered :root wins over a later layered one; a later layer over an earlier one; @layer a, b; ranks first",
     same(cascade(":root { --x: #f00 } @layer base { :root { --x: #00f } }"), ["#ff0000"]) && same(cascade("@layer a { :root { --x: #f00 } } @layer b { :root { --x: #00f } }"), ["#0000ff"])
     && same(cascade("@layer b, a; @layer a { :root { --x: #f00 } } @layer b { :root { --x: #00f } }"), ["#ff0000"]) && same(cascade("@theme { --x: #f00 } :root { --x: #00f }"), ["#0000ff"]));
+  check("a layer's own declarations win over its sublayers' (reversed for !important); a sublayer sits where its parent does",
+    same(cascade("@layer a { @layer child { :root { --x: #f00 } } :root { --x: #00f } }"), ["#0000ff"]) && same(cascade("@layer a { @layer child { :root { --x: #f00 !important } } :root { --x: #00f !important } }"), ["#ff0000"])
+    && same(cascade("@layer a { :root { --x: #f00 } } @layer b { :root { --x: #00f } } @layer a.c { :root { --x: #0f0 } }"), ["#0000ff"]) && same(cascade("@layer/**/base { :root { --x: #f00 } } @layer base { :root { --x: #00f } }"), ["#0000ff"]));
   check("!important in a layer wins over !important outside one", same(cascade("@layer a { :root { --x: #f00 !important } } :root { --x: #00f !important }"), ["#ff0000"]));
   const oneLine = css(":root, .light { --x: 0 } .light { --x: 1 } :root { --x: 2 } .dark { --x: 3 }");
   check(`ties go by place in the file, the same on one line or many (${JSON.stringify(rowOf(oneLine, "x"))})`, same(rowOf(oneLine, "x"), ["x", "number", 2, 3])
@@ -226,6 +242,16 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   check("a quoted string with var( in it is a string", same(rowOf(varShapes, "label"), ["label", "string", "var(--x)"]));
   check(`a value that is a {} block is listed under its own name, not its insides (${reasonOf(varShapes, "shape")})`, /a \{\} block/.test(reasonOf(varShapes, "shape")) && reasonOf(varShapes, "inner") === "" && rowOf(varShapes, "ok") !== undefined);
   const sel = css(":root { --a: 1 } :root/**/.dark { --a: 2 } [data-theme=\"dark  mode\"] { --a: 3 } [data-theme=\"dark mode\"] { --a: 4 }");
+  const braced = css(":root { --x: foo({a:1}; --inner: 3); --ok: 2 }");
+  check(`a ; inside a function's brackets is the value's: no token made of its insides (${reasonOf(braced, "x")})`, reasonOf(braced, "inner") === "" && rowOf(braced, "inner") === undefined && reasonOf(braced, "x") !== "" && rowOf(braced, "ok") !== undefined);
+  const parted = css(":ro/**/ot { --y: 1 } :root { --ok: 1 }");
+  check(`a comment between two names parts them (:ro/**/ot is not :root) (${reasonOf(parted, "y")})`, rowOf(parted, "y") === undefined && /not read/.test(reasonOf(parted, "y")));
+  const esc = css(":root { --x\\ : 1; --a: var(--x\\ ); --s: \"\\31\n2\" }");
+  check(`an escaped space ends a name; a hex escape ended by a line feed in a string (${JSON.stringify(res(esc))})`, same(rowOf(esc, "x "), ["x ", "number", 1]) && same(rowOf(esc, "a"), ["a", "number", { aliasOf: "x " }]) && same(rowOf(esc, "s"), ["s", "string", "12"]));
+  const t3 = Date.now();
+  const slow = cssTokenValue("var(--" + "\\1".repeat(40) + ".)");
+  check(`a var() name of many escapes and a bad end is refused in linear time (${Date.now() - t3} ms)`, Date.now() - t3 < 50 && "bad" in slow);
+  check("1.px and two strings are not values", /several parts/.test(reasonOf(css(":root { --x: 1.px; --ok: 1 }"), "x")) && /several parts/.test(reasonOf(css(":root { --y: \"one\" \"two\"; --ok: 1 }"), "y")));
   check(`a comment in a selector joins it; a quoted mode keeps its spaces (${JSON.stringify(tables(sel).map((t) => t.modes))})`, same(tables(sel)[0]?.modes, ["Default", "dark", "dark  mode", "dark mode"]) && same(rowOf(sel, "a"), ["a", "number", 1, 2, 3, 4]));
   const crlf = css(":root {\r\n  --s: \"line\\\r\ncontinued\";\r\n  --n: 1;\r\n}\r\n");
   check(`CR LF line ends, and a string continued over one (${JSON.stringify(res(crlf))})`, same(rowOf(crlf, "s"), ["s", "string", "linecontinued"]));
@@ -240,8 +266,16 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const t2 = Date.now();
   cssTokenValue("1".repeat(32000) + "?");
   check(`a long bad number is read in linear time (${Date.now() - t2} ms)`, Date.now() - t2 < 200);
-  const wide = ":root {" + Array.from({ length: 1000 }, (_v, i) => "--w" + i + ": 1;").join("") + "}" + Array.from({ length: 1501 }, (_v, i) => "[data-theme=\"m" + i + "\"] { --w" + (i % 1000) + ": 2 }").join("");
-  check(`modes past the build bound are refused before a value is made (${errOf(css(wide)).slice(0, 120)})`, /would read \d+ values in one build/.test(errOf(css(wide))));
+  const sels = Array.from({ length: 1000 }, (_v, i) => "[data-theme=\"m" + i + "\"]").join(",");
+  const wide = sels + " {" + Array.from({ length: 1500 }, (_v, i) => "--w" + i + ": 2;").join("") + "}";
+  const t4 = Date.now();
+  const wideErr = errOf(css(wide));
+  check(`a rule of many theme selectors past the build bound is refused before a value is filed (${Date.now() - t4} ms; ${wideErr.slice(0, 120)})`, /sets 1501500 values \(a declaration once per theme selector of its rule\)/.test(wideErr) && Date.now() - t4 < 2000);
+  const longStr = "a".repeat(300_000);
+  const fat = ":root { --s: \"" + longStr + "\"; --n: 1 } .dark { --s: \"x\" }" + Array.from({ length: 38 }, (_v, i) => "[data-theme=\"m" + i + "\"] { --n: 2 }").join("");
+  check(`a long string in many modes past the bytes a seed sends is refused (${errOf(css(fat)).slice(0, 140)})`, new RegExp("would send about \\d+ characters .* more than the " + MAX_SEED_BYTES).test(errOf(css(fat))));
+  const typedRing = ":root {" + Array.from({ length: 300 }, (_v, i) => "--c" + i + ": 1px;").join("") + " --ok: 1 } .dark {" + Array.from({ length: 300 }, (_v, i) => "--c" + i + ": var(--c" + ((i + 1) % 300) + ");").join("") + "}";
+  check(`a loop of aliases in one mode only: its note bounded too (${reasonOf(css(typedRing), "c5").slice(0, 80)}…)`, /^its aliases loop: .*… \(300 in all\)/.test(reasonOf(css(typedRing), "c5")) && reasonOf(css(typedRing), "c5").length < 600);
   const proto = css(":root { --__proto__: #000; --constructor: var(--__proto__); --toString: 1px }");
   check("__proto__, constructor and toString are names like any other", clean(proto) && same(rowOf(proto, "constructor"), ["constructor", "color", { aliasOf: "__proto__" }]) && rowOf(proto, "toString") !== undefined);
   const grouped = css(":root { --color\\/brand\\/primary: #4f46e5; --link: var(--color\\/brand\\/primary) }");
@@ -272,7 +306,7 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   });
   const out = css(toCSS(ds));
   check(`toCSS back: the primitives, the themed tokens with a mode whose name has quotes, aliases kept (${JSON.stringify(res(out))})`, clean(out)
-    && same(tables(out).map((t) => [t.collection, t.modes ?? null]), [["Tokens", null], ['Tokens (Default / Dark "OLED")', ["Default", 'Dark "OLED"']]])
+    && same(tables(out).map((t) => [t.collection, t.modes ?? null]), [["Tokens", null], ['Tokens (theme)', ["Default", 'Dark "OLED"']]])
     && same(rowOf(out, "color-bg"), ["color-bg", "color", { aliasOf: "gray-0" }, { aliasOf: "blue-600" }]) && same(rowOf(out, "space-md"), ["space-md", "number", 12]) && same(rowOf(out, "font-body"), ["font-body", "string", "Inter"]));
   const tw = toTailwind(ds);
   const twOut = css(tw.text);
@@ -296,7 +330,7 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     put("src/styles/tokens.css", "﻿:root { --a: #fff; --b: 4px } [data-theme=\"dark\"] { --a: #000 }");
     const r = load([{ op: "seedTokens", file: "src/styles/tokens.css", collection: "Theme" }, { op: "createFrame", name: "F" }]);
     check(`a .css file is read (a byte-order mark dropped): its tables in place of the op, the frame after them (${err(r)})`, "ops" in r
-      && same(r.ops.map((o) => [o.op, "collection" in o ? o.collection : null]), [["createVariables", "Theme (Default / dark)"], ["createVariables", "Theme"], ["createFrame", null]])
+      && same(r.ops.map((o) => [o.op, "collection" in o ? o.collection : null]), [["createVariables", "Theme (theme)"], ["createVariables", "Theme"], ["createFrame", null]])
       && same(r.seeds.map((s) => [s.index, s.file, s.first, s.count]), [[0, "src/styles/tokens.css", 0, 2]]));
     put("THEME.CSS", ":root { --a: 1px }");
     check("the extension in any case", "ops" in load([{ op: "seedTokens", file: "THEME.CSS" }]));
@@ -317,6 +351,12 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     check("a missing file is refused", /no file at .*gone\.css/.test(err(load([{ op: "seedTokens", file: "gone.css" }]))));
     put("broken.css", ":root { --a: 1px");
     check("a file that cannot be read as CSS is refused, naming the file and the line", /^ops\[0\] \(seedTokens\): broken\.css cannot be read as CSS: the '\{' at line 1 is never closed/.test(err(load([{ op: "seedTokens", file: "broken.css" }]))));
+    const half = ":root { --s: \"" + "b".repeat(150_000) + "\"; --n: 1 } .dark { --s: \"x\" }" + Array.from({ length: 38 }, (_v, i) => "[data-theme=\"m" + i + "\"] { --n: 2 }").join("");
+    put("half1.css", half);
+    put("half2.css", half);
+    check("one such file is under the bytes a seed sends", "ops" in load([{ op: "seedTokens", file: "half1.css" }]));
+    check(`two together are refused: the bound is the batch's (${err(load([{ op: "seedTokens", file: "half1.css" }, { op: "seedTokens", file: "half2.css", collection: "B" }])).slice(0, 120)})`,
+      new RegExp("the batch's seedTokens tables would send about \\d+ characters .*half1\\.css, half2\\.css.* more than the " + MAX_SEED_BYTES).test(err(load([{ op: "seedTokens", file: "half1.css" }, { op: "seedTokens", file: "half2.css", collection: "B" }]))));
     put("empty.css", "/* nothing */");
     check("a file with no token is refused", /no token in empty\.css could be seeded/.test(err(load([{ op: "seedTokens", file: "empty.css" }]))));
   } finally {

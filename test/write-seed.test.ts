@@ -208,12 +208,12 @@ void (async () => {
     const cstep = list(cssDry.steps)[0];
     check(`a CSS file's dry run: its two tables with the plugin's plan, what is not seeded and what is in part listed, nothing written (${JSON.stringify(list(cstep?.tables).map((t) => t.plan))} ${JSON.stringify(cstep?.unmapped)} ${JSON.stringify(cstep?.partly)})`,
       cstep?.op === "seedTokens" && same(list(cstep.tables).map((t) => t.plan), [
-        { create: ["collection 'Kit'", "blue-600", "gray-0", "gray-900", "space-md", "font-body"], update: [] }, { create: ["collection 'Kit (light / dark)'", "mode 'dark'", "bg", "text"], update: [] }])
+        { create: ["collection 'Kit'", "blue-600", "gray-0", "gray-900", "space-md", "font-body"], update: [] }, { create: ["collection 'Kit (theme)'", "mode 'dark'", "bg", "text"], update: [] }])
       && same(list(cstep.unmapped).map((u) => u.token), ["shadow"]) && same(list(cstep.partly).map((u) => u.token), ["font-body"]) && collNamed("Kit") === undefined);
     const writesBefore = writes.length;
     const cssFirst = await call({ ops: [{ op: "seedTokens", file: "src/styles/tokens.css", collection: "Kit" }] });
     const cssApplied = list(json(cssFirst).applied);
-    const kitTheme = collNamed("Kit (light / dark)");
+    const kitTheme = collNamed("Kit (theme)");
     check(`a CSS file lands in one write: the base collection, the themed one with its modes, values and aliases${cssFirst.isError ? " (" + cssFirst.text.slice(0, 300) + ")" : ""}`, !cssFirst.isError
       && writes.length === writesBefore + 1 && cssApplied.length === 1 && cssApplied[0]?.seeded === "src/styles/tokens.css"
       && same(kitTheme?.modes.map((m) => m.name), ["light", "dark"]) && collNamed("Kit")?.modes.length === 1
@@ -223,7 +223,7 @@ void (async () => {
     const cssSent = writes.at(-1) ?? [];
     check("the plugin got the tables, never the CSS path or its text", same(cssSent.map((o) => o.op), ["createVariables", "createVariables"]) && !JSON.stringify(cssSent).includes("tokens.css") && !JSON.stringify(cssSent).includes("var(--"));
     const cssAgain = json(await call({ ops: [{ op: "seedTokens", file: "src/styles/tokens.css", collection: "Kit" }] }));
-    check("the CSS file seeded again as it is: nothing created or updated", cssAgain.ok === true && same(list(list(cssAgain.applied)[0]?.tables).map((t) => [t.collection, t.unchanged, t.created, t.updated]), [["Kit", 5, undefined, undefined], ["Kit (light / dark)", 2, undefined, undefined]]));
+    check("the CSS file seeded again as it is: nothing created or updated", cssAgain.ok === true && same(list(list(cssAgain.applied)[0]?.tables).map((t) => [t.collection, t.unchanged, t.created, t.updated]), [["Kit", 5, undefined, undefined], ["Kit (theme)", 2, undefined, undefined]]));
 
     // ---- names that are Object.prototype's
     put("proto.dtcg.json", '{ "__proto__": { "$type": "color", "$value": "#000000" }, "constructor": { "$value": "{__proto__}" }, "toString": { "hasOwnProperty": { "$type": "number", "$value": 1 } } }');

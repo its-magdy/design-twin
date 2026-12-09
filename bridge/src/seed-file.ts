@@ -18,7 +18,7 @@ import path from "node:path";
 import type { AppliedWrite, CreateOutcome, WritePreviewStep, WriteResult } from "./commands.ts";
 import { MAX_SPEC_FILE_BYTES, parseProjectJson } from "./spec-file.ts";
 import { nodeProjectIo, readProjectFile, type ProjectIo } from "./project-file.ts";
-import { isResolverDoc, resolverRefs, SEED_FORMATS, seedFromCss, seedFromDtcg, seedFromResolver, type SeedOp, type SeedUnmapped } from "./token-seed.ts";
+import { isResolverDoc, MAX_SEED_BYTES, resolverRefs, SEED_FORMATS, seedBytes, seedFromCss, seedFromDtcg, seedFromResolver, type SeedOp, type SeedUnmapped } from "./token-seed.ts";
 
 /** The most files one resolver may name (its sets' and contexts' `$ref`s). */
 export const MAX_SEED_FILES = 200;
@@ -82,6 +82,8 @@ export function loadSeedTokens<T extends InOp>(ops: readonly T[], resolve: (p: s
   try { realRoot = fs.realpathSync(root); } catch { realRoot = path.resolve(root); }
   const out: Array<T | SeedOp> = [];
   const seeds: SeedRecord[] = [];
+  /** The tables seedTokens made (not the batch's own create ops): their size is bounded together, MAX_SEED_BYTES. */
+  const seededOps = new Set<unknown>();
   const firstOther = ops.findIndex((o) => o.op !== "seedTokens" && o.op !== "createVariables" && o.op !== "createStyles");
   for (const [i, o] of ops.entries()) {
     if (o.op !== "seedTokens") { out.push(o); continue; }
@@ -121,8 +123,11 @@ export function loadSeedTokens<T extends InOp>(ops: readonly T[], resolve: (p: s
       index: i, file: o.file, first: out.length, count: result.ops.length, unmapped: result.unmapped, partly: result.partly,
       tables: result.ops.map((t) => (t.op === "createVariables" ? { collection: t.collection, names: t.variables.map((r) => r[0]) } : { collection: null, names: t.styles.map((s) => s.name) })),
     });
+    for (const t of result.ops) seededOps.add(t);
     out.push(...result.ops);
   }
+  const bytes = seedBytes(out.filter((o): o is SeedOp => seededOps.has(o)));
+  if (bytes > MAX_SEED_BYTES) return { error: `the batch's seedTokens tables would send about ${bytes} characters of names and values (${seeds.map((s) => s.file).join(", ")}), more than the ${MAX_SEED_BYTES} a batch's seeds send: seed the files in separate calls` };
   if (seeds.length && out.length > MAX_WRITE_OPS) {
     return { error: `the batch is ${out.length} ops once seedTokens made its tables (${seeds.map((s) => s.count + " from " + s.file).join(", ")}), and figma_write takes at most ${MAX_WRITE_OPS}: send the other ops in another call` };
   }
