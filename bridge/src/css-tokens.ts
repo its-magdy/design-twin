@@ -25,8 +25,9 @@
 /** One set of modes: the theme (data-theme, a class, prefers-color-scheme), or another attribute's name. */
 export const THEME_AXIS = "theme";
 /** Where one declaration of a custom property sets its value. A mode set by a selector that is not on :root or html
- *  (`.dark`, `[data-theme="dark"]`) is `bare`: it is read as if on the root element (see seedFromCss). */
-export interface CssTarget { root: boolean; rootSpec: number; modes: Array<{ axis: string; mode: string; spec: number; bare: boolean }> }
+ *  (`.dark`, `[data-theme="dark"]`) is bare: it is read as if on the root element (see seedFromCss). `bareSpec` is the
+ *  specificity of the list's bare selectors for the mode (what an element inside the root weighs), 0 when none is. */
+export interface CssTarget { root: boolean; rootSpec: number; modes: Array<{ axis: string; mode: string; spec: number; bareSpec: number }> }
 export interface CssDecl {
   /** the property's name without its leading `--`, escapes read */
   name: string;
@@ -130,21 +131,21 @@ const SKIPPED_AT = new Set(["media", "supports", "container", "scope", "document
 const PAGE_CONDITIONS = new Set(["media", "supports", "document", "-moz-document"]);
 
 /** Where `sel` sets its custom properties: the base (root), a mode of a set of modes, or null (not read). */
-function selectorTarget(sel: string): { root: true; spec: number } | { axis: string; mode: string; spec: number; bare: boolean } | null {
+function selectorTarget(sel: string): { root: true; spec: number } | { axis: string; mode: string; spec: number; bareSpec: number } | null {
   const s = sel.trim();
   // Specificity as a number (ids unused): a pseudo-class, a class or an attribute 100, an element 1.
   const spec = (/^:root/i.test(s) ? 100 : /^html/i.test(s) ? 1 : 0) + (/^(?::root|html)?[.[]/i.test(s) ? 100 : 0);
-  const bare = !/^(?::root|html)/i.test(s);
+  const bareSpec = /^(?::root|html)/i.test(s) ? 0 : spec;
   if (ROOT_SEL.test(s)) return { root: true, spec };
   // A hex escape may end in a line feed (a backslash, 64, a line feed, then ark is dark): read it as the space it is.
   const a = ATTR_SEL.exec(s.replace(/(\\[0-9a-fA-F]{1,6})\n/g, "$1 "));
   if (a && a[1]) {
     const attr = a[1].toLowerCase();
     const mode = cssUnescape(a[2] ?? a[3] ?? a[4] ?? "");
-    return mode.trim() ? { axis: attr === "data-theme" ? THEME_AXIS : attr, mode, spec, bare } : null;
+    return mode.trim() ? { axis: attr === "data-theme" ? THEME_AXIS : attr, mode, spec, bareSpec } : null;
   }
   const c = CLASS_SEL.exec(s) ?? BARE_MODE_CLASS.exec(s);
-  if (c && c[1]) return { axis: THEME_AXIS, mode: cssUnescape(c[1]), spec, bare };
+  if (c && c[1]) return { axis: THEME_AXIS, mode: cssUnescape(c[1]), spec, bareSpec };
   return null;
 }
 
@@ -370,9 +371,12 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
       const ch = src.charAt(j);
       if (ch === "}") throw new CssError("the '}' at line " + lineAt(j) + " closes no block");
       if (ch === ";") {
-        // `@layer a, b;` names layers (and so ranks them) before their blocks come; @import, @charset pass by.
+        // `@layer a, b;` names layers (and so ranks them) before their blocks come, and so does an
+        // `@import … layer(a)` (the file it imports is not read); @charset passes by.
         const st = squash(text(k, j, true));
         if (!noLayers(ctx) && /^@layer\s/i.test(st)) for (const n of st.slice(6).split(",")) if (n.trim()) layerKey([...ctx.layer, ...layerPath(n)], k);
+        const imp = noLayers(ctx) ? null : /^@import\s[\s\S]*?\blayer(?:\(\s*([^)]*?)\s*\)|(?=\s|$))/i.exec(st);
+        if (imp) layerKey([...ctx.layer, ...(imp[1] ? layerPath(imp[1]) : ["\0anonymous " + ++anonymous])], k);
         k = j + 1;
         continue;
       }
@@ -411,13 +415,13 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
         if (t === null) continue;
         if (ctx.kind === "scheme") {
           const at = target.modes.find((m) => m.mode === ctx.mode);
-          if ("root" in t) { if (at) at.spec = Math.max(at.spec, t.spec); else target.modes.push({ axis: THEME_AXIS, mode: ctx.mode, spec: t.spec, bare: false }); }
+          if ("root" in t) { if (at) at.spec = Math.max(at.spec, t.spec); else target.modes.push({ axis: THEME_AXIS, mode: ctx.mode, spec: t.spec, bareSpec: 0 }); }
           continue;
         }
         if ("root" in t) { target.root = true; target.rootSpec = Math.max(target.rootSpec, t.spec); continue; }
         const at = target.modes.find((m) => m.axis === t.axis && m.mode === t.mode);
-        // `bare` when any of the list's selectors for the mode is (`:root.dark, .dark`: a descendant with .dark too).
-        if (at) { at.spec = Math.max(at.spec, t.spec); at.bare = at.bare || t.bare; } else target.modes.push(t);
+        // `:root.dark, .dark`: the root weighs the highest, a descendant with .dark the bare one's.
+        if (at) { at.spec = Math.max(at.spec, t.spec); at.bareSpec = Math.max(at.bareSpec, t.bareSpec); } else target.modes.push(t);
       }
       if (!target.root && !target.modes.length) {
         readDecls(j + 1, close, null, ctx.kind === "scheme" ? "'" + prelude + "' inside @media (prefers-color-scheme: " + ctx.mode + ")" : "'" + prelude + "'", rankOf(ctx, j));

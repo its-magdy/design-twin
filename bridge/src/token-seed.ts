@@ -1143,8 +1143,8 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   if (filed > MAX_SEED_WORK) return { error: source + " sets " + filed + " values (a declaration once per theme selector of its rule), more than the " + MAX_SEED_WORK + " a seed reads: split it into smaller files" };
   const base = opts.collection || DEFAULT_SEED_COLLECTION;
   const g = new Gather();
-  /** One declaration, the specificity of the selector it is set under, and whether that selector is a bare one. */
-  interface At { d: CssDecl; spec: number; bare: boolean }
+  /** One declaration, the specificity of the selector it is set under, and its bare selectors' (0: none). */
+  interface At { d: CssDecl; spec: number; bareSpec: number }
   /** A base declaration; `named`: by set of modes, the specificity of the selector that named its default mode in the
    *  same list (`:root, :root.light`), which it has on an element in that mode. */
   interface RootAt extends At { named: Map<string, number> | null }
@@ -1162,9 +1162,24 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     return v;
   };
   /** Two declarations that seed the same (`1.0` and `1`, `#fff` and `white`). */
-  const sameValue = (a: At, b: At): boolean => a.d.value === b.d.value || JSON.stringify(valueOf(a.d.value)) === JSON.stringify(valueOf(b.d.value));
+  /** What a value seeds, as a small id: values that seed the same cell (`1.0` and `1`, `1rem` and `16px`, `#fff`
+   *  and `white`) share one. Each distinct text is measured once, so comparing two is cheap however long they are. */
+  const cellIds = new Map<string, number>(), idOfRaw = new Map<string, number>();
+  const cellId = (raw: string): number => {
+    let id = idOfRaw.get(raw);
+    if (id !== undefined) return id;
+    const v = valueOf(raw);
+    const key = "bad" in v ? "bad\0" + raw : "alias" in v ? "alias\0" + v.alias
+      : v.type === "dimension" ? "number\0" + String(v.value.unit === "px" ? v.value.value : v.value.value * REM_PX)
+      : (v.type === "number" ? "number" : v.type) + "\0" + String(v.value);
+    id = cellIds.get(key);
+    if (id === undefined) { id = cellIds.size; cellIds.set(key, id); }
+    idOfRaw.set(raw, id);
+    return id;
+  };
+  const sameValue = (a: At, b: At): boolean => a.d.value === b.d.value || cellId(a.d.value) === cellId(b.d.value);
   /** The base declarations as they weigh on an element in set `axis`'s default mode named with :root. */
-  const asNamed = (root: readonly RootAt[], axis: string): At[] => root.map((a) => ({ d: a.d, spec: Math.max(a.spec, a.named?.get(axis) ?? 0), bare: false }));
+  const asNamed = (root: readonly RootAt[], axis: string): At[] => root.map((a) => ({ d: a.d, spec: Math.max(a.spec, a.named?.get(axis) ?? 0), bareSpec: 0 }));
   /** Every declaration of one name, by where it sets its value. */
   interface Decls { name: string; root: RootAt[]; axes: Map<string, Map<string, At[]>>; skipped: CssDecl[] }
   const byName = new Map<string, Decls>();
@@ -1175,17 +1190,17 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     if (!n) { n = { name: d.name, root: [], axes: new Map(), skipped: [] }; byName.set(d.name, n); }
     if (d.target === null) { n.skipped.push(d); continue; }
     let named: Map<string, number> | null = null;
-    for (const { axis, mode, spec, bare } of d.target.modes) {
+    for (const { axis, mode, spec, bareSpec } of d.target.modes) {
       // `:root, [data-theme="light"]`: the base value is light's, not a change of it (with light's specificity there).
       if (d.target.root && rootNames.get(axis) === mode) { named ??= new Map(); named.set(axis, Math.max(named.get(axis) ?? 0, spec)); continue; }
       let modes = n.axes.get(axis);
       if (!modes) { modes = new Map(); n.axes.set(axis, modes); }
       const list = modes.get(mode);
-      if (list) list.push({ d, spec, bare }); else modes.set(mode, [{ d, spec, bare }]);
+      if (list) list.push({ d, spec, bareSpec }); else modes.set(mode, [{ d, spec, bareSpec }]);
       const all = axisModes.get(axis);
       if (!all) axisModes.set(axis, [mode]); else if (all.indexOf(mode) < 0) all.push(mode);
     }
-    if (d.target.root) n.root.push({ d, spec: d.target.rootSpec, bare: false, named });
+    if (d.target.root) n.root.push({ d, spec: d.target.rootSpec, bareSpec: 0, named });
   }
   /** The set of modes each name is seeded in (the first that changes it), or none. */
   const axisOf = new Map<string, string>();
@@ -1209,7 +1224,8 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     weighed += n.root.length * axes.size;
     if (weighed > MAX_SEED_WORK) return { error: source + " would weigh more than " + MAX_SEED_WORK + " declarations against the default modes its :root selector lists name: split it into smaller files" };
     const plain = pick(n.root);
-    const changed = [...axes].filter((ax) => { const there = pick(asNamed(n.root, ax)); return there !== undefined && plain !== undefined && !sameValue(there, plain); });
+    // In the order the file names the default modes, not this token's lists' order: a reseed keeps it where it was.
+    const changed = [...rootNames.keys()].filter((ax) => axes.has(ax)).filter((ax) => { const there = pick(asNamed(n.root, ax)); return there !== undefined && plain !== undefined && !sameValue(there, plain); });
     const own = axisOf.get(n.name);
     const chosen = own ?? changed.find((ax) => axisModes.has(ax)) ?? changed[0];
     if (chosen === undefined) continue;
@@ -1224,7 +1240,7 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     if (named === undefined && ![...byName.values()].some((n) => axisOf.get(n.name) === axis && n.root.length)) { modesOf.set(axis, modes.slice()); continue; }
     // The base is "Default" whatever modes the file has, so that a collection seeded before keeps its default mode: a
     // file mode of that name is refused rather than renamed (a renamed mode would move when the file changes).
-    if (named === undefined && modes.indexOf("Default") >= 0) return { error: source + " sets a mode named 'Default' under " + axisLabel(axis) + ", the name of the base (:root) mode: rename it, or name the base with a selector list (:root, [data-theme=\"light\"])" };
+    if (named === undefined && modes.indexOf("Default") >= 0) return { error: source + " sets a mode named 'Default' under " + axisLabel(axis) + ", the name of the base (:root) mode: rename it, or name the base with a selector list (:root, " + (axis === THEME_AXIS ? "[data-theme=\"light\"]" : "[" + axis + "=\"…\"]") + ")" };
     const rootMode = named ?? "Default";
     rootModeOf.set(axis, rootMode);
     modesOf.set(axis, [rootMode, ...modes.filter((m) => m !== rootMode)]);
@@ -1279,7 +1295,7 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     const own = (m: string): At[] => n.axes.get(k ?? "")?.get(m) ?? [];
     // Each mode's value is what the cascade gives on an element in that mode: the base's declarations and the mode's.
     const modes = k === null ? [null] : modesOf.get(k) ?? [];
-    if (k === null || rootMode === undefined) noteRepeats(n.name, n.root, ":root");
+    if (k === null || rootMode === undefined) { const ax = baseNamed.get(n.name); noteRepeats(n.name, ax === undefined ? n.root : asNamed(n.root, ax), ":root"); }
     // The base's pick, once (on an element in the default mode a base declaration has the specificity its list
     // gives that mode).
     const rootBest = pick(n.root);
@@ -1297,7 +1313,8 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
       const at = pick([...(rootWin ? [rootWin] : []), ...(mineBest ? [mineBest] : [])]);
       // A bare `.dark` is read as on the root element, where the base's declaration wins here; on an element inside
       // the root, the mode's own declaration is that element's, and wins.
-      const bareBest = pick(mine.filter((a) => a.bare));
+      // An element inside the root with the mode's class: only the bare selectors match it, at their own specificity.
+      const bareBest = pick(mine.filter((a) => a.bareSpec > 0).map((a) => ({ ...a, spec: a.bareSpec })));
       if (at !== undefined && at === rootWin && bareBest && !sameValue(bareBest, at)) g.part(n.name, "in mode '" + shown + "': on the root element its base value (line " + at.d.line + ") wins and is seeded; where the mode's selector is on an element inside the root, that element takes its own (line " + bareBest.d.line + ")");
       return { mode: shown, at };
     });

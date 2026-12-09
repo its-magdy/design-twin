@@ -169,6 +169,13 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   check("two sets of modes with the same modes: each named by its own", same(tables(clash).map((t) => t.collection), ["Tokens (theme)", "Tokens (x)"]));
   check("a file mode named Default added later is refused, not put in the base's place", /sets a mode named 'Default'/.test(errOf(css(":root { --x: 1 } .dark { --x: 2 } [data-theme=\"Default\"] { --x: 3 }"))));
   check(`a named default that changes a base-only token: the base is its value (${JSON.stringify(rowOf(css(":root, :root.light { --x: 1 } :root { --x: 2 }"), "x"))})`, same(rowOf(css(":root, :root.light { --x: 1 } :root { --x: 2 }"), "x"), ["x", "number", 1]));
+  const remPx = css(":root, :root.light { --x: 1rem } :root { --x: 16px; --y: 0 } :root.dark { --y: 3 }");
+  check("1rem and 16px seed the same: the token stays in the base", tables(remPx).find((t) => t.collection === "Tokens")?.variables.some((r) => r[0] === "x") === true);
+  const order = css(":root, :root.light { --a: 1 } :root, [data-density=\"comfortable\"] { --b: 1 } :root, [data-density=\"comfortable\"], :root.light { --pad: 8 } :root { --a: 0; --b: 0; --pad: 6 } :root.dark { --a: 2 } [data-density=\"tight\"] { --b: 2 }");
+  check(`a token lists the named defaults in another order: it follows the file's order (${JSON.stringify(tables(order).map((t) => [t.collection, t.variables.map((r) => r[0])]))})`, tables(order).find((t) => t.collection === "Tokens (theme)")?.variables.some((r) => r[0] === "pad") === true);
+  const baseNote = css(":root, :root.light { --space: 8px }\n:root { --space: 12px }");
+  check(`a base-only token's note names the declaration seeded (${partOf(baseNote, "space")})`, same(rowOf(baseNote, "space"), ["space", "number", 8]) && /picks \(line 1\)/.test(partOf(baseNote, "space")));
+  check(`the Default clash hint names the set of modes that clashed (${errOf(css(":root { --a: 1 } [data-density=\"Default\"] { --a: 2 }"))})`, /\(:root, \[data-density="…"\]\)/.test(errOf(css(":root { --a: 1 } [data-density=\"Default\"] { --a: 2 }"))));
   const sameConv = css(":root, :root.light { --x: 1.0 } :root { --x: 1; --y: 0 } :root.dark { --y: 3 }");
   check(`the same value written two ways does not move a token (${JSON.stringify(tables(sameConv).map((t) => [t.collection, t.variables.map((r) => r[0])]))})`, tables(sameConv).find((t) => t.collection === "Tokens")?.variables.some((r) => r[0] === "x") === true);
   const twoNamed = css(":root, :root.light, :root[data-density=\"roomy\"] { --x: 1 } :root { --x: 2 } :root.dark { --y: 3 } :root[data-density=\"tight\"] { --y: 4 } :root { --y: 0 }");
@@ -187,6 +194,9 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   check(`a list with :root.dark and a bare .dark: still said (${partOf(css(":root { --x: 1 !important } :root.dark, .dark { --x: 3 }"), "x")})`, /in mode 'dark': on the root element/.test(partOf(css(":root { --x: 1 !important } :root.dark, .dark { --x: 3 }"), "x")));
   const bareLines = css(":root { --x: 1 !important }\n:root.dark { --x: 2 }\n.dark { --x: 3 }");
   check(`the note names the declaration a descendant with the class takes (${partOf(bareLines, "x")})`, /takes its own \(line 3\)/.test(partOf(bareLines, "x")));
+  const grouped2 = css(":root { --bg: white !important }\n:root.dark, .dark { --bg: #333 }\n.dark { --bg: black }");
+  check(`a grouped :root.dark, .dark: the descendant weighs the bare selector (${partOf(grouped2, "bg")})`, /takes its own \(line 3\)/.test(partOf(grouped2, "bg")));
+  check("the same value written two ways is not said as a difference", partOf(css(":root { --x: 16px !important } .dark { --x: 1rem }"), "x") === "");
   check("on :root itself, the same is not said", partOf(css(":root { --x: 1 !important } :root.dark { --x: 2 }"), "x") === "");
   const nModes = (n: number): string => ":root { --a: 1 }" + Array.from({ length: n }, (_v, i) => "[data-theme=\"m" + i + "\"] { --a: 2 }").join("");
   check(`${MAX_CSS_MODES} modes are read; one more is refused (${errOf(css(nModes(MAX_CSS_MODES)))})`, tables(css(nModes(MAX_CSS_MODES - 1)))[0]?.modes?.length === MAX_CSS_MODES
@@ -237,6 +247,12 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     same(cascade("@container (min-width: 1px) { @layer a { :root { --x: #000 } } } @layer b { :root { --x: #00f } } @layer a { :root { --x: #f00 } }"), ["#0000ff"])
     && same(cascade("@layer a\\.b, c; @layer c { :root { --x: #00f } } @layer a\\2e b { :root { --x: #f00 } }"), ["#0000ff"])
     && rowOf(css("@layer a" + "\\.x".repeat(40) + " { :root { --x: 1 } }"), "x") !== undefined);
+  check("@import … layer(base) names its layer where it stands", same(cascade("@import \"./base.css\" layer(base); @layer utilities { :root { --x: #000 } } @layer base { :root { --x: #fff } }"), ["#000000"]));
+  const bigStr = "q".repeat(600_000);
+  const quoteCss = ":root, " + Array.from({ length: 8000 }, (_v, i) => "[data-b" + i + "=\"v\"]").join(", ") + " { --s: \"" + bigStr + "\" } :root { --s: '" + bigStr + "' }";
+  const t5 = Date.now();
+  css(quoteCss);
+  check(`long values compared across named defaults are measured once (${Date.now() - t5} ms)`, Date.now() - t5 < 1500);
   check("!important in a layer wins over !important outside one", same(cascade("@layer a { :root { --x: #f00 !important } } :root { --x: #00f !important }"), ["#ff0000"]));
   const oneLine = css(":root, .light { --x: 0 } .light { --x: 1 } :root { --x: 2 } .dark { --x: 3 }");
   check(`ties go by place in the file, the same on one line or many (${JSON.stringify(rowOf(oneLine, "x"))})`, same(rowOf(oneLine, "x"), ["x", "number", 2, 3])
