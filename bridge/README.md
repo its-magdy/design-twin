@@ -1408,8 +1408,8 @@ a `createTree` node's `fills` (a fragment, a row, a copy's edits), a patch's `se
   (about 43 MB at the 32 MB cap); a lower cap refuses a batch that does not fit when it is sent.
 
 **Seeding the tables from the project's code tokens** is one op: `seedTokens {file, collection?}`. The MCP server reads
-the file and puts the tables it makes in the batch in its place, before anything else checks the batch. So no token
-value passes through the model, and the dry run, every check, the one undo step and the put-back are the create
+the file and puts the tables it makes in the batch in its place, before anything else checks the batch. So the token
+values do not pass through the model (only the short excerpts the `unmapped` and `partly` reasons quote, below), and the dry run, every check, the one undo step and the put-back are the create
 tables' own. It goes first in a batch, like them; the 50-op limit counts the tables it made.
 
 - Files read: a DTCG token file (`tokens.dtcg.json`, as design-to-code writes it, or a hand-written DTCG 2025.10 file),
@@ -1481,13 +1481,15 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   (`MAX_SEED_COLLECTIONS`: one `createVariables` op each, and a batch takes 50 ops) and names at most 200 files
   (`MAX_SEED_FILES`); a seed reads at most 20,000 tokens (`MAX_SEED_TOKENS`: a `tokens.dtcg.json`'s or a CSS file's custom properties, or a resolver's
   across its sets and every context; every token counts, one that is not seeded too, and the read stops once it is
-  past the limit). A resolver's or a CSS file's build reads at most 1,500,000 values (`MAX_SEED_WORK`: a value per mode
+  past the limit; a CSS file's custom properties are counted once the whole file is parsed, which a 2 MB file bounds).
+  A resolver's or a CSS file's build reads at most 1,500,000 values (`MAX_SEED_WORK`: a value per mode
   of each name a collection seeds; for a CSS file, checked once the file is parsed, and also counting each declaration
   once per theme selector of its rule). A CSS file gives one set of modes at most 40 modes, its default counted
   (`MAX_CSS_MODES`, Figma's own most for a collection; a plan may allow fewer). One seed's tables, and a batch's seeds
-  together, send at most 8 MiB of names and values (`MAX_SEED_BYTES`, a value counted once per mode it is in). Past a
-  limit, the seed is refused and the reason says which. The `unmapped` and `partly` reasons quote the file: a value
-  (cut to 60 characters) or a font family can appear in them.
+  together, take at most 8 MiB as JSON (`MAX_SEED_BYTES`: UTF-8 bytes of names, modes and values, a value counted once
+  per mode it is in; a batch stops at the file that passes it). A CSS file's cascade layers nest at most 32 deep, as
+  its blocks do. Past a limit, the seed is refused and the reason says which. The `unmapped` and `partly` reasons
+  quote the file: a value or a unit (each cut to 60 characters), a font family or a mode name can appear in them.
 - Seeded in part, and listed in `partly` with what was left out: a style's other modes, a token's
   extended-collection overrides, a name two paths make once joined (one value is read for it), a token a second set or
   another collection's modifier also gives (the first is seeded), a

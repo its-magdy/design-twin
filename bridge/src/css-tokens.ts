@@ -133,7 +133,8 @@ function selectorTarget(sel: string): { root: true; spec: number } | { axis: str
   const spec = (/^:root/i.test(s) ? 100 : /^html/i.test(s) ? 1 : 0) + (/^(?::root|html)?[.[]/i.test(s) ? 100 : 0);
   const bare = !/^(?::root|html)/i.test(s);
   if (ROOT_SEL.test(s)) return { root: true, spec };
-  const a = ATTR_SEL.exec(s);
+  // A hex escape may end in a line feed (a backslash, 64, a line feed, then ark is dark): read it as the space it is.
+  const a = ATTR_SEL.exec(s.replace(/(\\[0-9a-fA-F]{1,6})\n/g, "$1 "));
   if (a && a[1]) {
     const attr = a[1].toLowerCase();
     const mode = cssUnescape(a[2] ?? a[3] ?? a[4] ?? "");
@@ -169,26 +170,26 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
   // CSS's own input preprocessing: CR LF, CR and FF are a line feed, NUL a replacement character.
   const src = input.replace(/\r\n?|\f/g, "\n").replace(/\0/g, "\ufffd");
   const decls: CssDecl[] = [];
-  /** Each layer's sublayers (by the parent layer's path), in the order the file first names them. */
-  const sublayers = new Map<string, string[]>();
+  /** The layers as a tree: each layer's sublayers by name, their place the order the file first names them. */
+  interface LayerNode { place: number; subs: Map<string, LayerNode> }
+  const layerRoot: LayerNode = { place: 0, subs: new Map() };
   /** The cascade key of a layer's own declarations (cssWins): its place among its siblings at each level, then
-   *  OWN_LAYER. Naming a layer the first time gives it its place. */
-  const layerKey = (path: readonly string[]): number[] => {
+   *  OWN_LAYER. Naming a layer the first time gives it its place. A path deeper than MAX_CSS_DEPTH is refused. */
+  const layerKey = (path: readonly string[], at: number): number[] => {
+    if (path.length > MAX_CSS_DEPTH) throw new CssError("the layer at line " + lineAt(at) + " is nested more than " + MAX_CSS_DEPTH + " deep");
     const key: number[] = [];
-    for (let i = 0; i < path.length; i++) {
-      const parent = JSON.stringify(path.slice(0, i));
-      let list = sublayers.get(parent);
-      if (!list) { list = []; sublayers.set(parent, list); }
-      const name = path[i] ?? "";
-      let at = list.indexOf(name);
-      if (at < 0) { list.push(name); at = list.length - 1; }
-      key.push(at);
+    let node = layerRoot;
+    for (const name of path) {
+      let sub = node.subs.get(name);
+      if (!sub) { sub = { place: node.subs.size, subs: new Map() }; node.subs.set(name, sub); }
+      key.push(sub.place);
+      node = sub;
     }
     key.push(OWN_LAYER);
     return key;
   };
-  /** A layer name's parts (`a.b` is b inside a). */
-  const layerPath = (name: string): string[] => name.split(".").map((x) => x.trim());
+  /** A layer name's parts (`a.b` is b inside a), their escapes read (`\61` is `a`). */
+  const layerPath = (name: string): string[] => name.split(".").map((x) => cssUnescape(x.trim()));
   let anonymous = 0;
   const rootNames = new Map<string, string>();
   const breaks: number[] = [];
@@ -277,15 +278,15 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
   };
   const NAME_CH = (c: string): boolean => /[\w\\-]/.test(c) || c.charCodeAt(0) > 0x7f;
   /** The text of [a, b) with its comments (not a string's `/*`) read as a space; or, in a selector or an at-rule's
-   *  prelude (`joined`), as nothing, unless it parts two names (`@layer/**\/base` is `@layer base`, `:ro/**\/ot` is not
-   *  `:root`; `:root/**\/.dark` is one compound selector). Trimmed, keeping a space an escape holds. */
+   *  prelude (`joined`), as nothing, unless it parts one token (`@layer/**\/base` is `@layer base`, `:ro/**\/ot` is not
+   *  `:root`, `@/**\/layer` is not `@layer`; `:root/**\/.dark` is one compound selector). Trimmed, keeping a space an escape holds. */
   const text = (a: number, b: number, joined = false): string => {
     let out = "";
     for (let k = a; k < b;) {
       const past = skipOver(k, b);
       if (past !== k) {
         if (src.charAt(k) !== "/") out += src.slice(k, past);
-        else out += !joined || (NAME_CH(out.charAt(out.length - 1)) && NAME_CH(src.charAt(past))) ? " " : "";
+        else { const before = out.charAt(out.length - 1); out += !joined || ((NAME_CH(before) || before === "@" || before === "#") && NAME_CH(src.charAt(past))) ? " " : ""; }
         k = past;
         continue;
       }
@@ -310,7 +311,9 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
   };
   /** `layer`: the path of the cascade layer the rules are in (empty: no layer). */
   type Ctx = ({ kind: "plain" } | { kind: "scheme"; mode: string } | { kind: "skip"; where: string }) & { layer: readonly string[] };
-  const rankOf = (ctx: Ctx): readonly number[] => layerKey(ctx.layer);
+  /** A context's layer key. Under a condition that is not read (`skip`) no layer is named: a layer first named under
+   *  `@media print` takes its place only where that applies, and the declarations there are not seeded anyway. */
+  const rankOf = (ctx: Ctx, at: number): readonly number[] => (ctx.kind === "skip" ? [OWN_LAYER] : layerKey(ctx.layer, at));
   /** The declarations of a block at [i, end): each custom property, set at `target` (null: listed as `skipped`). */
   let depth = 0;
   /** One block deeper; past MAX_CSS_DEPTH the file is refused (each level is scanned once more). */
@@ -353,7 +356,7 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
       if (ch === ";") {
         // `@layer a, b;` names layers (and so ranks them) before their blocks come; @import, @charset pass by.
         const st = squash(text(k, j, true));
-        if (/^@layer\s/i.test(st)) for (const n of st.slice(6).split(",")) if (n.trim()) layerKey([...ctx.layer, ...layerPath(n)]);
+        if (ctx.kind !== "skip" && /^@layer\s/i.test(st)) for (const n of st.slice(6).split(",")) if (n.trim()) layerKey([...ctx.layer, ...layerPath(n)], k);
         k = j + 1;
         continue;
       }
@@ -364,14 +367,15 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
         const name = (/^@([\w-]+)/.exec(prelude)?.[1] ?? "").toLowerCase();
         if (name === "layer") {
           const own = prelude.slice(6).trim();
+          if (ctx.kind === "skip") { readRules(j + 1, close, ctx); continue; }
           const path = [...ctx.layer, ...(own ? layerPath(own) : ["\0anonymous " + ++anonymous])];
-          layerKey(path);
+          layerKey(path, j);
           readRules(j + 1, close, { ...ctx, layer: path });
           continue;
         }
         if (name === "theme") {
           // Tailwind puts @theme in `@layer theme`: an unlayered :root wins over it.
-          const layer = layerKey([...ctx.layer, "theme"]);
+          const layer = ctx.kind === "skip" ? [OWN_LAYER] : layerKey([...ctx.layer, "theme"], j);
           if (ctx.kind === "plain") readDecls(j + 1, close, { root: true, rootSpec: 100, modes: [] }, null, layer);
           else readDecls(j + 1, close, null, ctx.kind === "skip" ? ctx.where : prelude + " inside @media (prefers-color-scheme)", layer);
           continue;
@@ -384,7 +388,7 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
         if (SKIPPED_AT.has(name)) { readRules(j + 1, close, { kind: "skip", where: ctx.kind === "skip" ? ctx.where : prelude, layer: ctx.layer }); continue; }
         continue; // @font-face, @keyframes, @property, @page, …: no tokens
       }
-      if (ctx.kind === "skip") { readDecls(j + 1, close, null, ctx.where, rankOf(ctx)); continue; }
+      if (ctx.kind === "skip") { readDecls(j + 1, close, null, ctx.where, rankOf(ctx, j)); continue; }
       const target: CssTarget = { root: false, rootSpec: 0, modes: [] };
       for (const sel of splitTop(prelude, ",")) {
         const t = selectorTarget(sel);
@@ -396,15 +400,16 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
         }
         if ("root" in t) { target.root = true; target.rootSpec = Math.max(target.rootSpec, t.spec); continue; }
         const at = target.modes.find((m) => m.axis === t.axis && m.mode === t.mode);
-        if (at) { at.spec = Math.max(at.spec, t.spec); at.bare = at.bare && t.bare; } else target.modes.push(t);
+        // `bare` when any of the list's selectors for the mode is (`:root.dark, .dark`: a descendant with .dark too).
+        if (at) { at.spec = Math.max(at.spec, t.spec); at.bare = at.bare || t.bare; } else target.modes.push(t);
       }
       if (!target.root && !target.modes.length) {
-        readDecls(j + 1, close, null, ctx.kind === "scheme" ? "'" + prelude + "' inside @media (prefers-color-scheme: " + ctx.mode + ")" : "'" + prelude + "'", rankOf(ctx));
+        readDecls(j + 1, close, null, ctx.kind === "scheme" ? "'" + prelude + "' inside @media (prefers-color-scheme: " + ctx.mode + ")" : "'" + prelude + "'", rankOf(ctx, j));
         continue;
       }
       // `:root, [data-theme="light"]`: the default mode of that set of modes is `light` (the first list to name it).
       if (target.root) for (const m of target.modes) if (!rootNames.has(m.axis)) rootNames.set(m.axis, m.mode);
-      readDecls(j + 1, close, target, null, rankOf(ctx));
+      readDecls(j + 1, close, target, null, rankOf(ctx, j));
     }
     depth--;
   };
@@ -641,8 +646,8 @@ export function cssTokenValue(raw: string): CssValue {
   if (d && d[1] !== undefined && d[2] !== undefined) {
     const unit = d[2].toLowerCase();
     if (unit === "px" || unit === "rem" || unit === "em") return { type: "dimension", value: { value: Number(d[1]), unit } };
-    if (unit === "ms" || unit === "s") return { bad: "a duration has no Figma variable (" + v + ")" };
-    return { bad: "a dimension in '" + d[2] + "' (px, rem and em are read): " + v };
+    if (unit === "ms" || unit === "s") return { bad: "a duration has no Figma variable (" + shown(v) + ")" };
+    return { bad: "a dimension in '" + shown(d[2]) + "' (px, rem and em are read): " + shown(v) };
   }
   if (/^[a-z-]+\(/i.test(v) && v.endsWith(")") && splitTop(v, "space").length === 1) {
     const fn = /^([a-z-]+)\(/i.exec(v)?.[1] ?? "";
