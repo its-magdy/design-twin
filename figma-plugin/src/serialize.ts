@@ -4,6 +4,7 @@
 import type {
   IrNode, Box, SizeLimits, TableCell, ComponentPropValues, TokenMap,
   Annotation as IrAnnotation, ExportSetting as IrExportSetting, Overlay as IrOverlay,
+  TransformModifier as IrTransformModifier,
 } from "../../bridge/src/doc-types.ts";
 import { round, lower, propName, rgbaToHex, nonEmpty, putNonEmpty, xy, numProp, isList } from "./util";
 import { run } from "./run";
@@ -95,6 +96,36 @@ function bakeTransform(out: IrNode): void {
   if (out.flipped) { st.flipped = true; delete out.flipped; }
   if (out.skew !== undefined) { st.skew = out.skew; delete out.skew; }
   putNonEmpty(out, "sourceTransform", st);
+}
+
+// TEXT_PATH's curve + start point (TextPathNode.vectorPaths / textPathStartData). Empty `data` strings
+// are dropped; no path data at all -> undefined (nothing to draw along).
+function textPathOf(node: TextPathNode): IrNode["textPath"] {
+  let paths: string[] = [];
+  try {
+    const vp = node.vectorPaths;
+    if (isList(vp)) paths = vp.map((p) => p && p.data).filter((d): d is string => typeof d === "string" && !!d);
+  } catch (e) { return undefined; }
+  if (!paths.length) return undefined;
+  const tp: NonNullable<IrNode["textPath"]> = { paths };
+  const s = node.textPathStartData;
+  if (s && typeof s.segment === "number" && typeof s.position === "number") tp.start = { segment: s.segment, position: round(s.position) };
+  return tp;
+}
+
+// TRANSFORM_GROUP's modifiers, lowercased. REPEAT is the only kind the typings declare; anything else is
+// skipped rather than guessed at.
+function modifiersOf(node: TransformGroupNode): IrTransformModifier[] | undefined {
+  const raw = node.transformModifiers;
+  if (!isList(raw) || !raw.length) return undefined;
+  const out: IrTransformModifier[] = [];
+  for (const m of raw) {
+    if (!m || m.type !== "REPEAT" || typeof m.count !== "number" || typeof m.offset !== "number") continue;
+    const o: IrTransformModifier = { type: "repeat", repeat: lower(m.repeatType), count: m.count, unit: lower(m.unitType), offset: round(m.offset) };
+    if (m.repeatType === "LINEAR" && m.axis) o.axis = lower(m.axis);
+    out.push(o);
+  }
+  return out.length ? out : undefined;
 }
 
 // `underHidden`: some ANCESTOR is `visible:false`. A root's own ancestor chain is computed once by its
@@ -310,6 +341,17 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   }
   if (node.type === "POLYGON" && typeof node.pointCount === "number") out.shape = { points: node.pointCount }; // 3=triangle, 6=hexagon
   if (node.type === "BOOLEAN_OPERATION" && node.booleanOperation) out.booleanOp = lower(node.booleanOperation); // union|intersect|subtract|exclude
+  // Text on a curve: without the curve a TEXT_PATH reads as plain straight text. `vectorPaths` is the
+  // path the text follows (fillGeometry would be the glyph outlines), in the node's local space.
+  if (node.type === "TEXT_PATH") {
+    const tp = textPathOf(node);
+    if (tp) out.textPath = tp;
+  }
+  // A repeat group: `children` are the source layers, the modifiers say how Figma repeats them.
+  if (node.type === "TRANSFORM_GROUP") {
+    const mods = modifiersOf(node);
+    if (mods) out.modifiers = mods;
+  }
 
   // The designer's OWN export presets — @2x/@3x/SVG and the intended asset filename suffix. This is
   // explicit intent about which nodes ship as assets and at what density, which nothing else in the

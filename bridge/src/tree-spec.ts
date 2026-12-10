@@ -629,7 +629,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
   gridAlignSelf: NOT_YET, pin: NOT_YET, fixedChildren: NOT_YET, strokesInLayout: trueOnly, effects: NOT_YET,
   radiusFull: refuse("set `radius` to the size it should render at"), rotation: NOT_YET, flipped: NOT_YET, skew: NOT_YET,
   blendMode: NOT_YET, mask: NOT_YET, maskType: NOT_YET, cornerSmoothing: NOT_YET, aspectRatio: NOT_YET, arc: NOT_YET,
-  shape: NOT_YET, booleanOp: NOT_YET, exportSettings: NOT_YET,
+  shape: NOT_YET, booleanOp: NOT_YET, textPath: NOT_YET, modifiers: NOT_YET, exportSettings: NOT_YET,
   overlay: refuse("a frame's overlay settings (position, background, close on click outside) are read-only to plugins in Figma's API; set them in Figma's Prototype panel"),
   textTokens: refuse(DS_REF),
   reactions: refuse("wire a layer's prototype with a setReactions op once the tree lands (the reply's `handles` give the ids)"), variableModes: refuse("set a frame's mode with a setVariableMode op after the tree lands"),

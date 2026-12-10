@@ -153,6 +153,41 @@ export const cases: Case[] = [{
     ok("boolean operation kind captured (lowercased)", boolOp.booleanOp === "subtract");
   },
 }, {
+  name: "TEXT_PATH keeps its curve and start point; TRANSFORM_GROUP keeps its repeat modifiers",
+  async run() {
+    const { api } = world();
+    const tp = await api.serialize({
+      type: "TEXT_PATH", name: "Badge text", visible: true, id: "tp:1", characters: "ON A CURVE",
+      fontName: { family: "Inter", style: "Bold" }, fontSize: 12, width: 120, height: 40, getStyledTextSegments: () => [],
+      vectorPaths: [{ windingRule: "NONE", data: "M 0 40 C 30 0 90 0 120 40" }, { windingRule: "NONE", data: "" }],
+      textPathStartData: { segment: 0, position: 0.25 },
+    }, 0, false);
+    ok("TEXT_PATH: still text (characters kept)", tp.text === "ON A CURVE");
+    ok("TEXT_PATH: curve path data captured, empties dropped", !!(tp.textPath && JSON.stringify(tp.textPath.paths) === JSON.stringify(["M 0 40 C 30 0 90 0 120 40"])));
+    ok("TEXT_PATH: start point captured", !!(tp.textPath && tp.textPath.start && tp.textPath.start.segment === 0 && tp.textPath.start.position === 0.25));
+    const plainText = await api.serialize({ type: "TEXT", name: "T", visible: true, id: "t:1", characters: "x",
+      fontName: { family: "Inter", style: "Regular" }, fontSize: 12, width: 10, getStyledTextSegments: () => [] }, 0, false);
+    ok("plain TEXT emits no textPath", plainText.textPath === undefined);
+    const noCurve = await api.serialize({ type: "TEXT_PATH", name: "Empty", visible: true, id: "tp:2", characters: "x",
+      fontName: { family: "Inter", style: "Regular" }, fontSize: 12, width: 10, getStyledTextSegments: () => [],
+      vectorPaths: [], textPathStartData: { segment: 0, position: 0 } }, 0, false);
+    ok("TEXT_PATH with no path data emits no textPath", noCurve.textPath === undefined);
+
+    const tg = await api.serialize({
+      type: "TRANSFORM_GROUP", name: "Spokes", visible: true, id: "tg:1",
+      transformModifiers: [
+        { type: "REPEAT", repeatType: "RADIAL", count: 8, unitType: "PIXELS", offset: 24 },
+        { type: "REPEAT", repeatType: "LINEAR", count: 3, unitType: "RELATIVE", offset: 0.5, axis: "HORIZONTAL" },
+      ],
+      children: [{ type: "RECTANGLE", name: "Spoke", visible: true, id: "tg:2", width: 4, height: 16 }],
+    }, 0, false);
+    ok("TRANSFORM_GROUP: children kept (the source, not the repeats)", !!(tg.children && tg.children.length === 1));
+    ok("TRANSFORM_GROUP: radial repeat captured", JSON.stringify(tg.modifiers && tg.modifiers[0]) === JSON.stringify({ type: "repeat", repeat: "radial", count: 8, unit: "pixels", offset: 24 }));
+    ok("TRANSFORM_GROUP: linear repeat captured with axis", JSON.stringify(tg.modifiers && tg.modifiers[1]) === JSON.stringify({ type: "repeat", repeat: "linear", count: 3, unit: "relative", offset: 0.5, axis: "horizontal" }));
+    const tgEmpty = await api.serialize({ type: "TRANSFORM_GROUP", name: "None", visible: true, id: "tg:3", transformModifiers: [], children: [] }, 0, false);
+    ok("TRANSFORM_GROUP with no modifiers emits none", tgEmpty.modifiers === undefined);
+  },
+}, {
   name: "FIX: image-BACKED container (image fill + children) must NOT flatten to a PNG",
   async run() {
     const { api } = world();

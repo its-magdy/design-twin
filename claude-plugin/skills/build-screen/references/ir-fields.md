@@ -280,6 +280,13 @@ Read these before writing ANY script against an export JSON (field names guessed
   full-round idiom (CSS `9999px`, a capsule / circle shape) so a pill stays a pill when its height changes. **`cornerSmoothing`** 0..1 — squircle (iOS continuous corners ≈ 0.6).
 - **`arc`** `{start,end,innerRadius}` (radians; donut/pie), **`shape`** `{points, innerRadius}`
   (star/polygon), **`booleanOp`** (`union`/`subtract`/`intersect`/`exclude`).
+- **`textPath`** `{paths, start:{segment, position}}` (a `TEXT_PATH`, text on a curve) — `paths` are SVG `d`
+  strings in the node's own space (`box.w`×`box.h`): set the text along them (SVG `<textPath>`, a path-following
+  text view), not as a straight line. `start.segment` indexes the curve's segments, `position` is 0..1 along it.
+- **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma draws the
+  group's `children` `count` times: `linear` steps `offset` along `axis`, `radial` places the copies around
+  the group's centre at `offset` from it. `unit:"pixels"` is px; `"relative"` is a multiple of the child's size.
+  The repeats are NOT in `children` — generate them with a loop.
 
 ## Components, props and overrides
 
