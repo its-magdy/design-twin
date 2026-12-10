@@ -13,7 +13,7 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 - [The call](#the-call) · [The ops](#the-ops) · [Replies](#replies)
 - [Tree spec (`createTree`)](#tree-spec-createtree) · [Design-system references](#design-system-references)
 - [Copies, rows, fragments](#copies-rows-fragments) · [Components](#components) · [Keyed re-send](#keyed-re-send) · [Spec from disk](#spec-from-disk)
-- [Patch](#patch) · [Patch by rule](#patch-by-rule) · [Source edits](#source-edits) · [Starting from nothing](#starting-from-nothing) · [Variable modes](#variable-modes) · [Prototype](#prototype) · [Move and delete](#move-and-delete)
+- [Patch](#patch) · [Patch by rule](#patch-by-rule) · [Source edits](#source-edits) · [Starting from nothing](#starting-from-nothing) · [Variable modes](#variable-modes) · [Prototype](#prototype) · [Move and delete](#move-and-delete) · [Swap a copy for an instance](#swap-a-copy-for-an-instance)
 - [What a write cannot set yet](#what-a-write-cannot-set-yet) · [Limits](#limits)
 
 ## The call
@@ -52,6 +52,7 @@ at most 45 s; if they have not answered by then it returns `{pending: true, tick
 | `clearFlowStart` | `nodeId` | — |
 | `move` | `nodeId`, `parentId` | `index` (0 first; last when absent) |
 | `delete` | `nodeId` | — |
+| `replaceWithInstance` | `nodeId` (a frame or group built as a copy of a component), `component` (its exact name, key or id; a set or a variant) | `props` (property values by name, as an instance spec's: they win over what is carried over) |
 | `createFrame` | — | `parentId`, `name`, `width` + `height` (both or neither), `layoutMode` (`HORIZONTAL` \| `VERTICAL`), `itemSpacing`, `padding` (`[t, r, b, l]`), `fill` (hex) |
 | `createText` | `text` | `parentId`, `fontSize`, `fill` (hex) |
 | `setFill` | `nodeId`, `color` (hex) | — |
@@ -83,7 +84,7 @@ calls and can bind variables. A create with no `parentId` lands on the current p
     (`created` / `updated` list `[name, id]`, `unchanged` counts the rest; the styles table is `{styles: true, …}`).
   - `patch` `{id, unbound?}` · `patchWhere` `{matched, pages, unbound?}` (how many layers, on how many pages; no ids) · `setVariable` `{id, modes}` · `setStyle` `{id}` · a mode op names the `collection` and
     the mode `from` → `to` (`inherited` when none is set) · `setReactions` `{id, reactions, replaced, flowAdded?}` (how many it has
-    now, and had; `flowAdded`: the flow Figma started on its own, the page having none) · `setFlowStart` `{id, flow, from?}` · `clearFlowStart` `{id, from}` (`from`: the flow's old name) · `move` `{id, parentId}` · `delete` `{id, deleted: true}`.
+    now, and had; `flowAdded`: the flow Figma started on its own, the page having none) · `setFlowStart` `{id, flow, from?}` · `clearFlowStart` `{id, from}` (`from`: the flow's old name) · `move` `{id, parentId}` · `delete` `{id, deleted: true}` · `replaceWithInstance` `{id, swapped, carried, lost}` (the instance, the layer it replaced, and how many values it carried over and lost).
 - Refused whole, nothing changed (bar a library item already imported for it, which stays): an error saying why (Allow
   edits off, rejected with the designer's reason, withdrawn or not reviewed in time, another write still waiting, Dev Mode, or every problem of the batch with its
   path and up to three candidates).
@@ -94,7 +95,8 @@ calls and can bind variables. A create with no `parentId` lands on the current p
 - A dry run: `{dryRun: true, creates, overwrites, moves?, deletes?, invalid, refusedByFile?, steps, editsAllowed,
   wouldWait?, waitReason?, waitingTicket?, note}`; each step has `effect`, `target`, a one-sentence `change`, `fields` (one row per field of a
   patch or a style), `warnings`, `invalid` (every problem), for a source edit `affects` and `refusedByFile`, for a `patchWhere` `match` ([below](#patch-by-rule)), for a `delete` `deletes: {layers, existing}`
-  (what it takes, and how many of those layers this plugin session did not create), and for a
+  (what it takes, and how many of those layers this plugin session did not create), for a `replaceWithInstance`
+  `swap: {component, variant?, carried, lost, resized?, existing}` ([below](#swap-a-copy-for-an-instance)), and for a
   create table `plan: {create, update}` (the names it would make, and the ones the file has, updated in place). A
   `createTree` dry run reads nothing from the file: a keyed one is a `creates` step whose `change` says an existing
   result of that key would be updated in place, without listing what would change or be removed. A component spec
@@ -597,6 +599,35 @@ Refused before anything runs, every problem listed:
 - deletes that take more than 500 layers this session did not create in one batch.
 - a move into the node itself, into an instance, or past the end of the new parent's children; an op that names a node
   a delete of the same batch removes.
+
+## Swap a copy for an instance
+
+`{op: "replaceWithInstance", nodeId, component, props?}` replaces a layer built by hand as a copy of a component (a
+captured page's candidate occurrence, a detached instance) with an instance of that component. Use it only on copies
+the user has confirmed. The instance lands where the layer was: the same parent, the same place among its siblings,
+its x/y (outside auto-layout), FILL where the layer filled, and the layer's fixed size where the component's differs.
+It takes over what matches:
+
+- the variant: the values the layer's name spells (`Size=Large, State=Hover`, each a value the set has), then `props`;
+  a combination the set lacks is refused. A variant named as `component` is the starting point; a set starts at its
+  default.
+- the texts: the layer's layers are paired with the variant's by their place in the tree (child by child, the same
+  kind). A paired text whose content differs is carried over: through its text property when the component wires it
+  to one, otherwise as an override on the instance's own text. A paired layer shown or hidden unlike the component's
+  is carried over the same way (its boolean property, or an override).
+- what has no counterpart is lost with the layer: a layer where the component has none or one of another kind, a
+  nested instance whose texts differ. Its own fills, strokes, effects and layout give way to the component's.
+
+The dry run (with a plugin connected) gives each swap `swap: {component, variant?, carried, lost, resized?, existing}`:
+show the user what is carried over and what is lost before sending it. The layers are removed after every instance has
+landed, as deletes are, so a failure puts the batch back whole, and the batch is one Undo for the designer. A swap of a
+layer this plugin session did not create **always waits for the designer's review**, like a delete.
+
+A batch with a swap holds only swaps, each layer once. Refused before anything runs: a layer that is not a frame or a
+group (an instance already is one), a locked layer or one inside an instance, a layer that holds a main component or
+lies inside the component it is swapped for, a layer inside another the batch swaps, a component the file does not
+have (a library component must be placed once first, by key, in a `createTree`), and a property or value the
+component lacks.
 
 ## SVG drawings
 

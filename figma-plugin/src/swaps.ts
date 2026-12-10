@@ -1,0 +1,283 @@
+// Replacing a candidate occurrence with an instance of its component (write: replaceWithInstance; bridge/src/swap-spec.ts
+// says what the op is). A layer the designer built by hand as a copy of a component (capture-page's candidate
+// occurrences, a detached instance) becomes an instance of it, keeping what matches:
+//   - the component: a component, or a set (its variant from the layer's name — "Size=Large, State=Hover", values the set
+//     has — then the op's `props`; else the given variant, or the set's default);
+//   - the texts: the layer's layers are paired with the variant's by their place in the tree (child i with child i, the
+//     same kind of node); a paired text whose content differs is carried over — through its text property when the
+//     component wires it to one, else as an override on the instance's own layer — and so is a paired layer shown or
+//     hidden unlike the component's (through its boolean property when wired). The op's `props` win over all of it;
+//   - its place: the same parent, the same place among its siblings, its x/y (outside auto-layout, or absolute), FILL
+//     where it filled, and its fixed size where the component's differs.
+// What has no counterpart — a layer where the component has none or one of another kind, a nested instance's texts that
+// differ — is lost with the layer: the dry run lists it (swapImpact), the card says it.
+//
+// The instances are made in op order, each a change the batch can take back; the layers are removed last, with the same
+// checks a delete passes (structure.ts), once every instance has landed — so a failure puts the batch back whole, and the
+// designer's one Cmd-Z takes all of it back. A layer this plugin session did not create makes the batch wait for their
+// review, as a delete does (writes.ts).
+//
+// Plugin API facts this leans on (@figma/plugin-typings): ComponentNode.createInstance; InstanceNode.setProperties takes
+// a VARIANT property by its name and the others by their "name#id" key, and a variant value switches the instance to
+// that variant; an instance's own layers mirror its main component's, child for child, until overridden; a text's
+// componentPropertyReferences.characters (and a layer's `.visible`) names the property it is wired to; a variant's
+// componentPropertyDefinitions throws (its set's are read); setting a text's characters needs its fonts loaded.
+import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
+import { SWAP_OP, variantPairs, type SwapPlan } from "../../bridge/src/swap-spec.ts";
+import type { Change, OpProblem } from "./write-batch";
+import { componentInFile, mapProps, variantFor } from "./tree-refs";
+import { removalProblem, type DeleteTarget } from "./structure";
+import { createdThisSession, layersTaken, markCreated } from "./session";
+import { goneFrom, nodeById, stillInDocument, takeBack } from "./node-lookup";
+import { pageHolding } from "./places";
+import { errMsg } from "./util";
+
+/** A change the instance takes over on one of its own layers, by its place below the instance (child indexes). */
+interface Override { path: number[]; characters?: string; visible?: boolean }
+/** A swap resolved against the file: the layer, the variant its instance is made from, what it sets, and the plan. */
+export interface SwapTarget {
+  node: SceneNode;
+  main: ComponentNode;
+  /** setProperties' values: the variant's, the texts and booleans carried over, the op's own */
+  props: Record<string, string | boolean>;
+  overrides: Override[];
+  /** the size to give the instance on each axis where the layer's was fixed and differs (undefined: the component's) */
+  width?: number;
+  height?: number;
+  fill: { h: boolean; v: boolean };
+  plan: SwapPlan;
+}
+
+const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
+const quote = (s: string): string => "'" + (s.length > 40 ? s.slice(0, 39) + "…" : s) + "'";
+const kids = (n: BaseNode): readonly SceneNode[] => ("children" in n && n.type !== "DOCUMENT" ? n.children : []);
+const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+function putOwn<T>(o: Record<string, T>, k: string, v: T): void {
+  Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+}
+/** Every text below `n` (itself included), in tree order. */
+function textsOf(n: BaseNode, out: TextNode[] = []): TextNode[] {
+  if (n.type === "TEXT") out.push(n);
+  for (const c of kids(n)) textsOf(c, out);
+  return out;
+}
+/** `n` is `of` or below it. */
+function within(n: BaseNode, of: BaseNode): boolean {
+  for (let p: BaseNode | null = n; p; p = p.parent) if (p.id === of.id) return true;
+  return false;
+}
+const wiredTo = (n: SceneNode, field: "characters" | "visible"): string | undefined => {
+  const refs = "componentPropertyReferences" in n ? n.componentPropertyReferences : null;
+  const k = refs ? refs[field] : undefined;
+  return typeof k === "string" ? k : undefined;
+};
+
+/** What pairing the layer with the variant found: the property values and overrides it carries over, in words too. */
+interface Pairing { props: Record<string, string | boolean>; overrides: Override[]; carried: string[]; lost: string[]; fonts: FontName[] }
+
+/** Pair the layers below `frame` with the ones below `comp`, child by child (the same place, the same kind). */
+function pairLayers(frame: BaseNode, comp: BaseNode, path: number[], defs: ComponentPropertyDefinitions, p: Pairing): void {
+  const fk = kids(frame), ck = kids(comp);
+  for (let i = 0; i < fk.length; i++) {
+    const f = fk[i], c = ck[i];
+    if (!f) continue;
+    const at = path.concat([i]);
+    if (!c || (c.type !== f.type && !(isBox(f) && isBox(c)))) { lose(f, p); continue; }
+    pairVisible(f, c, at, defs, p);
+    if (f.type === "TEXT" && c.type === "TEXT") { pairText(f, c, at, defs, p); continue; }
+    // A nested instance (or a layer the component has as one): its texts are its own component's; they must match.
+    if (f.type === "INSTANCE" || c.type === "INSTANCE" || !("children" in f) || !("children" in c)) {
+      const a = textsOf(f).map((t) => t.characters), b = textsOf(c).map((t) => t.characters);
+      if (a.length !== b.length || a.some((x, j) => x !== b[j])) lose(f, p);
+      continue;
+    }
+    pairLayers(f, c, at, defs, p);
+  }
+}
+/** A frame and a group hold layers alike: one paired with the other compares what they hold. */
+const isBox = (n: SceneNode): boolean => n.type === "FRAME" || n.type === "GROUP" || n.type === "COMPONENT" || n.type === "INSTANCE";
+
+function lose(f: SceneNode, p: Pairing): void {
+  const t = textsOf(f).map((x) => quote(x.characters)).filter((x) => x !== "''");
+  p.lost.push(f.type === "TEXT" ? "text " + (t[0] || "''") : "layer '" + f.name + "' (" + f.type + ")" + (t.length ? " with text " + t.slice(0, 3).join(", ") + (t.length > 3 ? " and " + (t.length - 3) + " more" : "") : ""));
+}
+function pairVisible(f: SceneNode, c: SceneNode, at: number[], defs: ComponentPropertyDefinitions, p: Pairing): void {
+  if (f.visible === c.visible) return;
+  const key = wiredTo(c, "visible");
+  const d = key !== undefined && has(defs, key) ? defs[key] : undefined;
+  if (key !== undefined && d && d.type === "BOOLEAN") { putOwn(p.props, key, f.visible); p.carried.push(bare(key) + "=" + String(f.visible)); return; }
+  p.overrides.push({ path: at, visible: f.visible });
+  p.carried.push("'" + c.name + "' " + (f.visible ? "shown" : "hidden"));
+}
+function pairText(f: TextNode, c: TextNode, at: number[], defs: ComponentPropertyDefinitions, p: Pairing): void {
+  if (f.characters === c.characters) return;
+  const key = wiredTo(c, "characters");
+  const d = key !== undefined && has(defs, key) ? defs[key] : undefined;
+  p.carried.push("text '" + c.name + "': " + quote(f.characters));
+  if (key !== undefined && d && d.type === "TEXT") { putOwn(p.props, key, f.characters); return; }
+  p.overrides.push({ path: at, characters: f.characters });
+  // The instance's layer has the component's fonts until overridden: those load before its text is set.
+  const len = c.characters.length;
+  const fonts = len > 0 ? c.getRangeAllFontNames(0, len) : c.fontName !== figma.mixed ? [c.fontName] : [];
+  for (const fn of fonts) p.fonts.push(fn);
+}
+const bare = (k: string): string => { const i = k.lastIndexOf("#"); return i > 0 ? k.slice(0, i) : k; };
+
+/** The variant and property values for a swap of `node` to `comp` (a component or a set) with the op's `props`: the
+ *  variant values the layer's name spells, then `given`. A problem when a value or a combination does not exist. */
+function variantOf(node: SceneNode, comp: ComponentNode | ComponentSetNode, given: Record<string, string | boolean>): { main: ComponentNode; defs: ComponentPropertyDefinitions; props: Record<string, string | boolean>; owner: string; named: string[] } | { error: string } {
+  const set = comp.type === "COMPONENT_SET" ? comp : comp.parent && comp.parent.type === "COMPONENT_SET" ? comp.parent : null;
+  const owner = set ? set.name : comp.name;
+  const defs = set ? set.componentPropertyDefinitions : (comp as ComponentNode).componentPropertyDefinitions;
+  const props: Record<string, string | boolean> = {};
+  const named: string[] = [];
+  const pairs = variantPairs(node.name);
+  for (const k of Object.keys(pairs)) {
+    const d = has(defs, k) ? defs[k] : undefined;
+    const v = pairs[k];
+    if (!d || d.type !== "VARIANT" || v === undefined || (d.variantOptions || []).indexOf(v) < 0) continue;
+    putOwn(props, k, v);
+    named.push(k + "=" + v);
+  }
+  const mapped = mapProps(given, defs, owner);
+  if ("errors" in mapped) return { error: mapped.errors.join("; ") };
+  for (const k of Object.keys(mapped.ok)) putOwn(props, k, mapped.ok[k] as string | boolean);
+  if (!set) return { main: comp as ComponentNode, defs, props, owner, named };
+  const start = comp.type === "COMPONENT" ? comp : set.defaultVariant;
+  const v = variantFor(set, start, props, defs);
+  if ("missing" in v) return { error: "component set '" + set.name + "' has no variant " + v.missing };
+  return { main: v, defs, props, owner, named };
+}
+
+/** Resolve every swap of a batch against the file: the layer may be removed (as a delete), the component exists and is
+ *  not the layer's own or inside it, and the layers are not inside each other; then what each instance carries over. */
+export async function resolveSwapOps(ops: readonly WriteOp[]): Promise<{ targets: Map<number, SwapTarget>; problems: OpProblem[] }> {
+  const targets = new Map<number, SwapTarget>();
+  const problems: OpProblem[] = [];
+  for (const [index, op] of ops.entries()) {
+    if (op.op !== SWAP_OP) continue;
+    const bad = (message: string): void => { problems.push({ index, op: op.op, message }); };
+    const nd = op.nodeId ? await nodeById(op.nodeId) : null;
+    if (!nd) { bad("no node with id '" + String(op.nodeId) + "' (invalid or removed)"); continue; }
+    if (nd.type === "DOCUMENT" || nd.type === "PAGE") { bad(label(nd) + " is a " + nd.type + "; a swap replaces a layer"); continue; }
+    const node = nd;
+    const pg = pageHolding(node);
+    if (pg) await pg.loadAsync(); // dynamic-page: its page loaded before what is below it is read
+    if (goneFrom(node, bad)) continue;
+    if (node.type !== "FRAME" && node.type !== "GROUP") { bad(label(node) + " is a " + node.type + "; a swap replaces a frame or a group built as a copy of the component" + (node.type === "INSTANCE" ? " (an instance already is one: swap its component in Figma)" : "")); continue; }
+    const parent = node.parent;
+    if (!parent || !("insertChild" in parent)) { bad(label(node) + " has no parent to put the instance in"); continue; }
+    const own = removalProblem(node);
+    if (own) { bad(own); continue; }
+    const found = await componentInFile(String(op.component));
+    if ("error" in found) { bad(found.error); continue; }
+    if (goneFrom(node, bad)) continue; // held across the component lookup's page loads
+    const comp = found.ok;
+    if (within(comp, node)) { bad("component " + label(comp) + " is inside " + label(node) + ", which the swap removes"); continue; }
+    if (within(node, comp)) { bad(label(node) + " is inside component " + label(comp) + "; a component cannot hold an instance of itself"); continue; }
+    const v = variantOf(node, comp, op.props || {});
+    if ("error" in v) { bad(v.error); continue; }
+    const p: Pairing = { props: {}, overrides: [], carried: v.named.slice(), lost: [], fonts: [] };
+    pairLayers(node, v.main, [], v.defs, p);
+    // The op's own values win over what is carried over.
+    for (const k of Object.keys(v.props)) putOwn(p.props, k, v.props[k] as string | boolean);
+    let fontProblem: string | null = null;
+    for (const f of p.fonts) {
+      try { await figma.loadFontAsync(f); } catch (e) { fontProblem = "font '" + f.family + " " + f.style + "' of the component's texts does not load: " + errMsg(e); break; }
+    }
+    if (fontProblem) { bad(fontProblem); continue; }
+    if (goneFrom(node, bad) || goneFrom(v.main, bad, "component")) continue; // held across the font loads
+    // Its size: FILL stays FILL in an auto-layout parent; a fixed side the component's differs from is resized to it.
+    const flex = "layoutMode" in parent && parent.layoutMode !== "NONE";
+    const sizingH = "layoutSizingHorizontal" in node ? node.layoutSizingHorizontal : "FIXED";
+    const sizingV = "layoutSizingVertical" in node ? node.layoutSizingVertical : "FIXED";
+    const absolute = "layoutPositioning" in node && node.layoutPositioning === "ABSOLUTE";
+    const fill = { h: flex && !absolute && sizingH === "FILL", v: flex && !absolute && sizingV === "FILL" };
+    const width = sizingH === "FIXED" && Math.abs(node.width - v.main.width) > 0.01 ? node.width : undefined;
+    const height = sizingV === "FIXED" && Math.abs(node.height - v.main.height) > 0.01 ? node.height : undefined;
+    const variant = v.main.parent && v.main.parent.type === "COMPONENT_SET" ? v.main.name : undefined;
+    const existing = layersTaken(node).filter((n) => !createdThisSession(n.id)).length;
+    const plan: SwapPlan = {
+      component: v.owner, ...(variant ? { variant } : {}), carried: p.carried, lost: p.lost, existing,
+      ...(width !== undefined || height !== undefined ? { resized: Math.round(width !== undefined ? width : v.main.width) + "×" + Math.round(height !== undefined ? height : v.main.height) + ", the component is " + Math.round(v.main.width) + "×" + Math.round(v.main.height) } : {}),
+    };
+    targets.set(index, { node, main: v.main, props: p.props, overrides: p.overrides, ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}), fill, plan });
+  }
+  // A layer inside another the batch swaps would go with it.
+  const list = [...targets];
+  for (const [i, t] of list) {
+    const outer = list.filter(([j, u]) => j !== i && within(t.node, u.node))[0];
+    if (outer) { problems.push({ index: i, op: SWAP_OP, message: label(t.node) + " is inside " + label(outer[1].node) + ", which ops[" + outer[0] + "] swaps; swap one of the two" }); targets.delete(i); }
+  }
+  return { targets, problems };
+}
+
+/** The layers the swaps remove, as deletes (checked and run as a delete is, after everything else, structure.ts). */
+export function swapRemovals(targets: ReadonlyMap<number, SwapTarget>): Map<number, DeleteTarget> {
+  const out = new Map<number, DeleteTarget>();
+  for (const [i, t] of targets) out.set(i, { node: t.node });
+  return out;
+}
+
+/** The layer at `path` below the instance (child indexes), or null. */
+function layerAt(inst: InstanceNode, path: readonly number[]): SceneNode | null {
+  let n: SceneNode = inst;
+  for (const i of path) {
+    const k: SceneNode | undefined = kids(n)[i];
+    if (!k) return null;
+    n = k;
+  }
+  return n === inst ? null : n;
+}
+
+/** Make the swap's instance where its layer is (the layer itself is removed later, writes.ts), as a Change whose undo
+ *  removes the instance. `consent` is asked before the file changes. */
+export function applySwap(t: SwapTarget, consent: () => void, changes: Change[]): AppliedWrite {
+  stillInDocument(t.node);
+  stillInDocument(t.main, "component");
+  const parent = t.node.parent;
+  if (!parent || !("insertChild" in parent)) throw new Error(label(t.node) + " has no parent to put the instance in");
+  const own = removalProblem(t.node);
+  if (own) throw new Error(own);
+  consent();
+  const inst = t.main.createInstance();
+  markCreated(inst);
+  const applied: AppliedWrite = { id: inst.id, swapped: t.node.id, carried: t.plan.carried.length, lost: t.plan.lost.length };
+  changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) { takeBack([inst], ours); } });
+  parent.insertChild(parent.children.indexOf(t.node), inst);
+  if (Object.keys(t.props).length) inst.setProperties(t.props);
+  for (const o of t.overrides) {
+    const n = layerAt(inst, o.path);
+    if (!n) throw new Error("the instance of '" + t.main.name + "' has no layer at " + o.path.join("/") + " to carry over to");
+    if (o.visible !== undefined) n.visible = o.visible;
+    if (o.characters !== undefined) {
+      if (n.type !== "TEXT") throw new Error("the instance's layer '" + n.name + "' is a " + n.type + ", not the text to carry over to");
+      n.characters = o.characters;
+    }
+  }
+  const flex = "layoutMode" in parent && parent.layoutMode !== "NONE";
+  const absolute = "layoutPositioning" in t.node && t.node.layoutPositioning === "ABSOLUTE";
+  if (absolute) inst.layoutPositioning = "ABSOLUTE";
+  if (t.width !== undefined || t.height !== undefined) inst.resize(t.width !== undefined ? t.width : inst.width, t.height !== undefined ? t.height : inst.height);
+  if (t.fill.h) inst.layoutSizingHorizontal = "FILL";
+  if (t.fill.v) inst.layoutSizingVertical = "FILL";
+  if (!flex || absolute) { inst.x = t.node.x; inst.y = t.node.y; }
+  if (!flex && "constraints" in t.node) inst.constraints = t.node.constraints;
+  return applied;
+}
+
+/** The dry run's file-side half for the swaps (writeImpact): each one's plan, or why the file refuses it. Reads only. */
+export async function swapImpact(ops: readonly WriteOp[]): Promise<Array<{ index: number; op: WriteOp["op"]; problem?: string; swap?: SwapPlan }>> {
+  const r = await resolveSwapOps(ops);
+  const out: Array<{ index: number; op: WriteOp["op"]; problem?: string; swap?: SwapPlan }> = [];
+  const problems = new Map<number, string>();
+  for (const p of r.problems) { const was = problems.get(p.index); problems.set(p.index, was !== undefined ? was + "; " + p.message : p.message); }
+  for (const [index, op] of ops.entries()) {
+    if (op.op !== SWAP_OP) continue;
+    const p = problems.get(index);
+    const t = r.targets.get(index);
+    if (p !== undefined) out.push({ index, op: op.op, problem: p });
+    else if (t) out.push({ index, op: op.op, swap: t.plan });
+  }
+  return out;
+}

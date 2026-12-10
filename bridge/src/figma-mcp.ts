@@ -40,6 +40,7 @@ import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sd
 // The command/reply contract shared with the plugin (commands.ts): every route request below is
 // typed per command from it, so a tool cannot read a reply field the plugin never sends.
 import { componentRootOf } from "./component-spec.ts";
+import { swapBatchError } from "./swap-spec.ts";
 import { EDITS_OFF_MESSAGE, SOURCE_OPS, WRITE_OP_NAMES, isPending, unreviewedMessage, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
 import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 // TIMEOUTS is the per-command budget table shared with the dtwin CLI. Every EXPORT tool needs a
@@ -781,6 +782,9 @@ const writeOpShape = z.object({
   styles: z.array(z.record(z.string(), z.unknown())).optional(),
   // seedTokens: a project's token file (DTCG, a DTCG resolver, or CSS custom properties), read by this server into the create tables above.
   file: z.string().optional(),
+  // replaceWithInstance (swap-spec.ts): the component a layer is swapped for, and property values for the instance.
+  component: z.string().optional(),
+  props: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
 }).passthrough();
 
 // Each step is commands.ts writeOpPreview — the op's WRITE_OPS row, which the plugin's wire check (writeOpError) reads too.
@@ -795,6 +799,10 @@ const writeOpShape = z.object({
 function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: ImpactRead) {
   const { editsAllowed } = settings;
   const steps = ops.map(writeOpPreview);
+  // A swap goes in a batch of its own (swap-spec.ts): the wire check refuses the batch whole, so the dry run says so.
+  const badSwaps = swapBatchError(ops);
+  const firstSwap = steps.find((st) => st.op === "replaceWithInstance" && st.invalid === undefined);
+  if (badSwaps !== null && firstSwap) firstSwap.invalid = badSwaps;
   // A source edit's counts (and a refusal only the file can give) come from the plugin, when one answered.
   if (impact.reply) {
     for (const s of impact.reply.steps) {
@@ -813,6 +821,8 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
       if (s.match) step.match = s.match;
       // A delete: what it takes, and how many of those layers this plugin session did not create.
       if (s.deletes) step.deletes = s.deletes;
+      // A swap: what its instance carries over, what is lost with the layer, and whose layers those are.
+      if (s.swap) step.swap = s.swap;
     }
   }
   const review = settings.review;
@@ -834,8 +844,8 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     let existingDeletes = 0;
     steps.forEach((s, i) => {
       const o = ops[i];
-      if (o && o.op === "delete" && s.invalid === undefined && s.refusedByFile === undefined) {
-        const n = s.deletes ? s.deletes.existing : 1;
+      if (o && (o.op === "delete" || o.op === "replaceWithInstance") && s.invalid === undefined && s.refusedByFile === undefined) {
+        const n = s.deletes ? s.deletes.existing : s.swap ? s.swap.existing : 1;
         existingDeletes += n;
         follows += n;
         // A delete inside a main component: its instances follow too.
@@ -896,7 +906,8 @@ async function readImpact(ops: WriteOp[], a: { client?: string | undefined } | u
   // So does a move or a delete: only the file knows whether it may go, and what a delete takes (and whose it is).
   // So does a legacy setFill / setText, or a createFrame / createText into a parent: only the file knows whether the layer
   // is in a main component (a source edit, as the same change by patch is).
-  if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || o.op === "move" || o.op === "delete" || o.op === "setFill" || o.op === "setText" || ((o.op === "createFrame" || o.op === "createText") && !!o.parentId)
+  // So does a swap: only the file knows what its instance carries over and what is lost with the layer.
+  if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || o.op === "move" || o.op === "delete" || o.op === "replaceWithInstance" || o.op === "setFill" || o.op === "setText" || ((o.op === "createFrame" || o.op === "createText") && !!o.parentId)
     || (o.op === "createTree" && (componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string"))))) return { asked: false, reply: null, why: "" };
   // Only a patch (or a move, a fill, a text) that changes a main component is a source edit: the plugin says which, so every patch asks.
   try {
@@ -1000,6 +1011,7 @@ registerTool(
       "setVariableMode {nodeId, collection, mode} / clearVariableMode {nodeId, collection}: a frame's variable mode | " +
       "setReactions {nodeId, reactions} / setFlowStart {nodeId, name} / clearFlowStart {nodeId}: a layer's prototype links (read form, replaced whole) and flow starts | " +
       "move {nodeId, parentId, index?} / delete {nodeId}: a layer, not a locked one or one inside an instance; deleting one this session did not create waits for the designer | " +
+      "replaceWithInstance {nodeId, component, props?}: swap a hand-built copy of a component (a capture's candidate occurrence) for an instance of it, carrying over matching variant values and texts; a batch of its own, dry-run first (`swap` lists what is kept and lost) | " +
       "createFrame, createText, setFill, setText: one node or property per op. " +
       "The full spec and patch grammar is the designtwin plugin's design-in-figma skill (references/grammar.md); a refused batch names each offending field by path, with candidates for a name. " +
       "Dry-run first (dryRun:true), show the user the preview, apply only after they agree, for anything that OVERWRITES (patch, patchWhere, setFill, setText, the mode, prototype and source ops), moves or deletes, or re-sends a keyed createTree, a component or a create table. " +

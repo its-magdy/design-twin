@@ -122,6 +122,8 @@ const SUITE_FILES: readonly string[] = [
   "write-places.test.ts",
   // prototype interactions and flows (#183): the reactions' check, the flow ops, the dry run's and the card's words (pure)
   "write-reactions.test.ts",
+  // a candidate occurrence swapped for an instance of its component (#239): the op's check, batch rule, words, card (pure)
+  "write-swap.test.ts",
   // this runner's own self-test (fast, so early)
   "run-suites.test.ts",
 ];

@@ -20,6 +20,7 @@ import { checkTree } from "./tree-check.ts";
 import { componentRootOf } from "./component-spec.ts";
 import { sizePhrase, type TreeNodeSpec } from "./tree-spec.ts";
 import { isReactionList, reactionsText } from "./reaction-spec.ts";
+import { swapPlanText, type SwapPlan } from "./swap-spec.ts";
 
 /** What the file says about one op, for its line. Every field is optional: a read that failed leaves it out. */
 export interface OpRead {
@@ -51,6 +52,8 @@ export interface OpRead {
   mixed?: string[];
   /** setReactions: each node action's destination by the name the file has, in the op's order */
   destinations?: string[];
+  /** replaceWithInstance: what the swap carries over and loses (the layer is `name`) */
+  swap?: SwapPlan;
 }
 
 /** One value change on a line: `from` absent when the old value could not be read. */
@@ -306,6 +309,14 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         const follows = r && r.component !== undefined ? followTail(r) : undefined;
         lines.push({ head: (r && r.component !== undefined ? "Main component '" + r.component + "': deletes " : "Deletes ") + (r && r.name ? "'" + r.name + "'" : "a layer") + inside + theirs, rows: [],
           tail: (follows ? follows + "; " : "") + "cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
+        return;
+      }
+      case "replaceWithInstance": {
+        const p = r && r.swap;
+        const comp = p ? p.component + (p.variant ? " (" + p.variant + ")" : "") : String(o.component);
+        const theirs = p && p.existing ? " (" + (p.existing === 1 ? "an existing layer" : plural(p.existing, "existing layer")) + ")" : "";
+        lines.push({ head: "Replaces " + (r && r.name ? "'" + r.name + "'" : "a layer") + theirs + " with an instance of '" + comp + "'", rows: [],
+          tail: (p ? swapPlanText(p) + "; " : "") + "the layer cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
         return;
       }
       case "createVariables": {

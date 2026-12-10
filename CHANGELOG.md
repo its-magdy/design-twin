@@ -11,6 +11,15 @@ list of merged PRs.
 
 ### Added
 
+- `figma_write` has a new op, `replaceWithInstance {nodeId, component, props?}`. It replaces a frame built by hand as a
+  copy of a component (a captured page's candidate occurrence, or a detached instance) with an instance of that
+  component. The instance takes the frame's place (parent, order, x/y, fill or fixed size) and carries over the variant
+  values the frame's name spells (`Size=Large`), then `props`, then every text that differs. A text wired to a text
+  property is set through the property; any other text becomes an override. Its dry run lists, for each swap, what is
+  carried over and what is lost with the frame (`swap`). The frames are removed after every instance has landed, so a
+  failure puts the batch back whole, and the batch is one Undo. A swap of a frame the plugin did not create waits for
+  the designer's review, like a delete. A batch with a swap holds only swaps.
+
 - `figma_write`'s `seedTokens` now reads a CSS file of custom properties (`tokens.css`, Tailwind's `theme.css`, any
   `.css` file) as well as DTCG JSON. `:root`, `html` and `@theme` give the base values; `[data-theme="…"]`, `.dark` /
   `.light`, a class on `:root` or `html` and `@media (prefers-color-scheme)` give the theme's modes, and another `data-`
