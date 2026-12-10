@@ -132,7 +132,7 @@ export async function resolveCreateOps(ops: readonly WriteOp[]): Promise<CreateR
   const targets = new Map<number, CreateTarget>();
   const problems: OpProblem[] = [];
   const plan: BatchPlan = { variables: [], styles: [] };
-  const empty: ResolvedRefs = { instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map() };
+  const empty: ResolvedRefs = { instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map(), paintStyles: new Map(), effectStyles: new Map() };
   const none = { targets, problems, plan, imports: async () => ({ problems: [], revoked: false }), importCount: 0, refs: empty };
   if (!ops.some(isCreateOp)) return none;
 
@@ -571,7 +571,7 @@ async function applyStyles(t: StylesTarget, refs: ResolvedRefs, consent: () => v
       variables.set(ref, v);
     }
     const before = s.existing ? comparableStyle(st) : "";
-    const target: StyleTarget = { style: st, set: s.row.set, refs: { instances: new Map(), variables, textStyles: new Map(), components: new Map() }, font: null, bound: s.bound };
+    const target: StyleTarget = { style: st, set: s.row.set, refs: { instances: new Map(), variables, textStyles: new Map(), components: new Map(), paintStyles: new Map(), effectStyles: new Map() }, font: null, bound: s.bound };
     edits.push(await applyStyle(target, consent));
     outcome.push([st.id, !s.existing ? "created" : comparableStyle(st) === before ? "unchanged" : "updated"]);
   }

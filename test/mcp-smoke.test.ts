@@ -101,11 +101,11 @@ void (async () => {
 
     // createTree: one op for a whole screen. The dry run describes it, and refuses a read field by name, through the tool.
     const tree = { name: "Screen", box: { w: 390, h: 844 }, layout: { display: "flex", flexDirection: "column", gap: 8 }, children: [{ text: "Title", handle: "title" }, { name: "Body", widthMode: "fill" }] };
-    const dryTree = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree }, { op: "createTree", page: "Screens", tree: { effects: [] } }] } }))) as WritePreview;
+    const dryTree = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree }, { op: "createTree", page: "Screens", tree: { layoutGrids: [] } }] } }))) as WritePreview;
     ok("dryRun previews a createTree as one create with a plain description, and flags a read field it cannot set by name",
       dryTree.creates === 2 && dryTree.invalid === 1 && dryTree.steps[0]?.target === "new frame on the current page"
       && /^creates frame 'Screen' 390×844, vertical auto-layout with 3 nodes \(2 frames, 1 text\) on the current page, placed beside the existing frames; ids come back for 'title'/.test(dryTree.steps[0]?.change ?? "")
-      && dryTree.steps[1]?.target === "new frame on page 'Screens'" && dryTree.steps[1]?.invalid === "tree.effects: a read field a write cannot set yet");
+      && dryTree.steps[1]?.target === "new frame on page 'Screens'" && dryTree.steps[1]?.invalid === "tree.layoutGrids: a read field a write cannot set yet");
     // Design-system references: named in the dry run (it does not read the file); a misplaced one refused by path.
     const refsTree = { layout: { display: "flex" }, tokens: { itemSpacing: "space/md" }, children: [{ component: "Button", props: { Size: "Large" } }, { text: "Hi", styles: { text: "Body" } }] };
     const dryRefs = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree: refsTree }, { op: "createTree", tree: { children: [{ text: "x", props: { a: "b" } }] } }] } }))) as WritePreview;

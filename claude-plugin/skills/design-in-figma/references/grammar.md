@@ -188,6 +188,14 @@ held to it): there Figma refuses a fourth, and the batch is put back.
 | `fills[].tokens.color` | a colour variable for that paint (the raw `color` may then be left out) |
 | `tokens` | a number variable per field: `itemSpacing`, `counterAxisSpacing`, `paddingTop`/`Right`/`Bottom`/`Left`, `topLeftRadius`/`topRightRadius`/`bottomRightRadius`/`bottomLeftRadius`, `width`, `height`, `minWidth`/`maxWidth`/`minHeight`/`maxHeight`, `strokeWeight`, `strokeTopWeight`/`Right`/`Bottom`/`Left`, `opacity`; and `fills` / `strokes` (colour variables, one per paint) |
 | `styles.text` on a TEXT | a text style; the `font` fields it sets are then accepted and not set (a warning) |
+| `styles.fill`, `styles.stroke` on a FRAME or TEXT | a paint style for the fills, or for the stroke colours (weight and alignment stay the spec's); not beside a variable on the same paints, and no `styles.fill` on a text with `runs` |
+| `styles.effect` on a FRAME or TEXT | an effect style for the node's effects |
+
+A FRAME or TEXT also takes `effects`, in the effect style's own form (`createStyles` below): a list of
+`{type: "drop_shadow" | "inner_shadow", color, offset: {x, y}, radius, spread?, behindNode?: true}` or
+`{type: "layer_blur" | "background_blur", radius}`, with no `tokens` (an effect bound to variables is an effect style's).
+A keyed re-send that changes a node's effects or its paint or effect style updates them in place (the node keeps its
+id); a style link it keeps, with nothing under it changed, is left as the file has it.
 
 - Each name is exact (case-sensitive) or a key or id. A library variable is found by name; a library component or text
   style only by its key. An item from a library is imported when the batch applies — itself a write, run only after
@@ -326,9 +334,15 @@ anything resolves, then builds the bound spec as if it had been written so:
   (one number: all four corners) — to a colour or number variable; a text's font to a text style whose family, style,
   size, line height, letter spacing, case and decoration all equal it and which sets no paragraph indent, paragraph or
   list spacing, leading trim or variable-font axis value (the fields the style sets are then dropped from
-  `font`). Not bound: sizes, opacity, stroke weights, pictures, a paint with its own `opacity`, anything inside a copy
-  or an instance — nor a paint style (a spec has no fill style), nor a variable or style a `setVariable` / `setStyle` of
-  the batch changes (or a variable aliasing one; and while the batch changes a variable, no text style bound to one).
+  `font`). When no variable equals any of a node's paints, its fills (or a text's `font.color`) bind as a whole to the
+  one local paint style with the same solid paints in the same order, each colour and opacity equal (`styles.fill`); its
+  stroke colours the same way (`styles.stroke`); and its `effects` as a whole to the one effect style with the same
+  shadows and blurs (`styles.effect`). A paint style holding a picture (an image fill) is never matched: a picture
+  cannot be compared exactly, so binding would be a guess. Neither is a style with a hidden, blended, gradient or
+  variable-bound paint, or an effect style with a hidden, bound, blended or progressive effect, or a noise, glass,
+  texture or shader one. Not bound: sizes, opacity, stroke weights, pictures, a paint with its own `opacity` (to a
+  variable), anything inside a copy or an instance, nor a variable or style a `setVariable` / `setStyle` of the batch
+  changes (or a variable aliasing one; and while the batch changes a variable, no text style bound to one).
 - **Equal.** A colour by its 8-bit RGBA (the read's hex), a number within 0.01. A variable's value is the one in its
   collection's default mode, through its aliases (a broken or looping chain has none). A variable or style is named by
   its name when nothing else in the file or the batch has that name, else (the file's) by its id; one a create table
@@ -338,8 +352,10 @@ anything resolves, then builds the bound spec as if it had been written so:
 - **Several equal.** In order: drop a variable whose `scopes` leave the field out; keep those whose name has a word for
   the field (fill: bg, background, surface, fill; text: text, fg, foreground, content; stroke: border, stroke, outline,
   divider; spacing: space, spacing, gap, padding, inset, gutter; radius: radius, radii, round, corner) when any has; drop
-  one another candidate aliases (the semantic name over the primitive). Still several, or several text styles: the
-  value stays raw and is listed in `bind.ambiguous` — never guessed.
+  one another candidate aliases (the semantic name over the primitive). Still several, or several text, paint or effect
+  styles: the value stays raw and is listed in `bind.ambiguous` — never guessed.
+- **Listed.** Each fill, stroke or effect bound to a style is listed in `bind.styles` (`{count, samples: [{path, field,
+  style}]}`, up to 20), in the dry run and in the reply.
 - A keyed re-send binds the same way, so only a real change shows; the batch is one Undo step as any `createTree` is.
   A dry run a plugin answers carries the same `bind` counts on the step; with no plugin, binding is the file's to
   decide when the write applies.

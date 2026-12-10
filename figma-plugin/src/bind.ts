@@ -13,7 +13,8 @@
 // It reads only, and it adds no Figma call to the build (binding uses the fields a spec could carry anyway), so the batch
 // stays one Undo step and all-or-nothing, as every createTree is.
 import type { WriteImpactStep, WriteOp } from "../../bridge/src/commands.ts";
-import { bindCounts, bindSpec, canonicalHex, textStyleEntry, type BindOutcome, type BindTable, type BindTextStyle, type BindVariable } from "../../bridge/src/bind-values.ts";
+import { bindCounts, bindPaint, bindSpec, canonicalHex, textStyleEntry, type BindEffectStyle, type BindOutcome, type BindPaint, type BindPaintStyle, type BindTable, type BindTextStyle, type BindVariable } from "../../bridge/src/bind-values.ts";
+import type { EffectSpec } from "../../bridge/src/tree-spec.ts";
 import { formatHex } from "../../bridge/src/hex-color.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
@@ -40,7 +41,12 @@ export async function bindTreeOps(ops: readonly WriteOp[], creates: CreateResolu
   const todo = bindsOf(ops);
   if (!todo.length) return out;
   const table = await bindTable(creates, ops);
-  for (const [i, spec] of todo) out.set(i, bindSpec(spec, table));
+  for (const [i, spec] of todo) {
+    const b = bindSpec(spec, table);
+    // A bound spec the check would refuse (a binding that clashes with a reference the spec gives itself) is never sent
+    // on: the spec is built as written, nothing bound, so the dry run and the write agree.
+    out.set(i, checkTree(b.spec).problems.length ? { spec, outcome: { bound: 0, ambiguous: { count: 0, samples: [] }, styles: { count: 0, samples: [] } } } : b);
+  }
   return out;
 }
 
@@ -247,13 +253,119 @@ async function bindTable(creates: CreateResolution | null, ops: readonly WriteOp
     for (const st of fileStyles) if (editedStyles.has(st.id) || editedStyles.has(st.name) || editedStyles.has(st.key)) styles.delete(st.id);
     editedStyles.forEach((ref) => { styles.delete(ref); });
   }
+  // ---- paint and effect styles: the file's, then what a createStyles table makes or changes
+  const paintStyles = new Map<string, BindPaintStyle>();
+  const effectStyles = new Map<string, BindEffectStyle>();
+  const filePaints = await figma.getLocalPaintStylesAsync();
+  const fileEffects = await figma.getLocalEffectStylesAsync();
+  const kindNames = (list: readonly BaseStyle[]): Map<string, number> => { const m = new Map<string, number>(); for (const st of list) m.set(st.name, (m.get(st.name) || 0) + 1); return m; };
+  const paintNames = kindNames(filePaints), effectNames = kindNames(fileEffects);
+  for (const st of filePaints) {
+    const paints = stylePaints(st.paints);
+    if (paints && !readsAsRef(st.name, "S:")) paintStyles.set(st.id, { ref: st.id, name: st.name, paints });
+  }
+  for (const st of fileEffects) {
+    const effects = styleEffects(st.effects);
+    if (effects && !readsAsRef(st.name, "S:")) effectStyles.set(st.id, { ref: st.id, name: st.name, effects });
+  }
+  const plannedKind = (kind: "paint" | "effect"): Map<string, number> => {
+    const m = new Map<string, number>();
+    for (const t of targets) if (t.kind === "styles") for (const r of t.rows) if (r.row.kind === kind && !r.existing) m.set(r.row.name, (m.get(r.row.name) || 0) + 1);
+    return m;
+  };
+  const plannedPaints = plannedKind("paint"), plannedEffects = plannedKind("effect");
+  for (const t of targets) {
+    if (t.kind !== "styles") continue;
+    for (const r of t.rows) {
+      const kind = r.row.kind;
+      if (kind === "text") continue;
+      const set = r.row.set;
+      const ref = r.existing ? r.existing.id : r.row.name;
+      const fileCount = kind === "paint" ? paintNames : effectNames;
+      const plannedCount = kind === "paint" ? plannedPaints : plannedEffects;
+      const unique = r.existing !== null || (!fileCount.get(r.row.name) && plannedCount.get(r.row.name) === 1);
+      // Once the row has run: its paints or effects (the style's own when it gives none). One bound to a variable, a
+      // name that reads as a ref, or a name that would match several styles: never bound to.
+      if (kind === "paint") {
+        const was = r.existing && r.existing.type === "PAINT" ? paintStyles.get(r.existing.id) : undefined;
+        paintStyles.delete(ref);
+        const paints = set.paints !== undefined ? specPaints(set.paints) : was ? was.paints : null;
+        if (paints && unique && !readsAsRef(r.row.name, "S:")) paintStyles.set(ref, { ref, name: r.row.name, paints });
+      } else {
+        effectStyles.delete(ref);
+        const was = r.existing && r.existing.type === "EFFECT" ? r.existing : null;
+        const effects = set.effects !== undefined ? (set.effects.some((e) => e.tokens !== undefined) ? null : set.effects) : was ? styleEffects(was.effects) : null;
+        if (effects && unique && !readsAsRef(r.row.name, "S:")) effectStyles.set(ref, { ref, name: r.row.name, effects });
+      }
+    }
+  }
+  for (const st of filePaints) if (byName(st.name, "S:", paintNames.get(st.name), plannedPaints.get(st.name))) named.set(st.id, st.name);
+  for (const st of fileEffects) if (byName(st.name, "S:", effectNames.get(st.name), plannedEffects.get(st.name))) named.set(st.id, st.name);
+  if (editedStyles.size) {
+    for (const st of [...filePaints, ...fileEffects]) if (editedStyles.has(st.id) || editedStyles.has(st.name) || editedStyles.has(st.key)) { paintStyles.delete(st.id); effectStyles.delete(st.id); }
+    editedStyles.forEach((ref) => { paintStyles.delete(ref); effectStyles.delete(ref); });
+  }
   const out = (ref: string): string => { const n = named.get(ref); return n === undefined ? ref : n; };
   const renamed = (e: BindVariable): BindVariable => (e.aliasOf === undefined ? { ...e, ref: out(e.ref) } : { ...e, ref: out(e.ref), aliasOf: out(e.aliasOf) });
   return {
     colors: [...colors.values()].map(renamed),
     numbers: [...numbers.values()].map(renamed),
     textStyles: [...styles.values()].map((s) => ({ ...s, ref: out(s.ref) })),
+    paintStyles: [...paintStyles.values()].map((s) => ({ ...s, ref: out(s.ref) })),
+    effectStyles: [...effectStyles.values()].map((s) => ({ ...s, ref: out(s.ref) })),
   };
+}
+
+/** A paint style's paints as the binder compares them, or null when it can never equal a spec's paints: none, one that
+ *  is not a visible plain solid (an image, a gradient, a video, a pattern; a hidden paint or a blend mode), or one bound to
+ *  a variable (what it shows is the variable's, which the variable bind decides). An image paint in particular cannot be
+ *  compared exactly with a spec's (its bytes, scale and crop), so a style holding one is never matched. */
+function stylePaints(list: ReadonlyArray<Paint>): BindPaint[] | null {
+  if (!list.length) return null;
+  const out: BindPaint[] = [];
+  for (const p of list) {
+    if (p.type !== "SOLID" || p.visible === false || (p.blendMode !== undefined && p.blendMode !== "NORMAL")) return null;
+    const bv = getF(p, "boundVariables");
+    if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF(bv, k))) return null;
+    const hex = hexOfRgba({ r: p.color.r, g: p.color.g, b: p.color.b, a: 1 });
+    if (hex === null) return null;
+    out.push({ color: hex, alpha: p.opacity === undefined ? 1 : p.opacity });
+  }
+  return out;
+}
+/** A createStyles row's paints (a spec's), or null when one is not a plain solid or names a variable. */
+function specPaints(list: ReadonlyArray<{ type: string; color?: string; opacity?: number; tokens?: unknown }>): BindPaint[] | null {
+  if (!list.length) return null;
+  const out: BindPaint[] = [];
+  for (const p of list) {
+    if (p.type !== "solid" || p.tokens !== undefined) return null;
+    const b = bindPaint(p.color, p.opacity);
+    if (!b) return null;
+    out.push(b);
+  }
+  return out;
+}
+/** An effect style's effects as a spec writes them, or null when it can never equal a spec's: none, or one hidden, bound
+ *  to a variable, blended, progressive, or of a kind a spec cannot write (noise, texture, glass, a shader). */
+function styleEffects(list: ReadonlyArray<Effect>): EffectSpec[] | null {
+  if (!list.length) return null;
+  const out: EffectSpec[] = [];
+  for (const e of list) {
+    if (e.visible === false) return null;
+    const bv = getF(e, "boundVariables");
+    if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF(bv, k))) return null;
+    if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
+      if (e.blendMode !== undefined && e.blendMode !== "NORMAL") return null;
+      const color = hexOfRgba(e.color);
+      if (color === null) return null;
+      const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === undefined ? 0 : e.spread };
+      out.push(e.type === "DROP_SHADOW" ? { type: "drop_shadow", ...base, ...(e.showShadowBehindNode === true ? { behindNode: true as const } : {}) } : { type: "inner_shadow", ...base });
+    } else if (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") {
+      if (getF(e, "blurType") !== undefined && getF(e, "blurType") !== "NORMAL") return null;
+      out.push({ type: e.type === "LAYER_BLUR" ? "layer_blur" : "background_blur", radius: e.radius });
+    } else return null;
+  }
+  return out;
 }
 
 /** A local variable or style is named by its name when the name resolves to it alone (tree-refs.ts): no other local one

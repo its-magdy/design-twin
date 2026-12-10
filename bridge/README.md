@@ -992,7 +992,7 @@ the current page):
 | `setReactions` | `nodeId`, `reactions` (the layer's prototype interactions in the read export's form, below) | — |
 | `setFlowStart` | `nodeId` (a frame at the top of its page or in a section), `name` (the flow's) | — |
 | `clearFlowStart` | `nodeId` | — |
-| `createTree` | `tree` (one nested node spec, below), or `treeFile` (a path to the same spec as a JSON file) | `page` (a page's exact name or id; the current page when absent), `section` (a section's exact name on that page, or its id: with no `page`, on whichever page holds it), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name; below), `bind` (`true`: the spec's raw values bound to the file's variables and text styles, below) |
+| `createTree` | `tree` (one nested node spec, below), or `treeFile` (a path to the same spec as a JSON file) | `page` (a page's exact name or id; the current page when absent), `section` (a section's exact name on that page, or its id: with no `page`, on whichever page holds it), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name; below), `bind` (`true`: the spec's raw values bound to the file's variables and text, paint and effect styles, below) |
 | `patch` | `nodeId`, `set` (the fields to change, below) | — |
 | `patchWhere` | `where` (a rule: `text`, `fill`, `variable`, `instanceOf`, `name`; every one given must hold), `set` (as a patch's) | `scope` (`"selection"`, `"page"` — the current page, the default — `"file"`, or page names or ids), `token` (the dry run's, needed above 25 matches; below) |
 | `move` | `nodeId`, `parentId` (a layer, and its new parent; limits below) | `index` (its place among the new parent's children, 0 first; last when absent) |
@@ -1095,6 +1095,8 @@ node: the same field names and values, defaults left out, no ids and no parent r
 | `fills[].tokens` | `{color: variable}`: the paint is bound to a colour variable (the raw `color` may then be left out) |
 | `tokens` | Figma's bindable fields → a variable: `itemSpacing`, `counterAxisSpacing`, `paddingTop`/`Right`/`Bottom`/`Left`, `topLeftRadius`/`topRightRadius`/`bottomRightRadius`/`bottomLeftRadius`, `width`, `height`, `minWidth`/`maxWidth`/`minHeight`/`maxHeight`, `strokeWeight` and the per-side stroke weights, `opacity` (a number variable each), and `fills` / `strokes` (colour variables, one per paint; with no raw list, one bound paint each). A text binds `width`, `height`, `opacity`, `strokeWeight`, `fills`, `strokes`; an instance `width`, `height`, `opacity` |
 | `styles` | `{text: style}` on a TEXT: the text style (its font, size, line height, letter spacing, case and decoration; those `font` fields are then accepted and not set, with a warning) |
+| `styles.fill`, `styles.stroke`, `styles.effect` | on a FRAME or TEXT: a paint style for the fills or the stroke colours, an effect style for the effects (by exact name, key or id; not beside a variable on the same paints; no `styles.fill` on a text with `runs`) |
+| `effects` | on a FRAME or TEXT: shadows (`drop_shadow`, `inner_shadow`: `color`, `offset`, `radius`, `spread?` — not on a TEXT —, `behindNode?`) and blurs (`layer_blur`, `background_blur`: `radius`), as an effect style takes them, without `tokens` |
 | `clone`, `edits` | a copy of an existing node (below): `clone` is its id, `edits` its layers' differences |
 | `fragments`, `use` | the root only: named parts (`fragments`, name → node spec); a node `{use: name}` places one (below) |
 | `rows`, `columns` | an `INSTANCE`: one instance per row (below) |
@@ -1144,8 +1146,10 @@ back.
 The reply is small: `{id, created: {frames, texts, instances, clones}, handles, unbound}` for the tree (`instances`,
 `clones`, `handles` and `unbound` only when there are any), plus `warnings` for anything that had no effect (an `x`/`y` inside auto-layout,
 `strokesInLayout` without auto-layout, `maxLines` without `truncate`, a `font` field a text style sets). So a
-read node can be fed back in: what the read writes on an ordinary frame or text is accepted. The dry run says the change in one sentence: the frame, its size and layout,
-the node counts, where it lands, the handles, the fonts, the components, variables and text styles it names, and how
+read node can be fed back in: what the read writes on an ordinary frame or text is accepted — except that a node linked
+to a paint style whose paints are bound to variables reads with both `styles.fill` (or `styles.stroke`) and the paints'
+`tokens`, which a spec refuses together: drop the paints' `tokens` to keep the style (it sets them). The dry run says the change in one sentence: the frame, its size and layout,
+the node counts, where it lands, the handles, the fonts, the components, variables and text, paint and effect styles it names, and how
 many raw values stay unbound (it does not read the file, so the names are checked when applied). A spec holds at most 500 nodes.
 
 **Binding to the file (`bind: true`).** The plugin rewrites the spec's raw values into references before anything
@@ -1162,10 +1166,16 @@ variable aliasing such a variable, nor (when the batch changes a variable) a tex
 equal: a variable whose `scopes` leave the field out is dropped, then those whose name has no word for the field (fill:
 bg, background, surface, fill; text: text, fg, foreground, content; stroke: border, stroke, outline, divider; spacing:
 space, spacing, gap, padding, inset, gutter; radius: radius, radii, round, corner) when one has, then one another
-candidate aliases; still several, the value stays raw and is listed. Sizes, opacity, stroke weights, pictures, a paint
-with its own opacity and everything inside a copy or an instance stay raw; a paint style is never bound (the spec has no
-fill style: a follow-up). The reply carries `bind: {bound, instanced, unbound, ambiguous?: {count, samples: [{path,
-field, value, candidates}]}}` (at most 5 samples) in place of `unbound`; a dry run with a plugin connected carries the
+candidate aliases; still several, the value stays raw and is listed. When no variable equals any of a node's paints, its
+fills (or a text's colour) bind as a whole to the one local paint style with the same solid paints in order, colour and
+opacity (`styles.fill`), its stroke colours the same way (`styles.stroke`), and its `effects` to the one effect style
+with the same shadows and blurs (`styles.effect`); two equal styles leave it raw and listed. A paint style holding an
+image fill is never matched (a picture cannot be compared exactly), nor one with a hidden, blended, gradient or
+variable-bound paint, nor an effect style with a hidden, bound, blended or progressive effect or a kind a spec cannot
+write. Sizes, opacity, stroke weights, pictures, a paint with its own opacity (to a variable) and everything inside a
+copy or an instance stay raw. The reply carries `bind: {bound, instanced, unbound, ambiguous?: {count, samples: [{path,
+field, value, candidates}]}, styles?: {count, samples: [{path, field, style}]}}` (at most 5 ambiguous and 20 style
+samples) in place of `unbound`; a dry run with a plugin connected carries the
 same on the step, and without one says the file decides when the write applies. A keyed re-send binds the same way, so
 an unchanged file replies `unchanged`. No Figma call is added, so the batch stays one Undo step.
 
@@ -1229,7 +1239,8 @@ same key comes back and the result is still in the file, it is updated instead o
 - each node is matched to the one built from the spec sent last time — by `handle`, then by a `name` unique among its
   siblings on both sides, then in order (two named nodes pair only when the names are the same);
 - a matched node keeps its id, and only the fields that differ from the spec sent last time are set (through the same
-  code as `patch`, plus `x`/`y`, `absolute`, `grow`, `alignSelf`, `clip`, `sizeLimits` and `strokesInLayout`), so
+  code as `patch`, plus `x`/`y`, `absolute`, `grow`, `alignSelf`, `clip`, `sizeLimits`, `strokesInLayout`, `effects`
+  and the `styles.fill` / `styles.stroke` / `styles.effect` links — each link set only when it changed), so
   whatever the designer changed by hand in the meantime stays unless the new spec changes that field; a field the new
   spec drops goes back to what a fresh build leaves it at (no fills on a frame, opacity 1, no auto-layout, …);
 - a node the new spec adds is built in its frame; one it drops is removed; one that changed type or component, or whose

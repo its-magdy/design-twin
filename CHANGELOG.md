@@ -11,6 +11,12 @@ list of merged PRs.
 
 ### Added
 
+- `figma_write` `createTree` with `bind: true` now binds to paint and effect styles too. When no variable equals a
+  node's colours, its fills (or a text's colour) bind to the one local paint style with the same solid paints, its
+  stroke colours the same way, and its effects to the one effect style with the same shadows and blurs. Two equal
+  styles leave the value raw and listed in `bind.ambiguous`; each style bind is listed in `bind.styles`, in the dry run
+  and the reply. A paint style holding an image fill is never matched. To carry these, a tree spec now takes `effects`
+  (shadows and blurs) and `styles.fill`, `styles.stroke` and `styles.effect` on frames and texts.
 - `figma_write`'s `seedTokens` now reads a CSS file of custom properties (`tokens.css`, Tailwind's `theme.css`, any
   `.css` file) as well as DTCG JSON. `:root`, `html` and `@theme` give the base values; `[data-theme="…"]`, `.dark` /
   `.light`, a class on `:root` or `html` and `@media (prefers-color-scheme)` give the theme's modes, and another `data-`

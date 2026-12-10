@@ -28,6 +28,7 @@ import { plannedStyles, plannedVariables, plannedWhere } from "./batch-plan";
 import { registeredLibrary } from "./libraries";
 import { solid } from "./tree";
 import { imagePaint } from "./images";
+import { effectOf } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { boundOpacityAgain, errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -303,7 +304,7 @@ export async function resolveSourceOps(ops: readonly WriteOp[], lookups: Lookups
   const styles = new Map<number, StyleTarget>();
   const problems: OpProblem[] = [];
   const uses: Use[] = [];
-  const empty = (): ResolvedRefs => ({ instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map() });
+  const empty = (): ResolvedRefs => ({ instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map(), paintStyles: new Map(), effectStyles: new Map() });
   const loaded = new Map<string, Promise<string | null>>();
   const loadFont = (f: FontName): Promise<string | null> => {
     const key = f.family + "|" + f.style;
@@ -475,13 +476,7 @@ const DECORATIONS = { none: "NONE", underline: "UNDERLINE", strikethrough: "STRI
 /** The spec's units, cases and decorations as Figma names them (creates.ts compares a style row with them). */
 export { LINE_UNIT as LINE_UNITS, CASES as TEXT_CASES, DECORATIONS as TEXT_DECORATIONS };
 
-export function effectOf(e: EffectSpec): Effect {
-  if (!("color" in e)) return { type: e.type === "layer_blur" ? "LAYER_BLUR" : "BACKGROUND_BLUR", blurType: "NORMAL", radius: e.radius, visible: true };
-  const c = parseHexColor(e.color);
-  const color: RGBA = c ? { r: c.r, g: c.g, b: c.b, a: c.a === undefined ? 1 : c.a } : { r: 0, g: 0, b: 0, a: 1 };
-  const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === undefined ? 0 : e.spread, visible: true, blendMode: "NORMAL" as const };
-  return e.type === "drop_shadow" ? { type: "DROP_SHADOW", ...base, showShadowBehindNode: e.behindNode === true } : { type: "INNER_SHADOW", ...base };
-}
+export { effectOf };
 
 /** A style's fields and bindings as one string: two equal snapshots mean an edit left the style as it was. */
 export function styleSnapshot(st: PaintStyle | TextStyle | EffectStyle): string {
