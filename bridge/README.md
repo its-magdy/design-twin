@@ -1163,8 +1163,10 @@ equal: a variable whose `scopes` leave the field out is dropped, then those whos
 bg, background, surface, fill; text: text, fg, foreground, content; stroke: border, stroke, outline, divider; spacing:
 space, spacing, gap, padding, inset, gutter; radius: radius, radii, round, corner) when one has, then one another
 candidate aliases; still several, the value stays raw and is listed. Sizes, opacity, stroke weights, pictures, a paint
-with its own opacity and everything inside a copy or an instance stay raw; a paint style is never bound (the spec has no
-fill style: a follow-up). The reply carries `bind: {bound, instanced, unbound, ambiguous?: {count, samples: [{path,
+with its own opacity and everything inside a copy or an instance stay raw. A node's one solid colour (or one stroke
+colour) that no variable equals binds to the one local paint style equal to it (`styles.fill` / `styles.stroke`), when
+that style is exactly one visible, normal-blend SOLID paint with no variable bound to it (a style with an image,
+gradient or video paint, or several paints, is never matched; effects are not written, so never bound). The reply carries `bind: {bound, instanced, unbound, ambiguous?: {count, samples: [{path,
 field, value, candidates}]}}` (at most 5 samples) in place of `unbound`; a dry run with a plugin connected carries the
 same on the step, and without one says the file decides when the write applies. A keyed re-send binds the same way, so
 an unchanged file replies `unchanged`. No Figma call is added, so the batch stays one Undo step.

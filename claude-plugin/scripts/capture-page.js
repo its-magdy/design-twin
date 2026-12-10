@@ -3205,8 +3205,8 @@ var INSTANCE_TOKENS = ["width", "height", "opacity"];
 var SVG_TOKENS = ["opacity", "color"];
 var STYLE_RULES = {
   text: ref,
-  fill: refuse("bind the paint to a colour variable instead: `fills[].tokens.color`"),
-  stroke: refuse("bind the strokes to colour variables instead: `tokens.strokes`"),
+  fill: ref,
+  stroke: ref,
   effect: refuse("effects cannot be written yet"),
   grid: refuse("layout grids cannot be written yet")
 };
@@ -3406,19 +3406,20 @@ var nameList = (v) => typeof v === "string" ? [v] : Array.isArray(v) ? v.filter(
 function unboundOf(n, kind) {
   const t = isObj4(n.tokens) ? n.tokens : {};
   const has = (k) => t[k] !== void 0;
+  const paintStyled = (k) => isObj4(n.styles) && n.styles[k] !== void 0;
   let c = 0;
-  if (Array.isArray(n.fills)) {
+  if (Array.isArray(n.fills) && !paintStyled("fill")) {
     for (const p of n.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
   }
   if (kind === "SVG") return has("color") ? 0 : 1;
   if (kind === "TEXT") {
     const styled = isObj4(n.styles) && n.styles.text !== void 0;
     if (!styled) c++;
-    if (n.fills === void 0 && !has("fills") && isObj4(n.font) && n.font.color !== void 0) c++;
+    if (n.fills === void 0 && !has("fills") && !paintStyled("fill") && isObj4(n.font) && n.font.color !== void 0) c++;
   }
   const st = isObj4(n.strokes) ? n.strokes : null;
   if (st) {
-    if (Array.isArray(st.colors) && !has("strokes")) c += st.colors.length;
+    if (Array.isArray(st.colors) && !has("strokes") && !paintStyled("stroke")) c += st.colors.length;
     if (st.weight !== void 0 && !has("strokeWeight")) c++;
     if (isObj4(st.weights)) {
       for (const [side, field2] of STROKE_SIDES) if (st.weights[side] !== void 0 && !has(field2)) c++;
@@ -3550,7 +3551,7 @@ function placeProblems(n, parentFlex, say, warn) {
 }
 function checkTreeWith(spec, patch) {
   const problems = [];
-  const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
+  const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [], paintStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
   const ex = expandTree(spec, MAX_TREE_NODES);
   if (ex.problems.length) return { problems: ex.problems, summary, expanded: null, labels: ex.labels };
   summary.warnings.push(...ex.warnings);
@@ -3619,6 +3620,7 @@ function checkTreeWith(spec, patch) {
     for (const r of self ? [self, ...edits] : edits) {
       for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
       for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
+      for (const t of r.summary.refs.paintStyles) addRef(summary.refs.paintStyles, t);
       summary.unbound += r.summary.unbound;
       summary.warnings.push(...r.summary.warnings);
     }
@@ -3788,6 +3790,9 @@ function checkTreeWith(spec, patch) {
       if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
       if (isCompRoot) for (const c of propDefComponents(n)) addRef(summary.refs.components, c);
       if (styled && isObj4(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
+      if (isObj4(n.styles)) {
+        for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
+      }
       if (Array.isArray(n.fills)) {
         for (const p of n.fills) if (isObj4(p) && isObj4(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
       }
@@ -3905,7 +3910,7 @@ var settableIn = (rules) => Object.keys(rules).filter((k) => {
   return r !== void 0 && !isRefuse(r);
 });
 function checkPatch(set, path8 = "set") {
-  const summary = { fields: [], refs: { variables: [], textStyles: [] }, unbound: 0, warnings: [] };
+  const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [] }, unbound: 0, warnings: [] };
   if (!isObj4(set)) return { problems: [path8 + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
   const problems = [];
   const say = (m) => {
@@ -3969,7 +3974,11 @@ function checkPatch(set, path8 = "set") {
     for (const p of set.fills) if (isObj4(p) && isObj4(p.tokens)) add(summary.refs.variables, p.tokens.color);
   }
   for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
-  if (isObj4(set.styles)) add(summary.refs.textStyles, set.styles.text);
+  if (isObj4(set.styles)) {
+    add(summary.refs.textStyles, set.styles.text);
+    add(summary.refs.paintStyles, set.styles.fill);
+    add(summary.refs.paintStyles, set.styles.stroke);
+  }
   summary.unbound = unboundOf2(set, t);
   if (Array.isArray(set.runs)) {
     const r = runSummary(set.runs, void 0, isObj4(set.styles) && set.styles.text !== void 0);
@@ -3983,13 +3992,14 @@ function checkPatch(set, path8 = "set") {
 }
 function unboundOf2(set, t) {
   const has = (k) => t[k] !== void 0 && t[k] !== null;
+  const paintStyled = (k) => isObj4(set.styles) && set.styles[k] !== void 0;
   let c = 0;
-  if (Array.isArray(set.fills)) {
+  if (Array.isArray(set.fills) && !paintStyled("fill")) {
     for (const p of set.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
   }
   const st = isObj4(set.strokes) ? set.strokes : null;
   if (st) {
-    if (Array.isArray(st.colors) && !has("strokes")) c += st.colors.length;
+    if (Array.isArray(st.colors) && !has("strokes") && !paintStyled("stroke")) c += st.colors.length;
     if (st.weight !== void 0 && !has("strokeWeight")) c++;
     if (isObj4(st.weights)) {
       for (const [side, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side] !== void 0 && !has(f)) c++;

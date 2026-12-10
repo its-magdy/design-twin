@@ -338,7 +338,8 @@ function rulePreview(o: WriteOp, index: number, missing: readonly string[]): Wri
   const { problems, summary } = checkPatch(o.set);
   if (r.problems.length || !r.rule || problems.length || !isPatchSet(o.set)) return { ...base, invalid: [...r.problems, ...problems].join("\n") };
   const sets = "sets " + summary.fields.join(", ") + (summary.refs.variables.length ? "; variables " + summary.refs.variables.map((v) => "'" + v + "'").join(", ") : "") +
-    (summary.refs.textStyles.length ? "; text styles " + summary.refs.textStyles.map((v) => "'" + v + "'").join(", ") : "");
+    (summary.refs.textStyles.length ? "; text styles " + summary.refs.textStyles.map((v) => "'" + v + "'").join(", ") : "") +
+    (summary.refs.paintStyles.length ? "; paint styles " + summary.refs.paintStyles.map((v) => "'" + v + "'").join(", ") : "");
   return {
     ...base, fields: patchRows(o.set, summary),
     change: `every layer matching ${describeWhere(r.rule.where)} on ${describeScope(r.rule.scope)}: ${sets} — the plugin counts the matches (a dry run it answers gives \`match\`: per page, samples and a \`token\`); a real run over ${RULE_TOKEN_MIN} matches must carry that token, and is refused when the matches changed since; always waits for the designer's review; one undo step, put back whole if it fails`,

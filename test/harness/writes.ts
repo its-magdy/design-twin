@@ -210,13 +210,13 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     // the node lacks is caught as it would be there.
     const box: FakeNode = type === "TEXT"
       ? { characters: "", fontName: { family: "Inter", style: "Regular" }, fontSize: 12, textAutoResize: "WIDTH_AND_HEIGHT", lineHeight: { unit: "AUTO" },
-          letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE", textStyleId: "", fillStyleId: "",
+          letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE", textStyleId: "", fillStyleId: "", strokeStyleId: "",
           leadingTrim: "NONE", hangingPunctuation: false, hangingList: false }
       : { layoutMode: main ? main.layoutMode : "NONE", clipsContent: true, itemSpacing: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0,
           primaryAxisAlignItems: "MIN", counterAxisAlignItems: "MIN", layoutWrap: "NO_WRAP", counterAxisSpacing: 0, counterAxisAlignContent: "AUTO", itemReverseZIndex: false,
           minWidth: null, maxWidth: null, minHeight: null, maxHeight: null,
           cornerRadius: 0, topLeftRadius: 0, topRightRadius: 0, bottomRightRadius: 0, bottomLeftRadius: 0,
-          strokeTopWeight: 1, strokeRightWeight: 1, strokeBottomWeight: 1, strokeLeftWeight: 1 };
+          strokeTopWeight: 1, strokeRightWeight: 1, strokeBottomWeight: 1, strokeLeftWeight: 1, fillStyleId: "", strokeStyleId: "" };
     const fields: FakeNode = {
       id: "n:" + ++seq, type, name: type === "FRAME" ? "Frame" : type === "COMPONENT" ? "Component" : type === "COMPONENT_SET" ? "Component set" : type === "SECTION" ? "Section" : main ? String(main.name) : "", visible: true, parent: null, removed: false,
       x: 0, y: 0, width: 100, height: 100, layoutSizingHorizontal: "FIXED", layoutSizingVertical: "FIXED",
@@ -315,6 +315,18 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         }
       };
     }
+    // A paint style takes over the node's paints (fills or strokes), as in Figma; "" detaches it, keeping the paints.
+    if (type !== "INSTANCE" && type !== "SECTION") {
+      const paintStyle = (paints: "fills" | "strokes", field: "fillStyleId" | "strokeStyleId") => async (id: string) => {
+        if (id === "") { fields[field] = ""; return; }
+        const st = styleById(id);
+        if (!st || st.type !== "PAINT") throw new Error("in Figma: no paint style " + id);
+        fields[paints] = st.paints;
+        fields[field] = id;
+      };
+      fields.setFillStyleIdAsync = paintStyle("fills", "fillStyleId");
+      fields.setStrokeStyleIdAsync = paintStyle("strokes", "strokeStyleId");
+    }
     if (type === "TEXT") {
       fields.setTextStyleIdAsync = async (id: string) => {
         fields.textStyleOverrides = []; // the node's own setter leaves no override (as in Figma)
@@ -363,6 +375,9 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         }
         // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
         t[key] = key === "fills" || key === "strokes" ? assignedPaints(v, varColor) : v;
+        // New paints detach the paint style (as in Figma).
+        const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : null;
+        if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
         return true;
       },
     });
@@ -1431,7 +1446,7 @@ export const cases: Case[] = [{
 }, {
   name: "design-system references (createTree): the shape is checked by the dry run, the wire check and the plugin alike",
   async run() {
-    const bad = { layout: { display: "flex" }, tokens: { counterAxisSpacing: "space/md", cornerRadius: "radius/md" }, styles: { text: "Body", fill: "Brand" }, children: [
+    const bad = { layout: { display: "flex" }, tokens: { counterAxisSpacing: "space/md", cornerRadius: "radius/md" }, styles: { text: "Body", effect: "Brand" }, children: [
       { component: "Button", children: [{ text: "x" }], fills: [] },
       { name: "Box", props: { a: "b" }, tokens: { itemSpacing: "space/md", fills: "color/brand" }, fills: [{ type: "solid", color: "#fff" }] },
       { text: "t", tokens: { itemSpacing: "space/md" }, strokes: { colors: ["#000", "#111"] }, styles: {} },
@@ -1443,7 +1458,7 @@ export const cases: Case[] = [{
     const lines = (step.invalid ?? "").split("\n");
     const want = [
       "tree.tokens.cornerRadius: a read field a write cannot set yet — bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius",
-      "tree.styles.fill: a read field a write cannot set yet — bind the paint to a colour variable instead: `fills[].tokens.color`",
+      "tree.styles.effect: a read field a write cannot set yet — effects cannot be written yet",
       "tree: `styles.text` is only on a TEXT node",
       "tree: `tokens.counterAxisSpacing` is the gap between wrapped tracks: it needs `layout.flexWrap: \"wrap\"`",
       "tree.children[0]: `children` is not on an INSTANCE node (its content comes from its component; set its `props`)",

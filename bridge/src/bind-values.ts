@@ -18,8 +18,17 @@
 // `ambiguous`. A text binds to a text style whose family, style, size, line height, letter spacing, case and decoration
 // all equal the text's; several such styles: ambiguous.
 //
-// Not bound: sizes, opacity, stroke weights, image paints, a paint with its own opacity, a paint style (the tree spec has
-// no fill style), and nothing inside a copy (`clone`) or an instance.
+// Paint styles (#237): a node's one solid paint (its `fills`, or a text's font colour) or its one stroke colour that NO
+// variable matches binds to the local paint style whose colour equals it (8-bit RGBA, as above), through `styles.fill`
+// / `styles.stroke` — when exactly one does; several: ambiguous. A variable that matches, or several that tie, always
+// wins: the style is only the fallback. The plugin (figma-plugin/src/bind.ts) offers only a style made of exactly one
+// visible, normal-blend SOLID paint with no variable bound to it: a style with an image, gradient or video paint, or
+// with several paints, is never a candidate (a spec's image paint carries too little to equal one: binding on its hash
+// alone would be a guess).
+//
+// Not bound: sizes, opacity, stroke weights, image paints, a paint with its own opacity, a node with several paints (to a
+// paint style), effects and effect styles (the tree spec writes no effects), and nothing inside a copy (`clone`) or an
+// instance.
 //
 // Pure and dependency-free (bar pure siblings): the plugin bundle imports it, so it must type-check under
 // figma-plugin/tsconfig.json (ES2019 lib, no Node types), and use no `??` or `?.`.
@@ -52,10 +61,15 @@ export interface BindTextStyle {
   textCase: string;
   decoration: string;
 }
+/** A paint style a colour can bind to: one made of a single visible SOLID paint, its colour (with the paint's opacity as
+ *  its alpha) as formatHex writes it. */
+export interface BindPaintStyle { ref: string; name: string; color: string }
 export interface BindTable {
   colors: readonly BindVariable[];
   numbers: readonly BindVariable[];
   textStyles: readonly BindTextStyle[];
+  /** the paint styles a colour no variable matches binds to (none when left out) */
+  paintStyles?: readonly BindPaintStyle[];
 }
 /** A value left raw because more than one variable or style matched it, with up to three of their names. */
 export interface AmbiguousValue { path: string; field: string; value: string | number; candidates: string[] }
@@ -208,13 +222,34 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
     outcome.ambiguous.count++;
     if (outcome.ambiguous.samples.length < AMBIGUOUS_SAMPLES) outcome.ambiguous.samples.push({ path, field, value, candidates: many.slice(0, 3).map((v) => v.name) });
   };
-  /** The ref one value binds to, or null (no match, or several: listed). */
-  const bindOne = (pick: (v: string | number, k: FieldKind) => Pick, value: string | number, kind: FieldKind, path: string, field: string): string | null => {
+  /** The ref one value binds to, or null (several: listed), or false (no variable matches it). */
+  const choose = (pick: (v: string | number, k: FieldKind) => Pick, value: string | number, kind: FieldKind, path: string, field: string): string | null | false => {
     const p = pick(value, kind);
     if ("one" in p) return p.one.ref;
-    if ("many" in p) unsure(path, field, value, p.many);
+    if ("many" in p) { unsure(path, field, value, p.many); return null; }
+    return false;
+  };
+  /** The ref one value binds to, or null (no match, or several: listed). */
+  const bindOne = (pick: (v: string | number, k: FieldKind) => Pick, value: string | number, kind: FieldKind, path: string, field: string): string | null => {
+    const r = choose(pick, value, kind, path, field);
+    return r === false ? null : r;
+  };
+  const paintStyles = table.paintStyles || [];
+  /** The one paint style whose colour is `hex` (null: none, or several: listed as `styles.<k>`). */
+  const paintStyle = (hex: string, path: string, k: "fill" | "stroke"): string | null => {
+    const hits = paintStyles.filter((s) => s.color === hex);
+    const one = hits[0];
+    if (hits.length === 1 && one) return one.ref;
+    if (hits.length > 1) unsure(path, "styles." + k, hex, hits);
     return null;
   };
+  /** `n` takes the paint style `ref` for its fills or strokes. */
+  const styleNode = (n: TreeNodeSpec, k: "fill" | "stroke", ref: string): void => {
+    if (!n.styles) n.styles = {};
+    n.styles[k] = ref;
+    outcome.bound++;
+  };
+  const paintStyled = (n: TreeNodeSpec, k: "fill" | "stroke"): boolean => !!n.styles && n.styles[k] !== undefined;
   const tokensOf = (n: TreeNodeSpec): TreeTokens => { if (!n.tokens) n.tokens = {}; return n.tokens; };
 
   const walk = (n: TreeNodeSpec, path: string): void => {
@@ -222,23 +257,27 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
     // A copy's fields are a patch of it, an instance shows its component, and a drawing's colours are its markup's: none is bound here.
     if (kind === "CLONE" || kind === "INSTANCE" || kind === "SVG" || kind === null) return;
     const t: TreeTokens = n.tokens ? n.tokens : {};
-    // Paints: each solid paint without a variable and without an opacity of its own.
-    (n.fills || []).forEach((p, i) => {
+    // Paints: each solid paint without a variable and without an opacity of its own; a node's one paint that no variable
+    // matches, to a paint style.
+    const fills = n.fills || [];
+    if (!paintStyled(n, "fill")) fills.forEach((p, i) => {
       if (p.type !== "solid" || p.tokens !== undefined || (p.opacity !== undefined && p.opacity !== 1)) return;
       const hex = canonicalHex(p.color);
       if (hex === null) return;
-      const ref = bindOne(color, hex, kind === "TEXT" ? "text" : "fill", path, "fills[" + i + "]");
-      if (ref === null) return;
+      const ref = choose(color, hex, kind === "TEXT" ? "text" : "fill", path, "fills[" + i + "]");
+      if (ref === false && fills.length === 1) { const st = paintStyle(hex, path, "fill"); if (st !== null) styleNode(n, "fill", st); }
+      if (typeof ref !== "string") return;
       p.tokens = { color: ref };
       outcome.bound++;
     });
     if (kind === "TEXT") {
       // A text without paints is coloured by its font: bound through `tokens.fills`.
       const font = n.font;
-      if (n.fills === undefined && t.fills === undefined && font && font.color !== undefined) {
+      if (n.fills === undefined && t.fills === undefined && !paintStyled(n, "fill") && font && font.color !== undefined) {
         const hex = canonicalHex(font.color);
-        const ref = hex === null ? null : bindOne(color, hex, "text", path, "font.color");
-        if (ref !== null) { tokensOf(n).fills = ref; outcome.bound++; }
+        const ref = hex === null ? null : choose(color, hex, "text", path, "font.color");
+        if (typeof ref === "string") { tokensOf(n).fills = ref; outcome.bound++; }
+        else if (ref === false && hex !== null) { const st = paintStyle(hex, path, "fill"); if (st !== null) styleNode(n, "fill", st); }
       }
       if (!(n.styles && n.styles.text !== undefined)) {
         const want = textFont(isObj(font) ? font : {});
@@ -256,14 +295,16 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
         }
       }
     }
-    // Strokes: every colour, or none (`tokens.strokes` names one variable per colour, in order).
+    // Strokes: every colour, or none (`tokens.strokes` names one variable per colour, in order); one colour that no
+    // variable matches, to a paint style.
     const st = n.strokes;
-    if (st && st.colors && st.colors.length && t.strokes === undefined) {
+    if (st && st.colors && st.colors.length && t.strokes === undefined && !paintStyled(n, "stroke")) {
       const refs: string[] = [];
       for (const [i, c] of st.colors.entries()) {
         const hex = canonicalHex(c);
-        const ref = hex === null ? null : bindOne(color, hex, "stroke", path, "strokes.colors[" + i + "]");
-        if (ref === null) break;
+        const ref = hex === null ? null : choose(color, hex, "stroke", path, "strokes.colors[" + i + "]");
+        if (ref === false && hex !== null && st.colors.length === 1) { const style = paintStyle(hex, path, "stroke"); if (style !== null) styleNode(n, "stroke", style); }
+        if (typeof ref !== "string") break;
         refs.push(ref);
       }
       if (refs.length === st.colors.length) {
