@@ -805,6 +805,8 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
       if (s.plan) step.plan = s.plan;
       // A `bind: true` spec: what the file would bind, instance and leave raw.
       if (s.bind) step.bind = s.bind;
+      // A createTree: the slots its instances leave at their default.
+      if (s.slotsLeft) step.slotsLeft = s.slotsLeft;
       // A component spec: the file says whether it is made or updated in place (with how many instances follow).
       if (s.change) step.change = s.change + (step.change ? "; " + step.change : "");
       // A keyed re-send: the existing layers it changes, for wouldWait.
@@ -850,7 +852,7 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
   })() : null;
   const sourceNote = impact.asked
     ? impact.reply
-      ? "A patchWhere's `match` counts what its rule matches per page, with a few samples and the `token` a real run over " + RULE_TOKEN_MIN + " matches must send back. A source edit's `affects` counts what follows it: the layers that use the variable or style (directly or through an alias or a style), the instances of a main component; a create table's `plan` lists the names it would create and the ones the file has, updated in place; a `bind: true` spec's `bind` counts what the file would bind; a keyed re-send's `changedLayers` counts the existing layers it would change. " +
+      ? "A patchWhere's `match` counts what its rule matches per page, with a few samples and the `token` a real run over " + RULE_TOKEN_MIN + " matches must send back. A source edit's `affects` counts what follows it: the layers that use the variable or style (directly or through an alias or a style), the instances of a main component; a create table's `plan` lists the names it would create and the ones the file has, updated in place; a `bind: true` spec's `bind` counts what the file would bind; a createTree's `slotsLeft` counts the slots (instance-swap properties) its instances give no component, so they keep their default; a keyed re-send's `changedLayers` counts the existing layers it would change. " +
         (impact.reply.warnings && impact.reply.warnings.length ? "Some pages could not be read, so a count may be low: " + impact.reply.warnings.join("; ") + ". " : "")
       : "How much a source edit carries to (which names of a create table the file has already, what a `bind: true` spec binds) is read by the plugin, and none answered (" + impact.why + "); connect it and dry-run again to see it. "
     : "";

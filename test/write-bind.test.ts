@@ -154,6 +154,36 @@ console.log("\nthe component map in the write direction (code-usage.ts):");
   const card = idx.get("Card");
   check("…one bare export two entries have is ambiguous (module#export tells them apart); a placeholder or deprecated entry is left out",
     card !== null && "ambiguous" in card && card.ambiguous.length === 2 && !idx.names.includes("Card") && idx.names.includes("@/ui/card#Card") && idx.get("Stub") === null && idx.get("Gone") === null);
+
+  // slots (#238): the component the code puts in a slot, through the map, as the instance-swap property's value
+  const STAR = "b2".repeat(20);
+  const slotIdx = mapEntriesByCode({
+    components: {
+      k1: button,
+      s1: { figma: { name: "Icon/Star", key: STAR }, code: { module: "@/icons", export: "IconStar" } },
+      s2: { figma: { name: "Icon/Plus", id: "3:4" }, code: { module: "@/icons", export: "IconPlus" } },
+      c1: { figma: { name: "Card" }, code: { module: "@/ui/card", export: "Card" } },
+      c2: { figma: { name: "Card (old)" }, code: { module: "@/legacy/card", export: "Card" } },
+    },
+  });
+  const fill = (given: Record<string, string>) => ({ given, index: slotIdx });
+  const byEl = figmaUsageOf(button, { variant: "primary" }, "Save", undefined, fill({ icon: "IconStar" }));
+  check("a slot the element fills with a component the map names: the swap property is set to that component's reference, nothing warned",
+    byEl.props.Icon === STAR && !byEl.warnings.some((w) => w.prop === "Icon"));
+  check("…by module#export too, and an entry with no key by its id", figmaUsageOf(button, {}, "", undefined, fill({ icon: "@/icons#IconPlus" })).props.Icon === "3:4");
+  check("…a string the walker gives as a slot (data-props) fills it; the same string as a plain code prop (a React prop) does not",
+    figmaUsageOf(button, {}, "", undefined, fill({ icon: "IconStar" })).props.Icon === STAR && figmaUsageOf(button, { icon: "IconStar" }, "", undefined, fill({})).props.Icon === undefined);
+  const viaProp: MapEntry = { ...button, props: { Icon: { kind: "instance", codeProp: "leading", slot: "icon" } } };
+  check("…a slot with a codeProp is read from that code prop", figmaUsageOf(viaProp, {}, "", undefined, fill({ leading: "IconStar" })).props.Icon === STAR && figmaUsageOf(viaProp, {}, "", undefined, fill({ icon: "IconStar" })).props.Icon === undefined);
+  const kidSlot: MapEntry = { ...button, props: { Icon: { kind: "instance", codeProp: "children" } } };
+  check("…a `children` string is the element's text, never a component's name; a component element in children is",
+    figmaUsageOf(kidSlot, { children: "IconStar" }, "IconStar", undefined, fill({})).props.Icon === undefined && figmaUsageOf(kidSlot, {}, "", undefined, fill({ children: "IconStar" })).props.Icon === STAR);
+  const empty = figmaUsageOf(button, {}, "", undefined, fill({}));
+  check("the code puts nothing in the slot: left as it is (not written), warned", empty.props.Icon === undefined && empty.warnings.some((w) => w.code === "slot-not-written" && w.prop === "Icon" && /left as it is/.test(w.message)));
+  const unnamed = figmaUsageOf(button, {}, "", undefined, fill({ icon: "Spinner" }));
+  check("a component the map does not name: not written, warned with its name", unnamed.props.Icon === undefined && unnamed.warnings.some((w) => w.code === "slot-not-written" && w.message.includes("Spinner")));
+  const twoCards = figmaUsageOf(button, {}, "", undefined, fill({ icon: "Card" }));
+  check("a name two entries have: not written, warned", twoCards.props.Icon === undefined && twoCards.warnings.some((w) => w.code === "slot-not-written" && /2 map entries/.test(w.message)));
 }
 
 // ---------------------------------------------------------------- the op

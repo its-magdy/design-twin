@@ -33,6 +33,8 @@ import type { OpProblem } from "./write-batch";
 import { plannedComponent, plannedStyles, plannedVariables, plannedWhere, type Planned } from "./batch-plan";
 import { componentRootOf, propDefComponents, propDefsOf } from "../../bridge/src/component-spec.ts";
 import { valueProps } from "../../bridge/src/tree-diff.ts";
+import { checkTree } from "../../bridge/src/tree-check.ts";
+import type { WriteImpactStep, WriteOp } from "../../bridge/src/commands.ts";
 import { inDocument, nodeById, noNode } from "./node-lookup";
 
 /** What a node of a spec resolved to, for the build. */
@@ -68,7 +70,7 @@ export interface Use {
 }
 
 /** A key as Figma writes one: 40 hex digits. */
-const isKey = (ref: string): boolean => /^[0-9a-f]{40}$/i.test(ref);
+export const isKey = (ref: string): boolean => /^[0-9a-f]{40}$/i.test(ref);
 
 /** Every reference `spec` makes, with its path (as checkTree names it: `labels` holds the path the agent wrote for a node
  *  a fragment or a row table made). A copy's references are its patches' (clones.ts cloneUses). */
@@ -151,6 +153,10 @@ export function patchUses(index: number, set: PatchSet): Use[] {
  *  before each import it runs (a component key may take two: a component, then a component set). `local`: no import,
  *  but a name a create op of the batch makes, found once it has run (never counted as an import). */
 type Found<T> = { ok: T } | { error: string } | { later: (allowed: () => boolean) => Promise<T>; local?: true };
+/** A swap value: the component it swaps to, why not, or `later` (a library's the file does not have yet: imported first). */
+type SwapFound = { ok: ComponentNode } | { error: string } | { later: true };
+/** What `accept` answers for an instance that swaps to a library component not imported yet: accept it after the imports. */
+const WAIT: unique symbol = Symbol("wait");
 /** Thrown by an import that found "Allow edits" off: the batch stops there, refused as edits-off. */
 export class ImportsRevoked extends Error {}
 
@@ -177,12 +183,22 @@ export async function resolveRefs(uses: readonly Use[], loadFont: (f: FontName) 
   if (!uses.length) return { refs, problems, imports: async () => ({ problems: [], revoked: false }), importCount: 0 };
 
   const file = fileLookups();
-  // An instance's swap value: a component in this file (an INSTANCE_SWAP takes the id of one the file has).
-  const swapOf = async (ref: string): Promise<{ ok: ComponentNode } | { error: string }> => {
+  // An instance's swap value: a component in this file (an INSTANCE_SWAP takes the id of one the file has). One a library
+  // has and the file does not yet (by its key) is imported with the batch's other library items (`swapImports`), and the
+  // instance that swaps to it is accepted only then (`waiting`).
+  const swapImports = new Map<string, (allowed: () => boolean) => Promise<unknown>>();
+  const swapsImported = new Map<string, { item: unknown } | { error: unknown }>();
+  const waiting: Array<{ use: Use; item: unknown }> = [];
+  const swapOf = async (ref: string): Promise<SwapFound> => {
     const f = await lookup("component", ref, () => file.component(ref));
     if ("error" in f) return f;
-    if ("later" in f) return { error: "component '" + ref + "' is a library's that this file does not have yet; use it in an instance first (by its key), then swap to it" };
-    const c = f.ok;
+    let c: ComponentNode | ComponentSetNode;
+    if ("later" in f) {
+      const got = swapsImported.get(ref);
+      if (!got) { swapImports.set(ref, f.later); return { later: true }; }
+      if ("error" in got) return { error: importFailed({ index: 0, op: "createTree", path: "", kind: "component", ref }, got.error) };
+      c = got.item as ComponentNode | ComponentSetNode;
+    } else c = f.ok;
     // Found once per name and held across every later lookup's awaits: gone since, it is missing (node-lookup.ts).
     if (!inDocument(c)) return { error: noNode(c.id, "component") };
     return { ok: c.type === "COMPONENT_SET" ? c.defaultVariant : c };
@@ -213,11 +229,12 @@ export async function resolveRefs(uses: readonly Use[], loadFont: (f: FontName) 
       continue;
     }
     const err = await accept(u, f.ok, refs, loadFont, swapOf);
-    if (err) bad(u, err);
+    if (err === WAIT) waiting.push({ use: u, item: f.ok });
+    else if (err) bad(u, err);
   }
   report.finish();
 
-  const importCount = new Set(imported.map((i) => i.use.kind + "\u0000" + i.use.ref)).size;
+  const importCount = new Set([...imported.map((i) => i.use.kind + "\u0000" + i.use.ref), ...[...swapImports.keys()].map((ref) => "component\u0000" + ref)]).size;
   return {
     refs, problems, importCount,
     async imports(allowed) {
@@ -241,7 +258,30 @@ export async function resolveRefs(uses: readonly Use[], loadFont: (f: FontName) 
         }
         if ("error" in got) { lateReport.bad(use, importFailed(use, got.error)); continue; }
         const err = await accept(use, got.item, refs, loadFont, swapOf);
-        if (err) lateReport.bad(use, err);
+        if (err === WAIT) waiting.push({ use, item: got.item });
+        else if (err) lateReport.bad(use, err);
+      }
+      // A problem already found refuses the batch: no swap target is imported for it.
+      if (late.length) { lateReport.finish(); return { problems: late, revoked: false, imported: landed }; }
+      // The library components instances swap to (one an instance above uses imported once), then those instances.
+      for (const [ref, get] of swapImports) {
+        const k = "component\u0000" + ref;
+        let got = once.get(k);
+        if (!got) {
+          if (!allowed()) return { problems: [], revoked: true, imported: landed };
+          try { got = { item: await get(allowed) }; landed++; } catch (e) {
+            if (e instanceof ImportsRevoked) return { problems: [], revoked: true, imported: landed };
+            got = { error: e };
+          }
+          once.set(k, got);
+        }
+        swapsImported.set(ref, got);
+        // kept by its key too: a keyed update's patch of an instance it already has swaps to it when it applies (patch.ts)
+        if ("item" in got) refs.components.set(ref, got.item as ComponentNode | ComponentSetNode);
+      }
+      for (const { use, item } of waiting) {
+        const err = await accept(use, item, refs, loadFont, swapOf);
+        if (err) lateReport.bad(use, err === WAIT ? "a component it swaps to could not be imported" : err);
       }
       lateReport.finish();
       return { problems: late, revoked: false, imported: landed };
@@ -276,7 +316,7 @@ const typeMismatch = (u: Use, actual: VariableResolvedDataType): string =>
   "variable '" + u.ref + "' holds a " + actual.toLowerCase() + ", and this field takes a " + (u.type || "").toLowerCase() + " variable";
 
 /** Record a resolved item for its use, or say why it does not fit there. */
-async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: FontName) => Promise<string | null>, swapOf: (ref: string) => Promise<{ ok: ComponentNode } | { error: string }>): Promise<string | null> {
+async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: FontName) => Promise<string | null>, swapOf: (ref: string) => Promise<SwapFound>): Promise<string | null | typeof WAIT> {
   if (u.kind === "variable") {
     const v = item as Variable;
     if (u.type && v.resolvedType !== u.type) return typeMismatch(u, v.resolvedType);
@@ -302,10 +342,24 @@ async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: F
   const set = c.type === "COMPONENT_SET" ? c : c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
   let defs: ComponentPropertyDefinitions;
   try { defs = (set || c).componentPropertyDefinitions; } catch { defs = {}; }
-  const mapped = mapProps(valueProps(node.props || {}), defs, (set || c).name, true);
+  const cname = (set || c).name; // read before the swaps' awaits: a component gone at one of them is never read
+  const mapped = mapProps(valueProps(node.props || {}), defs, cname, true);
   if ("errors" in mapped) return mapped.errors.join("; ");
-  const swapErr = await swapIds(mapped.ok, defs, (set || c).name, swapOf);
-  if (swapErr) return swapErr;
+  // Every swap value is checked now. One to a library component the file does not have yet makes the instance wait for
+  // the batch's imports (each such component registered for them); the instance's other checks still run now.
+  let wait = false;
+  for (const key of Object.keys(mapped.ok)) {
+    const d = Object.prototype.hasOwnProperty.call(defs, key) ? defs[key] : undefined;
+    const v = mapped.ok[key];
+    if (!d || d.type !== "INSTANCE_SWAP" || typeof v !== "string") continue;
+    const g = await swapOf(v);
+    if ("later" in g) wait = true;
+    else if ("error" in g) return "property '" + key + "' of '" + cname + "' swaps to a component: " + g.error;
+  }
+  if (!wait) {
+    const swapErr = await swapIds(mapped.ok, defs, cname, async (ref) => { const g = await swapOf(ref); return "later" in g ? { error: "component '" + ref + "' is not imported yet" } : g; });
+    if (swapErr) return swapErr;
+  }
   if (!inDocument(c)) return noNode(c.id, "component"); // gone during the swaps' lookups
   // A set's default variant, read only now: the one it had before the swaps' lookups may be deleted or moved out by now
   // (node-lookup.ts), and the instance is of the set's default as it is when it is placed.
@@ -320,6 +374,7 @@ async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: F
   if (shown.layoutMode === "NONE") for (const axis of ["widthMode", "heightMode"] as const) {
     if (node[axis] === "hug") return "component '" + (set || c).name + "' has no auto-layout, so its instance cannot `" + axis + ": \"hug\"`";
   }
+  if (wait) return WAIT;
   refs.instances.set(node, { main, props: mapped.ok });
   return null;
 }
@@ -621,4 +676,42 @@ async function importComponent(key: string, allowed: () => boolean): Promise<Com
     if (!allowed()) throw new ImportsRevoked("'Allow edits' was turned off");
     try { return await figma.importComponentSetByKeyAsync(key); } catch { throw e; }
   }
+}
+
+/**
+ * The dry run's slots (the `writeImpact` command): for each createTree that is not a component spec, the instance-swap
+ * properties its instances are given no value for, so they keep showing their default — counted, a few named
+ * ("tree.children[2]: 'Button'.Icon"). An instance of a library component (by key) is not read before it is imported: counted
+ * as `unread`. Reads only.
+ */
+export async function slotImpact(ops: readonly WriteOp[]): Promise<WriteImpactStep[]> {
+  const out: WriteImpactStep[] = [];
+  const file = fileLookups();
+  const bare = (k: string): string => { const i = k.lastIndexOf("#"); return i > 0 ? k.slice(0, i) : k; };
+  for (const [index, op] of ops.entries()) {
+    if (op.op !== "createTree" || op.tree === undefined) continue;
+    const { expanded: spec, labels } = checkTree(op.tree);
+    if (!spec || componentRootOf(spec)) continue;
+    let count = 0, unread = 0;
+    const samples: string[] = [];
+    for (const u of usesOf(index, spec, "tree", [], labels)) {
+      if (u.kind !== "component" || !u.node) continue;
+      const f = await file.findComponent(u.ref);
+      if ("later" in f) { unread++; continue; }
+      if (!("ok" in f) || !inDocument(f.ok)) continue;
+      const c = f.ok;
+      const set = c.type === "COMPONENT_SET" ? c : c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
+      let defs: ComponentPropertyDefinitions;
+      try { defs = (set || c).componentPropertyDefinitions; } catch { defs = {}; }
+      const given = Object.keys(valueProps(u.node.props || {}));
+      for (const key of Object.keys(defs)) {
+        const d = defs[key];
+        if (!d || d.type !== "INSTANCE_SWAP" || given.some((g) => g === key || g === bare(key))) continue;
+        count++;
+        if (samples.length < 5) samples.push(u.path.replace(/\.component$/, "") + ": '" + (set || c).name + "'." + bare(key));
+      }
+    }
+    if (count || unread) out.push({ index, op: "createTree", slotsLeft: { count, samples, ...(unread ? { unread } : {}) } });
+  }
+  return out;
 }

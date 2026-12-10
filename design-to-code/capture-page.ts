@@ -78,7 +78,8 @@ const USAGE =
   "      Flex and grid become auto-layout, text real text in the font Chromium drew it with (a font the Figma file lacks is\n" +
   "      refused when the spec lands, never swapped). An element the component map names (its data-component, \"Export\" or\n" +
   "      \"module#Export\" with its props in data-props JSON, else a React dev build's component) lands as an instance of the\n" +
-  "      Figma component, its props read back through the map. --map: the map (default design/codeconnect.local.json, then\n" +
+  "      Figma component, its props read back through the map (a slot: the component the map names for the code component\n" +
+  "      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then\n" +
   "      ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's\n" +
   "      variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.\n" +
   "      Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).\n" +
@@ -464,7 +465,10 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
           // the props as own keys of a prototype-free record (`__proto__`, `constructor` are props like any other)
           const codeProps = nullProto<string | number | boolean>();
           for (const [k, v] of e.component.props) Object.defineProperty(codeProps, k, { value: v, enumerable: true, writable: true, configurable: true });
-          const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name);
+          // its slots: the code component each prop holds, set as the swap property's component the map names for it
+          const given = nullProto<string>();
+          for (const [k, v] of e.component.slots ?? []) Object.defineProperty(given, k, { value: v, enumerable: true, writable: true, configurable: true });
+          const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name, { given, index: o.map });
           el.instance = { component: u.component, props: u.props, name: hit.entry.figma.name };
           instances.count++;
           instances.byComponent[hit.entry.figma.name] = (instances.byComponent[hit.entry.figma.name] ?? 0) + 1;

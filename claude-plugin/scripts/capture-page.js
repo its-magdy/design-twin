@@ -808,6 +808,17 @@ function walkCapture(input) {
     }
     return out;
   };
+  const slotProps = (o) => {
+    const out = [];
+    if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+    for (const k of Object.keys(o)) {
+      const v = getK(o, k);
+      if (!v || typeof v !== "object" || Array.isArray(v) || getK(v, "$$typeof") === void 0) continue;
+      const n = nameOf(getK(v, "type"), 0);
+      if (n) out.push([k, n]);
+    }
+    return out;
+  };
   const identityMemo = /* @__PURE__ */ new Map();
   const identityOf = (e) => {
     const seen = identityMemo.get(e);
@@ -830,7 +841,7 @@ function walkCapture(input) {
           props = [];
         }
       }
-      return known.has(dc) ? { hit: { name: dc, props }, codeName: null } : { hit: null, codeName: dc };
+      return known.has(dc) ? { hit: { name: dc, props, slots: props.filter((p) => typeof p[1] === "string") }, codeName: null } : { hit: null, codeName: dc };
     }
     const fk = Object.keys(e).find((k) => k.indexOf("__reactFiber$") === 0);
     if (!fk) return { hit: null, codeName: null };
@@ -846,7 +857,10 @@ function walkCapture(input) {
       const name = nameOf(getK(f, "type"), 0);
       if (!name) continue;
       if (outer === null) outer = name;
-      if (known.has(name)) return { hit: { name, props: plainProps(getK(f, "memoizedProps")) }, codeName: null };
+      if (known.has(name)) {
+        const mp = getK(f, "memoizedProps");
+        return { hit: { name, props: plainProps(mp), slots: slotProps(mp) }, codeName: null };
+      }
     }
     return { hit: null, codeName: outer };
   };
@@ -959,7 +973,7 @@ function walkCapture(input) {
     const el = element(e, cs);
     if (input.identity) {
       const id = identityOf(e);
-      if (id.hit) el.component = { name: id.hit.name, props: id.hit.props, text: childrenText(e) };
+      if (id.hit) el.component = { name: id.hit.name, props: id.hit.props, text: childrenText(e), slots: id.hit.slots };
       else if (id.codeName) el.codeName = id.codeName;
     }
     if (!el.media && !el.component) {
@@ -1037,7 +1051,7 @@ function walkCapture(input) {
   }
   if (input.identity) {
     const id = identityOf(rootEl);
-    if (id.hit) root.component = { name: id.hit.name, props: id.hit.props, text: childrenText(rootEl) };
+    if (id.hit) root.component = { name: id.hit.name, props: id.hit.props, text: childrenText(rootEl), slots: id.hit.slots };
     else if (id.codeName) root.codeName = id.codeName;
   }
   if (!root.component) kids(rootEl, root.children);
@@ -4598,7 +4612,7 @@ function componentRef(entry) {
   if (f.key && KEY_40_HEX.test(f.key)) return f.key;
   return f.id || f.name;
 }
-function figmaUsageOf(entry, codeProps, text, codeName) {
+function figmaUsageOf(entry, codeProps, text, codeName, slots) {
   const warnings = [];
   const warn = (w) => {
     warnings.push(w);
@@ -4612,7 +4626,26 @@ function figmaUsageOf(entry, codeProps, text, codeName) {
   for (const [base, { value: p }] of Object.entries(mapIdx.props)) {
     if (mapIdx.ambiguous.has(base)) continue;
     if (p.kind === "instance") {
-      warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base} is an instance prop (a slot): a capture does not write what fills it yet` });
+      const prop = p.codeProp ?? p.slot;
+      if (!slots) {
+        warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base} is an instance prop (a slot): what fills it is not read here, so it is left as it is` });
+        continue;
+      }
+      if (prop === void 0) {
+        warn({ code: "no-slot-name", prop: base, message: `'${name}'.${base} is an instance prop with neither slot nor codeProp: left as it is` });
+        continue;
+      }
+      const code = Object.prototype.hasOwnProperty.call(slots.given, prop) ? slots.given[prop] : void 0;
+      if (code === void 0 || code === "") {
+        warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base}: the code puts no component in ${prop}: left as it is (the component's default shows)` });
+        continue;
+      }
+      const hit = slots.index.get(code);
+      if (hit && "entry" in hit) {
+        props[base] = componentRef(hit.entry);
+        continue;
+      }
+      warn({ code: "slot-not-written", prop: base, message: hit ? `'${name}'.${base}: ${code} in ${prop} is the code target of ${hit.ambiguous.length} map entries (${hit.ambiguous.slice(0, 3).map((x) => x.figma.name).join(", ")}): left as it is` : `'${name}'.${base}: ${code} in ${prop} is a code component the map does not name: left as it is (map it to its Figma component)` });
       continue;
     }
     const given = has(p.codeProp) ? codeProps[p.codeProp] : void 0;
@@ -5414,7 +5447,8 @@ var USAGE = `usage:
       Flex and grid become auto-layout, text real text in the font Chromium drew it with (a font the Figma file lacks is
       refused when the spec lands, never swapped). An element the component map names (its data-component, "Export" or
       "module#Export" with its props in data-props JSON, else a React dev build's component) lands as an instance of the
-      Figma component, its props read back through the map. --map: the map (default design/codeconnect.local.json, then
+      Figma component, its props read back through the map (a slot: the component the map names for the code component
+      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then
       ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's
       variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.
       Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).
@@ -5825,7 +5859,9 @@ async function captureWidth(browser, width, o) {
         if (hit && "entry" in hit) {
           const codeProps = nullProto();
           for (const [k, v] of e.component.props) Object.defineProperty(codeProps, k, { value: v, enumerable: true, writable: true, configurable: true });
-          const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name);
+          const given = nullProto();
+          for (const [k, v] of e.component.slots ?? []) Object.defineProperty(given, k, { value: v, enumerable: true, writable: true, configurable: true });
+          const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name, { given, index: o.map });
           el.instance = { component: u.component, props: u.props, name: hit.entry.figma.name };
           instances.count++;
           instances.byComponent[hit.entry.figma.name] = (instances.byComponent[hit.entry.figma.name] ?? 0) + 1;

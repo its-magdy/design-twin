@@ -227,6 +227,12 @@ export const cases: Case[] = [
       ok("[COMPONENTS] a swap to a component the file does not have is refused", !bad.ok && refusal(bad).includes("swaps to a component") && refusal(bad).includes("Icon/Nothing"));
       const flag = await write(w, [screen({ Icon: true })]);
       ok("[COMPONENTS] a swap value that is not a component is refused", !flag.ok && refusal(flag).includes("give a component"));
+      // the dry run names the slots an instance leaves at their default (#238); a component spec's own instances are not slots left
+      const bar: WriteOp = { op: "createTree", tree: { type: "COMPONENT", name: "Toolbar", layout: { display: "flex" }, children: [{ component: "Button" }] } };
+      const left = await impact(w, [screen({ Label: "Go" }), screen({ Icon: "Icon/Minus" }), bar]);
+      const stepAt = (i: number) => left?.steps.find((s) => s.index === i);
+      ok("[COMPONENTS] the dry run lists a slot an instance gives no component (" + JSON.stringify(left?.steps) + ")",
+        same(stepAt(0)?.slotsLeft, { count: 1, samples: ["tree.children[0]: 'Button'.Icon"] }) && stepAt(1)?.slotsLeft === undefined && stepAt(2)?.slotsLeft === undefined);
     },
   },
   {

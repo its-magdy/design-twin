@@ -182,7 +182,7 @@ held to it): there Figma refuses a fourth, and the batch is put back.
 
 | Where | What it names |
 |---|---|
-| `component`, `props` on an INSTANCE | a component set or component by exact name, or a component's key or id; `props` by property name: a variant's value, a text, a boolean, or for an instance-swap property a component (exact name, key or id; a set swaps to its default variant; a library one must be in the file already) (a property's full `name#id` key works too) |
+| `component`, `props` on an INSTANCE | a component set or component by exact name, or a component's key or id; `props` by property name: a variant's value, a text, a boolean, or for an instance-swap property a component (exact name, key or id; a set swaps to its default variant; a library one by its key is imported with the batch) (a property's full `name#id` key works too) |
 | `propRefs` on a layer inside a component root | `{characters: "<TEXT property>"}` on a TEXT, `{visible: "<BOOLEAN property>"}` on any layer, `{mainComponent: "<INSTANCE_SWAP property>"}` on an INSTANCE: the property's name as the root's `props` declares it ([Components](#components)) |
 | an INSTANCE_SWAP property's `default`, `preferredValues` | a component by exact name, key or id |
 | `fills[].tokens.color` | a colour variable for that paint (the raw `color` may then be left out) |
@@ -395,7 +395,7 @@ rule for that field.
 | `box` | `{w, h}` or either: a fixed size |
 | `widthMode`, `heightMode` | `fill` \| `hug` \| `fixed` |
 | `tokens` | as in a tree spec; `null` unbinds the field and keeps its value |
-| `props` | an INSTANCE's property values (an instance-swap property takes a component, as in a tree spec) |
+| `props` | an INSTANCE's property values (an instance-swap property takes a component, as in a tree spec; a library one must be in the file already) |
 
 A patch does not move a node (`x`/`y` → `move`), change its `type`, `children` or `font` (name a text style instead), or
 swap an instance's component. Whether the node exists and has each field is checked before anything runs.

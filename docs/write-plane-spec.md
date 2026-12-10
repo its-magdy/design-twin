@@ -131,7 +131,7 @@ for — mapped to null, or the default with `omitDefault` — else it is left ou
 component's default and warned). That element lands as an INSTANCE (by the entry's key, else id, else name) at its
 place and size, nothing inside it captured — an inline one too (it is never folded into the text around it), and a
 `--root` element the map names is that instance inside the keyed screen frame; a component the file lacks refuses the
-batch with candidates, as any name does. Slots (instance-swap properties) are not filled from code yet. Parts repeated with no component are
+batch with candidates, as any name does. A slot (an instance prop the entry maps, `kind: "instance"`) is set to the component the map names for the code component the element puts in its `codeProp` (else `slot`): a component element passed as that prop (a React dev build's fibers) or a string naming one (`data-props`); one left empty or holding a component the map does not name keeps its default, warned, and the dry run's `slotsLeft` counts it (an instance of a library component as `unread`). A swap to a library component the file lacks is imported with the batch. Parts repeated with no component are
 listed in the report as candidate components, each written as a `COMPONENT` spec (a TEXT property per text that differs)
 for a `createTree` of its own; making one does not replace the captured copies — map it, then capture again.
 

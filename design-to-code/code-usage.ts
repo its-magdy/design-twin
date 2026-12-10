@@ -108,7 +108,7 @@ export type CodePropValues = Record<string, CodeUsageValue>;
 export interface FigmaUsage {
   /** the component, as a tree spec names it: its 40-hex key, else its id, else its name (tree-refs.ts takes all three) */
   component: string;
-  /** Figma property (bare name) → value: a variant's option, a text, a boolean */
+  /** Figma property (bare name) → value: a variant's option, a text, a boolean, a slot's component (componentRef) */
   props: Record<string, string | boolean>;
   warnings: CodeUsageWarning[];
 }
@@ -121,12 +121,18 @@ export function componentRef(entry: MapEntry): string {
   return f.id || f.name;
 }
 
+/** What fills an element's slots: code prop → the code component it holds ("Export" or "module#Export"), and the map's
+ *  index to find that component's entry. */
+export interface SlotFills { given: Record<string, string>; index: CodeIndex }
+
 /**
  * The Figma instance a code component of `entry` renders as, from its props as rendered (`codeProps`) and its rendered
  * text (`text`, for a `children` string prop the code did not pass). `codeName` is the element's component ("Export" or
- * "module#Export"): a variantOverride whose code target it names gives its `when` variant values.
+ * "module#Export"): a variantOverride whose code target it names gives its `when` variant values. `slots`: the code
+ * components in its slots (a component element as a prop's value, or a `data-props` string naming one): each instance prop the map
+ * gives a slot is set to the Figma component the map names for what fills it.
  */
-function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string, codeName?: string): FigmaUsage {
+function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string, codeName?: string, slots?: SlotFills): FigmaUsage {
   const warnings: CodeUsageWarning[] = [];
   const warn = (w: CodeUsageWarning): void => { warnings.push(w); };
   const name = entry.figma.name;
@@ -138,7 +144,21 @@ function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string,
   const fromCode = new Set<string>();
   for (const [base, { value: p }] of Object.entries(mapIdx.props)) {
     if (mapIdx.ambiguous.has(base)) continue; // warned above
-    if (p.kind === "instance") { warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base} is an instance prop (a slot): a capture does not write what fills it yet` }); continue; }
+    if (p.kind === "instance") {
+      // A slot: the code component the element puts in it (its code prop, else its slot name), as the component the map
+      // names for it. Anything else leaves the slot as it is (the component's default shows), warned.
+      const prop = p.codeProp ?? p.slot;
+      if (!slots) { warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base} is an instance prop (a slot): what fills it is not read here, so it is left as it is` }); continue; }
+      if (prop === undefined) { warn({ code: "no-slot-name", prop: base, message: `'${name}'.${base} is an instance prop with neither slot nor codeProp: left as it is` }); continue; }
+      const code = Object.prototype.hasOwnProperty.call(slots.given, prop) ? slots.given[prop] : undefined;
+      if (code === undefined || code === "") { warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base}: the code puts no component in ${prop}: left as it is (the component's default shows)` }); continue; }
+      const hit = slots.index.get(code);
+      if (hit && "entry" in hit) { props[base] = componentRef(hit.entry); continue; }
+      warn({ code: "slot-not-written", prop: base, message: hit
+        ? `'${name}'.${base}: ${code} in ${prop} is the code target of ${hit.ambiguous.length} map entries (${hit.ambiguous.slice(0, 3).map((x) => x.figma.name).join(", ")}): left as it is`
+        : `'${name}'.${base}: ${code} in ${prop} is a code component the map does not name: left as it is (map it to its Figma component)` });
+      continue;
+    }
     const given = has(p.codeProp) ? codeProps[p.codeProp] : undefined;
     if (p.kind === "enum") {
       const table = p.values || {};

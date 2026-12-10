@@ -256,6 +256,9 @@ export interface WritePreviewStep {
   invalid?: string;
   /** createTree with `bind`, when a plugin answered the dry run: what the file would bind (bind-values.ts) */
   bind?: BindCounts;
+  /** createTree, when a plugin answered the dry run: the instance-swap properties (slots) its instances give no value,
+   *  left showing their default (writeImpact) */
+  slotsLeft?: SlotsLeft;
   /** patchWhere, when a plugin answered the dry run: how many layers the rule matches, per page, a few samples and the
    *  token a real run sends back (rule-spec.ts) */
   match?: RuleMatch;
@@ -784,6 +787,13 @@ export interface WriteImpactCounts {
   styles?: number;
   variables?: number;
 }
+/** The slots (instance-swap properties) a createTree's instances leave at their default: how many, and up to five. */
+export interface SlotsLeft {
+  count: number;
+  samples: string[];
+  /** instances of a library component (by key) whose slots are not read before it is imported: `count` leaves them out */
+  unread?: number;
+}
 /** One op of a writeImpact reply: a source edit's counts, or why the file refuses it. Only the source edits of the
  *  batch get a step (a patch only when it changes a main component or a layer inside one, or is refused for one). */
 export interface WriteImpactStep {
@@ -799,6 +809,9 @@ export interface WriteImpactStep {
   change?: string;
   /** a createTree with `bind`: what the file would bind */
   bind?: BindCounts;
+  /** a createTree (not a component spec): the instance-swap properties its instances give no value, so they keep their
+   *  default — how many, and a few ("tree.children[2]: 'Button'.Icon") */
+  slotsLeft?: SlotsLeft;
   /** a keyed createTree (or component spec) the file has a result for: how many of its existing layers the re-send
    *  changes, those this plugin session created left out (the review's count, decision 18) */
   changedLayers?: number;

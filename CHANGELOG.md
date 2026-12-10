@@ -11,6 +11,15 @@ list of merged PRs.
 
 ### Added
 
+- A captured page now fills an instance's slots. When a component map entry maps an instance-swap property
+  (`kind: "instance"`, with its `codeProp` or `slot`), `capture-page` sets it to the Figma component the map names for
+  the code component in that prop. That component can be passed as an element (read from a React dev build) or as a
+  string naming it (`data-props`). A slot the code leaves empty, or fills with a component the map does not name,
+  keeps its default and is named in the capture report. `figma_write`'s dry run now has `slotsLeft` on each
+  `createTree`: how many instance-swap properties its instances leave at their default, with a few named (a library
+  component's instances, whose slots are not read before it is imported, are counted as `unread`). A tree
+  spec's swap to a library component by key no longer has to be in the file already: it is imported with the batch.
+
 - `figma_write`'s `seedTokens` now reads a CSS file of custom properties (`tokens.css`, Tailwind's `theme.css`, any
   `.css` file) as well as DTCG JSON. `:root`, `html` and `@theme` give the base values; `[data-theme="…"]`, `.dark` /
   `.light`, a class on `:root` or `html` and `@media (prefers-color-scheme)` give the theme's modes, and another `data-`
