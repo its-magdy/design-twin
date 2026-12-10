@@ -285,10 +285,13 @@ Read these before writing ANY script against an export JSON (field names guessed
   them (SVG `<textPath>`, a path-following text view), not as a straight line. `start.segment` indexes Figma's
   vector-network segments, which are not exported, and `position` is 0..1 along that segment — so `start` cannot
   be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png`.
-- **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma draws the
-  group's `children` `count` times: `linear` steps `offset` along `axis`, `radial` places the copies around
-  the group's centre at `offset` from it. `unit:"pixels"` is px; `"relative"` is a multiple of the child's size.
-  The repeats are NOT in `children` — generate them with a loop.
+- **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma repeats the
+  group's `children`. In Figma's own words: `count` is the "number of times to repeat the children"; `offset` is,
+  for `linear`, "the distance between each repetition" along `axis`, and for `radial`, "the distance from the
+  center of the group to the repeated nodes"; `unit:"pixels"` is an absolute px value, `"relative"` is relative to
+  "the size of the child node". Whether `count` includes the original and whether `offset` is the gap or the
+  start-to-start step are not yet confirmed — check the copies against the `.png`. The repeats are NOT in
+  `children` — generate them with a loop.
 
 ## Components, props and overrides
 

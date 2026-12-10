@@ -563,9 +563,10 @@ export interface IrNode extends Partial<TextFields> {
    *  vector-network segments, which are not exported, `position` is 0..1 along that segment, unrounded). */
   textPath?: { paths: string[]; start?: { segment: number; position: number } };
   /** TRANSFORM_GROUP only: how Figma repeats the group's children (its `transformModifiers`). `children`
-   *  are the source layers, drawn once each; the repeats are not in the tree. `offset` is pixels or, with
-   *  `unit:"relative"`, a multiple of the child's size; linear repeats step along `axis`, radial ones sit
-   *  `offset` from the group's centre. */
+   *  are the source layers, drawn once each; the repeats are not in the tree. Per the typings: `count` is
+   *  the number of times to repeat; `offset` is the distance between repetitions along `axis` (linear) or
+   *  from the group's centre (radial), in px or, with `unit:"relative"`, relative to the child's size.
+   *  Whether `count` includes the original and whether `offset` is a gap or a step is unverified. */
   modifiers?: TransformModifier[];
   exportSettings?: ExportSetting[];
   overlay?: Overlay;

@@ -186,6 +186,23 @@ export const cases: Case[] = [{
     ok("TRANSFORM_GROUP: linear repeat captured with axis, offset not rounded", JSON.stringify(tg.modifiers && tg.modifiers[1]) === JSON.stringify({ type: "repeat", repeat: "linear", count: 3, unit: "relative", offset: 0.3333, axis: "horizontal" }));
     const tgEmpty = await api.serialize({ type: "TRANSFORM_GROUP", name: "None", visible: true, id: "tg:3", transformModifiers: [], children: [] }, 0, false);
     ok("TRANSFORM_GROUP with no modifiers emits none", tgEmpty.modifiers === undefined);
+    const tgOdd = await api.serialize({
+      type: "TRANSFORM_GROUP", name: "Odd", visible: true, id: "tg:4", children: [],
+      transformModifiers: [
+        { type: "SCATTER", repeatType: "LINEAR", count: 2, unitType: "PIXELS", offset: 4, axis: "VERTICAL" },
+        { type: "REPEAT", repeatType: "LINEAR", count: "3", unitType: "PIXELS", offset: 4, axis: "VERTICAL" },
+        { type: "REPEAT", repeatType: "LINEAR", count: 2, unitType: "PIXELS", offset: 4 },
+        { type: "REPEAT", repeatType: "RADIAL", count: 5, unitType: "PIXELS", offset: 10, axis: "HORIZONTAL" },
+      ],
+    }, 0, false);
+    ok("TRANSFORM_GROUP: an unknown modifier kind and a non-number count are dropped, the rest kept in order",
+      JSON.stringify(tgOdd.modifiers) === JSON.stringify([
+        { type: "repeat", repeat: "linear", count: 2, unit: "pixels", offset: 4 },
+        { type: "repeat", repeat: "radial", count: 5, unit: "pixels", offset: 10 },
+      ]));
+    const tgAllOdd = await api.serialize({ type: "TRANSFORM_GROUP", name: "AllOdd", visible: true, id: "tg:5", children: [],
+      transformModifiers: [{ type: "SCATTER", repeatType: "LINEAR", count: 2, unitType: "PIXELS", offset: 4 }] }, 0, false);
+    ok("TRANSFORM_GROUP: only unknown modifiers -> no modifiers field", tgAllOdd.modifiers === undefined);
   },
 }, {
   name: "FIX: image-BACKED container (image fill + children) must NOT flatten to a PNG",
