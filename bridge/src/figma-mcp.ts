@@ -1011,7 +1011,7 @@ registerTool(
       "setVariableMode {nodeId, collection, mode} / clearVariableMode {nodeId, collection}: a frame's variable mode | " +
       "setReactions {nodeId, reactions} / setFlowStart {nodeId, name} / clearFlowStart {nodeId}: a layer's prototype links (read form, replaced whole) and flow starts | " +
       "move {nodeId, parentId, index?} / delete {nodeId}: a layer, not a locked one or one inside an instance; deleting one this session did not create waits for the designer | " +
-      "replaceWithInstance {nodeId, component, props?}: swap a hand-built copy of a component (a capture's candidate occurrence) for an instance of it, carrying over matching variant values and texts; a batch of its own, dry-run first (`swap` lists what is kept and lost) | " +
+      "replaceWithInstance {nodeId, component, props?}: swap a hand-built copy for an instance, keeping matching texts and variant values; alone in its batch | " +
       "createFrame, createText, setFill, setText: one node or property per op. " +
       "The full spec and patch grammar is the designtwin plugin's design-in-figma skill (references/grammar.md); a refused batch names each offending field by path, with candidates for a name. " +
       "Dry-run first (dryRun:true), show the user the preview, apply only after they agree, for anything that OVERWRITES (patch, patchWhere, setFill, setText, the mode, prototype and source ops), moves or deletes, or re-sends a keyed createTree, a component or a create table. " +
