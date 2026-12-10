@@ -5449,7 +5449,8 @@ var USAGE = `usage:
       Flex and grid become auto-layout, text real text in the font Chromium drew it with (a font the Figma file lacks is
       refused when the spec lands, never swapped). An element the component map names (its data-component, "Export" or
       "module#Export" with its props in data-props JSON, else a React dev build's component) lands as an instance of the
-      Figma component, its props read back through the map. --map: the map (default design/codeconnect.local.json, then
+      Figma component, its props read back through the map (a slot: the component the map names for the code component
+      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then
       ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's
       variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.
       Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).

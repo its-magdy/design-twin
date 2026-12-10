@@ -8228,6 +8228,7 @@
     if (set.runs) out.push(...runUses(index, op, "set", set.runs));
     return out;
   }
+  var WAIT = /* @__PURE__ */ Symbol("wait");
   var ImportsRevoked = class extends Error {
   };
   async function resolveRefs(uses, loadFont) {
@@ -8235,11 +8236,22 @@
     const problems = [];
     if (!uses.length) return { refs: refs2, problems, imports: async () => ({ problems: [], revoked: false }), importCount: 0 };
     const file = fileLookups();
+    const swapImports = /* @__PURE__ */ new Map();
+    const swapsImported = /* @__PURE__ */ new Map();
+    const waiting = [];
     const swapOf = async (ref2) => {
       const f = await lookup("component", ref2, () => file.component(ref2));
       if ("error" in f) return f;
-      if ("later" in f) return { error: "component '" + ref2 + "' is a library's that this file does not have yet; use it in an instance first (by its key), then swap to it" };
-      const c = f.ok;
+      let c;
+      if ("later" in f) {
+        const got = swapsImported.get(ref2);
+        if (!got) {
+          swapImports.set(ref2, f.later);
+          return { later: true };
+        }
+        if ("error" in got) return { error: importFailed({ index: 0, op: "createTree", path: "", kind: "component", ref: ref2 }, got.error) };
+        c = got.item;
+      } else c = f.ok;
       if (!inDocument(c)) return { error: noNode(c.id, "component") };
       return { ok: c.type === "COMPONENT_SET" ? c.defaultVariant : c };
     };
@@ -8272,10 +8284,11 @@
         continue;
       }
       const err = await accept(u, f.ok, refs2, loadFont, swapOf);
-      if (err) bad(u, err);
+      if (err === WAIT) waiting.push({ use: u, item: f.ok });
+      else if (err) bad(u, err);
     }
     report.finish();
-    const importCount = new Set(imported.map((i) => i.use.kind + "\0" + i.use.ref)).size;
+    const importCount = (/* @__PURE__ */ new Set([...imported.map((i) => i.use.kind + "\0" + i.use.ref), ...[...swapImports.keys()].map((ref2) => "component\0" + ref2)])).size;
     return {
       refs: refs2,
       problems,
@@ -8304,7 +8317,28 @@
             continue;
           }
           const err = await accept(use, got.item, refs2, loadFont, swapOf);
-          if (err) lateReport.bad(use, err);
+          if (err === WAIT) waiting.push({ use, item: got.item });
+          else if (err) lateReport.bad(use, err);
+        }
+        for (const [ref2, get] of swapImports) {
+          const k = "component\0" + ref2;
+          let got = once.get(k);
+          if (!got) {
+            if (!allowed2()) return { problems: [], revoked: true, imported: landed };
+            try {
+              got = { item: await get(allowed2) };
+              landed++;
+            } catch (e) {
+              if (e instanceof ImportsRevoked) return { problems: [], revoked: true, imported: landed };
+              got = { error: e };
+            }
+            once.set(k, got);
+          }
+          swapsImported.set(ref2, got);
+        }
+        for (const { use, item } of waiting) {
+          const err = await accept(use, item, refs2, loadFont, swapOf);
+          if (err) lateReport.bad(use, err === WAIT ? "a component it swaps to could not be imported" : err);
         }
         lateReport.finish();
         return { problems: late, revoked: false, imported: landed };
@@ -8367,7 +8401,15 @@
     }
     const mapped = mapProps(valueProps(node.props || {}), defs, (set || c).name, true);
     if ("errors" in mapped) return mapped.errors.join("; ");
-    const swapErr = await swapIds(mapped.ok, defs, (set || c).name, swapOf);
+    for (const key of Object.keys(mapped.ok)) {
+      const d = Object.prototype.hasOwnProperty.call(defs, key) ? defs[key] : void 0;
+      const v = mapped.ok[key];
+      if (d && d.type === "INSTANCE_SWAP" && typeof v === "string" && "later" in await swapOf(v)) return WAIT;
+    }
+    const swapErr = await swapIds(mapped.ok, defs, (set || c).name, async (ref2) => {
+      const g = await swapOf(ref2);
+      return "later" in g ? { error: "component '" + ref2 + "' is not imported yet" } : g;
+    });
     if (swapErr) return swapErr;
     if (!inDocument(c)) return noNode(c.id, "component");
     const main = c.type === "COMPONENT_SET" ? c.defaultVariant : c;
@@ -8706,6 +8748,43 @@
         throw e;
       }
     }
+  }
+  async function slotImpact(ops) {
+    const out = [];
+    const file = fileLookups();
+    const bare = (k) => {
+      const i = k.lastIndexOf("#");
+      return i > 0 ? k.slice(0, i) : k;
+    };
+    for (const [index, op] of ops.entries()) {
+      if (op.op !== "createTree" || op.tree === void 0) continue;
+      const { expanded: spec, labels } = checkTree(op.tree);
+      if (!spec || componentRootOf(spec)) continue;
+      let count2 = 0;
+      const samples = [];
+      for (const u of usesOf(index, spec, "tree", [], labels)) {
+        if (u.kind !== "component" || !u.node) continue;
+        const f = await file.findComponent(u.ref);
+        if (!("ok" in f) || !inDocument(f.ok)) continue;
+        const c = f.ok;
+        const set = c.type === "COMPONENT_SET" ? c : c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
+        let defs;
+        try {
+          defs = (set || c).componentPropertyDefinitions;
+        } catch {
+          defs = {};
+        }
+        const given = Object.keys(valueProps(u.node.props || {}));
+        for (const key of Object.keys(defs)) {
+          const d = defs[key];
+          if (!d || d.type !== "INSTANCE_SWAP" || given.some((g) => g === key || g === bare(key))) continue;
+          count2++;
+          if (samples.length < 5) samples.push(u.path.replace(/\.component$/, "") + ": '" + (set || c).name + "'." + bare(key));
+        }
+      }
+      if (count2) out.push({ index, op: "createTree", slotsLeft: { count: count2, samples } });
+    }
+    return out;
   }
 
   // src/write-batch.ts
@@ -14737,6 +14816,11 @@
       const at3 = steps2.filter((x) => x.index === k.index)[0];
       if (at3 && k.changedLayers !== void 0) at3.changedLayers = k.changedLayers;
       else steps2.push(k);
+    }
+    for (const s of await slotImpact(ops)) {
+      const at3 = steps2.filter((x) => x.index === s.index)[0];
+      if (at3 && s.slotsLeft) at3.slotsLeft = s.slotsLeft;
+      else if (!at3) steps2.push(s);
     }
     steps2.sort((a, b) => a.index - b.index);
     const warnings = [...sources.warnings || [], ...(creates.warnings || []).filter((m) => !(sources.warnings || []).includes(m))];

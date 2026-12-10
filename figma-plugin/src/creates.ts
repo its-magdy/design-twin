@@ -35,7 +35,7 @@ import { keyedImpact } from "./keyed";
 import { createdThisSession } from "./session";
 import { bindImpact } from "./bind";
 import { structureImpact } from "./structure";
-import { resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
+import { resolveRefs, slotImpact, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 
@@ -851,6 +851,12 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     const at = steps.filter((x) => x.index === k.index)[0];
     if (at && k.changedLayers !== undefined) at.changedLayers = k.changedLayers;
     else steps.push(k);
+  }
+  // A createTree's slots left at their default (tree-refs.ts slotImpact): on the op's step when it has one.
+  for (const s of await slotImpact(ops)) {
+    const at = steps.filter((x) => x.index === s.index)[0];
+    if (at && s.slotsLeft) at.slotsLeft = s.slotsLeft;
+    else if (!at) steps.push(s);
   }
   steps.sort((a, b) => a.index - b.index);
   const warnings = [...(sources.warnings || []), ...(creates.warnings || []).filter((m) => !(sources.warnings || []).includes(m))];

@@ -1392,8 +1392,17 @@ export const cases: Case[] = [{
       && JSON.stringify(w.imports) === JSON.stringify(["variable " + KEY("c"), "variable " + KEY("d"), "component " + KEY("e"), "style " + KEY("f")])
       && isNode(avatar?.mainComponent) && avatar.mainComponent.id === "9:1" && JSON.stringify(avatar.props) === JSON.stringify({ "Initials#2:0": "JD" })
       && hi?.textStyleId === "S:caption," && JSON.stringify(root?.boundVariables) === JSON.stringify({ itemSpacing: { type: "VARIABLE_ALIAS", id: "VariableID:lib/1:2" } }));
+    // A swap value naming a library component by key (#238): imported with the batch's library items, then swapped to.
+    const n0 = w.imports.length;
+    const swapped = await api.applyWrites([{ op: "createTree", tree: { children: [{ component: "Button", props: { Glyph: KEY("e"), Label: "Go" } }] } }]);
+    const glyphed = kids(alive().find((n) => n.id === swapped.applied[0]?.id))[0];
+    ok("[REFS-LIB] a swap to a library component by key: imported once the batch resolved, then the instance swaps to it (" + (swapped.error ?? "") + ")",
+      swapped.ok === true && JSON.stringify(w.imports.slice(n0)) === JSON.stringify(["component " + KEY("e")]) && JSON.stringify(glyphed?.props) === JSON.stringify({ "Glyph#1:2": "9:1", "Label#1:0": "Go" }));
     // A key no library publishes: tried (it may be a library's), and the refusal says so — nothing built.
     const before = alive().length;
+    const noSwap = await api.applyWrites([{ op: "createTree", tree: { children: [{ component: "Button", props: { Glyph: KEY("a") } }] } }]);
+    ok("[REFS-LIB] a swap to a key no library has: refused after the import is tried, nothing built (" + (noSwap.error ?? "") + ")",
+      noSwap.ok === false && alive().length === before && /tree\.children\[0\]\.component: property 'Glyph#1:2' of 'Button' swaps to a component: no component in this file or an enabled library has the key 'a{40}'/.test(noSwap.error ?? ""));
     const missing = await api.applyWrites([{ op: "createTree", tree: { children: [{ component: KEY("a") }] } }]);
     ok("[REFS-LIB] a key no library has: refused after the import is tried, nothing built",
       missing.ok === false && alive().length === before && w.imports.includes("component " + KEY("a")) && w.imports.includes("component set " + KEY("a"))
