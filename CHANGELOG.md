@@ -17,6 +17,15 @@ list of merged PRs.
   styles leave the value raw and listed in `bind.ambiguous`; each style bind is listed in `bind.styles`, in the dry run
   and the reply. A paint style holding an image fill is never matched. To carry these, a tree spec now takes `effects`
   (shadows and blurs) and `styles.fill`, `styles.stroke` and `styles.effect` on frames and texts.
+- `figma_write`'s `seedTokens` now reads a CSS file of custom properties (`tokens.css`, Tailwind's `theme.css`, any
+  `.css` file) as well as DTCG JSON. `:root`, `html` and `@theme` give the base values; `[data-theme="…"]`, `.dark` /
+  `.light`, a class on `:root` or `html` and `@media (prefers-color-scheme)` give the theme's modes, and another `data-`
+  attribute a set of modes of its own. Untouched tokens go into one collection, themed ones into a collection named
+  by their set of modes (`Tokens (theme)`), with each mode's value the one the cascade would give, through the same create tables, checks, dry run and single undo step as a DTCG file, with the same
+  file-safety rules. `var()` is an alias; hex, `rgb()`, `hsl()`, `hwb()`, `oklch()`, `oklab()` and named colours are
+  colours; px, rem and em are numbers. What cannot be mapped (`calc()`, shorthands, other units, other selectors) is
+  listed in `unmapped` with the reason. Sass, Less and native token files (Swift, Kotlin, Dart) are still not read.
+
 - `plan-skeleton` now joins a plan to the project's own code through a committed code map, `design/code-map.json` (or
   `--code-map`). Each visible token row gets `codeJoin`, the code token the project already has for it, found in this
   order: the map's `tokens`, then the one code token whose value matches (read from the stylesheets or JSON its

@@ -103,7 +103,7 @@ const SUITE_FILES: readonly string[] = [
   // a tree spec from disk and a keyed re-send's plan (pure)
   "write-keyed.test.ts",
   // code tokens read back into the create tables (pure), and seedTokens through the MCP server (no live Figma)
-  "token-seed.test.ts", "write-seed.test.ts",
+  "token-seed.test.ts", "css-seed.test.ts", "write-seed.test.ts",
   // images in a write: the reader, the loader, the plugin on a fake file, figma_write end to end (no live Figma)
   "write-images.test.ts",
   // SVG drawings from disk in a write (#177): the loader, figma_write end to end (no live Figma)

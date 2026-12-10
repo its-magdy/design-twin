@@ -19,7 +19,12 @@
 //                         $type is refused. A name only modifiers give is the first collection's whose modifier gives
 //                         it: seeded there or not at all (another collection's modifier value for it is said).
 //                         Bounded before it is built: MAX_SEED_COLLECTIONS, MAX_SEED_TOKENS, MAX_SEED_WORK.
-// Not read: tokens.css, Tailwind's theme.css and the native files. A CSS name has lost the `/` grouping.
+//   tokens.css            CSS custom properties (tokens.css, Tailwind's theme.css; css-tokens.ts reads them): :root, html
+//                         and @theme are the base; [data-theme=…], .dark / .light, a class on :root or html and
+//                         @media (prefers-color-scheme) are the theme's modes; another data- attribute is a set of
+//                         modes of its own. A name is the property's without `--` (CSS has no groups; `\/` is a `/`).
+//                         seedFromCss, below.
+// Not read: Sass, Less, script and native (Swift, Kotlin, Dart) token files.
 //
 // Mapping:
 //   names        the DTCG path joined with `/` (color.brand.primary → color/brand/primary); `{a.b}` → {aliasOf: "a/b"}
@@ -43,6 +48,7 @@ import { cellProblem, MAX_TABLE_ROWS, type VariableTypeName } from "./create-spe
 import { formatHex, parseHexColor } from "./hex-color.ts";
 import { isUnknownArray } from "./json-util.ts";
 import { checkStyleSet, type EffectSpec, type SourceValue, type StyleSet } from "./source-spec.ts";
+import { cssDeclarations, cssExcerpt, cssTokenValue, cssWins, THEME_AXIS, type CssDecl, type CssValue } from "./css-tokens.ts";
 
 /** A token that is not seeded (or, in `partly`, seeded only in part), and why. */
 export interface SeedUnmapped { token: string; reason: string }
@@ -60,7 +66,7 @@ export type SeedOutcome = SeedResult | { error: string };
 /** The collection a tokens.dtcg.json lands in when the op names none. */
 export const DEFAULT_SEED_COLLECTION = "Tokens";
 /** The formats seedTokens reads, as a refusal names them. */
-export const SEED_FORMATS = "a DTCG token file (tokens.dtcg.json) or a DTCG resolver (tokens.resolver.json) with its set and context files";
+export const SEED_FORMATS = "a DTCG token file (tokens.dtcg.json), a DTCG resolver (tokens.resolver.json) with its set and context files, or a CSS file of custom properties (tokens.css, Tailwind's theme.css)";
 /** The browser's default font size: what a rem or an em is taken to be. */
 export const REM_PX = 16;
 /** The most collections one resolver seeds: each is one createVariables op, and a figma_write batch takes at most 50
@@ -74,6 +80,66 @@ export const MAX_SEED_TOKENS = 20_000;
  *  contexts multiplies its names), and one per name of a collection with no modifier. Past this the seed is refused
  *  before it is built. */
 export const MAX_SEED_WORK = 1_500_000;
+/** The most modes a CSS file gives one set of modes (its default counted): Figma's own most for a collection (a
+ *  file's plan may allow fewer, and the plugin refuses those). More is refused before anything is built. */
+export const MAX_CSS_MODES = 40;
+/** The most UTF-8 bytes a seed's tables may take as JSON (a value once per mode it is in), and a batch's seeds
+ *  together: a long string in many modes is sent once per mode. */
+export const MAX_SEED_BYTES = 8 * 1024 * 1024;
+/** The UTF-8 bytes of `s` (as it is, no escapes). */
+function utf8Bytes(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) <= 0xdfff) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
+/** The UTF-8 bytes of `s` as a JSON string (its quotes and escapes counted, as JSON.stringify writes them), without
+ *  making that string. */
+function jsonStringBytes(s: string): number {
+  let n = 2;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 0x22 || c === 0x5c || c === 0x08 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d) n += 2;
+    else if (c < 0x20) n += 6;
+    else if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) <= 0xdfff) { n += 4; i++; }
+    else if (c >= 0xd800 && c <= 0xdfff) n += 6; // a lone surrogate, escaped
+    else n += 3;
+  }
+  return n;
+}
+/** The UTF-8 bytes of `JSON.stringify(ops)`, exactly, without making that string (a long value in many modes is
+ *  measured once): each table's other fields as JSON, then its rows. */
+export function seedBytes(ops: readonly SeedOp[]): number {
+  const known = new Map<string, number>();
+  const cell = (c: unknown): number => {
+    if (typeof c !== "string") return utf8Bytes(JSON.stringify(c) ?? "null");
+    let b = known.get(c);
+    if (b === undefined) { b = jsonStringBytes(c); known.set(c, b); }
+    return b;
+  };
+  let n = 2 + Math.max(0, ops.length - 1);
+  for (const o of ops) {
+    if (o.op !== "createVariables") { n += utf8Bytes(JSON.stringify(o)); continue; }
+    // The op with no rows, then the rows inside its `[]`: each `[cell,cell]`, with commas between.
+    n += utf8Bytes(JSON.stringify({ ...o, variables: [] })) + Math.max(0, o.variables.length - 1);
+    for (const r of o.variables) { n += 2 + Math.max(0, r.length - 1); for (const c of r) n += cell(c); }
+  }
+  return n;
+}
+/** How a note names a loop of aliases: at most 10 of its names, each cut to 40 characters, and back to the first. */
+export function loopNote(ring: readonly string[]): string {
+  if (ring.length === 1) return "it aliases itself";
+  const nm = (x: string): string => "'" + (x.length > 40 ? x.slice(0, 39) + "…" : x) + "'";
+  const shownRing = ring.length > 10 ? [...ring.slice(0, 10).map(nm), "… (" + ring.length + " in all)"] : ring.map(nm);
+  return "its aliases loop: " + [...shownRing, nm(ring[0] ?? "")].join(" → ");
+}
 /** Thrown by the walk (flatten) the moment the tokens it has met pass MAX_SEED_TOKENS. */
 class TooManyTokens extends Error {}
 const tooManyTokens = (source: string, where: string): string =>
@@ -467,8 +533,8 @@ function settle(g: Gather): Coll[] {
         if (!t || dropped.has(t) || t === r) continue;
         if (state.get(t) === 1) {
           const loop = path.slice(at.get(t) ?? 0);
-          const said = [...loop, t].map((x) => "'" + x.name + "'").join(" → ");
-          for (const x of loop) drop(x, "its aliases loop: " + said);
+          const said = loopNote(loop.map((x) => x.name));
+          for (const x of loop) drop(x, said);
         } else if (!state.has(t)) enter(t);
       }
     }
@@ -702,6 +768,8 @@ function finish(g: Gather, source: string): SeedOutcome {
     variables: c.rows.map((r): SeedRow => [r.name, r.type, ...r.cells]),
   }));
   if (styles.length) ops.push({ op: "createStyles", styles });
+  const bytes = seedBytes(ops);
+  if (bytes > MAX_SEED_BYTES) return { error: source + " would take about " + bytes + " bytes of names and values as JSON (a value once per mode it is in), more than the " + MAX_SEED_BYTES + " a seed sends: split it into smaller files" };
   // A note on what a token leaves out holds only for a token in a table.
   const seeded = new Set<string>([...built.vars.keys(), ...styles.map((s) => s.name)]);
   const partly: SeedUnmapped[] = [];
@@ -1044,6 +1112,279 @@ export function seedFromResolver(doc: unknown, files: ReadonlyMap<string, unknow
       }
       g.add(typed, coll, mod.modes.map((m) => { const t = at(m) ?? firstTok; return { value: t.value, opacity: t.ext ? own(t.ext, "opacity") : undefined, mode: m }; }));
     }
+  }
+  return finish(g, source);
+}
+
+// ---------------------------------------------------------------- tokens.css
+
+/** How a note names a set of modes. */
+const axisLabel = (axis: string): string => (axis === THEME_AXIS ? "the theme selectors ([data-theme], a class, prefers-color-scheme)" : "[" + axis + "]");
+
+/**
+ * The tables a CSS file of custom properties makes (css-tokens.ts reads it). A name is the property's without its `--`
+ * (CSS has no groups: a `\/` in a name is a `/`). The base values (:root, html, @theme) of the tokens no theme selector
+ * changes go into `collection` (one mode); the tokens a set of modes changes (the theme's, or another attribute's) go
+ * into a collection of their own whose first mode is the base (`Default`, or the mode a selector list names with
+ * :root), each mode a token is not set in taking its base value, as the cascade does. A set of modes' collection is
+ * named by it ("<collection> (theme)", "<collection> (density)"), so a mode added later lands in the same one. A theme
+ * selector not on :root or html (`.dark`) is read as if on the root element. Everything the file sets that is not
+ * seeded, or is seeded in part, is listed with why.
+ */
+export function seedFromCss(text: string, opts: { collection?: string | undefined; source?: string | undefined } = {}): SeedOutcome {
+  const source = opts.source || "the CSS file";
+  const parsed = cssDeclarations(text);
+  if ("error" in parsed) return { error: source + " cannot be read as CSS: " + parsed.error };
+  const { decls, rootNames } = parsed.read;
+  if (decls.length > MAX_SEED_TOKENS) return { error: tooManyTokens(source, "in the file") };
+  // What filing the declarations takes, bounded before any is filed: each one once, and once per mode its rule sets.
+  let filed = 0;
+  for (const d of decls) filed += 1 + (d.target?.modes.length ?? 0);
+  if (filed > MAX_SEED_WORK) return { error: source + " sets " + filed + " values (a declaration once per theme selector of its rule), more than the " + MAX_SEED_WORK + " a seed reads: split it into smaller files" };
+  const base = opts.collection || DEFAULT_SEED_COLLECTION;
+  const g = new Gather();
+  /** One declaration, the specificity of the selector it is set under, and its bare selectors' (0: none). */
+  interface At { d: CssDecl; spec: number; bareSpec: number }
+  /** A base declaration; `named`: by set of modes, the specificity of the selector that named its default mode in the
+   *  same list (`:root, :root.light`), which it has on an element in that mode. */
+  interface RootAt extends At { named: Map<string, number> | null }
+  /** The declaration the cascade picks from a list (importance, layer, specificity, place), or none. */
+  const pick = (list: readonly At[]): At | undefined => {
+    let best: At | undefined;
+    for (const a of list) if (!best || cssWins(a.d, a.spec, best.d, best.spec)) best = a;
+    return best;
+  };
+  /** Each value read once (a value many tokens or modes repeat is one entry). */
+  const valueCache = new Map<string, CssValue>();
+  const valueOf = (raw: string): CssValue => {
+    let v = valueCache.get(raw);
+    if (v === undefined) { v = cssTokenValue(raw); valueCache.set(raw, v); }
+    return v;
+  };
+  /** Two declarations that seed the same (`1.0` and `1`, `#fff` and `white`). */
+  /** What a value seeds, as a small id: values that seed the same cell (`1.0` and `1`, `1rem` and `16px`, `#fff`
+   *  and `white`) share one. Each distinct text is measured once, so comparing two is cheap however long they are. */
+  const cellIds = new Map<string, number>(), idOfRaw = new Map<string, number>();
+  const cellId = (raw: string): number => {
+    let id = idOfRaw.get(raw);
+    if (id !== undefined) return id;
+    const v = valueOf(raw);
+    const key = "bad" in v ? "bad\0" + raw : "alias" in v ? "alias\0" + v.alias
+      : v.type === "dimension" ? "number\0" + String(v.value.unit === "px" ? v.value.value : v.value.value * REM_PX)
+      : (v.type === "number" ? "number" : v.type) + "\0" + String(v.value);
+    id = cellIds.get(key);
+    if (id === undefined) { id = cellIds.size; cellIds.set(key, id); }
+    idOfRaw.set(raw, id);
+    return id;
+  };
+  const sameValue = (a: At, b: At): boolean => a.d.value === b.d.value || cellId(a.d.value) === cellId(b.d.value);
+  /** The base declarations as they weigh on an element in set `axis`'s default mode named with :root. */
+  const asNamed = (root: readonly RootAt[], axis: string): At[] => root.map((a) => ({ d: a.d, spec: Math.max(a.spec, a.named?.get(axis) ?? 0), bareSpec: 0 }));
+  /** Every declaration of one name, by where it sets its value. */
+  interface Decls { name: string; root: RootAt[]; axes: Map<string, Map<string, At[]>>; skipped: CssDecl[] }
+  const byName = new Map<string, Decls>();
+  /** Each set of modes' modes, in the order the file first sets them. */
+  const axisModes = new Map<string, string[]>();
+  for (const d of decls) {
+    let n = byName.get(d.name);
+    if (!n) { n = { name: d.name, root: [], axes: new Map(), skipped: [] }; byName.set(d.name, n); }
+    if (d.target === null) { n.skipped.push(d); continue; }
+    let named: Map<string, number> | null = null;
+    for (const { axis, mode, spec, bareSpec } of d.target.modes) {
+      // `:root, [data-theme="light"]`: the base value is light's, not a change of it (with light's specificity there).
+      if (d.target.root && rootNames.get(axis) === mode) { named ??= new Map(); named.set(axis, Math.max(named.get(axis) ?? 0, spec)); continue; }
+      let modes = n.axes.get(axis);
+      if (!modes) { modes = new Map(); n.axes.set(axis, modes); }
+      const list = modes.get(mode);
+      if (list) list.push({ d, spec, bareSpec }); else modes.set(mode, [{ d, spec, bareSpec }]);
+      const all = axisModes.get(axis);
+      if (!all) axisModes.set(axis, [mode]); else if (all.indexOf(mode) < 0) all.push(mode);
+    }
+    if (d.target.root) n.root.push({ d, spec: d.target.rootSpec, bareSpec: 0, named });
+  }
+  /** The set of modes each name is seeded in (the first that changes it), or none. */
+  const axisOf = new Map<string, string>();
+  for (const n of byName.values()) {
+    const [first, ...others] = [...n.axes.keys()];
+    if (first === undefined) continue;
+    axisOf.set(n.name, first);
+    for (const o of others) g.part(n.name, "it is also set under " + axisLabel(o) + " (" + [...(n.axes.get(o)?.keys() ?? [])].map((m) => "'" + m + "'").join(", ") + "); a token has one set of modes, and its first, " + axisLabel(first) + ", is seeded", true);
+  }
+  // A default mode named with :root (`:root, :root.light { … }`) can change a token by its specificity alone. Such a
+  // token no theme selector sets is in that set of modes (its other modes take the plain :root value); when the set has
+  // no other mode, the base is that default mode's value. Only the sets each token's own lists name are weighed, and
+  // that work is bounded with the rest.
+  /** The set of modes whose named default seeds a base-only token's value (no other mode in it). */
+  const baseNamed = new Map<string, string>();
+  let weighed = 0;
+  for (const n of byName.values()) {
+    const axes = new Set<string>();
+    for (const a of n.root) if (a.named) for (const ax of a.named.keys()) axes.add(ax);
+    if (!axes.size) continue;
+    weighed += n.root.length * axes.size;
+    if (weighed > MAX_SEED_WORK) return { error: source + " would weigh more than " + MAX_SEED_WORK + " declarations against the default modes its :root selector lists name: split it into smaller files" };
+    const plain = pick(n.root);
+    // In the order the file names the default modes, not this token's lists' order: a reseed keeps it where it was.
+    const changed = [...rootNames.keys()].filter((ax) => axes.has(ax)).filter((ax) => { const there = pick(asNamed(n.root, ax)); return there !== undefined && plain !== undefined && !sameValue(there, plain); });
+    const own = axisOf.get(n.name);
+    const chosen = own ?? changed.find((ax) => axisModes.has(ax)) ?? changed[0];
+    if (chosen === undefined) continue;
+    if (own === undefined) { if (axisModes.has(chosen)) axisOf.set(n.name, chosen); else baseNamed.set(n.name, chosen); }
+    for (const ax of changed) if (ax !== chosen) g.part(n.name, "its value in the default mode '" + String(rootNames.get(ax)) + "' that :root names for " + axisLabel(ax) + " differs too; a token has one set of modes, and " + axisLabel(chosen) + " is seeded", true);
+  }
+  // Each set of modes' modes, the base first: named by the selector list that named it with :root, else "Default".
+  const modesOf = new Map<string, string[]>();
+  const rootModeOf = new Map<string, string>();
+  for (const [axis, modes] of axisModes) {
+    const named = rootNames.get(axis);
+    if (named === undefined && ![...byName.values()].some((n) => axisOf.get(n.name) === axis && n.root.length)) { modesOf.set(axis, modes.slice()); continue; }
+    // The base is "Default" whatever modes the file has, so that a collection seeded before keeps its default mode: a
+    // file mode of that name is refused rather than renamed (a renamed mode would move when the file changes).
+    if (named === undefined && modes.indexOf("Default") >= 0) return { error: source + " sets a mode named 'Default' under " + axisLabel(axis) + ", the name of the base (:root) mode: rename it, or name the base with a selector list (:root, " + (axis === THEME_AXIS ? "[data-theme=\"light\"]" : "[" + axis + "=\"…\"]") + ")" };
+    const rootMode = named ?? "Default";
+    rootModeOf.set(axis, rootMode);
+    modesOf.set(axis, [rootMode, ...modes.filter((m) => m !== rootMode)]);
+  }
+  for (const [axis, modes] of modesOf) {
+    if (modes.length > MAX_CSS_MODES) return { error: source + " gives " + axisLabel(axis) + " " + modes.length + " modes (the default counted), and a Figma collection holds at most " + MAX_CSS_MODES + " (fewer on some plans): split it into smaller files" };
+  }
+  // What the build reads, bounded before a value is made: a value per mode of each token a set of modes changes, one
+  // for each other token.
+  let cost = 0;
+  for (const n of byName.values()) { const k = axisOf.get(n.name); cost += k === undefined ? 1 : Math.max(1, modesOf.get(k)?.length ?? 1); }
+  if (cost > MAX_SEED_WORK) return { error: source + " would read " + cost + " values in one build (each token once per mode of its set of modes), more than the " + MAX_SEED_WORK + " a seed reads: split it into smaller files" };
+  // The collections: the one-mode base, and one per set of modes, named by it ("<collection> (theme)",
+  // "<collection> (density)" for [data-density]), so that adding a mode later seeds into the same collection.
+  const groupKeys: Array<string | null> = [];
+  for (const n of byName.values()) {
+    const k = n.root.length || n.axes.size ? axisOf.get(n.name) ?? null : undefined;
+    if (k !== undefined && groupKeys.indexOf(k) < 0) groupKeys.push(k);
+  }
+  const collName = new Map<string | null, string>();
+  const used = new Set<string>([base]);
+  for (const k of groupKeys) {
+    if (k === null) { collName.set(k, base); continue; }
+    const want = base + " (" + (k === THEME_AXIS ? "theme" : k.replace(/^data-/, "")) + ")";
+    let name = want;
+    for (let c = 2; used.has(name); c++) name = want + " " + c;
+    used.add(name);
+    collName.set(k, name);
+  }
+  const made = new Map<string | null, Coll>();
+  const collOf = (k: string | null) => (): Coll => {
+    let c = made.get(k);
+    if (!c) { c = g.coll(collName.get(k) ?? base, k === null ? [] : modesOf.get(k) ?? []); made.set(k, c); }
+    return c;
+  };
+  /** Said when a list sets more than one value: the cascade's pick is seeded. */
+  const noteRepeats = (n: string, list: readonly At[], where: string): void => {
+    const best = pick(list);
+    if (best && list.some((a) => a.d.value !== best.d.value)) g.part(n, "it is set " + list.length + " times in " + where + " with different values; the one the cascade picks (line " + best.d.line + ") is seeded");
+  };
+  const NAME_BAD = /[.{}]/;
+  /** A value's kind for the check that every mode holds the same one (a px value and a bare number are both numbers). */
+  const kindOf = (t: string): string => (t === "dimension" ? "number" : t);
+  const plan: Array<{ t: RawToken; k: string | null; values: ModeValue[] }> = [];
+  for (const n of byName.values()) {
+    for (const where of new Set(n.skipped.map((d) => d.skipped ?? "?"))) g.part(n.name, "it is set under " + where + ", which is not read (:root, html, @theme and the theme selectors are)", true);
+    if (!n.root.length && !n.axes.size) { g.known.add(n.name); continue; }
+    if (!n.name.trim()) { g.unmapped.push({ token: n.name, reason: "a token needs a name ('--' alone)" }); continue; }
+    if (NAME_BAD.test(n.name)) { g.unmapped.push({ token: n.name, reason: "a name with '.', '{' or '}' (no alias could name it, and Figma refuses it)" }); g.known.add(n.name); continue; }
+    const k = axisOf.get(n.name) ?? null;
+    const rootMode = k === null ? undefined : rootModeOf.get(k);
+    const own = (m: string): At[] => n.axes.get(k ?? "")?.get(m) ?? [];
+    // Each mode's value is what the cascade gives on an element in that mode: the base's declarations and the mode's.
+    const modes = k === null ? [null] : modesOf.get(k) ?? [];
+    if (k === null || rootMode === undefined) { const ax = baseNamed.get(n.name); noteRepeats(n.name, ax === undefined ? n.root : asNamed(n.root, ax), ":root"); }
+    // The base's pick, once (on an element in the default mode a base declaration has the specificity its list
+    // gives that mode).
+    const rootBest = pick(n.root);
+    const perMode = modes.map((m) => {
+      if (m === null) { const ax = baseNamed.get(n.name); return { mode: null, at: ax === undefined ? rootBest : pick(asNamed(n.root, ax)) }; }
+      const mine = own(m);
+      const shown = m;
+      let rootWin = rootBest;
+      if (m === rootMode && k !== null) {
+        const asMode = asNamed(n.root, k);
+        noteRepeats(n.name, [...asMode, ...mine], "its default mode '" + shown + "'");
+        rootWin = pick(asMode);
+      } else noteRepeats(n.name, mine, "mode '" + shown + "'");
+      const mineBest = pick(mine);
+      const at = pick([...(rootWin ? [rootWin] : []), ...(mineBest ? [mineBest] : [])]);
+      // A bare `.dark` is read as on the root element, where the base's declaration wins here; on an element inside
+      // the root, the mode's own declaration is that element's, and wins.
+      // An element inside the root with the mode's class: only the bare selectors match it, at their own specificity.
+      const bareBest = pick(mine.filter((a) => a.bareSpec > 0).map((a) => ({ ...a, spec: a.bareSpec })));
+      if (at !== undefined && at === rootWin && bareBest && !sameValue(bareBest, at)) g.part(n.name, "in mode '" + shown + "': on the root element its base value (line " + at.d.line + ") wins and is seeded; where the mode's selector is on an element inside the root, that element takes its own (line " + bareBest.d.line + ")");
+      return { mode: shown, at };
+    });
+    const missing = perMode.find((p) => p.at === undefined);
+    if (missing) {
+      g.unmapped.push({ token: n.name, reason: "it has no value in mode '" + String(missing.mode) + "': it is not set in :root, only under " + axisLabel(k ?? "") + " (" + [...(n.axes.get(k ?? "")?.keys() ?? [])].map((m) => "'" + m + "'").join(", ") + ")" });
+      g.known.add(n.name);
+      continue;
+    }
+    const values: ModeValue[] = [];
+    const types: Array<{ type: string; mode: string | null }> = [];
+    let bad: string | null = null;
+    for (const p of perMode) {
+      const v = valueOf(p.at?.d.value ?? "");
+      const at = p.mode !== null && modes.length > 1 ? "in mode '" + p.mode + "': " : "";
+      if ("bad" in v) { bad = at + v.bad; break; }
+      const mode = p.mode !== null ? { mode: p.mode } : {};
+      if ("alias" in v) {
+        if (NAME_BAD.test(v.alias) || !v.alias.trim()) { bad = at + "its var() names '--" + v.alias + "', which is not seeded (a name with '.', '{' or '}')"; break; }
+        values.push({ value: "{" + v.alias + "}", opacity: undefined, ...mode });
+      } else {
+        if (v.type === "string" && typeof v.value === "string" && ALIAS_RE.test(v.value.trim())) { bad = at + "a string that reads as a {reference}: " + cssExcerpt(v.value); break; }
+        types.push({ type: v.type, mode: p.mode });
+        values.push({ value: v.value, opacity: undefined, ...mode });
+      }
+      if (v.note !== undefined) g.part(n.name, at + v.note);
+    }
+    // Every mode holds one kind of value: a string in one mode and a colour in another is not one variable.
+    const firstType = types[0];
+    const other = firstType ? types.find((x) => kindOf(x.type) !== kindOf(firstType.type)) : undefined;
+    if (bad === null && firstType && other) bad = "its modes hold different kinds of value: '" + String(firstType.mode) + "' a " + firstType.type + ", '" + String(other.mode) + "' a " + other.type;
+    if (bad !== null) { g.unmapped.push({ token: n.name, reason: bad }); g.known.add(n.name); continue; }
+    const type = !firstType ? null : types.some((x) => x.type === "dimension") ? "dimension" : firstType.type;
+    const first = values[0];
+    const t: RawToken = { name: n.name, type, value: first ? first.value : undefined, ext: null };
+    g.raw.set(n.name, t);
+    plan.push({ t, k, values });
+  }
+  // A token that is only aliases round a loop (in its first mode) is said as a loop (Gather.add would say it has no
+  // type). One walk over the alias graph: each name is visited once, and a loop's note names at most 10 of it.
+  const loopOf = new Map<string, string | null>();
+  for (const p of plan) {
+    if (p.t.type !== null || loopOf.has(p.t.name)) continue;
+    const path: string[] = [];
+    const onPath = new Map<string, number>();
+    let cur: string | null = p.t.name;
+    while (cur !== null && !loopOf.has(cur) && !onPath.has(cur)) {
+      onPath.set(cur, path.length);
+      path.push(cur);
+      const tok = g.raw.get(cur);
+      cur = tok && tok.type === null ? aliasName(tok.value) : null;
+    }
+    // The names before the loop (or before a name already known to be in one) alias a token that is not seeded.
+    let lead = path.length;
+    if (cur !== null && onPath.has(cur)) {
+      lead = onPath.get(cur) ?? 0;
+      const ring = path.slice(lead);
+      const verdict = loopNote(ring);
+      for (const x of ring) loopOf.set(x, verdict);
+    }
+    const intoLoop = cur !== null && loopOf.get(cur) !== null && loopOf.get(cur) !== undefined;
+    for (let i = 0; i < lead; i++) {
+      const x = path[i] ?? "", next = path[i + 1] ?? cur ?? "";
+      loopOf.set(x, intoLoop ? "its alias {" + next.split("/").join(".") + "} names a token that is not seeded" : null);
+    }
+  }
+  for (const p of plan) {
+    const loop = loopOf.get(p.t.name);
+    if (loop) { g.unmapped.push({ token: p.t.name, reason: loop }); continue; }
+    g.add(p.t, collOf(p.k), p.values);
   }
   return finish(g, source);
 }
