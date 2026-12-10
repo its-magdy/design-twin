@@ -115,8 +115,10 @@ by its 8-bit RGBA, a number within 0.01. A variable or style is named by its nam
 and the batch (so `seedTokens` and the capture land in one call, and the same batch sent again names each one as the
 first send did: a keyed re-send is unchanged), else by its id. Several equal: those whose scopes leave the field out go, then
 those whose name has no word for the field (when one has), then a variable another candidate aliases; still several,
-the value stays raw and the reply lists it (decision 15). Sizes, opacity, stroke weights and pictures are not bound, nor
-is a paint style (a tree spec has no fill style; a follow-up). The bound refs resolve through the same resolver as any
+the value stays raw and the reply lists it (decision 15). A node's one solid colour (or its one stroke colour) that no
+variable equals binds to the one local paint style of exactly one visible solid paint equal to it (`styles.fill` /
+`styles.stroke`, #237); a style with an image, gradient or video paint, or several paints, is never a candidate. Sizes,
+opacity, stroke weights, pictures and effects are not bound. The bound refs resolve through the same resolver as any
 written by hand, so the batch stays all or nothing and one undo step. The reply's `bind: {bound, instanced, unbound,
 ambiguous?}` replaces `unbound` (decision 20); a dry run a plugin answers carries the same counts.
 

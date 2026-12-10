@@ -37,7 +37,7 @@ at most 45 s; if they have not answered by then it returns `{pending: true, tick
 
 | `op` | Required | Optional |
 |---|---|---|
-| `createTree` | `tree` (a spec, below) or `treeFile` (a path to the same spec as JSON) | `page` (a page's exact name or id; the current page by default), `section` (a section's exact name or id on that page), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name, [below](#pages-and-sections)), `bind` (`true`: bind raw values to the file's variables and text styles, [below](#binding-to-the-file)) |
+| `createTree` | `tree` (a spec, below) or `treeFile` (a path to the same spec as JSON) | `page` (a page's exact name or id; the current page by default), `section` (a section's exact name or id on that page), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name, [below](#pages-and-sections)), `bind` (`true`: bind raw values to the file's variables, text styles and paint styles, [below](#binding-to-the-file)) |
 | `patch` | `nodeId`, `set` (the fields to change) | — |
 | `patchWhere` | `where` (the rule: any of `text`, `fill`, `variable`, `instanceOf`, `name`), `set` (as a patch's) | `scope` (`"selection"`, `"page"` (the default), `"file"`, or page names), `token` (from its dry run; needed over 25 matches) |
 | `setVariable` | `variable` (a local variable's exact name, key or id), and `values` (mode name or modeId → value) or `value` (a one-mode collection) | — |
@@ -188,6 +188,7 @@ held to it): there Figma refuses a fourth, and the batch is put back.
 | `fills[].tokens.color` | a colour variable for that paint (the raw `color` may then be left out) |
 | `tokens` | a number variable per field: `itemSpacing`, `counterAxisSpacing`, `paddingTop`/`Right`/`Bottom`/`Left`, `topLeftRadius`/`topRightRadius`/`bottomRightRadius`/`bottomLeftRadius`, `width`, `height`, `minWidth`/`maxWidth`/`minHeight`/`maxHeight`, `strokeWeight`, `strokeTopWeight`/`Right`/`Bottom`/`Left`, `opacity`; and `fills` / `strokes` (colour variables, one per paint) |
 | `styles.text` on a TEXT | a text style; the `font` fields it sets are then accepted and not set (a warning) |
+| `styles.fill` / `styles.stroke` on a FRAME or TEXT | a paint style for its fills / its strokes: the style's paints replace the node's own `fills` / `strokes.colors` (which may stay beside it, and are not counted as raw) |
 
 - Each name is exact (case-sensitive) or a key or id. A library variable is found by name; a library component or text
   style only by its key. An item from a library is imported when the batch applies — itself a write, run only after
@@ -326,9 +327,13 @@ anything resolves, then builds the bound spec as if it had been written so:
   (one number: all four corners) — to a colour or number variable; a text's font to a text style whose family, style,
   size, line height, letter spacing, case and decoration all equal it and which sets no paragraph indent, paragraph or
   list spacing, leading trim or variable-font axis value (the fields the style sets are then dropped from
-  `font`). Not bound: sizes, opacity, stroke weights, pictures, a paint with its own `opacity`, anything inside a copy
-  or an instance — nor a paint style (a spec has no fill style), nor a variable or style a `setVariable` / `setStyle` of
-  the batch changes (or a variable aliasing one; and while the batch changes a variable, no text style bound to one).
+  `font`). A node's one solid paint (or a text's `font.color`), or its one stroke colour, that NO variable equals binds
+  to the one local paint style equal to it (`styles.fill` / `styles.stroke`): a variable always wins, and only a style
+  of exactly one visible, normal-blend solid paint with no variable on it is a candidate (one with an image, gradient
+  or video paint, or several paints, never is). Not bound: sizes, opacity, stroke weights, pictures, a paint with its
+  own `opacity`, effects (a spec writes none), anything inside a copy or an instance — nor a variable or style a
+  `setVariable` / `setStyle` of the batch changes (or a variable aliasing one; and while the batch changes a variable,
+  no text style bound to one), nor a paint style a `createStyles` of the batch makes or changes.
 - **Equal.** A colour by its 8-bit RGBA (the read's hex), a number within 0.01. A variable's value is the one in its
   collection's default mode, through its aliases (a broken or looping chain has none). A variable or style is named by
   its name when nothing else in the file or the batch has that name, else (the file's) by its id; one a create table
@@ -338,7 +343,7 @@ anything resolves, then builds the bound spec as if it had been written so:
 - **Several equal.** In order: drop a variable whose `scopes` leave the field out; keep those whose name has a word for
   the field (fill: bg, background, surface, fill; text: text, fg, foreground, content; stroke: border, stroke, outline,
   divider; spacing: space, spacing, gap, padding, inset, gutter; radius: radius, radii, round, corner) when any has; drop
-  one another candidate aliases (the semantic name over the primitive). Still several, or several text styles: the
+  one another candidate aliases (the semantic name over the primitive). Still several, or several text or paint styles: the
   value stays raw and is listed in `bind.ambiguous` — never guessed.
 - A keyed re-send binds the same way, so only a real change shows; the batch is one Undo step as any `createTree` is.
   A dry run a plugin answers carries the same `bind` counts on the step; with no plugin, binding is the file's to
@@ -385,7 +390,7 @@ rule for that field.
 |---|---|
 | `name`, `hidden` | `hidden: true` hides, `false` shows |
 | `opacity` | 0–1 |
-| `text`, `styles` | a TEXT's characters; `{text: style}` |
+| `text`, `styles` | a TEXT's characters; `{text: style}`; `{fill: style}` / `{stroke: style}`: a paint style for the node's fills / strokes (set over the paints the patch sets) |
 | `runs` | a TEXT's characters in styled runs, as in a tree spec: the whole text is replaced (each run over the formatting of its first character as it is now, or over its text style — a run with a `font` sets its letter spacing, case and decoration whole; a link or list a run leaves out is cleared) |
 | `autoResize` | `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | replaces the paints (`[]` for none); paints as in a tree spec |

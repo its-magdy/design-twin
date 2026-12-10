@@ -98,7 +98,11 @@ function unfit(node: SceneNode, set: PatchSet): { kind: string[]; state: string[
   const say = (list: string[]) => (field: string, m: string): void => { list.push("set." + field + ": " + m); };
   const fixed = say(kind), now = say(state);
   const what = "'" + node.name + "' is a " + node.type;
-  for (const f of ["text", "runs", "styles", "autoResize"] as const) if (set[f] !== undefined && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
+  for (const f of ["text", "runs", "autoResize"] as const) if (set[f] !== undefined && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
+  const styles = set.styles;
+  if (styles && styles.text !== undefined && node.type !== "TEXT") fixed("styles.text", "only on a TEXT node; " + what);
+  if (styles && styles.fill !== undefined && !has(node, "setFillStyleIdAsync")) fixed("styles.fill", what + ", which has no fills");
+  if (styles && styles.stroke !== undefined && !has(node, "setStrokeStyleIdAsync")) fixed("styles.stroke", what + ", which has no strokes");
   if (set.props !== undefined && node.type !== "INSTANCE") fixed("props", "only on an INSTANCE node; " + what);
   if (set.fills !== undefined && !has(node, "fills")) fixed("fills", what + ", which has no fills");
   if (set.strokes !== undefined) {
@@ -315,7 +319,7 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
   }
   if (gone()) return null;
   if (misfits.length) return null;
-  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map() }, bound, ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
+  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), components: new Map() }, bound, ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------- keeping and putting back
@@ -602,12 +606,13 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   // to them is kept run by run.
   const textRuns = n.type === "TEXT" && (set.text !== undefined || set.runs !== undefined || set.styles !== undefined || set.fills !== undefined || tok.fills !== undefined);
   const notMixed = ([, v]: [string, unknown]): boolean => v !== figma.mixed;
-  if ((set.fills !== undefined || tok.fills !== undefined) && !textRuns) {
+  const paintStyle = (k: "fill" | "stroke"): boolean => set.styles !== undefined && set.styles[k] !== undefined;
+  if ((set.fills !== undefined || tok.fills !== undefined || paintStyle("fill")) && !textRuns) {
     plain.push(...keep(n, ["fills"]).filter(notMixed));
     const link = keepStyleLink(n, "fillStyleId");
     if (link) links.push(link);
   }
-  if (set.strokes !== undefined || tok.strokes !== undefined || tok.strokeWeight !== undefined || tok.strokeTopWeight !== undefined || tok.strokeRightWeight !== undefined ||
+  if (set.strokes !== undefined || tok.strokes !== undefined || paintStyle("stroke") || tok.strokeWeight !== undefined || tok.strokeTopWeight !== undefined || tok.strokeRightWeight !== undefined ||
     tok.strokeBottomWeight !== undefined || tok.strokeLeftWeight !== undefined) {
     plain.push(...keep(n, STROKE_PROPS).filter(notMixed));
     const link = keepStyleLink(n, "strokeStyleId");
@@ -749,6 +754,16 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
       }
       if (st.align) n.strokeAlign = st.align === "inside" ? "INSIDE" : st.align === "outside" ? "OUTSIDE" : "CENTER";
     }
+  }
+  // A paint style over the paints just set (setting raw paints detaches one).
+  for (const k of ["fill", "stroke"] as const) {
+    const ref = set.styles && set.styles[k];
+    if (ref === undefined) continue;
+    const style = t.refs.paintStyles.get(ref);
+    if (!style) throw new Error("paint style '" + ref + "' was not resolved before the batch ran");
+    if (k === "fill" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(style.id);
+    else if (k === "stroke" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(style.id);
+    consent();
   }
   if (n.type === "TEXT") {
     const styleRef = set.styles && set.styles.text;

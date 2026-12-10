@@ -2026,8 +2026,8 @@
   var SVG_TOKENS = ["opacity", "color"];
   var STYLE_RULES = {
     text: ref,
-    fill: refuse("bind the paint to a colour variable instead: `fills[].tokens.color`"),
-    stroke: refuse("bind the strokes to colour variables instead: `tokens.strokes`"),
+    fill: ref,
+    stroke: ref,
     effect: refuse("effects cannot be written yet"),
     grid: refuse("layout grids cannot be written yet")
   };
@@ -2227,19 +2227,20 @@
   function unboundOf(n, kind) {
     const t = isObj4(n.tokens) ? n.tokens : {};
     const has2 = (k) => t[k] !== void 0;
+    const paintStyled = (k) => isObj4(n.styles) && n.styles[k] !== void 0;
     let c = 0;
-    if (Array.isArray(n.fills)) {
+    if (Array.isArray(n.fills) && !paintStyled("fill")) {
       for (const p of n.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
     }
     if (kind === "SVG") return has2("color") ? 0 : 1;
     if (kind === "TEXT") {
       const styled = isObj4(n.styles) && n.styles.text !== void 0;
       if (!styled) c++;
-      if (n.fills === void 0 && !has2("fills") && isObj4(n.font) && n.font.color !== void 0) c++;
+      if (n.fills === void 0 && !has2("fills") && !paintStyled("fill") && isObj4(n.font) && n.font.color !== void 0) c++;
     }
     const st = isObj4(n.strokes) ? n.strokes : null;
     if (st) {
-      if (Array.isArray(st.colors) && !has2("strokes")) c += st.colors.length;
+      if (Array.isArray(st.colors) && !has2("strokes") && !paintStyled("stroke")) c += st.colors.length;
       if (st.weight !== void 0 && !has2("strokeWeight")) c++;
       if (isObj4(st.weights)) {
         for (const [side2, field] of STROKE_SIDES) if (st.weights[side2] !== void 0 && !has2(field)) c++;
@@ -2371,7 +2372,7 @@
   }
   function checkTreeWith(spec, patch) {
     const problems = [];
-    const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
+    const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [], paintStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
     const ex = expandTree(spec, MAX_TREE_NODES);
     if (ex.problems.length) return { problems: ex.problems, summary, expanded: null, labels: ex.labels };
     summary.warnings.push(...ex.warnings);
@@ -2440,6 +2441,7 @@
       for (const r of self ? [self, ...edits] : edits) {
         for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
         for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
+        for (const t of r.summary.refs.paintStyles) addRef(summary.refs.paintStyles, t);
         summary.unbound += r.summary.unbound;
         summary.warnings.push(...r.summary.warnings);
       }
@@ -2609,6 +2611,9 @@
         if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
         if (isCompRoot) for (const c of propDefComponents(n)) addRef(summary.refs.components, c);
         if (styled && isObj4(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
+        if (isObj4(n.styles)) {
+          for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
+        }
         if (Array.isArray(n.fills)) {
           for (const p of n.fills) if (isObj4(p) && isObj4(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
         }
@@ -2699,12 +2704,13 @@
     if (spec.key !== void 0) parts.push("key '" + spec.key + "': when the file already holds this key's earlier result, that result is updated in place instead (same ids, only the fields that differ from the spec sent last time) and the reply lists only what changed");
     if (s.handles.length) parts.push("ids come back for " + quoteList(s.handles));
     if (s.fonts.length) parts.push("fonts " + quoteList(s.fonts.map((f) => f.family + " " + f.weight)));
-    const { components: components2, variables, textStyles } = s.refs;
+    const { components: components2, variables, textStyles, paintStyles } = s.refs;
     if (components2.length) parts.push("components " + quoteList(components2));
     if (variables.length) parts.push("variables " + quoteList(variables));
     if (textStyles.length) parts.push("text styles " + quoteList(textStyles));
+    if (paintStyles.length) parts.push("paint styles " + quoteList(paintStyles));
     if (s.unbound) parts.push(plural6(s.unbound, "raw value") + " left unbound");
-    const checked = (components2.length + variables.length + textStyles.length ? (p.section !== void 0 ? "the page, its section, fonts and names" : "the page, fonts and names") + " are checked against the file when applied (a library item is imported only then)" : (p.section !== void 0 ? "the page, its section and fonts" : "the page and fonts") + " are checked against the file when applied") + (s.clones ? "; so are the nodes copied and the layers their edits name" : "");
+    const checked = (components2.length + variables.length + textStyles.length + paintStyles.length ? (p.section !== void 0 ? "the page, its section, fonts and names" : "the page, fonts and names") + " are checked against the file when applied (a library item is imported only then)" : (p.section !== void 0 ? "the page, its section and fonts" : "the page and fonts") + " are checked against the file when applied") + (s.clones ? "; so are the nodes copied and the layers their edits name" : "");
     return parts.join("; ") + " \u2014 " + checked + ", and nothing lands unless all of it does";
   }
 
@@ -2803,7 +2809,7 @@
     return r !== void 0 && !isRefuse(r);
   });
   function checkPatch(set, path = "set") {
-    const summary = { fields: [], refs: { variables: [], textStyles: [] }, unbound: 0, warnings: [] };
+    const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [] }, unbound: 0, warnings: [] };
     if (!isObj4(set)) return { problems: [path + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
     const problems = [];
     const say2 = (m) => {
@@ -2867,7 +2873,11 @@
       for (const p of set.fills) if (isObj4(p) && isObj4(p.tokens)) add(summary.refs.variables, p.tokens.color);
     }
     for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
-    if (isObj4(set.styles)) add(summary.refs.textStyles, set.styles.text);
+    if (isObj4(set.styles)) {
+      add(summary.refs.textStyles, set.styles.text);
+      add(summary.refs.paintStyles, set.styles.fill);
+      add(summary.refs.paintStyles, set.styles.stroke);
+    }
     summary.unbound = unboundOf2(set, t);
     if (Array.isArray(set.runs)) {
       const r = runSummary(set.runs, void 0, isObj4(set.styles) && set.styles.text !== void 0);
@@ -2881,13 +2891,14 @@
   }
   function unboundOf2(set, t) {
     const has2 = (k) => t[k] !== void 0 && t[k] !== null;
+    const paintStyled = (k) => isObj4(set.styles) && set.styles[k] !== void 0;
     let c = 0;
-    if (Array.isArray(set.fills)) {
+    if (Array.isArray(set.fills) && !paintStyled("fill")) {
       for (const p of set.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
     }
     const st = isObj4(set.strokes) ? set.strokes : null;
     if (st) {
-      if (Array.isArray(st.colors) && !has2("strokes")) c += st.colors.length;
+      if (Array.isArray(st.colors) && !has2("strokes") && !paintStyled("stroke")) c += st.colors.length;
       if (st.weight !== void 0 && !has2("strokeWeight")) c++;
       if (isObj4(st.weights)) {
         for (const [side2, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side2] !== void 0 && !has2(f)) c++;
@@ -3792,7 +3803,7 @@
     const r = checkRule({ ...o }, `ops[${index}]`);
     const { problems, summary } = checkPatch(o.set);
     if (r.problems.length || !r.rule || problems.length || !isPatchSet(o.set)) return { ...base, invalid: [...r.problems, ...problems].join("\n") };
-    const sets = "sets " + summary.fields.join(", ") + (summary.refs.variables.length ? "; variables " + summary.refs.variables.map((v) => "'" + v + "'").join(", ") : "") + (summary.refs.textStyles.length ? "; text styles " + summary.refs.textStyles.map((v) => "'" + v + "'").join(", ") : "");
+    const sets = "sets " + summary.fields.join(", ") + (summary.refs.variables.length ? "; variables " + summary.refs.variables.map((v) => "'" + v + "'").join(", ") : "") + (summary.refs.textStyles.length ? "; text styles " + summary.refs.textStyles.map((v) => "'" + v + "'").join(", ") : "") + (summary.refs.paintStyles.length ? "; paint styles " + summary.refs.paintStyles.map((v) => "'" + v + "'").join(", ") : "");
     return {
       ...base,
       fields: patchRows(o.set, summary),
@@ -7782,13 +7793,14 @@
     }
     if (kind === "TEXT") {
       for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
-      if (changed.indexOf("styles") >= 0 && !(b.styles && b.styles.text !== void 0)) return "its text style was dropped";
+      if (styleOf(a, "text") !== void 0 && styleOf(b, "text") === void 0) return "its text style was dropped";
       if ((runsOf(a) || runsOf(b)) && ["styles", "fills", "tokens"].some((f) => changed.indexOf(f) >= 0)) return "the text style or paint of a text with runs changed";
       if (changed.indexOf("strokes") >= 0 && a.strokes && a.strokes.align !== void 0 && !(b.strokes && b.strokes.align !== void 0)) return "its stroke alignment was dropped";
     }
     return null;
   }
   var SIDES2 = ["top", "right", "bottom", "left"];
+  var styleOf = (s, k) => s.styles ? s.styles[k] : void 0;
   function translate(kind, a, b, changed) {
     const set = {};
     const tokens = {};
@@ -7816,10 +7828,9 @@
       set.text = b.text;
       touch("text");
     }
-    if (has2("styles") && b.styles && b.styles.text !== void 0) {
-      set.styles = { text: b.styles.text };
-      touch("styles");
-    }
+    const styles = {};
+    const bText = styleOf(b, "text");
+    if (bText !== void 0 && bText !== styleOf(a, "text")) styles.text = bText;
     if (has2("props") && b.props) {
       set.props = valueProps(b.props);
       touch("props");
@@ -7863,13 +7874,16 @@
       set[axis] = m !== void 0 ? m : "fixed";
       touch(axis);
     }
-    if (kind !== "INSTANCE" && (has2("fills") || !same(at3.fills, bt.fills))) {
+    const bFill = styleOf(b, "fill");
+    if (kind !== "INSTANCE" && (has2("fills") || !same(at3.fills, bt.fills) || bFill !== styleOf(a, "fill"))) {
       if (b.fills) set.fills = b.fills;
       else if (bt.fills !== void 0) tokens.fills = bt.fills;
       else set.fills = kind === "TEXT" ? [{ type: "solid", color: b.font && b.font.color !== void 0 ? b.font.color : "#000000" }] : [];
+      if (bFill !== void 0) styles.fill = bFill;
       touch("fills");
     }
-    if (kind !== "INSTANCE" && (has2("strokes") || !same(at3.strokes, bt.strokes))) {
+    const bStroke = styleOf(b, "stroke");
+    if (kind !== "INSTANCE" && (has2("strokes") || !same(at3.strokes, bt.strokes) || bStroke !== styleOf(a, "stroke"))) {
       const sa = a.strokes || {};
       const sb = b.strokes || {};
       const st = {};
@@ -7891,7 +7905,12 @@
       if (sb.align !== void 0) st.align = sb.align;
       else if (sa.align !== void 0) st.align = "inside";
       if (Object.keys(st).length) set.strokes = st;
+      if (bStroke !== void 0) styles.stroke = bStroke;
       touch("strokes");
+    }
+    if (Object.keys(styles).length) {
+      set.styles = styles;
+      touch("styles");
     }
     const numberChanged = NUMBER_TOKEN_FIELDS.filter((k) => at3[k] !== bt[k]);
     if (numberChanged.length) touch("tokens");
@@ -8157,7 +8176,7 @@
   }
 
   // src/tree-refs.ts
-  var noRefs = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
+  var noRefs = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
   var isKey = (ref2) => /^[0-9a-f]{40}$/i.test(ref2);
   function usesOf(index, s, at3, out, labels) {
     const kind = nodeKind(s);
@@ -8178,6 +8197,7 @@
     }
     if (kind === "TEXT" && s.styles && s.styles.text !== void 0) out.push({ index, op, path: path + ".styles.text", kind: "textStyle", ref: s.styles.text });
     if (kind === "TEXT" && s.runs) out.push(...runUses(index, op, path, s.runs));
+    out.push(...paintStyleUses(index, op, path, s.styles));
     (s.fills || []).forEach((f, i) => {
       if (f.type !== "image" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" });
     });
@@ -8197,6 +8217,14 @@
     const uses = [];
     for (const [index, { spec, labels }] of specs) usesOf(index, spec, "tree", uses, labels);
     return uses;
+  }
+  function paintStyleUses(index, op, path, styles) {
+    const out = [];
+    for (const k of ["fill", "stroke"]) {
+      const ref2 = styles && styles[k];
+      if (ref2 !== void 0) out.push({ index, op, path: path + ".styles." + k, kind: "paintStyle", ref: ref2 });
+    }
+    return out;
   }
   function runUses(index, op, path, runs) {
     const out = [];
@@ -8225,6 +8253,7 @@
       names.forEach((ref2, i) => out.push({ index, op, path: "set.tokens." + k + (names.length > 1 ? "[" + i + "]" : ""), kind: "variable", ref: ref2, type }));
     }
     if (set.styles && set.styles.text !== void 0) out.push({ index, op, path: "set.styles.text", kind: "textStyle", ref: set.styles.text });
+    out.push(...paintStyleUses(index, op, "set", set.styles));
     if (set.runs) out.push(...runUses(index, op, "set", set.runs));
     return out;
   }
@@ -8257,7 +8286,7 @@
     const bad = report.bad;
     const imported = [];
     for (const u of uses) {
-      const f = u.kind === "component" && (u.suggestion || u.swapDefault) ? await lookup(u.kind, (u.swapDefault ? "default" : "suggest") + "\0" + u.ref, () => file.swapDef(u.ref, u.swapDefault === true)) : u.kind === "component" ? await lookup(u.kind, u.ref, () => file.component(u.ref)) : u.kind === "variable" ? await lookup(u.kind, u.ref, () => file.variable(u.ref)) : await lookup(u.kind, u.ref, () => file.textStyle(u.ref));
+      const f = u.kind === "component" && (u.suggestion || u.swapDefault) ? await lookup(u.kind, (u.swapDefault ? "default" : "suggest") + "\0" + u.ref, () => file.swapDef(u.ref, u.swapDefault === true)) : u.kind === "component" ? await lookup(u.kind, u.ref, () => file.component(u.ref)) : u.kind === "variable" ? await lookup(u.kind, u.ref, () => file.variable(u.ref)) : await lookup(u.kind, u.ref, () => file.style(u.ref, u.kind === "paintStyle" ? "PAINT" : "TEXT"));
       if ("error" in f) {
         bad(u, f.error);
         continue;
@@ -8331,7 +8360,7 @@
     };
   }
   function importFailed(u, e) {
-    const what = u.kind === "component" ? "component" : u.kind === "variable" ? "variable" : "text style";
+    const what = u.kind === "component" ? "component" : u.kind === "variable" ? "variable" : u.kind === "paintStyle" ? "paint style" : "text style";
     return "no " + what + " in this file or an enabled library has the key '" + u.ref + "'" + (e instanceof Error && e.message ? " (" + e.message + ")" : "");
   }
   var typeMismatch = (u, actual) => "variable '" + u.ref + "' holds a " + actual.toLowerCase() + ", and this field takes a " + (u.type || "").toLowerCase() + " variable";
@@ -8349,6 +8378,12 @@
       const err = await loadFont(font);
       if (err) return "text style '" + st.name + "': its " + err;
       refs2.textStyles.set(u.ref, st);
+      return null;
+    }
+    if (u.kind === "paintStyle") {
+      const st = item;
+      if (st.type !== "PAINT") return "'" + u.ref + "' is a " + st.type.toLowerCase() + " style, not a paint style";
+      refs2.paintStyles.set(u.ref, st);
       return null;
     }
     const c = item;
@@ -8478,6 +8513,7 @@
     let components2 = null;
     let variables = null;
     let styles = null;
+    let paints3 = null;
     let library = null;
     const libraryTypes = /* @__PURE__ */ new Map();
     const allComponents = () => {
@@ -8597,9 +8633,16 @@
         const near4 = nearestNames(ref2, [...locals.map((v) => v.name), ...(await libraryVariables()).map((v) => v.name)]);
         return none("variable", ref2, near4, "in this file or an enabled library");
       },
-      async textStyle(ref2) {
-        if (!styles) styles = figma.getLocalTextStylesAsync();
-        const locals = await styles;
+      async style(ref2, type) {
+        const what = type === "TEXT" ? "text style" : "paint style";
+        let locals;
+        if (type === "TEXT") {
+          if (!styles) styles = figma.getLocalTextStylesAsync();
+          locals = await styles;
+        } else {
+          if (!paints3) paints3 = figma.getLocalPaintStylesAsync();
+          locals = await paints3;
+        }
         const exact = locals.filter((st) => st.id === ref2 || st.key === ref2);
         const first2 = exact[0];
         if (first2 && exact.length === 1) return { ok: first2 };
@@ -8612,11 +8655,11 @@
         if (byId) return { ok: byId };
         if (isKey(ref2)) return { later: () => figma.importStyleByKeyAsync(ref2) };
         const m = matchByName(ref2, locals, (st) => st.name);
-        const planned = plannedStyles(ref2, "TEXT");
-        if (planned.length) return later("text style", ref2, planned, m.kind === "one" ? 1 : m.kind === "many" ? m.matches.length : 0, libraryTypes);
+        const planned = plannedStyles(ref2, type);
+        if (planned.length) return later(what, ref2, planned, m.kind === "one" ? 1 : m.kind === "many" ? m.matches.length : 0, libraryTypes);
         if (m.kind === "one") return { ok: m.item };
-        if (m.kind === "many") return ambiguous("text style", ref2, m.matches);
-        return none("text style", ref2, m.candidates, "in this file (a library style is named by its key)");
+        if (m.kind === "many") return ambiguous(what, ref2, m.matches);
+        return none(what, ref2, m.candidates, "in this file (a library style is named by its key)");
       }
     };
   }
@@ -8909,7 +8952,11 @@
     };
     const fixed = say2(kind), now = say2(state);
     const what = "'" + node.name + "' is a " + node.type;
-    for (const f of ["text", "runs", "styles", "autoResize"]) if (set[f] !== void 0 && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
+    for (const f of ["text", "runs", "autoResize"]) if (set[f] !== void 0 && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
+    const styles = set.styles;
+    if (styles && styles.text !== void 0 && node.type !== "TEXT") fixed("styles.text", "only on a TEXT node; " + what);
+    if (styles && styles.fill !== void 0 && !has(node, "setFillStyleIdAsync")) fixed("styles.fill", what + ", which has no fills");
+    if (styles && styles.stroke !== void 0 && !has(node, "setStrokeStyleIdAsync")) fixed("styles.stroke", what + ", which has no strokes");
     if (set.props !== void 0 && node.type !== "INSTANCE") fixed("props", "only on an INSTANCE node; " + what);
     if (set.fills !== void 0 && !has(node, "fills")) fixed("fills", what + ", which has no fills");
     if (set.strokes !== void 0) {
@@ -9137,7 +9184,7 @@
     }
     if (gone()) return null;
     if (misfits.length) return null;
-    return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...fontsLater && node.type === "TEXT" ? { fontsLater: true } : {} };
+    return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...fontsLater && node.type === "TEXT" ? { fontsLater: true } : {} };
   }
   function canonical3(v) {
     if (v === void 0) return "undefined";
@@ -9432,12 +9479,13 @@
     const links = [];
     const textRuns = n.type === "TEXT" && (set.text !== void 0 || set.runs !== void 0 || set.styles !== void 0 || set.fills !== void 0 || tok.fills !== void 0);
     const notMixed = ([, v]) => v !== figma.mixed;
-    if ((set.fills !== void 0 || tok.fills !== void 0) && !textRuns) {
+    const paintStyle = (k) => set.styles !== void 0 && set.styles[k] !== void 0;
+    if ((set.fills !== void 0 || tok.fills !== void 0 || paintStyle("fill")) && !textRuns) {
       plain2.push(...keep(n, ["fills"]).filter(notMixed));
       const link = keepStyleLink(n, "fillStyleId");
       if (link) links.push(link);
     }
-    if (set.strokes !== void 0 || tok.strokes !== void 0 || tok.strokeWeight !== void 0 || tok.strokeTopWeight !== void 0 || tok.strokeRightWeight !== void 0 || tok.strokeBottomWeight !== void 0 || tok.strokeLeftWeight !== void 0) {
+    if (set.strokes !== void 0 || tok.strokes !== void 0 || paintStyle("stroke") || tok.strokeWeight !== void 0 || tok.strokeTopWeight !== void 0 || tok.strokeRightWeight !== void 0 || tok.strokeBottomWeight !== void 0 || tok.strokeLeftWeight !== void 0) {
       plain2.push(...keep(n, STROKE_PROPS).filter(notMixed));
       const link = keepStyleLink(n, "strokeStyleId");
       if (link) links.push(link);
@@ -9573,6 +9621,15 @@
         }
         if (st.align) n.strokeAlign = st.align === "inside" ? "INSIDE" : st.align === "outside" ? "OUTSIDE" : "CENTER";
       }
+    }
+    for (const k of ["fill", "stroke"]) {
+      const ref2 = set.styles && set.styles[k];
+      if (ref2 === void 0) continue;
+      const style = t.refs.paintStyles.get(ref2);
+      if (!style) throw new Error("paint style '" + ref2 + "' was not resolved before the batch ran");
+      if (k === "fill" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(style.id);
+      else if (k === "stroke" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(style.id);
+      consent2();
     }
     if (n.type === "TEXT") {
       const styleRef = set.styles && set.styles.text;
@@ -10379,12 +10436,33 @@
       outcome.ambiguous.count++;
       if (outcome.ambiguous.samples.length < AMBIGUOUS_SAMPLES) outcome.ambiguous.samples.push({ path, field, value, candidates: many.slice(0, 3).map((v) => v.name) });
     };
-    const bindOne = (pick, value, kind, path, field) => {
+    const choose = (pick, value, kind, path, field) => {
       const p = pick(value, kind);
       if ("one" in p) return p.one.ref;
-      if ("many" in p) unsure(path, field, value, p.many);
+      if ("many" in p) {
+        unsure(path, field, value, p.many);
+        return null;
+      }
+      return false;
+    };
+    const bindOne = (pick, value, kind, path, field) => {
+      const r = choose(pick, value, kind, path, field);
+      return r === false ? null : r;
+    };
+    const paintStyles = table.paintStyles || [];
+    const paintStyle = (hex2, path, k) => {
+      const hits = paintStyles.filter((s) => s.color === hex2);
+      const one = hits[0];
+      if (hits.length === 1 && one) return one.ref;
+      if (hits.length > 1) unsure(path, "styles." + k, hex2, hits);
       return null;
     };
+    const styleNode = (n, k, ref2) => {
+      if (!n.styles) n.styles = {};
+      n.styles[k] = ref2;
+      outcome.bound++;
+    };
+    const paintStyled = (n, k) => !!n.styles && n.styles[k] !== void 0;
     const tokensOf = (n) => {
       if (!n.tokens) n.tokens = {};
       return n.tokens;
@@ -10393,23 +10471,31 @@
       const kind = nodeKind(n);
       if (kind === "CLONE" || kind === "INSTANCE" || kind === "SVG" || kind === null) return;
       const t = n.tokens ? n.tokens : {};
-      (n.fills || []).forEach((p, i) => {
+      const fills = n.fills || [];
+      if (!paintStyled(n, "fill")) fills.forEach((p, i) => {
         if (p.type !== "solid" || p.tokens !== void 0 || p.opacity !== void 0 && p.opacity !== 1) return;
         const hex2 = canonicalHex(p.color);
         if (hex2 === null) return;
-        const ref2 = bindOne(color, hex2, kind === "TEXT" ? "text" : "fill", path, "fills[" + i + "]");
-        if (ref2 === null) return;
+        const ref2 = choose(color, hex2, kind === "TEXT" ? "text" : "fill", path, "fills[" + i + "]");
+        if (ref2 === false && fills.length === 1) {
+          const st2 = paintStyle(hex2, path, "fill");
+          if (st2 !== null) styleNode(n, "fill", st2);
+        }
+        if (typeof ref2 !== "string") return;
         p.tokens = { color: ref2 };
         outcome.bound++;
       });
       if (kind === "TEXT") {
         const font = n.font;
-        if (n.fills === void 0 && t.fills === void 0 && font && font.color !== void 0) {
+        if (n.fills === void 0 && t.fills === void 0 && !paintStyled(n, "fill") && font && font.color !== void 0) {
           const hex2 = canonicalHex(font.color);
-          const ref2 = hex2 === null ? null : bindOne(color, hex2, "text", path, "font.color");
-          if (ref2 !== null) {
+          const ref2 = hex2 === null ? null : choose(color, hex2, "text", path, "font.color");
+          if (typeof ref2 === "string") {
             tokensOf(n).fills = ref2;
             outcome.bound++;
+          } else if (ref2 === false && hex2 !== null) {
+            const st2 = paintStyle(hex2, path, "fill");
+            if (st2 !== null) styleNode(n, "fill", st2);
           }
         }
         if (!(n.styles && n.styles.text !== void 0)) {
@@ -10429,12 +10515,16 @@
         }
       }
       const st = n.strokes;
-      if (st && st.colors && st.colors.length && t.strokes === void 0) {
+      if (st && st.colors && st.colors.length && t.strokes === void 0 && !paintStyled(n, "stroke")) {
         const refs2 = [];
         for (const [i, c] of st.colors.entries()) {
           const hex2 = canonicalHex(c);
-          const ref2 = hex2 === null ? null : bindOne(color, hex2, "stroke", path, "strokes.colors[" + i + "]");
-          if (ref2 === null) break;
+          const ref2 = hex2 === null ? null : choose(color, hex2, "stroke", path, "strokes.colors[" + i + "]");
+          if (ref2 === false && hex2 !== null && st.colors.length === 1) {
+            const style = paintStyle(hex2, path, "stroke");
+            if (style !== null) styleNode(n, "stroke", style);
+          }
+          if (typeof ref2 !== "string") break;
           refs2.push(ref2);
         }
         if (refs2.length === st.colors.length) {
@@ -11409,10 +11499,10 @@
     return out;
   }
   function newMade(refs2, clones) {
-    return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
+    return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], painted: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
   }
-  var START = { styled: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
-  var madeFrom = (made2) => ({ styled: made2.styled.length, rich: made2.rich.length, patches: made2.patches.length, pairs: made2.pairs.length, layers: made2.layers.length, strays: made2.strays.length });
+  var START = { styled: 0, painted: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
+  var madeFrom = (made2) => ({ styled: made2.styled.length, painted: made2.painted.length, rich: made2.rich.length, patches: made2.patches.length, pairs: made2.pairs.length, layers: made2.layers.length, strays: made2.strays.length });
   function checkMade(made2, from = START) {
     for (const [n] of made2.pairs.slice(from.pairs)) stillInDocument(n);
     for (const p of made2.patches.slice(from.patches)) stillInDocument(p.node);
@@ -11421,6 +11511,12 @@
     for (const [text, style] of made2.styled.slice(from.styled)) {
       stillInDocument(text);
       await text.setTextStyleIdAsync(style.id);
+      consent2();
+    }
+    for (const [n, k, style] of made2.painted.slice(from.painted)) {
+      stillInDocument(n);
+      if (k === "fill") await n.setFillStyleIdAsync(style.id);
+      else await n.setStrokeStyleIdAsync(style.id);
       consent2();
     }
     for (const [text, spec, style] of made2.rich.slice(from.rich)) {
@@ -11583,6 +11679,13 @@
         if (w.left !== void 0) n.strokeLeftWeight = w.left;
       }
       if (s.strokes.align) n.strokeAlign = s.strokes.align === "inside" ? "INSIDE" : s.strokes.align === "outside" ? "OUTSIDE" : "CENTER";
+    }
+    if (n.type !== "INSTANCE") for (const k of ["fill", "stroke"]) {
+      const ref2 = s.styles && s.styles[k];
+      if (ref2 === void 0) continue;
+      const style = made2.refs.paintStyles.get(ref2);
+      if (!style) throw new Error("paint style '" + ref2 + "' was not resolved before the batch ran");
+      made2.painted.push([n, k, style]);
     }
     if (s.handle) made2.handles.set(s.handle, n.id);
     if (parent) place(n, s, parent);
@@ -12324,7 +12427,7 @@
     const styles = /* @__PURE__ */ new Map();
     const problems = [];
     const uses = [];
-    const empty = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
+    const empty = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
     const loaded3 = /* @__PURE__ */ new Map();
     const loadFont = (f) => {
       const key = f.family + "|" + f.style;
@@ -13952,12 +14055,43 @@
       const n = named2.get(ref2);
       return n === void 0 ? ref2 : n;
     };
+    const paintStyles = await paintStyleTable(targets, editedStyles);
     const renamed = (e) => e.aliasOf === void 0 ? { ...e, ref: out(e.ref) } : { ...e, ref: out(e.ref), aliasOf: out(e.aliasOf) };
     return {
       colors: [...colors.values()].map(renamed),
       numbers: [...numbers.values()].map(renamed),
-      textStyles: [...styles.values()].map((s) => ({ ...s, ref: out(s.ref) }))
+      textStyles: [...styles.values()].map((s) => ({ ...s, ref: out(s.ref) })),
+      paintStyles
     };
+  }
+  async function paintStyleTable(targets, edited) {
+    const file = await figma.getLocalPaintStylesAsync();
+    const inFile = /* @__PURE__ */ new Map();
+    for (const st of file) inFile.set(st.name, (inFile.get(st.name) || 0) + 1);
+    const planned = /* @__PURE__ */ new Map();
+    const changed = /* @__PURE__ */ new Set();
+    for (const t of targets) {
+      if (t.kind !== "styles") continue;
+      for (const s of t.rows) {
+        if (s.row.kind !== "paint") continue;
+        if (s.existing) changed.add(s.existing.id);
+        else planned.set(s.row.name, (planned.get(s.row.name) || 0) + 1);
+      }
+    }
+    const out = [];
+    for (const st of file) {
+      if (readsAsRef(st.name, "S:") || changed.has(st.id) || edited.has(st.id) || edited.has(st.name) || edited.has(st.key)) continue;
+      const bv = getF3(st, "boundVariables");
+      if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF3(bv, k) !== void 0 && getF3(bv, k) !== null)) continue;
+      const paints3 = st.paints;
+      const p = paints3.length === 1 ? paints3[0] : void 0;
+      if (!p || p.type !== "SOLID" || p.visible === false || p.blendMode !== void 0 && p.blendMode !== "NORMAL") continue;
+      if (p.boundVariables && p.boundVariables.color) continue;
+      const hex2 = hexOfRgba({ r: p.color.r, g: p.color.g, b: p.color.b, a: p.opacity === void 0 ? 1 : p.opacity });
+      if (hex2 === null) continue;
+      out.push({ ref: byName(st.name, "S:", inFile.get(st.name), planned.get(st.name)) ? st.name : st.id, name: st.name, color: hex2 });
+    }
+    return out;
   }
   function byName(name, idPrefix, inFile, planned) {
     return inFile === 1 && !planned && !readsAsRef(name, idPrefix);
@@ -13987,7 +14121,7 @@
     const targets = /* @__PURE__ */ new Map();
     const problems = [];
     const plan = { variables: [], styles: [] };
-    const empty = { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() };
+    const empty = { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() };
     const none = { targets, problems, plan, imports: async () => ({ problems: [], revoked: false }), importCount: 0, refs: empty };
     if (!ops.some(isCreateOp)) return none;
     const firstOther = ops.findIndex((o) => !isCreateOp(o));
@@ -14497,7 +14631,7 @@
         variables.set(ref2, v);
       }
       const before = s.existing ? comparableStyle(st) : "";
-      const target = { style: st, set: s.row.set, refs: { instances: /* @__PURE__ */ new Map(), variables, textStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, font: null, bound: s.bound };
+      const target = { style: st, set: s.row.set, refs: { instances: /* @__PURE__ */ new Map(), variables, textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, font: null, bound: s.bound };
       edits.push(await applyStyle(target, consent2));
       outcome.push([st.id, !s.existing ? "created" : comparableStyle(st) === before ? "unchanged" : "updated"]);
     }

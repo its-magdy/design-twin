@@ -7,6 +7,7 @@ import { treeWorld } from "./harness/writes.ts";
 import type { FakeNode, FakeVariable } from "./fake-figma.ts";
 import { bindSpec, canonicalHex, textStyleEntry, type BindTable, type BindVariable } from "../bridge/src/bind-values.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
+import { checkPatch } from "../bridge/src/patch-spec.ts";
 import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { writeOpError, writeOpPreview, type WriteImpactReply, type WriteResult } from "../bridge/src/commands.ts";
 import { componentRef, figmaUsageOf, mapEntriesByCode } from "../design-to-code/code-usage.ts";
@@ -90,6 +91,38 @@ console.log("the binder (bind-values.ts):");
   const many: TreeNodeSpec = { name: "R", children: Array.from({ length: 9 }, () => ({ name: "F", fills: [{ type: "solid", color: "#ffffff" }] } satisfies TreeNodeSpec)) };
   const lots = bindSpec(many, table({ colors: [v("A", "white", "#ffffff"), v("B", "snow", "#ffffff")] }));
   check("the ambiguous list is capped (5 samples), its count is all of them", lots.outcome.ambiguous.count === 9 && lots.outcome.ambiguous.samples.length === 5);
+}
+
+// ---------------------------------------------------------------- paint styles (#237)
+console.log("\npaint styles (bind-values.ts):");
+{
+  const ps = (ref: string, color: string) => ({ ref, name: ref, color });
+  const frame = (o: Partial<TreeNodeSpec> = {}): TreeNodeSpec => ({ name: "F", fills: [{ type: "solid", color: "#3366FF" }], ...o });
+  const styles = [ps("Brand/Accent", "#3366ff"), ps("Line/Subtle", "#e4e4e7"), ps("Glass", "#00000080")];
+  const one = bindSpec(frame({ strokes: { colors: ["#e4e4e7"], weight: 1 } }), table({ paintStyles: styles }));
+  check("a node's one paint no variable matches binds to the one paint style equal to it (styles.fill), its stroke colour too (styles.stroke)",
+    same(one.spec.styles, { fill: "Brand/Accent", stroke: "Line/Subtle" }) && one.outcome.bound === 2 && !("tokens" in (one.spec.fills?.[0] ?? {})));
+  const checked = checkTree(one.spec);
+  check(`…the bound spec passes the check, names the styles, and counts neither paint as raw (${checked.problems.join("; ")})`,
+    checked.problems.length === 0 && same(checked.summary.refs.paintStyles, ["Brand/Accent", "Line/Subtle"]) && checked.summary.unbound === checkTree(frame({ strokes: { colors: ["#e4e4e7"], weight: 1 } })).summary.unbound - 2);
+  check("a variable that matches wins over a paint style", (bindSpec(frame(), table({ colors: [v("V", "bg", "#3366ff")], paintStyles: styles })).spec.fills?.[0] as { tokens?: { color: string } }).tokens?.color === "V"
+    && bindSpec(frame(), table({ colors: [v("V", "bg", "#3366ff")], paintStyles: styles })).spec.styles === undefined);
+  const tie = bindSpec(frame(), table({ colors: [v("A", "white", "#3366ff"), v("B", "snow", "#3366ff")], paintStyles: styles }));
+  check("…and several variables that tie stay ambiguous: no paint style either", tie.spec.styles === undefined && tie.outcome.ambiguous.count === 1 && tie.outcome.ambiguous.samples[0]?.field === "fills[0]");
+  const two = bindSpec(frame(), table({ paintStyles: [ps("A", "#3366ff"), ps("B", "#3366ff")] }));
+  check("two equal paint styles: ambiguous (styles.fill), the paint left raw", two.spec.styles === undefined && two.outcome.ambiguous.count === 1 && two.outcome.ambiguous.samples[0]?.field === "styles.fill");
+  check("several paints on a node, a paint with its own opacity, two stroke colours: no paint style",
+    bindSpec(frame({ fills: [{ type: "solid", color: "#3366ff" }, { type: "solid", color: "#3366ff" }] }), table({ paintStyles: styles })).spec.styles === undefined
+    && bindSpec(frame({ fills: [{ type: "solid", color: "#3366ff", opacity: 0.5 }] }), table({ paintStyles: styles })).spec.styles === undefined
+    && bindSpec({ name: "F", strokes: { colors: ["#e4e4e7", "#e4e4e7"] } }, table({ paintStyles: styles })).spec.styles === undefined);
+  check("a colour's alpha is compared too (#00000080 is the style whose paint has opacity 0.5)", bindSpec(frame({ fills: [{ type: "solid", color: "#00000080" }] }), table({ paintStyles: styles })).spec.styles?.fill === "Glass");
+  const text = bindSpec({ name: "R", children: [{ text: "Hi", font: { color: "#3366ff" } }] }, table({ paintStyles: styles })).spec.children?.[0];
+  check("a text's font colour binds to a paint style too", text?.styles?.fill === "Brand/Accent" && text.tokens === undefined);
+  check("a paint style is refused on an instance (its paints are its component's)",
+    checkTree({ name: "R", children: [{ component: "Button", styles: { fill: "Brand/Accent" } }] }).problems.some((p) => /`styles` is not on an INSTANCE/.test(p)));
+  const pc = checkPatch({ styles: { fill: "Brand/Accent" }, fills: [{ type: "solid", color: "#3366ff" }] });
+  check("a patch names a paint style; the paints under it are not counted as raw", pc.problems.length === 0 && same(pc.summary.refs.paintStyles, ["Brand/Accent"]) && pc.summary.unbound === 0);
+  check("a node that already names a paint style is left as it is", bindSpec(frame({ styles: { fill: "Mine" } }), table({ paintStyles: styles })).spec.styles?.fill === "Mine");
 }
 
 // ---------------------------------------------------------------- the component map, write direction
@@ -301,6 +334,58 @@ void (async () => {
       pre.ok && baseId !== "" && odd1.ok && odd1.applied[2]?.bind?.bound === 0 && !paintVar(oddRoot) && !paintVar(kids(oddRoot)[0]) && !kids(oddRoot)[1]?.textStyleId);
     const odd2: WriteResult = await w4.api.applyWrites(oddBatch());
     check(`…and on the re-send, once they exist: still raw, unchanged (${JSON.stringify(odd2.applied[2] ?? odd2.error)})`, odd2.ok && odd2.applied[2]?.unchanged === true && odd2.applied[2]?.bind?.bound === 0);
+    // paint styles (#237): only a style of one visible SOLID paint is a candidate
+    const w7 = await treeWorld();
+    const solidPaint = (hex: string, more: Record<string, unknown> = {}) => ({ type: "SOLID", color: { r: rgba(hex).r, g: rgba(hex).g, b: rgba(hex).b }, ...more });
+    const paintStyle = (id: string, name: string, paints: unknown[]): FakeNode => {
+      const st: FakeNode = { id, name, key: "key-" + id, type: "PAINT", paints, remote: false };
+      w7.scene.localStyles.paint.push(st);
+      w7.scene.styles[id] = st;
+      return st;
+    };
+    paintStyle("S:acc,", "Brand/Accent", [solidPaint("#3366ff")]);
+    paintStyle("S:line,", "Line/Subtle", [solidPaint("#e4e4e7")]);
+    paintStyle("S:img,", "Brand/Photo", [{ type: "IMAGE", imageHash: "h".repeat(40), scaleMode: "FILL" }]);
+    paintStyle("S:two,", "Brand/Two", [solidPaint("#ff0000"), solidPaint("#ff0000")]);
+    paintStyle("S:hid,", "Brand/Hidden", [solidPaint("#00ff00", { visible: false })]);
+    paintStyle("S:mul,", "Brand/Multiply", [solidPaint("#0000ff", { blendMode: "MULTIPLY" })]);
+    const styled = () => ({
+      name: "Styled", key: "capture:styled@300", box: { w: 300, h: 200 }, fills: [{ type: "solid", color: "#3366ff" }], strokes: { colors: ["#e4e4e7"], weight: 1 },
+      children: [
+        { name: "Red", box: { w: 10, h: 10 }, fills: [{ type: "solid", color: "#ff0000" }] },
+        { name: "Green", box: { w: 10, h: 10 }, fills: [{ type: "solid", color: "#00ff00" }] },
+        { name: "Blue", box: { w: 10, h: 10 }, fills: [{ type: "solid", color: "#0000ff" }] },
+      ],
+    });
+    const sop = { op: "createTree", tree: styled(), bind: true };
+    const sdry = await (async () => {
+      const posted = await w7.send({ type: "bridge", id: "imp7", cmd: "writeImpact", args: { ops: [sop] } });
+      const m = posted.find((x) => x.type === "bridge-result" && x.id === "imp7");
+      return m && m.ok ? (m.result as WriteImpactReply).steps.find((s) => s.index === 0 && s.bind) : undefined;
+    })();
+    check(`the dry run counts the paint styles it would bind (${JSON.stringify(sdry?.bind)})`, same(sdry?.bind, { bound: 2, instanced: 0, unbound: 4 }));
+    const sr: WriteResult = await w7.api.applyWrites([sop]);
+    const sroot = w7.alive().find((n) => n.name === "Styled");
+    check(`a frame's paint and stroke colour that no variable matches take the one equal paint style (${JSON.stringify(sr.applied[0] ?? sr.error)})`,
+      sr.ok && sr.applied[0]?.bind?.bound === 2 && sroot?.fillStyleId === "S:acc," && sroot?.strokeStyleId === "S:line,");
+    check("a style with an image paint, two paints, a hidden paint or another blend mode is never a candidate", kids(sroot).every((k) => !k.fillStyleId));
+    const sagain: WriteResult = await w7.api.applyWrites([{ op: "createTree", tree: styled(), bind: true }]);
+    check(`a re-send binds the same way: unchanged (${JSON.stringify(sagain.applied[0] ?? sagain.error)})`, sagain.ok && sagain.applied[0]?.unchanged === true);
+    // a keyed re-send that changes or drops a node's paint style updates the node in place
+    const keyed = (styles?: Record<string, string>) => ({ op: "createTree", tree: { name: "Keyed", key: "k:paint", box: { w: 100, h: 100 }, fills: [{ type: "solid", color: "#000000" }], ...(styles ? { styles } : {}) } });
+    const k1: WriteResult = await w7.api.applyWrites([keyed({ fill: "Brand/Accent" })]);
+    const kn = w7.alive().find((n) => n.name === "Keyed");
+    const k2: WriteResult = await w7.api.applyWrites([keyed({ fill: "Line/Subtle" })]);
+    const restyled = kn?.fillStyleId;
+    const k3: WriteResult = await w7.api.applyWrites([keyed()]);
+    check(`a keyed re-send moves the node to another paint style, then drops it (raw paints back) in place (${JSON.stringify([k1.error, k2.applied[0], k3.applied[0]])})`,
+      k1.ok && k2.ok && k3.ok && restyled === "S:line," && kn?.fillStyleId === "" && w7.alive().filter((n) => n.name === "Keyed").length === 1 && same(k2.applied[0]?.changed?.[0]?.fields, ["fills", "styles"]));
+    // a patch sets a paint style; a wrong kind of style is refused by name
+    const target = kids(sroot)[0];
+    const pr: WriteResult = await w7.api.applyWrites([{ op: "patch", nodeId: String(target?.id), set: { styles: { stroke: "Line/Subtle" } } }]);
+    check(`a patch sets a paint style on a node's strokes (${JSON.stringify(pr.applied[0] ?? pr.error)})`, pr.ok && target?.strokeStyleId === "S:line,");
+    const wrong: WriteResult = await w7.api.applyWrites([{ op: "patch", nodeId: String(target?.id), set: { styles: { fill: "S:h1-missing" } } }]);
+    check(`…a paint style the file lacks is refused before anything is set (${JSON.stringify(wrong.error)})`, !wrong.ok && /paint style/.test(JSON.stringify(wrong)));
     // without bind nothing binds (the op is as before)
     const r3: WriteResult = await w2.api.applyWrites([{ op: "createTree", tree: { ...spec2, name: "Three" } }]);
     check("without bind: nothing is bound, the reply as before (`unbound`, no `bind`)", r3.ok && r3.applied[0]?.bind === undefined && r3.applied[0]?.unbound === 4);

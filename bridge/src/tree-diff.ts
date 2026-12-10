@@ -179,7 +179,7 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
   if (kind === "TEXT") {
     // Mixed formatting (runs, a uniform link or list) is not a field a patch puts back as it was: built anew.
     for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
-    if (changed.indexOf("styles") >= 0 && !(b.styles && b.styles.text !== undefined)) return "its text style was dropped";
+    if (styleOf(a, "text") !== undefined && styleOf(b, "text") === undefined) return "its text style was dropped";
     // A text with runs: a patch of its whole style or paints would wipe the runs' own formatting (a text style or a paint
     // set on the node is every character's), so it is built anew with them.
     if ((runsOf(a) || runsOf(b)) && ["styles", "fills", "tokens"].some((f) => changed.indexOf(f) >= 0)) return "the text style or paint of a text with runs changed";
@@ -189,6 +189,8 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
 }
 
 const SIDES = ["top", "right", "bottom", "left"] as const;
+/** The text style (`text`) or paint style (`fill`, `stroke`) a node's spec names. */
+const styleOf = (s: TreeNodeSpec, k: "text" | "fill" | "stroke"): string | undefined => (s.styles ? s.styles[k] : undefined);
 
 /** The patch and the direct fields that bring a kept node from `a` to `b`, for the fields in `changed`. */
 function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: readonly string[]): { set: PatchSet; extras: ExtraField[]; fields: string[] } {
@@ -205,7 +207,9 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
   if (has("hidden")) { set.hidden = b.hidden === true; touch("hidden"); }
   if (has("opacity")) { set.opacity = b.opacity !== undefined ? b.opacity : 1; touch("opacity"); }
   if (has("text") && b.text !== undefined) { set.text = b.text; touch("text"); }
-  if (has("styles") && b.styles && b.styles.text !== undefined) { set.styles = { text: b.styles.text }; touch("styles"); }
+  const styles: NonNullable<PatchSet["styles"]> = {};
+  const bText = styleOf(b, "text");
+  if (bText !== undefined && bText !== styleOf(a, "text")) styles.text = bText;
   if (has("props") && b.props) { set.props = valueProps(b.props); touch("props"); }
   if (has("layout") && kind === "FRAME") { set.layout = layoutOf(b); touch("layout"); }
   if (has("radius")) {
@@ -247,15 +251,20 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
     touch(axis);
   }
   // Paints: `fills` and `tokens.fills` are one thing (the paints and the variables they are bound to).
-  if (kind !== "INSTANCE" && (has("fills") || !same(at.fills, bt.fills))) {
+  // A paint style (`styles.fill`, `styles.stroke`) goes on over the paints, so it is set again whenever they are: a new
+  // style, or one dropped, sets the paints too (raw paints detach a style).
+  const bFill = styleOf(b, "fill");
+  if (kind !== "INSTANCE" && (has("fills") || !same(at.fills, bt.fills) || bFill !== styleOf(a, "fill"))) {
     if (b.fills) set.fills = b.fills;
     else if (bt.fills !== undefined) tokens.fills = bt.fills;
     else set.fills = kind === "TEXT" ? [{ type: "solid", color: b.font && b.font.color !== undefined ? b.font.color : "#000000" }] : [];
+    if (bFill !== undefined) styles.fill = bFill;
     touch("fills");
   }
   // Strokes: the colours with the variables bound to them, the weights, the alignment. A part the new spec drops goes
   // back to a new node's (weight 1, inside).
-  if (kind !== "INSTANCE" && (has("strokes") || !same(at.strokes, bt.strokes))) {
+  const bStroke = styleOf(b, "stroke");
+  if (kind !== "INSTANCE" && (has("strokes") || !same(at.strokes, bt.strokes) || bStroke !== styleOf(a, "stroke"))) {
     const sa = a.strokes || {};
     const sb = b.strokes || {};
     const st: PatchStrokes = {};
@@ -278,8 +287,10 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
     if (sb.align !== undefined) st.align = sb.align;
     else if (sa.align !== undefined) st.align = "inside";
     if (Object.keys(st).length) set.strokes = st;
+    if (bStroke !== undefined) styles.stroke = bStroke;
     touch("strokes");
   }
+  if (Object.keys(styles).length) { set.styles = styles; touch("styles"); }
   // The variables bound to number fields: a dropped one is unbound (its value stays), a new or changed one bound. A raw
   // value the patch sets unbinds its field, so once anything is set every binding the new spec has is given again.
   const numberChanged = NUMBER_TOKEN_FIELDS.filter((k) => at[k] !== bt[k]);
