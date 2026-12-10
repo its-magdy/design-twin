@@ -3291,6 +3291,8 @@ var NODE_RULES = {
   arc: NOT_YET,
   shape: NOT_YET,
   booleanOp: NOT_YET,
+  textPath: NOT_YET,
+  modifiers: NOT_YET,
   exportSettings: NOT_YET,
   overlay: refuse("a frame's overlay settings (position, background, close on click outside) are read-only to plugins in Figma's API; set them in Figma's Prototype panel"),
   textTokens: refuse(DS_REF),

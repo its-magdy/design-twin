@@ -2112,6 +2112,8 @@
     arc: NOT_YET,
     shape: NOT_YET,
     booleanOp: NOT_YET,
+    textPath: NOT_YET,
+    modifiers: NOT_YET,
     exportSettings: NOT_YET,
     overlay: refuse("a frame's overlay settings (position, background, close on click outside) are read-only to plugins in Figma's API; set them in Figma's Prototype panel"),
     textTokens: refuse(DS_REF),
@@ -5672,6 +5674,32 @@
     }
     putNonEmpty(out, "sourceTransform", st);
   }
+  function textPathOf(node) {
+    let paths = [];
+    try {
+      const vp = node.vectorPaths;
+      if (isList(vp)) paths = vp.map((p) => p && p.data).filter((d) => typeof d === "string" && !!d);
+    } catch (e) {
+      return void 0;
+    }
+    if (!paths.length) return void 0;
+    const tp = { paths };
+    const s = node.textPathStartData;
+    if (s && typeof s.segment === "number" && typeof s.position === "number") tp.start = { segment: s.segment, position: s.position };
+    return tp;
+  }
+  function modifiersOf(node) {
+    const raw = node.transformModifiers;
+    if (!isList(raw) || !raw.length) return void 0;
+    const out = [];
+    for (const m of raw) {
+      if (!m || m.type !== "REPEAT" || typeof m.count !== "number" || typeof m.offset !== "number") continue;
+      const o = { type: "repeat", repeat: lower(m.repeatType), count: m.count, unit: lower(m.unitType), offset: m.offset };
+      if (m.repeatType === "LINEAR" && m.axis) o.axis = lower(m.axis);
+      out.push(o);
+    }
+    return out.length ? out : void 0;
+  }
   async function serialize(node, depth, parentControlsLayout, underHidden, inGrid, assets = "run") {
     checkCancelled();
     const r = run();
@@ -5814,6 +5842,14 @@
     }
     if (node.type === "POLYGON" && typeof node.pointCount === "number") out.shape = { points: node.pointCount };
     if (node.type === "BOOLEAN_OPERATION" && node.booleanOperation) out.booleanOp = lower(node.booleanOperation);
+    if (node.type === "TEXT_PATH") {
+      const tp = textPathOf(node);
+      if (tp) out.textPath = tp;
+    }
+    if (node.type === "TRANSFORM_GROUP") {
+      const mods = modifiersOf(node);
+      if (mods) out.modifiers = mods;
+    }
     if ("exportSettings" in node && isList(node.exportSettings) && node.exportSettings.length) {
       out.exportSettings = node.exportSettings.map((es) => {
         const o = { format: String(es.format || "").toLowerCase() };

@@ -11,6 +11,11 @@ list of merged PRs.
 
 ### Added
 
+- A read keeps the geometry of two node types it used to drop. A `TEXT_PATH` (text on a curve) now carries
+  `textPath`: the curve as SVG path data in the node's own space and where the text starts on it, so it is no longer
+  read as straight text. A `TRANSFORM_GROUP` (a repeat group) now carries `modifiers`: each repeat's kind (`linear`
+  along an axis or `radial`), count, offset and unit; its `children` stay the source layers, drawn once.
+
 - `figma_write`'s `seedTokens` now reads a CSS file of custom properties (`tokens.css`, Tailwind's `theme.css`, any
   `.css` file) as well as DTCG JSON. `:root`, `html` and `@theme` give the base values; `[data-theme="…"]`, `.dark` /
   `.light`, a class on `:root` or `html` and `@media (prefers-color-scheme)` give the theme's modes, and another `data-`

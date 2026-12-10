@@ -375,6 +375,16 @@ export type ComponentPropValues = Record<string, string | boolean>;
 export interface Annotation { label?: string; markdown?: string; categoryId?: string; category?: string; props?: string[] }
 export interface ExportSetting { format: string; suffix?: string; constraint?: { type: string; value: number } }
 export interface Overlay { position?: string; closeOnClickOutside?: true; background?: string }
+/** One TRANSFORM_GROUP modifier, lowercased from Figma's TransformModifier (REPEAT is the only kind today). */
+export interface TransformModifier {
+  type: "repeat";
+  repeat: "linear" | "radial";
+  count: number;
+  unit: "relative" | "pixels";
+  offset: number;
+  /** linear repeats only */
+  axis?: "horizontal" | "vertical";
+}
 export interface InstanceOverride { id: string; fields: string[] }
 /** exportAsync failed but the node's resolved outlines were recovered (assets.ts geometryOf). */
 export interface Geometry { fills?: string[]; strokes?: string[]; w?: number; h?: number }
@@ -548,6 +558,16 @@ export interface IrNode extends Partial<TextFields> {
   arc?: { start?: number; end?: number; innerRadius?: number };
   shape?: { points?: number; innerRadius?: number };
   booleanOp?: "union" | "intersect" | "subtract" | "exclude";
+  /** TEXT_PATH only: the curve the text runs along — SVG path `d` strings in the node's local space (its
+   *  `vectorPaths`) — and where the text starts on it (`textPathStartData`: `segment` indexes the curve's
+   *  vector-network segments, which are not exported, `position` is 0..1 along that segment, unrounded). */
+  textPath?: { paths: string[]; start?: { segment: number; position: number } };
+  /** TRANSFORM_GROUP only: how Figma repeats the group's children (its `transformModifiers`). `children`
+   *  are the source layers, drawn once each; the repeats are not in the tree. Per the typings: `count` is
+   *  the number of times to repeat; `offset` is the distance between repetitions along `axis` (linear) or
+   *  from the group's centre (radial), in px or, with `unit:"relative"`, relative to the child's size.
+   *  Whether `count` includes the original and whether `offset` is a gap or a step is unverified. */
+  modifiers?: TransformModifier[];
   exportSettings?: ExportSetting[];
   overlay?: Overlay;
 

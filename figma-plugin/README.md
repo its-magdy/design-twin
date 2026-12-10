@@ -156,7 +156,8 @@ The flag is cleared at the *start* of every run, so a stale cancel cannot kill t
 
 Image
 `intrinsicSize` + original source bytes (`getImageByHash`) and parametric shape reads (ellipse
-`arc`, star/polygon `shape`, `booleanOp`) are always on. Every `INSTANCE` also emits `mainComponent`
+`arc`, star/polygon `shape`, `booleanOp`, a `TEXT_PATH`'s `textPath` curve, a `TRANSFORM_GROUP`'s repeat
+`modifiers`) are always on. Every `INSTANCE` also emits `mainComponent`
 (`{name,id,key,remote,setId,setKey,setName,variant}`) alongside the unchanged `component` name string —
 the join key back to the component catalog — always on, no flag. Reachable from the bridge: MCP tool
 args (`css`/`measurements`/`pluginData`/`motion`/`sharedData`/`variantVisuals`) and the `figma-pull`

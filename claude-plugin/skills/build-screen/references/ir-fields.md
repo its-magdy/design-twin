@@ -280,6 +280,18 @@ Read these before writing ANY script against an export JSON (field names guessed
   full-round idiom (CSS `9999px`, a capsule / circle shape) so a pill stays a pill when its height changes. **`cornerSmoothing`** 0..1 — squircle (iOS continuous corners ≈ 0.6).
 - **`arc`** `{start,end,innerRadius}` (radians; donut/pie), **`shape`** `{points, innerRadius}`
   (star/polygon), **`booleanOp`** (`union`/`subtract`/`intersect`/`exclude`).
+- **`textPath`** `{paths, start:{segment, position}}` (a `TEXT_PATH`, text on a curve) — `paths` are SVG `d`
+  strings in the node's own local space (before its rotation; not page space like `box`): set the text along
+  them (SVG `<textPath>`, a path-following text view), not as a straight line. `start.segment` indexes Figma's
+  vector-network segments, which are not exported, and `position` is 0..1 along that segment — so `start` cannot
+  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png`.
+- **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma repeats the
+  group's `children`. In Figma's own words: `count` is the "number of times to repeat the children"; `offset` is,
+  for `linear`, "the distance between each repetition" along `axis`, and for `radial`, "the distance from the
+  center of the group to the repeated nodes"; `unit:"pixels"` is an absolute px value, `"relative"` is relative to
+  "the size of the child node". Whether `count` includes the original and whether `offset` is the gap or the
+  start-to-start step are not yet confirmed — check the copies against the `.png`. The repeats are NOT in
+  `children` — generate them with a loop.
 
 ## Components, props and overrides
 
