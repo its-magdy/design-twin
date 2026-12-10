@@ -464,7 +464,10 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
           // the props as own keys of a prototype-free record (`__proto__`, `constructor` are props like any other)
           const codeProps = nullProto<string | number | boolean>();
           for (const [k, v] of e.component.props) Object.defineProperty(codeProps, k, { value: v, enumerable: true, writable: true, configurable: true });
-          const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name);
+          // its slots: the code component each prop holds, set as the swap property's component the map names for it
+          const given = nullProto<string>();
+          for (const [k, v] of e.component.slots ?? []) Object.defineProperty(given, k, { value: v, enumerable: true, writable: true, configurable: true });
+          const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name, { given, index: o.map });
           el.instance = { component: u.component, props: u.props, name: hit.entry.figma.name };
           instances.count++;
           instances.byComponent[hit.entry.figma.name] = (instances.byComponent[hit.entry.figma.name] ?? 0) + 1;

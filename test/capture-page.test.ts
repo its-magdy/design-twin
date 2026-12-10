@@ -467,12 +467,15 @@ const identityHtml = `<!doctype html><body><section id="ids">` +
   `<p id="deep">Lead <em>in <span data-component="Badge">Deep</span></em> end</p>` +
   `<div id="proto" data-component="Button" data-props='{"__proto__":"ghost","constructor":"x"}'><span>P</span></div>` +
   `<div id="ctor" data-component="constructor"><p>C</p></div><div id="ctor2" data-component="constructor"><p>D</p></div></section>` +
+  // a slot filled by a string prop naming a code component (#238)
+  `<section id="slots"><div id="slotted" data-component="Button" data-props='{"variant":"ghost","icon":"IconStar"}'><span>S</span></div></section>` +
   `<script>
-    function Inner() {} function Outer() {} Outer.displayName = "Badge"; function Widget() {}
+    function Inner() {} function Outer() {} Outer.displayName = "Badge"; function Widget() {} function Star() {}
+    const el = (type) => ({ $$typeof: Symbol.for("react.element"), type, props: {} });
     const fiberOf = (el) => ({ tag: 5, stateNode: el });
     const host = fiberOf(document.getElementById("fib"));
     const inner = { tag: 0, type: Inner, memoizedProps: { tone: "info", count: 3, children: "Fiber text", onClick() {} }, child: host };
-    const outer = { tag: 11, type: { render: Outer }, memoizedProps: { tone: "warn", children: { nested: true } }, child: inner };
+    const outer = { tag: 11, type: { render: Outer }, memoizedProps: { tone: "warn", children: { nested: true }, icon: el(Star), glyph: el("svg"), list: [el(Star)] }, child: inner };
     const section = { tag: 5, child: outer };
     host.return = inner; inner.return = outer; outer.return = section;
     document.getElementById("fib")["__reactFiber$test"] = host;
@@ -585,7 +588,8 @@ async function e2e(): Promise<void> {
   // the component map end to end: a --root on a mapped component, and counts keyed by prototype names
   const mapFile = path.join(project, "ids.map.json");
   fs.writeFileSync(mapFile, JSON.stringify({ version: 1, components: {
-    k1: { figma: { name: "Button", key: "c3".repeat(20) }, code: { module: "@/ui/button", export: "Button" }, props: { Variant: { kind: "enum", codeProp: "variant", values: { Primary: "primary", Ghost: "ghost" } } } },
+    k1: { figma: { name: "Button", key: "c3".repeat(20) }, code: { module: "@/ui/button", export: "Button" }, props: { Variant: { kind: "enum", codeProp: "variant", values: { Primary: "primary", Ghost: "ghost" } }, Icon: { kind: "instance", codeProp: "icon" } } },
+    k2: { figma: { name: "Icon/Star", key: "d4".repeat(20) }, code: { module: "@/icons", export: "IconStar" } },
   } }));
   const rootRun = await cli(["--url", base + "/identity.html", "--root", "#dc", "--map", mapFile, "--name", "rootbtn", "--project", project], project);
   const rootSpec = rootRun.status === 0 ? readJson(path.join(project, "design", "capture", "rootbtn@1280.json")) as TreeNodeSpec : {};
@@ -595,7 +599,14 @@ async function e2e(): Promise<void> {
   const idsRep = idsRun.status === 0 ? readJson(path.join(project, "design", "capture", "ids.capture.json")) as { widths: Array<{ instances: { byComponent: Record<string, number> }; namedUnmapped: Record<string, number> }> } : { widths: [] };
   const w0 = idsRep.widths[0];
   check(`…the report counts by name from zero, a component called constructor too (${JSON.stringify(w0?.namedUnmapped)})`,
-    w0 !== undefined && w0.namedUnmapped["constructor"] === 2 && w0.namedUnmapped.Unknown === 1 && w0.instances.byComponent.Button === 2);
+    w0 !== undefined && w0.namedUnmapped["constructor"] === 2 && w0.namedUnmapped.Unknown === 1 && w0.instances.byComponent.Button === 3);
+  const slotRun = await cli(["--url", base + "/identity.html", "--root", "#slotted", "--map", mapFile, "--name", "slotbtn", "--project", project], project);
+  const slotSpec = slotRun.status === 0 ? readJson(path.join(project, "design", "capture", "slotbtn@1280.json")) as TreeNodeSpec : {};
+  check(`a slot the code fills with a component the map names: the instance-swap property set to its key (#238) (${slotRun.stderr.slice(0, 160)}${JSON.stringify(kids(slotSpec)[0]?.props)})`,
+    same(kids(slotSpec)[0]?.props, { Variant: "Ghost", Icon: "d4".repeat(20) }));
+  const rootRep = rootRun.status === 0 ? readJson(path.join(project, "design", "capture", "rootbtn.capture.json")) as { widths: Array<{ instances: { warnings: string[] } }> } : { widths: [] };
+  check(`…one it leaves empty stays as it is, and the report says so (${JSON.stringify(rootRep.widths[0]?.instances.warnings)})`,
+    (rootRep.widths[0]?.instances.warnings ?? []).some((w) => /Button.\.Icon: the code puts no component in icon: left as it is/.test(w)));
 
   await hideRestores();
   await identityWalk();
@@ -656,11 +667,11 @@ async function identityWalk(): Promise<void> {
     const els = walked.root ? walked.root.children.flatMap((c) => (c.kind === "el" ? [c] : [])) : [];
     const [dc, dcm, un, fib, fib2, frag1, frag2] = els;
     check(`data-component + data-props: the component, its string/number/boolean props, its text; nothing inside walked (${JSON.stringify(dc?.component)})`,
-      same(dc?.component, { name: "Button", props: [["variant", "primary"], ["disabled", true], ["size", 2]], text: "Save" }) && dc?.children.length === 0 && dc.text === null);
+      same(dc?.component, { name: "Button", props: [["variant", "primary"], ["disabled", true], ["size", 2]], text: "Save", slots: [] }) && dc?.children.length === 0 && dc.text === null);
     check("…a module#Export name matches as given", dcm?.component?.name === "@/ui/card#Card" && dcm.children.length === 0);
     check("…a name the map does not have: walked as before, its name kept (namedUnmapped)", un?.component === undefined && un?.codeName === "Unknown" && (un?.children.length ?? 0) > 0);
-    check(`React fibers: the outermost composite whose first host is the element wins (a forwardRef's render name), a children object left out (${JSON.stringify(fib?.component)})`,
-      same(fib?.component, { name: "Badge", props: [["tone", "warn"]], text: "Fiber text" }));
+    check(`React fibers: the outermost composite whose first host is the element wins (a forwardRef's render name), a children object left out; a prop holding a component element is a slot (a host element or a list is not) (${JSON.stringify(fib?.component)})`,
+      same(fib?.component, { name: "Badge", props: [["tone", "warn"]], text: "Fiber text", slots: [["icon", "Star"]] }));
     check("…a composite the map does not name is the element's codeName", fib2?.component === undefined && fib2?.codeName === "Widget");
     check("…a mapped component with two host roots (a fragment): neither root is an instance, both walked as layers",
       frag1 !== undefined && frag2 !== undefined && frag1.component === undefined && frag2.component === undefined && frag1.children.length > 0 && frag2.children.length > 0);
@@ -679,7 +690,7 @@ async function identityWalk(): Promise<void> {
     const badges = found.flatMap((n) => (n.kind === "el" && n.component?.name === "Badge" ? [n] : []));
     const runsOf = found.flatMap((n) => (n.kind === "run" ? [n.text] : []));
     check(`…a mapped inline component inside text, and one inside an inline element: each its own component, the text around it runs (${JSON.stringify(runsOf)})`,
-      badges.length === 2 && same(badges[0]?.component, { name: "Badge", props: [["tone", "info"]], text: "New" }) && runsOf.includes("Text") && runsOf.includes("tail") && runsOf.includes("Lead") && runsOf.includes("end") && !runsOf.some((t) => /New|Deep/.test(t)));
+      badges.length === 2 && same(badges[0]?.component, { name: "Badge", props: [["tone", "info"]], text: "New", slots: [] }) && runsOf.includes("Text") && runsOf.includes("tail") && runsOf.includes("Lead") && runsOf.includes("end") && !runsOf.some((t) => /New|Deep/.test(t)));
     const proto = found.find((n): n is WalkEl => n.kind === "el" && n.component?.name === "Button");
     check(`…data-props keys named __proto__ and constructor are kept as props (${JSON.stringify(proto?.component?.props)})`,
       same(proto?.component?.props, [["__proto__", "ghost"], ["constructor", "x"]]));
