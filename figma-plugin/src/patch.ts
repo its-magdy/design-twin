@@ -450,7 +450,7 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
       const style = typeof whole.textStyleId === "string" ? whole.textStyleId : null;
       if (style !== null && t.textStyleId !== style) { await t.setTextStyleIdAsync(style); check(); }
       for (const [k, v] of whole.props) putBack(t, k, v);
-      if (typeof whole.fillStyleId === "string" && whole.fillStyleId && t.fillStyleId !== whole.fillStyleId) { await t.setFillStyleIdAsync(whole.fillStyleId); check(); }
+      if (typeof whole.fillStyleId === "string" && t.fillStyleId !== whole.fillStyleId) { await t.setFillStyleIdAsync(whole.fillStyleId); check(); }
       for (const [f, id] of whole.bound) {
         if (boundId(t, f) === id) continue;
         const v = id ? vars.get(id) : null;
@@ -498,7 +498,7 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
         if ((got === null || got === undefined) && (want === null || want === undefined)) continue;
         if (!same(got, want)) call(t, "setRange" + suffix, [s, e, want]);
       }
-      if (r.fillStyleId && t.getRangeFillStyleId(s, e) !== r.fillStyleId) {
+      if (typeof r.fillStyleId === "string" && t.getRangeFillStyleId(s, e) !== r.fillStyleId) {
         if (all) await t.setFillStyleIdAsync(r.fillStyleId); else await t.setRangeFillStyleIdAsync(s, e, r.fillStyleId);
         check();
       }
@@ -516,10 +516,11 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
   };
 }
 
-/** A node's paint style link (fill or stroke) as it is now, when it has one: put back after its paints. */
+/** A node's paint style link (fill or stroke) as it is now, put back after its paints: the style it had, or none ("",
+ *  which detaches one the patch attached over paints equal to it, where putting the paints back would not). */
 function keepStyleLink(n: SceneNode, field: "fillStyleId" | "strokeStyleId"): ((check: () => void) => Promise<void>) | null {
   const old = field in n ? getF(n, field) : undefined;
-  if (typeof old !== "string" || !old) return null;
+  if (typeof old !== "string") return null;
   return async (check) => {
     if (getF(n, field) === old) return;
     if (field === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(old);

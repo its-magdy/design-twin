@@ -282,8 +282,6 @@ async function paintStyleTable(targets: readonly CreateTarget[], edited: Readonl
   const out: BindPaintStyle[] = [];
   for (const st of file) {
     if (readsAsRef(st.name, "S:") || changed.has(st.id) || edited.has(st.id) || edited.has(st.name) || edited.has(st.key)) continue;
-    const bv = getF(st, "boundVariables");
-    if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF(bv, k) !== undefined && getF(bv, k) !== null)) continue;
     const paints = st.paints;
     const p = paints.length === 1 ? paints[0] : undefined;
     if (!p || p.type !== "SOLID" || p.visible === false || (p.blendMode !== undefined && p.blendMode !== "NORMAL")) continue;

@@ -384,6 +384,16 @@ void (async () => {
     const target = kids(sroot)[0];
     const pr: WriteResult = await w7.api.applyWrites([{ op: "patch", nodeId: String(target?.id), set: { styles: { stroke: "Line/Subtle" } } }]);
     check(`a patch sets a paint style on a node's strokes (${JSON.stringify(pr.applied[0] ?? pr.error)})`, pr.ok && target?.strokeStyleId === "S:line,");
+    // put back: a paint style the patch attached over paints equal to it comes off again when a later op fails
+    const blue = kids(sroot)[2];
+    await w7.api.applyWrites([{ op: "patch", nodeId: String(blue?.id), set: { fills: [{ type: "solid", color: "#3366ff" }] } }]);
+    w7.trap.add("cornerRadius");
+    const failed: WriteResult = await w7.api.applyWrites([
+      { op: "patch", nodeId: String(blue?.id), set: { styles: { fill: "Brand/Accent" } } },
+      { op: "patch", nodeId: String(target?.id), set: { radius: 4 } },
+    ]);
+    w7.trap.clear();
+    check(`a failed batch takes off a paint style its patch attached over equal paints (${JSON.stringify(failed.error)})`, !failed.ok && blue?.fillStyleId === "");
     const wrong: WriteResult = await w7.api.applyWrites([{ op: "patch", nodeId: String(target?.id), set: { styles: { fill: "S:h1-missing" } } }]);
     check(`…a paint style the file lacks is refused before anything is set (${JSON.stringify(wrong.error)})`, !wrong.ok && /paint style/.test(JSON.stringify(wrong)));
     // without bind nothing binds (the op is as before)

@@ -9338,7 +9338,7 @@
           check();
         }
         for (const [k, v] of whole.props) putBack(t, k, v);
-        if (typeof whole.fillStyleId === "string" && whole.fillStyleId && t.fillStyleId !== whole.fillStyleId) {
+        if (typeof whole.fillStyleId === "string" && t.fillStyleId !== whole.fillStyleId) {
           await t.setFillStyleIdAsync(whole.fillStyleId);
           check();
         }
@@ -9381,7 +9381,7 @@
           if ((got === null || got === void 0) && (want === null || want === void 0)) continue;
           if (!same2(got, want)) call(t, "setRange" + suffix, [s, e, want]);
         }
-        if (r.fillStyleId && t.getRangeFillStyleId(s, e) !== r.fillStyleId) {
+        if (typeof r.fillStyleId === "string" && t.getRangeFillStyleId(s, e) !== r.fillStyleId) {
           if (all) await t.setFillStyleIdAsync(r.fillStyleId);
           else await t.setRangeFillStyleIdAsync(s, e, r.fillStyleId);
           check();
@@ -9401,7 +9401,7 @@
   }
   function keepStyleLink(n, field) {
     const old = field in n ? getF(n, field) : void 0;
-    if (typeof old !== "string" || !old) return null;
+    if (typeof old !== "string") return null;
     return async (check) => {
       if (getF(n, field) === old) return;
       if (field === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(old);
@@ -14081,8 +14081,6 @@
     const out = [];
     for (const st of file) {
       if (readsAsRef(st.name, "S:") || changed.has(st.id) || edited.has(st.id) || edited.has(st.name) || edited.has(st.key)) continue;
-      const bv = getF3(st, "boundVariables");
-      if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF3(bv, k) !== void 0 && getF3(bv, k) !== null)) continue;
       const paints3 = st.paints;
       const p = paints3.length === 1 ? paints3[0] : void 0;
       if (!p || p.type !== "SOLID" || p.visible === false || p.blendMode !== void 0 && p.blendMode !== "NORMAL") continue;
