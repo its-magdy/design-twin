@@ -31,7 +31,7 @@ import { applyRuns, axisProblem, runFontName } from "./text-runs";
 import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { goneFrom, holding, inDocument, nodeById, stillInDocument, stillToRestore } from "./node-lookup";
+import { goneFrom, holding, inDocument, nodeById, noNode, stillInDocument, stillToRestore } from "./node-lookup";
 
 /** A patch op whose node, fonts and names all resolved. */
 export interface PatchTarget {
@@ -295,10 +295,14 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
     const main = await node.getMainComponentAsync();
     if (gone()) return null;
     if (!main) { bad("set.props: the instance '" + name + "' has no main component to read its properties from"); return null; }
+    // its component (or set) deleted since an earlier await of the batch: missing, never read (node-lookup.ts)
+    if (!inDocument(main)) { bad("set.props: " + noNode(main.id, "component")); return null; }
     const owner = main.parent && main.parent.type === "COMPONENT_SET" ? main.parent : null;
+    if (owner && !inDocument(owner)) { bad("set.props: " + noNode(owner.id, "component")); return null; }
     let defs: ComponentPropertyDefinitions;
     try { defs = (owner || main).componentPropertyDefinitions; } catch { defs = {}; }
-    const mapped = mapProps(set.props, defs, (owner || main).name, true);
+    const mname = (owner || main).name; // read before the swaps' awaits: a component gone at one of them is never read
+    const mapped = mapProps(set.props, defs, mname, true);
     if ("errors" in mapped) { for (const e of mapped.errors) bad("set.props: " + e); return null; }
     // A keyed update (`librarySwaps`): a swap to a library component by key is imported by the tree's own resolution, and
     // set to it when the patch applies.
@@ -310,7 +314,7 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
       held.push([k, v]);
       delete mapped.ok[k];
     }
-    const swapErr = await swapIds(mapped.ok, defs, (owner || main).name, swapTarget);
+    const swapErr = await swapIds(mapped.ok, defs, mname, swapTarget);
     if (swapErr) { bad("set.props: " + swapErr); return null; }
     for (const [k, v] of held) mapped.ok[k] = v;
     if (held.length) swapsLater = held.map(([k]) => k);

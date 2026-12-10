@@ -9192,14 +9192,23 @@
         bad("set.props: the instance '" + name + "' has no main component to read its properties from");
         return null;
       }
+      if (!inDocument(main)) {
+        bad("set.props: " + noNode(main.id, "component"));
+        return null;
+      }
       const owner = main.parent && main.parent.type === "COMPONENT_SET" ? main.parent : null;
+      if (owner && !inDocument(owner)) {
+        bad("set.props: " + noNode(owner.id, "component"));
+        return null;
+      }
       let defs;
       try {
         defs = (owner || main).componentPropertyDefinitions;
       } catch {
         defs = {};
       }
-      const mapped = mapProps(set.props, defs, (owner || main).name, true);
+      const mname = (owner || main).name;
+      const mapped = mapProps(set.props, defs, mname, true);
       if ("errors" in mapped) {
         for (const e of mapped.errors) bad("set.props: " + e);
         return null;
@@ -9212,7 +9221,7 @@
         held.push([k, v]);
         delete mapped.ok[k];
       }
-      const swapErr = await swapIds(mapped.ok, defs, (owner || main).name, swapTarget);
+      const swapErr = await swapIds(mapped.ok, defs, mname, swapTarget);
       if (swapErr) {
         bad("set.props: " + swapErr);
         return null;

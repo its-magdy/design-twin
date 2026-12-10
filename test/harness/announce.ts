@@ -2202,6 +2202,28 @@ cases.push({
   },
 });
 
+cases.push({
+  name: "A keyed re-send swapping to a library component by key, the instance's component set gone during that lookup: refused as missing, never read (#238)",
+  async run() {
+    for (const [how, out] of OUT) {
+      const w = await treeWorld({ kit: true });
+      const button = w.scene.nodes["5:1"];
+      if (!button) throw new Error("no kit");
+      const spec = (glyph: string) => ({ key: "slots", children: [{ component: "Button", props: { Glyph: glyph } }] });
+      const first = await w.api.applyWrites([{ op: "createTree", tree: spec("Badge") }]);
+      const lookup = w.figma.getNodeByIdAsync;
+      const key = "9".repeat(40);
+      w.figma.getNodeByIdAsync = async (id: string) => { if (id === key) out(button); return lookup(id); };
+      let r: Awaited<ReturnType<typeof w.api.applyWrites>> | null = null;
+      let threw = "";
+      try { r = await w.api.applyWrites([{ op: "createTree", tree: spec(key) }]); } catch (e) { threw = String(e); }
+      w.figma.getNodeByIdAsync = lookup;
+      ok(`[ANNOUNCE] a keyed re-send's library swap, the component set ${how} during its lookup: refused, never read (got ${threw || JSON.stringify(r)})`,
+        first.ok === true && threw === "" && r !== null && r.ok === false && !String(r.error).includes("get_name") && String(r.error).includes("'5:1'"));
+    }
+  },
+});
+
 // ---- #206 review 10: a change whose layer the designer deleted while the batch ran went with it (never "applied",
 // never "could not be put back"); a build's cleanup takes back every layer of a copy it made; a component a resolve
 // held across a later await is checked before it is read again.
