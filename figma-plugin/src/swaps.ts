@@ -13,7 +13,8 @@
 // differ — is lost with the layer: the dry run lists it (swapImpact), the card says it.
 //
 // The instances are made in op order, each a change the batch can take back; the layers are removed last, with the same
-// checks a delete passes (structure.ts), once every instance has landed — so a failure puts the batch back whole, and the
+// checks a delete passes (structure.ts), once every instance has landed — so a failure before them puts the batch back whole (one during them leaves the
+// frames already removed gone, with their instances), and the
 // designer's one Cmd-Z takes all of it back. A layer this plugin session did not create makes the batch wait for their
 // review, as a delete does (writes.ts).
 //
@@ -73,7 +74,7 @@ const wiredTo = (n: SceneNode, field: "characters" | "visible"): string | undefi
 };
 
 /** What pairing the layer with the variant found: the property values and overrides it carries over, in words too. */
-interface Pairing { props: Record<string, string | boolean>; overrides: Override[]; carried: string[]; lost: string[]; fonts: FontName[] }
+interface Pairing { props: Record<string, string | boolean>; overrides: Override[]; carried: string[]; lost: string[]; fonts: FontName[]; nested: Array<[InstanceNode, InstanceNode]> }
 
 /** Pair the layers below `frame` with the ones below `comp`, child by child (the same place, the same kind). */
 function pairLayers(frame: BaseNode, comp: BaseNode, path: number[], defs: ComponentPropertyDefinitions, p: Pairing): void {
@@ -89,6 +90,8 @@ function pairLayers(frame: BaseNode, comp: BaseNode, path: number[], defs: Compo
     if (f.type === "INSTANCE" || c.type === "INSTANCE" || !("children" in f) || !("children" in c)) {
       const a = textsOf(f).map((t) => t.characters), b = textsOf(c).map((t) => t.characters);
       if (a.length !== b.length || a.some((x, j) => x !== b[j])) lose(f, p);
+      // Two instances: of the same component too (checked once resolved: the main component is read async).
+      else if (f.type === "INSTANCE" && c.type === "INSTANCE") p.nested.push([f, c]);
       continue;
     }
     pairLayers(f, c, at, defs, p);
@@ -177,8 +180,13 @@ export async function resolveSwapOps(ops: readonly WriteOp[]): Promise<{ targets
     if (within(node, comp)) { bad(label(node) + " is inside component " + label(comp) + "; a component cannot hold an instance of itself"); continue; }
     const v = variantOf(node, comp, op.props || {});
     if ("error" in v) { bad(v.error); continue; }
-    const p: Pairing = { props: {}, overrides: [], carried: v.named.slice(), lost: [], fonts: [] };
+    const p: Pairing = { props: {}, overrides: [], carried: v.named.slice(), lost: [], fonts: [], nested: [] };
     pairLayers(node, v.main, [], v.defs, p);
+    // A nested instance of another component (another icon) is not carried over: lost with the layer.
+    for (const [f, c] of p.nested) {
+      const a = await f.getMainComponentAsync(), b = await c.getMainComponentAsync();
+      if (!a || !b || a.id !== b.id) lose(f, p);
+    }
     // The op's own values win over what is carried over.
     for (const k of Object.keys(v.props)) putOwn(p.props, k, v.props[k] as string | boolean);
     let fontProblem: string | null = null;
@@ -241,6 +249,7 @@ export function applySwap(t: SwapTarget, consent: () => void, changes: Change[])
   if (own) throw new Error(own);
   consent();
   const inst = t.main.createInstance();
+  const keep = { h: inst.layoutSizingHorizontal, v: inst.layoutSizingVertical };
   markCreated(inst);
   const applied: AppliedWrite = { id: inst.id, swapped: t.node.id, carried: t.plan.carried.length, lost: t.plan.lost.length };
   changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) { takeBack([inst], ours); } });
@@ -258,7 +267,12 @@ export function applySwap(t: SwapTarget, consent: () => void, changes: Change[])
   const flex = "layoutMode" in parent && parent.layoutMode !== "NONE";
   const absolute = "layoutPositioning" in t.node && t.node.layoutPositioning === "ABSOLUTE";
   if (absolute) inst.layoutPositioning = "ABSOLUTE";
-  if (t.width !== undefined || t.height !== undefined) inst.resize(t.width !== undefined ? t.width : inst.width, t.height !== undefined ? t.height : inst.height);
+  if (t.width !== undefined || t.height !== undefined) {
+    inst.resize(t.width !== undefined ? t.width : inst.width, t.height !== undefined ? t.height : inst.height);
+    // resize fixes both sides: a side not asked for keeps how it was sized (a hugging component still hugs there).
+    if (t.width === undefined && inst.layoutSizingHorizontal !== keep.h) inst.layoutSizingHorizontal = keep.h;
+    if (t.height === undefined && inst.layoutSizingVertical !== keep.v) inst.layoutSizingVertical = keep.v;
+  }
   if (t.fill.h) inst.layoutSizingHorizontal = "FILL";
   if (t.fill.v) inst.layoutSizingVertical = "FILL";
   if (!flex || absolute) { inst.x = t.node.x; inst.y = t.node.y; }

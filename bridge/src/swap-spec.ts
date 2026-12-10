@@ -14,7 +14,8 @@
 // text where the component has none) is lost with the frame: the dry run lists it per op, from the file (figma-plugin/src/swaps.ts).
 //
 // The frames go last, once every instance has landed (a removed layer cannot be brought back by the plugin), so a
-// failure puts the batch back whole; the batch is one undo step. Removing a frame this plugin session did not create
+// failure before them puts the batch back whole (one during them leaves the frames already removed gone, their
+// instances in place, and says so); the batch is one undo step. Removing a frame this plugin session did not create
 // always waits for the designer's review, as a delete does. A batch of swaps holds only swaps.
 //
 // Pure and dependency-free: the plugin bundle imports it, so it stays ES2019 (no `??`, no `?.`).

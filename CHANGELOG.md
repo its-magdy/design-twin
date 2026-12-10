@@ -17,7 +17,7 @@ list of merged PRs.
   values the frame's name spells (`Size=Large`), then `props`, then every text that differs. A text wired to a text
   property is set through the property; any other text becomes an override. Its dry run lists, for each swap, what is
   carried over and what is lost with the frame (`swap`). The frames are removed after every instance has landed, so a
-  failure puts the batch back whole, and the batch is one Undo. A swap of a frame the plugin did not create waits for
+  failure before them puts the batch back whole, and the batch is one Undo. A swap of a frame the plugin did not create waits for
   the designer's review, like a delete. A batch with a swap holds only swaps.
 
 - `figma_write`'s `seedTokens` now reads a CSS file of custom properties (`tokens.css`, Tailwind's `theme.css`, any

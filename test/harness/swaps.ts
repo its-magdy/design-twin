@@ -190,4 +190,36 @@ export const cases: Case[] = [{
       r.ok === false && r.failedAt === 1 && r.applied.length === 0 && (r.restored ?? []).length === 2
       && !w.alive().some((x) => x.type === "INSTANCE" && x.mainComponent === n.card) && parentOf(n.plain)?.id === id(n.screen) && parentOf(plainCopy)?.id === id(n.screen));
   },
+}, {
+  name: "a frame that cannot be removed: the ones removed before stay replaced, the rest is put back, and the error says so",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    const second = make(w, "createFrame", "Second card", n.screen);
+    second.width = 300; second.height = 88;
+    text(w, "Title", "Plan", second);
+    second.remove = () => { throw new Error("in Figma: cannot remove " + String(second.name)); };
+    const r = await write(w, [{ op: "replaceWithInstance", nodeId: id(n.plain), component: "Card" }, { op: "replaceWithInstance", nodeId: id(second), component: "Card" }]);
+    const instances = w.alive().filter((x) => x.type === "INSTANCE" && x.mainComponent === n.card);
+    ok("[SWAP-REMOVAL] the first frame is gone and its instance stays, listed; the second instance is taken back, its frame stays (" + JSON.stringify(r).slice(0, 500) + ")",
+      r.ok === false && r.failedAt === 1 && (await w.figma.getNodeByIdAsync(id(n.plain))) === null && parentOf(second)?.id === id(n.screen)
+      && instances.length === 1 && r.applied.length === 1 && r.applied[0]?.swapped === id(n.plain) && /1 node\(s\) deleted before it cannot be brought back/.test(r.error ?? ""));
+  },
+}, {
+  name: "a nested instance of another component is lost, not silently swapped",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    const star = make(w, "createComponent", "Star");
+    const heart = make(w, "createComponent", "Heart");
+    const row = make(w, "createComponent", "Row");
+    (row.appendChild as (c: FakeNode) => void)((star.createInstance as () => FakeNode)());
+    const copy = make(w, "createFrame", "Row copy", n.screen);
+    (copy.appendChild as (c: FakeNode) => void)((heart.createInstance as () => FakeNode)());
+    const same = make(w, "createFrame", "Row same", n.screen);
+    (same.appendChild as (c: FakeNode) => void)((star.createInstance as () => FakeNode)());
+    const steps = await impact(w, [{ op: "replaceWithInstance", nodeId: id(copy), component: "Row" }, { op: "replaceWithInstance", nodeId: id(same), component: "Row" }]);
+    ok("[SWAP-NESTED] an instance of Heart where the component has Star is lost; Star where it has Star is not (" + JSON.stringify(steps) + ")",
+      steps[0]?.swap?.lost.join() === "layer 'Heart' (INSTANCE)" && steps[1]?.swap?.lost.length === 0);
+  },
 }];

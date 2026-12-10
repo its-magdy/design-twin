@@ -14096,6 +14096,7 @@
       if (f.type === "INSTANCE" || c.type === "INSTANCE" || !("children" in f) || !("children" in c)) {
         const a = textsOf2(f).map((t) => t.characters), b = textsOf2(c).map((t) => t.characters);
         if (a.length !== b.length || a.some((x, j) => x !== b[j])) lose(f, p);
+        else if (f.type === "INSTANCE" && c.type === "INSTANCE") p.nested.push([f, c]);
         continue;
       }
       pairLayers(f, c, at3, defs, p);
@@ -14214,8 +14215,12 @@
         bad(v.error);
         continue;
       }
-      const p = { props: {}, overrides: [], carried: v.named.slice(), lost: [], fonts: [] };
+      const p = { props: {}, overrides: [], carried: v.named.slice(), lost: [], fonts: [], nested: [] };
       pairLayers(node, v.main, [], v.defs, p);
+      for (const [f, c] of p.nested) {
+        const a = await f.getMainComponentAsync(), b = await c.getMainComponentAsync();
+        if (!a || !b || a.id !== b.id) lose(f, p);
+      }
       for (const k of Object.keys(v.props)) putOwn2(p.props, k, v.props[k]);
       let fontProblem = null;
       for (const f of p.fonts) {
@@ -14283,6 +14288,7 @@
     if (own4) throw new Error(own4);
     consent2();
     const inst = t.main.createInstance();
+    const keep2 = { h: inst.layoutSizingHorizontal, v: inst.layoutSizingVertical };
     markCreated(inst);
     const applied = { id: inst.id, swapped: t.node.id, carried: t.plan.carried.length, lost: t.plan.lost.length };
     changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label6(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) {
@@ -14302,7 +14308,11 @@
     const flex = "layoutMode" in parent && parent.layoutMode !== "NONE";
     const absolute = "layoutPositioning" in t.node && t.node.layoutPositioning === "ABSOLUTE";
     if (absolute) inst.layoutPositioning = "ABSOLUTE";
-    if (t.width !== void 0 || t.height !== void 0) inst.resize(t.width !== void 0 ? t.width : inst.width, t.height !== void 0 ? t.height : inst.height);
+    if (t.width !== void 0 || t.height !== void 0) {
+      inst.resize(t.width !== void 0 ? t.width : inst.width, t.height !== void 0 ? t.height : inst.height);
+      if (t.width === void 0 && inst.layoutSizingHorizontal !== keep2.h) inst.layoutSizingHorizontal = keep2.h;
+      if (t.height === void 0 && inst.layoutSizingVertical !== keep2.v) inst.layoutSizingVertical = keep2.v;
+    }
     if (t.fill.h) inst.layoutSizingHorizontal = "FILL";
     if (t.fill.v) inst.layoutSizingVertical = "FILL";
     if (!flex || absolute) {
@@ -16954,7 +16964,6 @@
       // removed with the deletes, after every other op.
       case "replaceWithInstance": {
         if (!swap) throw new Error("replaceWithInstance: the op was not resolved before the batch ran");
-        consent();
         return applySwap(swap, consent, changes);
       }
       // Deletes are not run here: gatedWrites runs them after every other op (a deleted node cannot be brought back).
@@ -17126,6 +17135,14 @@
       return { ok: false, applied, failedAt: firstProblem.index, failedOp: firstProblem.op, error: changedNote + batchRefusal(problems, { landed: landedOf(out) }) };
     }
     for (const [i, d] of swapRemovals(swaps.targets)) structure.deletes.set(i, d);
+    const firstSwap = [...swaps.targets.keys()][0];
+    if (firstSwap !== void 0) {
+      try {
+        checkDeleteLimit(structure.deletes.values());
+      } catch (e) {
+        return { ok: false, applied, failedAt: firstSwap, failedOp: "replaceWithInstance", error: batchRefusal([{ index: firstSwap, op: "replaceWithInstance", message: errMsg(e) }], { landed: landedOf(out) }) };
+      }
+    }
     if (mode === "submit" && list.length) {
       const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets });
       out.layers = reads.layers;

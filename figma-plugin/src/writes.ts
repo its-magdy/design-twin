@@ -332,7 +332,6 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
     // removed with the deletes, after every other op.
     case "replaceWithInstance": {
       if (!swap) throw new Error("replaceWithInstance: the op was not resolved before the batch ran");
-      consent();
       return applySwap(swap, consent, changes);
     }
     // Deletes are not run here: gatedWrites runs them after every other op (a deleted node cannot be brought back).
@@ -603,6 +602,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // The layers the swaps replace go as deletes do (a swap batch holds no other op): checked again and removed last, counted
   // for the review (one the session did not create makes the batch wait), pictured on the card as what goes.
   for (const [i, d] of swapRemovals(swaps.targets)) structure.deletes.set(i, d);
+  // …within the batch's limit on removing the designer's layers, checked now: before the review, not after it.
+  const firstSwap = [...swaps.targets.keys()][0];
+  if (firstSwap !== undefined) {
+    try { checkDeleteLimit(structure.deletes.values()); } catch (e) { return { ok: false, applied, failedAt: firstSwap, failedOp: "replaceWithInstance", error: batchRefusal([{ index: firstSwap, op: "replaceWithInstance", message: errMsg(e) }], { landed: landedOf(out) }) }; }
+  }
   // A bulk change by rule always waits for the designer (`bulkByRule`); on approval its matches were counted again just
   // now (resolveRuleOps with the card's tokens), and a batch whose matches drifted from the card's was refused above.
   // The designer's review (review.ts, spec decision 18): decided here, once the whole batch resolved (a batch that would

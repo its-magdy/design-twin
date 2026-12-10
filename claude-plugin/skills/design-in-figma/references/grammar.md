@@ -620,7 +620,8 @@ It takes over what matches:
 
 The dry run (with a plugin connected) gives each swap `swap: {component, variant?, carried, lost, resized?, existing}`:
 show the user what is carried over and what is lost before sending it. The layers are removed after every instance has
-landed, as deletes are, so a failure puts the batch back whole, and the batch is one Undo for the designer. A swap of a
+landed, as deletes are, so a failure before them puts the batch back whole (one while they are removed leaves the
+frames removed so far gone, with their instances, and the error says so); the batch is one Undo for the designer. A swap of a
 layer this plugin session did not create **always waits for the designer's review**, like a delete.
 
 A batch with a swap holds only swaps, each layer once. Refused before anything runs: a layer that is not a frame or a
