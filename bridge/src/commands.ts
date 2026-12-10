@@ -34,6 +34,7 @@ import { imageTableError, type ImageTable } from "./image-spec.ts";
 import { describePlace, placeError } from "./place-spec.ts";
 import { checkReactions, describeFlow, describeReactions, flowNameError, isReactionList, reactionRefusal, type WriteReaction } from "./reaction-spec.ts";
 import type { BindCounts } from "./bind-values.ts";
+import { describeSwap, swapBatchError, swapFieldError, type SwapPlan } from "./swap-spec.ts";
 
 // ---------------------------------------------------------------- arguments
 
@@ -79,7 +80,7 @@ export interface ScreenshotArgs extends NodeArgs {
 }
 
 /** The write ops figma-plugin/src/writes.ts implements (figma_write's Zod enum reads this list). */
-export const WRITE_OP_NAMES = ["createFrame", "createText", "setFill", "setText", "setVariableMode", "clearVariableMode", "setReactions", "setFlowStart", "clearFlowStart", "createTree", "patch", "patchWhere", "move", "delete", "setVariable", "setStyle", "createVariables", "createStyles"] as const;
+export const WRITE_OP_NAMES = ["createFrame", "createText", "setFill", "setText", "setVariableMode", "clearVariableMode", "setReactions", "setFlowStart", "clearFlowStart", "createTree", "patch", "patchWhere", "move", "delete", "setVariable", "setStyle", "createVariables", "createStyles", "replaceWithInstance"] as const;
 export type WriteOpName = (typeof WRITE_OP_NAMES)[number];
 /** One write op (writes.ts applyWrite imports it): only the fields each op actually reads. Every optional
  *  field admits `undefined` because figma_write hands over its Zod-parsed ops as-is, and Zod types an
@@ -147,6 +148,11 @@ export interface WriteOp {
   variables?: readonly unknown[] | undefined;
   /** createStyles: the table, one row per style — {name, kind, set} (create-spec.ts) */
   styles?: readonly unknown[] | undefined;
+  /** replaceWithInstance: the component the layer `nodeId` is swapped for — its exact name, key or id (swap-spec.ts) */
+  component?: string | undefined;
+  /** replaceWithInstance: property values for the instance, by name (a variant's, a text's, a boolean's); they win over
+   *  what is carried over from the layer */
+  props?: Record<string, string | boolean> | undefined;
 }
 export interface WriteArgs {
   ops: WriteOp[];
@@ -168,7 +174,7 @@ export interface WriteTicketArgs {
 }
 
 /** A WriteOp field that holds a string. */
-type WriteStrField = "parentId" | "name" | "fill" | "text" | "nodeId" | "color" | "collection" | "mode" | "page" | "section" | "variable" | "style";
+type WriteStrField = "parentId" | "name" | "fill" | "text" | "nodeId" | "color" | "collection" | "mode" | "page" | "section" | "variable" | "style" | "component";
 /** A WriteOp field an op can require: the string fields, createTree's spec, a patch's fields and the create tables. */
 type WriteField = WriteStrField | "tree" | "set" | "where" | "variables" | "styles" | "reactions";
 /** What each write op IS, in one row — read by figma_write's dry run (writeOpPreview), the wire check
@@ -214,6 +220,9 @@ export const WRITE_OPS: { readonly [K in WriteOpName]: WriteOpRow } = {
   // place, so the dry run asks the plugin which rows it would create and which it would update (writeImpact `plan`).
   createVariables: { effect: "creates", required: ["collection", "variables"], shows: {} },
   createStyles: { effect: "creates", required: ["styles"], shows: {} },
+  // A candidate occurrence swapped for an instance of its component (swap-spec.ts): the instance is made where the layer
+  // is, and the layer removed — counted as what cannot be put back from here, as a delete is.
+  replaceWithInstance: { effect: "deletes", required: ["nodeId", "component"], shows: {} },
 };
 /** The ops whose dry run asks the plugin (the `writeImpact` command): the source edits (a variable, a style, a main
  *  component through `patch`), for how much follows, and the create tables, for what they would create or update. */
@@ -271,6 +280,9 @@ export interface WritePreviewStep {
   /** the SVG files its drawings read, one line each ("icons/check.svg: SVG 24×24, 812 characters") — figma_write's dry
    *  run (svg-file.ts svgPreview) */
   svgs?: string[];
+  /** replaceWithInstance, when a plugin answered the dry run: the component and variant, what is carried over, what is
+   *  lost with the layer, and how many of its layers this plugin session did not create (writeImpact) */
+  swap?: SwapPlan;
 }
 /** One op of figma_write's dry run. It refuses what the write refuses: an op the wire check (writeOpError, which the
  *  plugin runs on every op before anything) refuses is `invalid` here too, in its words, where the op's own preview
@@ -292,6 +304,10 @@ function opPreview(o: WriteOp, index: number): WritePreviewStep {
   if (o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart") return prototypePreview(o, index, missing);
   if (o.op === "setVariable" || o.op === "setStyle") return sourcePreview(o, index, missing);
   if (o.op === "createVariables" || o.op === "createStyles") return createPreview(o, index, missing);
+  if (o.op === "replaceWithInstance") {
+    const base = { index, op: o.op, effect: "deletes" as const, target: o.nodeId || null };
+    return missing.length ? { ...base, invalid: `missing ${missing.join(", ")}` } : { ...base, change: describeSwap(o.nodeId, o.component, o.props) };
+  }
   return {
     index,
     op: o.op,
@@ -626,6 +642,11 @@ export interface AppliedWrite {
   parentId?: string;
   /** delete: the node is gone */
   deleted?: true;
+  /** replaceWithInstance: the layer the instance (`id`) replaced (`swapped`), removed; how many values it carried over, and how many
+   *  layers and texts went with the layer that the component had no place for */
+  swapped?: string;
+  carried?: number;
+  lost?: number;
   /** setReactions: how many reactions the layer has now, and how many it had before */
   reactions?: number;
   replaced?: number;
@@ -807,6 +828,8 @@ export interface WriteImpactStep {
   /** delete: how many layers it takes (the one named included, an instance as one) and how many of them this plugin
    *  session did not create — a delete that takes one always waits for the designer (decision 24) */
   deletes?: { layers: number; existing: number };
+  /** replaceWithInstance: what the swap carries over and loses (swap-spec.ts SwapPlan) */
+  swap?: SwapPlan;
 }
 /** writeImpact's reply: the dry run's file-side half. `warnings`: pages that could not be read, so a count may be low. */
 export interface WriteImpactReply {
@@ -1001,7 +1024,7 @@ const isPageSel = (v: unknown): boolean => isStr(v) || (Array.isArray(v) && v.ev
 
 const isWriteOpName = (v: unknown): v is WriteOpName => isStr(v) && Object.prototype.hasOwnProperty.call(WRITE_OPS, v);
 const isPadding = (v: unknown): boolean => Array.isArray(v) && v.length === 4 && v.every(isNum);
-const WRITE_STR_FIELDS: readonly WriteStrField[] = ["parentId", "name", "fill", "text", "nodeId", "color", "collection", "mode", "page", "section", "variable", "style"];
+const WRITE_STR_FIELDS: readonly WriteStrField[] = ["parentId", "name", "fill", "text", "nodeId", "color", "collection", "mode", "page", "section", "variable", "style", "component"];
 const WRITE_NUM_FIELDS = ["width", "height", "itemSpacing", "fontSize"];
 const isIndex = (v: unknown): boolean => isNum(v) && Number.isInteger(v) && v >= 0;
 /** Op `i` of a write batch against WriteOp: `op` names one of the ops, every other declared field has its
@@ -1053,6 +1076,8 @@ export function writeOpError(o: unknown, i: number): string | null {
     const bad = flowNameError(o.name, at);
     if (bad !== null) return bad;
   }
+  const badSwap = swapFieldError(o, at);
+  if (badSwap !== null) return badSwap;
   if (op === "clearFlowStart" && o.name !== undefined) return `\`${at}.name\`: clearFlowStart takes only the frame's \`nodeId\` (the flow it starts goes with it)`;
   if (op === "setVariable") {
     const { problems } = checkVariableEdit(o, at);
@@ -1074,7 +1099,7 @@ export function writeOpError(o: unknown, i: number): string | null {
 }
 const writeArgs: ArgsCheck = (a) => {
   if (!Array.isArray(a.ops)) return a.ops === undefined ? "`ops` is missing" : "`ops` is not an array";
-  return first([...a.ops.map(writeOpError), imageTableError(a.images), opt(a, "holdMs", isNum, "a number")]);
+  return first([...a.ops.map(writeOpError), swapBatchError(a.ops), imageTableError(a.images), opt(a, "holdMs", isNum, "a number")]);
 };
 const writeTicketArgs: ArgsCheck = (a) => first([
   isStr(a.ticket) && a.ticket ? null : a.ticket === undefined ? "`ticket` is missing" : "`ticket` is not a non-empty string",

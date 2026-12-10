@@ -730,7 +730,7 @@ export const cases: Case[] = [{
       wPartial.applied.length === 0 && (wPartial.restored ?? []).length === 2 && created.every((n) => n.name !== "A" && n.name !== "B"));
     ok("write: partial failure reports the failing index + op", wPartial.failedAt === 2 && wPartial.failedOp === "setFill");
     ok("write: ops after the failure are not applied", created.filter((n) => n.name === "never").length === 0);
-    ok("write: unknown op is rejected, naming every op", must((await api.applyWrites([{ op: "nope" }])).error, "write nope error") === "`ops[0].op` is not one of createFrame | createText | setFill | setText | setVariableMode | clearVariableMode | setReactions | setFlowStart | clearFlowStart | createTree | patch | patchWhere | move | delete | setVariable | setStyle | createVariables | createStyles");
+    ok("write: unknown op is rejected, naming every op", must((await api.applyWrites([{ op: "nope" }])).error, "write nope error") === "`ops[0].op` is not one of createFrame | createText | setFill | setText | setVariableMode | clearVariableMode | setReactions | setFlowStart | clearFlowStart | createTree | patch | patchWhere | move | delete | setVariable | setStyle | createVariables | createStyles | replaceWithInstance");
     // setFill and setText keep what they replace too: a later failure puts the fill and the text back.
     const fillsBefore = rectTarget.fills, textBefore = textTarget.characters;
     const wBack = await api.applyWrites([{ op: "setFill", nodeId: "r:1", color: "#123456" }, { op: "setText", nodeId: "t:1", text: "temporary" }, { op: "setFill", nodeId: "nope:2", color: "#fff" }]);
@@ -778,6 +778,11 @@ export const cases: Case[] = [{
     // A move and a delete of this session's own nodes (the designer's: test/harness/structure.ts): a frame holding two.
     const made = await api.applyWrites([{ op: "createTree", tree: { handle: "a", children: [{ handle: "b" }, { handle: "c" }] } }]);
     const h = made.applied[0]?.handles ?? {};
+    // A swap: a frame this session made (so it does not wait for the designer) and a component to swap it for.
+    const swapMade = await api.applyWrites([{ op: "createTree", tree: { handle: "s", name: "Swatch copy" } }]);
+    const swatch = w.figma.createComponent;
+    if (typeof swatch !== "function") throw new Error("fake: no figma.createComponent");
+    swatch().name = "Swatch";
     const complete: { [K in WriteOpName]: WriteOp } = {
       createFrame: { op: "createFrame", name: "F", width: 10, height: 10, fill: "#fff" },
       createText: { op: "createText", text: "T", fontSize: 12, fill: "#000" },
@@ -797,6 +802,7 @@ export const cases: Case[] = [{
       setStyle: { op: "setStyle", style: "Surface", set: { paints: [{ type: "solid", color: "#f4f4f5" }] } },
       createVariables: { op: "createVariables", collection: "Tokens", modes: ["Default"], variables: [["color/ink", "color", "#111111"]] },
       createStyles: { op: "createStyles", styles: [{ name: "Ink", kind: "paint", set: { paints: [{ type: "solid", color: "#111111" }] } }] },
+      replaceWithInstance: { op: "replaceWithInstance", nodeId: swapMade.applied[0]?.handles?.s ?? "", component: "Swatch" },
     };
     for (const name of WRITE_OP_NAMES) {
       const full = complete[name];

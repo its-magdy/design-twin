@@ -2,6 +2,7 @@
 import { errMsg } from "./util";
 import { ifDefined } from "../../bridge/src/json-util.ts";
 import { parseHexColor, HEX_COLOR_HINT } from "../../bridge/src/hex-color.ts";
+import { swapBatchError } from "../../bridge/src/swap-spec.ts";
 import { EDITS_OFF_MESSAGE, reviewLines, waitingMessage, writeOpError, type AppliedWrite, type WriteOp, type WriteResult } from "../../bridge/src/commands.ts";
 import { cardLines } from "../../bridge/src/review-card.ts";
 import { checkPatch, isPatchSet } from "../../bridge/src/patch-spec.ts";
@@ -31,6 +32,7 @@ import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
 import { imageTableError, type ImageTable } from "../../bridge/src/image-spec.ts";
 import { inDocument, nodeById, noNode, stillInDocument, takeBack } from "./node-lookup";
+import { applySwap, resolveSwapOps, swapRemovals, type SwapTarget } from "./swaps";
 
 // Hex colours (#rgb, #rgba, #rrggbb, #rrggbbaa) are the only form accepted; the 4th pair is alpha,
 // which Figma carries as paint.opacity (not in .color). Anything else throws, so the batch reports
@@ -108,7 +110,7 @@ function consent(): void {
 // resolvePatchOps), a move's node and new parent (structure.ts).
 interface Resolved {
   mode?: ModeTarget | undefined; proto?: ProtoTarget | undefined; tree?: TreeTarget | undefined; patch?: PatchTarget | undefined; move?: MoveTarget | undefined;
-  variable?: VariableTarget | undefined; style?: StyleTarget | undefined; rule?: RuleTarget | undefined;
+  variable?: VariableTarget | undefined; style?: StyleTarget | undefined; rule?: RuleTarget | undefined; swap?: SwapTarget | undefined;
 }
 
 /** A node an op just created, as a Change whose undo removes it. */
@@ -119,7 +121,7 @@ function createdNode(n: SceneNode): Change {
 
 // Every op that changes the file pushes the Change it made onto `changes` (a node created, a value overwritten, a mode
 // set, a tree built, a node moved), so a later failure can undo all of them.
-async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variable, style, rule }: Resolved, changes: Change[]): Promise<AppliedWrite> {
+async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variable, style, rule, swap }: Resolved, changes: Change[]): Promise<AppliedWrite> {
   switch (op.op) {
     case "createFrame": {
       const parent = await resolveParent(op.parentId); // before createFrame — no orphan on a bad parent
@@ -325,6 +327,12 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       const change = await applyStyle(style, consent);
       changes.push(change);
       return change.applied;
+    }
+    // Resolved up front (swaps.ts): the instance lands where the layer is, carrying over what matches; the layer itself is
+    // removed with the deletes, after every other op.
+    case "replaceWithInstance": {
+      if (!swap) throw new Error("replaceWithInstance: the op was not resolved before the batch ran");
+      return applySwap(swap, consent, changes);
     }
     // Deletes are not run here: gatedWrites runs them after every other op (a deleted node cannot be brought back).
     case "delete":
@@ -547,6 +555,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const bad = writeOpError(op, i);
     if (bad !== null) return { ok: false, applied, failedAt: i, ...ifDefined("failedOp", op && op.op), error: bad };
   }
+  const badSwaps = swapBatchError(list);
+  if (badSwaps !== null) return { ok: false, applied, error: badSwaps };
   const badTable = imageTableError(images);
   if (badTable !== null) return { ok: false, applied, error: badTable + ". Nothing was changed." };
   // The images first (images.ts): each `hash` checked against the file, each image from disk checked for its bytes. None
@@ -574,12 +584,14 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const structure = await resolveStructureOps(list, (i) => changesBefore(list, i));
     // A variable or style edit, and a patch's library check (a library's component cannot be changed here).
     const sources = await resolveSourceOps(list);
-    const problems = [...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
+    // A swap (a batch of its own): the layer, the component and what the instance carries over (swaps.ts).
+    const swaps = await resolveSwapOps(list);
+    const problems = [...swaps.problems, ...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
       ...removalConflicts(list, trees.targets, structure.moves, protos.targets), ...moveConflicts(list, protos.targets, structure.moves), ...keyedDeleteConflicts(trees.targets, structure.deletes, structure.moves), ...sectionDeleteConflicts(trees.targets, structure.deletes, structure.moves),
       ...ruleConflicts(rules.targets, trees.targets, structure.deletes, structure.moves)].sort((a, b) => a.index - b.index);
-    return { creates, modes, protos, trees, patches, rules, structure, sources, problems };
+    return { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems };
   };
-  const { creates, modes, protos, trees, patches, rules, structure, sources, problems } = await resolveBatch();
+  const { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems } = await resolveBatch();
   const firstProblem = problems[0];
   if (firstProblem) {
     // Approved (or previewed) after a wait: the designer may have changed the file while the card was up, so the batch
@@ -587,12 +599,20 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const changedNote = mode === "submit" ? "" : "the file changed while the write waited for review: ";
     return { ok: false, applied, failedAt: firstProblem.index, failedOp: firstProblem.op, error: changedNote + batchRefusal(problems, { landed: landedOf(out) }) };
   }
+  // The layers the swaps replace go as deletes do (a swap batch holds no other op): checked again and removed last, counted
+  // for the review (one the session did not create makes the batch wait), pictured on the card as what goes.
+  for (const [i, d] of swapRemovals(swaps.targets)) structure.deletes.set(i, d);
+  // …within the batch's limit on removing the designer's layers, checked now: before the review, not after it.
+  const firstSwap = [...swaps.targets.keys()][0];
+  if (firstSwap !== undefined) {
+    try { checkDeleteLimit(structure.deletes.values()); } catch (e) { return { ok: false, applied, failedAt: firstSwap, failedOp: "replaceWithInstance", error: batchRefusal([{ index: firstSwap, op: "replaceWithInstance", message: errMsg(e) }], { landed: landedOf(out) }) }; }
+  }
   // A bulk change by rule always waits for the designer (`bulkByRule`); on approval its matches were counted again just
   // now (resolveRuleOps with the card's tokens), and a batch whose matches drifted from the card's was refused above.
   // The designer's review (review.ts, spec decision 18): decided here, once the whole batch resolved (a batch that would
   // be refused never puts a card up) and before anything touches the file (the images and library imports below included).
   if (mode === "submit" && list.length) {
-    const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates });
+    const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets });
     out.layers = reads.layers;
     const bulkByRule = rules.targets.size > 0;
     const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
@@ -670,6 +690,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   countPropertySteps(changes);
   // In op order: each op's applied row, filled as it lands (the deletes last).
   const rows: Array<AppliedWrite | undefined> = list.map(() => undefined);
+  // The swaps whose layer is removed already: their instance stays (it is not put back), and the reply lists it.
+  const swapped = new Set<number>();
   const fail = async (i: number, op: WriteOp, e: unknown): Promise<WriteResult> => {
     const revoked = e instanceof EditsRevoked;
     // Undo the changes this batch made (newest first). Not when the designer has turned edits off — whether that is
@@ -684,7 +706,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const r: WriteResult = {
       ok: false,
       // What stays: every change not put back (a patch stopped partway included), and the deletes already run.
-      applied: [...stays.map((c) => c.applied), ...rows.filter((a): a is AppliedWrite => a !== undefined && a.deleted === true)],
+      applied: [...stays.map((c) => c.applied), ...rows.filter((a, j): a is AppliedWrite => a !== undefined && (a.deleted === true || swapped.has(j)))],
       failedAt: i,
       failedOp: op && op.op,
       error: errMsg(e) + [...failed, ...gone.map(goneSentence)].map((s) => "; " + s).join("") + kept,
@@ -779,7 +801,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     try {
       rows[i] = await applyWrite(op, {
         mode: modes.targets.get(i), proto: protos.targets.get(i), tree: trees.targets.get(i), patch: patches.targets.get(i), move: structure.moves.get(i),
-        variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i),
+        variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i),
       }, changes);
     } catch (e) {
       return fail(i, op, e);
@@ -837,11 +859,18 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (!op) continue;
     try {
       consent();
-      rows[i] = applyDelete(t);
+      const removed = applyDelete(t);
       fileChanged();
+      // A swap's layer: its instance stays now (only the designer's Undo would take it back with the layer).
+      const made = op.op === "replaceWithInstance" ? rows[i] : undefined;
+      if (made) {
+        swapped.add(i);
+        const at = changes.findIndex((c) => c.applied === made);
+        if (at >= 0) changes.splice(at, 1);
+      } else rows[i] = removed;
     } catch (e) {
       const r = await fail(i, op, e);
-      const gone = rows.filter((a): a is AppliedWrite => a !== undefined && a.deleted === true).length;
+      const gone = rows.filter((a, j): a is AppliedWrite => a !== undefined && (a.deleted === true || swapped.has(j))).length;
       return gone ? { ...r, error: r.error + "; " + gone + " node(s) deleted before it cannot be brought back by the plugin (the designer's Cmd-Z in Figma takes back the whole batch, the deletes included)" } : r;
     }
   }
