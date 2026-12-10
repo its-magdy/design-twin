@@ -841,7 +841,7 @@ function walkCapture(input) {
           props = [];
         }
       }
-      return known.has(dc) ? { hit: { name: dc, props, slots: [] }, codeName: null } : { hit: null, codeName: dc };
+      return known.has(dc) ? { hit: { name: dc, props, slots: props.filter((p) => typeof p[1] === "string") }, codeName: null } : { hit: null, codeName: dc };
     }
     const fk = Object.keys(e).find((k) => k.indexOf("__reactFiber$") === 0);
     if (!fk) return { hit: null, codeName: null };
@@ -4635,9 +4635,7 @@ function figmaUsageOf(entry, codeProps, text, codeName, slots) {
         warn({ code: "no-slot-name", prop: base, message: `'${name}'.${base} is an instance prop with neither slot nor codeProp: left as it is` });
         continue;
       }
-      const own2 = Object.prototype.hasOwnProperty.call(slots.given, prop) ? slots.given[prop] : void 0;
-      const passed = has(prop) ? codeProps[prop] : void 0;
-      const code = own2 ?? (typeof passed === "string" && prop !== "children" ? passed : void 0);
+      const code = Object.prototype.hasOwnProperty.call(slots.given, prop) ? slots.given[prop] : void 0;
       if (code === void 0 || code === "") {
         warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base}: the code puts no component in ${prop}: left as it is (the component's default shows)` });
         continue;

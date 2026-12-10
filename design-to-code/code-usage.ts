@@ -129,7 +129,7 @@ export interface SlotFills { given: Record<string, string>; index: CodeIndex }
  * The Figma instance a code component of `entry` renders as, from its props as rendered (`codeProps`) and its rendered
  * text (`text`, for a `children` string prop the code did not pass). `codeName` is the element's component ("Export" or
  * "module#Export"): a variantOverride whose code target it names gives its `when` variant values. `slots`: the code
- * components in its slots (a component as a prop's value, or a string prop naming one): each instance prop the map
+ * components in its slots (a component element as a prop's value, or a `data-props` string naming one): each instance prop the map
  * gives a slot is set to the Figma component the map names for what fills it.
  */
 function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string, codeName?: string, slots?: SlotFills): FigmaUsage {
@@ -150,10 +150,7 @@ function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string,
       const prop = p.codeProp ?? p.slot;
       if (!slots) { warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base} is an instance prop (a slot): what fills it is not read here, so it is left as it is` }); continue; }
       if (prop === undefined) { warn({ code: "no-slot-name", prop: base, message: `'${name}'.${base} is an instance prop with neither slot nor codeProp: left as it is` }); continue; }
-      const own = Object.prototype.hasOwnProperty.call(slots.given, prop) ? slots.given[prop] : undefined;
-      const passed = has(prop) ? codeProps[prop] : undefined;
-      // (a `children` string is text the element shows, never a component's name)
-      const code = own ?? (typeof passed === "string" && prop !== "children" ? passed : undefined);
+      const code = Object.prototype.hasOwnProperty.call(slots.given, prop) ? slots.given[prop] : undefined;
       if (code === undefined || code === "") { warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base}: the code puts no component in ${prop}: left as it is (the component's default shows)` }); continue; }
       const hit = slots.index.get(code);
       if (hit && "entry" in hit) { props[base] = componentRef(hit.entry); continue; }

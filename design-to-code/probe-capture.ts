@@ -280,7 +280,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
       let props: Props = [];
       const raw = e.getAttribute("data-props");
       if (raw) { try { const parsed: unknown = JSON.parse(raw); props = plainProps(parsed); } catch { props = []; } }
-      return known.has(dc) ? { hit: { name: dc, props, slots: [] }, codeName: null } : { hit: null, codeName: dc };
+      // data-props names a slot's component by a string (it cannot hold an element): each string prop may name one
+      return known.has(dc) ? { hit: { name: dc, props, slots: props.filter((p): p is [string, string] => typeof p[1] === "string") }, codeName: null } : { hit: null, codeName: dc };
     }
     const fk = Object.keys(e).find((k) => k.indexOf("__reactFiber$") === 0);
     if (!fk) return { hit: null, codeName: null };

@@ -8320,6 +8320,10 @@
           if (err === WAIT) waiting.push({ use, item: got.item });
           else if (err) lateReport.bad(use, err);
         }
+        if (late.length) {
+          lateReport.finish();
+          return { problems: late, revoked: false, imported: landed };
+        }
         for (const [ref2, get] of swapImports) {
           const k = "component\0" + ref2;
           let got = once.get(k);
@@ -8400,7 +8404,8 @@
     } catch {
       defs = {};
     }
-    const mapped = mapProps(valueProps(node.props || {}), defs, (set || c).name, true);
+    const cname = (set || c).name;
+    const mapped = mapProps(valueProps(node.props || {}), defs, cname, true);
     if ("errors" in mapped) return mapped.errors.join("; ");
     let wait = false;
     for (const key of Object.keys(mapped.ok)) {
@@ -8409,10 +8414,10 @@
       if (!d || d.type !== "INSTANCE_SWAP" || typeof v !== "string") continue;
       const g = await swapOf(v);
       if ("later" in g) wait = true;
-      else if ("error" in g) return "property '" + key + "' of '" + (set || c).name + "' swaps to a component: " + g.error;
+      else if ("error" in g) return "property '" + key + "' of '" + cname + "' swaps to a component: " + g.error;
     }
     if (!wait) {
-      const swapErr = await swapIds(mapped.ok, defs, (set || c).name, async (ref2) => {
+      const swapErr = await swapIds(mapped.ok, defs, cname, async (ref2) => {
         const g = await swapOf(ref2);
         return "later" in g ? { error: "component '" + ref2 + "' is not imported yet" } : g;
       });

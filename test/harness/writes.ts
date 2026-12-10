@@ -1411,6 +1411,11 @@ export const cases: Case[] = [{
     const n2 = w.imports.length;
     const half = await api.applyWrites([{ op: "createTree", tree: { children: [{ component: "Pair", props: { Lead: KEY("e"), Tail: "Nowhere" } }] } }]);
     ok("[REFS-LIB] a library slot beside a bad one: refused, nothing imported", half.ok === false && w.imports.length === n2 && /property 'Tail#[^']*' of 'Pair' swaps to a component: component 'Nowhere' matches no component/.test(half.error ?? ""));
+    // A problem only an import reveals (a library instance's bad property): the batch's swap targets are not imported.
+    const n4 = w.imports.length;
+    const lateBad = await api.applyWrites([{ op: "createTree", tree: { children: [{ component: KEY("e"), props: { Nope: "x" } }, { component: "Pair", props: { Lead: KEY("9") } }] } }]);
+    ok("[REFS-LIB] a problem the imports reveal: refused, no swap target imported after it (" + JSON.stringify(w.imports.slice(n4)) + ")",
+      lateBad.ok === false && JSON.stringify(w.imports.slice(n4)) === JSON.stringify(["component " + KEY("e")]));
     // A keyed re-send that changes a slot to a library component: the existing instance swaps to it.
     const keyedSpec = (glyph: string) => ({ key: "slots", children: [{ component: "Button", props: { Glyph: glyph } }] });
     const k1 = await api.applyWrites([{ op: "createTree", tree: keyedSpec("Badge") }]);

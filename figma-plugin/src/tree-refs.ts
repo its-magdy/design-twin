@@ -261,6 +261,8 @@ export async function resolveRefs(uses: readonly Use[], loadFont: (f: FontName) 
         if (err === WAIT) waiting.push({ use, item: got.item });
         else if (err) lateReport.bad(use, err);
       }
+      // A problem already found refuses the batch: no swap target is imported for it.
+      if (late.length) { lateReport.finish(); return { problems: late, revoked: false, imported: landed }; }
       // The library components instances swap to (one an instance above uses imported once), then those instances.
       for (const [ref, get] of swapImports) {
         const k = "component\u0000" + ref;
@@ -340,7 +342,8 @@ async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: F
   const set = c.type === "COMPONENT_SET" ? c : c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
   let defs: ComponentPropertyDefinitions;
   try { defs = (set || c).componentPropertyDefinitions; } catch { defs = {}; }
-  const mapped = mapProps(valueProps(node.props || {}), defs, (set || c).name, true);
+  const cname = (set || c).name; // read before the swaps' awaits: a component gone at one of them is never read
+  const mapped = mapProps(valueProps(node.props || {}), defs, cname, true);
   if ("errors" in mapped) return mapped.errors.join("; ");
   // Every swap value is checked now. One to a library component the file does not have yet makes the instance wait for
   // the batch's imports (each such component registered for them); the instance's other checks still run now.
@@ -351,10 +354,10 @@ async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: F
     if (!d || d.type !== "INSTANCE_SWAP" || typeof v !== "string") continue;
     const g = await swapOf(v);
     if ("later" in g) wait = true;
-    else if ("error" in g) return "property '" + key + "' of '" + (set || c).name + "' swaps to a component: " + g.error;
+    else if ("error" in g) return "property '" + key + "' of '" + cname + "' swaps to a component: " + g.error;
   }
   if (!wait) {
-    const swapErr = await swapIds(mapped.ok, defs, (set || c).name, async (ref) => { const g = await swapOf(ref); return "later" in g ? { error: "component '" + ref + "' is not imported yet" } : g; });
+    const swapErr = await swapIds(mapped.ok, defs, cname, async (ref) => { const g = await swapOf(ref); return "later" in g ? { error: "component '" + ref + "' is not imported yet" } : g; });
     if (swapErr) return swapErr;
   }
   if (!inDocument(c)) return noNode(c.id, "component"); // gone during the swaps' lookups

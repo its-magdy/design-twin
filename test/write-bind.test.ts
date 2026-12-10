@@ -171,7 +171,8 @@ console.log("\nthe component map in the write direction (code-usage.ts):");
   check("a slot the element fills with a component the map names: the swap property is set to that component's reference, nothing warned",
     byEl.props.Icon === STAR && !byEl.warnings.some((w) => w.prop === "Icon"));
   check("…by module#export too, and an entry with no key by its id", figmaUsageOf(button, {}, "", undefined, fill({ icon: "@/icons#IconPlus" })).props.Icon === "3:4");
-  check("…a string code prop naming the component fills it as well (data-props)", figmaUsageOf(button, { icon: "IconStar" }, "", undefined, fill({})).props.Icon === STAR);
+  check("…a string the walker gives as a slot (data-props) fills it; the same string as a plain code prop (a React prop) does not",
+    figmaUsageOf(button, {}, "", undefined, fill({ icon: "IconStar" })).props.Icon === STAR && figmaUsageOf(button, { icon: "IconStar" }, "", undefined, fill({})).props.Icon === undefined);
   const viaProp: MapEntry = { ...button, props: { Icon: { kind: "instance", codeProp: "leading", slot: "icon" } } };
   check("…a slot with a codeProp is read from that code prop", figmaUsageOf(viaProp, {}, "", undefined, fill({ leading: "IconStar" })).props.Icon === STAR && figmaUsageOf(viaProp, {}, "", undefined, fill({ icon: "IconStar" })).props.Icon === undefined);
   const kidSlot: MapEntry = { ...button, props: { Icon: { kind: "instance", codeProp: "children" } } };

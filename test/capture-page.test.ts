@@ -666,8 +666,8 @@ async function identityWalk(): Promise<void> {
     const walked = await pg.evaluate(walkCapture, { root: "#ids", maxElements: 100, identity: true, components: ["Button", "@/ui/card#Card", "Badge", "Inner"] });
     const els = walked.root ? walked.root.children.flatMap((c) => (c.kind === "el" ? [c] : [])) : [];
     const [dc, dcm, un, fib, fib2, frag1, frag2] = els;
-    check(`data-component + data-props: the component, its string/number/boolean props, its text; nothing inside walked (${JSON.stringify(dc?.component)})`,
-      same(dc?.component, { name: "Button", props: [["variant", "primary"], ["disabled", true], ["size", 2]], text: "Save", slots: [] }) && dc?.children.length === 0 && dc.text === null);
+    check(`data-component + data-props: the component, its string/number/boolean props, its text, its string props as slot names; nothing inside walked (${JSON.stringify(dc?.component)})`,
+      same(dc?.component, { name: "Button", props: [["variant", "primary"], ["disabled", true], ["size", 2]], text: "Save", slots: [["variant", "primary"]] }) && dc?.children.length === 0 && dc.text === null);
     check("…a module#Export name matches as given", dcm?.component?.name === "@/ui/card#Card" && dcm.children.length === 0);
     check("…a name the map does not have: walked as before, its name kept (namedUnmapped)", un?.component === undefined && un?.codeName === "Unknown" && (un?.children.length ?? 0) > 0);
     check(`React fibers: the outermost composite whose first host is the element wins (a forwardRef's render name), a children object left out; a prop holding a component element is a slot (a host element or a list is not) (${JSON.stringify(fib?.component)})`,
@@ -690,7 +690,7 @@ async function identityWalk(): Promise<void> {
     const badges = found.flatMap((n) => (n.kind === "el" && n.component?.name === "Badge" ? [n] : []));
     const runsOf = found.flatMap((n) => (n.kind === "run" ? [n.text] : []));
     check(`…a mapped inline component inside text, and one inside an inline element: each its own component, the text around it runs (${JSON.stringify(runsOf)})`,
-      badges.length === 2 && same(badges[0]?.component, { name: "Badge", props: [["tone", "info"]], text: "New", slots: [] }) && runsOf.includes("Text") && runsOf.includes("tail") && runsOf.includes("Lead") && runsOf.includes("end") && !runsOf.some((t) => /New|Deep/.test(t)));
+      badges.length === 2 && same(badges[0]?.component, { name: "Badge", props: [["tone", "info"]], text: "New", slots: [["tone", "info"]] }) && runsOf.includes("Text") && runsOf.includes("tail") && runsOf.includes("Lead") && runsOf.includes("end") && !runsOf.some((t) => /New|Deep/.test(t)));
     const proto = found.find((n): n is WalkEl => n.kind === "el" && n.component?.name === "Button");
     check(`…data-props keys named __proto__ and constructor are kept as props (${JSON.stringify(proto?.component?.props)})`,
       same(proto?.component?.props, [["__proto__", "ghost"], ["constructor", "x"]]));
