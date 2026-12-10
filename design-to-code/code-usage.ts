@@ -152,7 +152,8 @@ function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string,
       if (prop === undefined) { warn({ code: "no-slot-name", prop: base, message: `'${name}'.${base} is an instance prop with neither slot nor codeProp: left as it is` }); continue; }
       const own = Object.prototype.hasOwnProperty.call(slots.given, prop) ? slots.given[prop] : undefined;
       const passed = has(prop) ? codeProps[prop] : undefined;
-      const code = own ?? (typeof passed === "string" ? passed : undefined);
+      // (a `children` string is text the element shows, never a component's name)
+      const code = own ?? (typeof passed === "string" && prop !== "children" ? passed : undefined);
       if (code === undefined || code === "") { warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base}: the code puts no component in ${prop}: left as it is (the component's default shows)` }); continue; }
       const hit = slots.index.get(code);
       if (hit && "entry" in hit) { props[base] = componentRef(hit.entry); continue; }

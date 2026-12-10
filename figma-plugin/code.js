@@ -8335,6 +8335,7 @@
             once.set(k, got);
           }
           swapsImported.set(ref2, got);
+          if ("item" in got) refs2.components.set(ref2, got.item);
         }
         for (const { use, item } of waiting) {
           const err = await accept(use, item, refs2, loadFont, swapOf);
@@ -8401,16 +8402,22 @@
     }
     const mapped = mapProps(valueProps(node.props || {}), defs, (set || c).name, true);
     if ("errors" in mapped) return mapped.errors.join("; ");
+    let wait = false;
     for (const key of Object.keys(mapped.ok)) {
       const d = Object.prototype.hasOwnProperty.call(defs, key) ? defs[key] : void 0;
       const v = mapped.ok[key];
-      if (d && d.type === "INSTANCE_SWAP" && typeof v === "string" && "later" in await swapOf(v)) return WAIT;
+      if (!d || d.type !== "INSTANCE_SWAP" || typeof v !== "string") continue;
+      const g = await swapOf(v);
+      if ("later" in g) wait = true;
+      else if ("error" in g) return "property '" + key + "' of '" + (set || c).name + "' swaps to a component: " + g.error;
     }
-    const swapErr = await swapIds(mapped.ok, defs, (set || c).name, async (ref2) => {
-      const g = await swapOf(ref2);
-      return "later" in g ? { error: "component '" + ref2 + "' is not imported yet" } : g;
-    });
-    if (swapErr) return swapErr;
+    if (!wait) {
+      const swapErr = await swapIds(mapped.ok, defs, (set || c).name, async (ref2) => {
+        const g = await swapOf(ref2);
+        return "later" in g ? { error: "component '" + ref2 + "' is not imported yet" } : g;
+      });
+      if (swapErr) return swapErr;
+    }
     if (!inDocument(c)) return noNode(c.id, "component");
     const main = c.type === "COMPONENT_SET" ? c.defaultVariant : c;
     const shown4 = set ? variantFor(set, main, mapped.ok, defs) : main;
@@ -8421,6 +8428,7 @@
     if (shown4.layoutMode === "NONE") for (const axis of ["widthMode", "heightMode"]) {
       if (node[axis] === "hug") return "component '" + (set || c).name + "' has no auto-layout, so its instance cannot `" + axis + ': "hug"`';
     }
+    if (wait) return WAIT;
     refs2.instances.set(node, { main, props: mapped.ok });
     return null;
   }
@@ -8760,11 +8768,15 @@
       if (op.op !== "createTree" || op.tree === void 0) continue;
       const { expanded: spec, labels } = checkTree(op.tree);
       if (!spec || componentRootOf(spec)) continue;
-      let count2 = 0;
+      let count2 = 0, unread = 0;
       const samples = [];
       for (const u of usesOf(index, spec, "tree", [], labels)) {
         if (u.kind !== "component" || !u.node) continue;
         const f = await file.findComponent(u.ref);
+        if ("later" in f) {
+          unread++;
+          continue;
+        }
         if (!("ok" in f) || !inDocument(f.ok)) continue;
         const c = f.ok;
         const set = c.type === "COMPONENT_SET" ? c : c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
@@ -8782,7 +8794,7 @@
           if (samples.length < 5) samples.push(u.path.replace(/\.component$/, "") + ": '" + (set || c).name + "'." + bare(key));
         }
       }
-      if (count2) out.push({ index, op: "createTree", slotsLeft: { count: count2, samples } });
+      if (count2 || unread) out.push({ index, op: "createTree", slotsLeft: { count: count2, samples, ...unread ? { unread } : {} } });
     }
     return out;
   }
@@ -9127,7 +9139,7 @@
     for (const t of targets.values()) t.refs = r.refs;
     return { targets, problems, imports: r.imports, importCount: r.importCount };
   }
-  async function resolvePatchNode(nd, set, later2, loadFont, bad, fontsLater = false) {
+  async function resolvePatchNode(nd, set, later2, loadFont, bad, fontsLater = false, librarySwaps = false) {
     const gone = () => goneFrom(nd, bad);
     if (gone()) return null;
     if (nd.type === "DOCUMENT" || nd.type === "PAGE") {
@@ -9167,6 +9179,7 @@
       }
     }
     let props = null;
+    let swapsLater;
     if (set.props && node.type === "INSTANCE") {
       const main = await node.getMainComponentAsync();
       if (gone()) return null;
@@ -9186,11 +9199,21 @@
         for (const e of mapped.errors) bad("set.props: " + e);
         return null;
       }
+      const held = [];
+      if (librarySwaps) for (const k of Object.keys(mapped.ok)) {
+        const d = Object.prototype.hasOwnProperty.call(defs, k) ? defs[k] : void 0;
+        const v = mapped.ok[k];
+        if (!d || d.type !== "INSTANCE_SWAP" || typeof v !== "string" || !isKey(v) || "ok" in await swapTarget(v)) continue;
+        held.push([k, v]);
+        delete mapped.ok[k];
+      }
       const swapErr = await swapIds(mapped.ok, defs, (owner || main).name, swapTarget);
       if (swapErr) {
         bad("set.props: " + swapErr);
         return null;
       }
+      for (const [k, v] of held) mapped.ok[k] = v;
+      if (held.length) swapsLater = held.map(([k]) => k);
       if (gone()) return null;
       if (!later2) {
         const v = await variantProblem(node, mapped.ok);
@@ -9216,7 +9239,7 @@
     }
     if (gone()) return null;
     if (misfits.length) return null;
-    return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...fontsLater && node.type === "TEXT" ? { fontsLater: true } : {} };
+    return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...swapsLater ? { swapsLater } : {}, ...fontsLater && node.type === "TEXT" ? { fontsLater: true } : {} };
   }
   function canonical3(v) {
     if (v === void 0) return "undefined";
@@ -9581,7 +9604,15 @@
     const n = t.node;
     const { set } = t;
     const tok = set.tokens || {};
-    if (t.props && n.type === "INSTANCE") n.setProperties(t.props);
+    if (t.props && n.type === "INSTANCE") {
+      for (const k of t.swapsLater || []) {
+        const ref2 = String(t.props[k]);
+        const c = t.refs.components.get(ref2);
+        if (!c || !inDocument(c)) throw new Error("property '" + k + "' swaps to the library component '" + ref2 + "', which was not imported");
+        t.props[k] = c.type === "COMPONENT_SET" ? c.defaultVariant.id : c.id;
+      }
+      n.setProperties(t.props);
+    }
     if (set.name !== void 0) n.name = set.name;
     if (set.hidden !== void 0) n.visible = !set.hidden;
     if (set.opacity !== void 0) setF(n, "opacity", set.opacity);
@@ -13201,7 +13232,7 @@
           for (const m of checked.problems) say2(m);
           continue;
         }
-        const p = await resolvePatchNode(u.ref, u.set, true, loadFont, say2);
+        const p = await resolvePatchNode(u.ref, u.set, true, loadFont, say2, false, true);
         if (!p) continue;
         p.refs = t.refs;
         patches.set(i, p);

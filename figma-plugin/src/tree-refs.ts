@@ -70,7 +70,7 @@ export interface Use {
 }
 
 /** A key as Figma writes one: 40 hex digits. */
-const isKey = (ref: string): boolean => /^[0-9a-f]{40}$/i.test(ref);
+export const isKey = (ref: string): boolean => /^[0-9a-f]{40}$/i.test(ref);
 
 /** Every reference `spec` makes, with its path (as checkTree names it: `labels` holds the path the agent wrote for a node
  *  a fragment or a row table made). A copy's references are its patches' (clones.ts cloneUses). */
@@ -274,6 +274,8 @@ export async function resolveRefs(uses: readonly Use[], loadFont: (f: FontName) 
           once.set(k, got);
         }
         swapsImported.set(ref, got);
+        // kept by its key too: a keyed update's patch of an instance it already has swaps to it when it applies (patch.ts)
+        if ("item" in got) refs.components.set(ref, got.item as ComponentNode | ComponentSetNode);
       }
       for (const { use, item } of waiting) {
         const err = await accept(use, item, refs, loadFont, swapOf);
@@ -340,14 +342,21 @@ async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: F
   try { defs = (set || c).componentPropertyDefinitions; } catch { defs = {}; }
   const mapped = mapProps(valueProps(node.props || {}), defs, (set || c).name, true);
   if ("errors" in mapped) return mapped.errors.join("; ");
-  // A swap to a library component the file does not have yet: the instance waits for the batch's imports.
+  // Every swap value is checked now. One to a library component the file does not have yet makes the instance wait for
+  // the batch's imports (each such component registered for them); the instance's other checks still run now.
+  let wait = false;
   for (const key of Object.keys(mapped.ok)) {
     const d = Object.prototype.hasOwnProperty.call(defs, key) ? defs[key] : undefined;
     const v = mapped.ok[key];
-    if (d && d.type === "INSTANCE_SWAP" && typeof v === "string" && "later" in await swapOf(v)) return WAIT;
+    if (!d || d.type !== "INSTANCE_SWAP" || typeof v !== "string") continue;
+    const g = await swapOf(v);
+    if ("later" in g) wait = true;
+    else if ("error" in g) return "property '" + key + "' of '" + (set || c).name + "' swaps to a component: " + g.error;
   }
-  const swapErr = await swapIds(mapped.ok, defs, (set || c).name, async (ref) => { const g = await swapOf(ref); return "later" in g ? { error: "component '" + ref + "' is not imported yet" } : g; });
-  if (swapErr) return swapErr;
+  if (!wait) {
+    const swapErr = await swapIds(mapped.ok, defs, (set || c).name, async (ref) => { const g = await swapOf(ref); return "later" in g ? { error: "component '" + ref + "' is not imported yet" } : g; });
+    if (swapErr) return swapErr;
+  }
   if (!inDocument(c)) return noNode(c.id, "component"); // gone during the swaps' lookups
   // A set's default variant, read only now: the one it had before the swaps' lookups may be deleted or moved out by now
   // (node-lookup.ts), and the instance is of the set's default as it is when it is placed.
@@ -362,6 +371,7 @@ async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: F
   if (shown.layoutMode === "NONE") for (const axis of ["widthMode", "heightMode"] as const) {
     if (node[axis] === "hug") return "component '" + (set || c).name + "' has no auto-layout, so its instance cannot `" + axis + ": \"hug\"`";
   }
+  if (wait) return WAIT;
   refs.instances.set(node, { main, props: mapped.ok });
   return null;
 }
@@ -668,8 +678,8 @@ async function importComponent(key: string, allowed: () => boolean): Promise<Com
 /**
  * The dry run's slots (the `writeImpact` command): for each createTree that is not a component spec, the instance-swap
  * properties its instances are given no value for, so they keep showing their default — counted, a few named
- * ("tree.children[2]: 'Button'.Icon"). An instance of a library component the file does not have yet is not read (its
- * properties are known once it is imported). Reads only.
+ * ("tree.children[2]: 'Button'.Icon"). An instance of a library component (by key) is not read before it is imported: counted
+ * as `unread`. Reads only.
  */
 export async function slotImpact(ops: readonly WriteOp[]): Promise<WriteImpactStep[]> {
   const out: WriteImpactStep[] = [];
@@ -679,11 +689,12 @@ export async function slotImpact(ops: readonly WriteOp[]): Promise<WriteImpactSt
     if (op.op !== "createTree" || op.tree === undefined) continue;
     const { expanded: spec, labels } = checkTree(op.tree);
     if (!spec || componentRootOf(spec)) continue;
-    let count = 0;
+    let count = 0, unread = 0;
     const samples: string[] = [];
     for (const u of usesOf(index, spec, "tree", [], labels)) {
       if (u.kind !== "component" || !u.node) continue;
       const f = await file.findComponent(u.ref);
+      if ("later" in f) { unread++; continue; }
       if (!("ok" in f) || !inDocument(f.ok)) continue;
       const c = f.ok;
       const set = c.type === "COMPONENT_SET" ? c : c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
@@ -697,7 +708,7 @@ export async function slotImpact(ops: readonly WriteOp[]): Promise<WriteImpactSt
         if (samples.length < 5) samples.push(u.path.replace(/\.component$/, "") + ": '" + (set || c).name + "'." + bare(key));
       }
     }
-    if (count) out.push({ index, op: "createTree", slotsLeft: { count, samples } });
+    if (count || unread) out.push({ index, op: "createTree", slotsLeft: { count, samples, ...(unread ? { unread } : {}) } });
   }
   return out;
 }

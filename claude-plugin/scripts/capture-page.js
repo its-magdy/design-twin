@@ -4637,7 +4637,7 @@ function figmaUsageOf(entry, codeProps, text, codeName, slots) {
       }
       const own2 = Object.prototype.hasOwnProperty.call(slots.given, prop) ? slots.given[prop] : void 0;
       const passed = has(prop) ? codeProps[prop] : void 0;
-      const code = own2 ?? (typeof passed === "string" ? passed : void 0);
+      const code = own2 ?? (typeof passed === "string" && prop !== "children" ? passed : void 0);
       if (code === void 0 || code === "") {
         warn({ code: "slot-not-written", prop: base, message: `'${name}'.${base}: the code puts no component in ${prop}: left as it is (the component's default shows)` });
         continue;

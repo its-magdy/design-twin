@@ -293,7 +293,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       if (checked.problems.length) { for (const m of checked.problems) say(m); continue; }
       // `later`: the checks that read the file as it is now run right before the patch applies, after the updates of
       // the frames above it.
-      const p = await resolvePatchNode(u.ref, u.set, true, loadFont, say);
+      const p = await resolvePatchNode(u.ref, u.set, true, loadFont, say, false, true);
       if (!p) continue;
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);

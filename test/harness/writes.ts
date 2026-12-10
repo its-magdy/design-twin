@@ -624,7 +624,7 @@ function designKit(instanceOf: (main: FakeNode) => FakeNode) {
   for (const k of [set, badge, ...cards, chip, lookalike, odd, twin]) k.parent = page;
   const avatar = comp("9:1", "Avatar", { layoutMode: "NONE", remote: true, componentPropertyDefinitions: { "Initials#2:0": { type: "TEXT", defaultValue: "AB" } } });
   const library = {
-    components: { [KEY("e")]: avatar } as Record<string, FakeNode>,
+    components: { [KEY("e")]: avatar, [KEY("9")]: comp("9:2", "Star", { layoutMode: "NONE", remote: true, componentPropertyDefinitions: {} }) } as Record<string, FakeNode>,
     styles: { [KEY("f")]: style("S:caption,", "Caption", KEY("f"), "Inter", "Regular") } as Record<string, FakeNode>,
     variables: {
       [KEY("c")]: variable("VariableID:lib/1:1", "color/accent", "COLOR", KEY("c")),
@@ -1398,6 +1398,33 @@ export const cases: Case[] = [{
     const glyphed = kids(alive().find((n) => n.id === swapped.applied[0]?.id))[0];
     ok("[REFS-LIB] a swap to a library component by key: imported once the batch resolved, then the instance swaps to it (" + (swapped.error ?? "") + ")",
       swapped.ok === true && JSON.stringify(w.imports.slice(n0)) === JSON.stringify(["component " + KEY("e")]) && JSON.stringify(glyphed?.props) === JSON.stringify({ "Glyph#1:2": "9:1", "Label#1:0": "Go" }));
+    // Two slots of one instance, each a library component by key: both imported, both swapped to.
+    const made = await api.applyWrites([{ op: "createTree", tree: { type: "COMPONENT", name: "Pair", props: { Lead: { type: "INSTANCE_SWAP", default: "Badge" }, Tail: { type: "INSTANCE_SWAP", default: "Badge" } },
+      children: [{ component: "Badge", name: "L", propRefs: { mainComponent: "Lead" } }, { component: "Badge", name: "T", propRefs: { mainComponent: "Tail" } }] } }]);
+    const n1 = w.imports.length;
+    const pair = await api.applyWrites([{ op: "createTree", tree: { children: [{ component: "Pair", props: { Lead: KEY("e"), Tail: KEY("9") } }] } }]);
+    const pairNode = kids(alive().find((n) => n.id === pair.applied[0]?.id))[0];
+    const pv = Object.values(isNode(pairNode) && isNode(pairNode.props) ? pairNode.props : {});
+    ok("[REFS-LIB] two library slots on one instance: both imported, both swapped to (" + (made.error ?? "") + (pair.error ?? "") + ")",
+      made.ok === true && pair.ok === true && JSON.stringify(w.imports.slice(n1)) === JSON.stringify(["component " + KEY("e"), "component " + KEY("9")]) && pv.includes("9:1") && pv.includes("9:2"));
+    // A library slot beside one that names nothing: refused before anything is imported.
+    const n2 = w.imports.length;
+    const half = await api.applyWrites([{ op: "createTree", tree: { children: [{ component: "Pair", props: { Lead: KEY("e"), Tail: "Nowhere" } }] } }]);
+    ok("[REFS-LIB] a library slot beside a bad one: refused, nothing imported", half.ok === false && w.imports.length === n2 && /property 'Tail#[^']*' of 'Pair' swaps to a component: component 'Nowhere' matches no component/.test(half.error ?? ""));
+    // A keyed re-send that changes a slot to a library component: the existing instance swaps to it.
+    const keyedSpec = (glyph: string) => ({ key: "slots", children: [{ component: "Button", props: { Glyph: glyph } }] });
+    const k1 = await api.applyWrites([{ op: "createTree", tree: keyedSpec("Badge") }]);
+    const k2 = await api.applyWrites([{ op: "createTree", tree: keyedSpec(KEY("9")) }]);
+    const kInst = kids(alive().find((n) => n.id === k1.applied[0]?.id))[0];
+    ok("[REFS-LIB] a keyed re-send that changes a slot to a library component: the same instance swaps to it (" + (k2.error ?? "") + ")",
+      k1.ok === true && k2.ok === true && k2.applied[0]?.id === k1.applied[0]?.id && isNode(kInst) && isNode(kInst.props) && kInst.props["Glyph#1:2"] === "9:2");
+    // The dry run: a library instance's slots are not read before it is imported — counted as unread, nothing imported.
+    const n3 = w.imports.length;
+    const posted = await w.send({ type: "bridge", id: "imp", cmd: "writeImpact", args: { ops: [{ op: "createTree", tree: { children: [{ component: KEY("e") }, { component: "Button" }] } }] } });
+    const res = posted.find((m) => m.type === "bridge-result" && m.id === "imp");
+    const slotStep = res && res.ok && isNode(res.result) && Array.isArray(res.result.steps) ? (res.result.steps as unknown[])[0] : undefined;
+    ok("[REFS-LIB] the dry run's slotsLeft: the local Button's slot named, the library instance counted as unread, nothing imported (" + JSON.stringify(slotStep) + ")",
+      isNode(slotStep) && JSON.stringify(slotStep.slotsLeft) === JSON.stringify({ count: 1, samples: ["tree.children[1]: 'Button'.Glyph"], unread: 1 }) && w.imports.length === n3);
     // A key no library publishes: tried (it may be a library's), and the refusal says so — nothing built.
     const before = alive().length;
     const noSwap = await api.applyWrites([{ op: "createTree", tree: { children: [{ component: "Button", props: { Glyph: KEY("a") } }] } }]);

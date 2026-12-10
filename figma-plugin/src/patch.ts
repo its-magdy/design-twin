@@ -28,10 +28,10 @@ import { imagePaint } from "./images";
 import { NUMBER_TOKEN_FIELDS, runSummary, textOf, type NumberTokenField, type TreeFill } from "../../bridge/src/tree-spec.ts";
 import { runDeps, solid } from "./tree";
 import { applyRuns, axisProblem, runFontName } from "./text-runs";
-import { mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
+import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { goneFrom, holding, nodeById, stillInDocument, stillToRestore } from "./node-lookup";
+import { goneFrom, holding, inDocument, nodeById, stillInDocument, stillToRestore } from "./node-lookup";
 
 /** A patch op whose node, fonts and names all resolved. */
 export interface PatchTarget {
@@ -43,6 +43,9 @@ export interface PatchTarget {
   unbound: number;
   /** `props` keyed as setProperties takes them (null when the patch sets none) */
   props: Record<string, string | boolean> | null;
+  /** a keyed update's swaps to a library component by key (keyed.ts): the key is in `props` until it applies, then the
+   *  id of the component the tree's own resolution imported (`refs.components`) */
+  swapsLater?: string[];
   refs: ResolvedRefs;
   /** the variables the node's number fields are bound to before the batch, by id: bound back on restore */
   bound: Map<string, Variable>;
@@ -242,7 +245,7 @@ export async function resolvePatchOps(ops: readonly WriteOp[]): Promise<{ target
  * problem goes to `bad`; null when there was one. The target's `refs` are empty: the caller fills them from its own
  * resolution of the patch's names (patchUses → resolveRefs).
  */
-export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boolean, loadFont: (f: FontName) => Promise<string | null>, bad: (message: string) => void, fontsLater = false): Promise<PatchTarget | null> {
+export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boolean, loadFont: (f: FontName) => Promise<string | null>, bad: (message: string) => void, fontsLater = false, librarySwaps = false): Promise<PatchTarget | null> {
   // Deleted or detached since its caller found it, or at one of the awaits below (node-lookup.ts): missing, as its lookup
   // would have said, and nothing more of it is read (a removed node's fields throw).
   const gone = (): boolean => goneFrom(nd, bad);
@@ -287,6 +290,7 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
     }
   }
   let props: Record<string, string | boolean> | null = null;
+  let swapsLater: string[] | undefined;
   if (set.props && node.type === "INSTANCE") {
     const main = await node.getMainComponentAsync();
     if (gone()) return null;
@@ -296,8 +300,20 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
     try { defs = (owner || main).componentPropertyDefinitions; } catch { defs = {}; }
     const mapped = mapProps(set.props, defs, (owner || main).name, true);
     if ("errors" in mapped) { for (const e of mapped.errors) bad("set.props: " + e); return null; }
+    // A keyed update (`librarySwaps`): a swap to a library component by key is imported by the tree's own resolution, and
+    // set to it when the patch applies.
+    const held: Array<[string, string]> = [];
+    if (librarySwaps) for (const k of Object.keys(mapped.ok)) {
+      const d = Object.prototype.hasOwnProperty.call(defs, k) ? defs[k] : undefined;
+      const v = mapped.ok[k];
+      if (!d || d.type !== "INSTANCE_SWAP" || typeof v !== "string" || !isKey(v) || "ok" in await swapTarget(v)) continue;
+      held.push([k, v]);
+      delete mapped.ok[k];
+    }
     const swapErr = await swapIds(mapped.ok, defs, (owner || main).name, swapTarget);
     if (swapErr) { bad("set.props: " + swapErr); return null; }
+    for (const [k, v] of held) mapped.ok[k] = v;
+    if (held.length) swapsLater = held.map(([k]) => k);
     if (gone()) return null;
     if (!later) { const v = await variantProblem(node, mapped.ok); if (v) { bad(v); return null; } }
     if (gone()) return null;
@@ -315,7 +331,7 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
   }
   if (gone()) return null;
   if (misfits.length) return null;
-  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map() }, bound, ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
+  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map() }, bound, ...(swapsLater ? { swapsLater } : {}), ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------- keeping and putting back
@@ -677,7 +693,15 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
   const n = t.node;
   const { set } = t;
   const tok = set.tokens || {};
-  if (t.props && n.type === "INSTANCE") n.setProperties(t.props);
+  if (t.props && n.type === "INSTANCE") {
+    for (const k of t.swapsLater || []) {
+      const ref = String(t.props[k]);
+      const c = t.refs.components.get(ref);
+      if (!c || !inDocument(c)) throw new Error("property '" + k + "' swaps to the library component '" + ref + "', which was not imported");
+      t.props[k] = c.type === "COMPONENT_SET" ? c.defaultVariant.id : c.id;
+    }
+    n.setProperties(t.props);
+  }
   if (set.name !== undefined) n.name = set.name;
   if (set.hidden !== undefined) n.visible = !set.hidden;
   if (set.opacity !== undefined) setF(n, "opacity", set.opacity);

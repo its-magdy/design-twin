@@ -174,6 +174,9 @@ console.log("\nthe component map in the write direction (code-usage.ts):");
   check("…a string code prop naming the component fills it as well (data-props)", figmaUsageOf(button, { icon: "IconStar" }, "", undefined, fill({})).props.Icon === STAR);
   const viaProp: MapEntry = { ...button, props: { Icon: { kind: "instance", codeProp: "leading", slot: "icon" } } };
   check("…a slot with a codeProp is read from that code prop", figmaUsageOf(viaProp, {}, "", undefined, fill({ leading: "IconStar" })).props.Icon === STAR && figmaUsageOf(viaProp, {}, "", undefined, fill({ icon: "IconStar" })).props.Icon === undefined);
+  const kidSlot: MapEntry = { ...button, props: { Icon: { kind: "instance", codeProp: "children" } } };
+  check("…a `children` string is the element's text, never a component's name; a component element in children is",
+    figmaUsageOf(kidSlot, { children: "IconStar" }, "IconStar", undefined, fill({})).props.Icon === undefined && figmaUsageOf(kidSlot, {}, "", undefined, fill({ children: "IconStar" })).props.Icon === STAR);
   const empty = figmaUsageOf(button, {}, "", undefined, fill({}));
   check("the code puts nothing in the slot: left as it is (not written), warned", empty.props.Icon === undefined && empty.warnings.some((w) => w.code === "slot-not-written" && w.prop === "Icon" && /left as it is/.test(w.message)));
   const unnamed = figmaUsageOf(button, {}, "", undefined, fill({ icon: "Spinner" }));
