@@ -5685,7 +5685,7 @@
     if (!paths.length) return void 0;
     const tp = { paths };
     const s = node.textPathStartData;
-    if (s && typeof s.segment === "number" && typeof s.position === "number") tp.start = { segment: s.segment, position: round(s.position) };
+    if (s && typeof s.segment === "number" && typeof s.position === "number") tp.start = { segment: s.segment, position: s.position };
     return tp;
   }
   function modifiersOf(node) {
@@ -5694,7 +5694,7 @@
     const out = [];
     for (const m of raw) {
       if (!m || m.type !== "REPEAT" || typeof m.count !== "number" || typeof m.offset !== "number") continue;
-      const o = { type: "repeat", repeat: lower(m.repeatType), count: m.count, unit: lower(m.unitType), offset: round(m.offset) };
+      const o = { type: "repeat", repeat: lower(m.repeatType), count: m.count, unit: lower(m.unitType), offset: m.offset };
       if (m.repeatType === "LINEAR" && m.axis) o.axis = lower(m.axis);
       out.push(o);
     }

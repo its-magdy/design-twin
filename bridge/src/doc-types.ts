@@ -560,7 +560,7 @@ export interface IrNode extends Partial<TextFields> {
   booleanOp?: "union" | "intersect" | "subtract" | "exclude";
   /** TEXT_PATH only: the curve the text runs along — SVG path `d` strings in the node's local space (its
    *  `vectorPaths`) — and where the text starts on it (`textPathStartData`: `segment` indexes the curve's
-   *  vector-network segments, `position` is 0..1 along that segment). */
+   *  vector-network segments, which are not exported, `position` is 0..1 along that segment, unrounded). */
   textPath?: { paths: string[]; start?: { segment: number; position: number } };
   /** TRANSFORM_GROUP only: how Figma repeats the group's children (its `transformModifiers`). `children`
    *  are the source layers, drawn once each; the repeats are not in the tree. `offset` is pixels or, with

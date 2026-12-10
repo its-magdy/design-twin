@@ -281,8 +281,10 @@ Read these before writing ANY script against an export JSON (field names guessed
 - **`arc`** `{start,end,innerRadius}` (radians; donut/pie), **`shape`** `{points, innerRadius}`
   (star/polygon), **`booleanOp`** (`union`/`subtract`/`intersect`/`exclude`).
 - **`textPath`** `{paths, start:{segment, position}}` (a `TEXT_PATH`, text on a curve) — `paths` are SVG `d`
-  strings in the node's own space (`box.w`×`box.h`): set the text along them (SVG `<textPath>`, a path-following
-  text view), not as a straight line. `start.segment` indexes the curve's segments, `position` is 0..1 along it.
+  strings in the node's own local space (before its rotation; not page space like `box`): set the text along
+  them (SVG `<textPath>`, a path-following text view), not as a straight line. `start.segment` indexes Figma's
+  vector-network segments, which are not exported, and `position` is 0..1 along that segment — so `start` cannot
+  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png`.
 - **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma draws the
   group's `children` `count` times: `linear` steps `offset` along `axis`, `radial` places the copies around
   the group's centre at `offset` from it. `unit:"pixels"` is px; `"relative"` is a multiple of the child's size.

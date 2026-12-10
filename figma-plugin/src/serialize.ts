@@ -99,7 +99,9 @@ function bakeTransform(out: IrNode): void {
 }
 
 // TEXT_PATH's curve + start point (TextPathNode.vectorPaths / textPathStartData). Empty `data` strings
-// are dropped; no path data at all -> undefined (nothing to draw along).
+// are dropped; no path data at all -> undefined (nothing to draw along). `position` and a modifier's
+// `offset` are NOT rounded: both can be fractions (0..1, a relative step) where 2 decimals moves the text
+// or compounds across every repeat.
 function textPathOf(node: TextPathNode): IrNode["textPath"] {
   let paths: string[] = [];
   try {
@@ -109,7 +111,7 @@ function textPathOf(node: TextPathNode): IrNode["textPath"] {
   if (!paths.length) return undefined;
   const tp: NonNullable<IrNode["textPath"]> = { paths };
   const s = node.textPathStartData;
-  if (s && typeof s.segment === "number" && typeof s.position === "number") tp.start = { segment: s.segment, position: round(s.position) };
+  if (s && typeof s.segment === "number" && typeof s.position === "number") tp.start = { segment: s.segment, position: s.position };
   return tp;
 }
 
@@ -121,7 +123,7 @@ function modifiersOf(node: TransformGroupNode): IrTransformModifier[] | undefine
   const out: IrTransformModifier[] = [];
   for (const m of raw) {
     if (!m || m.type !== "REPEAT" || typeof m.count !== "number" || typeof m.offset !== "number") continue;
-    const o: IrTransformModifier = { type: "repeat", repeat: lower(m.repeatType), count: m.count, unit: lower(m.unitType), offset: round(m.offset) };
+    const o: IrTransformModifier = { type: "repeat", repeat: lower(m.repeatType), count: m.count, unit: lower(m.unitType), offset: m.offset };
     if (m.repeatType === "LINEAR" && m.axis) o.axis = lower(m.axis);
     out.push(o);
   }
