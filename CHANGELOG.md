@@ -16,7 +16,8 @@ list of merged PRs.
   the code component in that prop. That component can be passed as an element (read from a React dev build) or as a
   string naming it (`data-props`). A slot the code leaves empty, or fills with a component the map does not name,
   keeps its default and is named in the capture report. `figma_write`'s dry run now has `slotsLeft` on each
-  `createTree`: how many instance-swap properties its instances leave at their default, with a few named. A tree
+  `createTree`: how many instance-swap properties its instances leave at their default, with a few named (a library
+  component's instances, whose slots are not read before it is imported, are counted as `unread`). A tree
   spec's swap to a library component by key no longer has to be in the file already: it is imported with the batch.
 
 - `figma_write`'s `seedTokens` now reads a CSS file of custom properties (`tokens.css`, Tailwind's `theme.css`, any

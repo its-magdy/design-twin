@@ -263,7 +263,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     return out;
   };
-  type Identity ={ hit: { name: string; props: Props; slots: Slots } | null; codeName: string | null };
+  type Identity = { hit: { name: string; props: Props; slots: Slots } | null; codeName: string | null };
   const identityMemo = new Map<PageElement, Identity>();
   const identityOf = (e: PageElement): Identity => {
     const seen = identityMemo.get(e);

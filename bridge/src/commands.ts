@@ -787,8 +787,6 @@ export interface WriteImpactCounts {
   styles?: number;
   variables?: number;
 }
-/** One op of a writeImpact reply: a source edit's counts, or why the file refuses it. Only the source edits of the
- *  batch get a step (a patch only when it changes a main component or a layer inside one, or is refused for one). */
 /** The slots (instance-swap properties) a createTree's instances leave at their default: how many, and up to five. */
 export interface SlotsLeft {
   count: number;
@@ -796,6 +794,8 @@ export interface SlotsLeft {
   /** instances of a library component (by key) whose slots are not read before it is imported: `count` leaves them out */
   unread?: number;
 }
+/** One op of a writeImpact reply: a source edit's counts, or why the file refuses it. Only the source edits of the
+ *  batch get a step (a patch only when it changes a main component or a layer inside one, or is refused for one). */
 export interface WriteImpactStep {
   index: number;
   op: WriteOpName;

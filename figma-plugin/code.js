@@ -9192,12 +9192,12 @@
         bad("set.props: the instance '" + name + "' has no main component to read its properties from");
         return null;
       }
-      if (!inDocument(main)) {
+      if (removedWith(main)) {
         bad("set.props: " + noNode(main.id, "component"));
         return null;
       }
       const owner = main.parent && main.parent.type === "COMPONENT_SET" ? main.parent : null;
-      if (owner && !inDocument(owner)) {
+      if (owner && removedWith(owner)) {
         bad("set.props: " + noNode(owner.id, "component"));
         return null;
       }

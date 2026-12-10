@@ -395,7 +395,7 @@ rule for that field.
 | `box` | `{w, h}` or either: a fixed size |
 | `widthMode`, `heightMode` | `fill` \| `hug` \| `fixed` |
 | `tokens` | as in a tree spec; `null` unbinds the field and keeps its value |
-| `props` | an INSTANCE's property values (an instance-swap property takes a component, as in a tree spec) |
+| `props` | an INSTANCE's property values (an instance-swap property takes a component, as in a tree spec; a library one must be in the file already) |
 
 A patch does not move a node (`x`/`y` → `move`), change its `type`, `children` or `font` (name a text style instead), or
 swap an instance's component. Whether the node exists and has each field is checked before anything runs.

@@ -2221,6 +2221,16 @@ cases.push({
       ok(`[ANNOUNCE] a keyed re-send's library swap, the component set ${how} during its lookup: refused, never read (got ${threw || JSON.stringify(r)})`,
         first.ok === true && threw === "" && r !== null && r.ok === false && !String(r.error).includes("get_name") && String(r.error).includes("'5:1'"));
     }
+    // A set only out of the document (soft-deleted, not removed) is still read: a props patch of its instance applies.
+    const w = await treeWorld({ kit: true });
+    const button = w.scene.nodes["5:1"];
+    const made = await w.api.applyWrites([{ op: "createTree", tree: { children: [{ component: "Button", handle: "a" }] } }]);
+    const id = String(made.applied[0]?.handles?.a);
+    if (!button) throw new Error("no kit");
+    const detach = OUT[0];
+    if (detach) detach[1](button);
+    const r = await w.api.applyWrites([{ op: "patch", nodeId: id, set: { props: { Label: "Changed" } } }]);
+    ok(`[ANNOUNCE] a props patch of an instance whose set is soft-deleted applies, as before (got ${JSON.stringify(r)})`, made.ok === true && r.ok === true);
   },
 });
 

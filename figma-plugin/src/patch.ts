@@ -31,7 +31,7 @@ import { applyRuns, axisProblem, runFontName } from "./text-runs";
 import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { goneFrom, holding, inDocument, nodeById, noNode, stillInDocument, stillToRestore } from "./node-lookup";
+import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
 /** A patch op whose node, fonts and names all resolved. */
 export interface PatchTarget {
@@ -295,10 +295,11 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
     const main = await node.getMainComponentAsync();
     if (gone()) return null;
     if (!main) { bad("set.props: the instance '" + name + "' has no main component to read its properties from"); return null; }
-    // its component (or set) deleted since an earlier await of the batch: missing, never read (node-lookup.ts)
-    if (!inDocument(main)) { bad("set.props: " + noNode(main.id, "component")); return null; }
+    // its component (or set) removed since an earlier await of the batch: missing, never read; one only out of the
+    // document (a soft-deleted main) is still read, as before (rules.ts ownersNow)
+    if (removedWith(main)) { bad("set.props: " + noNode(main.id, "component")); return null; }
     const owner = main.parent && main.parent.type === "COMPONENT_SET" ? main.parent : null;
-    if (owner && !inDocument(owner)) { bad("set.props: " + noNode(owner.id, "component")); return null; }
+    if (owner && removedWith(owner)) { bad("set.props: " + noNode(owner.id, "component")); return null; }
     let defs: ComponentPropertyDefinitions;
     try { defs = (owner || main).componentPropertyDefinitions; } catch { defs = {}; }
     const mname = (owner || main).name; // read before the swaps' awaits: a component gone at one of them is never read
