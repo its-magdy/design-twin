@@ -557,6 +557,15 @@ function fileLookups() {
   };
 }
 
+/** The component or set `ref` (its exact name, key or id) names in this file, for replaceWithInstance (swaps.ts): a
+ *  library one only once the file has it (no import runs for a swap). */
+export async function componentInFile(ref: string): Promise<{ ok: ComponentNode | ComponentSetNode } | { error: string }> {
+  const f = await fileLookups().component(ref);
+  if ("error" in f) return f;
+  if ("later" in f) return { error: "component '" + ref + "' is a library's that this file does not have yet; place an instance of it first (a createTree spec naming it by key), then swap to it" };
+  return { ok: f.ok };
+}
+
 /** A swap value outside a tree spec (a patch's): the component `ref` names in this file (a set: its default variant). */
 export async function swapTarget(ref: string): Promise<{ ok: ComponentNode } | { error: string }> {
   const f = await fileLookups().component(ref);
