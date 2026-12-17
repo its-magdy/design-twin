@@ -290,7 +290,11 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
     if (bStroke !== undefined) styles.stroke = bStroke;
     touch("strokes");
   }
-  if (Object.keys(styles).length) { set.styles = styles; touch("styles"); }
+  if (Object.keys(styles).length) set.styles = styles;
+  // A paint style the new spec drops comes off with the raw paints set above (the patch names no style for it), but the
+  // link changed all the same: `styles` is listed with them.
+  const dropped = (k: "fill" | "stroke"): boolean => kind !== "INSTANCE" && styleOf(a, k) !== undefined && styleOf(b, k) === undefined;
+  if (set.styles || dropped("fill") || dropped("stroke")) touch("styles");
   // The variables bound to number fields: a dropped one is unbound (its value stays), a new or changed one bound. A raw
   // value the patch sets unbinds its field, so once anything is set every binding the new spec has is given again.
   const numberChanged = NUMBER_TOKEN_FIELDS.filter((k) => at[k] !== bt[k]);

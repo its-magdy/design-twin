@@ -380,6 +380,17 @@ void (async () => {
     const k3: WriteResult = await w7.api.applyWrites([keyed()]);
     check(`a keyed re-send moves the node to another paint style, then drops it (raw paints back) in place (${JSON.stringify([k1.error, k2.applied[0], k3.applied[0]])})`,
       k1.ok && k2.ok && k3.ok && restyled === "S:line," && kn?.fillStyleId === "" && w7.alive().filter((n) => n.name === "Keyed").length === 1 && same(k2.applied[0]?.changed?.[0]?.fields, ["fills", "styles"]));
+    check(`…and the re-send that drops the style says so: \`styles\` among the changed fields (${JSON.stringify(k3.applied[0]?.changed)})`,
+      same(k3.applied[0]?.changed?.[0]?.fields, ["fills", "styles"]));
+    // the same for a stroke's paint style
+    const keyedStroke = (styles?: Record<string, string>) => ({ op: "createTree", tree: { name: "KeyedStroke", key: "k:stroke", box: { w: 100, h: 100 }, fills: [], strokes: { colors: ["#000000"], weight: 1 }, ...(styles ? { styles } : {}) } });
+    const s1: WriteResult = await w7.api.applyWrites([keyedStroke({ stroke: "Brand/Accent" })]);
+    const skn = w7.alive().find((n) => n.name === "KeyedStroke");
+    const styledStroke = skn?.strokeStyleId;
+    const s2: WriteResult = await w7.api.applyWrites([keyedStroke()]);
+    check(`a keyed re-send that drops a stroke's paint style takes it off in place and reports \`styles\` (${JSON.stringify([s1.error, s2.applied[0] ?? s2.error])})`,
+      s1.ok && s2.ok && styledStroke === "S:acc," && skn?.strokeStyleId === "" && w7.alive().filter((n) => n.name === "KeyedStroke").length === 1
+      && same(s2.applied[0]?.changed?.[0]?.fields, ["strokes", "styles"]));
     // a patch sets a paint style; a wrong kind of style is refused by name
     const target = kids(sroot)[0];
     const pr: WriteResult = await w7.api.applyWrites([{ op: "patch", nodeId: String(target?.id), set: { styles: { stroke: "Line/Subtle" } } }]);

@@ -7908,10 +7908,9 @@
       if (bStroke !== void 0) styles.stroke = bStroke;
       touch("strokes");
     }
-    if (Object.keys(styles).length) {
-      set.styles = styles;
-      touch("styles");
-    }
+    if (Object.keys(styles).length) set.styles = styles;
+    const dropped = (k) => kind !== "INSTANCE" && styleOf(a, k) !== void 0 && styleOf(b, k) === void 0;
+    if (set.styles || dropped("fill") || dropped("stroke")) touch("styles");
     const numberChanged = NUMBER_TOKEN_FIELDS.filter((k) => at3[k] !== bt[k]);
     if (numberChanged.length) touch("tokens");
     for (const k of numberChanged) tokens[k] = bt[k] !== void 0 ? bt[k] : null;
