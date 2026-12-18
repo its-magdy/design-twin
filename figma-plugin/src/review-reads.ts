@@ -22,6 +22,8 @@ import { componentHolding, layersDeletedWith, movedComponents } from "./structur
 import { errMsg } from "./util";
 import { updatedSources, type CreateResolution } from "./creates";
 import { nodeById } from "./node-lookup";
+import type { SwapTarget } from "./swaps";
+import { layersTaken } from "./session";
 
 /** The resolved batch, as writes.ts resolveBatch has it. */
 export interface ResolvedTargets {
@@ -36,6 +38,8 @@ export interface ResolvedTargets {
   styles: ReadonlyMap<number, StyleTarget>;
   /** the create tables (absent: the batch has none) */
   creates?: Pick<CreateResolution, "targets" | "refs">;
+  /** the swaps (absent: the batch has none) */
+  swaps?: ReadonlyMap<number, SwapTarget>;
 }
 
 /** The most layer ids one op keeps for Show me (the count beyond is said, not selected). */
@@ -345,6 +349,17 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             // A layer deleted from inside a main component changes its instances: a source edit, as a patch there is.
             const main = componentHolding(d.node.parent);
             if (main) { read.component = main.name; await follow({ component: main }); }
+          }
+          break;
+        }
+        // The layer the swap removes, and every layer in it: each counts, as a delete's do; the plan says what is carried
+        // over and what is lost (swaps.ts).
+        case "replaceWithInstance": {
+          const sw = t.swaps ? t.swaps.get(i) : undefined;
+          if (sw) {
+            read.name = sw.node.name;
+            read.swap = sw.plan;
+            for (const n of layersTaken(sw.node)) ids.push(n.id);
           }
           break;
         }

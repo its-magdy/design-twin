@@ -85,6 +85,11 @@ function deleteProblemOver(node: SceneNode, layers: readonly BaseNode[]): string
   }
   return null;
 }
+/** Why `node` may not be removed with everything below it, in the file as it is now (null when it may): what a delete
+ *  of it would refuse (replaceWithInstance removes the layer it swaps, swaps.ts). */
+export function removalProblem(node: SceneNode): string | null {
+  return nodeProblem(node, "deleted") || deleteProblem(node);
+}
 /** What is wrong with moving `node` into `parent` at `index` in the file as it is now (null when nothing): the parent is
  *  not in an instance, not locked, not the node or below it; a variant stays in its set, a set takes nothing from
  *  outside it, a section goes onto a page or into a section; and the index fits its children. */
