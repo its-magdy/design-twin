@@ -99,9 +99,9 @@ function bakeTransform(out: IrNode): void {
 }
 
 // TEXT_PATH's curve + start point (TextPathNode.vectorPaths / textPathStartData). Empty `data` strings
-// are dropped; no path data at all -> undefined (nothing to draw along). `position` and a modifier's
-// `offset` are NOT rounded: both can be fractions (0..1, a relative step) where 2 decimals moves the text
-// or compounds across every repeat.
+// are dropped; no path data at all -> undefined (nothing to draw along). The text-path `position` (0..1)
+// and a modifier's `offset` are both NOT rounded: as fractions, 2 decimals would move the text or
+// compound across every repeat.
 function textPathOf(node: TextPathNode): IrNode["textPath"] {
   let paths: string[] = [];
   try {

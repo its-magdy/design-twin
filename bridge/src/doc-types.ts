@@ -565,9 +565,9 @@ export interface IrNode extends Partial<TextFields> {
   /** TRANSFORM_GROUP only: how Figma repeats the group's children (its `transformModifiers`). `children`
    *  are the source layers, drawn once each; the repeats are not in the tree. Measured live: `count` is the
    *  total rendered copies, source included. Linear `offset` is the start-to-start step along `axis`: px
-   *  with `unit:"pixels"`, a multiplier of the source's size along `axis` with `unit:"relative"`. Radial
-   *  `offset` with `unit:"pixels"` is the diameter of the circle through the copies' centres (centre
-   *  distance = offset/2; measured on a single source shape); radial `"relative"` is unmeasured. */
+   *  with `unit:"pixels"`, a multiplier of the source's size along `axis` with `unit:"relative"`. For a
+   *  single source shape, radial `offset` with `unit:"pixels"` is the diameter of the circle through the
+   *  copies' centres (centre distance = offset/2); radial `"relative"` is unmeasured. */
   modifiers?: TransformModifier[];
   exportSettings?: ExportSetting[];
   overlay?: Overlay;
