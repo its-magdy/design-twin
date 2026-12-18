@@ -286,12 +286,13 @@ Read these before writing ANY script against an export JSON (field names guessed
   vector-network segments, which are not exported, and `position` is 0..1 along that segment — so `start` cannot
   be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png`.
 - **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma repeats the
-  group's `children`. In Figma's own words: `count` is the "number of times to repeat the children"; `offset` is,
-  for `linear`, "the distance between each repetition" along `axis`, and for `radial`, "the distance from the
-  center of the group to the repeated nodes"; `unit:"pixels"` is an absolute px value, `"relative"` is relative to
-  "the size of the child node". Whether `count` includes the original and whether `offset` is the gap or the
-  start-to-start step are not yet confirmed — check the copies against the `.png`. The repeats are NOT in
-  `children` — generate them with a loop.
+  group's `children`. As measured in Figma: `count` is the TOTAL number of rendered copies, the source included
+  (`count:4` = the source + 3). `linear`: `offset` is the start-to-start step along `axis` (not the gap) —
+  `unit:"pixels"` is absolute px (`offset:12` = a 12 px step), `"relative"` multiplies the source's size along
+  `axis` (`offset:1.625` on a 20 px source = a 32.5 px step; kept unrounded). `radial` with `unit:"pixels"`:
+  `offset` is the DIAMETER of the circle through the copies' centres, so each copy's centre sits `offset/2` from
+  the group's centre (`offset:80` ≈ 40 px; measured on a single source shape). Radial `"relative"` is unmeasured —
+  check it against the `.png`. The repeats are NOT in `children` — generate them with a loop.
 
 ## Components, props and overrides
 
