@@ -11,6 +11,11 @@ list of merged PRs.
 
 ### Added
 
+- A read keeps the geometry of two node types it used to drop. A `TEXT_PATH` (text on a curve) now carries
+  `textPath`: the curve as SVG path data in the node's own space and where the text starts on it, so it is no longer
+  read as straight text. A `TRANSFORM_GROUP` (a repeat group) now carries `modifiers`: each repeat's kind (`linear`
+  along an axis or `radial`), count, offset and unit; its `children` stay the source layers, drawn once.
+
 - A captured page now fills an instance's slots. When a component map entry maps an instance-swap property
   (`kind: "instance"`, with its `codeProp` or `slot`), `capture-page` sets it to the Figma component the map names for
   the code component in that prop. That component can be passed as an element (read from a React dev build) or as a

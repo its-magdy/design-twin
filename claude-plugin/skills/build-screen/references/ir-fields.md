@@ -280,6 +280,19 @@ Read these before writing ANY script against an export JSON (field names guessed
   full-round idiom (CSS `9999px`, a capsule / circle shape) so a pill stays a pill when its height changes. **`cornerSmoothing`** 0..1 — squircle (iOS continuous corners ≈ 0.6).
 - **`arc`** `{start,end,innerRadius}` (radians; donut/pie), **`shape`** `{points, innerRadius}`
   (star/polygon), **`booleanOp`** (`union`/`subtract`/`intersect`/`exclude`).
+- **`textPath`** `{paths, start:{segment, position}}` (a `TEXT_PATH`, text on a curve) — `paths` are SVG `d`
+  strings in the node's own local space (before its rotation; not page space like `box`): set the text along
+  them (SVG `<textPath>`, a path-following text view), not as a straight line. `start.segment` indexes Figma's
+  vector-network segments, which are not exported, and `position` is 0..1 along that segment — so `start` cannot
+  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png`.
+- **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma repeats the
+  group's `children`. As measured in Figma: `count` is the TOTAL number of rendered copies, the source included
+  (`count:4` = the source + 3). `linear`: `offset` is the start-to-start step along `axis` (not the gap) —
+  `unit:"pixels"` is absolute px (`offset:12` = a 12 px step), `"relative"` multiplies the source's size along
+  `axis` (`offset:1.625` on a 20 px source = a 32.5 px step; kept unrounded). For a single source
+  shape, `radial` with `unit:"pixels"`: `offset` is the DIAMETER of the circle through the copies' centres, so each
+  copy's centre sits `offset/2` from the group's centre (`offset:80` ≈ 40 px). Radial `"relative"` is unmeasured —
+  check it against the `.png`. The repeats are NOT in `children` — generate them with a loop.
 
 ## Components, props and overrides
 

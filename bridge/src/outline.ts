@@ -58,7 +58,7 @@ const NODE_FIELDS: Record<keyof IrNode, Shown> = {
   // visuals
   fills: "full", strokes: "full", strokesInLayout: "full", effects: "full", radius: "full", radiusFull: "full", opacity: "full",
   rotation: "full", flipped: "full", skew: "full", blendMode: "full", mask: "full", maskType: "full", cornerSmoothing: "full",
-  aspectRatio: "full", arc: "full", shape: "full", booleanOp: "full", exportSettings: "full", overlay: "full",
+  aspectRatio: "full", arc: "full", shape: "full", booleanOp: "full", textPath: "never", modifiers: "full", exportSettings: "full", overlay: "full",
   // bindings + handoff
   tokens: "full", styles: "full", reactions: "never", variableModes: "full", resolvedModes: "full", annotations: "full",
   devStatus: "full", devStatusNote: "full",

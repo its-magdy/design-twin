@@ -267,7 +267,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   intent (`layout.inferred:true`) instead of raw coordinates.
 - **Geometry:** `box`/`renderBox` are the resolved pixel bounds (`box.x/y` is omitted under auto-layout/grid
   parents); `rotation`, `skew` (decomposed from `relativeTransform`), `arc` (ellipse arcs/donuts),
-  `shape {points,innerRadius}` (stars/polygons), `booleanOp`; `TABLE` cells are reached through `cellAt()`
+  `shape {points,innerRadius}` (stars/polygons), `booleanOp`, `textPath` (a `TEXT_PATH`'s curve and start
+  point), `modifiers` (a `TRANSFORM_GROUP`'s repeats); `TABLE` cells are reached through `cellAt()`
   because tables have no `children`.
 - **Paint:** gradient stops, image `scaleMode`/filters/`intrinsicSize`, pattern paints, per-side stroke
   `weights`, per-corner `radius`, `blendMode`, `isMask`, and `stroke.variableWidth` for tapered strokes.
