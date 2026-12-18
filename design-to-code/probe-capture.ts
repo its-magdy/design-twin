@@ -78,7 +78,7 @@ export interface WalkEl {
    *  matched ("Export" or "module#Export"), its props as rendered (strings, numbers, booleans; a string `children`), and
    *  its rendered text. Nothing inside it is walked: it lands as an instance. The props are [name, value] pairs: an
    *  object would lose a prop named `__proto__` on its way out of the page. */
-  component?: { name: string; props: Array<[string, string | number | boolean]>; text: string };
+  component?: { name: string; props: Array<[string, string | number | boolean]>; text: string; slots: Array<[string, string]> };
   /** the code component the element renders when the map names none of its candidates (the outermost one) */
   codeName?: string;
   children: Array<WalkEl | WalkRun>;
@@ -249,7 +249,21 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     return out;
   };
-  type Identity = { hit: { name: string; props: Props } | null; codeName: string | null };
+  // the entries whose value is one component element (a slot: `icon={<IconStar />}`), as [name, its component's name];
+  // a host element (`<svg>`), a list or a fragment names no component and is left out
+  type Slots = Array<[string, string]>;
+  const slotProps = (o: unknown): Slots => {
+    const out: Slots = [];
+    if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+    for (const k of Object.keys(o)) {
+      const v = getK(o, k);
+      if (!v || typeof v !== "object" || Array.isArray(v) || getK(v, "$$typeof") === undefined) continue;
+      const n = nameOf(getK(v, "type"), 0);
+      if (n) out.push([k, n]);
+    }
+    return out;
+  };
+  type Identity = { hit: { name: string; props: Props; slots: Slots } | null; codeName: string | null };
   const identityMemo = new Map<PageElement, Identity>();
   const identityOf = (e: PageElement): Identity => {
     const seen = identityMemo.get(e);
@@ -266,7 +280,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
       let props: Props = [];
       const raw = e.getAttribute("data-props");
       if (raw) { try { const parsed: unknown = JSON.parse(raw); props = plainProps(parsed); } catch { props = []; } }
-      return known.has(dc) ? { hit: { name: dc, props }, codeName: null } : { hit: null, codeName: dc };
+      // data-props names a slot's component by a string (it cannot hold an element): each string prop may name one
+      return known.has(dc) ? { hit: { name: dc, props, slots: props.filter((p): p is [string, string] => typeof p[1] === "string") }, codeName: null } : { hit: null, codeName: dc };
     }
     const fk = Object.keys(e).find((k) => k.indexOf("__reactFiber$") === 0);
     if (!fk) return { hit: null, codeName: null };
@@ -285,7 +300,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const name = nameOf(getK(f, "type"), 0);
       if (!name) continue;
       if (outer === null) outer = name;
-      if (known.has(name)) return { hit: { name, props: plainProps(getK(f, "memoizedProps")) }, codeName: null };
+      if (known.has(name)) { const mp = getK(f, "memoizedProps"); return { hit: { name, props: plainProps(mp), slots: slotProps(mp) }, codeName: null }; }
     }
     return { hit: null, codeName: outer };
   };
@@ -367,7 +382,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const el = element(e, cs);
     if (input.identity) {
       const id = identityOf(e);
-      if (id.hit) el.component = { name: id.hit.name, props: id.hit.props, text: childrenText(e) };
+      if (id.hit) el.component = { name: id.hit.name, props: id.hit.props, text: childrenText(e), slots: id.hit.slots };
       else if (id.codeName) el.codeName = id.codeName;
     }
     if (!el.media && !el.component) {
@@ -435,7 +450,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
   // the root's code component too (a --root on a component the map names: nothing inside it is walked)
   if (input.identity) {
     const id = identityOf(rootEl);
-    if (id.hit) root.component = { name: id.hit.name, props: id.hit.props, text: childrenText(rootEl) };
+    if (id.hit) root.component = { name: id.hit.name, props: id.hit.props, text: childrenText(rootEl), slots: id.hit.slots };
     else if (id.codeName) root.codeName = id.codeName;
   }
   if (!root.component) kids(rootEl, root.children);
