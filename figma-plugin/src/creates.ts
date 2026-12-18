@@ -35,6 +35,7 @@ import { keyedImpact } from "./keyed";
 import { createdThisSession } from "./session";
 import { bindImpact } from "./bind";
 import { structureImpact } from "./structure";
+import { swapImpact } from "./swaps";
 import { resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -132,7 +133,7 @@ export async function resolveCreateOps(ops: readonly WriteOp[]): Promise<CreateR
   const targets = new Map<number, CreateTarget>();
   const problems: OpProblem[] = [];
   const plan: BatchPlan = { variables: [], styles: [] };
-  const empty: ResolvedRefs = { instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map() };
+  const empty: ResolvedRefs = { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), components: new Map() };
   const none = { targets, problems, plan, imports: async () => ({ problems: [], revoked: false }), importCount: 0, refs: empty };
   if (!ops.some(isCreateOp)) return none;
 
@@ -571,7 +572,7 @@ async function applyStyles(t: StylesTarget, refs: ResolvedRefs, consent: () => v
       variables.set(ref, v);
     }
     const before = s.existing ? comparableStyle(st) : "";
-    const target: StyleTarget = { style: st, set: s.row.set, refs: { instances: new Map(), variables, textStyles: new Map(), components: new Map() }, font: null, bound: s.bound };
+    const target: StyleTarget = { style: st, set: s.row.set, refs: { instances: new Map(), variables, textStyles: new Map(), paintStyles: new Map(), components: new Map() }, font: null, bound: s.bound };
     edits.push(await applyStyle(target, consent));
     outcome.push([st.id, !s.existing ? "created" : comparableStyle(st) === before ? "unchanged" : "updated"]);
   }
@@ -844,7 +845,9 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
   if (ops.some((o) => o.op === "move" || o.op === "delete")) {
     for (const st of await structureImpact(ops)) structure.push(st.problem !== undefined ? { index: st.index, op: st.op, problem: st.problem } : st.deletes ? { index: st.index, op: st.op, deletes: st.deletes } : { index: st.index, op: st.op });
   }
-  const steps = [...sources.steps, ...creates.steps, ...components, ...binds, ...rules, ...structure].sort((a, b) => a.index - b.index);
+  // A swap: what its instance carries over and what is lost with the layer, or why the file refuses it (swaps.ts).
+  const swaps: WriteImpactStep[] = ops.some((o) => o.op === "replaceWithInstance") ? await swapImpact(ops) : [];
+  const steps = [...sources.steps, ...creates.steps, ...components, ...binds, ...rules, ...structure, ...swaps].sort((a, b) => a.index - b.index);
   // A keyed re-send: how many existing layers it changes (keyed.ts), for the review's count — on the op's step when it
   // has one (a component spec's), else a step of its own.
   for (const k of await keyedImpact(ops, createdThisSession)) {

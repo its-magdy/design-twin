@@ -1,0 +1,225 @@
+// Replacing a candidate occurrence with an instance of its component (write: replaceWithInstance; figma-plugin/src/swaps.ts,
+// bridge/src/swap-spec.ts). The frames here are made straight through the fake's figma.create* calls (the designer's
+// own work, as in structure.ts), except where a case says the session made them. The component "Card" has a wired
+// "Title" text property, an unwired "Price" text and an "Icon" frame; a "Button" set has Size=Small / Size=Large.
+import type { WriteImpactReply, WriteOp, WriteResult } from "../../bridge/src/commands.ts";
+import { ok } from "../assert.ts";
+import type { FakeNode, PostedMessage } from "../fake-figma.ts";
+import type { Case } from "./helpers.ts";
+import { treeWorld } from "./writes.ts";
+
+type World = Awaited<ReturnType<typeof treeWorld>>;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? [];
+const parentOf = (n: FakeNode | undefined): FakeNode | null => { const p = n?.parent; return isObj(p) ? p : null; };
+
+function make(w: World, kind: "createFrame" | "createText" | "createComponent", name: string, into?: FakeNode): FakeNode {
+  const create = w.figma[kind];
+  if (typeof create !== "function") throw new Error("fake: no figma." + kind);
+  const n = create();
+  n.name = name;
+  if (into && typeof into.appendChild === "function") (into.appendChild as (c: FakeNode) => void)(n);
+  return n;
+}
+function text(w: World, name: string, characters: string, into: FakeNode): FakeNode {
+  const t = make(w, "createText", name, into);
+  t.characters = characters;
+  return t;
+}
+/** Figma's instance mirrors its main component's layers: the fake's has none, so each instance made from `comp` gets a
+ *  copy of them (each copy taken off the page it was made on). The variant switch (setProperties) keeps them. */
+function mirrored(w: World, comp: FakeNode): void {
+  const make0 = comp.createInstance as () => FakeNode;
+  comp.createInstance = () => {
+    const inst = make0();
+    const page = w.figma.currentPage;
+    const copies = kids(comp).map((k) => {
+      const c = (k.clone as () => FakeNode)();
+      page.children = kids(page).filter((x) => x !== c);
+      c.parent = inst;
+      return c;
+    });
+    inst.children = copies;
+    return inst;
+  };
+}
+
+/** The kit (on the current page, the designer's) and a hand-built copy of a Card. */
+async function swapWorld() {
+  const w = await treeWorld();
+  const load = w.figma.loadFontAsync as (f: unknown) => Promise<void>;
+  await load({ family: "Inter", style: "Regular" }); // to type the fixtures' texts (a swap loads what it sets itself)
+  const card = make(w, "createComponent", "Card");
+  card.width = 300; card.height = 88;
+  const add = card.addComponentProperty as (name: string, type: string, def: unknown) => string;
+  const titleKey = add("Title", "TEXT", "Plan");
+  const title = text(w, "Title", "Plan", card);
+  title.componentPropertyReferences = { characters: titleKey };
+  text(w, "Price", "$0", card);
+  make(w, "createFrame", "Icon", card);
+  mirrored(w, card);
+  // The designer's copy: the same shape, other texts, a badge the component has no place for, a fixed 320 wide.
+  const screen = make(w, "createFrame", "Screen");
+  const copy = make(w, "createFrame", "Pro card", screen);
+  copy.x = 24; copy.y = 40; copy.width = 320; copy.height = 88;
+  text(w, "Title", "Pro", copy);
+  text(w, "Price", "$9", copy);
+  const icon = make(w, "createFrame", "Icon", copy);
+  const badge = make(w, "createFrame", "Badge", copy);
+  text(w, "Label", "New", badge);
+  // A second copy, exactly the component's: nothing to carry, nothing lost.
+  const plain = make(w, "createFrame", "Plain card", screen);
+  plain.width = 300; plain.height = 88;
+  text(w, "Title", "Plan", plain);
+  text(w, "Price", "$0", plain);
+  make(w, "createFrame", "Icon", plain);
+  // A Button set: Size=Small and Size=Large, each holding one text.
+  const small = make(w, "createComponent", "Size=Small");
+  text(w, "Label", "Go", small);
+  const large = make(w, "createComponent", "Size=Large");
+  text(w, "Label", "Go", large);
+  const combine = w.figma.combineAsVariants;
+  if (typeof combine !== "function") throw new Error("fake: no combineAsVariants");
+  const button = combine([small, large], w.figma.currentPage);
+  button.name = "Button";
+  mirrored(w, small); mirrored(w, large);
+  const detached = make(w, "createFrame", "Size=Large", screen);
+  text(w, "Label", "Buy", detached);
+  const id = (n: FakeNode): string => String(n.id);
+  return { ...w, n: { card, title, screen, copy, icon, badge, plain, button, small, large, detached }, id };
+}
+
+const write = (w: World, ops: WriteOp[]): Promise<WriteResult> => w.api.applyWrites(ops.map((o) => ({ ...o })));
+const cards = (w: World): PostedMessage[] => w.posted.filter((m) => m.type === "review");
+const cardText = (m: PostedMessage | undefined): string => JSON.stringify(m ?? null);
+async function impact(w: World, ops: WriteOp[]): Promise<WriteImpactReply["steps"]> {
+  const posted = await w.send({ type: "bridge", id: "imp", cmd: "writeImpact", args: { ops } });
+  const r = posted.find((m) => m.type === "bridge-result" && m.id === "imp");
+  const result: unknown = r && r.ok ? r.result : null;
+  return isObj(result) && Array.isArray(result.steps) ? (result.steps as WriteImpactReply["steps"]) : [];
+}
+const instanceAt = (parent: FakeNode, i: number): FakeNode | undefined => kids(parent)[i];
+
+export const cases: Case[] = [{
+  name: "swap a hand-built copy for an instance: texts carried, the badge lost, the place kept; waits for the designer",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    const op: WriteOp = { op: "replaceWithInstance", nodeId: id(n.copy), component: "Card" };
+    const steps = await impact(w, [op]);
+    const plan = steps[0]?.swap;
+    ok("[SWAP] the dry run lists what is carried over and what is lost (" + JSON.stringify(steps) + ")",
+      !!plan && plan.component === "Card" && plan.carried.includes("text 'Title': 'Pro'") && plan.carried.includes("text 'Price': '$9'")
+      && plan.lost.length === 1 && plan.lost[0] === "layer 'Badge' (FRAME) with text 'New'" && plan.existing === 6 && plan.resized === "320×88, the component is 300×88");
+    ok("[SWAP] …and changes nothing", parentOf(n.copy)?.id === id(n.screen) && kids(n.screen).length === 3);
+    const before = cards(w).length;
+    const r = await write(w, [op]);
+    const card = cards(w)[before];
+    ok("[SWAP] the designer's frame: the swap waits for review, its line saying what is kept and lost (" + cardText(card).slice(0, 400) + ")",
+      !!card && /"head":"Replaces 'Pro card' \(6 existing layers\) with an instance of 'Card'"/.test(cardText(card)) && /loses layer 'Badge' \(FRAME\) with text 'New'/.test(cardText(card)));
+    const inst = instanceAt(n.screen, 0);
+    ok("[SWAP] approved: the frame is gone, an instance of Card stands first in its parent, at its x/y and fixed width (" + (r.error ?? "") + ")",
+      r.ok === true && (await w.figma.getNodeByIdAsync(id(n.copy))) === null && inst?.type === "INSTANCE" && inst.mainComponent === n.card
+      && inst.x === 24 && inst.y === 40 && inst.width === 320 && kids(n.screen).length === 3);
+    const props = isObj(inst?.componentProperties) ? inst.componentProperties : {};
+    const titleProp = Object.entries(props).find(([k]) => k.startsWith("Title#"))?.[1];
+    ok("[SWAP] …the wired title set through its property, the price as an override on the instance's own text",
+      isObj(titleProp) && titleProp.value === "Pro" && kids(inst)[1]?.characters === "$9");
+    ok("[SWAP] …and the reply names the instance, the frame it replaced and the counts",
+      JSON.stringify(r.applied) === JSON.stringify([{ id: String(inst?.id), swapped: id(n.copy), carried: 2, lost: 1 }]));
+  },
+}, {
+  name: "swap to a set: the variant from the frame's name; `props` win; a copy of the session's own does not wait",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    const steps = await impact(w, [{ op: "replaceWithInstance", nodeId: id(n.detached), component: "Button" }]);
+    ok("[SWAP-VARIANT] the frame's name 'Size=Large' picks the Large variant, carried as a value (" + JSON.stringify(steps) + ")",
+      steps[0]?.swap?.variant === "Size=Large" && !!steps[0]?.swap?.carried.includes("Size=Large") && !!steps[0]?.swap?.carried.includes("text 'Label': 'Buy'"));
+    const given = await impact(w, [{ op: "replaceWithInstance", nodeId: id(n.detached), component: "Button", props: { Size: "Small" } }]);
+    ok("[SWAP-VARIANT] `props` win over the name", given[0]?.swap?.variant === "Size=Small");
+    const wrong = await impact(w, [{ op: "replaceWithInstance", nodeId: id(n.detached), component: "Button", props: { Size: "Huge" } }]);
+    ok("[SWAP-VARIANT] a value the set lacks is the file's refusal, with the closest", /property 'Size' of 'Button' has no value "Huge"/.test(String(wrong[0]?.problem)));
+    // A frame this session made goes straight through (the review box is clear in this world).
+    const made = await write(w, [{ op: "createTree", tree: { name: "Size=Small", handle: "b", children: [{ text: "Later" }] } }]);
+    const mine = made.applied[0]?.handles?.b ?? "?";
+    const count = cards(w).length;
+    const r = await write(w, [{ op: "replaceWithInstance", nodeId: mine, component: "Button" }]);
+    const inst = w.alive().find((x) => x.type === "INSTANCE" && x.mainComponent === n.small);
+    ok("[SWAP-VARIANT] the session's own frame: no card, an instance of the Small variant with its text carried (" + (r.error ?? "") + ")",
+      r.ok === true && cards(w).length === count && !!inst && kids(inst)[0]?.characters === "Later" && (await w.figma.getNodeByIdAsync(mine)) === null);
+  },
+}, {
+  name: "refused before anything runs: mixed batches, a layer named twice, nested swaps, an instance, a locked frame, the component inside",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    const refused = async (ops: WriteOp[], re: RegExp, what: string): Promise<void> => {
+      const count = cards(w).length;
+      const r = await write(w, ops);
+      ok("[SWAP-REFUSE] " + what + " (" + (r.error ?? "").split("\n")[0] + ")", r.ok === false && r.applied.length === 0 && re.test(r.error ?? "") && cards(w).length === count && parentOf(n.copy)?.id === id(n.screen));
+    };
+    const swap = (nodeId: string, component = "Card"): WriteOp => ({ op: "replaceWithInstance", nodeId, component });
+    await refused([swap(id(n.copy)), { op: "patch", nodeId: id(n.plain), set: { name: "x" } }], /a batch with replaceWithInstance holds only replaceWithInstance ops/, "a swap beside another op");
+    await refused([swap(id(n.copy)), swap(id(n.copy))], /is swapped by ops\[0\] too; name each layer once/, "the same layer twice");
+    await refused([swap(id(n.screen)), swap(id(n.copy))], /ops\[1\] \(replaceWithInstance\): 'Pro card' .* is inside 'Screen' .* which ops\[0\] swaps/, "a layer inside another the batch swaps");
+    await refused([swap(id(n.title))], /'Title' .* is a TEXT; a swap replaces a frame or a group/, "a text is not a candidate");
+    await refused([swap(id(n.copy), "Nope")], /component 'Nope' matches no component in this file/, "a component the file lacks");
+    await refused([swap(id(n.card), "Button")], /'Card' .* is a COMPONENT; a swap replaces a frame/, "a main component is not swapped");
+    n.copy.locked = true;
+    await refused([swap(id(n.copy))], /'Pro card' .* is locked/, "a locked frame");
+    n.copy.locked = false;
+    const holder = make(w, "createFrame", "Holder", n.screen);
+    const inner = make(w, "createComponent", "Inner", holder);
+    void inner;
+    await refused([swap(id(holder), "Inner")], /holds the main component 'Inner'|component .*'Inner'.* is inside 'Holder'/, "a frame holding the component");
+  },
+}, {
+  name: "put back whole when one swap fails: no instance left, every frame still there",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    // The second instance cannot be resized (a fixed width differs): the batch fails there, before any frame is removed.
+    const plainCopy = make(w, "createFrame", "Wide card", n.screen);
+    plainCopy.width = 500; plainCopy.height = 88;
+    text(w, "Title", "Plan", plainCopy);
+    w.trap.add("resize");
+    const r = await write(w, [{ op: "replaceWithInstance", nodeId: id(n.plain), component: "Card" }, { op: "replaceWithInstance", nodeId: id(plainCopy), component: "Card" }]);
+    w.trap.clear();
+    ok("[SWAP-ROLLBACK] the batch fails at the second swap; the first instance is taken back and both frames stay (" + JSON.stringify(r).slice(0, 400) + ")",
+      r.ok === false && r.failedAt === 1 && r.applied.length === 0 && (r.restored ?? []).length === 2
+      && !w.alive().some((x) => x.type === "INSTANCE" && x.mainComponent === n.card) && parentOf(n.plain)?.id === id(n.screen) && parentOf(plainCopy)?.id === id(n.screen));
+  },
+}, {
+  name: "a frame that cannot be removed: the ones removed before stay replaced, the rest is put back, and the error says so",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    const second = make(w, "createFrame", "Second card", n.screen);
+    second.width = 300; second.height = 88;
+    text(w, "Title", "Plan", second);
+    second.remove = () => { throw new Error("in Figma: cannot remove " + String(second.name)); };
+    const r = await write(w, [{ op: "replaceWithInstance", nodeId: id(n.plain), component: "Card" }, { op: "replaceWithInstance", nodeId: id(second), component: "Card" }]);
+    const instances = w.alive().filter((x) => x.type === "INSTANCE" && x.mainComponent === n.card);
+    ok("[SWAP-REMOVAL] the first frame is gone and its instance stays, listed; the second instance is taken back, its frame stays (" + JSON.stringify(r).slice(0, 500) + ")",
+      r.ok === false && r.failedAt === 1 && (await w.figma.getNodeByIdAsync(id(n.plain))) === null && parentOf(second)?.id === id(n.screen)
+      && instances.length === 1 && r.applied.length === 1 && r.applied[0]?.swapped === id(n.plain) && /1 node\(s\) deleted before it cannot be brought back/.test(r.error ?? ""));
+  },
+}, {
+  name: "a nested instance of another component is lost, not silently swapped",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    const star = make(w, "createComponent", "Star");
+    const heart = make(w, "createComponent", "Heart");
+    const row = make(w, "createComponent", "Row");
+    (row.appendChild as (c: FakeNode) => void)((star.createInstance as () => FakeNode)());
+    const copy = make(w, "createFrame", "Row copy", n.screen);
+    (copy.appendChild as (c: FakeNode) => void)((heart.createInstance as () => FakeNode)());
+    const same = make(w, "createFrame", "Row same", n.screen);
+    (same.appendChild as (c: FakeNode) => void)((star.createInstance as () => FakeNode)());
+    const steps = await impact(w, [{ op: "replaceWithInstance", nodeId: id(copy), component: "Row" }, { op: "replaceWithInstance", nodeId: id(same), component: "Row" }]);
+    ok("[SWAP-NESTED] an instance of Heart where the component has Star is lost; Star where it has Star is not (" + JSON.stringify(steps) + ")",
+      steps[0]?.swap?.lost.join() === "layer 'Heart' (INSTANCE)" && steps[1]?.swap?.lost.length === 0);
+  },
+}];
