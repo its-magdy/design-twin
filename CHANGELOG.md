@@ -11,6 +11,14 @@ list of merged PRs.
 
 ### Added
 
+- `figma_write` `bind: true` now binds to paint styles too. A node's one solid colour (or one stroke colour) that no
+  variable matches binds to the one local paint style equal to it, through the tree spec's new `styles.fill` /
+  `styles.stroke`. A variable always wins, two equal styles stay raw and are listed as ambiguous, and the dry run
+  counts them. Only a style made of exactly one visible solid paint is a candidate: one with an image, gradient or
+  video paint, or several paints, is skipped. Effect styles are not bound, since a tree spec writes no effects. A
+  `createTree` spec and a `patch` can also name a paint style themselves (`styles: {fill, stroke}`), and a keyed
+  re-send moves a node to another paint style, or off one, in place (#237).
+
 - `figma_write` has a new op, `replaceWithInstance {nodeId, component, props?}`. It replaces a frame built by hand as a
   copy of a component (a captured page's candidate occurrence, or a detached instance) with an instance of that
   component. The instance takes the frame's place (parent, order, x/y, fill or fixed size) and carries over the variant
@@ -62,6 +70,10 @@ list of merged PRs.
   `design-in-figma` now names `design_get_component`'s `handle` argument.
 - `dtwin list` (and `figma_list_pages`) now tells apart top-level frames that share name and size, as
   `dtwin list children` does: each gets a `title`, plus `distinctTexts` when the titles match too.
+- `design-in-figma` now says when an image a write uploaded can stay in the file unused: never after a dry run or a
+  refused or rejected batch (images are uploaded only after the checks and the review), only after a failed batch is
+  put back, a late library import fails, a preview is put back, or Figma cannot open an image. The Plugin API cannot
+  delete an image, and a retry reuses it (#246).
 
 ### Fixed
 

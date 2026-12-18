@@ -43,11 +43,13 @@ export interface ResolvedRefs {
   variables: Map<string, Variable>;
   /** a text style reference → the style */
   textStyles: Map<string, TextStyle>;
+  /** a paint style reference (`styles.fill`, `styles.stroke`) → the style */
+  paintStyles: Map<string, PaintStyle>;
   /** a component a component root's swap property names (its default, a suggestion) → the component or set */
   components: Map<string, ComponentNode | ComponentSetNode>;
 }
 /** An empty resolution. */
-export const noRefs = (): ResolvedRefs => ({ instances: new Map(), variables: new Map(), textStyles: new Map(), components: new Map() });
+export const noRefs = (): ResolvedRefs => ({ instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), components: new Map() });
 
 /** One place a spec or a patch names something, with what it needs. */
 export interface Use {
@@ -55,7 +57,7 @@ export interface Use {
   /** the op that names it (createTree, patch), for the refusal */
   op: string;
   path: string;
-  kind: "component" | "variable" | "textStyle";
+  kind: "component" | "variable" | "textStyle" | "paintStyle";
   ref: string;
   /** a variable: the type the field takes */
   type?: VariableResolvedDataType;
@@ -91,6 +93,7 @@ function usesOf(index: number, s: TreeNodeSpec, at: string, out: Use[], labels: 
   }
   if (kind === "TEXT" && s.styles && s.styles.text !== undefined) out.push({ index, op, path: path + ".styles.text", kind: "textStyle", ref: s.styles.text });
   if (kind === "TEXT" && s.runs) out.push(...runUses(index, op, path, s.runs));
+  out.push(...paintStyleUses(index, op, path, s.styles));
   (s.fills || []).forEach((f, i) => { if (f.type !== "image" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" }); });
   const t = s.tokens || {};
   for (const k of Object.keys(t) as Array<keyof typeof t>) {
@@ -111,6 +114,16 @@ export function treeUses(specs: ReadonlyMap<number, { spec: TreeNodeSpec; labels
   const uses: Use[] = [];
   for (const [index, { spec, labels }] of specs) usesOf(index, spec, "tree", uses, labels);
   return uses;
+}
+
+/** The paint styles a node's `styles` names (`styles.fill`, `styles.stroke`), at `path`.styles.<k>. */
+function paintStyleUses(index: number, op: string, path: string, styles: { fill?: string; stroke?: string } | undefined): Use[] {
+  const out: Use[] = [];
+  for (const k of ["fill", "stroke"] as const) {
+    const ref = styles && styles[k];
+    if (ref !== undefined) out.push({ index, op, path: path + ".styles." + k, kind: "paintStyle", ref });
+  }
+  return out;
 }
 
 /** Every reference a text's runs make (#186): each run's text style and colour variable, at `path`.runs[i]. */
@@ -143,6 +156,7 @@ export function patchUses(index: number, set: PatchSet): Use[] {
     names.forEach((ref, i) => out.push({ index, op, path: "set.tokens." + k + (names.length > 1 ? "[" + i + "]" : ""), kind: "variable", ref, type }));
   }
   if (set.styles && set.styles.text !== undefined) out.push({ index, op, path: "set.styles.text", kind: "textStyle", ref: set.styles.text });
+  out.push(...paintStyleUses(index, op, "set", set.styles));
   if (set.runs) out.push(...runUses(index, op, "set", set.runs));
   return out;
 }
@@ -203,7 +217,7 @@ export async function resolveRefs(uses: readonly Use[], loadFont: (f: FontName) 
     const f: Found<unknown> = u.kind === "component" && (u.suggestion || u.swapDefault) ? await lookup(u.kind, (u.swapDefault ? "default" : "suggest") + "\u0000" + u.ref, () => file.swapDef(u.ref, u.swapDefault === true))
       : u.kind === "component" ? await lookup(u.kind, u.ref, () => file.component(u.ref))
       : u.kind === "variable" ? await lookup(u.kind, u.ref, () => file.variable(u.ref))
-      : await lookup(u.kind, u.ref, () => file.textStyle(u.ref));
+      : await lookup(u.kind, u.ref, () => file.style(u.ref, u.kind === "paintStyle" ? "PAINT" : "TEXT"));
     if ("error" in f) { bad(u, f.error); continue; }
     if ("later" in f) {
       // A library variable listed by name says its type before it is imported: a wrong one is refused now.
@@ -268,7 +282,7 @@ function reporter(out: OpProblem[]): { bad: (u: Use, message: string) => void; f
 }
 
 function importFailed(u: Use, e: unknown): string {
-  const what = u.kind === "component" ? "component" : u.kind === "variable" ? "variable" : "text style";
+  const what = u.kind === "component" ? "component" : u.kind === "variable" ? "variable" : u.kind === "paintStyle" ? "paint style" : "text style";
   return "no " + what + " in this file or an enabled library has the key '" + u.ref + "'" + (e instanceof Error && e.message ? " (" + e.message + ")" : "");
 }
 
@@ -290,6 +304,12 @@ async function accept(u: Use, item: unknown, refs: ResolvedRefs, loadFont: (f: F
     const err = await loadFont(font);
     if (err) return "text style '" + st.name + "': its " + err;
     refs.textStyles.set(u.ref, st);
+    return null;
+  }
+  if (u.kind === "paintStyle") {
+    const st = item as BaseStyle;
+    if (st.type !== "PAINT") return "'" + u.ref + "' is a " + st.type.toLowerCase() + " style, not a paint style";
+    refs.paintStyles.set(u.ref, st);
     return null;
   }
   const c = item as ComponentNode | ComponentSetNode;
@@ -413,11 +433,12 @@ export function mapProps(given: Readonly<Record<string, string | boolean>>, defs
   return errors.length ? { errors } : { ok };
 }
 
-/** The file's components, variables and text styles, each read once and only when a reference needs it. */
+/** The file's components, variables and text and paint styles, each read once and only when a reference needs it. */
 function fileLookups() {
   let components: Promise<Array<ComponentNode | ComponentSetNode>> | null = null;
   let variables: Promise<Variable[]> | null = null;
   let styles: Promise<TextStyle[]> | null = null;
+  let paints: Promise<PaintStyle[]> | null = null;
   let library: Promise<Array<LibraryVariable & { libraryName: string }>> | null = null;
   const libraryTypes = new Map<string, VariableResolvedDataType>();
 
@@ -536,9 +557,11 @@ function fileLookups() {
       const near = nearestNames(ref, [...locals.map((v) => v.name), ...(await libraryVariables()).map((v) => v.name)]);
       return none("variable", ref, near, "in this file or an enabled library");
     },
-    async textStyle(ref: string): Promise<Found<BaseStyle>> {
-      if (!styles) styles = figma.getLocalTextStylesAsync();
-      const locals = await styles;
+    async style(ref: string, type: "TEXT" | "PAINT"): Promise<Found<BaseStyle>> {
+      const what = type === "TEXT" ? "text style" : "paint style";
+      let locals: BaseStyle[];
+      if (type === "TEXT") { if (!styles) styles = figma.getLocalTextStylesAsync(); locals = await styles; }
+      else { if (!paints) paints = figma.getLocalPaintStylesAsync(); locals = await paints; }
       const exact = locals.filter((st) => st.id === ref || st.key === ref);
       const first = exact[0];
       if (first && exact.length === 1) return { ok: first };
@@ -548,11 +571,11 @@ function fileLookups() {
       // A key is exact: it imports the style it names, even when a local style happens to be called that.
       if (isKey(ref)) return { later: () => figma.importStyleByKeyAsync(ref) };
       const m = matchByName(ref, locals, (st) => st.name);
-      const planned = plannedStyles(ref, "TEXT");
-      if (planned.length) return later("text style", ref, planned, m.kind === "one" ? 1 : m.kind === "many" ? m.matches.length : 0, libraryTypes);
+      const planned = plannedStyles(ref, type);
+      if (planned.length) return later(what, ref, planned, m.kind === "one" ? 1 : m.kind === "many" ? m.matches.length : 0, libraryTypes);
       if (m.kind === "one") return { ok: m.item };
-      if (m.kind === "many") return ambiguous("text style", ref, m.matches);
-      return none("text style", ref, m.candidates, "in this file (a library style is named by its key)");
+      if (m.kind === "many") return ambiguous(what, ref, m.matches);
+      return none(what, ref, m.candidates, "in this file (a library style is named by its key)");
     },
   };
 }

@@ -53,7 +53,9 @@ export interface PatchSet {
   text?: string;
   /** a text's characters in styled runs (the read's `runs`, tree-spec.ts TreeRun): its whole text is replaced by them */
   runs?: TreeRun[];
-  styles?: { text?: string };
+  /** a text's text style; the paint style its fills (`fill`) or strokes (`stroke`) take, over the paints `fills` /
+   *  `strokes.colors` set */
+  styles?: { text?: string; fill?: string; stroke?: string };
   fills?: TreeFill[];
   strokes?: PatchStrokes;
   radius?: number | RadiusCorners;
@@ -142,7 +144,7 @@ const NOT_PATCHED: Readonly<Record<string, string>> = {
 const settableIn = (rules: Readonly<Record<string, Rule>>): string[] => Object.keys(rules).filter((k) => { const r = rules[k]; return r !== undefined && !isRefuse(r); });
 
 /** The design-system names a patch uses. */
-export interface PatchRefs { variables: string[]; textStyles: string[] }
+export interface PatchRefs { variables: string[]; textStyles: string[]; paintStyles: string[] }
 /** What a valid patch does, for the dry run and the reply. */
 export interface PatchSummary {
   /** the fields it sets, in PATCH_FIELDS order */
@@ -156,7 +158,7 @@ export interface PatchSummary {
 
 /** Every problem with a patch's `set` (each starting with `path`), and for a valid one what it sets. */
 export function checkPatch(set: unknown, path = "set"): { problems: string[]; summary: PatchSummary } {
-  const summary: PatchSummary = { fields: [], refs: { variables: [], textStyles: [] }, unbound: 0, warnings: [] };
+  const summary: PatchSummary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [] }, unbound: 0, warnings: [] };
   if (!isObj(set)) return { problems: [path + ": must be an object of the fields to change, e.g. {text: \"…\"}"], summary };
   const problems: string[] = [];
   const say = (m: string): void => { problems.push(path + ": " + m); };
@@ -214,7 +216,11 @@ export function checkPatch(set: unknown, path = "set"): { problems: string[]; su
   const add = (list: string[], name: unknown): void => { if (typeof name === "string" && list.indexOf(name) < 0) list.push(name); };
   if (Array.isArray(set.fills)) for (const p of set.fills) if (isObj(p) && isObj(p.tokens)) add(summary.refs.variables, p.tokens.color);
   for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
-  if (isObj(set.styles)) add(summary.refs.textStyles, set.styles.text);
+  if (isObj(set.styles)) {
+    add(summary.refs.textStyles, set.styles.text);
+    add(summary.refs.paintStyles, set.styles.fill);
+    add(summary.refs.paintStyles, set.styles.stroke);
+  }
   summary.unbound = unboundOf(set, t);
   if (Array.isArray(set.runs)) {
     // Over the patch's text style (or a run's own) a run's style-owned font fields set nothing, as in a tree spec. A
@@ -232,11 +238,13 @@ export function checkPatch(set: unknown, path = "set"): { problems: string[]; su
 /** The raw values of a (valid) patch where a variable could stand. */
 function unboundOf(set: Record<string, unknown>, t: Record<string, unknown>): number {
   const has = (k: string): boolean => t[k] !== undefined && t[k] !== null;
+  // A paint style the patch sets replaces the paints (`styles.fill`) or stroke colours (`styles.stroke`) it gives.
+  const paintStyled = (k: string): boolean => isObj(set.styles) && set.styles[k] !== undefined;
   let c = 0;
-  if (Array.isArray(set.fills)) for (const p of set.fills) if (isObj(p) && p.type !== "image" && p.tokens === undefined) c++;
+  if (Array.isArray(set.fills) && !paintStyled("fill")) for (const p of set.fills) if (isObj(p) && p.type !== "image" && p.tokens === undefined) c++;
   const st = isObj(set.strokes) ? set.strokes : null;
   if (st) {
-    if (Array.isArray(st.colors) && !has("strokes")) c += st.colors.length;
+    if (Array.isArray(st.colors) && !has("strokes") && !paintStyled("stroke")) c += st.colors.length;
     if (st.weight !== undefined && !has("strokeWeight")) c++;
     if (isObj(st.weights)) for (const [side, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]] as const) if (st.weights[side] !== undefined && !has(f)) c++;
   }
