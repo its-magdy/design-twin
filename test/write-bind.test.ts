@@ -393,11 +393,13 @@ void (async () => {
       const m = posted.find((x) => x.type === "bridge-result" && x.id === "imp7");
       return m && m.ok ? (m.result as WriteImpactReply).steps.find((s) => s.index === 0 && s.bind) : undefined;
     })();
-    check(`the dry run counts the paint styles it would bind (${JSON.stringify(sdry?.bind)})`, same(sdry?.bind, { bound: 2, instanced: 0, unbound: 4 }));
+    const paintBinds = { count: 2, samples: [{ path: "tree", field: "styles.fill", style: "Brand/Accent" }, { path: "tree", field: "styles.stroke", style: "Line/Subtle" }] };
+    check(`the dry run counts the paint styles it would bind, and lists each in \`styles\` (${JSON.stringify(sdry?.bind)})`, same(sdry?.bind, { bound: 2, instanced: 0, unbound: 4, styles: paintBinds }));
     const sr: WriteResult = await w7.api.applyWrites([sop]);
     const sroot = w7.alive().find((n) => n.name === "Styled");
     check(`a frame's paint and stroke colour that no variable matches take the one equal paint style (${JSON.stringify(sr.applied[0] ?? sr.error)})`,
       sr.ok && sr.applied[0]?.bind?.bound === 2 && sroot?.fillStyleId === "S:acc," && sroot?.strokeStyleId === "S:line,");
+    check(`…the reply lists the same style binds as the dry run (${JSON.stringify(sr.applied[0]?.bind?.styles)})`, same(sr.applied[0]?.bind, sdry?.bind));
     check("a style with an image paint, two paints, a hidden paint or another blend mode is never a candidate", kids(sroot).every((k) => !k.fillStyleId));
     const sagain: WriteResult = await w7.api.applyWrites([{ op: "createTree", tree: styled(), bind: true }]);
     check(`a re-send binds the same way: unchanged (${JSON.stringify(sagain.applied[0] ?? sagain.error)})`, sagain.ok && sagain.applied[0]?.unchanged === true);

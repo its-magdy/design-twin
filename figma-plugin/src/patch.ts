@@ -30,6 +30,7 @@ import { runDeps, solid } from "./tree";
 import { applyRuns, axisProblem, runFontName } from "./text-runs";
 import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
+import { boundEffect } from "./effect-of";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
@@ -106,6 +107,8 @@ function unfit(node: SceneNode, set: PatchSet): { kind: string[]; state: string[
   if (styles && styles.text !== undefined && node.type !== "TEXT") fixed("styles.text", "only on a TEXT node; " + what);
   if (styles && styles.fill !== undefined && !has(node, "setFillStyleIdAsync")) fixed("styles.fill", what + ", which has no fills");
   if (styles && styles.stroke !== undefined && !has(node, "setStrokeStyleIdAsync")) fixed("styles.stroke", what + ", which has no strokes");
+  if (styles && styles.effect !== undefined && !has(node, "setEffectStyleIdAsync")) fixed("styles.effect", what + ", which has no effects");
+  if (set.effects !== undefined && !has(node, "effects")) fixed("effects", what + ", which has no effects");
   if (set.props !== undefined && node.type !== "INSTANCE") fixed("props", "only on an INSTANCE node; " + what);
   if (set.fills !== undefined && !has(node, "fills")) fixed("fills", what + ", which has no fills");
   if (set.strokes !== undefined) {
@@ -340,7 +343,7 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
   }
   if (gone()) return null;
   if (misfits.length) return null;
-  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), components: new Map() }, bound, ...(swapsLater ? { swapsLater } : {}), ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
+  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), effectStyles: new Map(), components: new Map() }, bound, ...(swapsLater ? { swapsLater } : {}), ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------- keeping and putting back
@@ -537,15 +540,17 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
   };
 }
 
-/** A node's paint style link (fill or stroke) as it is now, put back after its paints: the style it had, or none ("",
- *  which detaches one the patch attached over paints equal to it, where putting the paints back would not). */
-function keepStyleLink(n: SceneNode, field: "fillStyleId" | "strokeStyleId"): ((check: () => void) => Promise<void>) | null {
+/** A node's paint or effect style link (fill, stroke, effect) as it is now, put back after its paints or effects: the
+ *  style it had, or none ("", which detaches one the patch attached over values equal to it, where putting the values
+ *  back would not). */
+function keepStyleLink(n: SceneNode, field: "fillStyleId" | "strokeStyleId" | "effectStyleId"): ((check: () => void) => Promise<void>) | null {
   const old = field in n ? getF(n, field) : undefined;
   if (typeof old !== "string") return null;
   return async (check) => {
     if (getF(n, field) === old) return;
     if (field === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(old);
     else if (field === "strokeStyleId" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(old);
+    else if (field === "effectStyleId" && "setEffectStyleIdAsync" in n) await n.setEffectStyleIdAsync(old);
     check();
   };
 }
@@ -626,7 +631,9 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   const links: Array<(check: () => void) => Promise<void>> = [];
   // A text's paints and paint-style links can differ from run to run even when the paints look the same: every change
   // to them is kept run by run.
-  const textRuns = n.type === "TEXT" && (set.text !== undefined || set.runs !== undefined || set.styles !== undefined || set.fills !== undefined || tok.fills !== undefined);
+  // (An effect style alone is the node's, not its characters': no run-by-run keeping for it.)
+  const textStyles = set.styles !== undefined && (set.styles.text !== undefined || set.styles.fill !== undefined || set.styles.stroke !== undefined);
+  const textRuns = n.type === "TEXT" && (set.text !== undefined || set.runs !== undefined || textStyles || set.fills !== undefined || tok.fills !== undefined);
   const notMixed = ([, v]: [string, unknown]): boolean => v !== figma.mixed;
   const paintStyle = (k: "fill" | "stroke"): boolean => set.styles !== undefined && set.styles[k] !== undefined;
   if ((set.fills !== undefined || tok.fills !== undefined || paintStyle("fill")) && !textRuns) {
@@ -638,6 +645,12 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
     tok.strokeBottomWeight !== undefined || tok.strokeLeftWeight !== undefined) {
     plain.push(...keep(n, STROKE_PROPS).filter(notMixed));
     const link = keepStyleLink(n, "strokeStyleId");
+    if (link) links.push(link);
+  }
+  // Effects (each with the variables bound to it), then the effect style they came from.
+  if ((set.effects !== undefined || (set.styles !== undefined && set.styles.effect !== undefined)) && "effects" in n) {
+    plain.push(...keep(n, ["effects"]));
+    const link = keepStyleLink(n, "effectStyleId");
     if (link) links.push(link);
   }
   // A shape with one radius (a polygon, a star) has `cornerRadius` alone; a frame or rectangle has the four corners too
@@ -784,6 +797,15 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
       }
       if (st.align) n.strokeAlign = st.align === "inside" ? "INSIDE" : st.align === "outside" ? "OUTSIDE" : "CENTER";
     }
+  }
+  // Effects, each bound to its variables; an effect style over them (setting raw effects detaches one).
+  if (set.effects && "effects" in n) n.effects = set.effects.map((e) => boundEffect(e, t.refs.variables));
+  const effectRef = set.styles && set.styles.effect;
+  if (effectRef !== undefined && "setEffectStyleIdAsync" in n) {
+    const style = t.refs.effectStyles.get(effectRef);
+    if (!style) throw new Error("effect style '" + effectRef + "' was not resolved before the batch ran");
+    await n.setEffectStyleIdAsync(style.id);
+    consent();
   }
   // A paint style over the paints just set (setting raw paints detaches one).
   for (const k of ["fill", "stroke"] as const) {

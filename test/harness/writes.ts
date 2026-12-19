@@ -210,17 +210,18 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     // the node lacks is caught as it would be there.
     const box: FakeNode = type === "TEXT"
       ? { characters: "", fontName: { family: "Inter", style: "Regular" }, fontSize: 12, textAutoResize: "WIDTH_AND_HEIGHT", lineHeight: { unit: "AUTO" },
-          letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE", textStyleId: "", fillStyleId: "", strokeStyleId: "",
+          letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE", textStyleId: "", fillStyleId: "", strokeStyleId: "", effectStyleId: "",
           leadingTrim: "NONE", hangingPunctuation: false, hangingList: false }
       : { layoutMode: main ? main.layoutMode : "NONE", clipsContent: true, itemSpacing: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0,
           primaryAxisAlignItems: "MIN", counterAxisAlignItems: "MIN", layoutWrap: "NO_WRAP", counterAxisSpacing: 0, counterAxisAlignContent: "AUTO", itemReverseZIndex: false,
           minWidth: null, maxWidth: null, minHeight: null, maxHeight: null,
           cornerRadius: 0, topLeftRadius: 0, topRightRadius: 0, bottomRightRadius: 0, bottomLeftRadius: 0,
-          strokeTopWeight: 1, strokeRightWeight: 1, strokeBottomWeight: 1, strokeLeftWeight: 1, fillStyleId: "", strokeStyleId: "" };
+          strokeTopWeight: 1, strokeRightWeight: 1, strokeBottomWeight: 1, strokeLeftWeight: 1, fillStyleId: "", strokeStyleId: "", effectStyleId: "" };
     const fields: FakeNode = {
       id: "n:" + ++seq, type, name: type === "FRAME" ? "Frame" : type === "COMPONENT" ? "Component" : type === "COMPONENT_SET" ? "Component set" : type === "SECTION" ? "Section" : main ? String(main.name) : "", visible: true, parent: null, removed: false,
       x: 0, y: 0, width: 100, height: 100, layoutSizingHorizontal: "FIXED", layoutSizingVertical: "FIXED",
       layoutPositioning: "AUTO", layoutGrow: 0, layoutAlign: "INHERIT", opacity: 1, strokes: [], strokeWeight: 1, strokeAlign: "INSIDE", ...box,
+      ...(type !== "SECTION" ? { effects: [] } : {}),
       fills: type === "FRAME" || type === "COMPONENT" ? [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }] : type === "TEXT" ? [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }] : [],
       boundVariables: {}, componentPropertyReferences: null,
     };
@@ -326,6 +327,15 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       };
       fields.setFillStyleIdAsync = paintStyle("fills", "fillStyleId");
       fields.setStrokeStyleIdAsync = paintStyle("strokes", "strokeStyleId");
+      // An effect style takes over the node's effects the same way; "" detaches it, keeping them.
+      fields.setEffectStyleIdAsync = async (id: string) => {
+        if (trap.has("setEffectStyleIdAsync")) throw new Error("in Figma: cannot set the effect style of " + String(fields.name));
+        if (id === "") { fields.effectStyleId = ""; return; }
+        const st = styleById(id);
+        if (!st || st.type !== "EFFECT") throw new Error("in Figma: no effect style " + id);
+        fields.effects = st.effects;
+        fields.effectStyleId = id;
+      };
     }
     if (type === "TEXT") {
       fields.setTextStyleIdAsync = async (id: string) => {
@@ -376,7 +386,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
         t[key] = key === "fills" || key === "strokes" ? assignedPaints(v, varColor) : v;
         // New paints detach the paint style (as in Figma).
-        const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : null;
+        const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : key === "effects" ? "effectStyleId" : null;
         if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
         return true;
       },
@@ -1145,14 +1155,14 @@ export const cases: Case[] = [{
     };
     // Spec problems (the shared check): read fields refused by name, unknown keys with candidates, rules of the tree.
     const many = await refused("read fields refused by name, unknown keys with candidates, every problem at once", [{ op: "createTree", tree: {
-      name: "S", effects: [], children: [
+      name: "S", rotation: 15, children: [
         { text: "Hi", font: { size: 14, colour: "#000" } },
         { type: "RECTANGLE" },
         { name: "Pill", widthMode: "hug", mainComponent: { name: "Pill" } },
         { text: "Mixed", runs: [] },
       ] } }], /^6 problems in the tree spec — nothing was changed:\n/);
     ok("[TREE-REFUSE] …each named by its path, read fields with the reason",
-      many.includes("ops[0].tree.effects: a read field a write cannot set yet")
+      many.includes("ops[0].tree.rotation: a read field a write cannot set yet")
       && many.includes("ops[0].tree.children[0].font.colour: not a field the write accepts; closest: 'color'")
       && many.includes("ops[0].tree.children[1].type: 'RECTANGLE' cannot be written yet (FRAME, TEXT, INSTANCE and SVG can; COMPONENT and COMPONENT_SET on the root)")
       && many.includes("ops[0].tree.children[2].mainComponent: a read field a write cannot set yet — name the component in `component`")
@@ -1299,11 +1309,11 @@ export const cases: Case[] = [{
     const onPage = writeOpPreview({ op: "createTree", page: "Screens", tree: { name: "A", x: 0, y: 0, layout: { display: "flex" }, children: [{ name: "B", x: 1 }] } }, 3);
     ok("[TREE-DRY] a named page and explicit coordinates are said; warnings are carried",
       onPage.target === "new frame on page 'Screens'" && /on page 'Screens' at 0,0/.test(onPage.change ?? "") && onPage.warnings?.length === 1);
-    const bad = writeOpPreview({ op: "createTree", tree: { effects: [] } }, 0);
-    ok("[TREE-DRY] an invalid spec: the same problem the plugin refuses with", bad.invalid === "tree.effects: a read field a write cannot set yet" && bad.change === undefined);
+    const bad = writeOpPreview({ op: "createTree", tree: { rotation: 15 } }, 0);
+    ok("[TREE-DRY] an invalid spec: the same problem the plugin refuses with", bad.invalid === "tree.rotation: a read field a write cannot set yet" && bad.change === undefined);
     // The wire check (handleBridge's gate) refuses what the dry run calls invalid, with the op's path.
-    ok("[TREE-DRY] the wire check refuses the same spec, by path", argsShapeError("write", { ops: [{ op: "createTree", tree: { effects: [] } }] })
-      === "bad write args: ops[0].tree.effects: a read field a write cannot set yet. Nothing was changed.");
+    ok("[TREE-DRY] the wire check refuses the same spec, by path", argsShapeError("write", { ops: [{ op: "createTree", tree: { rotation: 15 } }] })
+      === "bad write args: ops[0].tree.rotation: a read field a write cannot set yet. Nothing was changed.");
     ok("[TREE-DRY] …and passes a valid one", argsShapeError("write", { ops: [{ op: "createTree", tree: signIn() }] }) === null);
     ok("[TREE-DRY] a non-object tree is refused", /tree: must be a node object/.test(argsShapeError("write", { ops: [{ op: "createTree", tree: "screen" }] }) ?? ""));
   },
@@ -1493,7 +1503,7 @@ export const cases: Case[] = [{
 }, {
   name: "design-system references (createTree): the shape is checked by the dry run, the wire check and the plugin alike",
   async run() {
-    const bad = { layout: { display: "flex" }, tokens: { counterAxisSpacing: "space/md", cornerRadius: "radius/md" }, styles: { text: "Body", effect: "Brand" }, children: [
+    const bad = { layout: { display: "flex" }, tokens: { counterAxisSpacing: "space/md", cornerRadius: "radius/md" }, styles: { text: "Body", grid: "Brand" }, children: [
       { component: "Button", children: [{ text: "x" }], fills: [] },
       { name: "Box", props: { a: "b" }, tokens: { itemSpacing: "space/md", fills: "color/brand" }, fills: [{ type: "solid", color: "#fff" }] },
       { text: "t", tokens: { itemSpacing: "space/md" }, strokes: { colors: ["#000", "#111"] }, styles: {} },
@@ -1505,7 +1515,7 @@ export const cases: Case[] = [{
     const lines = (step.invalid ?? "").split("\n");
     const want = [
       "tree.tokens.cornerRadius: a read field a write cannot set yet — bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius",
-      "tree.styles.effect: a read field a write cannot set yet — effects cannot be written yet",
+      "tree.styles.grid: a read field a write cannot set yet — layout grids cannot be written yet",
       "tree: `styles.text` is only on a TEXT node",
       "tree: `tokens.counterAxisSpacing` is the gap between wrapped tracks: it needs `layout.flexWrap: \"wrap\"`",
       "tree.children[0]: `children` is not on an INSTANCE node (its content comes from its component; set its `props`)",

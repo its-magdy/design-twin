@@ -26,14 +26,21 @@
 // with several paints, is never a candidate (a spec's image paint carries too little to equal one: binding on its hash
 // alone would be a guess).
 //
+// Effect styles: a node's effects (a frame's or a text's shadows and blurs), as a whole, bind to the one local effect style
+// whose effects equal them in order (`styles.effect`): the type, a shadow's colour (8-bit RGBA), offset, radius, spread and
+// whether it shows behind its node, a blur's radius (numbers within 0.01). Several equal styles: ambiguous. A node whose
+// effects name a variable (`effects[i].tokens`) is left as written. The plugin offers only a style whose every effect is
+// visible, normal-blend, bound to no variable and of a kind a spec writes (a shadow, a plain blur).
+//
+// Each style bind (paint or effect) is listed in `styles` ({path, field, style}), the dry run's and the reply's alike.
+//
 // Not bound: sizes, opacity, stroke weights, image paints, a paint with its own opacity, a node with several paints (to a
-// paint style), effects and effect styles (the tree spec writes no effects), and nothing inside a copy (`clone`) or an
-// instance.
+// paint style), an effect's own values (to variables), and nothing inside a copy (`clone`) or an instance.
 //
 // Pure and dependency-free (bar pure siblings): the plugin bundle imports it, so it must type-check under
 // figma-plugin/tsconfig.json (ES2019 lib, no Node types), and use no `??` or `?.`.
 import { formatHex, parseHexColor } from "./hex-color.ts";
-import { DEFAULT_FONT, nodeKind, type TreeFont, type TreeNodeSpec, type TreeTokens } from "./tree-spec.ts";
+import { DEFAULT_FONT, nodeKind, type EffectSpec, type TreeFont, type TreeNodeSpec, type TreeTokens } from "./tree-spec.ts";
 
 /** A colour or number variable a value can bind to. `value` is its own value in its collection's default mode (a hex as
  *  formatHex writes it, or a number); `aliasOf` the `ref` of the variable that mode aliases instead (in the same list). */
@@ -64,18 +71,24 @@ export interface BindTextStyle {
 /** A paint style a colour can bind to: one made of a single visible SOLID paint, its colour (with the paint's opacity as
  *  its alpha) as formatHex writes it. */
 export interface BindPaintStyle { ref: string; name: string; color: string }
+/** An effect style a node's effects can bind to: every effect of it, in order, as a spec writes one. */
+export interface BindEffectStyle { ref: string; name: string; effects: readonly EffectSpec[] }
 export interface BindTable {
   colors: readonly BindVariable[];
   numbers: readonly BindVariable[];
   textStyles: readonly BindTextStyle[];
   /** the paint styles a colour no variable matches binds to (none when left out) */
   paintStyles?: readonly BindPaintStyle[];
+  /** the effect styles a node's effects bind to (none when left out) */
+  effectStyles?: readonly BindEffectStyle[];
 }
+/** A node's paints, stroke colours or effects bound to a paint or effect style, with the style's name. */
+export interface StyleBind { path: string; field: "styles.fill" | "styles.stroke" | "styles.effect"; style: string }
 /** A value left raw because more than one variable or style matched it, with up to three of their names. */
 export interface AmbiguousValue { path: string; field: string; value: string | number; candidates: string[] }
 /** What a binding did: how many raw values it bound, and the ones it could not decide (at most AMBIGUOUS_SAMPLES of them,
  *  `count` all of them). */
-export interface BindOutcome { bound: number; ambiguous: { count: number; samples: AmbiguousValue[] } }
+export interface BindOutcome { bound: number; ambiguous: { count: number; samples: AmbiguousValue[] }; styles: { count: number; samples: StyleBind[] } }
 /** What a `bind: true` createTree's reply (and its dry run, when a plugin answers) says: the raw values bound, the
  *  instances the spec places, the raw values left (tree-spec.ts `unbound`), and the ones several candidates matched. */
 export interface BindCounts {
@@ -83,8 +96,11 @@ export interface BindCounts {
   instanced: number;
   unbound: number;
   ambiguous?: { count: number; samples: AmbiguousValue[] };
+  /** the paint and effect style binds (at most AMBIGUOUS_SAMPLES of them listed, `count` all of them) */
+  styles?: { count: number; samples: StyleBind[] };
 }
-/** How many ambiguous values a reply lists (decision 20: a small reply); `count` says how many there were. */
+/** How many ambiguous values (and style binds) a reply lists (decision 20: a small reply); `count` says how many there
+ *  were. */
 export const AMBIGUOUS_SAMPLES = 5;
 
 /** The field kinds a value binds as: which scopes allow it, and the words a variable's name has for it. */
@@ -204,6 +220,19 @@ export function textStyleEntry(ref: string, name: string, s: {
   return { ref, name, family: s.family, style: s.style, size: s.size, lineHeight, letterSpacing, textCase: s.textCase.toLowerCase(), decoration: s.textDecoration.toLowerCase() };
 }
 
+/** Two effects equal as a spec writes them: the type, a shadow's colour (8-bit RGBA), offset, radius, spread (0 when left
+ *  out) and whether it shows behind its node, a blur's radius (numbers within 0.01). */
+function sameEffect(a: EffectSpec, b: EffectSpec): boolean {
+  if (a.type !== b.type || !near(a.radius, b.radius)) return false;
+  if (!("color" in a) || !("color" in b)) return !("color" in a) && !("color" in b);
+  const hex = canonicalHex(a.color);
+  return hex !== null && hex === canonicalHex(b.color) && near(a.offset.x, b.offset.x) && near(a.offset.y, b.offset.y) &&
+    near(a.spread === undefined ? 0 : a.spread, b.spread === undefined ? 0 : b.spread) && (a.behindNode === true) === (b.behindNode === true);
+}
+const sameEffects = (a: readonly EffectSpec[], b: readonly EffectSpec[]): boolean => a.length === b.length && a.every((e, i) => { const f = b[i]; return f !== undefined && sameEffect(e, f); });
+/** Effects in a few words, for an ambiguous one: "drop_shadow #0000001a 0,2 8, layer_blur 4". */
+const effectWords = (fx: readonly EffectSpec[]): string => fx.map((e) => ("color" in e ? e.type + " " + String(canonicalHex(e.color)) + " " + e.offset.x + "," + e.offset.y + " " + e.radius + (e.spread ? " " + e.spread : "") : e.type + " " + e.radius)).join(", ");
+
 /** The spec's fields that a text style sets: dropped from a text once it is bound to one (the style sets them). */
 const STYLE_SET_FIELDS: ReadonlyArray<keyof TreeFont> = ["family", "weight", "weightValue", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"];
 const SIDES = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
@@ -215,7 +244,7 @@ const CORNERS = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bott
  */
 export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNodeSpec; outcome: BindOutcome } {
   const copy = JSON.parse(JSON.stringify(spec)) as TreeNodeSpec;
-  const outcome: BindOutcome = { bound: 0, ambiguous: { count: 0, samples: [] } };
+  const outcome: BindOutcome = { bound: 0, ambiguous: { count: 0, samples: [] }, styles: { count: 0, samples: [] } };
   const color = chooser(table.colors, (a, b) => a === b);
   const number = chooser(table.numbers, (a, b) => typeof a === "number" && typeof b === "number" && near(a, b));
   const unsure = (path: string, field: string, value: string | number, many: readonly { name: string }[]): void => {
@@ -243,12 +272,21 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
     if (hits.length > 1) unsure(path, "styles." + k, hex, hits);
     return null;
   };
-  /** `n` takes the paint style `ref` for its fills or strokes. */
-  const styleNode = (n: TreeNodeSpec, k: "fill" | "stroke", ref: string): void => {
+  /** `n` (at `path`) takes the style `ref` for its fills, strokes or effects, covering `covers` raw values; listed. */
+  const styleNode = (n: TreeNodeSpec, k: "fill" | "stroke" | "effect", ref: string, path: string, name: string, covers = 1): void => {
     if (!n.styles) n.styles = {};
     n.styles[k] = ref;
-    outcome.bound++;
+    outcome.bound += covers;
+    outcome.styles.count++;
+    if (outcome.styles.samples.length < AMBIGUOUS_SAMPLES) outcome.styles.samples.push({ path, field: k === "fill" ? "styles.fill" : k === "stroke" ? "styles.stroke" : "styles.effect", style: name });
   };
+  /** The one paint style whose colour is `hex`, bound to `n`'s fills or strokes (none, or several: listed). */
+  const paintStyleNode = (n: TreeNodeSpec, hex: string, path: string, k: "fill" | "stroke"): void => {
+    const ref = paintStyle(hex, path, k);
+    const st = ref === null ? undefined : paintStyles.find((x) => x.ref === ref);
+    if (ref !== null && st) styleNode(n, k, ref, path, st.name);
+  };
+  const effectStyles = table.effectStyles || [];
   const paintStyled = (n: TreeNodeSpec, k: "fill" | "stroke"): boolean => !!n.styles && n.styles[k] !== undefined;
   const tokensOf = (n: TreeNodeSpec): TreeTokens => { if (!n.tokens) n.tokens = {}; return n.tokens; };
 
@@ -265,7 +303,7 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
       const hex = canonicalHex(p.color);
       if (hex === null) return;
       const ref = choose(color, hex, kind === "TEXT" ? "text" : "fill", path, "fills[" + i + "]");
-      if (ref === false && fills.length === 1) { const st = paintStyle(hex, path, "fill"); if (st !== null) styleNode(n, "fill", st); }
+      if (ref === false && fills.length === 1) paintStyleNode(n, hex, path, "fill");
       if (typeof ref !== "string") return;
       p.tokens = { color: ref };
       outcome.bound++;
@@ -277,7 +315,7 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
         const hex = canonicalHex(font.color);
         const ref = hex === null ? null : choose(color, hex, "text", path, "font.color");
         if (typeof ref === "string") { tokensOf(n).fills = ref; outcome.bound++; }
-        else if (ref === false && hex !== null) { const st = paintStyle(hex, path, "fill"); if (st !== null) styleNode(n, "fill", st); }
+        else if (ref === false && hex !== null) paintStyleNode(n, hex, path, "fill");
       }
       if (!(n.styles && n.styles.text !== undefined)) {
         const want = textFont(isObj(font) ? font : {});
@@ -303,7 +341,7 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
       for (const [i, c] of st.colors.entries()) {
         const hex = canonicalHex(c);
         const ref = hex === null ? null : choose(color, hex, "stroke", path, "strokes.colors[" + i + "]");
-        if (ref === false && hex !== null && st.colors.length === 1) { const style = paintStyle(hex, path, "stroke"); if (style !== null) styleNode(n, "stroke", style); }
+        if (ref === false && hex !== null && st.colors.length === 1) paintStyleNode(n, hex, path, "stroke");
         if (typeof ref !== "string") break;
         refs.push(ref);
       }
@@ -312,6 +350,15 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
         tokensOf(n).strokes = refs.length === 1 && only !== undefined ? only : refs;
         outcome.bound += refs.length;
       }
+    }
+    // Effects: all of them, as a whole, to the one effect style with the same effects (a node bound to variables through
+    // them, or naming its own effect style, is left as written).
+    const fx = n.effects;
+    if (fx && fx.length && !(n.styles && n.styles.effect !== undefined) && fx.every((e) => e.tokens === undefined)) {
+      const hits = effectStyles.filter((s) => sameEffects(s.effects, fx));
+      const one = hits[0];
+      if (hits.length === 1 && one) styleNode(n, "effect", one.ref, path, one.name, fx.length);
+      else if (hits.length > 1) unsure(path, "styles.effect", effectWords(fx), hits);
     }
     if (kind === "FRAME") {
       const l = n.layout;
@@ -357,5 +404,6 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
 export function bindCounts(outcome: BindOutcome, instanced: number, unbound: number): BindCounts {
   const out: BindCounts = { bound: outcome.bound, instanced, unbound };
   if (outcome.ambiguous.count) out.ambiguous = { count: outcome.ambiguous.count, samples: outcome.ambiguous.samples };
+  if (outcome.styles.count) out.styles = { count: outcome.styles.count, samples: outcome.styles.samples };
   return out;
 }
