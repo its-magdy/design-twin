@@ -5,7 +5,7 @@
 import { check, report } from "./assert.ts";
 import { treeWorld } from "./harness/writes.ts";
 import type { FakeNode, FakeVariable } from "./fake-figma.ts";
-import { bindSpec, canonicalHex, textStyleEntry, type BindTable, type BindVariable } from "../bridge/src/bind-values.ts";
+import { bindCounts, bindSpec, canonicalHex, textStyleEntry, type BindEffectStyle, type BindTable, type BindVariable } from "../bridge/src/bind-values.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { checkPatch } from "../bridge/src/patch-spec.ts";
 import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
@@ -123,6 +123,67 @@ console.log("\npaint styles (bind-values.ts):");
   const pc = checkPatch({ styles: { fill: "Brand/Accent" }, fills: [{ type: "solid", color: "#3366ff" }] });
   check("a patch names a paint style; the paints under it are not counted as raw", pc.problems.length === 0 && same(pc.summary.refs.paintStyles, ["Brand/Accent"]) && pc.summary.unbound === 0);
   check("a node that already names a paint style is left as it is", bindSpec(frame({ styles: { fill: "Mine" } }), table({ paintStyles: styles })).spec.styles?.fill === "Mine");
+}
+
+// ---------------------------------------------------------------- effects and effect styles
+console.log("\neffects and effect styles (tree-spec.ts, patch-spec.ts, bind-values.ts):");
+{
+  const shadow = { type: "drop_shadow" as const, color: "#0000001A", offset: { x: 0, y: 2 }, radius: 8 };
+  const blur = { type: "background_blur" as const, radius: 12 };
+  const es = (ref: string, effects: BindEffectStyle["effects"]): BindEffectStyle => ({ ref, name: ref, effects });
+  const card = (o: Partial<TreeNodeSpec> = {}): TreeNodeSpec => ({ name: "Card", box: { w: 200, h: 100 }, effects: [shadow, blur], ...o });
+  // the shape: a frame and a text take effects, the effect style row's own fields
+  const ok = checkTree({ name: "R", effects: [shadow], children: [{ text: "Hi", effects: [{ type: "layer_blur", radius: 2 }] }, card({ effects: [{ ...shadow, tokens: { color: "shadow/color", radius: "shadow/blur" } }] })] });
+  check(`a frame and a text take effects, a shadow's fields bound to variables through tokens (${ok.problems.join("; ")})`,
+    ok.problems.length === 0 && same(ok.summary.refs.variables, ["shadow/color", "shadow/blur"]));
+  check("…each effect bound to no variable is a raw value (one bound through tokens is not)", ok.summary.unbound === 1 + 1 + 1 /* the text's own font */ + 0);
+  check("…an effect is refused on an instance and on an SVG node, and a bad one by its path",
+    checkTree({ name: "R", children: [{ component: "Button", effects: [shadow] }] }).problems.some((p) => /`effects` is not on an INSTANCE/.test(p))
+    && checkTree({ name: "R", children: [{ svg: "<svg xmlns='http://www.w3.org/2000/svg'/>", effects: [shadow] }] }).problems.some((p) => /`effects` is not on an SVG/.test(p))
+    && checkTree({ name: "R", effects: [{ type: "noise" }] }).problems.some((p) => p.startsWith("tree.effects[0].type: 'noise' cannot be written yet"))
+    && checkTree({ name: "R", effects: [{ ...shadow, blendMode: "MULTIPLY" }] }).problems.some((p) => /tree\.effects\[0\]\.blendMode: a read field a write cannot set yet/.test(p)));
+  const styled = checkTree(card({ styles: { effect: "Shadow/Card" } }));
+  check("styles.effect names an effect style: listed, and the effects under it are not raw", styled.problems.length === 0 && same(styled.summary.refs.effectStyles, ["Shadow/Card"]) && styled.summary.unbound === 0);
+  check("…the dry run names the effect styles it will check", /effect styles 'Shadow\/Card'/.test(writeOpPreview({ op: "createTree", tree: card({ styles: { effect: "Shadow/Card" } }) }, 0).change ?? ""));
+  // spread: a warning, never a refusal (whether Figma refuses it is a live question)
+  const spread = (o: Partial<TreeNodeSpec>) => checkTree({ name: "R", children: [{ name: "F", box: { w: 10, h: 10 }, effects: [{ ...shadow, spread: 4 }], ...o }] });
+  const bare = spread({});
+  check(`a spread on a frame without clip or fill: accepted, with a warning (${bare.summary.warnings.join("; ")})`,
+    bare.problems.length === 0 && bare.summary.warnings.some((w) => /tree\.children\[0\]: `effects\[0\]\.spread` may not show: .*clips its content.*\(it has neither\)/.test(w)));
+  check("…clip and a fill (raw, a variable or a paint style): no warning",
+    spread({ clip: true, fills: [{ type: "solid", color: "#ffffff" }] }).summary.warnings.length === 0 && spread({ clip: true, styles: { fill: "Surface" } }).summary.warnings.length === 0
+    && spread({ clip: true, tokens: { fills: "color/bg" } }).summary.warnings.length === 0);
+  check("…clip alone, or a fill alone: still a warning", spread({ clip: true }).summary.warnings.some((w) => /\(it has no `fills`\)/.test(w)) && spread({ fills: [{ type: "solid", color: "#ffffff" }] }).summary.warnings.some((w) => /\(it has no `clip: true`\)/.test(w)));
+  const textSpread = checkTree({ name: "R", children: [{ text: "Hi", effects: [{ ...shadow, spread: 2 }] }] });
+  check("…a spread on a text: accepted, with a warning", textSpread.problems.length === 0 && textSpread.summary.warnings.some((w) => /not on a text/.test(w)));
+  // a patch sets effects and an effect style
+  const pc = checkPatch({ effects: [shadow, { ...blur, tokens: { radius: "blur/md" } }], styles: { effect: "Shadow/Card" } });
+  check("a patch sets effects and an effect style; the effects under the style are not raw", pc.problems.length === 0 && same(pc.summary.refs.effectStyles, ["Shadow/Card"]) && same(pc.summary.refs.variables, ["blur/md"]) && pc.summary.unbound === 0 && same(pc.summary.fields, ["effects", "styles"]));
+  check("…a raw effect in a patch is counted, `[]` is accepted, and a bad one refused by path",
+    checkPatch({ effects: [shadow] }).summary.unbound === 1 && checkPatch({ effects: [] }).problems.length === 0 && checkPatch({ effects: [{ type: "drop_shadow", radius: 1 }] }).problems.some((p) => p === "set.effects[0] is missing color"));
+
+  // binding
+  const styles = [es("Shadow/Card", [{ ...shadow, color: "#0000001a", spread: 0 }, blur]), es("Shadow/Pop", [{ ...shadow, radius: 16 }]), es("Blur/Glass", [blur])];
+  const one = bindSpec(card(), table({ effectStyles: styles }));
+  check("a node's effects bind as a whole to the one effect style with the same effects (styles.effect); a spread left out is 0, the hex compared as the read writes it",
+    one.spec.styles?.effect === "Shadow/Card" && one.outcome.bound === 2 && same(one.outcome.styles, { count: 1, samples: [{ path: "tree", field: "styles.effect", style: "Shadow/Card" }] }));
+  const oneChecked = checkTree(one.spec);
+  check(`…the bound spec passes the check, names the style, and counts no effect as raw (${oneChecked.problems.join("; ")})`,
+    oneChecked.problems.length === 0 && same(oneChecked.summary.refs.effectStyles, ["Shadow/Card"]) && oneChecked.summary.unbound === checkTree(card()).summary.unbound - 2);
+  check("…bindCounts carries the style binds (`styles`), and leaves it out when there are none",
+    same(bindCounts(one.outcome, 0, 0).styles, one.outcome.styles) && bindCounts(bindSpec(card(), table({})).outcome, 0, 2).styles === undefined);
+  const two = bindSpec(card({ effects: [blur] }), table({ effectStyles: [...styles, es("Blur/Frost", [blur])] }));
+  check("two equal effect styles: ambiguous (styles.effect), the effects left raw",
+    two.spec.styles === undefined && two.outcome.bound === 0 && two.outcome.ambiguous.count === 1 && same(two.outcome.ambiguous.samples[0], { path: "tree", field: "styles.effect", value: "background_blur 12", candidates: ["Blur/Glass", "Blur/Frost"] }));
+  check("…the order, a type, a colour, an offset, a radius, a spread or showing behind the node that differ: no match",
+    [[blur, shadow], [{ ...shadow, type: "inner_shadow" as const }, blur], [{ ...shadow, color: "#0000001b" }, blur], [{ ...shadow, offset: { x: 1, y: 2 } }, blur], [{ ...shadow, radius: 8.5 }, blur], [{ ...shadow, spread: 1 }, blur], [{ ...shadow, behindNode: true as const }, blur], [shadow]]
+      .every((fx) => bindSpec(card({ effects: fx }), table({ effectStyles: styles })).spec.styles === undefined));
+  check("…a number within 0.01 still matches", bindSpec(card({ effects: [{ ...shadow, radius: 8.004 }, blur] }), table({ effectStyles: styles })).spec.styles?.effect === "Shadow/Card");
+  check("a node whose effects name a variable is left as written (its own binding), as is one that names its effect style",
+    bindSpec(card({ effects: [{ ...shadow, tokens: { color: "shadow/color" } }, blur] }), table({ effectStyles: styles })).spec.styles === undefined
+    && bindSpec(card({ styles: { effect: "Mine" } }), table({ effectStyles: styles })).spec.styles?.effect === "Mine");
+  const txt = bindSpec({ name: "R", children: [{ text: "Hi", effects: [blur] }] }, table({ effectStyles: styles })).spec.children?.[0];
+  check("a text's effects bind too", txt?.styles?.effect === "Blur/Glass");
 }
 
 // ---------------------------------------------------------------- the component map, write direction
@@ -439,6 +500,109 @@ void (async () => {
     check(`a failed batch takes off a paint style its patch attached over equal paints (${JSON.stringify(failed.error)})`, !failed.ok && blue?.fillStyleId === "");
     const wrong: WriteResult = await w7.api.applyWrites([{ op: "patch", nodeId: String(target?.id), set: { styles: { fill: "S:h1-missing" } } }]);
     check(`…a paint style the file lacks is refused before anything is set (${JSON.stringify(wrong.error)})`, !wrong.ok && /paint style/.test(JSON.stringify(wrong)));
+    // ---- effects and effect styles
+    const w8 = await treeWorld();
+    const fxShadow = (radius: number, more: Record<string, unknown> = {}) => ({ type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 0x1a / 255 }, offset: { x: 0, y: 2 }, radius, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: false, ...more });
+    const fxBlur = (type: string, radius: number, more: Record<string, unknown> = {}) => ({ type, blurType: "NORMAL", radius, visible: true, ...more });
+    const effectStyle = (id: string, name: string, effects: unknown[]): FakeNode => {
+      const st: FakeNode = { id, name, key: "key-" + id, type: "EFFECT", effects, remote: false };
+      w8.scene.localStyles.effect.push(st);
+      w8.scene.styles[id] = st;
+      return st;
+    };
+    const seeded: WriteResult = await w8.api.applyWrites([{ op: "createVariables", collection: "FX", modes: ["Light"], variables: [["shadow/color", "color", "#00000033"], ["shadow/blur", "number", 6]] }]);
+    const fxVar = (name: string): string => Object.values(w8.scene.variables).find((x) => x.name === name)?.id ?? "";
+    effectStyle("S:card,", "Shadow/Card", [fxShadow(8), fxBlur("BACKGROUND_BLUR", 12)]);
+    effectStyle("S:pop,", "Shadow/Pop", [fxShadow(16)]);
+    effectStyle("S:hid,", "Shadow/Hidden", [fxShadow(4, { visible: false })]);
+    effectStyle("S:bnd,", "Shadow/Bound", [fxShadow(5, { boundVariables: { color: { type: "VARIABLE_ALIAS", id: fxVar("shadow/color") } } })]);
+    effectStyle("S:mul,", "Shadow/Multiply", [fxShadow(6, { blendMode: "MULTIPLY" })]);
+    effectStyle("S:prg,", "Blur/Progressive", [fxBlur("LAYER_BLUR", 3, { blurType: "PROGRESSIVE" })]);
+    effectStyle("S:am1,", "Blur/One", [fxBlur("LAYER_BLUR", 7)]);
+    effectStyle("S:am2,", "Blur/Two", [fxBlur("LAYER_BLUR", 7)]);
+    const accent: FakeNode = { id: "S:acc8,", name: "Brand/Accent", key: "key-acc8", type: "PAINT", paints: [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 1 } }], remote: false };
+    w8.scene.localStyles.paint.push(accent);
+    w8.scene.styles["S:acc8,"] = accent;
+    const shadow = { type: "drop_shadow", color: "#0000001a", offset: { x: 0, y: 2 }, radius: 8 };
+    const sh = (radius: number) => ({ ...shadow, radius });
+    const glass = { type: "background_blur", radius: 12 };
+    // a node's effects round trip, with no bind: raw, a blur on a text, a shadow bound to variables
+    const plain: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "Raw", box: { w: 300, h: 200 }, effects: [shadow, glass], children: [
+      { text: "Hi", effects: [{ type: "layer_blur", radius: 2 }] },
+      { name: "Tok", box: { w: 10, h: 10 }, effects: [{ ...shadow, behindNode: true, tokens: { color: "shadow/color", radius: "shadow/blur" } }] },
+    ] } }]);
+    const raw = w8.alive().find((n) => n.name === "Raw");
+    const [rawText, rawTok] = kids(raw);
+    check(`a node's effects are written as Figma's (a shadow's colour, offset, radius, spread 0, a plain blur), no style linked (${JSON.stringify(plain.applied[0] ?? plain.error)})`,
+      seeded.ok && plain.ok && same(raw?.effects, [fxShadow(8), fxBlur("BACKGROUND_BLUR", 12)]) && raw?.effectStyleId === "" && same(rawText?.effects, [fxBlur("LAYER_BLUR", 2)]));
+    check("…a shadow's tokens bind its fields to the variables (and showShadowBehindNode follows behindNode)",
+      same((rawTok?.effects as Array<Record<string, unknown>> | undefined)?.[0]?.boundVariables, { color: { type: "VARIABLE_ALIAS", id: fxVar("shadow/color") }, radius: { type: "VARIABLE_ALIAS", id: fxVar("shadow/blur") } })
+      && (rawTok?.effects as Array<Record<string, unknown>> | undefined)?.[0]?.showShadowBehindNode === true);
+    check("…the reply counts each effect bound to no variable as raw (the root's two, the text's one, beside its font)", plain.applied[0]?.unbound === 4);
+    // bind: true — the one equal effect style; several equal: ambiguous; a style that cannot be compared exactly: never
+    const fxTree = () => ({ name: "Fx", key: "fx:bind", box: { w: 300, h: 200 }, effects: [shadow, glass], children: [
+      { name: "Hid", box: { w: 10, h: 10 }, effects: [sh(4)] },
+      { name: "Bnd", box: { w: 10, h: 10 }, effects: [sh(5)] },
+      { name: "Mul", box: { w: 10, h: 10 }, effects: [sh(6)] },
+      { name: "Prg", box: { w: 10, h: 10 }, effects: [{ type: "layer_blur", radius: 3 }] },
+      { name: "Amb", box: { w: 10, h: 10 }, effects: [{ type: "layer_blur", radius: 7 }] },
+    ] });
+    const fxOp = { op: "createTree", tree: fxTree(), bind: true };
+    const fxDry = await (async () => {
+      const posted = await w8.send({ type: "bridge", id: "imp8", cmd: "writeImpact", args: { ops: [fxOp] } });
+      const m = posted.find((x) => x.type === "bridge-result" && x.id === "imp8");
+      return m && m.ok ? (m.result as WriteImpactReply).steps.find((s) => s.index === 0 && s.bind) : undefined;
+    })();
+    const fxWant = { bound: 2, instanced: 0, unbound: 5, ambiguous: { count: 1, samples: [{ path: "tree.children[4]", field: "styles.effect", value: "layer_blur 7", candidates: ["Blur/One", "Blur/Two"] }] },
+      styles: { count: 1, samples: [{ path: "tree", field: "styles.effect", style: "Shadow/Card" }] } };
+    check(`the dry run counts the effect style it would bind, lists it in \`styles\`, and the two equal ones as ambiguous (${JSON.stringify(fxDry?.bind)})`, same(fxDry?.bind, fxWant));
+    const fxr: WriteResult = await w8.api.applyWrites([fxOp]);
+    const fxRoot = w8.alive().find((n) => n.name === "Fx");
+    check(`the write binds the same: the reply's \`bind\` equals the dry run's, the root linked to the one equal effect style (${JSON.stringify(fxr.applied[0] ?? fxr.error)})`,
+      fxr.ok && same(fxr.applied[0]?.bind, fxWant) && fxRoot?.effectStyleId === "S:card,");
+    check("a style with a hidden effect, an effect bound to a variable, another blend mode or a progressive blur is never a candidate; two equal styles leave it raw",
+      kids(fxRoot).length === 5 && kids(fxRoot).every((k) => k.effectStyleId === "") && same(kids(fxRoot)[4]?.effects, [fxBlur("LAYER_BLUR", 7)]));
+    const fxAgain: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: fxTree(), bind: true }]);
+    check(`a re-send binds the same way: unchanged (${JSON.stringify(fxAgain.applied[0] ?? fxAgain.error)})`, fxAgain.ok && fxAgain.applied[0]?.unchanged === true && same(fxAgain.applied[0]?.bind, fxWant));
+    // a keyed re-send moves a node between effect styles, drops the style (its raw effects back), then changes the effects
+    const keyedFx = (effects: unknown[], styles?: Record<string, string>) => ({ op: "createTree", tree: { name: "KeyedFx", key: "k:fx", box: { w: 100, h: 100 }, effects, ...(styles ? { styles } : {}) } });
+    const e1: WriteResult = await w8.api.applyWrites([keyedFx([glass], { effect: "Shadow/Card" })]);
+    const ekn = w8.alive().find((n) => n.name === "KeyedFx");
+    const firstLink = ekn?.effectStyleId;
+    const e2: WriteResult = await w8.api.applyWrites([keyedFx([glass], { effect: "Shadow/Pop" })]);
+    const secondLink = ekn?.effectStyleId;
+    const popEffects = JSON.stringify(ekn?.effects);
+    const e3: WriteResult = await w8.api.applyWrites([keyedFx([glass])]);
+    const droppedLink = ekn?.effectStyleId;
+    const droppedEffects = JSON.stringify(ekn?.effects);
+    const e4: WriteResult = await w8.api.applyWrites([keyedFx([shadow])]);
+    check(`a keyed re-send moves the node to another effect style in place, reporting effects and styles (${JSON.stringify([e1.error, e2.applied[0] ?? e2.error])})`,
+      e1.ok && e2.ok && firstLink === "S:card," && secondLink === "S:pop," && popEffects === JSON.stringify([fxShadow(16)]) && same(e2.applied[0]?.changed?.[0]?.fields, ["effects", "styles"]));
+    check(`…dropping the style puts the spec's raw effects back and takes the style off, \`styles\` among the changed fields (${JSON.stringify(e3.applied[0] ?? e3.error)})`,
+      e3.ok && droppedLink === "" && droppedEffects === JSON.stringify([fxBlur("BACKGROUND_BLUR", 12)]) && same(e3.applied[0]?.changed?.[0]?.fields, ["effects", "styles"]));
+    check(`…new effects alone change only \`effects\`, on the same node (${JSON.stringify(e4.applied[0] ?? e4.error)})`,
+      e4.ok && same(ekn?.effects, [fxShadow(8)]) && same(e4.applied[0]?.changed?.[0]?.fields, ["effects"]) && w8.alive().filter((n) => n.name === "KeyedFx").length === 1);
+    // a patch sets an effect style; a style of another kind is refused by name
+    const mul = kids(fxRoot)[2];
+    const pfx: WriteResult = await w8.api.applyWrites([{ op: "patch", nodeId: String(mul?.id), set: { styles: { effect: "Shadow/Pop" } } }]);
+    check(`a patch links a node to an effect style (${JSON.stringify(pfx.applied[0] ?? pfx.error)})`, pfx.ok && mul?.effectStyleId === "S:pop," && same(mul?.effects, [fxShadow(16)]));
+    const wrongName: WriteResult = await w8.api.applyWrites([{ op: "patch", nodeId: String(mul?.id), set: { styles: { effect: "Brand/Accent" } } }]);
+    const wrongId: WriteResult = await w8.api.applyWrites([{ op: "patch", nodeId: String(mul?.id), set: { styles: { effect: "S:acc8," } } }]);
+    check(`…a paint style's name is looked for among the effect styles, its id refused as another kind, before anything is set (${JSON.stringify([wrongName.error, wrongId.error])})`,
+      !wrongName.ok && /matches no effect style/.test(wrongName.error ?? "") && !wrongId.ok && /'S:acc8,' is a paint style, not an effect style/.test(wrongId.error ?? "") && mul?.effectStyleId === "S:pop,");
+    // put back: a failed batch brings back the effects and the effect style each node had
+    const hid = kids(fxRoot)[0];
+    w8.trap.add("cornerRadius");
+    const failedFx: WriteResult = await w8.api.applyWrites([
+      { op: "patch", nodeId: String(hid?.id), set: { styles: { effect: "Shadow/Pop" } } },
+      { op: "patch", nodeId: String(fxRoot?.id), set: { effects: [glass] } },
+      keyedFx([shadow], { effect: "Shadow/Card" }),
+      { op: "patch", nodeId: String(mul?.id), set: { radius: 4 } },
+    ]);
+    w8.trap.clear();
+    check(`a failed batch puts back each node's effects and effect style: an attached style comes off, a replaced one comes back, a keyed re-send's too (${JSON.stringify(failedFx.error)})`,
+      !failedFx.ok && hid?.effectStyleId === "" && same(hid?.effects, [fxShadow(4)]) && fxRoot?.effectStyleId === "S:card," && same(fxRoot?.effects, [fxShadow(8), fxBlur("BACKGROUND_BLUR", 12)])
+      && ekn?.effectStyleId === "" && same(ekn?.effects, [fxShadow(8)]));
     // without bind nothing binds (the op is as before)
     const r3: WriteResult = await w2.api.applyWrites([{ op: "createTree", tree: { ...spec2, name: "Three" } }]);
     check("without bind: nothing is bound, the reply as before (`unbound`, no `bind`)", r3.ok && r3.applied[0]?.bind === undefined && r3.applied[0]?.unbound === 4);
