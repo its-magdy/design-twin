@@ -60,10 +60,11 @@ Not available yet — say so to the user instead of improvising one:
 
 - **Components from code**: `figma_write` makes components from a spec you write (above), not from a project's
   component code. A library can be enabled only by the designer, in Figma's own UI.
-- **Binding to effect styles, or to a paint style that is not one solid colour**: `bind` binds colours to variables,
-  fonts to text styles, and a node's one colour that no variable equals to the one paint style of a single solid paint
-  equal to it (`styles.fill` / `styles.stroke`); a paint style with an image, gradient or video paint, or with several
-  paints, is never matched, and a tree spec writes no effects. A part the page repeats with no component is offered as a candidate
+- **Binding to a paint style that is not one solid colour**: `bind` binds colours to variables, fonts to text styles, a
+  node's one colour that no variable equals to the one paint style of a single solid paint equal to it (`styles.fill` /
+  `styles.stroke`), and a node's effects to the one effect style with the same effects (`styles.effect`); a paint style
+  with an image, gradient or video paint, or with several paints, is never matched, nor an effect style with a hidden,
+  blended or variable-bound effect or a progressive blur. A part the page repeats with no component is offered as a candidate
   component (below), not made into one.
   (An image in a spec is a fill: `{type: "image", file}` names a PNG, JPEG or GIF in the project, `{type: "image", hash}`
   one the file has; references/grammar.md. Images are uploaded only after the batch passes its checks and the
@@ -138,8 +139,8 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   auto-layout, a block's children keep their x/y, text is real text in the font the browser drew it with. **A font the
   file lacks refuses the whole batch**, listing every missing font with the closest names the file has: the report's
   `fonts` lists every family and style up front — tell the user which to install or enable; never edit the spec to
-  swap one. Shadows, gradients, `::before`/`::after` content, transforms and filters are not written (a write has no
-  effects); the report counts them under `dropped`, and what was mapped to the nearest thing under `approximated`.
+  swap one. Shadows, gradients, `::before`/`::after` content, transforms and filters are not captured yet (a tree spec
+  can carry a node's `effects`, but the capture does not map CSS shadows to them); the report counts them under `dropped`, and what was mapped to the nearest thing under `approximated`.
 - Exit 5: the page is over 500 nodes (or nests past 40 levels, or has more than 32 MB of pictures over all widths, which land as one batch) —
   capture parts of it with `--root`. Exit 4: the page did not load, `--ready` or `--root` never showed.
 

@@ -3892,7 +3892,7 @@
     if (badPlace !== null) return { ...base, invalid: badPlace };
     const { problems, summary, expanded } = checkTree(o.tree);
     if (problems.length || !expanded) return { ...base, invalid: problems.join("\n") };
-    const bind = o.bind === true ? "; `bind`: its raw colours, spacing, radii and text fonts are bound to the file's variables and text styles where exactly one equals them \u2014 decided by the file when it is applied (a dry run a plugin answers counts them)" : "";
+    const bind = o.bind === true ? "; `bind`: its raw colours, spacing, radii and text fonts are bound to the file's variables and text styles where exactly one equals them (a node's colour no variable equals, to its one equal paint style; its effects, to their one equal effect style) \u2014 decided by the file when it is applied (a dry run a plugin answers counts them)" : "";
     return { ...base, change: describeTree(expanded, o, summary) + bind, ...summary.warnings.length ? { warnings: summary.warnings } : {} };
   }
   function patchPreview(o, index, missing) {

@@ -5549,7 +5549,7 @@ var USAGE = `usage:
       in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then
       ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's
       variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.
-      Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).
+      Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet).
       A capture over ${MAX_TREE_NODES} nodes is refused (exit 5): capture part of the page with --root <selector>.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser).
   ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug> [--width <px>]] [--url <url>] [--out design/capture]
@@ -6225,7 +6225,7 @@ ${USAGE}`);
     })),
     candidatesNote: 'a candidate is a part repeated with no component: send its specFile as figma_write {op:"createTree", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again',
     images: [...imageFiles],
-    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters: the tree spec has no effects",
+    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters: not captured (CSS shadows are not mapped to effects yet)",
     ops
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");
