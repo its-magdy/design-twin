@@ -363,7 +363,8 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     const n = new Proxy<FakeNode>(fields, {
       set(t, k, v) {
         const key = String(k);
-        if (trap.has(key)) throw new Error("in Figma: cannot set " + key + " to " + JSON.stringify(v));
+        // `trap` names a field (any value refused) or `field=value` (that value alone, e.g. a put-back's).
+        if (trap.has(key) || ([...trap].some((x) => x.startsWith(key + "=")) && trap.has(key + "=" + JSON.stringify(v)))) throw new Error("in Figma: cannot set " + key + " to " + JSON.stringify(v));
         setOrder.push(key);
         // A field bound to a component property follows the property: Figma refuses writing it (change the default).
         const bound = t.componentPropertyReferences;
@@ -1761,7 +1762,9 @@ export const cases: Case[] = [{
     // style's font, which nothing else in the batch loads.
     const font = { loaded: (_f: unknown): boolean => true };
     const overridden = runText("rx:4", [{ text: "Title", textStyleId: "S:h1,", fontName: { family: "Roboto", style: "Regular" }, fontSize: 24, textStyleOverrides: ["SEMANTIC_WEIGHT"] }], async () => {}, (f) => font.loaded(f));
-    const p = await patchWorld({ "sw:1": swatch, "pl:1": hex, "vc:1": path, "rx:1": rich, "rx:3": twins, "rx:4": overridden });
+    // A text with runs (one linked to a paint style) given new paints and a shadow: the runs go back before the effects.
+    const fxText = runText("rx:5", [{ text: "ab", fills: RED }, { text: "cd", fills: STYLE_PAINTS, fillStyleId: "S:a" }]);
+    const p = await patchWorld({ "sw:1": swatch, "pl:1": hex, "vc:1": path, "rx:1": rich, "rx:3": twins, "rx:4": overridden, "rx:5": fxText });
     font.loaded = p.w.fontLoaded;
     const { w, h } = p;
     const fail = { op: "patch", nodeId: h.card, set: { radius: 1 } };
@@ -1796,6 +1799,18 @@ export const cases: Case[] = [{
     ok("[ROLLBACK-2] a size limit bound to a variable that grew the frame: the limit, the binding and the width go back",
       p.node("card")?.width === cardWidth && p.node("card")?.minWidth === null && !(isNode(p.node("card")?.boundVariables) && "minWidth" in (p.node("card")?.boundVariables as object)));
     ok("[ROLLBACK-2] a polygon's single corner radius is put back", hex.cornerRadius === 3);
+    const fxOrder = (fxText as { setOrder?: string[] }).setOrder ?? [];
+    const fxMark = fxOrder.length, fxWas = JSON.stringify([runsOf(fxText), fxText.effects]);
+    w.trap.add("cornerRadius");
+    const fxr = await w.api.applyWrites([
+      { op: "patch", nodeId: "rx:5", set: { fills: [{ type: "solid", color: "#00ff00" }], effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 4 }] } },
+      fail,
+    ]);
+    w.trap.clear();
+    const fxSets = fxOrder.slice(fxMark);
+    const lastBefore = (a: string, b: string): boolean => fxSets.lastIndexOf(a) >= 0 && fxSets.lastIndexOf(a) < fxSets.lastIndexOf(b);
+    ok("[ROLLBACK-2] a text with runs given paints and a shadow: its runs' paints and paint-style links go back before its effects (" + JSON.stringify([fxr.error, fxSets]) + ")",
+      fxr.ok === false && JSON.stringify([runsOf(fxText), fxText.effects]) === fxWas && lastBefore("fills", "effects") && lastBefore("fillStyleId", "effects"));
     ok("[ROLLBACK-2] paints linked to a fill and a stroke style: the paints and the style links are put back",
       swatch.fillStyleId === "S:paint" && swatch.strokeStyleId === "S:line" && swatch.fills === STYLE_PAINTS && swatch.strokes === STYLE_PAINTS);
     ok("[ROLLBACK-2] a text of two runs (one unstyled with its size bound to a variable, one styled with overrides, a link, a list and a wavy underline) is put back run by run, bindings included",
@@ -2358,7 +2373,10 @@ function runText(id: string, runs: ReadonlyArray<{ text: string } & Record<strin
     const vals = chars.slice(s, e).map((c) => JSON.stringify(c[f]));
     return vals.every((v) => v === vals[0]) ? chars[s]?.[f] : MIXED;
   };
+  // The order fields and style links are set in (`setOrder`, not enumerable), as on the world's nodes.
+  const setOrder: string[] = [];
   const setRange = (f: string) => (s: number, e: number, v: unknown): void => {
+    setOrder.push(f);
     for (const c of chars.slice(s, e)) {
       c[f] = v;
       if (f === "fills") c.fillStyleId = ""; // new paints detach the paint style, as in Figma
@@ -2422,6 +2440,15 @@ function runText(id: string, runs: ReadonlyArray<{ text: string } & Record<strin
     ...Object.fromEntries(RANGE.map((f) => ["setRange" + f, setRange(lower(f))])),
     resize(w: number, h: number) { n.width = w; n.height = h; },
   };
+  // Effects are the node's, not its characters' (an effect style takes them over, as on the world's nodes).
+  let effects: unknown = Object.freeze([]);
+  Object.defineProperty(n, "effects", { enumerable: true, get: () => effects, set: (v: unknown) => { setOrder.push("effects"); effects = v; n.effectStyleId = ""; } });
+  n.effectStyleId = "";
+  n.setEffectStyleIdAsync = async (sid: string) => {
+    if (sid !== "") setOrder.push("effectStyleId"); // the link alone: these texts are given raw effects
+    n.effectStyleId = sid;
+  };
+  Object.defineProperty(n, "setOrder", { value: setOrder, enumerable: false });
   return n;
 }
 const ALL_SEGMENT_FIELDS = [...TEXT_RANGE_METHODS.map((f) => f.charAt(0).toLowerCase() + f.slice(1)), "textStyleId", "fillStyleId", "boundVariables"];

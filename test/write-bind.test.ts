@@ -661,6 +661,19 @@ void (async () => {
     check(`a failed batch puts a keyed re-send's clip and fills back before its spread shadow (${JSON.stringify([rk1.error, rk2.error, rkSets])})`,
       rk1.ok && !rk2.ok && rollKeyed?.clipsContent === true && JSON.stringify([rollKeyed?.fills, rollKeyed?.effects]) === rkWas
       && lastBefore(rkSets, "clipsContent", "effects") && lastBefore(rkSets, "fills", "effects"));
+    // a clip Figma will not put back is reported, and the paints and effects after it are still put back
+    const cw1: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "ClipFails", key: "k:clipfail", box: { w: 100, h: 100 }, clip: true, fills: [{ type: "solid", color: "#ffffff" }], effects: [spreadShadow] } }]);
+    const clipFails = w8.alive().find((n) => n.name === "ClipFails");
+    const cwWas = JSON.stringify([clipFails?.fills, clipFails?.effects]);
+    w8.trap.add("cornerRadius");
+    w8.trap.add("clipsContent=true");
+    const cw2: WriteResult = await w8.api.applyWrites([
+      { op: "createTree", tree: { name: "ClipFails", key: "k:clipfail", box: { w: 100, h: 100 }, fills: [{ type: "solid", color: "#000000" }], effects: [glass] } },
+      { op: "patch", nodeId: String(ordered?.id), set: { radius: 4 } },
+    ]);
+    w8.trap.clear();
+    check(`a clip that cannot be put back does not stop the paints and effects after it going back (${JSON.stringify([cw1.error, cw2.error])})`,
+      cw1.ok && !cw2.ok && clipFails?.clipsContent === false && JSON.stringify([clipFails?.fills, clipFails?.effects]) === cwWas && /clipsContent/.test(JSON.stringify(cw2)));
     const rp1: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "RollPatch", box: { w: 100, h: 100 }, clip: true, styles: { fill: "Brand/Accent", effect: "Shadow/Card" } } }]);
     const rollPatch = w8.alive().find((n) => n.name === "RollPatch");
     const rpWas = JSON.stringify([rollPatch?.fills, rollPatch?.effects]);

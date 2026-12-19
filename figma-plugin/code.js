@@ -9839,15 +9839,14 @@
     if (set.name !== void 0) plain2.push(...keep(n, ["name"]));
     const geometry = ["width", "height", ...LIMITS2];
     for (const k of Object.keys(tok)) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0 && k in n) plain2.push(...keep(n, [k]));
-    if (t.clipWas !== void 0 && "clipsContent" in n) plain2.unshift(["clipsContent", t.clipWas]);
+    const clipWas = t.clipWas;
+    if (clipWas !== void 0 && "clipsContent" in n) steps2.push(() => {
+      putBack(n, "clipsContent", clipWas);
+    });
     steps2.push(() => {
       for (const [k, v] of plain2) putBack(n, k, v);
     });
     for (const link of links) steps2.push(link);
-    if (effects.length) steps2.push(() => {
-      for (const [k, v] of effects) putBack(n, k, v);
-    });
-    if (effectLink) steps2.push(effectLink);
     if (textRuns && n.type === "TEXT") {
       const text = await keepText(n, still);
       steps2.push((check) => text(() => {
@@ -9855,6 +9854,10 @@
         return true;
       }));
     }
+    if (effects.length) steps2.push(() => {
+      for (const [k, v] of effects) putBack(n, k, v);
+    });
+    if (effectLink) steps2.push(effectLink);
     steps2.push(() => {
       for (const [k, id] of before) {
         if (id === null || boundId(n, k) === id) continue;

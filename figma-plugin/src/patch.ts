@@ -667,18 +667,21 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   if (set.name !== undefined) plain.push(...keep(n, ["name"]));
   const geometry: readonly string[] = ["width", "height", ...LIMITS];
   for (const k of Object.keys(tok) as NumberTokenField[]) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0 && k in n) plain.push(...keep(n, [k]));
-  // A keyed update's clip first (set before this patch, so its Change is put back after this one).
-  if (t.clipWas !== undefined && "clipsContent" in n) plain.unshift(["clipsContent", t.clipWas]);
+  // A keyed update's clip first, as its own step (set before this patch, so its Change is put back after this one): a
+  // clip that cannot be put back is reported, and the fields below are still put back.
+  const clipWas = t.clipWas;
+  if (clipWas !== undefined && "clipsContent" in n) steps.push(() => { putBack(n, "clipsContent", clipWas); });
   steps.push(() => { for (const [k, v] of plain) putBack(n, k, v); });
   for (const link of links) steps.push(link);
-  if (effects.length) steps.push(() => { for (const [k, v] of effects) putBack(n, k, v); });
-  if (effectLink) steps.push(effectLink);
-  // 6. the text, run by run
+  // 6. the text, run by run (its paints and paint-style links included)
   if (textRuns && n.type === "TEXT") {
     const text = await keepText(n, still);
     steps.push((check) => text(() => { check(); return true; }));
   }
-  // 7. the variables that were bound, bound again where a raw value above (or the patch) unbound them
+  // 7. the effects, then the effect style: after the clip, the paints and their styles (a text's run by run) are back
+  if (effects.length) steps.push(() => { for (const [k, v] of effects) putBack(n, k, v); });
+  if (effectLink) steps.push(effectLink);
+  // 8. the variables that were bound, bound again where a raw value above (or the patch) unbound them
   steps.push(() => {
     for (const [k, id] of before) {
       if (id === null || boundId(n, k) === id) continue;
