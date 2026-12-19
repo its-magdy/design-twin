@@ -9,6 +9,8 @@ list of merged PRs.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-19
+
 ### Added
 
 - `figma_write` can write effects. A `createTree` frame or text takes `effects` (drop and inner shadows, layer and
@@ -702,7 +704,8 @@ The first release on npm: `@design-twin/dtwin`, published from CI with provenanc
 - Verify: compares a built screen with the design, including per-side borders and inset rings (#114), form-control
   values (#85), focus and hover states (#115), and the cause of size differences (#117).
 
-[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/its-magdy/design-twin/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/its-magdy/design-twin/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/its-magdy/design-twin/compare/v0.1.6...v0.2.0
 [0.1.6]: https://github.com/its-magdy/design-twin/compare/v0.1.5...v0.1.6
