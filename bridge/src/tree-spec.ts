@@ -816,14 +816,25 @@ function effectVariables(effects: unknown): string[] {
  *  refusal. A paint style (`styles.fill`) or a fill variable counts as a visible fill; a style's own effects are not seen. */
 function spreadWarning(n: Record<string, unknown>, kind: NodeKind): string | null {
   if (!Array.isArray(n.effects) || (kind !== "FRAME" && kind !== "TEXT")) return null;
-  const at = n.effects.map((e, i) => (isObj(e) && isNum(e.spread) && e.spread !== 0 ? i : -1)).filter((i) => i >= 0);
+  // A spread bound to a variable (`tokens.spread`) may be nonzero whatever the raw value says.
+  const spreads = (e: unknown): boolean => isObj(e) && ((isNum(e.spread) && e.spread !== 0) || (isObj(e.tokens) && e.tokens.spread !== undefined));
+  const at = n.effects.map((e, i) => (spreads(e) ? i : -1)).filter((i) => i >= 0);
   if (!at.length) return null;
   const which = at.map((i) => "`effects[" + i + "].spread`").join(", ");
   if (kind === "TEXT") return which + " may not show: Figma draws a shadow's spread only on frames, components, instances and shapes, not on a text";
   const t = isObj(n.tokens) ? n.tokens : {};
-  const filled = (Array.isArray(n.fills) && n.fills.some((p) => isObj(p))) || (isObj(n.styles) && n.styles.fill !== undefined) || t.fills !== undefined;
+  // A paint the spec makes transparent (opacity 0, or a colour with alpha 0) is no visible fill; one bound to a variable,
+  // a paint style or a fill variable may be visible, so it counts.
+  const visible = (p: unknown): boolean => {
+    if (!isObj(p)) return false;
+    if (p.opacity === 0) return false;
+    if (isObj(p.tokens)) return true;
+    const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
+    return !(c && c.a === 0);
+  };
+  const filled = (Array.isArray(n.fills) && n.fills.some(visible)) || (isObj(n.styles) && n.styles.fill !== undefined) || t.fills !== undefined;
   if (n.clip === true && filled) return null;
-  return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no `fills`)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
+  return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
 }
 const isFlex = (n: Record<string, unknown>): boolean => isObj(n.layout) && n.layout.display === "flex";
 
