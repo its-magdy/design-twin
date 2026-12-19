@@ -289,10 +289,12 @@ Read these before writing ANY script against an export JSON (field names guessed
   group's `children`. As measured in Figma: `count` is the TOTAL number of rendered copies, the source included
   (`count:4` = the source + 3). `linear`: `offset` is the start-to-start step along `axis` (not the gap) —
   `unit:"pixels"` is absolute px (`offset:12` = a 12 px step), `"relative"` multiplies the source's size along
-  `axis` (`offset:1.625` on a 20 px source = a 32.5 px step; kept unrounded). For a single source
-  shape, `radial` with `unit:"pixels"`: `offset` is the DIAMETER of the circle through the copies' centres, so each
-  copy's centre sits `offset/2` from the group's centre (`offset:80` ≈ 40 px). Radial `"relative"` is unmeasured —
-  check it against the `.png`. The repeats are NOT in `children` — generate them with a loop.
+  `axis` (`offset:1.625` on a 20 px source = a 32.5 px step; kept unrounded). For a `radial` repeat with one
+  rectangular source, `offset` gives the DIAMETER of the circle through the copies' centres, in pixels with
+  `unit:"pixels"` or as a multiple of the source's HEIGHT (its width plays no part) with `unit:"relative"`; each
+  copy's centre sits half of that from the group's centre (`offset:80` px ≈ 40 px; `offset:7` relative on a 20×25
+  source = a 175 px diameter, 87.5 px). Figma's radial Units menu offers only Px; `"relative"` comes from switching
+  a relative linear repeat to radial. The repeats are NOT in `children` — generate them with a loop.
 
 ## Components, props and overrides
 

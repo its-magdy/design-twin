@@ -566,8 +566,10 @@ export interface IrNode extends Partial<TextFields> {
    *  are the source layers, drawn once each; the repeats are not in the tree. Measured live: `count` is the
    *  total rendered copies, source included. Linear `offset` is the start-to-start step along `axis`: px
    *  with `unit:"pixels"`, a multiplier of the source's size along `axis` with `unit:"relative"`. For a
-   *  single source shape, radial `offset` with `unit:"pixels"` is the diameter of the circle through the
-   *  copies' centres (centre distance = offset/2); radial `"relative"` is unmeasured. */
+   *  single rectangular source, radial `offset` is the diameter of the circle through the copies' centres:
+   *  px with `unit:"pixels"`, a multiple of the source's height with `unit:"relative"` (centre distance =
+   *  half of that). Figma's radial Units menu offers only Px; `"relative"` comes from a relative linear repeat
+   *  switched to radial. */
   modifiers?: TransformModifier[];
   exportSettings?: ExportSetting[];
   overlay?: Overlay;
