@@ -153,7 +153,15 @@ console.log("\neffects and effect styles (tree-spec.ts, patch-spec.ts, bind-valu
   check("…clip and a fill (raw, a variable or a paint style): no warning",
     spread({ clip: true, fills: [{ type: "solid", color: "#ffffff" }] }).summary.warnings.length === 0 && spread({ clip: true, styles: { fill: "Surface" } }).summary.warnings.length === 0
     && spread({ clip: true, tokens: { fills: "color/bg" } }).summary.warnings.length === 0);
-  check("…clip alone, or a fill alone: still a warning", spread({ clip: true }).summary.warnings.some((w) => /\(it has no `fills`\)/.test(w)) && spread({ fills: [{ type: "solid", color: "#ffffff" }] }).summary.warnings.some((w) => /\(it has no `clip: true`\)/.test(w)));
+  check("…clip alone, or a fill alone: still a warning", spread({ clip: true }).summary.warnings.some((w) => /\(it has no visible fill\)/.test(w)) && spread({ fills: [{ type: "solid", color: "#ffffff" }] }).summary.warnings.some((w) => /\(it has no `clip: true`\)/.test(w)));
+  check("…a clipped frame whose only fill is transparent (opacity 0, or alpha 0) has no visible fill: a warning",
+    spread({ clip: true, fills: [{ type: "solid", color: "#ffffff", opacity: 0 }] }).summary.warnings.some((w) => /\(it has no visible fill\)/.test(w))
+    && spread({ clip: true, fills: [{ type: "solid", color: "#ffffff00" }] }).summary.warnings.some((w) => /\(it has no visible fill\)/.test(w))
+    && spread({ clip: true, fills: [{ type: "solid", color: "#ffffff00" }, { type: "solid", color: "#000000" }] }).summary.warnings.length === 0);
+  const boundSpread = (o: Partial<TreeNodeSpec>) => checkTree({ name: "R", children: [{ name: "F", box: { w: 10, h: 10 }, effects: [{ ...shadow, tokens: { spread: "shadow/spread" } }], ...o }] });
+  check("…a spread bound to a variable (tokens.spread, no raw spread) may be nonzero: warned the same, and not with clip and a fill",
+    boundSpread({}).problems.length === 0 && boundSpread({}).summary.warnings.some((w) => /`effects\[0\]\.spread` may not show/.test(w))
+    && boundSpread({ clip: true, fills: [{ type: "solid", color: "#ffffff" }] }).summary.warnings.length === 0);
   const textSpread = checkTree({ name: "R", children: [{ text: "Hi", effects: [{ ...shadow, spread: 2 }] }] });
   check("…a spread on a text: accepted, with a warning", textSpread.problems.length === 0 && textSpread.summary.warnings.some((w) => /not on a text/.test(w)));
   // a patch sets effects and an effect style
@@ -564,6 +572,28 @@ void (async () => {
       kids(fxRoot).length === 5 && kids(fxRoot).every((k) => k.effectStyleId === "") && same(kids(fxRoot)[4]?.effects, [fxBlur("LAYER_BLUR", 7)]));
     const fxAgain: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: fxTree(), bind: true }]);
     check(`a re-send binds the same way: unchanged (${JSON.stringify(fxAgain.applied[0] ?? fxAgain.error)})`, fxAgain.ok && fxAgain.applied[0]?.unchanged === true && same(fxAgain.applied[0]?.bind, fxWant));
+    // a style colour authored in another colour space (sourceColor, Display P3) is projected into the document's profile:
+    // never a candidate — neither a match on its own, nor a second match that would make a unique one ambiguous
+    const p3 = { space: "DISPLAY_P3", r: 0, g: 0, b: 0 };
+    effectStyle("S:p3a,", "Shadow/P3", [fxShadow(9, { color: { r: 0, g: 0, b: 0, a: 0x1a / 255, sourceColor: p3 } })]);
+    effectStyle("S:p3b,", "Shadow/Card P3", [fxShadow(8, { color: { r: 0, g: 0, b: 0, a: 0x1a / 255, sourceColor: p3 } }), fxBlur("BACKGROUND_BLUR", 12)]);
+    effectStyle("S:srgb,", "Shadow/sRGB", [fxShadow(10, { color: { r: 0, g: 0, b: 0, a: 0x1a / 255, sourceColor: { space: "SRGB", r: 0, g: 0, b: 0 } } })]);
+    const spaces: WriteResult = await w8.api.applyWrites([{ op: "createTree", bind: true, tree: { name: "Spaces", box: { w: 300, h: 200 }, children: [
+      { name: "OnlyP3", box: { w: 10, h: 10 }, effects: [sh(9)] },
+      { name: "CardToo", box: { w: 10, h: 10 }, effects: [shadow, glass] },
+      { name: "Srgb", box: { w: 10, h: 10 }, effects: [sh(10)] },
+    ] } }]);
+    const [onlyP3, cardToo, srgb] = kids(w8.alive().find((n) => n.name === "Spaces"));
+    check(`an effect style whose shadow colour is authored in Display P3 is never bound, even when its projection equals the hex (${JSON.stringify(spaces.applied[0] ?? spaces.error)})`,
+      spaces.ok && onlyP3?.effectStyleId === "" && spaces.applied[0]?.bind?.ambiguous === undefined);
+    check("…nor does it make a unique match ambiguous: the sRGB style still binds; a colour authored in sRGB with the same channels is a candidate",
+      cardToo?.effectStyleId === "S:card," && srgb?.effectStyleId === "S:srgb," && spaces.applied[0]?.bind?.styles?.count === 2);
+    const p3Paint: FakeNode = { id: "S:p3p,", name: "Brand/P3", key: "key-p3p", type: "PAINT", paints: [{ type: "SOLID", color: { r: 1, g: 0, b: 0, sourceColor: { space: "DISPLAY_P3", r: 1, g: 0, b: 0 } } }], remote: false };
+    w8.scene.localStyles.paint.push(p3Paint);
+    w8.scene.styles["S:p3p,"] = p3Paint;
+    const p3Fill: WriteResult = await w8.api.applyWrites([{ op: "createTree", bind: true, tree: { name: "P3Fill", box: { w: 10, h: 10 }, fills: [{ type: "solid", color: "#ff0000" }] } }]);
+    check(`…the same rule for a paint style: one authored in Display P3 is never bound (${JSON.stringify(p3Fill.applied[0] ?? p3Fill.error)})`,
+      p3Fill.ok && w8.alive().find((n) => n.name === "P3Fill")?.fillStyleId === "" && p3Fill.applied[0]?.bind?.bound === 0);
     // a keyed re-send moves a node between effect styles, drops the style (its raw effects back), then changes the effects
     const keyedFx = (effects: unknown[], styles?: Record<string, string>) => ({ op: "createTree", tree: { name: "KeyedFx", key: "k:fx", box: { w: 100, h: 100 }, effects, ...(styles ? { styles } : {}) } });
     const e1: WriteResult = await w8.api.applyWrites([keyedFx([glass], { effect: "Shadow/Card" })]);
@@ -582,6 +612,42 @@ void (async () => {
       e3.ok && droppedLink === "" && droppedEffects === JSON.stringify([fxBlur("BACKGROUND_BLUR", 12)]) && same(e3.applied[0]?.changed?.[0]?.fields, ["effects", "styles"]));
     check(`…new effects alone change only \`effects\`, on the same node (${JSON.stringify(e4.applied[0] ?? e4.error)})`,
       e4.ok && same(ekn?.effects, [fxShadow(8)]) && same(e4.applied[0]?.changed?.[0]?.fields, ["effects"]) && w8.alive().filter((n) => n.name === "KeyedFx").length === 1);
+    // order: a shadow's spread is drawn only on a frame that clips and has a visible fill, so effects go on after both
+    const order = (n: FakeNode | undefined): string[] => ((n as { setOrder?: string[] } | undefined)?.setOrder ?? []);
+    const before = (list: string[], a: string, b: string): boolean => list.indexOf(a) >= 0 && list.indexOf(b) >= 0 && list.lastIndexOf(a) < list.indexOf(b);
+    const spreadShadow = { ...shadow, spread: 4 };
+    const o1: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "Ordered", key: "k:ord", box: { w: 100, h: 100 }, clip: true, styles: { fill: "Brand/Accent" }, effects: [spreadShadow] } }]);
+    const ordered = w8.alive().find((n) => n.name === "Ordered");
+    const built = order(ordered);
+    check(`a fresh build sets the clip and the fill style before the effects (${JSON.stringify(built.filter((k) => /clip|fill|effect/i.test(k)))})`,
+      o1.ok && before(built, "clipsContent", "effects") && before(built, "fillStyleId", "effects") && ordered?.fillStyleId === "S:acc8,");
+    const o2: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "Ordered2", key: "k:ord2", box: { w: 100, h: 100 }, fills: [{ type: "solid", color: "#ffffff" }] } }]);
+    const ordered2 = w8.alive().find((n) => n.name === "Ordered2");
+    const mark = order(ordered2).length;
+    const o3: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "Ordered2", key: "k:ord2", box: { w: 100, h: 100 }, fills: [{ type: "solid", color: "#ffffff" }], clip: true, effects: [spreadShadow] } }]);
+    const resent = order(ordered2).slice(mark);
+    check(`a keyed re-send that turns the clip on and adds a spread shadow sets the clip first (${JSON.stringify([o2.error, o3.applied[0] ?? o3.error, resent])})`,
+      o2.ok && o3.ok && before(resent, "clipsContent", "effects") && ordered2?.clipsContent === true);
+    const mark2 = order(ordered2).length;
+    const o4: WriteResult = await w8.api.applyWrites([{ op: "patch", nodeId: String(ordered2?.id), set: { effects: [{ ...shadow, spread: 6 }], styles: { fill: "Brand/Accent" } } }]);
+    const patched = order(ordered2).slice(mark2);
+    check(`a patch sets the fill style before the effects, and the effect style after them (${JSON.stringify([o4.error, patched])})`, o4.ok && before(patched, "fillStyleId", "effects"));
+    const mark3 = order(ordered2).length;
+    const o5: WriteResult = await w8.api.applyWrites([{ op: "patch", nodeId: String(ordered2?.id), set: { fills: [{ type: "solid", color: "#000000" }], effects: [glass], styles: { effect: "Shadow/Pop" } } }]);
+    const patched2 = order(ordered2).slice(mark3);
+    check(`…raw fills, then the raw effects, then the effect style (${JSON.stringify([o5.error, patched2])})`, o5.ok && before(patched2, "fills", "effects") && before(patched2, "effects", "effectStyleId"));
+    // rollback of variable-bound effect values: a failed batch brings back the values and the variable aliases
+    w8.trap.add("cornerRadius");
+    const tokWas = JSON.stringify(rawTok?.effects);
+    const failedTok: WriteResult = await w8.api.applyWrites([
+      { op: "patch", nodeId: String(rawTok?.id), set: { effects: [glass] } },
+      { op: "patch", nodeId: String(ordered?.id), set: { radius: 4 } },
+    ]);
+    w8.trap.clear();
+    const tokNow = (rawTok?.effects as Array<Record<string, unknown>> | undefined)?.[0];
+    check(`a failed batch that replaced a variable-bound shadow puts back its values and its variable aliases (${JSON.stringify([failedTok.error, tokNow])})`,
+      !failedTok.ok && JSON.stringify(rawTok?.effects) === tokWas && tokNow?.radius === 8
+      && same(tokNow?.boundVariables, { color: { type: "VARIABLE_ALIAS", id: fxVar("shadow/color") }, radius: { type: "VARIABLE_ALIAS", id: fxVar("shadow/blur") } }));
     // a re-send that drops the effects altogether: the node ends with none, as a fresh build has
     const d1: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "DropFx", key: "k:dropfx", box: { w: 100, h: 100 }, effects: [shadow, glass] } }]);
     const dn = w8.alive().find((n) => n.name === "DropFx");
