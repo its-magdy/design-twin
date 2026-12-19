@@ -158,6 +158,14 @@ console.log("\neffects and effect styles (tree-spec.ts, patch-spec.ts, bind-valu
     spread({ clip: true, fills: [{ type: "solid", color: "#ffffff", opacity: 0 }] }).summary.warnings.some((w) => /\(it has no visible fill\)/.test(w))
     && spread({ clip: true, fills: [{ type: "solid", color: "#ffffff00" }] }).summary.warnings.some((w) => /\(it has no visible fill\)/.test(w))
     && spread({ clip: true, fills: [{ type: "solid", color: "#ffffff00" }, { type: "solid", color: "#000000" }] }).summary.warnings.length === 0);
+  // the writer keeps a bound paint's alpha as its opacity, so a transparent one bound to a variable is no visible fill
+  // either; `tokens.fills` repeating that binding beside the `fills` list changes nothing
+  const clearBound = { type: "solid" as const, color: "#fff0", tokens: { color: "color/bg" } };
+  const clearOnes = [spread({ clip: true, fills: [clearBound] }), spread({ clip: true, fills: [clearBound], tokens: { fills: "color/bg" } }),
+    spread({ clip: true, fills: [{ type: "solid", color: "#ffffff", opacity: 0, tokens: { color: "color/bg" } }], tokens: { fills: ["color/bg"] } })];
+  check(`…a transparent fill bound to a variable (alpha 0 or opacity 0), with or without \`tokens.fills\` repeating it: a warning (${clearOnes.map((r) => r.problems.concat(r.summary.warnings).join(" / ")).join(" | ")})`,
+    clearOnes.every((r) => r.problems.length === 0 && r.summary.warnings.some((w) => /\(it has no visible fill\)/.test(w)))
+    && spread({ clip: true, fills: [{ type: "solid", color: "#ffffff", tokens: { color: "color/bg" } }], tokens: { fills: "color/bg" } }).summary.warnings.length === 0);
   const boundSpread = (o: Partial<TreeNodeSpec>) => checkTree({ name: "R", children: [{ name: "F", box: { w: 10, h: 10 }, effects: [{ ...shadow, tokens: { spread: "shadow/spread" } }], ...o }] });
   check("…a spread bound to a variable (tokens.spread, no raw spread) may be nonzero: warned the same, and not with clip and a fill",
     boundSpread({}).problems.length === 0 && boundSpread({}).summary.warnings.some((w) => /`effects\[0\]\.spread` may not show/.test(w))
