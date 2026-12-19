@@ -2335,7 +2335,7 @@
     const at3 = n.effects.map((e, i) => spreads(e) ? i : -1).filter((i) => i >= 0);
     if (!at3.length) return null;
     const which = at3.map((i) => "`effects[" + i + "].spread`").join(", ");
-    if (kind === "TEXT") return which + " may not show: Figma draws a shadow's spread only on frames, components, instances and shapes, not on a text";
+    if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
     const t = isObj4(n.tokens) ? n.tokens : {};
     const visible = (p) => {
       if (!isObj4(p)) return false;

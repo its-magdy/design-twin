@@ -19,8 +19,8 @@ list of merged PRs.
   as ambiguous. Only a style whose effects are all visible, normal-blend, unbound shadows or plain blurs is a
   candidate, and an effect style whose shadow colour is authored in another colour space (Display P3, OKLCH) is never
   one, since Figma gives it projected into the document's profile (paint styles still match on that projection). Every paint or effect style bind is now listed in the reply's and the dry run's `bind.styles`. A shadow's
-  `spread` on a text, or on a frame without both `clip: true` and a visible fill, is accepted with a warning, since
-  Figma may not draw it there; effects are set after the fills, fill style and clip (#237).
+  `spread` on a text, or on a frame without both `clip: true` and a visible fill, is accepted with a warning: Figma
+  keeps it undrawn on such a frame and drops it on a text (a spread from a linked effect style is not checked); effects are set after the fills, fill style and clip (#237).
 
 ## [0.2.1] - 2026-12-19
 

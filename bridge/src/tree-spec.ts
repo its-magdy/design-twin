@@ -812,8 +812,8 @@ function effectVariables(effects: unknown): string[] {
 }
 /** Why a shadow's `spread` of a node may not show (Figma's typings, DropShadowEffect.spread: spread is "only accepted on
  *  rectangles and ellipses, or on frames, components, and instances with visible fill paints and `clipsContent`
- *  enabled"), or null. Whether Figma refuses it or keeps it undrawn is a live question, so this is a warning, never a
- *  refusal. A paint style (`styles.fill`) or a fill variable (`tokens.fills` with no `fills` list) counts as a visible fill;
+ *  enabled"), or null. Checked live: Figma never refuses it. On a frame without both it keeps the spread but does not
+ *  draw it, and on a text it drops it, so this is a warning, never a refusal. A paint style (`styles.fill`) or a fill variable (`tokens.fills` with no `fills` list) counts as a visible fill;
  *  a transparent paint never does, bound or not; a style's own effects are not seen. */
 function spreadWarning(n: Record<string, unknown>, kind: NodeKind): string | null {
   if (!Array.isArray(n.effects) || (kind !== "FRAME" && kind !== "TEXT")) return null;
@@ -822,7 +822,7 @@ function spreadWarning(n: Record<string, unknown>, kind: NodeKind): string | nul
   const at = n.effects.map((e, i) => (spreads(e) ? i : -1)).filter((i) => i >= 0);
   if (!at.length) return null;
   const which = at.map((i) => "`effects[" + i + "].spread`").join(", ");
-  if (kind === "TEXT") return which + " may not show: Figma draws a shadow's spread only on frames, components, instances and shapes, not on a text";
+  if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
   const t = isObj(n.tokens) ? n.tokens : {};
   // A paint the spec makes transparent (opacity 0, or a colour with alpha 0) is no visible fill, bound to a variable or
   // not: the writer keeps that alpha as the paint's opacity through the binding. Any other paint, a paint style, or a
