@@ -1170,9 +1170,9 @@ that style is exactly one visible, normal-blend SOLID paint with no variable bou
 gradient or video paint, or several paints, is never matched). A node's effects, all of them in order, bind to the one
 local effect style whose effects equal them (`styles.effect`: the type, a shadow's colour, offset, radius, spread and
 `behindNode`, a blur's radius), when every effect of that style is a visible, normal-blend shadow or a plain blur with
-no variable bound to it; a node whose effects name a variable is left as written. A paint or effect style whose colour is
+no variable bound to it; a node whose effects name a variable is left as written. An effect style whose shadow colour is
 authored in another colour space (Display P3, OKLCH, …) is never matched, since Figma gives it projected into the
-document's profile. Two or more equal paint or effect
+document's profile (a paint style is matched on that projection). Two or more equal paint or effect
 styles: raw, listed in `ambiguous`. The reply carries `bind: {bound, instanced, unbound, ambiguous?: {count, samples: [{path,
 field, value, candidates}]}, styles?: {count, samples: [{path, field, style}]}}` (at most 5 samples each; `styles` lists
 each node bound to a paint or effect style) in place of `unbound`; a dry run with a plugin connected carries the

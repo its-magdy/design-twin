@@ -292,10 +292,10 @@ function styleCandidates<S extends BaseStyle, E>(file: readonly S[], kind: "pain
 }
 
 /**
- * A style colour a spec's hex can equal for sure: one with no authored colour of its own (`sourceColor`, Plugin API
+ * An effect style's shadow colour a spec's hex can equal for sure: one with no authored colour of its own (`sourceColor`, Plugin API
  * 1.141), or one authored in sRGB whose channels are the ones Figma gives (8-bit). A colour authored in another space
  * (Display P3, OKLCH, HSL, …) reaches the plugin projected into the document's profile, so what it equals can change
- * with the profile: such a style is never a candidate.
+ * with the profile: such a style is never a candidate. (Paint styles are not held to it: paintStyleTable.)
  */
 function plainColor(c: RGB | RGBA): boolean {
   const src = getF(c, "sourceColor");
@@ -307,9 +307,10 @@ function plainColor(c: RGB | RGBA): boolean {
 
 /**
  * The file's local paint styles a colour can bind to (#237): each made of exactly one visible, normal-blend SOLID paint
- * with no variable bound to it and a plain colour (plainColor) — a style with an image, gradient or video paint, or
- * several paints, never equals a spec's one colour for sure, and is left out (styleCandidates: the rest of who is left
- * out, and how each is named).
+ * with no variable bound to it — a style with an image, gradient or video paint, or several paints, never equals a
+ * spec's one colour for sure, and is left out (styleCandidates: the rest of who is left out, and how each is named). Its
+ * colour is matched as Figma gives it (projected into the document's profile), whatever space it was authored in, as
+ * paint styles always were (effect styles are stricter: plainColor).
  */
 async function paintStyleTable(targets: readonly CreateTarget[], edited: ReadonlySet<string>): Promise<BindPaintStyle[]> {
   return styleCandidates(await figma.getLocalPaintStylesAsync(), "paint", targets, edited, (st) => {
@@ -317,7 +318,6 @@ async function paintStyleTable(targets: readonly CreateTarget[], edited: Readonl
     const p = paints.length === 1 ? paints[0] : undefined;
     if (!p || p.type !== "SOLID" || p.visible === false || (p.blendMode !== undefined && p.blendMode !== "NORMAL")) return null;
     if (p.boundVariables && p.boundVariables.color) return null;
-    if (!plainColor(p.color)) return null;
     return hexOfRgba({ r: p.color.r, g: p.color.g, b: p.color.b, a: p.opacity === undefined ? 1 : p.opacity });
   }).map((c) => ({ ref: c.ref, name: c.name, color: c.value }));
 }

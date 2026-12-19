@@ -572,7 +572,7 @@ void (async () => {
       kids(fxRoot).length === 5 && kids(fxRoot).every((k) => k.effectStyleId === "") && same(kids(fxRoot)[4]?.effects, [fxBlur("LAYER_BLUR", 7)]));
     const fxAgain: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: fxTree(), bind: true }]);
     check(`a re-send binds the same way: unchanged (${JSON.stringify(fxAgain.applied[0] ?? fxAgain.error)})`, fxAgain.ok && fxAgain.applied[0]?.unchanged === true && same(fxAgain.applied[0]?.bind, fxWant));
-    // a style colour authored in another colour space (sourceColor, Display P3) is projected into the document's profile:
+    // an effect style colour authored in another colour space (sourceColor, Display P3) is projected into the document's profile:
     // never a candidate — neither a match on its own, nor a second match that would make a unique one ambiguous
     const p3 = { space: "DISPLAY_P3", r: 0, g: 0, b: 0 };
     effectStyle("S:p3a,", "Shadow/P3", [fxShadow(9, { color: { r: 0, g: 0, b: 0, a: 0x1a / 255, sourceColor: p3 } })]);
@@ -592,8 +592,8 @@ void (async () => {
     w8.scene.localStyles.paint.push(p3Paint);
     w8.scene.styles["S:p3p,"] = p3Paint;
     const p3Fill: WriteResult = await w8.api.applyWrites([{ op: "createTree", bind: true, tree: { name: "P3Fill", box: { w: 10, h: 10 }, fills: [{ type: "solid", color: "#ff0000" }] } }]);
-    check(`…the same rule for a paint style: one authored in Display P3 is never bound (${JSON.stringify(p3Fill.applied[0] ?? p3Fill.error)})`,
-      p3Fill.ok && w8.alive().find((n) => n.name === "P3Fill")?.fillStyleId === "" && p3Fill.applied[0]?.bind?.bound === 0);
+    check(`…not so a paint style: one authored in Display P3 binds on the colour Figma gives (its projection), as paint styles always did (${JSON.stringify(p3Fill.applied[0] ?? p3Fill.error)})`,
+      p3Fill.ok && w8.alive().find((n) => n.name === "P3Fill")?.fillStyleId === "S:p3p," && p3Fill.applied[0]?.bind?.bound === 1);
     // a keyed re-send moves a node between effect styles, drops the style (its raw effects back), then changes the effects
     const keyedFx = (effects: unknown[], styles?: Record<string, string>) => ({ op: "createTree", tree: { name: "KeyedFx", key: "k:fx", box: { w: 100, h: 100 }, effects, ...(styles ? { styles } : {}) } });
     const e1: WriteResult = await w8.api.applyWrites([keyedFx([glass], { effect: "Shadow/Card" })]);

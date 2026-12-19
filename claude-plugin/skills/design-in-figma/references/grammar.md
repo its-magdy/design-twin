@@ -340,9 +340,9 @@ anything resolves, then builds the bound spec as if it had been written so:
   of exactly one visible, normal-blend solid paint with no variable on it is a candidate (one with an image, gradient
   or video paint, or several paints, never is). A node's `effects`, all of them in order, bind to the one local effect
   style whose effects equal them (`styles.effect`); only a style whose every effect is a visible, normal-blend shadow or
-  a plain (not progressive) blur with no variable on it is a candidate. A paint or effect style whose colour is authored
+  a plain (not progressive) blur with no variable on it is a candidate. An effect style whose shadow colour is authored
   in another colour space (Display P3, OKLCH, …) never is: Figma gives it projected into the document's profile, so
-  what it equals could change with the profile. A node whose effects name a variable
+  what it equals could change with the profile (a paint style is matched on that projection). A node whose effects name a variable
   (`tokens`) is left as written. Not bound: sizes, opacity, stroke weights, pictures, a paint with its own `opacity`, an
   effect's own values (to variables), anything inside a copy or an instance — nor a variable or style a
   `setVariable` / `setStyle` of the batch changes (or a variable aliasing one; and while the batch changes a variable,

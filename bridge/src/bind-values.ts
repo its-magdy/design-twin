@@ -30,9 +30,10 @@
 // whose effects equal them in order (`styles.effect`): the type, a shadow's colour (8-bit RGBA), offset, radius, spread and
 // whether it shows behind its node, a blur's radius (numbers within 0.01). Several equal styles: ambiguous. A node whose
 // effects name a variable (`effects[i].tokens`) is left as written. The plugin offers only a style whose every effect is
-// visible, normal-blend, bound to no variable and of a kind a spec writes (a shadow, a plain blur). A paint or effect
-// style whose colour is authored in another colour space (Display P3, OKLCH, …) is never offered either: Figma gives it
-// projected into the document's profile, so what it equals could change with the profile.
+// visible, normal-blend, bound to no variable and of a kind a spec writes (a shadow, a plain blur). An effect style
+// whose shadow colour is authored in another colour space (Display P3, OKLCH, …) is never offered either: Figma gives it
+// projected into the document's profile, so what it equals could change with the profile. (A paint style is offered
+// with the projected colour, as it always was.)
 //
 // Each style bind (paint or effect) is listed in `styles` ({path, field, style}), the dry run's and the reply's alike.
 //
