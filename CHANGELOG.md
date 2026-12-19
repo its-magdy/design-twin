@@ -91,9 +91,9 @@ list of merged PRs.
 
 ### Fixed
 
-- The IR field reference now says how a radial repeat's `offset` reads with `unit: "relative"`, measured in Figma:
-  a multiple of the source's height that gives the diameter of the circle through the copies' centres. It replaces
-  the note that said this was unmeasured.
+- The IR field reference now documents the radial repeat radius measured in Figma for one rectangular source
+  and eight copies. With `unit: "relative"`, the copy-centre radius is `offset × source height / 2`. This replaces
+  the note that said it was unmeasured.
 
 - Native token files (`tokens.js --native`) that did not compile, found by running `kotlinc` and `dart analyze` on
   them (a new CI check now does this on every change to the emitter): a token named `typeof`, `assert`, `extends`,

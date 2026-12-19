@@ -289,12 +289,13 @@ Read these before writing ANY script against an export JSON (field names guessed
   group's `children`. As measured in Figma: `count` is the TOTAL number of rendered copies, the source included
   (`count:4` = the source + 3). `linear`: `offset` is the start-to-start step along `axis` (not the gap) —
   `unit:"pixels"` is absolute px (`offset:12` = a 12 px step), `"relative"` multiplies the source's size along
-  `axis` (`offset:1.625` on a 20 px source = a 32.5 px step; kept unrounded). For a `radial` repeat with one
-  rectangular source, `offset` gives the DIAMETER of the circle through the copies' centres, in pixels with
-  `unit:"pixels"` or as a multiple of the source's HEIGHT (its width plays no part) with `unit:"relative"`; each
-  copy's centre sits half of that from the group's centre (`offset:80` px ≈ 40 px; `offset:7` relative on a 20×25
-  source = a 175 px diameter, 87.5 px). Figma's radial Units menu offers only Px; `"relative"` comes from switching
-  a relative linear repeat to radial. The repeats are NOT in `children` — generate them with a loop.
+  `axis` (`offset:1.625` on a 20 px source = a 32.5 px step; kept unrounded). In Figma tests with one rectangular
+  source and eight `radial` copies, the copy-centre radius was `offset / 2` with `unit:"pixels"` (`offset:80`
+  gave a radius of about 40 px) and `offset × source height / 2` with `unit:"relative"` (`offset:7` on a 20×25 px
+  source gave a radius of about 87.5 px and a diameter of about 175 px). The radial Units menu offered only Px.
+  To test `"relative"`, a relative linear repeat was duplicated and the duplicate was switched to radial. For other
+  sources or counts, check the radius against the `.png`. The repeats are NOT in `children` — generate them with a
+  loop.
 
 ## Components, props and overrides
 
