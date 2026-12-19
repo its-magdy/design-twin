@@ -582,6 +582,21 @@ void (async () => {
       e3.ok && droppedLink === "" && droppedEffects === JSON.stringify([fxBlur("BACKGROUND_BLUR", 12)]) && same(e3.applied[0]?.changed?.[0]?.fields, ["effects", "styles"]));
     check(`…new effects alone change only \`effects\`, on the same node (${JSON.stringify(e4.applied[0] ?? e4.error)})`,
       e4.ok && same(ekn?.effects, [fxShadow(8)]) && same(e4.applied[0]?.changed?.[0]?.fields, ["effects"]) && w8.alive().filter((n) => n.name === "KeyedFx").length === 1);
+    // a re-send that drops the effects altogether: the node ends with none, as a fresh build has
+    const d1: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "DropFx", key: "k:dropfx", box: { w: 100, h: 100 }, effects: [shadow, glass] } }]);
+    const dn = w8.alive().find((n) => n.name === "DropFx");
+    const d2: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "DropFx", key: "k:dropfx", box: { w: 100, h: 100 } } }]);
+    check(`a keyed re-send that drops \`effects\` takes them all off, in place (${JSON.stringify([d1.error, d2.applied[0] ?? d2.error])})`,
+      d1.ok && d2.ok && same(dn?.effects, []) && same(d2.applied[0]?.changed?.[0]?.fields, ["effects"]) && w8.alive().filter((n) => n.name === "DropFx").length === 1);
+    // a text with runs: an effect style is the node's, not its characters', so changing it alone patches the text in place
+    const runsFx = (style: string) => ({ op: "createTree", tree: { name: "RunsFx", key: "k:runsfx", box: { w: 200, h: 100 }, children: [
+      { name: "Linked", runs: [{ text: "Read " }, { text: "more", href: "https://example.com" }], styles: { effect: style }, effects: [glass] }] } });
+    const rf1: WriteResult = await w8.api.applyWrites([runsFx("Shadow/Card")]);
+    const linked = kids(w8.alive().find((n) => n.name === "RunsFx"))[0];
+    const rf2: WriteResult = await w8.api.applyWrites([runsFx("Shadow/Pop")]);
+    const linkedAfter = kids(w8.alive().find((n) => n.name === "RunsFx"))[0];
+    check(`a text with runs whose effect style alone changes is updated in place, not built anew (${JSON.stringify([rf1.error, rf2.applied[0] ?? rf2.error])})`,
+      rf1.ok && rf2.ok && linked !== undefined && linkedAfter === linked && linked.effectStyleId === "S:pop," && same(rf2.applied[0]?.changed?.[0]?.fields, ["effects", "styles"]) && rf2.applied[0]?.created === undefined);
     // a patch sets an effect style; a style of another kind is refused by name
     const mul = kids(fxRoot)[2];
     const pfx: WriteResult = await w8.api.applyWrites([{ op: "patch", nodeId: String(mul?.id), set: { styles: { effect: "Shadow/Pop" } } }]);
