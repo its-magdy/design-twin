@@ -798,15 +798,6 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
       if (st.align) n.strokeAlign = st.align === "inside" ? "INSIDE" : st.align === "outside" ? "OUTSIDE" : "CENTER";
     }
   }
-  // Effects, each bound to its variables; an effect style over them (setting raw effects detaches one).
-  if (set.effects && "effects" in n) n.effects = set.effects.map((e) => boundEffect(e, t.refs.variables));
-  const effectRef = set.styles && set.styles.effect;
-  if (effectRef !== undefined && "setEffectStyleIdAsync" in n) {
-    const style = t.refs.effectStyles.get(effectRef);
-    if (!style) throw new Error("effect style '" + effectRef + "' was not resolved before the batch ran");
-    await n.setEffectStyleIdAsync(style.id);
-    consent();
-  }
   // A paint style over the paints just set (setting raw paints detaches one).
   for (const k of ["fill", "stroke"] as const) {
     const ref = set.styles && set.styles[k];
@@ -815,6 +806,16 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
     if (!style) throw new Error("paint style '" + ref + "' was not resolved before the batch ran");
     if (k === "fill" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(style.id);
     else if (k === "stroke" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(style.id);
+    consent();
+  }
+  // Effects, each bound to its variables, after the paints and their styles (a shadow's spread is drawn only over a
+  // visible fill); an effect style over them (setting raw effects detaches one).
+  if (set.effects && "effects" in n) n.effects = set.effects.map((e) => boundEffect(e, t.refs.variables));
+  const effectRef = set.styles && set.styles.effect;
+  if (effectRef !== undefined && "setEffectStyleIdAsync" in n) {
+    const style = t.refs.effectStyles.get(effectRef);
+    if (!style) throw new Error("effect style '" + effectRef + "' was not resolved before the batch ran");
+    await n.setEffectStyleIdAsync(style.id);
     consent();
   }
   if (n.type === "TEXT") {

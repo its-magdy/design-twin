@@ -316,12 +316,16 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         }
       };
     }
+    // The order the node's fields and style links are set in (`setOrder`, not enumerable): what a write sets first.
+    const setOrder: string[] = [];
+    Object.defineProperty(fields, "setOrder", { value: setOrder, enumerable: false });
     // A paint style takes over the node's paints (fills or strokes), as in Figma; "" detaches it, keeping the paints.
     if (type !== "INSTANCE" && type !== "SECTION") {
       const paintStyle = (paints: "fills" | "strokes", field: "fillStyleId" | "strokeStyleId") => async (id: string) => {
         if (id === "") { fields[field] = ""; return; }
         const st = styleById(id);
         if (!st || st.type !== "PAINT") throw new Error("in Figma: no paint style " + id);
+        setOrder.push(field);
         fields[paints] = st.paints;
         fields[field] = id;
       };
@@ -333,6 +337,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         if (id === "") { fields.effectStyleId = ""; return; }
         const st = styleById(id);
         if (!st || st.type !== "EFFECT") throw new Error("in Figma: no effect style " + id);
+        setOrder.push("effectStyleId");
         fields.effects = st.effects;
         fields.effectStyleId = id;
       };
@@ -359,6 +364,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       set(t, k, v) {
         const key = String(k);
         if (trap.has(key)) throw new Error("in Figma: cannot set " + key + " to " + JSON.stringify(v));
+        setOrder.push(key);
         // A field bound to a component property follows the property: Figma refuses writing it (change the default).
         const bound = t.componentPropertyReferences;
         if ((key === "characters" || key === "visible") && !followsDefault() && isNode(bound) && Object.prototype.hasOwnProperty.call(bound, key) && typeof bound[key] === "string") {

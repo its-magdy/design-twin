@@ -404,7 +404,10 @@ const LIMITS = ["minWidth", "maxWidth", "minHeight", "maxHeight"] as const;
 /** The direct fields that place a node in its parent's flow: set before its patch (a `fill` needs the node back in the
  *  flow first). The rest after it (they can need the auto-layout the patch turns on). */
 export const PLACE_FIELDS: readonly ExtraField[] = ["absolute", "grow", "alignSelf"];
-const AFTER_FIELDS: readonly ExtraField[] = ["clip", "sizeLimits", "strokesInLayout", "x", "y"];
+/** Set before the patch too: the clip, which a shadow's spread the patch sets depends on (Figma draws a spread only on a
+ *  frame that clips and has a visible fill). */
+const BEFORE_FIELDS: readonly ExtraField[] = [...PLACE_FIELDS, "clip"];
+const AFTER_FIELDS: readonly ExtraField[] = ["sizeLimits", "strokesInLayout", "x", "y"];
 
 /** The variable a number field of `n` is bound to (its id), or null. */
 function boundTo(n: SceneNode, k: string): string | null {
@@ -561,7 +564,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const [i, up] of plan.updates.entries()) {
     const p = u.patches.get(i);
     stillInDocument(up.ref);
-    if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, PLACE_FIELDS, t.refs.variables, changes); }
+    if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
     if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); }
     changed.push({ id: up.ref.id, ...(up.spec.handle !== undefined ? { handle: up.spec.handle } : {}), fields: up.fields });
