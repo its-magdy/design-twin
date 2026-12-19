@@ -436,7 +436,8 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
     what: "the place, clipping or size limits of " + label(n),
     on: n,
     async restore(allowed) {
-      for (const [k, v] of kept.slice().reverse()) Reflect.set(n, k, v);
+      // One already back (a clip the patch after it put back first: patch.ts clipWas) is left as it is.
+      for (const [k, v] of kept.slice().reverse()) if (Reflect.get(n, k) !== v) Reflect.set(n, k, v);
       if (size) {
         if ((n.width !== size.w || n.height !== size.h) && "resize" in n) n.resize(size.w, size.h);
         for (const [k, v] of size.sizing) if (v !== undefined && Reflect.get(n, k) !== v) Reflect.set(n, k, v);
@@ -564,6 +565,9 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const [i, up] of plan.updates.entries()) {
     const p = u.patches.get(i);
     stillInDocument(up.ref);
+    // The clip as it was goes to the patch too: its put-back comes before this one's (the Changes go back last first),
+    // and the patch's paints and effects must go back over the old clip (patch.ts clipWas).
+    if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
     if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); }

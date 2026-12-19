@@ -53,6 +53,10 @@ export interface PatchTarget {
   /** a text whose fonts were not loaded up front (a variable edit earlier in the batch may change them): applyPatch loads
    *  them, live, before anything is set */
   fontsLater?: true;
+  /** a keyed update's clip as it was before the update set it (keyed.ts, just before this patch): put back first, before
+   *  the paints and the effects, as a shadow's spread depends on it (Figma draws one only on a frame that clips and has a
+   *  visible fill) */
+  clipWas?: boolean;
 }
 
 /** A node field by name: read as unknown and written through its setter. The fields a patch keeps and puts back are
@@ -647,11 +651,13 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
     const link = keepStyleLink(n, "strokeStyleId");
     if (link) links.push(link);
   }
-  // Effects (each with the variables bound to it), then the effect style they came from.
+  // Effects (each with the variables bound to it), then the effect style they came from: both after the clip, the paints
+  // and their styles are back (a shadow's spread is drawn only on a frame that clips and has a visible fill).
+  const effects: Array<[string, unknown]> = [];
+  let effectLink: ((check: () => void) => Promise<void>) | null = null;
   if ((set.effects !== undefined || (set.styles !== undefined && set.styles.effect !== undefined)) && "effects" in n) {
-    plain.push(...keep(n, ["effects"]));
-    const link = keepStyleLink(n, "effectStyleId");
-    if (link) links.push(link);
+    effects.push(...keep(n, ["effects"]));
+    effectLink = keepStyleLink(n, "effectStyleId");
   }
   // A shape with one radius (a polygon, a star) has `cornerRadius` alone; a frame or rectangle has the four corners too
   // (`cornerRadius` is mixed when they differ).
@@ -661,8 +667,12 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   if (set.name !== undefined) plain.push(...keep(n, ["name"]));
   const geometry: readonly string[] = ["width", "height", ...LIMITS];
   for (const k of Object.keys(tok) as NumberTokenField[]) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0 && k in n) plain.push(...keep(n, [k]));
+  // A keyed update's clip first (set before this patch, so its Change is put back after this one).
+  if (t.clipWas !== undefined && "clipsContent" in n) plain.unshift(["clipsContent", t.clipWas]);
   steps.push(() => { for (const [k, v] of plain) putBack(n, k, v); });
   for (const link of links) steps.push(link);
+  if (effects.length) steps.push(() => { for (const [k, v] of effects) putBack(n, k, v); });
+  if (effectLink) steps.push(effectLink);
   // 6. the text, run by run
   if (textRuns && n.type === "TEXT") {
     const text = await keepText(n, still);

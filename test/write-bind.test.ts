@@ -636,6 +636,37 @@ void (async () => {
     const o5: WriteResult = await w8.api.applyWrites([{ op: "patch", nodeId: String(ordered2?.id), set: { fills: [{ type: "solid", color: "#000000" }], effects: [glass], styles: { effect: "Shadow/Pop" } } }]);
     const patched2 = order(ordered2).slice(mark3);
     check(`…raw fills, then the raw effects, then the effect style (${JSON.stringify([o5.error, patched2])})`, o5.ok && before(patched2, "fills", "effects") && before(patched2, "effects", "effectStyleId"));
+    // the same order when a failed batch puts them back: the clip, the fills and the fill style, then the raw effects,
+    // the effect style last (the forward sets come first in the list, so the last set of each is the put-back's)
+    const lastBefore = (list: string[], a: string, b: string): boolean => list.lastIndexOf(a) >= 0 && list.lastIndexOf(a) < list.lastIndexOf(b);
+    const rk1: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "RollKeyed", key: "k:rbk", box: { w: 100, h: 100 }, clip: true, fills: [{ type: "solid", color: "#ffffff" }], effects: [spreadShadow] } }]);
+    const rollKeyed = w8.alive().find((n) => n.name === "RollKeyed");
+    const rkWas = JSON.stringify([rollKeyed?.fills, rollKeyed?.effects]);
+    const rkMark = order(rollKeyed).length;
+    w8.trap.add("cornerRadius");
+    const rk2: WriteResult = await w8.api.applyWrites([
+      { op: "createTree", tree: { name: "RollKeyed", key: "k:rbk", box: { w: 100, h: 100 }, fills: [{ type: "solid", color: "#000000" }], effects: [glass] } },
+      { op: "patch", nodeId: String(ordered?.id), set: { radius: 4 } },
+    ]);
+    w8.trap.clear();
+    const rkSets = order(rollKeyed).slice(rkMark);
+    check(`a failed batch puts a keyed re-send's clip and fills back before its spread shadow (${JSON.stringify([rk1.error, rk2.error, rkSets])})`,
+      rk1.ok && !rk2.ok && rollKeyed?.clipsContent === true && JSON.stringify([rollKeyed?.fills, rollKeyed?.effects]) === rkWas
+      && lastBefore(rkSets, "clipsContent", "effects") && lastBefore(rkSets, "fills", "effects"));
+    const rp1: WriteResult = await w8.api.applyWrites([{ op: "createTree", tree: { name: "RollPatch", box: { w: 100, h: 100 }, clip: true, styles: { fill: "Brand/Accent", effect: "Shadow/Card" } } }]);
+    const rollPatch = w8.alive().find((n) => n.name === "RollPatch");
+    const rpWas = JSON.stringify([rollPatch?.fills, rollPatch?.effects]);
+    const rpMark = order(rollPatch).length;
+    w8.trap.add("cornerRadius");
+    const rp2: WriteResult = await w8.api.applyWrites([
+      { op: "patch", nodeId: String(rollPatch?.id), set: { fills: [{ type: "solid", color: "#000000" }], effects: [{ ...shadow, spread: 6 }] } },
+      { op: "patch", nodeId: String(ordered?.id), set: { radius: 4 } },
+    ]);
+    w8.trap.clear();
+    const rpSets = order(rollPatch).slice(rpMark);
+    check(`a failed batch puts a patch's fills and fill style back before its raw effects, the effect style last (${JSON.stringify([rp1.error, rp2.error, rpSets])})`,
+      rp1.ok && !rp2.ok && rollPatch?.fillStyleId === "S:acc8," && rollPatch?.effectStyleId === "S:card," && JSON.stringify([rollPatch?.fills, rollPatch?.effects]) === rpWas
+      && lastBefore(rpSets, "fills", "effects") && lastBefore(rpSets, "fillStyleId", "effects") && lastBefore(rpSets, "effects", "effectStyleId"));
     // rollback of variable-bound effect values: a failed batch brings back the values and the variable aliases
     w8.trap.add("cornerRadius");
     const tokWas = JSON.stringify(rawTok?.effects);
