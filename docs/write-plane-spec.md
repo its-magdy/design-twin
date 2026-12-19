@@ -97,8 +97,8 @@ PNG of that element, under `design/capture/images/<sha256>.<ext>`, and painted b
 spec's own check before anything is written; one over 500 nodes or 40 levels, or pictures over all widths (one batch) past the
 32 MB batch cap, is refused (capture part of the page with `--root`). Its root is keyed `capture:<name>@<width>`, so
 a re-capture sent again updates the screen in place. The report (`<name>.capture.json`) lists every font up front and
-counts, with sample paths, what was dropped (shadows, gradients, pseudo-element content, transforms, filters: the
-tree spec has no effects) or approximated, and the ops to send (several widths: one batch, all or nothing).
+counts, with sample paths, what was dropped (shadows, gradients, pseudo-element content, transforms, filters: not
+captured; CSS shadows are not mapped to a node's `effects` yet) or approximated, and the ops to send (several widths: one batch, all or nothing).
 3. Values that equal a variable or style in the file are bound to it, and an element the component map
    names arrives as an instance. The component map is used in the write direction: a code component and
    its props resolve to the Figma component and its property values.
@@ -117,10 +117,14 @@ first send did: a keyed re-send is unchanged), else by its id. Several equal: th
 those whose name has no word for the field (when one has), then a variable another candidate aliases; still several,
 the value stays raw and the reply lists it (decision 15). A node's one solid colour (or its one stroke colour) that no
 variable equals binds to the one local paint style of exactly one visible solid paint equal to it (`styles.fill` /
-`styles.stroke`, #237); a style with an image, gradient or video paint, or several paints, is never a candidate. Sizes,
-opacity, stroke weights, pictures and effects are not bound. The bound refs resolve through the same resolver as any
+`styles.stroke`, #237); a style with an image, gradient or video paint, or several paints, is never a candidate. A
+node's effects, all of them in order, bind to the one local effect style whose effects equal them (`styles.effect`); a
+style with a hidden, blended or variable-bound effect, a progressive blur or another kind of effect is never a
+candidate, and a node whose effects name a variable is left as written. Sizes, opacity, stroke weights, pictures and an
+effect's own values are not bound. The bound refs resolve through the same resolver as any
 written by hand, so the batch stays all or nothing and one undo step. The reply's `bind: {bound, instanced, unbound,
-ambiguous?}` replaces `unbound` (decision 20); a dry run a plugin answers carries the same counts.
+ambiguous?, styles?}` replaces `unbound` (decision 20; `styles` lists each node bound to a paint or effect style); a dry
+run a plugin answers carries the same.
 
 Instances: the capture's walker reads each element's code component — its `data-component` (`Export` or
 `module#Export`, props in `data-props`), else a React development build's fibers (the composite components whose only

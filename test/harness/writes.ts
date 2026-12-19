@@ -210,17 +210,18 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     // the node lacks is caught as it would be there.
     const box: FakeNode = type === "TEXT"
       ? { characters: "", fontName: { family: "Inter", style: "Regular" }, fontSize: 12, textAutoResize: "WIDTH_AND_HEIGHT", lineHeight: { unit: "AUTO" },
-          letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE", textStyleId: "", fillStyleId: "", strokeStyleId: "",
+          letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE", textStyleId: "", fillStyleId: "", strokeStyleId: "", effectStyleId: "",
           leadingTrim: "NONE", hangingPunctuation: false, hangingList: false }
       : { layoutMode: main ? main.layoutMode : "NONE", clipsContent: true, itemSpacing: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0,
           primaryAxisAlignItems: "MIN", counterAxisAlignItems: "MIN", layoutWrap: "NO_WRAP", counterAxisSpacing: 0, counterAxisAlignContent: "AUTO", itemReverseZIndex: false,
           minWidth: null, maxWidth: null, minHeight: null, maxHeight: null,
           cornerRadius: 0, topLeftRadius: 0, topRightRadius: 0, bottomRightRadius: 0, bottomLeftRadius: 0,
-          strokeTopWeight: 1, strokeRightWeight: 1, strokeBottomWeight: 1, strokeLeftWeight: 1, fillStyleId: "", strokeStyleId: "" };
+          strokeTopWeight: 1, strokeRightWeight: 1, strokeBottomWeight: 1, strokeLeftWeight: 1, fillStyleId: "", strokeStyleId: "", effectStyleId: "" };
     const fields: FakeNode = {
       id: "n:" + ++seq, type, name: type === "FRAME" ? "Frame" : type === "COMPONENT" ? "Component" : type === "COMPONENT_SET" ? "Component set" : type === "SECTION" ? "Section" : main ? String(main.name) : "", visible: true, parent: null, removed: false,
       x: 0, y: 0, width: 100, height: 100, layoutSizingHorizontal: "FIXED", layoutSizingVertical: "FIXED",
       layoutPositioning: "AUTO", layoutGrow: 0, layoutAlign: "INHERIT", opacity: 1, strokes: [], strokeWeight: 1, strokeAlign: "INSIDE", ...box,
+      ...(type !== "SECTION" ? { effects: [] } : {}),
       fills: type === "FRAME" || type === "COMPONENT" ? [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }] : type === "TEXT" ? [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }] : [],
       boundVariables: {}, componentPropertyReferences: null,
     };
@@ -315,17 +316,31 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         }
       };
     }
+    // The order the node's fields and style links are set in (`setOrder`, not enumerable): what a write sets first.
+    const setOrder: string[] = [];
+    Object.defineProperty(fields, "setOrder", { value: setOrder, enumerable: false });
     // A paint style takes over the node's paints (fills or strokes), as in Figma; "" detaches it, keeping the paints.
     if (type !== "INSTANCE" && type !== "SECTION") {
       const paintStyle = (paints: "fills" | "strokes", field: "fillStyleId" | "strokeStyleId") => async (id: string) => {
         if (id === "") { fields[field] = ""; return; }
         const st = styleById(id);
         if (!st || st.type !== "PAINT") throw new Error("in Figma: no paint style " + id);
+        setOrder.push(field);
         fields[paints] = st.paints;
         fields[field] = id;
       };
       fields.setFillStyleIdAsync = paintStyle("fills", "fillStyleId");
       fields.setStrokeStyleIdAsync = paintStyle("strokes", "strokeStyleId");
+      // An effect style takes over the node's effects the same way; "" detaches it, keeping them.
+      fields.setEffectStyleIdAsync = async (id: string) => {
+        if (trap.has("setEffectStyleIdAsync")) throw new Error("in Figma: cannot set the effect style of " + String(fields.name));
+        if (id === "") { fields.effectStyleId = ""; return; }
+        const st = styleById(id);
+        if (!st || st.type !== "EFFECT") throw new Error("in Figma: no effect style " + id);
+        setOrder.push("effectStyleId");
+        fields.effects = st.effects;
+        fields.effectStyleId = id;
+      };
     }
     if (type === "TEXT") {
       fields.setTextStyleIdAsync = async (id: string) => {
@@ -348,7 +363,9 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     const n = new Proxy<FakeNode>(fields, {
       set(t, k, v) {
         const key = String(k);
-        if (trap.has(key)) throw new Error("in Figma: cannot set " + key + " to " + JSON.stringify(v));
+        // `trap` names a field (any value refused) or `field=value` (that value alone, e.g. a put-back's).
+        if (trap.has(key) || ([...trap].some((x) => x.startsWith(key + "=")) && trap.has(key + "=" + JSON.stringify(v)))) throw new Error("in Figma: cannot set " + key + " to " + JSON.stringify(v));
+        setOrder.push(key);
         // A field bound to a component property follows the property: Figma refuses writing it (change the default).
         const bound = t.componentPropertyReferences;
         if ((key === "characters" || key === "visible") && !followsDefault() && isNode(bound) && Object.prototype.hasOwnProperty.call(bound, key) && typeof bound[key] === "string") {
@@ -376,7 +393,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
         t[key] = key === "fills" || key === "strokes" ? assignedPaints(v, varColor) : v;
         // New paints detach the paint style (as in Figma).
-        const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : null;
+        const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : key === "effects" ? "effectStyleId" : null;
         if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
         return true;
       },
@@ -1145,14 +1162,14 @@ export const cases: Case[] = [{
     };
     // Spec problems (the shared check): read fields refused by name, unknown keys with candidates, rules of the tree.
     const many = await refused("read fields refused by name, unknown keys with candidates, every problem at once", [{ op: "createTree", tree: {
-      name: "S", effects: [], children: [
+      name: "S", rotation: 15, children: [
         { text: "Hi", font: { size: 14, colour: "#000" } },
         { type: "RECTANGLE" },
         { name: "Pill", widthMode: "hug", mainComponent: { name: "Pill" } },
         { text: "Mixed", runs: [] },
       ] } }], /^6 problems in the tree spec — nothing was changed:\n/);
     ok("[TREE-REFUSE] …each named by its path, read fields with the reason",
-      many.includes("ops[0].tree.effects: a read field a write cannot set yet")
+      many.includes("ops[0].tree.rotation: a read field a write cannot set yet")
       && many.includes("ops[0].tree.children[0].font.colour: not a field the write accepts; closest: 'color'")
       && many.includes("ops[0].tree.children[1].type: 'RECTANGLE' cannot be written yet (FRAME, TEXT, INSTANCE and SVG can; COMPONENT and COMPONENT_SET on the root)")
       && many.includes("ops[0].tree.children[2].mainComponent: a read field a write cannot set yet — name the component in `component`")
@@ -1299,11 +1316,11 @@ export const cases: Case[] = [{
     const onPage = writeOpPreview({ op: "createTree", page: "Screens", tree: { name: "A", x: 0, y: 0, layout: { display: "flex" }, children: [{ name: "B", x: 1 }] } }, 3);
     ok("[TREE-DRY] a named page and explicit coordinates are said; warnings are carried",
       onPage.target === "new frame on page 'Screens'" && /on page 'Screens' at 0,0/.test(onPage.change ?? "") && onPage.warnings?.length === 1);
-    const bad = writeOpPreview({ op: "createTree", tree: { effects: [] } }, 0);
-    ok("[TREE-DRY] an invalid spec: the same problem the plugin refuses with", bad.invalid === "tree.effects: a read field a write cannot set yet" && bad.change === undefined);
+    const bad = writeOpPreview({ op: "createTree", tree: { rotation: 15 } }, 0);
+    ok("[TREE-DRY] an invalid spec: the same problem the plugin refuses with", bad.invalid === "tree.rotation: a read field a write cannot set yet" && bad.change === undefined);
     // The wire check (handleBridge's gate) refuses what the dry run calls invalid, with the op's path.
-    ok("[TREE-DRY] the wire check refuses the same spec, by path", argsShapeError("write", { ops: [{ op: "createTree", tree: { effects: [] } }] })
-      === "bad write args: ops[0].tree.effects: a read field a write cannot set yet. Nothing was changed.");
+    ok("[TREE-DRY] the wire check refuses the same spec, by path", argsShapeError("write", { ops: [{ op: "createTree", tree: { rotation: 15 } }] })
+      === "bad write args: ops[0].tree.rotation: a read field a write cannot set yet. Nothing was changed.");
     ok("[TREE-DRY] …and passes a valid one", argsShapeError("write", { ops: [{ op: "createTree", tree: signIn() }] }) === null);
     ok("[TREE-DRY] a non-object tree is refused", /tree: must be a node object/.test(argsShapeError("write", { ops: [{ op: "createTree", tree: "screen" }] }) ?? ""));
   },
@@ -1493,7 +1510,7 @@ export const cases: Case[] = [{
 }, {
   name: "design-system references (createTree): the shape is checked by the dry run, the wire check and the plugin alike",
   async run() {
-    const bad = { layout: { display: "flex" }, tokens: { counterAxisSpacing: "space/md", cornerRadius: "radius/md" }, styles: { text: "Body", effect: "Brand" }, children: [
+    const bad = { layout: { display: "flex" }, tokens: { counterAxisSpacing: "space/md", cornerRadius: "radius/md" }, styles: { text: "Body", grid: "Brand" }, children: [
       { component: "Button", children: [{ text: "x" }], fills: [] },
       { name: "Box", props: { a: "b" }, tokens: { itemSpacing: "space/md", fills: "color/brand" }, fills: [{ type: "solid", color: "#fff" }] },
       { text: "t", tokens: { itemSpacing: "space/md" }, strokes: { colors: ["#000", "#111"] }, styles: {} },
@@ -1505,7 +1522,7 @@ export const cases: Case[] = [{
     const lines = (step.invalid ?? "").split("\n");
     const want = [
       "tree.tokens.cornerRadius: a read field a write cannot set yet — bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius",
-      "tree.styles.effect: a read field a write cannot set yet — effects cannot be written yet",
+      "tree.styles.grid: a read field a write cannot set yet — layout grids cannot be written yet",
       "tree: `styles.text` is only on a TEXT node",
       "tree: `tokens.counterAxisSpacing` is the gap between wrapped tracks: it needs `layout.flexWrap: \"wrap\"`",
       "tree.children[0]: `children` is not on an INSTANCE node (its content comes from its component; set its `props`)",
@@ -1745,7 +1762,9 @@ export const cases: Case[] = [{
     // style's font, which nothing else in the batch loads.
     const font = { loaded: (_f: unknown): boolean => true };
     const overridden = runText("rx:4", [{ text: "Title", textStyleId: "S:h1,", fontName: { family: "Roboto", style: "Regular" }, fontSize: 24, textStyleOverrides: ["SEMANTIC_WEIGHT"] }], async () => {}, (f) => font.loaded(f));
-    const p = await patchWorld({ "sw:1": swatch, "pl:1": hex, "vc:1": path, "rx:1": rich, "rx:3": twins, "rx:4": overridden });
+    // A text with runs (one linked to a paint style) given new paints and a shadow: the runs go back before the effects.
+    const fxText = runText("rx:5", [{ text: "ab", fills: RED }, { text: "cd", fills: STYLE_PAINTS, fillStyleId: "S:a" }]);
+    const p = await patchWorld({ "sw:1": swatch, "pl:1": hex, "vc:1": path, "rx:1": rich, "rx:3": twins, "rx:4": overridden, "rx:5": fxText });
     font.loaded = p.w.fontLoaded;
     const { w, h } = p;
     const fail = { op: "patch", nodeId: h.card, set: { radius: 1 } };
@@ -1780,6 +1799,18 @@ export const cases: Case[] = [{
     ok("[ROLLBACK-2] a size limit bound to a variable that grew the frame: the limit, the binding and the width go back",
       p.node("card")?.width === cardWidth && p.node("card")?.minWidth === null && !(isNode(p.node("card")?.boundVariables) && "minWidth" in (p.node("card")?.boundVariables as object)));
     ok("[ROLLBACK-2] a polygon's single corner radius is put back", hex.cornerRadius === 3);
+    const fxOrder = (fxText as { setOrder?: string[] }).setOrder ?? [];
+    const fxMark = fxOrder.length, fxWas = JSON.stringify([runsOf(fxText), fxText.effects]);
+    w.trap.add("cornerRadius");
+    const fxr = await w.api.applyWrites([
+      { op: "patch", nodeId: "rx:5", set: { fills: [{ type: "solid", color: "#00ff00" }], effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 4 }] } },
+      fail,
+    ]);
+    w.trap.clear();
+    const fxSets = fxOrder.slice(fxMark);
+    const lastBefore = (a: string, b: string): boolean => fxSets.lastIndexOf(a) >= 0 && fxSets.lastIndexOf(a) < fxSets.lastIndexOf(b);
+    ok("[ROLLBACK-2] a text with runs given paints and a shadow: its runs' paints and paint-style links go back before its effects (" + JSON.stringify([fxr.error, fxSets]) + ")",
+      fxr.ok === false && JSON.stringify([runsOf(fxText), fxText.effects]) === fxWas && lastBefore("fills", "effects") && lastBefore("fillStyleId", "effects"));
     ok("[ROLLBACK-2] paints linked to a fill and a stroke style: the paints and the style links are put back",
       swatch.fillStyleId === "S:paint" && swatch.strokeStyleId === "S:line" && swatch.fills === STYLE_PAINTS && swatch.strokes === STYLE_PAINTS);
     ok("[ROLLBACK-2] a text of two runs (one unstyled with its size bound to a variable, one styled with overrides, a link, a list and a wavy underline) is put back run by run, bindings included",
@@ -2342,7 +2373,10 @@ function runText(id: string, runs: ReadonlyArray<{ text: string } & Record<strin
     const vals = chars.slice(s, e).map((c) => JSON.stringify(c[f]));
     return vals.every((v) => v === vals[0]) ? chars[s]?.[f] : MIXED;
   };
+  // The order fields and style links are set in (`setOrder`, not enumerable), as on the world's nodes.
+  const setOrder: string[] = [];
   const setRange = (f: string) => (s: number, e: number, v: unknown): void => {
+    setOrder.push(f);
     for (const c of chars.slice(s, e)) {
       c[f] = v;
       if (f === "fills") c.fillStyleId = ""; // new paints detach the paint style, as in Figma
@@ -2406,6 +2440,15 @@ function runText(id: string, runs: ReadonlyArray<{ text: string } & Record<strin
     ...Object.fromEntries(RANGE.map((f) => ["setRange" + f, setRange(lower(f))])),
     resize(w: number, h: number) { n.width = w; n.height = h; },
   };
+  // Effects are the node's, not its characters' (an effect style takes them over, as on the world's nodes).
+  let effects: unknown = Object.freeze([]);
+  Object.defineProperty(n, "effects", { enumerable: true, get: () => effects, set: (v: unknown) => { setOrder.push("effects"); effects = v; n.effectStyleId = ""; } });
+  n.effectStyleId = "";
+  n.setEffectStyleIdAsync = async (sid: string) => {
+    if (sid !== "") setOrder.push("effectStyleId"); // the link alone: these texts are given raw effects
+    n.effectStyleId = sid;
+  };
+  Object.defineProperty(n, "setOrder", { value: setOrder, enumerable: false });
   return n;
 }
 const ALL_SEGMENT_FIELDS = [...TEXT_RANGE_METHODS.map((f) => f.charAt(0).toLowerCase() + f.slice(1)), "textStyleId", "fillStyleId", "boundVariables"];

@@ -23,11 +23,12 @@
 import type { AppliedWrite, WriteImpactCounts, WriteImpactReply, WriteImpactStep, WriteOp } from "../../bridge/src/commands.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { matchByName, nearestNames, quoteList } from "../../bridge/src/name-match.ts";
-import { checkStyleSet, checkVariableEdit, isStyleSet, TEXT_STYLE_TOKEN_TYPES, type EffectSpec, type SourceValue, type StyleKindName, type StyleSet, type TextStyleTokenField } from "../../bridge/src/source-spec.ts";
+import { checkStyleSet, checkVariableEdit, isStyleSet, TEXT_STYLE_TOKEN_TYPES, type SourceValue, type StyleKindName, type StyleSet, type TextStyleTokenField } from "../../bridge/src/source-spec.ts";
 import { plannedStyles, plannedVariables, plannedWhere } from "./batch-plan";
 import { registeredLibrary } from "./libraries";
 import { solid } from "./tree";
 import { imagePaint } from "./images";
+import { boundEffect, effectOf, effectUses } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { boundOpacityAgain, errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -278,13 +279,7 @@ export function styleUses(index: number, op: string, set: StyleSet, at: string):
     const ref = tok[k];
     if (typeof ref === "string") out.push({ index, op, path: at + ".tokens." + k, kind: "variable", ref, type: TEXT_STYLE_TOKEN_TYPES[k] });
   }
-  (set.effects || []).forEach((e, i) => {
-    const et: Record<string, string | undefined> = e.tokens || {};
-    for (const k of Object.keys(et)) {
-      const ref = et[k];
-      if (typeof ref === "string") out.push({ index, op, path: at + ".effects[" + i + "].tokens." + k, kind: "variable", ref, type: k === "color" ? "COLOR" : "FLOAT" });
-    }
-  });
+  out.push(...effectUses(index, op, at, set.effects));
   return out;
 }
 
@@ -303,7 +298,7 @@ export async function resolveSourceOps(ops: readonly WriteOp[], lookups: Lookups
   const styles = new Map<number, StyleTarget>();
   const problems: OpProblem[] = [];
   const uses: Use[] = [];
-  const empty = (): ResolvedRefs => ({ instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), components: new Map() });
+  const empty = (): ResolvedRefs => ({ instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), effectStyles: new Map(), components: new Map() });
   const loaded = new Map<string, Promise<string | null>>();
   const loadFont = (f: FontName): Promise<string | null> => {
     const key = f.family + "|" + f.style;
@@ -475,31 +470,11 @@ const DECORATIONS = { none: "NONE", underline: "UNDERLINE", strikethrough: "STRI
 /** The spec's units, cases and decorations as Figma names them (creates.ts compares a style row with them). */
 export { LINE_UNIT as LINE_UNITS, CASES as TEXT_CASES, DECORATIONS as TEXT_DECORATIONS };
 
-export function effectOf(e: EffectSpec): Effect {
-  if (!("color" in e)) return { type: e.type === "layer_blur" ? "LAYER_BLUR" : "BACKGROUND_BLUR", blurType: "NORMAL", radius: e.radius, visible: true };
-  const c = parseHexColor(e.color);
-  const color: RGBA = c ? { r: c.r, g: c.g, b: c.b, a: c.a === undefined ? 1 : c.a } : { r: 0, g: 0, b: 0, a: 1 };
-  const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === undefined ? 0 : e.spread, visible: true, blendMode: "NORMAL" as const };
-  return e.type === "drop_shadow" ? { type: "DROP_SHADOW", ...base, showShadowBehindNode: e.behindNode === true } : { type: "INNER_SHADOW", ...base };
-}
+export { effectOf };
 
 /** A style's fields and bindings as one string: two equal snapshots mean an edit left the style as it was. */
 export function styleSnapshot(st: PaintStyle | TextStyle | EffectStyle): string {
   return JSON.stringify([keepStyle(st), st.type === "TEXT" ? st.boundVariables || {} : null]);
-}
-
-/** An effect with its `tokens` bound (Figma hands back a bound copy of the effect for each). */
-function boundEffect(e: EffectSpec, refs: ResolvedRefs): Effect {
-  let out = effectOf(e);
-  const tok: Record<string, string | undefined> = e.tokens || {};
-  for (const k of Object.keys(tok)) {
-    const ref = tok[k];
-    if (ref === undefined) continue;
-    const v = refs.variables.get(ref);
-    if (!v) throw new Error("variable '" + ref + "' was not resolved before the batch ran");
-    out = figma.variables.setBoundVariableForEffect(out, k as VariableBindableEffectField, v);
-  }
-  return out;
 }
 
 /** The style's fields a setStyle can change, as they are now (copied: Figma hands back frozen objects). */
@@ -570,7 +545,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
       const again = boundOpacityAgain(wanted, st.paints);
       if (again) st.paints = again;
     }
-    if (st.type === "EFFECT" && set.effects) st.effects = set.effects.map((e) => boundEffect(e, t.refs));
+    if (st.type === "EFFECT" && set.effects) st.effects = set.effects.map((e) => boundEffect(e, t.refs.variables));
     if (st.type === "TEXT") {
       if (set.font !== undefined || set.weight !== undefined) st.fontName = fontAfter(st.fontName, set);
       if (set.size !== undefined) st.fontSize = set.size;

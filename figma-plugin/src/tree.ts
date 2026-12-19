@@ -11,7 +11,8 @@
 // Building (buildTree) makes every node without an await, so the designer cannot untick "Allow edits" halfway
 // through the nodes. The root is built hidden on the page Figma creates nodes on; then the texts that name a text
 // style get it (setTextStyleIdAsync, the one await, with consent checked after each), and so do the nodes that name a
-// paint style (setFillStyleIdAsync / setStrokeStyleIdAsync, over the paints already set); and only once every node is in
+// paint or effect style (setFillStyleIdAsync / setStrokeStyleIdAsync / setEffectStyleIdAsync, over the paints and effects
+// already set); and only once every node is in
 // place is the root moved to its page or section, placed (places.ts land), and shown. Any throw on the way removes the root — and with it
 // everything below — so a tree either lands whole or leaves no trace. Applied, it is a Change (write-batch.ts) whose
 // undo removes it, so a later op of the same batch failing takes it back too.
@@ -32,7 +33,7 @@ import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { nearestNames, quoteList } from "../../bridge/src/name-match.ts";
 import { imagePaint } from "./images";
-import { fontOf, givenSize, nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type TreeFill, type TreeNodeSpec, type TreeSummary } from "../../bridge/src/tree-spec.ts";
+import { fontOf, givenSize, nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type EffectSpec, type TreeFill, type TreeNodeSpec, type TreeSummary } from "../../bridge/src/tree-spec.ts";
 import { applyRuns, axisProblem, runFontName, DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE, type RunDeps } from "./text-runs";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { cloneUses, copiedLayers, copiesOf, makeCopy, resolveClones, restamp, type CloneTarget, type CopyPatch } from "./clones";
@@ -51,6 +52,7 @@ import { bindCounts, type BindCounts } from "../../bridge/src/bind-values.ts";
 import { destGone, holdingDest, land, resolveDests, type Dest, type Landed } from "./places";
 import { holding, idsOf, inDocument, noNode, removedWith, stillInDocument, takeBack } from "./node-lookup";
 import { isList, setFills, setStrokes } from "./util";
+import { boundEffect } from "./effect-of";
 
 /** A createTree op whose page (and section) resolved, whose fonts loaded and whose design-system names resolved. */
 export interface TreeTarget {
@@ -389,13 +391,13 @@ export function createdCount(made: Made): { frames: number; texts: number; insta
 
 /** An empty build record over the resolved names `refs` and copies `clones`. */
 export function newMade(refs: ResolvedRefs, clones: ReadonlyMap<TreeNodeSpec, CloneTarget>): Made {
-  return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: new Map<string, string>(), refs, copies: clones, styled: [], painted: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
+  return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: new Map<string, string>(), refs, copies: clones, styled: [], painted: [], effected: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
 }
 
 /** Where a build's own entries start in `made` (a keyed re-send builds several subtrees into one record). */
-export interface MadeFrom { styled: number; painted: number; rich: number; patches: number; pairs: number; layers: number; strays: number }
-const START: MadeFrom = { styled: 0, painted: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
-export const madeFrom = (made: Made): MadeFrom => ({ styled: made.styled.length, painted: made.painted.length, rich: made.rich.length, patches: made.patches.length, pairs: made.pairs.length, layers: made.layers.length, strays: made.strays.length });
+export interface MadeFrom { styled: number; painted: number; effected: number; rich: number; patches: number; pairs: number; layers: number; strays: number }
+const START: MadeFrom = { styled: 0, painted: 0, effected: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
+export const madeFrom = (made: Made): MadeFrom => ({ styled: made.styled.length, painted: made.painted.length, effected: made.effected.length, rich: made.rich.length, patches: made.patches.length, pairs: made.pairs.length, layers: made.layers.length, strays: made.strays.length });
 
 /** Every node `made` holds from `from` on is still in the document (stillInDocument throws as missing): each node it
  *  made, and each layer of a copy it patched. Run once a build's last await is done (finish), and once a keyed re-send's
@@ -424,6 +426,13 @@ async function finish(made: Made, from: MadeFrom, consent: () => void): Promise<
     if (k === "fill") await n.setFillStyleIdAsync(style.id);
     else await n.setStrokeStyleIdAsync(style.id);
     consent();
+  }
+  // Effects last of a node's looks: a shadow's spread is drawn only on a frame that clips and has a visible fill, so they
+  // go on once the clip (applyFrame) and the fill style (above) are set; then the effect style over them.
+  for (const [n, effects, style] of made.effected.slice(from.effected)) {
+    stillInDocument(n);
+    if (effects) n.effects = effects.map((e) => boundEffect(e, made.refs.variables));
+    if (style) { await n.setEffectStyleIdAsync(style.id); consent(); }
   }
   // Mixed formatting, over each text's style (set above: a style set after would replace it).
   for (const [text, spec, style] of made.rich.slice(from.rich)) {
@@ -547,8 +556,11 @@ export interface Made {
   copies: ReadonlyMap<TreeNodeSpec, CloneTarget>;
   /** the texts that name a text style, set once every node is made (it awaits) */
   styled: Array<[TextNode, TextStyle]>;
-  /** the nodes that name a paint style for their fills or strokes, set once every node is made (it awaits) */
+  /** the nodes that name a paint style for their fills or strokes, or an effect style for their effects, set once every
+   *  node is made (it awaits) */
   painted: Array<[FrameNode | ComponentNode | ComponentSetNode | TextNode, "fill" | "stroke", PaintStyle]>;
+  /** the nodes with effects or an effect style: set after the paint styles, once every node is made (it awaits) */
+  effected: Array<[FrameNode | ComponentNode | ComponentSetNode | TextNode, EffectSpec[] | null, EffectStyle | null]>;
   /** the texts with runs (or a uniform link or list), set once their text styles are (text-runs.ts), with the style each
    *  node has */
   rich: Array<[TextNode, TreeNodeSpec, TextStyle | null]>;
@@ -650,6 +662,14 @@ function common(n: Built, s: TreeNodeSpec, parent: Parent | null, made: Made): v
     const style = made.refs.paintStyles.get(ref);
     if (!style) throw new Error("paint style '" + ref + "' was not resolved before the batch ran");
     made.painted.push([n, k, style]);
+  }
+  // Shadows and blurs (checkTree allows them on a frame or a text), each bound to the variables its `tokens` name, and an
+  // effect style (`styles.effect`) over them: set once every node is made, after its paint styles (finish).
+  if (n.type !== "INSTANCE") {
+    const ref = s.styles && s.styles.effect;
+    const style = ref === undefined ? null : made.refs.effectStyles.get(ref);
+    if (ref !== undefined && !style) throw new Error("effect style '" + ref + "' was not resolved before the batch ran");
+    if (s.effects || style) made.effected.push([n, s.effects || null, style || null]);
   }
   if (s.handle) made.handles.set(s.handle, n.id);
   if (parent) place(n, s, parent);

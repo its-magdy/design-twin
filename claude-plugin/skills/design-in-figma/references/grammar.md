@@ -37,7 +37,7 @@ at most 45 s; if they have not answered by then it returns `{pending: true, tick
 
 | `op` | Required | Optional |
 |---|---|---|
-| `createTree` | `tree` (a spec, below) or `treeFile` (a path to the same spec as JSON) | `page` (a page's exact name or id; the current page by default), `section` (a section's exact name or id on that page), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name, [below](#pages-and-sections)), `bind` (`true`: bind raw values to the file's variables, text styles and paint styles, [below](#binding-to-the-file)) |
+| `createTree` | `tree` (a spec, below) or `treeFile` (a path to the same spec as JSON) | `page` (a page's exact name or id; the current page by default), `section` (a section's exact name or id on that page), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name, [below](#pages-and-sections)), `bind` (`true`: bind raw values to the file's variables, text styles, paint styles and effect styles, [below](#binding-to-the-file)) |
 | `patch` | `nodeId`, `set` (the fields to change) | — |
 | `patchWhere` | `where` (the rule: any of `text`, `fill`, `variable`, `instanceOf`, `name`), `set` (as a patch's) | `scope` (`"selection"`, `"page"` (the default), `"file"`, or page names), `token` (from its dry run; needed over 25 matches) |
 | `setVariable` | `variable` (a local variable's exact name, key or id), and `values` (mode name or modeId → value) or `value` (a one-mode collection) | — |
@@ -67,13 +67,15 @@ calls and can bind variables. A create with no `parentId` lands on the current p
   and `undoNote` only when Figma split it into several undo steps ([Components](#components), Undo).
   - `createTree`: `{id, created: {frames, texts, instances?, clones?}, handles?, unbound?, pageCreated?, sectionCreated?}`;
     `handles` maps each `handle` to its node's id, `unbound` counts raw colours, spacing, radii and stroke weights where
-    a variable could stand, and texts with no text style, and `pageCreated` / `sectionCreated` are the ids of a page or
+    a variable could stand, effects bound to no variable and under no effect style, and texts with no text style, and `pageCreated` / `sectionCreated` are the ids of a page or
     section this op made ([Pages and sections](#pages-and-sections)).
   - a keyed re-send: `{id, key, changed?: [{id, handle?, fields}], created?, removed?, reordered?, handles?}`, or
     `{id, key, unchanged: true}`.
-  - with `bind: true`, either one also carries `bind: {bound, instanced, unbound, ambiguous?}` (and no `unbound` of its
-    own): the raw values bound, the instances the spec places, the raw values left, and `ambiguous: {count, samples:
-    [{path, field, value, candidates}]}` (at most 5 samples) for values several variables or styles matched.
+  - with `bind: true`, either one also carries `bind: {bound, instanced, unbound, ambiguous?, styles?}` (and no `unbound` of its
+    own): the raw values bound, the instances the spec places, the raw values left, `ambiguous: {count, samples:
+    [{path, field, value, candidates}]}` (at most 5 samples) for values several variables or styles matched, and
+    `styles: {count, samples: [{path, field, style}]}` (at most 5 samples) for each node bound to a paint or effect
+    style (`field`: `styles.fill`, `styles.stroke` or `styles.effect`).
   - a component: `{id, component, created: {frames, texts, instances?, clones?, variants?}, props?, handles?, unbound?}`;
     `props` maps each declared property's name to the key Figma gave it (`"Label#12:0"`). Sent again: the keyed
     re-send's reply with `component` in place of `key`, plus `props?` (the properties added or changed),
@@ -128,6 +130,7 @@ else a `FRAME`; the root is a frame (or a copy, below), or a [component](#compon
 | `fills` | `[{type: "solid", color, opacity? (0–1), tokens?: {color: variable}}]`, or an image: `{type: "image", file: "<path>"}` (a PNG, JPEG or GIF in the project, at most 8 MB and 4096 px a side, read by the server) or `{type: "image", hash}` (an image the file has: a read's `hash`, or one a write's reply listed in `images`), each with `scaleMode` (`fill` \| `fit` \| `tile`), `scale` (a tile's), `opacity`; never the bytes, a `data:` URI or a URL; a frame without `fills` has none |
 | `strokes` | `{colors: [hex], weight, weights: {top, right, bottom, left}, align: "inside" \| "outside" \| "center"}` (`weights` not on a TEXT); `variableWidth: {profile: "uniform"}` is read-export compatibility only (the default; accepted, sets nothing; a taper is refused); `strokesInLayout: true` counts them toward the auto-layout size |
 | `radius` | a number, or `{tl, tr, br, bl}` |
+| `effects` | a FRAME's or TEXT's shadows and blurs, as an effect style row takes them: `{type: "drop_shadow" \| "inner_shadow", color, offset: {x, y}, radius, spread?, behindNode?: true, tokens?}` (`behindNode` on a drop shadow only) or `{type: "layer_blur" \| "background_blur", radius, tokens?}`; `tokens` binds a shadow's `color`, `radius`, `spread`, `offsetX`, `offsetY` (a blur's `radius`) to a variable. A `spread` (raw, or bound through `tokens.spread`) on a text, or on a frame without both `clip: true` and a visible fill (a paint with opacity 0 or alpha 0 is none, even one bound to a variable), is accepted with a warning. Checked live: Figma never refuses it, but it draws a spread only on a frame that clips and has a visible fill (elsewhere on a frame it keeps it undrawn) and drops it on a text. A spread that comes from a linked effect style (`styles.effect`) is not checked. Effects are set after the node's fills, fill style and clip |
 | `opacity` (0–1), `clip: true` | as read; a frame without `clip` does not clip |
 | `text` | a TEXT's characters (with `runs`, leave it out: it is the runs joined; given, it must equal them) |
 | `font` | `{family, weight (the style name: "Semi Bold", "Bold Italic"), size (≥ 1), color, align, valign, lineHeight: {unit: "px" \| "percent", value} or {unit: "auto"}, letterSpacing: {unit: "px" \| "percent", value}, case, decoration, variationSettings: {wght: 560}}`; Inter Regular when absent. `align`: `left` \| `center` \| `right` \| `justified`; `valign`: `center` \| `bottom` (leave it out for top); `case`: `upper` \| `lower` \| `title` \| `small_caps` \| `small_caps_forced`; `decoration`: `underline` \| `strikethrough` (leave `case`/`decoration` out for none). `weightValue` (a number > 0) is read-export compatibility only: it follows `weight` and sets nothing. Italic is in `weight`, not `fontStyle` |
@@ -191,6 +194,8 @@ held to it): there Figma refuses a fourth, and the batch is put back.
 | `tokens` | a number variable per field: `itemSpacing`, `counterAxisSpacing`, `paddingTop`/`Right`/`Bottom`/`Left`, `topLeftRadius`/`topRightRadius`/`bottomRightRadius`/`bottomLeftRadius`, `width`, `height`, `minWidth`/`maxWidth`/`minHeight`/`maxHeight`, `strokeWeight`, `strokeTopWeight`/`Right`/`Bottom`/`Left`, `opacity`; and `fills` / `strokes` (colour variables, one per paint) |
 | `styles.text` on a TEXT | a text style; the `font` fields it sets are then accepted and not set (a warning) |
 | `styles.fill` / `styles.stroke` on a FRAME or TEXT | a paint style for its fills / its strokes: the style's paints replace the node's own `fills` / `strokes.colors` (which may stay beside it, and are not counted as raw) |
+| `styles.effect` on a FRAME or TEXT | an effect style for its shadows and blurs: the style's effects replace the node's own `effects` (which may stay beside it, and are not counted as raw) |
+| `effects[].tokens` | a colour variable for a shadow's `color`, a number variable for its `radius`, `spread`, `offsetX`, `offsetY` or a blur's `radius` |
 
 - Each name is exact (case-sensitive) or a key or id. A library variable is found by name; a library component or text
   style only by its key. An item from a library is imported when the batch applies — itself a write, run only after
@@ -305,7 +310,8 @@ instead of building a second one:
 
 - nodes are matched to last time's by `handle`, then by a name unique among siblings, then in order;
 - a matched node keeps its id and gets only the fields that differ from the spec sent last time, so a designer's hand
-  edit stays unless the new spec changes that field; a field the spec drops goes back to a fresh build's value;
+  edit stays unless the new spec changes that field; a field the spec drops goes back to a fresh build's value (effects
+  dropped: none; a paint or effect style dropped: the spec's own paints or effects, set again);
 - a node the spec adds is built, one it drops is removed, one whose type or component changed (or whose change cannot
   be made in place) is built anew in its place;
 - `page` and `section` must be absent or the result's (an update never moves it, nor makes a page or section for it); a key appears once per batch; if the result was deleted, a new one is
@@ -332,11 +338,17 @@ anything resolves, then builds the bound spec as if it had been written so:
   `font`). A node's one solid paint (or a text's `font.color`), or its one stroke colour, that NO variable equals binds
   to the one local paint style equal to it (`styles.fill` / `styles.stroke`): a variable always wins, and only a style
   of exactly one visible, normal-blend solid paint with no variable on it is a candidate (one with an image, gradient
-  or video paint, or several paints, never is). Not bound: sizes, opacity, stroke weights, pictures, a paint with its
-  own `opacity`, effects (a spec writes none), anything inside a copy or an instance — nor a variable or style a
+  or video paint, or several paints, never is). A node's `effects`, all of them in order, bind to the one local effect
+  style whose effects equal them (`styles.effect`); only a style whose every effect is a visible, normal-blend shadow or
+  a plain (not progressive) blur with no variable on it is a candidate. An effect style whose shadow colour is authored
+  in another colour space (Display P3, OKLCH, …) never is: Figma gives it projected into the document's profile, so
+  what it equals could change with the profile (a paint style is matched on that projection). A node whose effects name a variable
+  (`tokens`) is left as written. Not bound: sizes, opacity, stroke weights, pictures, a paint with its own `opacity`, an
+  effect's own values (to variables), anything inside a copy or an instance — nor a variable or style a
   `setVariable` / `setStyle` of the batch changes (or a variable aliasing one; and while the batch changes a variable,
-  no text style bound to one), nor a paint style a `createStyles` of the batch makes or changes.
-- **Equal.** A colour by its 8-bit RGBA (the read's hex), a number within 0.01. A variable's value is the one in its
+  no text style bound to one), nor a paint or effect style a `createStyles` of the batch makes or changes.
+- **Equal.** A colour by its 8-bit RGBA (the read's hex), a number within 0.01; an effect by its type, a shadow's colour,
+  offset, radius, spread (0 when left out) and `behindNode`, a blur's radius. A variable's value is the one in its
   collection's default mode, through its aliases (a broken or looping chain has none). A variable or style is named by
   its name when nothing else in the file or the batch has that name, else (the file's) by its id; one a create table
   earlier in the batch makes (`seedTokens`, `createVariables`, `createStyles`) must be new and made once. So the same
@@ -345,8 +357,10 @@ anything resolves, then builds the bound spec as if it had been written so:
 - **Several equal.** In order: drop a variable whose `scopes` leave the field out; keep those whose name has a word for
   the field (fill: bg, background, surface, fill; text: text, fg, foreground, content; stroke: border, stroke, outline,
   divider; spacing: space, spacing, gap, padding, inset, gutter; radius: radius, radii, round, corner) when any has; drop
-  one another candidate aliases (the semantic name over the primitive). Still several, or several text or paint styles: the
-  value stays raw and is listed in `bind.ambiguous` — never guessed.
+  one another candidate aliases (the semantic name over the primitive). Still several, or several text, paint or effect
+  styles: the value stays raw and is listed in `bind.ambiguous` — never guessed.
+- **Listed.** Each node bound to a paint or effect style is listed in `bind.styles` (`{path, field, style}`), in the dry
+  run a plugin answers and in the reply alike.
 - A keyed re-send binds the same way, so only a real change shows; the batch is one Undo step as any `createTree` is.
   A dry run a plugin answers carries the same `bind` counts on the step; with no plugin, binding is the file's to
   decide when the write applies.
@@ -392,11 +406,12 @@ rule for that field.
 |---|---|
 | `name`, `hidden` | `hidden: true` hides, `false` shows |
 | `opacity` | 0–1 |
-| `text`, `styles` | a TEXT's characters; `{text: style}`; `{fill: style}` / `{stroke: style}`: a paint style for the node's fills / strokes (set over the paints the patch sets) |
+| `text`, `styles` | a TEXT's characters; `{text: style}`; `{fill: style}` / `{stroke: style}`: a paint style for the node's fills / strokes (set over the paints the patch sets); `{effect: style}`: an effect style for its effects (set over the effects the patch sets) |
 | `runs` | a TEXT's characters in styled runs, as in a tree spec: the whole text is replaced (each run over the formatting of its first character as it is now, or over its text style — a run with a `font` sets its letter spacing, case and decoration whole; a link or list a run leaves out is cleared) |
 | `autoResize` | `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | replaces the paints (`[]` for none); paints as in a tree spec |
 | `strokes` | any of `colors`, `weight`, `weights`, `align` (as in a tree spec); only those change (`colors: []` removes them) |
+| `effects` | replaces the shadows and blurs (`[]` for none); effects as in a tree spec |
 | `radius` | a number, or any of `{tl, tr, br, bl}` |
 | `layout` | any tree-spec `layout` field but `width`/`height` (a size is `box`), only those change; `flexWrap: "nowrap"`, `alignContent: "auto"`, `reverseZ: false` turn them off; `{mode: "absolute"}` removes auto-layout |
 | `box` | `{w, h}` or either: a fixed size |
@@ -667,7 +682,8 @@ it as a frame of vectors, inside the frame (or the component) the node is in.
 
 ## What a write cannot set yet
 
-Refused by name, each with the reason: grid layout, effects on a node, an image's crop, rotation or filters (an image is a fill, above),
+Refused by name, each with the reason: grid layout, a shadow's blend mode, a progressive blur or another kind of
+effect (noise, texture, glass), an image's crop, rotation or filters (an image is a fill, above),
 a text bound to a variable (`textTokens`), a property bound to a variable (`propTokens`), rotation, blend modes,
 masks, vector geometry, prototype reactions inside a spec or a patch (`setReactions` sets them), a frame's overlay
 settings (read-only to plugins), annotations, SLOT component properties, and a variable's scopes or code

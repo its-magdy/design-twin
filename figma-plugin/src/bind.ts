@@ -2,7 +2,8 @@
 // "From an existing app to Figma" step 3). The matching itself is pure and lives in bridge/src/bind-values.ts; this module
 // gathers what it matches against — the file's local colour and number variables, each by its collection's default mode
 // (an alias followed through the file, a library variable it reaches included), their scopes, the file's local text
-// styles and its local paint styles of one solid paint (paintStyleTable), and what the create tables earlier in the batch make or change (creates.ts: their rows' default-mode values,
+// styles, its local paint styles of one solid paint (paintStyleTable) and its local effect styles a spec's effects can equal
+// (effectStyleTable), and what the create tables earlier in the batch make or change (creates.ts: their rows' default-mode values,
 // a new name only when nothing else is called that) — and runs it on each `bind: true` spec, BEFORE the batch's names
 // resolve (tree.ts resolveTreeOps) and before a keyed re-send compares the spec with its last one (keyed.ts), so a
 // re-send binds the same way and only a real change shows. A variable or style is named by its name whenever that name
@@ -13,10 +14,10 @@
 // It reads only, and it adds no Figma call to the build (binding uses the fields a spec could carry anyway), so the batch
 // stays one Undo step and all-or-nothing, as every createTree is.
 import type { WriteImpactStep, WriteOp } from "../../bridge/src/commands.ts";
-import { bindCounts, bindSpec, canonicalHex, textStyleEntry, type BindOutcome, type BindPaintStyle, type BindTable, type BindTextStyle, type BindVariable } from "../../bridge/src/bind-values.ts";
+import { bindCounts, bindSpec, canonicalHex, textStyleEntry, type BindEffectStyle, type BindOutcome, type BindPaintStyle, type BindTable, type BindTextStyle, type BindVariable } from "../../bridge/src/bind-values.ts";
 import { formatHex } from "../../bridge/src/hex-color.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
-import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
+import type { EffectSpec, TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import type { CreateResolution, CreateTarget } from "./creates";
 
 /** A `bind: true` createTree op's spec as it is built (bound), and what the binding did. */
@@ -249,24 +250,25 @@ async function bindTable(creates: CreateResolution | null, ops: readonly WriteOp
   }
   const out = (ref: string): string => { const n = named.get(ref); return n === undefined ? ref : n; };
   const paintStyles = await paintStyleTable(targets, editedStyles);
+  const effectStyles = await effectStyleTable(targets, editedStyles);
   const renamed = (e: BindVariable): BindVariable => (e.aliasOf === undefined ? { ...e, ref: out(e.ref) } : { ...e, ref: out(e.ref), aliasOf: out(e.aliasOf) });
   return {
     colors: [...colors.values()].map(renamed),
     numbers: [...numbers.values()].map(renamed),
     textStyles: [...styles.values()].map((s) => ({ ...s, ref: out(s.ref) })),
     paintStyles,
+    effectStyles,
   };
 }
 
 /**
- * The file's local paint styles a colour can bind to (#237): each made of exactly one visible, normal-blend SOLID paint
- * with no variable bound to it (a style with an image, gradient or video paint, or several paints, never equals a spec's
- * one colour for sure, and is left out). Left out too: a style the batch changes (a setStyle, a createStyles row for it),
- * and one named like an id or a key. A paint style the batch's create tables make is not offered. Named by its name when
- * that is its alone among the local paint styles (and no table makes another), else by its id.
+ * The file's local styles of one kind (`paint`, `effect`) a node can bind to, each with the ref the spec names it by, and
+ * the value `entry` reads off it (null: it can never equal a spec's, and is left out). The bookkeeping both kinds share:
+ * left out are a style the batch changes (a setStyle, a createStyles row for it) and one named like an id or a key; a
+ * style a create table of the batch makes is not offered. Named by its name when that is its alone among the local styles
+ * of its kind (and no table makes another), else by its id.
  */
-async function paintStyleTable(targets: readonly CreateTarget[], edited: ReadonlySet<string>): Promise<BindPaintStyle[]> {
-  const file = await figma.getLocalPaintStylesAsync();
+function styleCandidates<S extends BaseStyle, E>(file: readonly S[], kind: "paint" | "effect", targets: readonly CreateTarget[], edited: ReadonlySet<string>, entry: (st: S) => E | null): Array<{ ref: string; name: string; value: E }> {
   const inFile = new Map<string, number>();
   for (const st of file) inFile.set(st.name, (inFile.get(st.name) || 0) + 1);
   const planned = new Map<string, number>();
@@ -274,21 +276,82 @@ async function paintStyleTable(targets: readonly CreateTarget[], edited: Readonl
   for (const t of targets) {
     if (t.kind !== "styles") continue;
     for (const s of t.rows) {
-      if (s.row.kind !== "paint") continue;
+      if (s.row.kind !== kind) continue;
       if (s.existing) changed.add(s.existing.id);
       else planned.set(s.row.name, (planned.get(s.row.name) || 0) + 1);
     }
   }
-  const out: BindPaintStyle[] = [];
+  const out: Array<{ ref: string; name: string; value: E }> = [];
   for (const st of file) {
     if (readsAsRef(st.name, "S:") || changed.has(st.id) || edited.has(st.id) || edited.has(st.name) || edited.has(st.key)) continue;
+    const value = entry(st);
+    if (value === null) continue;
+    out.push({ ref: byName(st.name, "S:", inFile.get(st.name), planned.get(st.name)) ? st.name : st.id, name: st.name, value });
+  }
+  return out;
+}
+
+/**
+ * An effect style's shadow colour a spec's hex can equal for sure: one with no authored colour of its own (`sourceColor`, Plugin API
+ * 1.141), or one authored in sRGB whose channels are the ones Figma gives (8-bit). A colour authored in another space
+ * (Display P3, OKLCH, HSL, …) reaches the plugin projected into the document's profile, so what it equals can change
+ * with the profile: such a style is never a candidate. (Paint styles are not held to it: paintStyleTable.)
+ */
+function plainColor(c: RGB | RGBA): boolean {
+  const src = getF(c, "sourceColor");
+  if (src === undefined || src === null) return true;
+  if (typeof src !== "object" || getF(src, "space") !== "SRGB") return false;
+  const byte = (v: unknown): number | null => (typeof v === "number" ? Math.round(v * 255) : null);
+  return byte(getF(src, "r")) === byte(c.r) && byte(getF(src, "g")) === byte(c.g) && byte(getF(src, "b")) === byte(c.b);
+}
+
+/**
+ * The file's local paint styles a colour can bind to (#237): each made of exactly one visible, normal-blend SOLID paint
+ * with no variable bound to it — a style with an image, gradient or video paint, or several paints, never equals a
+ * spec's one colour for sure, and is left out (styleCandidates: the rest of who is left out, and how each is named). Its
+ * colour is matched as Figma gives it (projected into the document's profile), whatever space it was authored in, as
+ * paint styles always were (effect styles are stricter: plainColor).
+ */
+async function paintStyleTable(targets: readonly CreateTarget[], edited: ReadonlySet<string>): Promise<BindPaintStyle[]> {
+  return styleCandidates(await figma.getLocalPaintStylesAsync(), "paint", targets, edited, (st) => {
     const paints = st.paints;
     const p = paints.length === 1 ? paints[0] : undefined;
-    if (!p || p.type !== "SOLID" || p.visible === false || (p.blendMode !== undefined && p.blendMode !== "NORMAL")) continue;
-    if (p.boundVariables && p.boundVariables.color) continue;
-    const hex = hexOfRgba({ r: p.color.r, g: p.color.g, b: p.color.b, a: p.opacity === undefined ? 1 : p.opacity });
-    if (hex === null) continue;
-    out.push({ ref: byName(st.name, "S:", inFile.get(st.name), planned.get(st.name)) ? st.name : st.id, name: st.name, color: hex });
+    if (!p || p.type !== "SOLID" || p.visible === false || (p.blendMode !== undefined && p.blendMode !== "NORMAL")) return null;
+    if (p.boundVariables && p.boundVariables.color) return null;
+    return hexOfRgba({ r: p.color.r, g: p.color.g, b: p.color.b, a: p.opacity === undefined ? 1 : p.opacity });
+  }).map((c) => ({ ref: c.ref, name: c.name, color: c.value }));
+}
+
+/**
+ * The file's local effect styles a node's effects can bind to: each whose every effect a spec could write and compare
+ * exactly (specEffects), and which has at least one (styleCandidates: who else is left out, and how each is named).
+ */
+async function effectStyleTable(targets: readonly CreateTarget[], edited: ReadonlySet<string>): Promise<BindEffectStyle[]> {
+  return styleCandidates(await figma.getLocalEffectStylesAsync(), "effect", targets, edited, (st) => specEffects(st.effects))
+    .map((c) => ({ ref: c.ref, name: c.name, effects: c.value }));
+}
+/** A style's effects as a spec writes them, or null when they can never equal a spec's: none, or one that is hidden,
+ *  bound to a variable, blended, a progressive blur, of a kind a spec cannot write (noise, texture, glass, a shader), or
+ *  a shadow whose colour is authored in another colour space (plainColor). */
+function specEffects(list: ReadonlyArray<Effect>): EffectSpec[] | null {
+  if (!list.length) return null;
+  const out: EffectSpec[] = [];
+  for (const e of list) {
+    if (e.visible === false) return null;
+    const bv = getF(e, "boundVariables");
+    if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF(bv, k))) return null;
+    if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
+      if (e.blendMode !== undefined && e.blendMode !== "NORMAL") return null;
+      if (!plainColor(e.color)) return null;
+      const color = hexOfRgba(e.color);
+      if (color === null) return null;
+      const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === undefined ? 0 : e.spread };
+      out.push(e.type === "DROP_SHADOW" ? { type: "drop_shadow", ...base, ...(e.showShadowBehindNode === true ? { behindNode: true as const } : {}) } : { type: "inner_shadow", ...base });
+    } else if (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") {
+      const kind = getF(e, "blurType");
+      if (kind !== undefined && kind !== "NORMAL") return null;
+      out.push({ type: e.type === "LAYER_BLUR" ? "layer_blur" : "background_blur", radius: e.radius });
+    } else return null;
   }
   return out;
 }

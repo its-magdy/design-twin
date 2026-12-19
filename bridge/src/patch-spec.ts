@@ -16,8 +16,8 @@
 import type { RadiusCorners } from "./doc-types.ts";
 import { nearestNames, quoteList } from "./name-match.ts";
 import {
-  FADED_RUN, LAYOUT_RULES, NODE_RULES, NUMBER_TOKEN_FIELDS, SIDES, STYLE_RULES, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf,
-  propsCheck, ref, refuse, runFieldProblems, runProblems, runSummary, size, str, unit, type Check, type Rule, type TreeFill, type TreeRun,
+  FADED_RUN, LAYOUT_RULES, NODE_RULES, NUMBER_TOKEN_FIELDS, SIDES, STYLE_RULES, effectVariables, effectsCheck, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf,
+  propsCheck, rawEffects, ref, refuse, runFieldProblems, runProblems, runSummary, size, str, unit, type Check, type EffectSpec, type Rule, type TreeFill, type TreeRun,
 } from "./tree-spec.ts";
 
 /** The writable slice of `layout` a patch takes: the tree spec's, plus the values that turn a flag back off. */
@@ -54,10 +54,12 @@ export interface PatchSet {
   /** a text's characters in styled runs (the read's `runs`, tree-spec.ts TreeRun): its whole text is replaced by them */
   runs?: TreeRun[];
   /** a text's text style; the paint style its fills (`fill`) or strokes (`stroke`) take, over the paints `fills` /
-   *  `strokes.colors` set */
-  styles?: { text?: string; fill?: string; stroke?: string };
+   *  `strokes.colors` set; the effect style its effects take (`effect`), over the `effects` set */
+  styles?: { text?: string; fill?: string; stroke?: string; effect?: string };
   fills?: TreeFill[];
   strokes?: PatchStrokes;
+  /** the node's shadows and blurs, replacing the ones it has (`[]` removes them) */
+  effects?: EffectSpec[];
   radius?: number | RadiusCorners;
   layout?: PatchLayout;
   box?: { w?: number; h?: number };
@@ -114,6 +116,7 @@ export const PATCH_FIELDS: { readonly [K in PatchField]: Rule } = {
   radius: NODE_RULES.radius,
   fills: fillsCheck,
   strokes: (v) => { if (!isObj(v)) return "must be an object"; const bad = objOf(PATCH_STROKE_RULES)(v); return bad !== null ? bad : Object.keys(v).every((k) => v[k] === undefined) ? "is empty" : null; },
+  effects: effectsCheck,
   styles: objOf(STYLE_RULES),
   text: str,
   runs: NODE_RULES.runs,
@@ -144,7 +147,7 @@ const NOT_PATCHED: Readonly<Record<string, string>> = {
 const settableIn = (rules: Readonly<Record<string, Rule>>): string[] => Object.keys(rules).filter((k) => { const r = rules[k]; return r !== undefined && !isRefuse(r); });
 
 /** The design-system names a patch uses. */
-export interface PatchRefs { variables: string[]; textStyles: string[]; paintStyles: string[] }
+export interface PatchRefs { variables: string[]; textStyles: string[]; paintStyles: string[]; effectStyles: string[] }
 /** What a valid patch does, for the dry run and the reply. */
 export interface PatchSummary {
   /** the fields it sets, in PATCH_FIELDS order */
@@ -158,7 +161,7 @@ export interface PatchSummary {
 
 /** Every problem with a patch's `set` (each starting with `path`), and for a valid one what it sets. */
 export function checkPatch(set: unknown, path = "set"): { problems: string[]; summary: PatchSummary } {
-  const summary: PatchSummary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [] }, unbound: 0, warnings: [] };
+  const summary: PatchSummary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, warnings: [] };
   if (!isObj(set)) return { problems: [path + ": must be an object of the fields to change, e.g. {text: \"…\"}"], summary };
   const problems: string[] = [];
   const say = (m: string): void => { problems.push(path + ": " + m); };
@@ -220,7 +223,9 @@ export function checkPatch(set: unknown, path = "set"): { problems: string[]; su
     add(summary.refs.textStyles, set.styles.text);
     add(summary.refs.paintStyles, set.styles.fill);
     add(summary.refs.paintStyles, set.styles.stroke);
+    add(summary.refs.effectStyles, set.styles.effect);
   }
+  for (const name of effectVariables(set.effects)) add(summary.refs.variables, name);
   summary.unbound = unboundOf(set, t);
   if (Array.isArray(set.runs)) {
     // Over the patch's text style (or a run's own) a run's style-owned font fields set nothing, as in a tree spec. A
@@ -256,7 +261,7 @@ function unboundOf(set: Record<string, unknown>, t: Record<string, unknown>): nu
   const corners = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]] as const;
   if (typeof set.radius === "number") { if (!corners.every(([, f]) => has(f))) c++; }
   else if (isObj(set.radius)) for (const [k, f] of corners) if (set.radius[k] !== undefined && !has(f)) c++;
-  return c;
+  return c + rawEffects(set);
 }
 
 /** `set` is a patch checkPatch accepts. The plugin applies only a patch that passed this. */

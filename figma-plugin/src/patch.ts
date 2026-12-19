@@ -30,6 +30,7 @@ import { runDeps, solid } from "./tree";
 import { applyRuns, axisProblem, runFontName } from "./text-runs";
 import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
+import { boundEffect } from "./effect-of";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
@@ -52,6 +53,10 @@ export interface PatchTarget {
   /** a text whose fonts were not loaded up front (a variable edit earlier in the batch may change them): applyPatch loads
    *  them, live, before anything is set */
   fontsLater?: true;
+  /** a keyed update's clip as it was before the update set it (keyed.ts, just before this patch): put back first, before
+   *  the paints and the effects, as a shadow's spread depends on it (Figma draws one only on a frame that clips and has a
+   *  visible fill) */
+  clipWas?: boolean;
 }
 
 /** A node field by name: read as unknown and written through its setter. The fields a patch keeps and puts back are
@@ -106,6 +111,8 @@ function unfit(node: SceneNode, set: PatchSet): { kind: string[]; state: string[
   if (styles && styles.text !== undefined && node.type !== "TEXT") fixed("styles.text", "only on a TEXT node; " + what);
   if (styles && styles.fill !== undefined && !has(node, "setFillStyleIdAsync")) fixed("styles.fill", what + ", which has no fills");
   if (styles && styles.stroke !== undefined && !has(node, "setStrokeStyleIdAsync")) fixed("styles.stroke", what + ", which has no strokes");
+  if (styles && styles.effect !== undefined && !has(node, "setEffectStyleIdAsync")) fixed("styles.effect", what + ", which has no effects");
+  if (set.effects !== undefined && !has(node, "effects")) fixed("effects", what + ", which has no effects");
   if (set.props !== undefined && node.type !== "INSTANCE") fixed("props", "only on an INSTANCE node; " + what);
   if (set.fills !== undefined && !has(node, "fills")) fixed("fills", what + ", which has no fills");
   if (set.strokes !== undefined) {
@@ -340,7 +347,7 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
   }
   if (gone()) return null;
   if (misfits.length) return null;
-  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), components: new Map() }, bound, ...(swapsLater ? { swapsLater } : {}), ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
+  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), effectStyles: new Map(), components: new Map() }, bound, ...(swapsLater ? { swapsLater } : {}), ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------- keeping and putting back
@@ -537,15 +544,17 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
   };
 }
 
-/** A node's paint style link (fill or stroke) as it is now, put back after its paints: the style it had, or none ("",
- *  which detaches one the patch attached over paints equal to it, where putting the paints back would not). */
-function keepStyleLink(n: SceneNode, field: "fillStyleId" | "strokeStyleId"): ((check: () => void) => Promise<void>) | null {
+/** A node's paint or effect style link (fill, stroke, effect) as it is now, put back after its paints or effects: the
+ *  style it had, or none ("", which detaches one the patch attached over values equal to it, where putting the values
+ *  back would not). */
+function keepStyleLink(n: SceneNode, field: "fillStyleId" | "strokeStyleId" | "effectStyleId"): ((check: () => void) => Promise<void>) | null {
   const old = field in n ? getF(n, field) : undefined;
   if (typeof old !== "string") return null;
   return async (check) => {
     if (getF(n, field) === old) return;
     if (field === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(old);
     else if (field === "strokeStyleId" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(old);
+    else if (field === "effectStyleId" && "setEffectStyleIdAsync" in n) await n.setEffectStyleIdAsync(old);
     check();
   };
 }
@@ -626,7 +635,9 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   const links: Array<(check: () => void) => Promise<void>> = [];
   // A text's paints and paint-style links can differ from run to run even when the paints look the same: every change
   // to them is kept run by run.
-  const textRuns = n.type === "TEXT" && (set.text !== undefined || set.runs !== undefined || set.styles !== undefined || set.fills !== undefined || tok.fills !== undefined);
+  // (An effect style alone is the node's, not its characters': no run-by-run keeping for it.)
+  const textStyles = set.styles !== undefined && (set.styles.text !== undefined || set.styles.fill !== undefined || set.styles.stroke !== undefined);
+  const textRuns = n.type === "TEXT" && (set.text !== undefined || set.runs !== undefined || textStyles || set.fills !== undefined || tok.fills !== undefined);
   const notMixed = ([, v]: [string, unknown]): boolean => v !== figma.mixed;
   const paintStyle = (k: "fill" | "stroke"): boolean => set.styles !== undefined && set.styles[k] !== undefined;
   if ((set.fills !== undefined || tok.fills !== undefined || paintStyle("fill")) && !textRuns) {
@@ -640,6 +651,14 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
     const link = keepStyleLink(n, "strokeStyleId");
     if (link) links.push(link);
   }
+  // Effects (each with the variables bound to it), then the effect style they came from: both after the clip, the paints
+  // and their styles are back (a shadow's spread is drawn only on a frame that clips and has a visible fill).
+  const effects: Array<[string, unknown]> = [];
+  let effectLink: ((check: () => void) => Promise<void>) | null = null;
+  if ((set.effects !== undefined || (set.styles !== undefined && set.styles.effect !== undefined)) && "effects" in n) {
+    effects.push(...keep(n, ["effects"]));
+    effectLink = keepStyleLink(n, "effectStyleId");
+  }
   // A shape with one radius (a polygon, a star) has `cornerRadius` alone; a frame or rectangle has the four corners too
   // (`cornerRadius` is mixed when they differ).
   if (set.radius !== undefined || CORNER_PROPS.some((k) => tok[k] !== undefined)) plain.push(...keep(n, ["cornerRadius", ...CORNER_PROPS]).filter(notMixed));
@@ -648,14 +667,21 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   if (set.name !== undefined) plain.push(...keep(n, ["name"]));
   const geometry: readonly string[] = ["width", "height", ...LIMITS];
   for (const k of Object.keys(tok) as NumberTokenField[]) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0 && k in n) plain.push(...keep(n, [k]));
+  // A keyed update's clip first, as its own step (set before this patch, so its Change is put back after this one): a
+  // clip that cannot be put back is reported, and the fields below are still put back.
+  const clipWas = t.clipWas;
+  if (clipWas !== undefined && "clipsContent" in n) steps.push(() => { putBack(n, "clipsContent", clipWas); });
   steps.push(() => { for (const [k, v] of plain) putBack(n, k, v); });
   for (const link of links) steps.push(link);
-  // 6. the text, run by run
+  // 6. the text, run by run (its paints and paint-style links included)
   if (textRuns && n.type === "TEXT") {
     const text = await keepText(n, still);
     steps.push((check) => text(() => { check(); return true; }));
   }
-  // 7. the variables that were bound, bound again where a raw value above (or the patch) unbound them
+  // 7. the effects, then the effect style: after the clip, the paints and their styles (a text's run by run) are back
+  if (effects.length) steps.push(() => { for (const [k, v] of effects) putBack(n, k, v); });
+  if (effectLink) steps.push(effectLink);
+  // 8. the variables that were bound, bound again where a raw value above (or the patch) unbound them
   steps.push(() => {
     for (const [k, id] of before) {
       if (id === null || boundId(n, k) === id) continue;
@@ -793,6 +819,16 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
     if (!style) throw new Error("paint style '" + ref + "' was not resolved before the batch ran");
     if (k === "fill" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(style.id);
     else if (k === "stroke" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(style.id);
+    consent();
+  }
+  // Effects, each bound to its variables, after the paints and their styles (a shadow's spread is drawn only over a
+  // visible fill); an effect style over them (setting raw effects detaches one).
+  if (set.effects && "effects" in n) n.effects = set.effects.map((e) => boundEffect(e, t.refs.variables));
+  const effectRef = set.styles && set.styles.effect;
+  if (effectRef !== undefined && "setEffectStyleIdAsync" in n) {
+    const style = t.refs.effectStyles.get(effectRef);
+    if (!style) throw new Error("effect style '" + effectRef + "' was not resolved before the batch ran");
+    await n.setEffectStyleIdAsync(style.id);
     consent();
   }
   if (n.type === "TEXT") {

@@ -3221,8 +3221,58 @@ var STYLE_RULES = {
   text: ref,
   fill: ref,
   stroke: ref,
-  effect: refuse("effects cannot be written yet"),
+  effect: ref,
   grid: refuse("layout grids cannot be written yet")
+};
+var xy = (v) => isObj4(v) && isNum(v.x) && isNum(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
+var SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"];
+var effectTokens = (fields) => (v) => {
+  if (!isObj4(v)) return "must be an object of field \u2192 variable (" + fields.join(", ") + ")";
+  const keys = Object.keys(v).filter((k) => v[k] !== void 0);
+  if (!keys.length) return "is empty";
+  for (const k of keys) {
+    if (fields.indexOf(k) < 0) {
+      const near2 = nearestNames(k, fields);
+      return "." + k + ": not a field a variable binds to here" + (near2.length ? "; closest: " + quoteList(near2) : "");
+    }
+    if (typeof v[k] !== "string" || !String(v[k]).trim()) return "." + k + " must be a variable's name, key or id";
+  }
+  return null;
+};
+var SHADOW_RULES = {
+  type: oneOf("drop_shadow", "inner_shadow"),
+  color: hex,
+  offset: xy,
+  radius: nonNeg,
+  spread: num,
+  behindNode: (v) => v === true ? null : "must be true (omit it for false)",
+  blendMode: refuse("a shadow's blend mode cannot be written yet"),
+  tokens: effectTokens(SHADOW_TOKEN_FIELDS)
+};
+var BLUR_RULES = {
+  type: oneOf("layer_blur", "background_blur"),
+  radius: nonNeg,
+  blurType: refuse("a progressive blur cannot be written yet"),
+  startOffset: refuse("a progressive blur cannot be written yet"),
+  endOffset: refuse("a progressive blur cannot be written yet"),
+  startRadius: refuse("a progressive blur cannot be written yet"),
+  tokens: effectTokens(["radius"])
+};
+var effectsCheck = (v) => {
+  if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
+  for (const [i, e] of v.entries()) {
+    const at2 = "[" + i + "]";
+    if (!isObj4(e)) return at2 + " must be an effect object";
+    const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
+    const blur = e.type === "layer_blur" || e.type === "background_blur";
+    if (!shadow && !blur) return at2 + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
+    const bad = objectProblems(e, shadow ? SHADOW_RULES : BLUR_RULES, "")[0];
+    if (bad) return at2 + (bad.startsWith(".") ? "" : " ") + bad;
+    const need = shadow ? ["color", "offset", "radius"] : ["radius"];
+    for (const k of need) if (e[k] === void 0) return at2 + " is missing " + k;
+    if (e.behindNode !== void 0 && e.type !== "drop_shadow") return at2 + ".behindNode: only a drop_shadow shows behind its node";
+  }
+  return null;
 };
 var propsCheck = (v) => {
   if (!isObj4(v)) return "must be an object of property name \u2192 value";
@@ -3268,6 +3318,8 @@ var NODE_RULES = {
   props: propsCheck,
   tokens: objOf(TOKEN_RULES),
   styles: objOf(STYLE_RULES),
+  // Shadows and blurs, as an effect style takes them (`styles.effect` names one instead).
+  effects: effectsCheck,
   // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
   svg: (v) => svgProblem(v),
   svgFile: (v) => typeof v !== "string" || !v.trim() ? "must be the path of an .svg file in the project" : v.length > 1024 ? "is " + v.length + " characters, longer than a path (1024)" : /^\s*(data:|[a-z][a-z0-9+.-]*:\/\/)/i.test(v) ? "must be a path on disk, not a URL or data: URI" : /^\s*</.test(v) ? "is markup, not a path: give it as `svg`" : null,
@@ -3292,7 +3344,6 @@ var NODE_RULES = {
   pin: NOT_YET,
   fixedChildren: NOT_YET,
   strokesInLayout: trueOnly,
-  effects: NOT_YET,
   radiusFull: refuse("set `radius` to the size it should render at"),
   rotation: NOT_YET,
   flipped: NOT_YET,
@@ -3441,6 +3492,7 @@ function unboundOf(n, kind) {
       for (const [side, field2] of STROKE_SIDES) if (st.weights[side] !== void 0 && !has(field2)) c++;
     }
   }
+  c += rawEffects(n);
   const l = isObj4(n.layout) ? n.layout : null;
   if (l && l.display === "flex") {
     if (l.gap !== void 0 && !has("itemSpacing")) c++;
@@ -3456,6 +3508,37 @@ function unboundOf(n, kind) {
     for (const [k, f] of CORNERS2) if (n.radius[k] !== void 0 && !has(f)) c++;
   }
   return c;
+}
+function rawEffects(n) {
+  if (!Array.isArray(n.effects) || isObj4(n.styles) && n.styles.effect !== void 0) return 0;
+  return n.effects.filter((e) => isObj4(e) && e.tokens === void 0).length;
+}
+function effectVariables(effects) {
+  const out = [];
+  if (Array.isArray(effects)) {
+    for (const e of effects) if (isObj4(e) && isObj4(e.tokens)) {
+      for (const v of Object.values(e.tokens)) if (typeof v === "string" && out.indexOf(v) < 0) out.push(v);
+    }
+  }
+  return out;
+}
+function spreadWarning(n, kind) {
+  if (!Array.isArray(n.effects) || kind !== "FRAME" && kind !== "TEXT") return null;
+  const spreads = (e) => isObj4(e) && (isNum(e.spread) && e.spread !== 0 || isObj4(e.tokens) && e.tokens.spread !== void 0);
+  const at2 = n.effects.map((e, i) => spreads(e) ? i : -1).filter((i) => i >= 0);
+  if (!at2.length) return null;
+  const which = at2.map((i) => "`effects[" + i + "].spread`").join(", ");
+  if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
+  const t = isObj4(n.tokens) ? n.tokens : {};
+  const visible = (p) => {
+    if (!isObj4(p)) return false;
+    if (p.opacity === 0) return false;
+    const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
+    return !(c && c.a === 0);
+  };
+  const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
+  if (n.clip === true && filled) return null;
+  return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
 }
 var isFlex = (n) => isObj4(n.layout) && n.layout.display === "flex";
 function fontOf(font) {
@@ -3567,7 +3650,7 @@ function placeProblems(n, parentFlex, say, warn) {
 }
 function checkTreeWith(spec, patch) {
   const problems = [];
-  const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [], paintStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
+  const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
   const ex = expandTree(spec, MAX_TREE_NODES);
   if (ex.problems.length) return { problems: ex.problems, summary, expanded: null, labels: ex.labels };
   summary.warnings.push(...ex.warnings);
@@ -3637,6 +3720,7 @@ function checkTreeWith(spec, patch) {
       for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
       for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
       for (const t of r.summary.refs.paintStyles) addRef(summary.refs.paintStyles, t);
+      for (const t of r.summary.refs.effectStyles) addRef(summary.refs.effectStyles, t);
       summary.unbound += r.summary.unbound;
       summary.warnings.push(...r.summary.warnings);
     }
@@ -3745,6 +3829,10 @@ function checkTreeWith(spec, patch) {
     placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path8 + ": " + m));
     if (n.sizeLimits !== void 0 && !flex && parentFlex !== true) say("`sizeLimits` needs auto-layout on the node or its parent");
     if (kind === "FRAME" && n.strokesInLayout === true && !flex) summary.warnings.push(path8 + ": `strokesInLayout` has no effect without auto-layout on the frame, so it is not set");
+    if (kind !== null) {
+      const spread = spreadWarning(n, kind);
+      if (spread !== null) summary.warnings.push(path8 + ": " + spread);
+    }
     if (isObj4(n.layout) && n.layout.display === "flex") {
       const l = n.layout;
       const column = l.flexDirection === "column";
@@ -3809,6 +3897,8 @@ function checkTreeWith(spec, patch) {
       if (isObj4(n.styles)) {
         for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
       }
+      if (isObj4(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
+      for (const name of effectVariables(n.effects)) addRef(summary.refs.variables, name);
       if (Array.isArray(n.fills)) {
         for (const p of n.fills) if (isObj4(p) && isObj4(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
       }
@@ -3896,6 +3986,7 @@ var PATCH_FIELDS = {
     const bad = objOf(PATCH_STROKE_RULES)(v);
     return bad !== null ? bad : Object.keys(v).every((k) => v[k] === void 0) ? "is empty" : null;
   },
+  effects: effectsCheck,
   styles: objOf(STYLE_RULES),
   text: str,
   runs: NODE_RULES.runs,
@@ -3926,7 +4017,7 @@ var settableIn = (rules) => Object.keys(rules).filter((k) => {
   return r !== void 0 && !isRefuse(r);
 });
 function checkPatch(set, path8 = "set") {
-  const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [] }, unbound: 0, warnings: [] };
+  const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, warnings: [] };
   if (!isObj4(set)) return { problems: [path8 + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
   const problems = [];
   const say = (m) => {
@@ -3994,7 +4085,9 @@ function checkPatch(set, path8 = "set") {
     add(summary.refs.textStyles, set.styles.text);
     add(summary.refs.paintStyles, set.styles.fill);
     add(summary.refs.paintStyles, set.styles.stroke);
+    add(summary.refs.effectStyles, set.styles.effect);
   }
+  for (const name of effectVariables(set.effects)) add(summary.refs.variables, name);
   summary.unbound = unboundOf2(set, t);
   if (Array.isArray(set.runs)) {
     const r = runSummary(set.runs, void 0, isObj4(set.styles) && set.styles.text !== void 0);
@@ -4034,7 +4127,7 @@ function unboundOf2(set, t) {
   } else if (isObj4(set.radius)) {
     for (const [k, f] of corners) if (set.radius[k] !== void 0 && !has(f)) c++;
   }
-  return c;
+  return c + rawEffects(set);
 }
 
 // bridge/src/tree-check.ts
@@ -5463,7 +5556,7 @@ var USAGE = `usage:
       in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then
       ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's
       variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.
-      Shadows, gradients, pseudo-element content, transforms and filters are not written (the tree spec has no effects).
+      Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet).
       A capture over ${MAX_TREE_NODES} nodes is refused (exit 5): capture part of the page with --root <selector>.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser).
   ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug> [--width <px>]] [--url <url>] [--out design/capture]
@@ -6139,7 +6232,7 @@ ${USAGE}`);
     })),
     candidatesNote: 'a candidate is a part repeated with no component: send its specFile as figma_write {op:"createTree", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again',
     images: [...imageFiles],
-    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters: the tree spec has no effects",
+    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters: not captured (CSS shadows are not mapped to effects yet)",
     ops
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");

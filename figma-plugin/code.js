@@ -2028,8 +2028,58 @@
     text: ref,
     fill: ref,
     stroke: ref,
-    effect: refuse("effects cannot be written yet"),
+    effect: ref,
     grid: refuse("layout grids cannot be written yet")
+  };
+  var xy2 = (v) => isObj4(v) && isNum(v.x) && isNum(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
+  var SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"];
+  var effectTokens = (fields2) => (v) => {
+    if (!isObj4(v)) return "must be an object of field \u2192 variable (" + fields2.join(", ") + ")";
+    const keys = Object.keys(v).filter((k) => v[k] !== void 0);
+    if (!keys.length) return "is empty";
+    for (const k of keys) {
+      if (fields2.indexOf(k) < 0) {
+        const near4 = nearestNames(k, fields2);
+        return "." + k + ": not a field a variable binds to here" + (near4.length ? "; closest: " + quoteList(near4) : "");
+      }
+      if (typeof v[k] !== "string" || !String(v[k]).trim()) return "." + k + " must be a variable's name, key or id";
+    }
+    return null;
+  };
+  var SHADOW_RULES = {
+    type: oneOf("drop_shadow", "inner_shadow"),
+    color: hex,
+    offset: xy2,
+    radius: nonNeg,
+    spread: num,
+    behindNode: (v) => v === true ? null : "must be true (omit it for false)",
+    blendMode: refuse("a shadow's blend mode cannot be written yet"),
+    tokens: effectTokens(SHADOW_TOKEN_FIELDS)
+  };
+  var BLUR_RULES = {
+    type: oneOf("layer_blur", "background_blur"),
+    radius: nonNeg,
+    blurType: refuse("a progressive blur cannot be written yet"),
+    startOffset: refuse("a progressive blur cannot be written yet"),
+    endOffset: refuse("a progressive blur cannot be written yet"),
+    startRadius: refuse("a progressive blur cannot be written yet"),
+    tokens: effectTokens(["radius"])
+  };
+  var effectsCheck = (v) => {
+    if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
+    for (const [i, e] of v.entries()) {
+      const at3 = "[" + i + "]";
+      if (!isObj4(e)) return at3 + " must be an effect object";
+      const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
+      const blur = e.type === "layer_blur" || e.type === "background_blur";
+      if (!shadow && !blur) return at3 + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
+      const bad = objectProblems(e, shadow ? SHADOW_RULES : BLUR_RULES, "")[0];
+      if (bad) return at3 + (bad.startsWith(".") ? "" : " ") + bad;
+      const need = shadow ? ["color", "offset", "radius"] : ["radius"];
+      for (const k of need) if (e[k] === void 0) return at3 + " is missing " + k;
+      if (e.behindNode !== void 0 && e.type !== "drop_shadow") return at3 + ".behindNode: only a drop_shadow shows behind its node";
+    }
+    return null;
   };
   var propsCheck = (v) => {
     if (!isObj4(v)) return "must be an object of property name \u2192 value";
@@ -2075,6 +2125,8 @@
     props: propsCheck,
     tokens: objOf(TOKEN_RULES),
     styles: objOf(STYLE_RULES),
+    // Shadows and blurs, as an effect style takes them (`styles.effect` names one instead).
+    effects: effectsCheck,
     // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
     svg: (v) => svgProblem(v),
     svgFile: (v) => typeof v !== "string" || !v.trim() ? "must be the path of an .svg file in the project" : v.length > 1024 ? "is " + v.length + " characters, longer than a path (1024)" : /^\s*(data:|[a-z][a-z0-9+.-]*:\/\/)/i.test(v) ? "must be a path on disk, not a URL or data: URI" : /^\s*</.test(v) ? "is markup, not a path: give it as `svg`" : null,
@@ -2099,7 +2151,6 @@
     pin: NOT_YET,
     fixedChildren: NOT_YET,
     strokesInLayout: trueOnly,
-    effects: NOT_YET,
     radiusFull: refuse("set `radius` to the size it should render at"),
     rotation: NOT_YET,
     flipped: NOT_YET,
@@ -2248,6 +2299,7 @@
         for (const [side2, field] of STROKE_SIDES) if (st.weights[side2] !== void 0 && !has3(field)) c++;
       }
     }
+    c += rawEffects(n);
     const l = isObj4(n.layout) ? n.layout : null;
     if (l && l.display === "flex") {
       if (l.gap !== void 0 && !has3("itemSpacing")) c++;
@@ -2263,6 +2315,37 @@
       for (const [k, f] of CORNERS) if (n.radius[k] !== void 0 && !has3(f)) c++;
     }
     return c;
+  }
+  function rawEffects(n) {
+    if (!Array.isArray(n.effects) || isObj4(n.styles) && n.styles.effect !== void 0) return 0;
+    return n.effects.filter((e) => isObj4(e) && e.tokens === void 0).length;
+  }
+  function effectVariables(effects) {
+    const out = [];
+    if (Array.isArray(effects)) {
+      for (const e of effects) if (isObj4(e) && isObj4(e.tokens)) {
+        for (const v of Object.values(e.tokens)) if (typeof v === "string" && out.indexOf(v) < 0) out.push(v);
+      }
+    }
+    return out;
+  }
+  function spreadWarning(n, kind) {
+    if (!Array.isArray(n.effects) || kind !== "FRAME" && kind !== "TEXT") return null;
+    const spreads = (e) => isObj4(e) && (isNum(e.spread) && e.spread !== 0 || isObj4(e.tokens) && e.tokens.spread !== void 0);
+    const at3 = n.effects.map((e, i) => spreads(e) ? i : -1).filter((i) => i >= 0);
+    if (!at3.length) return null;
+    const which = at3.map((i) => "`effects[" + i + "].spread`").join(", ");
+    if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
+    const t = isObj4(n.tokens) ? n.tokens : {};
+    const visible = (p) => {
+      if (!isObj4(p)) return false;
+      if (p.opacity === 0) return false;
+      const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
+      return !(c && c.a === 0);
+    };
+    const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
+    if (n.clip === true && filled) return null;
+    return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
   }
   var isFlex = (n) => isObj4(n.layout) && n.layout.display === "flex";
   function fontOf(font) {
@@ -2374,7 +2457,7 @@
   }
   function checkTreeWith(spec, patch) {
     const problems = [];
-    const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [], paintStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
+    const summary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
     const ex = expandTree(spec, MAX_TREE_NODES);
     if (ex.problems.length) return { problems: ex.problems, summary, expanded: null, labels: ex.labels };
     summary.warnings.push(...ex.warnings);
@@ -2444,6 +2527,7 @@
         for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
         for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
         for (const t of r.summary.refs.paintStyles) addRef(summary.refs.paintStyles, t);
+        for (const t of r.summary.refs.effectStyles) addRef(summary.refs.effectStyles, t);
         summary.unbound += r.summary.unbound;
         summary.warnings.push(...r.summary.warnings);
       }
@@ -2552,6 +2636,10 @@
       placeProblems(n, parentFlex, say2, (m) => summary.warnings.push(path + ": " + m));
       if (n.sizeLimits !== void 0 && !flex && parentFlex !== true) say2("`sizeLimits` needs auto-layout on the node or its parent");
       if (kind === "FRAME" && n.strokesInLayout === true && !flex) summary.warnings.push(path + ": `strokesInLayout` has no effect without auto-layout on the frame, so it is not set");
+      if (kind !== null) {
+        const spread = spreadWarning(n, kind);
+        if (spread !== null) summary.warnings.push(path + ": " + spread);
+      }
       if (isObj4(n.layout) && n.layout.display === "flex") {
         const l = n.layout;
         const column = l.flexDirection === "column";
@@ -2616,6 +2704,8 @@
         if (isObj4(n.styles)) {
           for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
         }
+        if (isObj4(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
+        for (const name of effectVariables(n.effects)) addRef(summary.refs.variables, name);
         if (Array.isArray(n.fills)) {
           for (const p of n.fills) if (isObj4(p) && isObj4(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
         }
@@ -2706,13 +2796,14 @@
     if (spec.key !== void 0) parts.push("key '" + spec.key + "': when the file already holds this key's earlier result, that result is updated in place instead (same ids, only the fields that differ from the spec sent last time) and the reply lists only what changed");
     if (s.handles.length) parts.push("ids come back for " + quoteList(s.handles));
     if (s.fonts.length) parts.push("fonts " + quoteList(s.fonts.map((f) => f.family + " " + f.weight)));
-    const { components: components2, variables, textStyles, paintStyles } = s.refs;
+    const { components: components2, variables, textStyles, paintStyles, effectStyles } = s.refs;
     if (components2.length) parts.push("components " + quoteList(components2));
     if (variables.length) parts.push("variables " + quoteList(variables));
     if (textStyles.length) parts.push("text styles " + quoteList(textStyles));
     if (paintStyles.length) parts.push("paint styles " + quoteList(paintStyles));
+    if (effectStyles.length) parts.push("effect styles " + quoteList(effectStyles));
     if (s.unbound) parts.push(plural6(s.unbound, "raw value") + " left unbound");
-    const checked = (components2.length + variables.length + textStyles.length + paintStyles.length ? (p.section !== void 0 ? "the page, its section, fonts and names" : "the page, fonts and names") + " are checked against the file when applied (a library item is imported only then)" : (p.section !== void 0 ? "the page, its section and fonts" : "the page and fonts") + " are checked against the file when applied") + (s.clones ? "; so are the nodes copied and the layers their edits name" : "");
+    const checked = (components2.length + variables.length + textStyles.length + paintStyles.length + effectStyles.length ? (p.section !== void 0 ? "the page, its section, fonts and names" : "the page, fonts and names") + " are checked against the file when applied (a library item is imported only then)" : (p.section !== void 0 ? "the page, its section and fonts" : "the page and fonts") + " are checked against the file when applied") + (s.clones ? "; so are the nodes copied and the layers their edits name" : "");
     return parts.join("; ") + " \u2014 " + checked + ", and nothing lands unless all of it does";
   }
 
@@ -2781,6 +2872,7 @@
       const bad = objOf(PATCH_STROKE_RULES)(v);
       return bad !== null ? bad : Object.keys(v).every((k) => v[k] === void 0) ? "is empty" : null;
     },
+    effects: effectsCheck,
     styles: objOf(STYLE_RULES),
     text: str,
     runs: NODE_RULES.runs,
@@ -2811,7 +2903,7 @@
     return r !== void 0 && !isRefuse(r);
   });
   function checkPatch(set, path = "set") {
-    const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [] }, unbound: 0, warnings: [] };
+    const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, warnings: [] };
     if (!isObj4(set)) return { problems: [path + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
     const problems = [];
     const say2 = (m) => {
@@ -2879,7 +2971,9 @@
       add(summary.refs.textStyles, set.styles.text);
       add(summary.refs.paintStyles, set.styles.fill);
       add(summary.refs.paintStyles, set.styles.stroke);
+      add(summary.refs.effectStyles, set.styles.effect);
     }
+    for (const name of effectVariables(set.effects)) add(summary.refs.variables, name);
     summary.unbound = unboundOf2(set, t);
     if (Array.isArray(set.runs)) {
       const r = runSummary(set.runs, void 0, isObj4(set.styles) && set.styles.text !== void 0);
@@ -2919,7 +3013,7 @@
     } else if (isObj4(set.radius)) {
       for (const [k, f] of corners) if (set.radius[k] !== void 0 && !has3(f)) c++;
     }
-    return c;
+    return c + rawEffects(set);
   }
   function isPatchSet(v) {
     return checkPatch(v).problems.length === 0;
@@ -3065,7 +3159,6 @@
   }
 
   // ../bridge/src/source-spec.ts
-  var SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"];
   var TEXT_STYLE_TOKEN_FIELDS = ["fontFamily", "fontStyle", "fontWeight", "fontSize", "lineHeight", "letterSpacing", "paragraphSpacing", "paragraphIndent"];
   var TEXT_STYLE_TOKEN_TYPES = {
     fontFamily: "STRING",
@@ -3078,8 +3171,6 @@
     paragraphIndent: "FLOAT"
   };
   var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
-  var num2 = (v) => isNum2(v) ? null : "must be a number";
-  var xy2 = (v) => isObj4(v) && isNum2(v.x) && isNum2(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
   var length = (units, auto) => (v) => {
     if (!isObj4(v)) return "must be an object {unit, value}";
     if (auto && v.unit === "auto") return Object.keys(v).some((k) => k !== "unit" && v[k] !== void 0) ? '`{unit:"auto"}` takes no value' : null;
@@ -3088,54 +3179,6 @@
     if (extra.length) return "." + extra[0] + ": not a field of a length (it is {unit, value})";
     if (!isNum2(v.value)) return "is missing value (a number)";
     return auto && v.value < 0 ? "value must be \u2265 0" : null;
-  };
-  var effectTokens = (fields2) => (v) => {
-    if (!isObj4(v)) return "must be an object of field \u2192 variable (" + fields2.join(", ") + ")";
-    const keys = Object.keys(v).filter((k) => v[k] !== void 0);
-    if (!keys.length) return "is empty";
-    for (const k of keys) {
-      if (fields2.indexOf(k) < 0) {
-        const near4 = nearestNames(k, fields2);
-        return "." + k + ": not a field a variable binds to here" + (near4.length ? "; closest: " + quoteList(near4) : "");
-      }
-      if (typeof v[k] !== "string" || !String(v[k]).trim()) return "." + k + " must be a variable's name, key or id";
-    }
-    return null;
-  };
-  var SHADOW_RULES = {
-    type: oneOf("drop_shadow", "inner_shadow"),
-    color: hex,
-    offset: xy2,
-    radius: nonNeg,
-    spread: num2,
-    behindNode: (v) => v === true ? null : "must be true (omit it for false)",
-    blendMode: refuse("a shadow's blend mode cannot be written yet"),
-    tokens: effectTokens(SHADOW_TOKEN_FIELDS)
-  };
-  var BLUR_RULES = {
-    type: oneOf("layer_blur", "background_blur"),
-    radius: nonNeg,
-    blurType: refuse("a progressive blur cannot be written yet"),
-    startOffset: refuse("a progressive blur cannot be written yet"),
-    endOffset: refuse("a progressive blur cannot be written yet"),
-    startRadius: refuse("a progressive blur cannot be written yet"),
-    tokens: effectTokens(["radius"])
-  };
-  var effectsCheck = (v) => {
-    if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
-    for (const [i, e] of v.entries()) {
-      const at3 = "[" + i + "]";
-      if (!isObj4(e)) return at3 + " must be an effect object";
-      const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
-      const blur = e.type === "layer_blur" || e.type === "background_blur";
-      if (!shadow && !blur) return at3 + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
-      const bad = objectProblems(e, shadow ? SHADOW_RULES : BLUR_RULES, "")[0];
-      if (bad) return at3 + (bad.startsWith(".") ? "" : " ") + bad;
-      const need = shadow ? ["color", "offset", "radius"] : ["radius"];
-      for (const k of need) if (e[k] === void 0) return at3 + " is missing " + k;
-      if (e.behindNode !== void 0 && e.type !== "drop_shadow") return at3 + ".behindNode: only a drop_shadow shows behind its node";
-    }
-    return null;
   };
   var STYLE_FIELDS = {
     name: { rule: (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be a non-empty string", kind: null },
@@ -3856,7 +3899,7 @@
     if (badPlace !== null) return { ...base, invalid: badPlace };
     const { problems, summary, expanded } = checkTree(o.tree);
     if (problems.length || !expanded) return { ...base, invalid: problems.join("\n") };
-    const bind = o.bind === true ? "; `bind`: its raw colours, spacing, radii and text fonts are bound to the file's variables and text styles where exactly one equals them \u2014 decided by the file when it is applied (a dry run a plugin answers counts them)" : "";
+    const bind = o.bind === true ? "; `bind`: its raw colours, spacing, radii and text fonts are bound to the file's variables and text styles where exactly one equals them (a node's colour no variable equals, to its one equal paint style; its effects, to their one equal effect style) \u2014 decided by the file when it is applied (a dry run a plugin answers counts them)" : "";
     return { ...base, change: describeTree(expanded, o, summary) + bind, ...summary.warnings.length ? { warnings: summary.warnings } : {} };
   }
   function patchPreview(o, index, missing) {
@@ -7911,7 +7954,9 @@
     if (kind === "TEXT") {
       for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
       if (styleOf(a, "text") !== void 0 && styleOf(b, "text") === void 0) return "its text style was dropped";
-      if ((runsOf(a) || runsOf(b)) && ["styles", "fills", "tokens"].some((f) => changed.indexOf(f) >= 0)) return "the text style or paint of a text with runs changed";
+      const paintOrTextStyles = (s) => without(s.styles, ["effect"]);
+      const stylesChanged = changed.indexOf("styles") >= 0 && !same(paintOrTextStyles(a), paintOrTextStyles(b));
+      if ((runsOf(a) || runsOf(b)) && (stylesChanged || ["fills", "tokens"].some((f) => changed.indexOf(f) >= 0))) return "the text style or paint of a text with runs changed";
       if (changed.indexOf("strokes") >= 0 && a.strokes && a.strokes.align !== void 0 && !(b.strokes && b.strokes.align !== void 0)) return "its stroke alignment was dropped";
     }
     return null;
@@ -8025,9 +8070,15 @@
       if (bStroke !== void 0) styles.stroke = bStroke;
       touch("strokes");
     }
+    const bEffect = styleOf(b, "effect");
+    if (kind !== "INSTANCE" && kind !== "SVG" && (has3("effects") || bEffect !== styleOf(a, "effect"))) {
+      set.effects = b.effects ? b.effects : [];
+      if (bEffect !== void 0) styles.effect = bEffect;
+      touch("effects");
+    }
     if (Object.keys(styles).length) set.styles = styles;
     const dropped = (k) => kind !== "INSTANCE" && styleOf(a, k) !== void 0 && styleOf(b, k) === void 0;
-    if (set.styles || dropped("fill") || dropped("stroke")) touch("styles");
+    if (set.styles || dropped("fill") || dropped("stroke") || dropped("effect")) touch("styles");
     const numberChanged = NUMBER_TOKEN_FIELDS.filter((k) => at3[k] !== bt[k]);
     if (numberChanged.length) touch("tokens");
     for (const k of numberChanged) tokens[k] = bt[k] !== void 0 ? bt[k] : null;
@@ -8291,8 +8342,40 @@
     };
   }
 
+  // src/effect-of.ts
+  function effectOf(e) {
+    if (!("color" in e)) return { type: e.type === "layer_blur" ? "LAYER_BLUR" : "BACKGROUND_BLUR", blurType: "NORMAL", radius: e.radius, visible: true };
+    const c = parseHexColor(e.color);
+    const color = c ? { r: c.r, g: c.g, b: c.b, a: c.a === void 0 ? 1 : c.a } : { r: 0, g: 0, b: 0, a: 1 };
+    const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === void 0 ? 0 : e.spread, visible: true, blendMode: "NORMAL" };
+    return e.type === "drop_shadow" ? { type: "DROP_SHADOW", ...base, showShadowBehindNode: e.behindNode === true } : { type: "INNER_SHADOW", ...base };
+  }
+  function boundEffect(e, variables) {
+    let out = effectOf(e);
+    const tok = e.tokens || {};
+    for (const k of Object.keys(tok)) {
+      const ref2 = tok[k];
+      if (ref2 === void 0) continue;
+      const v = variables.get(ref2);
+      if (!v) throw new Error("variable '" + ref2 + "' was not resolved before the batch ran");
+      out = figma.variables.setBoundVariableForEffect(out, k, v);
+    }
+    return out;
+  }
+  function effectUses(index, op, at3, effects) {
+    const out = [];
+    (effects || []).forEach((e, i) => {
+      const et = e.tokens || {};
+      for (const k of Object.keys(et)) {
+        const ref2 = et[k];
+        if (typeof ref2 === "string") out.push({ index, op, path: at3 + ".effects[" + i + "].tokens." + k, kind: "variable", ref: ref2, type: k === "color" ? "COLOR" : "FLOAT" });
+      }
+    });
+    return out;
+  }
+
   // src/tree-refs.ts
-  var noRefs = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
+  var noRefs = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
   var isKey = (ref2) => /^[0-9a-f]{40}$/i.test(ref2);
   function usesOf(index, s, at3, out, labels) {
     const kind = nodeKind(s);
@@ -8314,6 +8397,7 @@
     if (kind === "TEXT" && s.styles && s.styles.text !== void 0) out.push({ index, op, path: path + ".styles.text", kind: "textStyle", ref: s.styles.text });
     if (kind === "TEXT" && s.runs) out.push(...runUses(index, op, path, s.runs));
     out.push(...paintStyleUses(index, op, path, s.styles));
+    out.push(...effectUses(index, op, path, s.effects));
     (s.fills || []).forEach((f, i) => {
       if (f.type !== "image" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" });
     });
@@ -8336,9 +8420,9 @@
   }
   function paintStyleUses(index, op, path, styles) {
     const out = [];
-    for (const k of ["fill", "stroke"]) {
+    for (const k of ["fill", "stroke", "effect"]) {
       const ref2 = styles && styles[k];
-      if (ref2 !== void 0) out.push({ index, op, path: path + ".styles." + k, kind: "paintStyle", ref: ref2 });
+      if (ref2 !== void 0) out.push({ index, op, path: path + ".styles." + k, kind: k === "effect" ? "effectStyle" : "paintStyle", ref: ref2 });
     }
     return out;
   }
@@ -8370,6 +8454,7 @@
     }
     if (set.styles && set.styles.text !== void 0) out.push({ index, op, path: "set.styles.text", kind: "textStyle", ref: set.styles.text });
     out.push(...paintStyleUses(index, op, "set", set.styles));
+    out.push(...effectUses(index, op, "set", set.effects));
     if (set.runs) out.push(...runUses(index, op, "set", set.runs));
     return out;
   }
@@ -8414,7 +8499,7 @@
     const bad = report.bad;
     const imported = [];
     for (const u of uses) {
-      const f = u.kind === "component" && (u.suggestion || u.swapDefault) ? await lookup(u.kind, (u.swapDefault ? "default" : "suggest") + "\0" + u.ref, () => file.swapDef(u.ref, u.swapDefault === true)) : u.kind === "component" ? await lookup(u.kind, u.ref, () => file.component(u.ref)) : u.kind === "variable" ? await lookup(u.kind, u.ref, () => file.variable(u.ref)) : await lookup(u.kind, u.ref, () => file.style(u.ref, u.kind === "paintStyle" ? "PAINT" : "TEXT"));
+      const f = u.kind === "component" && (u.suggestion || u.swapDefault) ? await lookup(u.kind, (u.swapDefault ? "default" : "suggest") + "\0" + u.ref, () => file.swapDef(u.ref, u.swapDefault === true)) : u.kind === "component" ? await lookup(u.kind, u.ref, () => file.component(u.ref)) : u.kind === "variable" ? await lookup(u.kind, u.ref, () => file.variable(u.ref)) : await lookup(u.kind, u.ref, () => file.style(u.ref, u.kind === "paintStyle" ? "PAINT" : u.kind === "effectStyle" ? "EFFECT" : "TEXT"));
       if ("error" in f) {
         bad(u, f.error);
         continue;
@@ -8515,7 +8600,7 @@
     };
   }
   function importFailed(u, e) {
-    const what = u.kind === "component" ? "component" : u.kind === "variable" ? "variable" : u.kind === "paintStyle" ? "paint style" : "text style";
+    const what = u.kind === "component" ? "component" : u.kind === "variable" ? "variable" : u.kind === "paintStyle" ? "paint style" : u.kind === "effectStyle" ? "effect style" : "text style";
     return "no " + what + " in this file or an enabled library has the key '" + u.ref + "'" + (e instanceof Error && e.message ? " (" + e.message + ")" : "");
   }
   var typeMismatch = (u, actual) => "variable '" + u.ref + "' holds a " + actual.toLowerCase() + ", and this field takes a " + (u.type || "").toLowerCase() + " variable";
@@ -8539,6 +8624,12 @@
       const st = item;
       if (st.type !== "PAINT") return "'" + u.ref + "' is a " + st.type.toLowerCase() + " style, not a paint style";
       refs2.paintStyles.set(u.ref, st);
+      return null;
+    }
+    if (u.kind === "effectStyle") {
+      const st = item;
+      if (st.type !== "EFFECT") return "'" + u.ref + "' is a " + st.type.toLowerCase() + " style, not an effect style";
+      refs2.effectStyles.set(u.ref, st);
       return null;
     }
     const c = item;
@@ -8685,6 +8776,7 @@
     let variables = null;
     let styles = null;
     let paints3 = null;
+    let effects = null;
     let library = null;
     const libraryTypes = /* @__PURE__ */ new Map();
     const allComponents = () => {
@@ -8805,14 +8897,17 @@
         return none("variable", ref2, near4, "in this file or an enabled library");
       },
       async style(ref2, type) {
-        const what = type === "TEXT" ? "text style" : "paint style";
+        const what = type === "TEXT" ? "text style" : type === "PAINT" ? "paint style" : "effect style";
         let locals;
         if (type === "TEXT") {
           if (!styles) styles = figma.getLocalTextStylesAsync();
           locals = await styles;
-        } else {
+        } else if (type === "PAINT") {
           if (!paints3) paints3 = figma.getLocalPaintStylesAsync();
           locals = await paints3;
+        } else {
+          if (!effects) effects = figma.getLocalEffectStylesAsync();
+          locals = await effects;
         }
         const exact = locals.filter((st) => st.id === ref2 || st.key === ref2);
         const first2 = exact[0];
@@ -9175,6 +9270,8 @@
     if (styles && styles.text !== void 0 && node.type !== "TEXT") fixed("styles.text", "only on a TEXT node; " + what);
     if (styles && styles.fill !== void 0 && !has(node, "setFillStyleIdAsync")) fixed("styles.fill", what + ", which has no fills");
     if (styles && styles.stroke !== void 0 && !has(node, "setStrokeStyleIdAsync")) fixed("styles.stroke", what + ", which has no strokes");
+    if (styles && styles.effect !== void 0 && !has(node, "setEffectStyleIdAsync")) fixed("styles.effect", what + ", which has no effects");
+    if (set.effects !== void 0 && !has(node, "effects")) fixed("effects", what + ", which has no effects");
     if (set.props !== void 0 && node.type !== "INSTANCE") fixed("props", "only on an INSTANCE node; " + what);
     if (set.fills !== void 0 && !has(node, "fills")) fixed("fills", what + ", which has no fills");
     if (set.strokes !== void 0) {
@@ -9422,7 +9519,7 @@
     }
     if (gone()) return null;
     if (misfits.length) return null;
-    return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...swapsLater ? { swapsLater } : {}, ...fontsLater && node.type === "TEXT" ? { fontsLater: true } : {} };
+    return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...swapsLater ? { swapsLater } : {}, ...fontsLater && node.type === "TEXT" ? { fontsLater: true } : {} };
   }
   function canonical3(v) {
     if (v === void 0) return "undefined";
@@ -9644,6 +9741,7 @@
       if (getF(n, field) === old) return;
       if (field === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(old);
       else if (field === "strokeStyleId" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(old);
+      else if (field === "effectStyleId" && "setEffectStyleIdAsync" in n) await n.setEffectStyleIdAsync(old);
       check();
     };
   }
@@ -9715,7 +9813,8 @@
     }
     const plain2 = [];
     const links = [];
-    const textRuns = n.type === "TEXT" && (set.text !== void 0 || set.runs !== void 0 || set.styles !== void 0 || set.fills !== void 0 || tok.fills !== void 0);
+    const textStyles = set.styles !== void 0 && (set.styles.text !== void 0 || set.styles.fill !== void 0 || set.styles.stroke !== void 0);
+    const textRuns = n.type === "TEXT" && (set.text !== void 0 || set.runs !== void 0 || textStyles || set.fills !== void 0 || tok.fills !== void 0);
     const notMixed = ([, v]) => v !== figma.mixed;
     const paintStyle = (k) => set.styles !== void 0 && set.styles[k] !== void 0;
     if ((set.fills !== void 0 || tok.fills !== void 0 || paintStyle("fill")) && !textRuns) {
@@ -9728,12 +9827,22 @@
       const link = keepStyleLink(n, "strokeStyleId");
       if (link) links.push(link);
     }
+    const effects = [];
+    let effectLink = null;
+    if ((set.effects !== void 0 || set.styles !== void 0 && set.styles.effect !== void 0) && "effects" in n) {
+      effects.push(...keep(n, ["effects"]));
+      effectLink = keepStyleLink(n, "effectStyleId");
+    }
     if (set.radius !== void 0 || CORNER_PROPS.some((k) => tok[k] !== void 0)) plain2.push(...keep(n, ["cornerRadius", ...CORNER_PROPS]).filter(notMixed));
     if (set.opacity !== void 0 || tok.opacity !== void 0) plain2.push(...keep(n, ["opacity"]));
     if (set.hidden !== void 0) plain2.push(...keep(n, ["visible"]));
     if (set.name !== void 0) plain2.push(...keep(n, ["name"]));
     const geometry = ["width", "height", ...LIMITS2];
     for (const k of Object.keys(tok)) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0 && k in n) plain2.push(...keep(n, [k]));
+    const clipWas = t.clipWas;
+    if (clipWas !== void 0 && "clipsContent" in n) steps2.push(() => {
+      putBack(n, "clipsContent", clipWas);
+    });
     steps2.push(() => {
       for (const [k, v] of plain2) putBack(n, k, v);
     });
@@ -9745,6 +9854,10 @@
         return true;
       }));
     }
+    if (effects.length) steps2.push(() => {
+      for (const [k, v] of effects) putBack(n, k, v);
+    });
+    if (effectLink) steps2.push(effectLink);
     steps2.push(() => {
       for (const [k, id] of before) {
         if (id === null || boundId(n, k) === id) continue;
@@ -9875,6 +9988,14 @@
       if (!style) throw new Error("paint style '" + ref2 + "' was not resolved before the batch ran");
       if (k === "fill" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(style.id);
       else if (k === "stroke" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(style.id);
+      consent2();
+    }
+    if (set.effects && "effects" in n) n.effects = set.effects.map((e) => boundEffect(e, t.refs.variables));
+    const effectRef = set.styles && set.styles.effect;
+    if (effectRef !== void 0 && "setEffectStyleIdAsync" in n) {
+      const style = t.refs.effectStyles.get(effectRef);
+      if (!style) throw new Error("effect style '" + effectRef + "' was not resolved before the batch ran");
+      await n.setEffectStyleIdAsync(style.id);
       consent2();
     }
     if (n.type === "TEXT") {
@@ -10670,12 +10791,23 @@
     const letterSpacing = s.letterSpacing.unit === "PERCENT" ? s.letterSpacing.value * s.size / 100 : s.letterSpacing.value;
     return { ref: ref2, name, family: s.family, style: s.style, size: s.size, lineHeight, letterSpacing, textCase: s.textCase.toLowerCase(), decoration: s.textDecoration.toLowerCase() };
   }
+  function sameEffect(a, b) {
+    if (a.type !== b.type || !near(a.radius, b.radius)) return false;
+    if (!("color" in a) || !("color" in b)) return !("color" in a) && !("color" in b);
+    const hex2 = canonicalHex(a.color);
+    return hex2 !== null && hex2 === canonicalHex(b.color) && near(a.offset.x, b.offset.x) && near(a.offset.y, b.offset.y) && near(a.spread === void 0 ? 0 : a.spread, b.spread === void 0 ? 0 : b.spread) && a.behindNode === true === (b.behindNode === true);
+  }
+  var sameEffects = (a, b) => a.length === b.length && a.every((e, i) => {
+    const f = b[i];
+    return f !== void 0 && sameEffect(e, f);
+  });
+  var effectWords = (fx) => fx.map((e) => "color" in e ? e.type + " " + String(canonicalHex(e.color)) + " " + e.offset.x + "," + e.offset.y + " " + e.radius + (e.spread ? " " + e.spread : "") : e.type + " " + e.radius).join(", ");
   var STYLE_SET_FIELDS = ["family", "weight", "weightValue", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"];
   var SIDES3 = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
   var CORNERS2 = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
   function bindSpec(spec, table) {
     const copy2 = JSON.parse(JSON.stringify(spec));
-    const outcome = { bound: 0, ambiguous: { count: 0, samples: [] } };
+    const outcome = { bound: 0, ambiguous: { count: 0, samples: [] }, styles: { count: 0, samples: [] } };
     const color = chooser(table.colors, (a, b) => a === b);
     const number = chooser(table.numbers, (a, b) => typeof a === "number" && typeof b === "number" && near(a, b));
     const unsure = (path, field, value, many) => {
@@ -10703,11 +10835,19 @@
       if (hits.length > 1) unsure(path, "styles." + k, hex2, hits);
       return null;
     };
-    const styleNode = (n, k, ref2) => {
+    const styleNode = (n, k, ref2, path, name, covers = 1) => {
       if (!n.styles) n.styles = {};
       n.styles[k] = ref2;
-      outcome.bound++;
+      outcome.bound += covers;
+      outcome.styles.count++;
+      if (outcome.styles.samples.length < AMBIGUOUS_SAMPLES) outcome.styles.samples.push({ path, field: k === "fill" ? "styles.fill" : k === "stroke" ? "styles.stroke" : "styles.effect", style: name });
     };
+    const paintStyleNode = (n, hex2, path, k) => {
+      const ref2 = paintStyle(hex2, path, k);
+      const st = ref2 === null ? void 0 : paintStyles.find((x) => x.ref === ref2);
+      if (ref2 !== null && st) styleNode(n, k, ref2, path, st.name);
+    };
+    const effectStyles = table.effectStyles || [];
     const paintStyled = (n, k) => !!n.styles && n.styles[k] !== void 0;
     const tokensOf = (n) => {
       if (!n.tokens) n.tokens = {};
@@ -10723,10 +10863,7 @@
         const hex2 = canonicalHex(p.color);
         if (hex2 === null) return;
         const ref2 = choose(color, hex2, kind === "TEXT" ? "text" : "fill", path, "fills[" + i + "]");
-        if (ref2 === false && fills.length === 1) {
-          const st2 = paintStyle(hex2, path, "fill");
-          if (st2 !== null) styleNode(n, "fill", st2);
-        }
+        if (ref2 === false && fills.length === 1) paintStyleNode(n, hex2, path, "fill");
         if (typeof ref2 !== "string") return;
         p.tokens = { color: ref2 };
         outcome.bound++;
@@ -10739,10 +10876,7 @@
           if (typeof ref2 === "string") {
             tokensOf(n).fills = ref2;
             outcome.bound++;
-          } else if (ref2 === false && hex2 !== null) {
-            const st2 = paintStyle(hex2, path, "fill");
-            if (st2 !== null) styleNode(n, "fill", st2);
-          }
+          } else if (ref2 === false && hex2 !== null) paintStyleNode(n, hex2, path, "fill");
         }
         if (!(n.styles && n.styles.text !== void 0)) {
           const want = textFont(isObj11(font) ? font : {});
@@ -10766,10 +10900,7 @@
         for (const [i, c] of st.colors.entries()) {
           const hex2 = canonicalHex(c);
           const ref2 = hex2 === null ? null : choose(color, hex2, "stroke", path, "strokes.colors[" + i + "]");
-          if (ref2 === false && hex2 !== null && st.colors.length === 1) {
-            const style = paintStyle(hex2, path, "stroke");
-            if (style !== null) styleNode(n, "stroke", style);
-          }
+          if (ref2 === false && hex2 !== null && st.colors.length === 1) paintStyleNode(n, hex2, path, "stroke");
           if (typeof ref2 !== "string") break;
           refs2.push(ref2);
         }
@@ -10778,6 +10909,13 @@
           tokensOf(n).strokes = refs2.length === 1 && only !== void 0 ? only : refs2;
           outcome.bound += refs2.length;
         }
+      }
+      const fx = n.effects;
+      if (fx && fx.length && !(n.styles && n.styles.effect !== void 0) && fx.every((e) => e.tokens === void 0)) {
+        const hits = effectStyles.filter((s) => sameEffects(s.effects, fx));
+        const one = hits[0];
+        if (hits.length === 1 && one) styleNode(n, "effect", one.ref, path, one.name, fx.length);
+        else if (hits.length > 1) unsure(path, "styles.effect", effectWords(fx), hits);
       }
       if (kind === "FRAME") {
         const l = n.layout;
@@ -10836,6 +10974,7 @@
   function bindCounts(outcome, instanced, unbound) {
     const out = { bound: outcome.bound, instanced, unbound };
     if (outcome.ambiguous.count) out.ambiguous = { count: outcome.ambiguous.count, samples: outcome.ambiguous.samples };
+    if (outcome.styles.count) out.styles = { count: outcome.styles.count, samples: outcome.styles.samples };
     return out;
   }
 
@@ -11745,10 +11884,10 @@
     return out;
   }
   function newMade(refs2, clones) {
-    return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], painted: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
+    return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], painted: [], effected: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
   }
-  var START = { styled: 0, painted: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
-  var madeFrom = (made2) => ({ styled: made2.styled.length, painted: made2.painted.length, rich: made2.rich.length, patches: made2.patches.length, pairs: made2.pairs.length, layers: made2.layers.length, strays: made2.strays.length });
+  var START = { styled: 0, painted: 0, effected: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
+  var madeFrom = (made2) => ({ styled: made2.styled.length, painted: made2.painted.length, effected: made2.effected.length, rich: made2.rich.length, patches: made2.patches.length, pairs: made2.pairs.length, layers: made2.layers.length, strays: made2.strays.length });
   function checkMade(made2, from = START) {
     for (const [n] of made2.pairs.slice(from.pairs)) stillInDocument(n);
     for (const p of made2.patches.slice(from.patches)) stillInDocument(p.node);
@@ -11764,6 +11903,14 @@
       if (k === "fill") await n.setFillStyleIdAsync(style.id);
       else await n.setStrokeStyleIdAsync(style.id);
       consent2();
+    }
+    for (const [n, effects, style] of made2.effected.slice(from.effected)) {
+      stillInDocument(n);
+      if (effects) n.effects = effects.map((e) => boundEffect(e, made2.refs.variables));
+      if (style) {
+        await n.setEffectStyleIdAsync(style.id);
+        consent2();
+      }
     }
     for (const [text, spec, style] of made2.rich.slice(from.rich)) {
       const runs = runsOf(spec);
@@ -11932,6 +12079,12 @@
       const style = made2.refs.paintStyles.get(ref2);
       if (!style) throw new Error("paint style '" + ref2 + "' was not resolved before the batch ran");
       made2.painted.push([n, k, style]);
+    }
+    if (n.type !== "INSTANCE") {
+      const ref2 = s.styles && s.styles.effect;
+      const style = ref2 === void 0 ? null : made2.refs.effectStyles.get(ref2);
+      if (ref2 !== void 0 && !style) throw new Error("effect style '" + ref2 + "' was not resolved before the batch ran");
+      if (s.effects || style) made2.effected.push([n, s.effects || null, style || null]);
     }
     if (s.handle) made2.handles.set(s.handle, n.id);
     if (parent) place(n, s, parent);
@@ -12659,13 +12812,7 @@
       const ref2 = tok[k];
       if (typeof ref2 === "string") out.push({ index, op, path: at3 + ".tokens." + k, kind: "variable", ref: ref2, type: TEXT_STYLE_TOKEN_TYPES[k] });
     }
-    (set.effects || []).forEach((e, i) => {
-      const et = e.tokens || {};
-      for (const k of Object.keys(et)) {
-        const ref2 = et[k];
-        if (typeof ref2 === "string") out.push({ index, op, path: at3 + ".effects[" + i + "].tokens." + k, kind: "variable", ref: ref2, type: k === "color" ? "COLOR" : "FLOAT" });
-      }
-    });
+    out.push(...effectUses(index, op, at3, set.effects));
     return out;
   }
   function fontAfter(now, set) {
@@ -12676,7 +12823,7 @@
     const styles = /* @__PURE__ */ new Map();
     const problems = [];
     const uses = [];
-    const empty = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
+    const empty = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
     const loaded3 = /* @__PURE__ */ new Map();
     const loadFont = (f) => {
       const key = f.family + "|" + f.style;
@@ -12871,27 +13018,8 @@
   var LINE_UNIT = { px: "PIXELS", percent: "PERCENT" };
   var CASES = { original: "ORIGINAL", upper: "UPPER", lower: "LOWER", title: "TITLE", small_caps: "SMALL_CAPS", small_caps_forced: "SMALL_CAPS_FORCED" };
   var DECORATIONS = { none: "NONE", underline: "UNDERLINE", strikethrough: "STRIKETHROUGH" };
-  function effectOf(e) {
-    if (!("color" in e)) return { type: e.type === "layer_blur" ? "LAYER_BLUR" : "BACKGROUND_BLUR", blurType: "NORMAL", radius: e.radius, visible: true };
-    const c = parseHexColor(e.color);
-    const color = c ? { r: c.r, g: c.g, b: c.b, a: c.a === void 0 ? 1 : c.a } : { r: 0, g: 0, b: 0, a: 1 };
-    const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === void 0 ? 0 : e.spread, visible: true, blendMode: "NORMAL" };
-    return e.type === "drop_shadow" ? { type: "DROP_SHADOW", ...base, showShadowBehindNode: e.behindNode === true } : { type: "INNER_SHADOW", ...base };
-  }
   function styleSnapshot(st) {
     return JSON.stringify([keepStyle(st), st.type === "TEXT" ? st.boundVariables || {} : null]);
-  }
-  function boundEffect(e, refs2) {
-    let out = effectOf(e);
-    const tok = e.tokens || {};
-    for (const k of Object.keys(tok)) {
-      const ref2 = tok[k];
-      if (ref2 === void 0) continue;
-      const v = refs2.variables.get(ref2);
-      if (!v) throw new Error("variable '" + ref2 + "' was not resolved before the batch ran");
-      out = figma.variables.setBoundVariableForEffect(out, k, v);
-    }
-    return out;
   }
   function keepStyle(st) {
     const out = { name: st.name, description: st.description };
@@ -12961,7 +13089,7 @@
         const again = boundOpacityAgain(wanted2, st.paints);
         if (again) st.paints = again;
       }
-      if (st.type === "EFFECT" && set.effects) st.effects = set.effects.map((e) => boundEffect(e, t.refs));
+      if (st.type === "EFFECT" && set.effects) st.effects = set.effects.map((e) => boundEffect(e, t.refs.variables));
       if (st.type === "TEXT") {
         if (set.font !== void 0 || set.weight !== void 0) st.fontName = fontAfter(st.fontName, set);
         if (set.size !== void 0) st.fontSize = set.size;
@@ -13561,7 +13689,8 @@
   var ALIGN_SELF = { min: "MIN", center: "CENTER", max: "MAX", stretch: "STRETCH" };
   var LIMITS = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
   var PLACE_FIELDS = ["absolute", "grow", "alignSelf"];
-  var AFTER_FIELDS = ["clip", "sizeLimits", "strokesInLayout", "x", "y"];
+  var BEFORE_FIELDS = [...PLACE_FIELDS, "clip"];
+  var AFTER_FIELDS = ["sizeLimits", "strokesInLayout", "x", "y"];
   function boundTo(n, k) {
     const bv = "boundVariables" in n ? n.boundVariables : void 0;
     const a = isObj12(bv) ? bv[k] : void 0;
@@ -13580,7 +13709,7 @@
       what: "the place, clipping or size limits of " + label5(n),
       on: n,
       async restore(allowed2) {
-        for (const [k, v] of kept.slice().reverse()) Reflect.set(n, k, v);
+        for (const [k, v] of kept.slice().reverse()) if (k !== "clipsContent" || Reflect.get(n, k) !== v) Reflect.set(n, k, v);
         if (size2) {
           if ((n.width !== size2.w || n.height !== size2.h) && "resize" in n) n.resize(size2.w, size2.h);
           for (const [k, v] of size2.sizing) if (v !== void 0 && Reflect.get(n, k) !== v) Reflect.set(n, k, v);
@@ -13692,9 +13821,10 @@
     for (const [i, up] of plan.updates.entries()) {
       const p = u.patches.get(i);
       stillInDocument(up.ref);
+      if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
       if (up.extras.length) {
         consent2();
-        applyExtras(up.ref, up.spec, up.extras, PLACE_FIELDS, t.refs.variables, changes);
+        applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes);
       }
       if (p) {
         consent2();
@@ -14305,16 +14435,17 @@
       return n === void 0 ? ref2 : n;
     };
     const paintStyles = await paintStyleTable(targets, editedStyles);
+    const effectStyles = await effectStyleTable(targets, editedStyles);
     const renamed = (e) => e.aliasOf === void 0 ? { ...e, ref: out(e.ref) } : { ...e, ref: out(e.ref), aliasOf: out(e.aliasOf) };
     return {
       colors: [...colors.values()].map(renamed),
       numbers: [...numbers.values()].map(renamed),
       textStyles: [...styles.values()].map((s) => ({ ...s, ref: out(s.ref) })),
-      paintStyles
+      paintStyles,
+      effectStyles
     };
   }
-  async function paintStyleTable(targets, edited) {
-    const file = await figma.getLocalPaintStylesAsync();
+  function styleCandidates(file, kind, targets, edited, entry) {
     const inFile = /* @__PURE__ */ new Map();
     for (const st of file) inFile.set(st.name, (inFile.get(st.name) || 0) + 1);
     const planned = /* @__PURE__ */ new Map();
@@ -14322,7 +14453,7 @@
     for (const t of targets) {
       if (t.kind !== "styles") continue;
       for (const s of t.rows) {
-        if (s.row.kind !== "paint") continue;
+        if (s.row.kind !== kind) continue;
         if (s.existing) changed.add(s.existing.id);
         else planned.set(s.row.name, (planned.get(s.row.name) || 0) + 1);
       }
@@ -14330,13 +14461,50 @@
     const out = [];
     for (const st of file) {
       if (readsAsRef(st.name, "S:") || changed.has(st.id) || edited.has(st.id) || edited.has(st.name) || edited.has(st.key)) continue;
+      const value = entry(st);
+      if (value === null) continue;
+      out.push({ ref: byName(st.name, "S:", inFile.get(st.name), planned.get(st.name)) ? st.name : st.id, name: st.name, value });
+    }
+    return out;
+  }
+  function plainColor(c) {
+    const src = getF3(c, "sourceColor");
+    if (src === void 0 || src === null) return true;
+    if (typeof src !== "object" || getF3(src, "space") !== "SRGB") return false;
+    const byte = (v) => typeof v === "number" ? Math.round(v * 255) : null;
+    return byte(getF3(src, "r")) === byte(c.r) && byte(getF3(src, "g")) === byte(c.g) && byte(getF3(src, "b")) === byte(c.b);
+  }
+  async function paintStyleTable(targets, edited) {
+    return styleCandidates(await figma.getLocalPaintStylesAsync(), "paint", targets, edited, (st) => {
       const paints3 = st.paints;
       const p = paints3.length === 1 ? paints3[0] : void 0;
-      if (!p || p.type !== "SOLID" || p.visible === false || p.blendMode !== void 0 && p.blendMode !== "NORMAL") continue;
-      if (p.boundVariables && p.boundVariables.color) continue;
-      const hex2 = hexOfRgba({ r: p.color.r, g: p.color.g, b: p.color.b, a: p.opacity === void 0 ? 1 : p.opacity });
-      if (hex2 === null) continue;
-      out.push({ ref: byName(st.name, "S:", inFile.get(st.name), planned.get(st.name)) ? st.name : st.id, name: st.name, color: hex2 });
+      if (!p || p.type !== "SOLID" || p.visible === false || p.blendMode !== void 0 && p.blendMode !== "NORMAL") return null;
+      if (p.boundVariables && p.boundVariables.color) return null;
+      return hexOfRgba({ r: p.color.r, g: p.color.g, b: p.color.b, a: p.opacity === void 0 ? 1 : p.opacity });
+    }).map((c) => ({ ref: c.ref, name: c.name, color: c.value }));
+  }
+  async function effectStyleTable(targets, edited) {
+    return styleCandidates(await figma.getLocalEffectStylesAsync(), "effect", targets, edited, (st) => specEffects(st.effects)).map((c) => ({ ref: c.ref, name: c.name, effects: c.value }));
+  }
+  function specEffects(list) {
+    if (!list.length) return null;
+    const out = [];
+    for (const e of list) {
+      if (e.visible === false) return null;
+      const bv = getF3(e, "boundVariables");
+      if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF3(bv, k))) return null;
+      if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
+        if (e.blendMode !== void 0 && e.blendMode !== "NORMAL") return null;
+        if (!plainColor(e.color)) return null;
+        const color = hexOfRgba(e.color);
+        if (color === null) return null;
+        const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === void 0 ? 0 : e.spread };
+        out.push(e.type === "DROP_SHADOW" ? { type: "drop_shadow", ...base, ...e.showShadowBehindNode === true ? { behindNode: true } : {} } : { type: "inner_shadow", ...base });
+      } else if (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") {
+        const kind = getF3(e, "blurType");
+        if (kind !== void 0 && kind !== "NORMAL") return null;
+        out.push({ type: e.type === "LAYER_BLUR" ? "layer_blur" : "background_blur", radius: e.radius });
+      } else return null;
     }
     return out;
   }
@@ -14652,7 +14820,7 @@
     const targets = /* @__PURE__ */ new Map();
     const problems = [];
     const plan = { variables: [], styles: [] };
-    const empty = { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() };
+    const empty = { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() };
     const none = { targets, problems, plan, imports: async () => ({ problems: [], revoked: false }), importCount: 0, refs: empty };
     if (!ops.some(isCreateOp)) return none;
     const firstOther = ops.findIndex((o) => !isCreateOp(o));
@@ -15162,7 +15330,7 @@
         variables.set(ref2, v);
       }
       const before = s.existing ? comparableStyle(st) : "";
-      const target = { style: st, set: s.row.set, refs: { instances: /* @__PURE__ */ new Map(), variables, textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, font: null, bound: s.bound };
+      const target = { style: st, set: s.row.set, refs: { instances: /* @__PURE__ */ new Map(), variables, textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, font: null, bound: s.bound };
       edits.push(await applyStyle(target, consent2));
       outcome.push([st.id, !s.existing ? "created" : comparableStyle(st) === before ? "unchanged" : "updated"]);
     }

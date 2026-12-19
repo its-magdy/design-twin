@@ -182,15 +182,18 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
     if (styleOf(a, "text") !== undefined && styleOf(b, "text") === undefined) return "its text style was dropped";
     // A text with runs: a patch of its whole style or paints would wipe the runs' own formatting (a text style or a paint
     // set on the node is every character's), so it is built anew with them.
-    if ((runsOf(a) || runsOf(b)) && ["styles", "fills", "tokens"].some((f) => changed.indexOf(f) >= 0)) return "the text style or paint of a text with runs changed";
+    // (An effect style is the node's alone: a change of it alone is patched.)
+    const paintOrTextStyles = (s: TreeNodeSpec): Record<string, unknown> | undefined => without(s.styles, ["effect"]);
+    const stylesChanged = changed.indexOf("styles") >= 0 && !same(paintOrTextStyles(a), paintOrTextStyles(b));
+    if ((runsOf(a) || runsOf(b)) && (stylesChanged || ["fills", "tokens"].some((f) => changed.indexOf(f) >= 0))) return "the text style or paint of a text with runs changed";
     if (changed.indexOf("strokes") >= 0 && a.strokes && a.strokes.align !== undefined && !(b.strokes && b.strokes.align !== undefined)) return "its stroke alignment was dropped";
   }
   return null;
 }
 
 const SIDES = ["top", "right", "bottom", "left"] as const;
-/** The text style (`text`) or paint style (`fill`, `stroke`) a node's spec names. */
-const styleOf = (s: TreeNodeSpec, k: "text" | "fill" | "stroke"): string | undefined => (s.styles ? s.styles[k] : undefined);
+/** The text style (`text`), paint style (`fill`, `stroke`) or effect style (`effect`) a node's spec names. */
+const styleOf = (s: TreeNodeSpec, k: "text" | "fill" | "stroke" | "effect"): string | undefined => (s.styles ? s.styles[k] : undefined);
 
 /** The patch and the direct fields that bring a kept node from `a` to `b`, for the fields in `changed`. */
 function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: readonly string[]): { set: PatchSet; extras: ExtraField[]; fields: string[] } {
@@ -290,11 +293,19 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
     if (bStroke !== undefined) styles.stroke = bStroke;
     touch("strokes");
   }
+  // Effects: the shadows and blurs, then the effect style over them (`styles.effect`), as paints and their paint style: a
+  // new or dropped style sets the effects too (raw effects detach a style); effects the new spec drops go back to none.
+  const bEffect = styleOf(b, "effect");
+  if (kind !== "INSTANCE" && kind !== "SVG" && (has("effects") || bEffect !== styleOf(a, "effect"))) {
+    set.effects = b.effects ? b.effects : [];
+    if (bEffect !== undefined) styles.effect = bEffect;
+    touch("effects");
+  }
   if (Object.keys(styles).length) set.styles = styles;
-  // A paint style the new spec drops comes off with the raw paints set above (the patch names no style for it), but the
-  // link changed all the same: `styles` is listed with them.
-  const dropped = (k: "fill" | "stroke"): boolean => kind !== "INSTANCE" && styleOf(a, k) !== undefined && styleOf(b, k) === undefined;
-  if (set.styles || dropped("fill") || dropped("stroke")) touch("styles");
+  // A paint or effect style the new spec drops comes off with the raw paints or effects set above (the patch names no
+  // style for it), but the link changed all the same: `styles` is listed with them.
+  const dropped = (k: "fill" | "stroke" | "effect"): boolean => kind !== "INSTANCE" && styleOf(a, k) !== undefined && styleOf(b, k) === undefined;
+  if (set.styles || dropped("fill") || dropped("stroke") || dropped("effect")) touch("styles");
   // The variables bound to number fields: a dropped one is unbound (its value stays), a new or changed one bound. A raw
   // value the patch sets unbinds its field, so once anything is set every binding the new spec has is given again.
   const numberChanged = NUMBER_TOKEN_FIELDS.filter((k) => at[k] !== bt[k]);

@@ -27,7 +27,7 @@
 //     unpainted leaf is left out (in an auto-layout parent it is kept: it takes space).
 //   - an element the component map names → an INSTANCE (`component`, `props`, the component's name, its box and place);
 //     nothing inside it is written. A --root element the map names is the instance inside the keyed root frame.
-// Shadows, gradients, pseudo-element content, transforms and filters cannot be written (the tree spec has no effects):
+// Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
 // they are counted under `dropped`.
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeStrokes } from "../bridge/src/tree-spec.ts";
 import { MAX_TREE_DEPTH, MAX_TREE_NODES } from "../bridge/src/tree-spec.ts";

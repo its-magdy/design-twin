@@ -9,6 +9,19 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- `figma_write` can write effects. A `createTree` frame or text takes `effects` (drop and inner shadows, layer and
+  background blurs) in the same shape an effect style row uses, each field optionally bound to a variable through
+  `tokens`, and `styles.effect` links an effect style by name, key or id. A `patch` sets both too, a keyed re-send
+  updates them in place, and a failed batch puts back the effects and effect style a node had. With `bind: true`, a
+  node's effects bind to the one local effect style whose effects equal them; two equal styles stay raw and are listed
+  as ambiguous. Only a style whose effects are all visible, normal-blend, unbound shadows or plain blurs is a
+  candidate, and an effect style whose shadow colour is authored in another colour space (Display P3, OKLCH) is never
+  one, since Figma gives it projected into the document's profile (paint styles still match on that projection). Every paint or effect style bind is now listed in the reply's and the dry run's `bind.styles`. A shadow's
+  `spread` on a text, or on a frame without both `clip: true` and a visible fill, is accepted with a warning: Figma
+  keeps it undrawn on such a frame and drops it on a text (a spread from a linked effect style is not checked); effects are set after the fills, fill style and clip (#237).
+
 ## [0.2.1] - 2026-12-19
 
 ### Added

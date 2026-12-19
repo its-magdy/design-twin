@@ -4,7 +4,8 @@
 // Design-system references (decision 5): a node may be an INSTANCE of a named component with property values
 // (`component`, `props`), a paint or a bindable number may name a variable (`fills[].tokens.color`, `tokens`), and a
 // text may name a text style (`styles.text`), a frame or text a paint style for its fills or strokes (`styles.fill`,
-// `styles.stroke`: the style's paints replace the node's own), each in the read export's own fields. This module checks their shape and
+// `styles.stroke`: the style's paints replace the node's own) and an effect style for its shadows and blurs
+// (`styles.effect`, replacing its `effects`), each in the read export's own fields. This module checks their shape and
 // lists every name a spec uses (`TreeSummary.refs`); only the file can say what a name resolves to, so the plugin
 // resolves them (figma-plugin/src/tree-refs.ts) before the batch runs. A raw value where a reference could stand is
 // counted as `unbound`.
@@ -184,9 +185,12 @@ export interface TreeNodeSpec {
   /** variables bound to this node's fields (Figma's field names) */
   tokens?: TreeTokens;
   /** TEXT: the text style it uses; a FRAME or TEXT: the paint style its fills (`fill`) or strokes (`stroke`) take, the
-   *  style's paints replacing the node's own (`fills`, `strokes.colors`). Each a local style's exact name, or a style's
-   *  key or id. */
-  styles?: { text?: string; fill?: string; stroke?: string };
+   *  style's paints replacing the node's own (`fills`, `strokes.colors`), and the effect style its effects take
+   *  (`effect`, replacing `effects`). Each a local style's exact name, or a style's key or id. */
+  styles?: { text?: string; fill?: string; stroke?: string; effect?: string };
+  /** A FRAME or TEXT: its shadows and blurs, as an effect style takes them (each may bind its fields to variables with
+   *  `tokens`); `styles.effect` names an effect style whose effects replace them. */
+  effects?: EffectSpec[];
   name?: string;
   /** A name the reply maps to the created node's id. Unique within the spec. */
   handle?: string;
@@ -249,6 +253,8 @@ export interface TreeRefs {
   textStyles: string[];
   /** the paint styles `styles.fill` / `styles.stroke` name */
   paintStyles: string[];
+  /** the effect styles `styles.effect` names */
+  effectStyles: string[];
 }
 /** What a valid spec makes, for the dry run and the reply. */
 export interface TreeSummary {
@@ -572,7 +578,61 @@ const STYLE_RULES: Record<keyof StyleRefs, Rule> = {
   text: ref,
   fill: ref,
   stroke: ref,
-  effect: refuse("effects cannot be written yet"), grid: refuse("layout grids cannot be written yet"),
+  effect: ref,
+  grid: refuse("layout grids cannot be written yet"),
+};
+
+// ---- effects: a shadow or a blur, as the read writes it (effects.ts). A tree spec node's `effects`, a patch's, and an
+// effect style's (source-spec.ts setStyle / createStyles) are one shape, checked by effectsCheck.
+const xy: Check = (v) => (isObj(v) && isNum(v.x) && isNum(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}");
+/** A shadow or blur, in the read export's effect fields (effects.ts). */
+export type EffectSpec =
+  | { type: "drop_shadow" | "inner_shadow"; color: string; offset: { x: number; y: number }; radius: number; spread?: number; behindNode?: true; tokens?: { [K in ShadowTokenField]?: string } }
+  | { type: "layer_blur" | "background_blur"; radius: number; tokens?: { radius?: string } };
+/** The fields of a shadow a variable can be bound to, as the read writes an effect's `tokens` (Figma's
+ *  VariableBindableEffectField): the colour takes a colour variable, the rest a number one. A blur binds its radius. */
+export const SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"] as const;
+export type ShadowTokenField = (typeof SHADOW_TOKEN_FIELDS)[number];
+/** An effect's `tokens`: each of `fields` → a variable's name, key or id. */
+const effectTokens = (fields: readonly string[]): Check => (v) => {
+  if (!isObj(v)) return "must be an object of field → variable (" + fields.join(", ") + ")";
+  const keys = Object.keys(v).filter((k) => v[k] !== undefined);
+  if (!keys.length) return "is empty";
+  for (const k of keys) {
+    if (fields.indexOf(k) < 0) { const near = nearestNames(k, fields); return "." + k + ": not a field a variable binds to here" + (near.length ? "; closest: " + quoteList(near) : ""); }
+    if (typeof v[k] !== "string" || !String(v[k]).trim()) return "." + k + " must be a variable's name, key or id";
+  }
+  return null;
+};
+const SHADOW_RULES: Readonly<Record<string, Rule>> = {
+  type: oneOf("drop_shadow", "inner_shadow"), color: hex, offset: xy, radius: nonNeg, spread: num,
+  behindNode: (v) => (v === true ? null : "must be true (omit it for false)"),
+  blendMode: refuse("a shadow's blend mode cannot be written yet"),
+  tokens: effectTokens(SHADOW_TOKEN_FIELDS),
+};
+const BLUR_RULES: Readonly<Record<string, Rule>> = {
+  type: oneOf("layer_blur", "background_blur"), radius: nonNeg,
+  blurType: refuse("a progressive blur cannot be written yet"), startOffset: refuse("a progressive blur cannot be written yet"),
+  endOffset: refuse("a progressive blur cannot be written yet"), startRadius: refuse("a progressive blur cannot be written yet"),
+  tokens: effectTokens(["radius"]),
+};
+/** A list of effects (`[]` removes them): each a drop_shadow / inner_shadow {color, offset, radius, spread?, behindNode?,
+ *  tokens?} or a layer_blur / background_blur {radius, tokens?}. */
+const effectsCheck: Check = (v) => {
+  if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
+  for (const [i, e] of v.entries()) {
+    const at = "[" + i + "]";
+    if (!isObj(e)) return at + " must be an effect object";
+    const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
+    const blur = e.type === "layer_blur" || e.type === "background_blur";
+    if (!shadow && !blur) return at + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
+    const bad = objectProblems(e, shadow ? SHADOW_RULES : BLUR_RULES, "")[0];
+    if (bad) return at + (bad.startsWith(".") ? "" : " ") + bad;
+    const need = shadow ? ["color", "offset", "radius"] : ["radius"];
+    for (const k of need) if (e[k] === undefined) return at + " is missing " + k;
+    if (e.behindNode !== undefined && e.type !== "drop_shadow") return at + ".behindNode: only a drop_shadow shows behind its node";
+  }
+  return null;
 };
 const propsCheck: Check = (v) => {
   if (!isObj(v)) return "must be an object of property name → value";
@@ -619,6 +679,8 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
   props: propsCheck,
   tokens: objOf(TOKEN_RULES),
   styles: objOf(STYLE_RULES),
+  // Shadows and blurs, as an effect style takes them (`styles.effect` names one instead).
+  effects: effectsCheck,
   // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
   svg: (v) => svgProblem(v),
   svgFile: (v) => (typeof v !== "string" || !v.trim() ? "must be the path of an .svg file in the project" : v.length > 1024 ? "is " + v.length + " characters, longer than a path (1024)"
@@ -631,7 +693,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
   renderBox: objOf(RENDER_BOX_RULES), // it follows `box`: accepted, sets nothing
   layoutGrids: NOT_YET, scroll: NOT_YET,
   gridColumnSpan: NOT_YET, gridRowSpan: NOT_YET, gridColumnStart: NOT_YET, gridRowStart: NOT_YET, gridJustifySelf: NOT_YET,
-  gridAlignSelf: NOT_YET, pin: NOT_YET, fixedChildren: NOT_YET, strokesInLayout: trueOnly, effects: NOT_YET,
+  gridAlignSelf: NOT_YET, pin: NOT_YET, fixedChildren: NOT_YET, strokesInLayout: trueOnly,
   radiusFull: refuse("set `radius` to the size it should render at"), rotation: NOT_YET, flipped: NOT_YET, skew: NOT_YET,
   blendMode: NOT_YET, mask: NOT_YET, maskType: NOT_YET, cornerSmoothing: NOT_YET, aspectRatio: NOT_YET, arc: NOT_YET,
   shape: NOT_YET, booleanOp: NOT_YET, textPath: NOT_YET, modifiers: NOT_YET, exportSettings: NOT_YET,
@@ -724,6 +786,7 @@ function unboundOf(n: Record<string, unknown>, kind: NodeKind): number {
     if (st.weight !== undefined && !has("strokeWeight")) c++;
     if (isObj(st.weights)) for (const [side, field] of STROKE_SIDES) if (st.weights[side] !== undefined && !has(field)) c++;
   }
+  c += rawEffects(n);
   const l = isObj(n.layout) ? n.layout : null;
   if (l && l.display === "flex") {
     if (l.gap !== undefined && !has("itemSpacing")) c++;
@@ -734,6 +797,46 @@ function unboundOf(n: Record<string, unknown>, kind: NodeKind): number {
   if (typeof n.radius === "number") { if (!CORNERS.every(([, f]) => has(f))) c++; }
   else if (isObj(n.radius)) for (const [k, f] of CORNERS) if (n.radius[k] !== undefined && !has(f)) c++;
   return c;
+}
+/** A node's (or a patch's) effects where an effect style could stand: each effect bound to no variable, unless an effect
+ *  style (`styles.effect`) sets them all. */
+function rawEffects(n: Record<string, unknown>): number {
+  if (!Array.isArray(n.effects) || (isObj(n.styles) && n.styles.effect !== undefined)) return 0;
+  return n.effects.filter((e) => isObj(e) && e.tokens === undefined).length;
+}
+/** The variables a list of effects names (`effects[i].tokens`), each once, in order. */
+function effectVariables(effects: unknown): string[] {
+  const out: string[] = [];
+  if (Array.isArray(effects)) for (const e of effects) if (isObj(e) && isObj(e.tokens)) for (const v of Object.values(e.tokens)) if (typeof v === "string" && out.indexOf(v) < 0) out.push(v);
+  return out;
+}
+/** Why a shadow's `spread` of a node may not show (Figma's typings, DropShadowEffect.spread: spread is "only accepted on
+ *  rectangles and ellipses, or on frames, components, and instances with visible fill paints and `clipsContent`
+ *  enabled"), or null. Checked live: Figma never refuses it. On a frame without both it keeps the spread but does not
+ *  draw it, and on a text it drops it, so this is a warning, never a refusal. A paint style (`styles.fill`) or a fill variable (`tokens.fills` with no `fills` list) counts as a visible fill;
+ *  a transparent paint never does, bound or not; a style's own effects are not seen. */
+function spreadWarning(n: Record<string, unknown>, kind: NodeKind): string | null {
+  if (!Array.isArray(n.effects) || (kind !== "FRAME" && kind !== "TEXT")) return null;
+  // A spread bound to a variable (`tokens.spread`) may be nonzero whatever the raw value says.
+  const spreads = (e: unknown): boolean => isObj(e) && ((isNum(e.spread) && e.spread !== 0) || (isObj(e.tokens) && e.tokens.spread !== undefined));
+  const at = n.effects.map((e, i) => (spreads(e) ? i : -1)).filter((i) => i >= 0);
+  if (!at.length) return null;
+  const which = at.map((i) => "`effects[" + i + "].spread`").join(", ");
+  if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
+  const t = isObj(n.tokens) ? n.tokens : {};
+  // A paint the spec makes transparent (opacity 0, or a colour with alpha 0) is no visible fill, bound to a variable or
+  // not: the writer keeps that alpha as the paint's opacity through the binding. Any other paint, a paint style, or a
+  // fill variable may be visible, so it counts; `tokens.fills` beside a `fills` list only repeats the paints' own
+  // bindings (tokenProblems), so then the paints alone decide.
+  const visible = (p: unknown): boolean => {
+    if (!isObj(p)) return false;
+    if (p.opacity === 0) return false;
+    const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
+    return !(c && c.a === 0);
+  };
+  const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== undefined) || (isObj(n.styles) && n.styles.fill !== undefined);
+  if (n.clip === true && filled) return null;
+  return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
 }
 const isFlex = (n: Record<string, unknown>): boolean => isObj(n.layout) && n.layout.display === "flex";
 
@@ -772,7 +875,7 @@ function tokenProblems(n: Record<string, unknown>, t: Record<string, unknown>, k
 
 /** A patch's check (patch-spec.ts checkPatch), handed to checkTreeWith: a copy's own fields and its edits are patches.
  *  Passed in rather than imported, as patch-spec.ts builds its rules from this module's when it loads. */
-export type PatchCheck = (set: unknown, path: string) => { problems: string[]; summary: { refs: { variables: string[]; textStyles: string[]; paintStyles: string[] }; unbound: number; warnings: string[] } };
+export type PatchCheck = (set: unknown, path: string) => { problems: string[]; summary: { refs: { variables: string[]; textStyles: string[]; paintStyles: string[]; effectStyles: string[] }; unbound: number; warnings: string[] } };
 
 /** A node id as the read gives it (`12:34`): no spaces, one colon. A layer inside an instance (`I12:3;4:5`) is not copied
  *  on its own. */
@@ -885,7 +988,7 @@ export interface TreeCheck {
  */
 export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
   const problems: string[] = [];
-  const summary: TreeSummary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [], paintStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
+  const summary: TreeSummary = { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, sources: [], refs: { components: [], variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, handles: [], fonts: [], warnings: [] };
   const ex = expandTree(spec, MAX_TREE_NODES);
   if (ex.problems.length) return { problems: ex.problems, summary, expanded: null, labels: ex.labels };
   summary.warnings.push(...ex.warnings);
@@ -949,6 +1052,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
       for (const v of r.summary.refs.variables) addRef(summary.refs.variables, v);
       for (const t of r.summary.refs.textStyles) addRef(summary.refs.textStyles, t);
       for (const t of r.summary.refs.paintStyles) addRef(summary.refs.paintStyles, t);
+      for (const t of r.summary.refs.effectStyles) addRef(summary.refs.effectStyles, t);
       summary.unbound += r.summary.unbound;
       summary.warnings.push(...r.summary.warnings);
     }
@@ -1047,6 +1151,7 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
     placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path + ": " + m));
     if (n.sizeLimits !== undefined && !flex && parentFlex !== true) say("`sizeLimits` needs auto-layout on the node or its parent");
     if (kind === "FRAME" && n.strokesInLayout === true && !flex) summary.warnings.push(path + ": `strokesInLayout` has no effect without auto-layout on the frame, so it is not set");
+    if (kind !== null) { const spread = spreadWarning(n, kind); if (spread !== null) summary.warnings.push(path + ": " + spread); }
     if (isObj(n.layout) && n.layout.display === "flex") {
       // Values Figma refuses, or ignores, only in context: caught here so nothing is sent that fails mid-build.
       const l = n.layout;
@@ -1100,6 +1205,8 @@ export function checkTreeWith(spec: unknown, patch: PatchCheck): TreeCheck {
       if (isCompRoot) for (const c of propDefComponents(n)) addRef(summary.refs.components, c);
       if (styled && isObj(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
       if (isObj(n.styles)) for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
+      if (isObj(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
+      for (const name of effectVariables(n.effects)) addRef(summary.refs.variables, name);
       if (Array.isArray(n.fills)) for (const p of n.fills) if (isObj(p) && isObj(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
       if (isObj(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
       summary.unbound += unboundOf(n, kind);
@@ -1218,13 +1325,14 @@ export function describeTree(spec: TreeNodeSpec, place: Place | undefined, s: Tr
   if (spec.key !== undefined) parts.push("key '" + spec.key + "': when the file already holds this key's earlier result, that result is updated in place instead (same ids, only the fields that differ from the spec sent last time) and the reply lists only what changed");
   if (s.handles.length) parts.push("ids come back for " + quoteList(s.handles));
   if (s.fonts.length) parts.push("fonts " + quoteList(s.fonts.map((f) => f.family + " " + f.weight)));
-  const { components, variables, textStyles, paintStyles } = s.refs;
+  const { components, variables, textStyles, paintStyles, effectStyles } = s.refs;
   if (components.length) parts.push("components " + quoteList(components));
   if (variables.length) parts.push("variables " + quoteList(variables));
   if (textStyles.length) parts.push("text styles " + quoteList(textStyles));
   if (paintStyles.length) parts.push("paint styles " + quoteList(paintStyles));
+  if (effectStyles.length) parts.push("effect styles " + quoteList(effectStyles));
   if (s.unbound) parts.push(plural(s.unbound, "raw value") + " left unbound");
-  const checked = (components.length + variables.length + textStyles.length + paintStyles.length
+  const checked = (components.length + variables.length + textStyles.length + paintStyles.length + effectStyles.length
     ? (p.section !== undefined ? "the page, its section, fonts and names" : "the page, fonts and names") + " are checked against the file when applied (a library item is imported only then)"
     : (p.section !== undefined ? "the page, its section and fonts" : "the page and fonts") + " are checked against the file when applied") + (s.clones ? "; so are the nodes copied and the layers their edits name" : "");
   return parts.join("; ") + " — " + checked + ", and nothing lands unless all of it does";
@@ -1234,4 +1342,4 @@ export function describeTree(spec: TreeNodeSpec, place: Place | undefined, s: Tr
 // A patch (patch-spec.ts) sets the same fields on an existing node: it checks each value with the rule the tree spec
 // uses for that field, so a value one accepts the other accepts too.
 export type { Check, Rule };
-export { LAYOUT_RULES, NODE_RULES, STROKE_RULES, STYLE_RULES, SIDES, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf, propsCheck, ref, refs, refuse, size, str, unit };
+export { LAYOUT_RULES, NODE_RULES, STROKE_RULES, STYLE_RULES, SIDES, effectVariables, effectsCheck, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf, propsCheck, rawEffects, ref, refs, refuse, size, str, unit };
