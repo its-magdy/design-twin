@@ -3524,14 +3524,22 @@ function effectVariables(effects) {
 }
 function spreadWarning(n, kind) {
   if (!Array.isArray(n.effects) || kind !== "FRAME" && kind !== "TEXT") return null;
-  const at2 = n.effects.map((e, i) => isObj4(e) && isNum(e.spread) && e.spread !== 0 ? i : -1).filter((i) => i >= 0);
+  const spreads = (e) => isObj4(e) && (isNum(e.spread) && e.spread !== 0 || isObj4(e.tokens) && e.tokens.spread !== void 0);
+  const at2 = n.effects.map((e, i) => spreads(e) ? i : -1).filter((i) => i >= 0);
   if (!at2.length) return null;
   const which = at2.map((i) => "`effects[" + i + "].spread`").join(", ");
   if (kind === "TEXT") return which + " may not show: Figma draws a shadow's spread only on frames, components, instances and shapes, not on a text";
   const t = isObj4(n.tokens) ? n.tokens : {};
-  const filled = Array.isArray(n.fills) && n.fills.some((p) => isObj4(p)) || isObj4(n.styles) && n.styles.fill !== void 0 || t.fills !== void 0;
+  const visible = (p) => {
+    if (!isObj4(p)) return false;
+    if (p.opacity === 0) return false;
+    if (isObj4(p.tokens)) return true;
+    const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
+    return !(c && c.a === 0);
+  };
+  const filled = Array.isArray(n.fills) && n.fills.some(visible) || isObj4(n.styles) && n.styles.fill !== void 0 || t.fills !== void 0;
   if (n.clip === true && filled) return null;
-  return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no `fills`)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
+  return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
 }
 var isFlex = (n) => isObj4(n.layout) && n.layout.display === "flex";
 function fontOf(font) {
