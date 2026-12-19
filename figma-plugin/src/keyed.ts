@@ -436,8 +436,9 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
     what: "the place, clipping or size limits of " + label(n),
     on: n,
     async restore(allowed) {
-      // One already back (a clip the patch after it put back first: patch.ts clipWas) is left as it is.
-      for (const [k, v] of kept.slice().reverse()) if (Reflect.get(n, k) !== v) Reflect.set(n, k, v);
+      // A clip already back (the patch after it put it back first: patch.ts clipWas) is left as it is. Every other field
+      // is set even when equal: a size limit set raw unbinds its variable, which the binding below then puts back.
+      for (const [k, v] of kept.slice().reverse()) if (k !== "clipsContent" || Reflect.get(n, k) !== v) Reflect.set(n, k, v);
       if (size) {
         if ((n.width !== size.w || n.height !== size.h) && "resize" in n) n.resize(size.w, size.h);
         for (const [k, v] of size.sizing) if (v !== undefined && Reflect.get(n, k) !== v) Reflect.set(n, k, v);

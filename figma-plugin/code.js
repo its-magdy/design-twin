@@ -13709,7 +13709,7 @@
       what: "the place, clipping or size limits of " + label5(n),
       on: n,
       async restore(allowed2) {
-        for (const [k, v] of kept.slice().reverse()) if (Reflect.get(n, k) !== v) Reflect.set(n, k, v);
+        for (const [k, v] of kept.slice().reverse()) if (k !== "clipsContent" || Reflect.get(n, k) !== v) Reflect.set(n, k, v);
         if (size2) {
           if ((n.width !== size2.w || n.height !== size2.h) && "resize" in n) n.resize(size2.w, size2.h);
           for (const [k, v] of size2.sizing) if (v !== void 0 && Reflect.get(n, k) !== v) Reflect.set(n, k, v);
