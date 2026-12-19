@@ -2340,11 +2340,10 @@
     const visible = (p) => {
       if (!isObj4(p)) return false;
       if (p.opacity === 0) return false;
-      if (isObj4(p.tokens)) return true;
       const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
       return !(c && c.a === 0);
     };
-    const filled = Array.isArray(n.fills) && n.fills.some(visible) || isObj4(n.styles) && n.styles.fill !== void 0 || t.fills !== void 0;
+    const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
     if (n.clip === true && filled) return null;
     return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
   }
@@ -9828,10 +9827,11 @@
       const link = keepStyleLink(n, "strokeStyleId");
       if (link) links.push(link);
     }
+    const effects = [];
+    let effectLink = null;
     if ((set.effects !== void 0 || set.styles !== void 0 && set.styles.effect !== void 0) && "effects" in n) {
-      plain2.push(...keep(n, ["effects"]));
-      const link = keepStyleLink(n, "effectStyleId");
-      if (link) links.push(link);
+      effects.push(...keep(n, ["effects"]));
+      effectLink = keepStyleLink(n, "effectStyleId");
     }
     if (set.radius !== void 0 || CORNER_PROPS.some((k) => tok[k] !== void 0)) plain2.push(...keep(n, ["cornerRadius", ...CORNER_PROPS]).filter(notMixed));
     if (set.opacity !== void 0 || tok.opacity !== void 0) plain2.push(...keep(n, ["opacity"]));
@@ -9839,10 +9839,15 @@
     if (set.name !== void 0) plain2.push(...keep(n, ["name"]));
     const geometry = ["width", "height", ...LIMITS2];
     for (const k of Object.keys(tok)) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0 && k in n) plain2.push(...keep(n, [k]));
+    if (t.clipWas !== void 0 && "clipsContent" in n) plain2.unshift(["clipsContent", t.clipWas]);
     steps2.push(() => {
       for (const [k, v] of plain2) putBack(n, k, v);
     });
     for (const link of links) steps2.push(link);
+    if (effects.length) steps2.push(() => {
+      for (const [k, v] of effects) putBack(n, k, v);
+    });
+    if (effectLink) steps2.push(effectLink);
     if (textRuns && n.type === "TEXT") {
       const text = await keepText(n, still);
       steps2.push((check) => text(() => {
@@ -13701,7 +13706,7 @@
       what: "the place, clipping or size limits of " + label5(n),
       on: n,
       async restore(allowed2) {
-        for (const [k, v] of kept.slice().reverse()) Reflect.set(n, k, v);
+        for (const [k, v] of kept.slice().reverse()) if (Reflect.get(n, k) !== v) Reflect.set(n, k, v);
         if (size2) {
           if ((n.width !== size2.w || n.height !== size2.h) && "resize" in n) n.resize(size2.w, size2.h);
           for (const [k, v] of size2.sizing) if (v !== void 0 && Reflect.get(n, k) !== v) Reflect.set(n, k, v);
@@ -13813,6 +13818,7 @@
     for (const [i, up] of plan.updates.entries()) {
       const p = u.patches.get(i);
       stillInDocument(up.ref);
+      if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
       if (up.extras.length) {
         consent2();
         applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes);
@@ -14471,7 +14477,6 @@
       const p = paints3.length === 1 ? paints3[0] : void 0;
       if (!p || p.type !== "SOLID" || p.visible === false || p.blendMode !== void 0 && p.blendMode !== "NORMAL") return null;
       if (p.boundVariables && p.boundVariables.color) return null;
-      if (!plainColor(p.color)) return null;
       return hexOfRgba({ r: p.color.r, g: p.color.g, b: p.color.b, a: p.opacity === void 0 ? 1 : p.opacity });
     }).map((c) => ({ ref: c.ref, name: c.name, color: c.value }));
   }

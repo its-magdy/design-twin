@@ -3533,11 +3533,10 @@ function spreadWarning(n, kind) {
   const visible = (p) => {
     if (!isObj4(p)) return false;
     if (p.opacity === 0) return false;
-    if (isObj4(p.tokens)) return true;
     const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
     return !(c && c.a === 0);
   };
-  const filled = Array.isArray(n.fills) && n.fills.some(visible) || isObj4(n.styles) && n.styles.fill !== void 0 || t.fills !== void 0;
+  const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
   if (n.clip === true && filled) return null;
   return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
 }
