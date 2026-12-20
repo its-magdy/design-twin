@@ -16,17 +16,19 @@ list of merged PRs.
   frame's `scene3d` (perspective and preserve-3D). Each appears only when it differs from Figma's default, so files
   without 3D work pull exactly as before, and a Figma version without these settings changes nothing. The build-screen
   field reference maps them to CSS `transform-origin`, `transform`, `perspective`, `transform-style` and
-  `backface-visibility`. A new build-screen motion card (`references/motion.md`) tells the building agent how to read a
-  screen's prototype animation from the export (transitions, the `--motion` keyframes, the 3D fields) and the rules for
-  building it: the export's timings and curves verbatim, a 2D rotation track given the stack's rotation sign like a
-  static rotation, each element's own transform origin, animating the offset over a static rotation instead of
-  applying it twice, no invented motion, and reduced motion honoured. A hidden graphic no longer reuses a visible
-  twin's file when their 3D settings differ, or when the twin comes from an older pull whose SVG already has a 3D pose
-  drawn in but whose layer does not say which pose. On an exported icon or picture (an `asset` leaf), the 3D pose
-  goes under `sourceTransform` with the rotation and flip, because Figma already draws it into the file (an SVG
-  sized to the posed shape, wrapping the flat artwork in a CSS 3D transform), so a builder does not apply it twice.
-  The motion card also says how keyframes combine with the static value, as measured in Figma: no operation means
-  absolute values, `offset` adds to the static value and ends at 0, `scale` multiplies it (#245).
+  `backface-visibility`. A new build-screen motion card (`references/motion.md`) tells the building agent how to read
+  a screen's prototype animation from the export (transitions, the `--motion` keyframes, the 3D fields) and the rules
+  for building it: the export's timings and curves verbatim, a 2D rotation track given the stack's rotation sign like
+  a static rotation, each element's own transform origin, each animated value in its own transform slot (an absolute
+  track replaces the static value, an offset track adds to it) instead of applying it twice, no invented motion, and
+  reduced motion honoured. A hidden graphic no longer reuses a visible twin's file when their 3D settings differ, or
+  when the twin comes from an older pull whose SVG already has a 3D pose drawn in but whose layer does not say which
+  pose. On an exported icon or picture (an `asset` leaf), the 3D pose goes under `sourceTransform` with the rotation
+  and flip, because Figma already draws it into the file (an SVG sized to the posed shape, wrapping the flat artwork
+  in a CSS 3D transform), so a builder does not apply it twice; a renderer without `foreignObject` support copies the
+  file's inner flat artwork out or uses a PNG. The motion card also says how keyframes combine with the static value,
+  as measured in Figma: no operation means absolute values, `offset` adds to the static value (0 being the rest pose),
+  `scale` multiplies it (#245).
 
 ### Fixed
 

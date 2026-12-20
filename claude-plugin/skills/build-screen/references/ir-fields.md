@@ -355,12 +355,13 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   (`conditionalBlocks[{condition, actions}]`) / `update_media_runtime` (`mediaAction`, with `amountToSkip` for a
   skip or `newTimestamp` for a seek). `preserveScroll`/`resetScroll`, `resetVideo` (reset the video position) and
   `resetInteractive` (reset interactive components) flags when set.
-- **`transition`** — `type` (`dissolve`, `smart_animate`, `move_in`/`move_out`/`push`/`slide_in`/
-  `slide_out` + `direction`), **`duration` in SECONDS**, `easing` (`ease_in`, `ease_out`,
+- **`transition`** — `type` (`dissolve`, `smart_animate`, `scroll_animate`, `move_in`/`move_out`/`push`/
+  `slide_in`/`slide_out` + `direction`), **`duration` in SECONDS**, `easing` (`ease_in`, `ease_out`,
   `ease_in_and_out`, `linear`, `ease_in_back`/`ease_out_back`/`ease_in_and_out_back`, `gentle`, `quick`,
   `bouncy`, `slow`, `custom_cubic_bezier`, `custom_spring`), `cubicBezier{x1,y1,x2,y2}`, `spring`
-  (Figma's config verbatim: `mass`, `stiffness`, `damping`, `initialVelocity`), `matchLayers`.
-  Smart-animate = shared-element / matched-geometry transition. Honor reduced motion. Before building any of it,
+  (Figma's config verbatim: `mass`, `stiffness`, `damping`, `initialVelocity`), `matchLayers` (directional types only;
+  `true` adds smart-animate layer matching to the directional move). Smart-animate = shared-element /
+  matched-geometry transition. A `conditional` action's transitions sit in its `conditionalBlocks[].actions`. Honor reduced motion. Before building any of it,
   read `motion.md` (the prototype animation summary and the motion rules).
 - **`overlay`** on a frame — `{position, closeOnClickOutside, background}` (scrim color).
 - **`flows[]`** (top level) — `{page, pageId, nodeId, name}` prototype entry points → candidate routes.
@@ -370,9 +371,10 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   easing}]}`) and `animations` (timeline-animated fields, each `{base, duration, tracks[{op?, keyframes}]}`, `op`
   `offset`/`scale`) are keyed by Figma's field name (`TRANSLATION_X`, `OPACITY`, …), plus `fills` / `strokes` /
   `effects` keyed by paint or effect index. Measured live: with `op` absent, keyframe values are the property's
-  absolute value; `op: "offset"` keyframes are deltas added to `base` (the node's static value), ending at `0` =
-  the rest pose; `op: "scale"` keyframes multiply `base`. A `manualTracks` keyframe is absolute too, but its `base`
-  is not the static value (`0` under a static `rotation: 30`), so read the static pose from the node's own field or
+  absolute value; `op: "offset"` keyframes are deltas added to `base` (the node's static value), where `0` is the
+  rest pose (the measured entrance presets ended there; keep whatever last value the export has); `op: "scale"`
+  keyframes multiply `base`. A `manualTracks` keyframe is absolute too, but its `base` can differ from the static
+  value (it read `0` under a static `rotation: 30`), so read the static pose from the node's own field or
   `animations[FIELD].base`. See `motion.md`. A
   `styles[]` row is an applied animation style: `{id, name, styleId, description, duration, timelineOffset, props}`,
   `duration` and `timelineOffset` in SECONDS (`timelineOffset` absent = 0; `description` only when the style has
@@ -385,7 +387,8 @@ Undesigned states use the audit's default (derived from tokens) and are reported
 
 ## Images and vectors
 
-- **`asset`** — path of the exported SVG/PNG for this node; the node is a leaf. Import it; never redraw.
+- **`asset`** — path of the exported SVG/PNG for this node; the node is a leaf. Import it; never redraw (a
+  3D-posed SVG on a renderer without `foreignObject` support: see `sourceTransform` below).
 - **`intrinsicSize`** `{w,h}` on image fills → natural aspect ratio for placeholders so layout doesn't
   jump.
 - **`geometry`** `{fills[], strokes[], w, h}` (SVG path `d` strings) — the SVG export **failed and there
@@ -402,10 +405,14 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   rotate or flip the file again. The same holds for the 3D pose, `sourceTransform.transform3d` + its pivot
   `sourceTransform.transformOrigin` (measured live): the SVG is sized to the posed bounds and wraps the FLAT
   artwork in a `<foreignObject>` carrying the CSS 3D transform. On the web, use the file as is and never apply
-  `sourceTransform` again. With a renderer without `foreignObject` support (many native SVG importers), the
-  file's path is the flat artwork: draw it and apply `sourceTransform.transform3d` / `transformOrigin` yourself
-  (or use a PNG export of the node). A bare `rotation`/`flipped` still applies on a `geometry` leaf (and on
-  non-asset nodes), and so do bare `transform3d` / `transformOrigin`.
+  `sourceTransform` again. A renderer without `foreignObject` support (many native SVG importers) skips that
+  whole subtree and **draws nothing**: the flat artwork is a nested `<svg>` inside the `<foreignObject>`, in its
+  own coordinate space (its own `width`/`height`, the unposed size), not in the outer viewport (the posed
+  bounds). There, either (a) copy that inner `<svg>` out of the file unchanged (the exported artwork, not a
+  redraw), import it at its own size, and apply `sourceTransform.transform3d` / `transformOrigin` yourself to
+  it; or (b) use a PNG export of the node, which has the pose drawn in (apply nothing). A bare
+  `rotation`/`flipped` still applies on a `geometry` leaf (and on non-asset nodes), and so do bare `transform3d` /
+  `transformOrigin`.
 - **`layout` is absent on asset, `geometry` and `assetSkipped` leaves** — the inset is already in the file
   (or the paths), so there is no padding/gap to rebuild. Size the icon box from `box.w`/`box.h`.
 - **`exportSettings[]`** `{format, suffix, constraint}` — the designer's own export presets (formats,

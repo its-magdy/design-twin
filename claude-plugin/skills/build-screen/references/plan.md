@@ -201,10 +201,11 @@ Rules while building:
 - **Styling** — tokens over literals; paint `opacity` vs node `opacity` are different; strokes honor
   `align` (inside/outside/center) and per-side `weights`; shadows keep `spread` where the stack can.
 - **Assets** — import `asset` files per the profile, and use exported art only: no hand-written
-  `<svg>`/`<path>`, no icon of your own, no placeholder — the only exception is a node carrying `geometry` (export
-  failed; its paths are provided; a graphic with `assetSkipped:"hidden"` — hidden itself or under a hidden
-  ancestor — has no file unless
-  `assetFrom` names a visible twin whose file it reuses). An asset that has `sourceTransform` is already rotated,
+  `<svg>`/`<path>`, no icon of your own, no placeholder — the only exceptions are a node carrying `geometry` (export
+  failed; its paths are provided) and a 3D-posed file's inner flat `<svg>`, copied out unchanged for a renderer
+  without `foreignObject` support (`sourceTransform` in `ir-fields.md`). A graphic with `assetSkipped:"hidden"` —
+  hidden itself or under a hidden ancestor — has no file unless `assetFrom` names a visible twin whose file it
+  reuses. An asset that has `sourceTransform` is already rotated,
   flipped or 3D-posed in the file — apply none of it again (a renderer without `foreignObject` support: see
   `sourceTransform` in `ir-fields.md`). Reuse a project icon only if the glyph clearly matches. Size every
   icon explicitly (square container, both dimensions set).
