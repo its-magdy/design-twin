@@ -52,11 +52,11 @@ const screens: NodeInput[] = [
   frame("10:5", "Sheet", [{ id: "10:51", type: "INSTANCE", name: "Dismiss", reactions: click({ type: "close" }) }]),
 ];
 
-function writeExport(root: string, extra: Partial<LayersDoc>): void {
+function writeExport(root: string, extra: Partial<LayersDoc>, of: NodeInput[] = screens, page: { page: string; pageId: string } = PAGE): void {
   const doc: LayersDoc = {
     ...extra,
-    layers: screens.map((s) => ({ name: String(s.name), id: s.id, ...PAGE, tree: node(s) })),
-    index: screens.map((s) => ({ name: String(s.name), id: s.id, type: "FRAME", ...PAGE })),
+    layers: of.map((s) => ({ name: String(s.name), id: s.id, ...page, tree: node(s) })),
+    index: of.map((s) => ({ name: String(s.name), id: s.id, type: "FRAME", ...page })),
   };
   const built = buildPageLayout(doc, "/");
   for (const f of [...built.layerFiles, ...built.indexFiles]) put(path.join(root, f.path), f.data);
@@ -69,7 +69,8 @@ const m = flowMap(root);
 const screen = (id: string) => must(m.screens.find((s) => s.id === id), `screen ${id}`);
 
 check("[flow-map] entry points are the index's flows, each marked exported or not",
-  JSON.stringify(m.entryPoints) === JSON.stringify([{ flow: "Main", nodeId: "10:1", page: "App", exported: true }, { flow: "Gone", nodeId: "77:1", page: "App", exported: false }]));
+  JSON.stringify(m.entryPoints) === JSON.stringify([{ flow: "Main", nodeId: "10:1", page: "App", pageId: "1:1", exported: true }, { flow: "Gone", nodeId: "77:1", page: "App", pageId: "1:1", exported: false }]));
+check("[flow-map] a screen carries its page's id beside the (not unique) page name", screen("10:1").page === "App" && screen("10:1").pageId === "1:1");
 check("[flow-map] a flow start is marked on its screen", JSON.stringify(screen("10:1").flowStarts) === JSON.stringify(["Main"]));
 const home = screen("10:1");
 check("[flow-map] Home's outbound edges: navigate, overlay, and the hidden layer's timed navigate — change_to/scroll_to are not edges",
@@ -134,5 +135,30 @@ const broken = flowMap(root);
 check("[flow-map] an unreadable screen file is a warning naming it; the rest still maps",
   broken.warnings.length === 1 && broken.warnings[0]?.includes("Details") === true && broken.summary.edges === 5);
 
-for (const d of [root, empty, noFlows]) fs.rmSync(d, { recursive: true, force: true });
+// A link to a frame NESTED inside an exported screen: exported, the edge names the screen that holds it, and the graph
+// (inbound, reachability, the mermaid edge) joins at that screen — not a "destination not exported".
+const nested = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-nested-"));
+writeExport(nested, { scope: "page", page: "App", flows: [{ ...PAGE, nodeId: "20:2", name: "Start" }] }, [
+  frame("20:1", "Feed", [{ id: "20:11", type: "FRAME", name: "Comments", children: [{ id: "20:111", type: "TEXT", name: "Title", text: "Comments" }] }]),
+  frame("20:2", "Post", [{ id: "20:21", type: "INSTANCE", name: "Reply", reactions: click(go("navigate", "20:11", "Comments")) }]),
+]);
+const nm = flowMap(nested);
+const reply = must(nm.screens.find((s) => s.id === "20:2"), "Post").outbound[0];
+check("[flow-map] a nested destination is exported, with the screen that holds it (inScreen)",
+  reply?.to === "20:11" && reply.exported === true && reply.inScreen === "20:1" && nm.notExported.length === 0);
+check("[flow-map] the holding screen gets the inbound edge; no node is made for the nested frame; it counts as reached",
+  must(nm.screens.find((s) => s.id === "20:1"), "Feed").inbound.map((i) => i.from).join() === "20:2" && !nm.screens.some((s) => s.id === "20:11")
+  && nm.unreached.length === 0 && nm.summary.screens === 2);
+check("[flow-map --md] the mermaid edge joins at the holding screen", /s2 -->\|navigate\| s1/.test(flowMarkdown(nm)));
+
+// A screen whose index row's file leads outside the export: a warning naming it, not a silent dead end.
+const indexFile = path.join(nested, "pages", "index.json");
+const ix = JSON.parse(fs.readFileSync(indexFile, "utf8")) as { layers: Array<{ id: string; file: string }> };
+for (const l of ix.layers) if (l.id === "20:2") l.file = "../outside.json";
+fs.writeFileSync(indexFile, JSON.stringify(ix));
+const escaped = flowMap(nested);
+check("[flow-map] an index row whose file does not resolve is a warning naming the screen; its reactions are missing",
+  escaped.warnings.length === 1 && /screen 'Post' \(20:2\)/.test(escaped.warnings[0] ?? "") && /does not resolve inside the export/.test(escaped.warnings[0] ?? "") && escaped.summary.edges === 0);
+
+for (const d of [root, empty, noFlows, nested]) fs.rmSync(d, { recursive: true, force: true });
 report();
