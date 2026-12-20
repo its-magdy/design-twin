@@ -8,9 +8,13 @@
 // - The DEFAULT variant is Figma's `defaultVariant`. The catalog does not carry it by name, but a VARIANT property's
 //   `default` IS the default variant's value for that axis (Figma derives componentPropertyDefinitions defaults from
 //   it), so the variant whose `values` match every VARIANT default is it; with no such match (a library entry, an
-//   older export), the first variant.
-// - Layers are matched by their NAME PATH from the variant root (variant trees share no node ids). Same-name siblings
-//   are told apart by order: the second `Icon` under one parent is `Icon[2]`.
+//   older export), the first variant — chosen among ALL the variants, tree or not. When that variant's tree was not
+//   exported there is nothing to diff against, and the answer says so (VariantDiffProblem) rather than diffing
+//   against another variant, which would report every change relative to the wrong one.
+// - Layers are matched by their NAME PATH from the variant root (variant trees share no node ids), segments joined
+//   with " > ". Same-name siblings are told apart by order: the second `Icon` under one parent is `Icon[2]`. So that
+//   no real name can take that form or split into two segments, a raw name is escaped: `\` becomes `\\`, `>` becomes
+//   `\>`, and a trailing `[<digits>]` gets its `[` escaped (`Icon[2]` as a real name is `Icon\[2]`).
 // - "Changed" is screen-diff.ts's notion — the same field categories, leaf paths and format-noise rules design-diff
 //   uses — applied to the two trees re-keyed by name path. The variant root's own name/`component` (the variant's
 //   name, which always differs) are not reported.
@@ -49,7 +53,17 @@ export interface VariantDiff {
   byProperty: Record<string, PropertyEffect[]>;
   /** variants with no exported node tree, by name (nothing to diff) */
   skipped: string[];
+  /** layers left out of the comparison, and why (empty when none) */
+  warnings: string[];
 }
+/** The default variant was found but its node tree was not exported: no diff, and why. */
+export interface VariantDiffProblem {
+  component: string;
+  setId?: string;
+  defaultVariant: VariantDiff["defaultVariant"];
+  problem: string;
+}
+export const isVariantDiffProblem = (d: VariantDiff | VariantDiffProblem): d is VariantDiffProblem => "problem" in d;
 
 function chooseDefault(component: CatalogComponent | null, variants: CatalogVariant[]): { variant: CatalogVariant; chosenBy: "property-defaults" | "first" } | null {
   const first = variants[0];
@@ -65,22 +79,31 @@ function chooseDefault(component: CatalogComponent | null, variants: CatalogVari
   return { variant: first, chosenBy: "first" };
 }
 
+// A raw layer name as a path segment: escaped so it can never read as an occurrence suffix (`[2]`) or a separator.
+const escapeSegment = (name: string): string => name.replace(/[\\>]/g, "\\$&").replace(/\[(\d+)\]$/, "\\[$1]");
+
 // The tree re-keyed by name path: every node's `id` becomes its path from the root (the root is ROOT_LAYER) and its
 // `name` the path's last segment, so diffScreens matches layers across variants by position in the name hierarchy.
-// `real` maps each synthetic id back to the node's own id in this variant.
-function rekey(root: IrNode, real: Map<string, string>): IrNode {
+// `real` maps each synthetic id back to the node's own id in this variant. A path met twice (the escaping above makes
+// that impossible for real names — a safety net) keeps the first layer and leaves the other out, with a warning,
+// rather than letting diffScreens' index by id drop one silently.
+function rekey(root: IrNode, real: Map<string, string>, warnings: string[], variantName: string): IrNode {
   const walk = (node: IrNode, key: string, segment: string): IrNode => {
     real.set(key, String(node.id));
     const out: IrNode = { ...node, id: key, name: segment };
     if (Array.isArray(node.children)) {
       const seen = new Map<string, number>();
-      out.children = node.children.map((child) => {
-        const base = child.name || child.type;
+      const kids: IrNode[] = [];
+      for (const child of node.children) {
+        const base = escapeSegment(child.name || child.type);
         const n = (seen.get(base) || 0) + 1;
         seen.set(base, n);
         const seg = n === 1 ? base : `${base}[${n}]`;
-        return walk(child, key === ROOT_LAYER ? seg : `${key} > ${seg}`, seg);
-      });
+        const childKey = key === ROOT_LAYER ? seg : `${key} > ${seg}`;
+        if (real.has(childKey)) { warnings.push(`${variantName}: two layers share the path '${childKey}' — ${String(child.id)} is left out of the comparison`); continue; }
+        kids.push(walk(child, childKey, seg));
+      }
+      out.children = kids;
     }
     return out;
   };
@@ -109,22 +132,34 @@ function entryOf(variant: CatalogVariant, d: ScreenDiff, differsOn: Record<strin
   return out;
 }
 
-/** The variant diff of one component set's detail file; null when it is not a set with node trees to compare. */
-export function variantDiff(detail: ComponentDetailFile, component: CatalogComponent | null = null): VariantDiff | null {
+/** The variant diff of one component set's detail file; a VariantDiffProblem when its default variant has no exported
+ *  tree; null when it is not a set with node trees to compare. */
+export function variantDiff(detail: ComponentDetailFile, component: CatalogComponent | null = null): VariantDiff | VariantDiffProblem | null {
   const all = detail.variants || [];
   const withTree = all.filter((v) => v.node !== undefined);
-  const chosen = chooseDefault(component, withTree);
+  if (!withTree.length) return null;
+  const chosen = chooseDefault(component, all);
   if (!chosen) return null;
   const def = chosen.variant;
+  const defaultVariant: VariantDiff["defaultVariant"] = { id: def.id, name: def.name, chosenBy: chosen.chosenBy };
+  if (def.values) defaultVariant.values = def.values;
   const defNode = def.node;
-  if (!defNode) return null;
+  if (!defNode) {
+    const problem: VariantDiffProblem = {
+      component: detail.name, defaultVariant,
+      problem: `the default variant '${def.name}' (${chosen.chosenBy === "first" ? "the first listed" : "by its property defaults"}) has no exported node tree, so there is nothing to diff the others against — re-run the export with --variant-visuals (MCP: variantVisuals:true)`,
+    };
+    if (detail.setId) problem.setId = detail.setId;
+    return problem;
+  }
+  const warnings: string[] = [];
   const axes = Object.create(null) as Record<string, string[]>;
   for (const v of all) for (const [axis, value] of Object.entries(v.values || {})) {
     const list = axes[axis] || (axes[axis] = []);
     if (!list.includes(value)) list.push(value);
   }
   const realDefault = new Map<string, string>();
-  const defTree = rekey(defNode, realDefault);
+  const defTree = rekey(defNode, realDefault, warnings, def.name);
   const byProperty = Object.create(null) as Record<string, PropertyEffect[]>;
   const variants: VariantDiffEntry[] = [];
   for (const v of withTree) {
@@ -133,7 +168,7 @@ export function variantDiff(detail: ComponentDetailFile, component: CatalogCompo
     for (const [axis, value] of Object.entries(v.values || {})) if (!def.values || def.values[axis] !== value) differsOn[axis] = value;
     const realVariant = new Map<string, string>();
     // both wrapped as one layer file with the same name/id, so the only differences are in the trees
-    const d = diffScreens({ name: detail.name, id: ROOT_LAYER, tree: defTree }, { name: detail.name, id: ROOT_LAYER, tree: rekey(v.node, realVariant) });
+    const d = diffScreens({ name: detail.name, id: ROOT_LAYER, tree: defTree }, { name: detail.name, id: ROOT_LAYER, tree: rekey(v.node, realVariant, warnings, v.name) });
     const entry = entryOf(v, d, differsOn, realDefault, realVariant);
     variants.push(entry);
     const key = Object.entries(differsOn).map(([axis, value]) => `${axis}=${value}`).join(", ") || v.name;
@@ -144,11 +179,10 @@ export function variantDiff(detail: ComponentDetailFile, component: CatalogCompo
     ];
     byProperty[key] = [...(byProperty[key] || []), ...effects];
   }
-  const defaultVariant: VariantDiff["defaultVariant"] = { id: def.id, name: def.name, chosenBy: chosen.chosenBy };
-  if (def.values) defaultVariant.values = def.values;
   const out: VariantDiff = {
     component: detail.name, defaultVariant, axes, variants, byProperty,
     skipped: all.filter((v) => v.node === undefined).map((v) => v.name),
+    warnings,
   };
   if (detail.setId) out.setId = detail.setId;
   return out;

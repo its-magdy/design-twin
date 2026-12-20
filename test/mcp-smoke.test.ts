@@ -254,6 +254,13 @@ void (async () => {
       const diffText = firstText(diffed);
       ok(`design_get_component diff:true returns the variant diff instead of the trees (got ${diffText.slice(0, 160)})`,
         diffed.isError !== true && /"byProperty"/.test(diffText) && /"State=Hover"/.test(diffText) && /"fills\[0\]\.color"/.test(diffText) && !/"detail"/.test(diffText));
+      fs.writeFileSync(path.join(dsx, "components", "Chip.json"), JSON.stringify({ name: "Chip", setId: "2:0", variants: [
+        { id: "2:1", name: "State=Rest", values: { State: "Rest" } },
+        { id: "2:2", name: "State=Hover", values: { State: "Hover" }, node: chipNode("2:2", "#dddddd") }] }));
+      const treeless = await client.callTool({ name: "design_get_component", arguments: { handle: "kchip", exportDir: "dsx", diff: true } });
+      const treelessText = firstText(treeless);
+      ok(`design_get_component diff:true when the default variant has no tree: diff null and a note naming it, not a diff against another variant (got ${treelessText.slice(0, 160)})`,
+        treeless.isError !== true && /"diff":null/.test(treelessText) && /default variant 'State=Rest'/.test(treelessText) && !/"byProperty"/.test(treelessText));
       const flatDiff = await client.callTool({ name: "design_get_component", arguments: { handle: "k1", exportDir: "dsx", diff: true } });
       ok("design_get_component diff:true on an entry with no variant trees says so (the no-trees note, not a diff)",
         flatDiff.isError !== true && /variantVisuals:true/.test(firstText(flatDiff)) && !/"byProperty"/.test(firstText(flatDiff)));

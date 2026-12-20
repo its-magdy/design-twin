@@ -135,9 +135,11 @@ above — to learn the system before building.
   To build a set's variants or states, ask for how they DIFFER instead of reading every tree: `--diff` first
   (MCP: `diff:true`) prints the default variant (the one whose values match every VARIANT property's `default`,
   else the first) and, per other variant, only the fields that differ, per layer (layers matched by name path
-  from the variant root, a second same-name sibling as `Icon[2]`; `onlyInVariant` / `onlyInDefault` for layers
-  one side lacks), with `byProperty` saying which value changes what — e.g. `"State=Hover": [{"layer":"Background",
-  "fields":["fills"]}]`. Build the default from its tree and each variant as those deltas.
+  from the variant root, a second same-name sibling as `Icon[2]`, a real name of that form escaped as `Icon\[2]`;
+  `onlyInVariant` / `onlyInDefault` for layers one side lacks), with `byProperty` saying which value changes what —
+  e.g. `"State=Hover": [{"layer":"Background", "fields":["fills"]}]`. Build the default from its tree and each
+  variant as those deltas. When the default variant's own tree was not exported there is nothing to diff against:
+  `--diff` exits 1 naming it (MCP: `diff: null` and a `note`) — re-export with `--variant-visuals`.
 - **`design-system/components.library.json`** — the same shape for components consumed from a
   published LIBRARY (`remote: true`). These are recovered by walking instances, so their props are a
   SAMPLE of what this file uses, not the component's full API — don't treat an absent prop as

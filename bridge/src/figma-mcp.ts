@@ -1107,7 +1107,8 @@ export interface GetComponentModule {
   getComponent(catalogFile: string, handle: string):
     | { found: false }
     | { found: true; component: CatalogComponent; detail: ComponentDetailFile | null; detailPath?: string };
-  /** design-to-code/variant-diff.ts: how each variant differs from the default one; null when the detail is no set with trees. */
+  /** design-to-code/variant-diff.ts: how each variant differs from the default one; `{problem, defaultVariant, …}` when
+   *  the default variant's tree was not exported; null when the detail is no set with trees. */
   variantDiff(detail: ComponentDetailFile, component?: CatalogComponent | null): object | null;
 }
 /** design-to-code/drift-lint.ts runDriftLint(): the one run the CLI prints and design_drift_lint returns. */
@@ -1184,6 +1185,8 @@ registerTool(
     if (a.diff) {
       const diff = layer.variantDiff(res.detail, res.component);
       if (!diff) return errorResult(`'${a.handle}' is not a component set with exported variant trees — diff compares the variants of a COMPONENT_SET.`);
+      // The default variant has no tree: no diff (diffing against another variant would mislead), and the reason.
+      if ("problem" in diff && typeof diff.problem === "string") return textResult({ component: res.component, diff: null, note: diff.problem });
       return textResult({ component: res.component, diff });
     }
     return textResult({ component: res.component, detail: res.detail });

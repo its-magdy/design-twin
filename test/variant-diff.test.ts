@@ -8,8 +8,8 @@ import { check, report } from "./assert.ts";
 import { cliRunner } from "./cli-runner.ts";
 import { component, must, node } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
-import { variantDiff } from "../design-to-code/variant-diff.ts";
-import type { VariantDiff } from "../design-to-code/variant-diff.ts";
+import { isVariantDiffProblem, variantDiff } from "../design-to-code/variant-diff.ts";
+import type { VariantDiff, VariantDiffProblem } from "../design-to-code/variant-diff.ts";
 import { main as getComponentMain } from "../design-to-code/get-component.ts";
 import { buildDesignSystemLayout } from "../bridge/src/design-system-layout.ts";
 import { isJsonObject } from "../design-to-code/types.ts";
@@ -46,7 +46,13 @@ const props = { State: { type: "VARIANT" as const, options: ["Rest", "Hover", "P
 const entry = component({ name: "Chip", type: "COMPONENT_SET", id: "5:0", key: "kchip", props, variants: variants() });
 const detail: ComponentDetailFile = { name: "Chip", setId: "5:0", setKey: "kchip", variants: variants() };
 
-const d = must(variantDiff(detail, entry), "a variant diff");
+// a diff, not a VariantDiffProblem (that case has its own checks below)
+const diffOf = (x: VariantDiff | VariantDiffProblem | null, what: string): VariantDiff => {
+  const got = must(x, what);
+  if (isVariantDiffProblem(got)) throw new Error(`${what}: ${got.problem}`);
+  return got;
+};
+const d = diffOf(variantDiff(detail, entry), "a variant diff");
 const byName = (n: string) => must(d.variants.find((v) => v.name === n), `variant ${n}`);
 
 check("[variant-diff] the default is the variant matching every VARIANT property default, not the first listed",
@@ -82,20 +88,54 @@ check("[variant-diff] byProperty: added/missing layers are named with which side
 check("[variant-diff] byProperty: a two-axis variant is keyed by both assignments", Object.hasOwn(d.byProperty, "State=Hover, Size=Lg") && Object.keys(d.byProperty).length === 3);
 
 // No VARIANT defaults (a catalog entry without props): the first variant with a tree is the default.
-const firstDefault = must(variantDiff(detail, null), "a diff with no catalog entry");
+const firstDefault = diffOf(variantDiff(detail, null), "a diff with no catalog entry");
 check("[variant-diff] with no property defaults, the first variant is the default (chosenBy: first)",
   firstDefault.defaultVariant.id === "5:2" && firstDefault.defaultVariant.chosenBy === "first" && JSON.stringify(firstDefault.byProperty["State=Rest"]) === JSON.stringify([{ layer: "Background", fields: ["fills"] }, { layer: "Label", fields: ["text"] }]));
 check("[variant-diff] a standalone COMPONENT's detail (no variants) has no variant diff", variantDiff({ name: "Solo", id: "6:1", node: node({ type: "COMPONENT", id: "6:1" }) }) === null);
 
 // Untrusted names: an axis called __proto__ is a plain key, not a prototype write.
-const proto = must(variantDiff({ name: "P", variants: [variant("7:1", { ["__proto__"]: "A" }, tree("7:1", "A")), variant("7:2", { ["__proto__"]: "B" }, tree("7:2", "B", { label: "x" }))] }), "a __proto__ axis diff");
+const proto = diffOf(variantDiff({ name: "P", variants: [variant("7:1", { ["__proto__"]: "A" }, tree("7:1", "A")), variant("7:2", { ["__proto__"]: "B" }, tree("7:2", "B", { label: "x" }))] }), "a __proto__ axis diff");
 check("[variant-diff] a `__proto__` axis name stays data (axes + byProperty keys)", Object.hasOwn(proto.axes, "__proto__") && Object.hasOwn(proto.byProperty, "__proto__=B") && Object.hasOwn(must(proto.variants[0], "variant B").differsOn, "__proto__"));
+
+// The default variant (by its property defaults) has no exported tree: no diff against some other variant — the
+// answer names the default and says why, and no variant is rebased onto the first one that has a tree.
+const treelessRest = (): CatalogVariant[] => [
+  variant("9:2", { State: "Hover" }, tree("9:2", "State=Hover", { label: "A" })),
+  variant("9:1", { State: "Rest" }, null),
+  variant("9:3", { State: "Lg" }, tree("9:3", "State=Lg", { label: "B" })),
+];
+const restProps = { State: { type: "VARIANT" as const, options: ["Rest", "Hover", "Lg"], default: "Rest" } };
+const treelessEntry = component({ name: "Tag", type: "COMPONENT_SET", id: "9:0", key: "ktag", props: restProps, variants: treelessRest() });
+const noDefault = must(variantDiff({ name: "Tag", setId: "9:0", variants: treelessRest() }, treelessEntry), "the treeless-default answer");
+check("[variant-diff] a treeless default variant is a problem naming it, not a diff rebased onto another variant",
+  isVariantDiffProblem(noDefault) && noDefault.defaultVariant.id === "9:1" && noDefault.defaultVariant.chosenBy === "property-defaults"
+  && noDefault.setId === "9:0" && /default variant 'State=Rest'/.test(noDefault.problem) && /--variant-visuals/.test(noDefault.problem) && !("variants" in noDefault));
+const noFirst = must(variantDiff({ name: "Tag", variants: [variant("9:1", { State: "Rest" }, null), ...treelessRest().filter((v) => v.id !== "9:1")] }, null), "the treeless-first answer");
+check("[variant-diff] with no property defaults, a treeless FIRST variant is the default too — a problem, chosenBy first",
+  isVariantDiffProblem(noFirst) && noFirst.defaultVariant.id === "9:1" && noFirst.defaultVariant.chosenBy === "first");
+
+// A real sibling literally named `Icon[2]` beside two `Icon`s: three distinct paths, so a change on the second Icon is
+// reported (no layer overwrites another), and the real `Icon[2]` is spelt with its `[` escaped.
+const icons = (id: string, second: string): NodeInput => ({ type: "COMPONENT", id, name: id, component: id, children: [
+  { type: "VECTOR", id: id + ":a", name: "Icon", fills: [{ type: "solid", color: "#000000" }] },
+  { type: "VECTOR", id: id + ":b", name: "Icon", fills: [{ type: "solid", color: second }] },
+  { type: "VECTOR", id: id + ":c", name: "Icon[2]", fills: [{ type: "solid", color: "#222222" }] },
+  { type: "VECTOR", id: id + ":d", name: "A > B", fills: [{ type: "solid", color: "#333333" }] },
+] });
+const clash = diffOf(variantDiff({ name: "I", variants: [variant("11:1", { S: "A" }, icons("11:1", "#111111")), variant("11:2", { S: "B" }, icons("11:2", "#abcdef"))] }), "the Icon[2] diff");
+const clashEntry = must(clash.variants[0], "variant B");
+check("[variant-diff] a real `Icon[2]` sibling does not collide with the second `Icon`: that Icon's change is reported, nothing else",
+  JSON.stringify(clashEntry.changed.map((c) => [c.layer, c.id, c.fields.map((f) => [f.field, f.before, f.after])])) === JSON.stringify([["Icon[2]", "11:2:b", [["fills[0].color", "#111111", "#abcdef"]]]])
+  && clashEntry.summary.onlyInVariant === 0 && clashEntry.summary.onlyInDefault === 0 && clash.warnings.length === 0);
+const iconsOnly = diffOf(variantDiff({ name: "I", variants: [variant("12:1", { S: "A" }, icons("12:1", "#111111")), variant("12:2", { S: "B" }, { ...icons("12:2", "#111111"), children: [] })] }), "the all-removed diff");
+check("[variant-diff] the real `Icon[2]` and a name holding the separator are escaped in their paths (`Icon\\[2]`, `A \\> B`)",
+  JSON.stringify(must(iconsOnly.variants[0], "variant B").onlyInDefault.map((r) => r.layer)) === JSON.stringify(["Icon", "Icon[2]", "Icon\\[2]", "A \\> B"]));
 
 // ---- the CLI, on an export written the way the bridge writes it
 const ds: DesignSystemDoc = {
   exportedAt: "2026-12-01T00:00:00.000Z", file: "Demo", colorProfile: "srgb",
   collections: [], variables: [], styles: { paint: [], text: [], effect: [], grid: [] }, hygiene: [],
-  components: [entry, { name: "Flat", type: "COMPONENT_SET", id: "8:0", key: "kflat", variants: [variant("8:1", { State: "Rest" }, null)] }],
+  components: [entry, treelessEntry, { name: "Flat", type: "COMPONENT_SET", id: "8:0", key: "kflat", variants: [variant("8:1", { State: "Rest" }, null)] }],
 };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "variant-diff-"));
 const built = buildDesignSystemLayout(ds, "/");
@@ -114,6 +154,9 @@ const plain = gc([catalogFile, "kchip"]);
 check("[get-component] without --diff the whole detail file still prints", plain.status === 0 && /"variants"/.test(plain.stdout) && !/"byProperty"/.test(plain.stdout));
 const flat = gc(["--diff", catalogFile, "kflat"]);
 check("[get-component --diff] a set with no exported trees is an error naming --variant-visuals (exit 1)", flat.status === 1 && /--variant-visuals/.test(flat.stderr) && flat.stdout === "");
+const tagDiff = gc(["--diff", catalogFile, "ktag"]);
+check("[get-component --diff] a treeless default variant is an error naming it and --variant-visuals (exit 1), no JSON",
+  tagDiff.status === 1 && /default variant 'State=Rest'/.test(tagDiff.stderr) && /--variant-visuals/.test(tagDiff.stderr) && tagDiff.stdout === "");
 const help = gc(["--help"]);
 check("[get-component --help] documents --diff", help.status === 0 && /\[--diff\]/.test(help.stdout));
 const late = gc([catalogFile, "kchip", "--diff"]);

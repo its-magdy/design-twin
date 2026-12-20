@@ -18,7 +18,7 @@ import { loadSplitFile } from "./catalog-input.ts";
 import { DESIGN_SYSTEM_DIR } from "../bridge/src/design-system-layout.ts";
 import type { CatalogComponent, ComponentDetailFile, ComponentsCatalog } from "./types.ts";
 import { runCli } from "./proc.ts";
-import { variantDiff } from "./variant-diff.ts";
+import { isVariantDiffProblem, variantDiff } from "./variant-diff.ts";
 
 export type GetComponentResult =
   | { found: false }
@@ -118,6 +118,11 @@ export function main(argv: string[]): number {
         console.error(`error  '${handle}' is not a component set with exported variant trees — --diff compares the variants of a COMPONENT_SET`);
         return 1;
       }
+      if (isVariantDiffProblem(d)) {
+        console.error(`error  '${handle}': ${d.problem}`);
+        return 1;
+      }
+      for (const w of d.warnings) console.error(`warn   ${w}`);
       process.stdout.write(JSON.stringify(d, null, 2) + "\n");
       return 0;
     }

@@ -833,7 +833,8 @@ reason to gate them the way `--design-system` gates a page walk. **Two honest li
    `get-component.ts --diff <catalog> <handle>` prints how a set's variants differ instead: the default variant (the
    one matching every VARIANT property's `default`, else the first) and, per other variant, only the changed fields
    per layer — layers matched by name path from the variant root — plus `byProperty` (which `Axis=Value` changes
-   which fields on which layer). The app's screen-flow graph (prototype links across every exported screen, flow
+   which fields on which layer); when the default variant's own tree was not exported it exits 1 naming it rather than
+   diffing against another variant. The app's screen-flow graph (prototype links across every exported screen, flow
    starts, overlays, unexported destinations, unreached screens) is `bun design-to-code/flow-map.ts [design/export] [--md]`
    (`scripts/flow-map.js` in the plugin).
 2. It only covers components DEFINED in this file. Components consumed from a published library
