@@ -21,7 +21,11 @@ list of merged PRs.
   building it: the export's timings and curves verbatim, a 2D rotation track given the stack's rotation sign like a
   static rotation, each element's own transform origin, animating the offset over a static rotation instead of
   applying it twice, no invented motion, and reduced motion honoured. A hidden graphic no longer reuses a visible
-  twin's file when their 3D settings differ (#245).
+  twin's file when their 3D settings differ. On an exported icon or picture (an `asset` leaf), the 3D pose
+  goes under `sourceTransform` with the rotation and flip, because Figma already draws it into the file (an SVG
+  sized to the posed shape, wrapping the flat artwork in a CSS 3D transform), so a builder does not apply it twice.
+  The motion card also says how keyframes combine with the static value, as measured in Figma: no operation means
+  absolute values, `offset` adds to the static value and ends at 0, `scale` multiplies it (#245).
 
 ### Fixed
 
