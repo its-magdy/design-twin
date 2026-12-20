@@ -11,11 +11,13 @@
 // with a destination. `back` and `close` are moves with no fixed destination — counted on the screen, never an edge.
 // `scroll_to` and `change_to` stay inside the screen (a scroll, a variant swap) and are not counted; a `url` opens
 // outside the app and is listed per screen. A layer hidden in the export still contributes, flagged `hidden` (a
-// variant or a conditional can show it). A destination may be a frame NESTED inside an exported screen (Figma lets a
-// link target one): it is exported, the edge names the screen that holds it (`inScreen`), and the graph joins at that
-// screen. Reachability follows the edges from every flow start in the index's `flows` — merged across walks by
-// export-reader.ts; a page whose flows the export no longer holds (an earlier walk's, written before page indexes kept
-// them) is named in a warning and its screens are left out of `unreached`, never reported unreached from a partial list.
+// variant or a conditional can show it). A destination may be a frame NESTED inside an exported layer — a frame inside a
+// SECTION, which a walk files as one layer (Figma refuses a navigate to a frame nested in a frame, measured live): it is
+// exported, the edge names the layer that holds it (`inScreen`), and the graph joins there. A component set or
+// component filed beside the screens is listed but is never `unreached` or a dead end. Reachability follows the edges
+// from every flow start in the index's `flows` — merged across walks by export-reader.ts; a page whose flows the export
+// no longer holds (an earlier walk's, written before page indexes kept them) is named in a warning and its screens are
+// left out of `unreached`, never reported unreached from a partial list.
 import { exportRoot, readExportIndex } from "../bridge/src/export-reader.ts";
 import { readJson } from "../bridge/src/read-json.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
@@ -190,8 +192,11 @@ export function flowMap(root: string): FlowMap {
     warnings.push(`the prototype flows of page(s) ${pages} are not in the export (a later walk replaced the root index's flows, or only single-screen pulls filed the page) — their screens are left out of \`unreached\`; re-walk those pages (--page, or --all-pages) to map their flow starts`);
   }
   const flowsUnknown = new Set(index.rows.filter((r) => !index.flowsKnown(r)).map((r) => r.id));
-  const unreached = index.flows.length ? exported.filter((s) => !reached.has(s.id) && !flowsUnknown.has(s.id)).map((s) => s.id) : [];
-  const deadEnds = exported.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
+  // a component set / component filed beside the screens is not a screen: never unreached, never a dead end
+  const parts = new Set(index.rows.filter((r) => r.type === "COMPONENT_SET" || r.type === "COMPONENT").map((r) => r.id));
+  const screensOnly = exported.filter((s) => !parts.has(s.id));
+  const unreached = index.flows.length ? screensOnly.filter((s) => !reached.has(s.id) && !flowsUnknown.has(s.id)).map((s) => s.id) : [];
+  const deadEnds = screensOnly.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
   const notExported = all.filter((s) => !s.exported && s.inbound.length).map((s) => ({ id: s.id, ...(s.name !== s.id ? { name: s.name } : {}), referencedBy: [...new Set(s.inbound.map((i) => i.from))] }));
   return {
     exportRoot: root, indexed: index.indexed, entryPoints, screens: all, notExported, unreached, deadEnds,

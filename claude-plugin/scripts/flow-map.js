@@ -864,8 +864,10 @@ function flowMap(root) {
     warnings.push(`the prototype flows of page(s) ${pages} are not in the export (a later walk replaced the root index's flows, or only single-screen pulls filed the page) \u2014 their screens are left out of \`unreached\`; re-walk those pages (--page, or --all-pages) to map their flow starts`);
   }
   const flowsUnknown = new Set(index.rows.filter((r) => !index.flowsKnown(r)).map((r) => r.id));
-  const unreached = index.flows.length ? exported.filter((s) => !reached.has(s.id) && !flowsUnknown.has(s.id)).map((s) => s.id) : [];
-  const deadEnds = exported.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
+  const parts = new Set(index.rows.filter((r) => r.type === "COMPONENT_SET" || r.type === "COMPONENT").map((r) => r.id));
+  const screensOnly = exported.filter((s) => !parts.has(s.id));
+  const unreached = index.flows.length ? screensOnly.filter((s) => !reached.has(s.id) && !flowsUnknown.has(s.id)).map((s) => s.id) : [];
+  const deadEnds = screensOnly.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
   const notExported = all.filter((s) => !s.exported && s.inbound.length).map((s) => ({ id: s.id, ...s.name !== s.id ? { name: s.name } : {}, referencedBy: [...new Set(s.inbound.map((i) => i.from))] }));
   return {
     exportRoot: root,

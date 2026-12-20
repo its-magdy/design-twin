@@ -57,7 +57,7 @@ function writeExport(root: string, extra: Partial<LayersDoc>, of: NodeInput[] = 
   const doc: LayersDoc = {
     ...extra,
     layers: of.map((s) => ({ name: String(s.name), id: s.id, ...page, tree: node(s) })),
-    index: of.map((s) => ({ name: String(s.name), id: s.id, type: "FRAME", ...page })),
+    index: of.map((s) => ({ name: String(s.name), id: s.id, type: s.type, ...page })),
   };
   const built = buildPageLayout(doc, "/");
   for (const f of [...built.layerFiles, ...built.indexFiles]) put(path.join(root, f.path), f.data);
@@ -136,11 +136,12 @@ const broken = flowMap(root);
 check("[flow-map] an unreadable screen file is a warning naming it; the rest still maps",
   broken.warnings.length === 1 && broken.warnings[0]?.includes("Details") === true && broken.summary.edges === 5);
 
-// A link to a frame NESTED inside an exported screen: exported, the edge names the screen that holds it, and the graph
-// (inbound, reachability, the mermaid edge) joins at that screen — not a "destination not exported".
+// A link to a frame NESTED inside an exported layer — a frame inside a SECTION (a walk files the section as one layer;
+// Figma refuses a navigate to a frame nested in a frame): exported, the edge names the layer that holds it, and the
+// graph (inbound, reachability, the mermaid edge) joins at that layer — not a "destination not exported".
 const nested = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-nested-"));
 writeExport(nested, { scope: "page", page: "App", flows: [{ ...PAGE, nodeId: "20:2", name: "Start" }] }, [
-  frame("20:1", "Feed", [{ id: "20:11", type: "FRAME", name: "Comments", children: [{ id: "20:111", type: "TEXT", name: "Title", text: "Comments" }] }]),
+  { id: "20:1", type: "SECTION", name: "Feed", children: [{ id: "20:11", type: "FRAME", name: "Comments", children: [{ id: "20:111", type: "TEXT", name: "Title", text: "Comments" }] }] },
   frame("20:2", "Post", [{ id: "20:21", type: "INSTANCE", name: "Reply", reactions: click(go("navigate", "20:11", "Comments")) }]),
 ]);
 const nm = flowMap(nested);
@@ -151,6 +152,21 @@ check("[flow-map] the holding screen gets the inbound edge; no node is made for 
   must(nm.screens.find((s) => s.id === "20:1"), "Feed").inbound.map((i) => i.from).join() === "20:2" && !nm.screens.some((s) => s.id === "20:11")
   && nm.unreached.length === 0 && nm.summary.screens === 2);
 check("[flow-map --md] the mermaid edge joins at the holding screen", /s2 -->\|navigate\| s1/.test(flowMarkdown(nm)));
+
+// A component set and a component sitting beside the screens on the walked page: listed, never called unreached or a
+// dead end (they are not screens). A plain frame nothing reaches still is.
+const parts = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-parts-"));
+writeExport(parts, { scope: "page", page: "App", flows: [{ ...PAGE, nodeId: "30:1", name: "Main" }] }, [
+  frame("30:1", "Start", [{ id: "30:11", type: "INSTANCE", name: "Next", reactions: click(go("navigate", "30:2", "End")) }]),
+  frame("30:2", "End", [{ id: "30:21", type: "INSTANCE", name: "Back", reactions: click({ type: "back" }) }]),
+  { id: "30:3", type: "COMPONENT_SET", name: "Chip", children: [{ id: "30:31", type: "COMPONENT", name: "State=Rest" }] },
+  { id: "30:4", type: "COMPONENT", name: "Icon" },
+  frame("30:5", "Lost", []),
+]);
+const pm = flowMap(parts);
+check("[flow-map] a component set / component on the page is listed but never unreached or a dead end; a lost frame is both",
+  pm.screens.some((s) => s.id === "30:3") && pm.screens.some((s) => s.id === "30:4")
+  && JSON.stringify(pm.unreached) === JSON.stringify(["30:5"]) && JSON.stringify(pm.deadEnds) === JSON.stringify(["30:5"]));
 
 // A screen whose index row's file leads outside the export: a warning naming it, not a silent dead end.
 const indexFile = path.join(nested, "pages", "index.json");
@@ -212,5 +228,5 @@ const om = flowMap(oneLegacy);
 check("[flow-map] a single walk from before page indexes kept flows still maps reachability from the root's flows",
   JSON.stringify(om.unreached) === JSON.stringify(["10:4"]) && om.warnings.length === 0);
 
-for (const d of [root, empty, noFlows, nested, walks, legacy, oneLegacy]) fs.rmSync(d, { recursive: true, force: true });
+for (const d of [root, empty, noFlows, nested, parts, walks, legacy, oneLegacy]) fs.rmSync(d, { recursive: true, force: true });
 report();
