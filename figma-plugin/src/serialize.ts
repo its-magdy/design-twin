@@ -26,9 +26,9 @@ function readScaleFactor(node: InstanceNode): number | undefined {
   try {
     const sf: unknown = node.scaleFactor;
     if (typeof sf !== "number" || !isFinite(sf) || sf <= 0) return undefined;
-    // compared raw, kept to 4 places: a 1.004 scale is a scale (2-place rounding read it as 1 and dropped it)
-    if (Math.abs(sf - 1) < 1e-6) return undefined;
-    return Math.round(sf * 10000) / 10000;
+    // Figma's own number, unrounded: every value under the instance is already multiplied by exactly this, so a builder
+    // scaling the base component needs it exact (rounding turned 1.00002 into 1 and dropped 1.004 or less).
+    return sf !== 1 ? sf : undefined;
   } catch (e) {
     return undefined;
   }

@@ -496,11 +496,13 @@ registerTool(
       "`summary` lists nodes created / deleted / changed (with the properties) / transient, and the same for styles; `changes` are the records. " +
       "The loop: keep `cursor` and pass it as `since` next time; re-pull a changed node with figma_export_url (a created one: its parentId) or its page, " +
       "and on dropped:true (records missed: the feed keeps the last 1000, or the plugin restarted) re-pull what you depend on. " +
+      "Re-pull too a page marked `partial` in `watching.pages` (watched only after your cursor), and, when the reply has `omitted` " +
+      "(too big to inline: records or summary entries left out), every page in `watching.pages` — or read it all with `dtwin changes`. " +
       "Limits: only pages that have been the current page since the plugin started are watched (`watching.pages`); nothing before it started; " +
       "a delete names only the removed top node, not its children. Costs nothing (no node read).",
     inputSchema: {
       ...clientShape,
-      since: z.number().int().min(0).optional().describe("Only the records after this cursor (an earlier call's `cursor`)."),
+      since: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe("Only the records after this cursor (an earlier call's `cursor`)."),
     },
     annotations: READ_ONLY,
   },

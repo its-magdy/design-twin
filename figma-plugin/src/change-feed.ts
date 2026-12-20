@@ -11,14 +11,23 @@ import { CHANGE_FEED_CAP, stableStyleId } from "../../bridge/src/change-feed.ts"
 import type { ChangeOrigin, ChangeRecord, ChangeType, ChangesReply } from "../../bridge/src/change-feed.ts";
 import { isRecord } from "../../bridge/src/json-util.ts";
 
-interface Watched { page: PageNode; pageId: string; name: string }
+interface Watched { page: PageNode; pageId: string; name: string; from: number }
 
 const ring: ChangeRecord[] = [];
-// Each plugin session numbers its records from its own BASE: the start time in ms × 1000 (a safe integer until the year
-// 2255). A cursor from an earlier session is then below this one's base however many records this session has made, so
-// it reads as `dropped` — a session restarting from 0 would let an old cursor silently match a new seq.
+// A cursor from an earlier plugin session must read as `dropped`, never as a seq of this one (numbering from 0 again
+// let an old cursor match a new seq and read as caught up). A cursor leaves the plugin only in a getChanges reply, so
+// each reply first saves its cursor (clientStorage, HIGH_KEY), and a session numbers its records from a BASE above
+// both its start time in ms × 1000 (a safe integer until the year 2255) and the highest cursor any session handed out:
+// every cursor a consumer holds from before is below it. Records that arrive before the saved value loads are shifted
+// up once it does, and getChanges waits for that load, so no cursor is handed out unshifted.
+const HIGH_KEY = "changeFeedHighCursor";
 let base = 0;
 let seq = 0;
+let savedHigh = 0;
+let ready: Promise<void> = Promise.resolve();
+function nextSeq(): number {
+  return ++seq;
+}
 // The highest seq the cap pushed out of the ring: a `since` below it has missed records. (A record folded into a later
 // one is superseded, not lost, so it does not count.)
 let evictedThrough = 0;
@@ -114,7 +123,7 @@ function onNodeChanges(event: unknown, w: Watched): void {
         if (rec.parentId !== undefined) made.parentId = rec.parentId;
         continue;
       }
-      rec.seq = ++seq;
+      rec.seq = nextSeq();
       record(rec);
       if (type === "create") { const kept = ring[ring.length - 1]; if (kept) createdNow.set(id, kept); }
     }
@@ -146,7 +155,7 @@ function onStyleChanges(event: unknown): void {
       if (type === "change") rec.properties = strings(c.properties);
       const origin = originOf(c.origin);
       if (origin) rec.origin = origin;
-      rec.seq = ++seq;
+      rec.seq = nextSeq();
       record(rec);
     }
   } catch (e) {
@@ -154,13 +163,15 @@ function onStyleChanges(event: unknown): void {
   }
 }
 
-/** Subscribes `page`'s nodechange, once per page id. */
-function watchPage(page: PageNode): void {
+/** Subscribes `page`'s nodechange, once per page id. `atStart`: the page current when the feed started. */
+function watchPage(page: PageNode, atStart: boolean): void {
   const pageId = str(() => page.id);
   if (pageId === undefined) return;
   for (const w of watched) if (w.pageId === pageId) return;
   const name = str(() => page.name);
-  const w: Watched = { page, pageId, name: name === undefined ? "" : name };
+  // `from`: where watching began. A page watched later takes a seq of its own (no record has it), so a cursor from
+  // before then — even with no record in between — is older, and the page reads as `partial` for it.
+  const w: Watched = { page, pageId, name: name === undefined ? "" : name, from: atStart ? seq : nextSeq() };
   page.on("nodechange", (e) => onNodeChanges(e, w));
   watched.push(w);
 }
@@ -173,13 +184,48 @@ export function startChangeFeed(): void {
   base = now * 1000;
   seq = base;
   evictedThrough = base;
-  try { watchPage(figma.currentPage); } catch (e) { console.error("[export] change feed: could not watch the current page:", e); }
+  ready = loadHigh();
+  try { watchPage(figma.currentPage, true); } catch (e) { console.error("[export] change feed: could not watch the current page:", e); }
   try {
     figma.on("currentpagechange", () => {
-      try { watchPage(figma.currentPage); } catch (e) { console.error("[export] change feed: could not watch the new page:", e); }
+      try { watchPage(figma.currentPage, false); } catch (e) { console.error("[export] change feed: could not watch the new page:", e); }
     });
   } catch (e) { console.error("[export] change feed: no currentpagechange:", e); }
   try { figma.on("stylechange", onStyleChanges); } catch (e) { console.error("[export] change feed: no stylechange:", e); }
+}
+
+/** Moves this session's numbering above the highest cursor an earlier session handed out (HIGH_KEY), shifting the
+ *  records already kept. Never rejects: unreadable storage leaves the start-time base. */
+async function loadHigh(): Promise<void> {
+  try {
+    const stored: unknown = await figma.clientStorage.getAsync(HIGH_KEY);
+    if (typeof stored !== "number" || !isFinite(stored)) return;
+    savedHigh = stored;
+    if (stored < base) return;
+    const shift = stored + 1 - base;
+    base += shift;
+    seq += shift;
+    evictedThrough += shift;
+    for (const r of ring) r.seq += shift;
+    for (const w of watched) w.from += shift;
+  } catch (e) {
+    console.error("[export] change feed: could not read the last cursor:", e);
+  }
+}
+
+/** getChanges as the bridge runs it: after the saved cursor loaded, and the reply's cursor saved before it leaves. */
+export async function getChanges(since: number | undefined): Promise<ChangesReply> {
+  await ready;
+  const reply = changesSince(since);
+  if (reply.cursor > savedHigh) {
+    try {
+      await figma.clientStorage.setAsync(HIGH_KEY, reply.cursor);
+      savedHigh = reply.cursor;
+    } catch (e) {
+      console.error("[export] change feed: could not save the cursor:", e);
+    }
+  }
+  return reply;
 }
 
 /** getChanges: the records after `since` (all kept records without it, or with 0), with the cursor to pass next time.
@@ -192,7 +238,8 @@ export function changesSince(since: number | undefined): ChangesReply {
   for (const w of watched) {
     const name = str(() => w.page.name);
     if (name !== undefined) w.name = name;
-    pages.push({ page: w.name, pageId: w.pageId });
+    // partial: first watched after `since`, so its edits between `since` and then were never recorded — re-pull it
+    pages.push({ page: w.name, pageId: w.pageId, ...(w.from > from ? { partial: true as const } : {}) });
   }
   const changes: ChangeRecord[] = [];
   for (const r of ring) if (r.seq > from) changes.push({ ...r, ...(r.properties ? { properties: r.properties.slice() } : {}) });

@@ -105,7 +105,13 @@ console.log("\nthe size-limited view (an MCP reply is inlined; a full ring is ~3
     JSON.stringify(cut).length <= 48_000 && cut.summary.changed.length > 0 && cut.summary.changed.length < CHANGE_FEED_CAP
     && cut.omitted?.summary?.changed === CHANGE_FEED_CAP - cut.summary.changed.length && cut.summary.changed[0]?.id === "40:0" && typeof cut.note === "string");
   const tiny = fitChangesView(full, within(10));
-  check("a limit nothing fits: empty lists with every entry counted (never a loop)", tiny.summary.changed.length === 0 && tiny.omitted?.summary?.changed === CHANGE_FEED_CAP);
+  check("a limit nothing fits: empty lists with every entry counted, the watched pages counted too (never a loop)",
+    tiny.summary.changed.length === 0 && tiny.omitted?.summary?.changed === CHANGE_FEED_CAP && tiny.watching.pages.length === 0 && tiny.omitted?.pages === 1 && tiny.cursor === reply.cursor);
+  // many watched pages and an empty feed: the summary is already empty, so only dropping the page list can fit
+  const pagesView = changesView({ ...reply, changes: [], watching: { startedAt: at, pages: Array.from({ length: 250 }, (_, i) => ({ page: "A page with a long enough name " + i, pageId: "1:" + i })) } });
+  const pagesFit = fitChangesView(pagesView, within(2_000));
+  check("an empty feed whose page list alone is over the limit: the pages are counted instead, and it fits",
+    JSON.stringify(pagesFit).length <= 2_000 && pagesFit.watching.pages.length === 0 && pagesFit.omitted?.pages === 250);
 }
 
 report();

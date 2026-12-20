@@ -365,7 +365,7 @@ function readArgs(args: string[]) {
       if (v === undefined) continue;
       modifier.set(f, v);
       if (f === "--since") {
-        if (!/^\d+$/.test(v)) throw new UsageError(`${BAD_SINCE}, got '${v}'`);
+        if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) throw new UsageError(`${BAD_SINCE}, got '${v}'`);
         if (!args.includes("--changes")) throw new UsageError("--since only applies to --changes — pass both, or drop --since.");
         continue;
       }

@@ -23,14 +23,15 @@ async function refusal(w: World, args: unknown): Promise<string> {
   return reply && reply.ok === false ? String(reply.error) : "";
 }
 
-function file(): { w: World; home: FakeNode & { selection: FakeNode[] }; other: FakeNode & { selection: FakeNode[] }; frame: FakeNode } {
+function fileWith(clientStorage: Record<string, unknown>): { w: World; home: FakeNode & { selection: FakeNode[] }; other: FakeNode & { selection: FakeNode[] }; frame: FakeNode } {
   const frame: FakeNode = { type: "FRAME", name: "Card", id: "5:1", visible: true, children: [] };
   const home = { type: "PAGE", name: "Home", id: "0:1", selection: [], children: [frame] };
   const other = { type: "PAGE", name: "Settings", id: "0:2", selection: [], children: [] };
   frame.parent = home;
-  const w = fakeWorld({ currentPage: home, pages: [home, other], nodes: { "5:1": frame } });
+  const w = fakeWorld({ currentPage: home, pages: [home, other], nodes: { "5:1": frame }, clientStorage });
   return { w, home, other, frame };
 }
+const file = () => fileWith({});
 
 export const cases: Case[] = [{
   name: "at start: the current page's nodechange and figma's stylechange + currentpagechange, never documentchange",
@@ -61,6 +62,10 @@ export const cases: Case[] = [{
     const r = await changes(w);
     ok("watching lists both pages in the order they were visited", r.watching.pages.map((p) => p.pageId).join() === "0:1,0:2");
     ok("a change on the second page carries that page", r.changes[0]?.page === "Settings" && r.changes[0]?.pageId === "0:2");
+    ok("the page watched since the start is not partial; the one first watched later is (its earlier edits went unrecorded)",
+      r.watching.pages[0]?.partial === undefined && r.watching.pages[1]?.partial === true);
+    const later = await changes(w, { since: r.cursor });
+    ok("a cursor from after both were watched: neither is partial", later.watching.pages.every((p) => p.partial === undefined));
   },
 }, {
   name: "the measured batches become records: create (one, not two), rename, fill, resize, child add, delete",
@@ -131,6 +136,33 @@ export const cases: Case[] = [{
     const justBefore = await changes(w, { since: one.cursor - 2 });
     ok("one below the session base: dropped too", justBefore.dropped === true);
     ok("a since that is not a whole number ≥ 0 is refused", (await refusal(w, { since: -1 })).includes("`since` is not a whole number") && (await refusal(w, { since: "3" })).includes("`since`"));
+  },
+}, {
+  // The overlap the start-time base alone left open: an earlier session that handed out a cursor ABOVE this session's
+  // start-time base (it made more records than 1000 per ms of its life — a big paste, then a quick restart; here the
+  // clock is pinned so the two bases are equal). Each reply saves its cursor first, and a session numbers above the
+  // highest one saved, so the old cursor is below this session's base: dropped, with all of this session's records.
+  name: "a cursor is saved before it leaves; a new session numbers above the highest one saved",
+  async run() {
+    const realNow = Date.now;
+    const T = realNow();
+    Date.now = () => T;
+    try {
+      const oldCursor = T * 1000 + 2;
+      const { w, home, frame } = fileWith({ changeFeedHighCursor: oldCursor });
+      for (const p of ["fills", "opacity", "effects"]) {
+        const t: FakeNode = { type: "TEXT", name: p, id: "6:" + p, visible: true, parent: home };
+        w.events.nodeChanges(home, [nodeChanged(p === "fills" ? frame : t, [p])]);
+      }
+      const r = await changes(w, { since: oldCursor });
+      ok("the earlier session's cursor (above this one's start-time base): dropped, every record of this session returned",
+        r.dropped === true && r.changes.length === 3 && r.changes.every((x) => x.seq > oldCursor));
+      ok("this reply's cursor is saved before it leaves", w.storage.get("changeFeedHighCursor") === r.cursor);
+      const next = await changes(w, { since: r.cursor });
+      ok("…and this session's own cursor still reads as caught up", next.dropped === false && next.changes.length === 0);
+    } finally {
+      Date.now = realNow;
+    }
   },
 }, {
   name: "the ring keeps CHANGE_FEED_CAP records; a since older than what it kept is dropped",

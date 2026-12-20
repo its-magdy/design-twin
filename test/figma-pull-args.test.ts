@@ -38,7 +38,7 @@ check("a value flag followed by another flag has no value", usageError(() => rea
 check("an unknown flag is refused with did-you-mean", /^unknown flag: --lsit \(did you mean --list\?\)/.test(usageError(() => readArgs(["--lsit"])) ?? ""));
 check("--scale without --screenshot is refused while reading", /^--scale only applies to --screenshot/.test(usageError(() => readArgs(["--scale", "2"])) ?? ""));
 check("--since without --changes is refused while reading", /^--since only applies to --changes/.test(usageError(() => readArgs(["--since", "2"])) ?? ""));
-check("--since that is not a whole number ≥ 0 is refused", ["-1", "1.5", "x", "2e3"].every((v) => /^--since expects a cursor/.test(usageError(() => readArgs(["--changes", "--since=" + v])) ?? "")));
+check("--since that is not a whole number ≥ 0 (or past a safe integer) is refused", ["-1", "1.5", "x", "2e3", "9007199254740993", "9".repeat(309)].every((v) => /^--since expects a cursor/.test(usageError(() => readArgs(["--changes", "--since=" + v])) ?? "")));
 check("--changes --since 12 reads the cursor (space and = forms); the value is never the outDir",
   readArgs(["--changes", "--since", "12"]).since === 12 && readArgs(["--changes", "--since=0"]).since === 0 && readArgs(["--changes", "--since", "12"]).userOutDir === undefined);
 check("--changes alone has no cursor", readArgs(["--changes"]).since === undefined && readArgs(["--changes"]).command.id === "changes");

@@ -1137,7 +1137,7 @@ const ARGS_CHECKS: { [C in Cmd]: ArgsCheck } = {
   ping: noArgs,
   whoami: noArgs,
   getSelection: noArgs,
-  getChanges: (a) => opt(a, "since", (v) => isNum(v) && Number.isInteger(v) && v >= 0, "a whole number ≥ 0"),
+  getChanges: (a) => opt(a, "since", (v) => isNum(v) && Number.isSafeInteger(v) && v >= 0, "a whole number ≥ 0"),
   listPages: (a) => opt(a, "depth", (v) => v === 1 || v === 2, "1 or 2"),
   listChildren: nodeArgs,
   listLibraries: noArgs,

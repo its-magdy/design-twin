@@ -700,7 +700,7 @@ MCP twin: `figma_whoami`.
 ### `--changes` — what changed since the plugin started
 ```
 dtwin --changes                 # every change the plugin kept
-dtwin --changes --since 42      # only what came after an earlier call's cursor
+dtwin --changes --since <cursor> # only what came after an earlier call's cursor
 ```
 The plugin keeps a live change feed: Figma's change events for nodes and styles, from the moment it starts. This
 prints `{cursor, oldest, dropped, watching, summary, changes}` as JSON and writes nothing. `summary` lists, per node,
@@ -711,9 +711,11 @@ count (made and removed in the window), and the same for styles. `changes` are t
 
 The loop: keep `cursor` and pass it as `--since` next time. Re-pull a changed node with `--node <id>` (or its page
 with `--page`). `dropped: true` means records were missed — the feed keeps the last 1000, or the cursor is from an
-earlier plugin session (each session numbers its records from its own start time, so an old cursor always reads as
+earlier plugin session (each session numbers its records above every cursor handed out before, so an old one reads as
 dropped): re-pull what you depend on. Over MCP, a reply too big to inline (a full feed is ~375k characters) leaves
-out the records and keeps the summary (or its first entries), counting what it left out in `omitted`.
+out the records and keeps the summary (or its first entries), counting what it left out in `omitted`: treat such a
+reply as incomplete. A page in `watching.pages` marked `partial` was first watched after your cursor, so its edits
+before then are not in the feed: re-pull it.
 
 Limits, all measured in Figma:
 - only pages that have been the current page since the plugin started are watched (`watching.pages`). Figma's

@@ -53,8 +53,9 @@ export interface ChangeRecord {
 export interface ChangesWatching {
   /** when the plugin started watching (ISO): a different value from the last call means the plugin restarted */
   startedAt: string;
-  /** the pages watched: each one that has been the current page since then */
-  pages: Array<{ page: string; pageId: string }>;
+  /** the pages watched: each one that has been the current page since then. `partial`: first watched AFTER the
+   *  `since` asked about, so its edits between that cursor and then were never recorded — re-pull that page. */
+  pages: Array<{ page: string; pageId: string; partial?: true }>;
 }
 
 /** getChanges' reply. */
@@ -188,7 +189,7 @@ export interface ChangesView {
   summary: ChangeSummary;
   changes?: ChangeRecord[];
   /** set when `changes` (or part of `summary`) was left out to fit a size limit */
-  omitted?: { changes: number; summary?: { created: number; deleted: number; changed: number; styles: number } };
+  omitted?: { changes: number; summary?: { created: number; deleted: number; changed: number; styles: number }; pages?: number };
   note?: string;
 }
 
@@ -222,6 +223,13 @@ export function fitChangesView(view: ChangesView, fits: (v: ChangesView) => bool
     const out: ChangesView = { ...lean, summary: cut,
       omitted: { changes: total, summary: { created: s.created.length - cut.created.length, deleted: s.deleted.length - cut.deleted.length, changed: s.changed.length - cut.changed.length, styles: styles - cutStyles } },
       note: "over the size limit even as a summary: the first entries of each list are here, the rest counted in `omitted` — re-pull the pages in `watching.pages`, or read everything with `dtwin changes`" };
-    if (keep === 0 || fits(out)) return out;
+    if (fits(out)) return out;
+    if (keep === 0) {
+      // Not even empty lists fit: the watched pages go too (counted), leaving the cursor, the flags and the counts.
+      const pages = view.watching.pages.length;
+      const omitted = { changes: total, pages, ...(out.omitted && out.omitted.summary ? { summary: out.omitted.summary } : {}) };
+      return { ...out, watching: { startedAt: view.watching.startedAt, pages: [] }, omitted,
+        note: "over the size limit even without the summary's entries: the watched pages are counted in `omitted` too — re-pull what you depend on, or read everything with `dtwin changes`" };
+    }
   }
 }

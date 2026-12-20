@@ -4145,7 +4145,7 @@
     ping: noArgs,
     whoami: noArgs,
     getSelection: noArgs,
-    getChanges: (a) => opt(a, "since", (v) => isNum5(v) && Number.isInteger(v) && v >= 0, "a whole number \u2265 0"),
+    getChanges: (a) => opt(a, "since", (v) => isNum5(v) && Number.isSafeInteger(v) && v >= 0, "a whole number \u2265 0"),
     listPages: (a) => opt(a, "depth", (v) => v === 1 || v === 2, "1 or 2"),
     listChildren: nodeArgs,
     listLibraries: noArgs,
@@ -5739,8 +5739,7 @@
     try {
       const sf = node.scaleFactor;
       if (typeof sf !== "number" || !isFinite(sf) || sf <= 0) return void 0;
-      if (Math.abs(sf - 1) < 1e-6) return void 0;
-      return Math.round(sf * 1e4) / 1e4;
+      return sf !== 1 ? sf : void 0;
     } catch (e) {
       return void 0;
     }
@@ -18064,8 +18063,14 @@
 
   // src/change-feed.ts
   var ring = [];
+  var HIGH_KEY = "changeFeedHighCursor";
   var base = 0;
   var seq2 = 0;
+  var savedHigh = 0;
+  var ready = Promise.resolve();
+  function nextSeq() {
+    return ++seq2;
+  }
   var evictedThrough = 0;
   var startedAt = "";
   var watched = [];
@@ -18152,7 +18157,7 @@
           if (rec.parentId !== void 0) made2.parentId = rec.parentId;
           continue;
         }
-        rec.seq = ++seq2;
+        rec.seq = nextSeq();
         record(rec);
         if (type === "create") {
           const kept = ring[ring.length - 1];
@@ -18184,18 +18189,18 @@
         if (type === "change") rec.properties = strings(c.properties);
         const origin = originOf(c.origin);
         if (origin) rec.origin = origin;
-        rec.seq = ++seq2;
+        rec.seq = nextSeq();
         record(rec);
       }
     } catch (e) {
     }
   }
-  function watchPage(page) {
+  function watchPage(page, atStart) {
     const pageId = str3(() => page.id);
     if (pageId === void 0) return;
     for (const w2 of watched) if (w2.pageId === pageId) return;
     const name = str3(() => page.name);
-    const w = { page, pageId, name: name === void 0 ? "" : name };
+    const w = { page, pageId, name: name === void 0 ? "" : name, from: atStart ? seq2 : nextSeq() };
     page.on("nodechange", (e) => onNodeChanges(e, w));
     watched.push(w);
   }
@@ -18205,15 +18210,16 @@
     base = now * 1e3;
     seq2 = base;
     evictedThrough = base;
+    ready = loadHigh();
     try {
-      watchPage(figma.currentPage);
+      watchPage(figma.currentPage, true);
     } catch (e) {
       console.error("[export] change feed: could not watch the current page:", e);
     }
     try {
       figma.on("currentpagechange", () => {
         try {
-          watchPage(figma.currentPage);
+          watchPage(figma.currentPage, false);
         } catch (e) {
           console.error("[export] change feed: could not watch the new page:", e);
         }
@@ -18227,6 +18233,35 @@
       console.error("[export] change feed: no stylechange:", e);
     }
   }
+  async function loadHigh() {
+    try {
+      const stored = await figma.clientStorage.getAsync(HIGH_KEY);
+      if (typeof stored !== "number" || !isFinite(stored)) return;
+      savedHigh = stored;
+      if (stored < base) return;
+      const shift = stored + 1 - base;
+      base += shift;
+      seq2 += shift;
+      evictedThrough += shift;
+      for (const r of ring) r.seq += shift;
+      for (const w of watched) w.from += shift;
+    } catch (e) {
+      console.error("[export] change feed: could not read the last cursor:", e);
+    }
+  }
+  async function getChanges(since) {
+    await ready;
+    const reply = changesSince(since);
+    if (reply.cursor > savedHigh) {
+      try {
+        await figma.clientStorage.setAsync(HIGH_KEY, reply.cursor);
+        savedHigh = reply.cursor;
+      } catch (e) {
+        console.error("[export] change feed: could not save the cursor:", e);
+      }
+    }
+    return reply;
+  }
   function changesSince(since) {
     const from = since === void 0 || since === 0 ? base : since;
     const first2 = ring[0];
@@ -18234,7 +18269,7 @@
     for (const w of watched) {
       const name = str3(() => w.page.name);
       if (name !== void 0) w.name = name;
-      pages.push({ page: w.name, pageId: w.pageId });
+      pages.push({ page: w.name, pageId: w.pageId, ...w.from > from ? { partial: true } : {} });
     }
     const changes = [];
     for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {} });
@@ -18372,7 +18407,7 @@
       // The change feed's records after `since` (change-feed.ts): a copy out of the plugin's own ring, no node read.
       case "getChanges": {
         const since = req.args.since;
-        return async () => changesSince(since);
+        return async () => getChanges(since);
       }
       // Scene reads, these three and getSelection: the cheap maps you consult to decide WHICH deep pull to run.
       // They mutate none of the per-run state an exclusive run owns, but they wait for the run ahead of them (it
