@@ -93,7 +93,7 @@ makes a parallel export tree nothing else reads) and the port comes only from `F
   slow export — `dtwin serve` keeps the plugin connected so later commands skip it.
 
 **Through the MCP server**, once registered in the target project (as `designtwin` in its `.mcp.json`, so each
-tool's full name is `mcp__designtwin__<tool>`), Claude gets live tools instead of shelling out: `figma_status`, `figma_whoami`, `figma_list_clients`, `figma_get_selection`,
+tool's full name is `mcp__designtwin__<tool>`), Claude gets live tools instead of shelling out: `figma_status`, `figma_whoami`, `figma_list_clients`, `figma_get_selection`, `figma_get_changes`,
 `figma_list_libraries`, `figma_list_pages`, `figma_list_children`, `figma_export_full` /
 `figma_export_design_system` / `figma_export_selection` / `figma_export_url`, `figma_screenshot`,
 `design_get_component`, `design_drift_lint`, and `figma_write` for the small set of safe writes (only after

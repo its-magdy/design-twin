@@ -16,6 +16,12 @@ list of merged PRs.
   now knows the instance is its component drawn ×n, and either scales the base component or uses the values as they
   are, never both. A plain resize keeps 1 and writes nothing. The outline shows it, and a screen diff files a change
   under `component`. (#245)
+- A live change feed. From the moment it starts, the plugin keeps what changes in the file: nodes created, changed
+  (with the properties) and deleted, and styles, from this client or a collaborator. `dtwin changes [--since <cursor>]`
+  and the MCP tool `figma_get_changes` print a summary per node and style plus the records, and a cursor to pass back
+  next time, so an agent re-pulls only what changed. `dropped: true` says changes were missed (the feed keeps the last
+  1000, or the plugin restarted). Only pages that have been open since the plugin started are watched, and a delete
+  names only the removed top node. (#245)
 
 ### Fixed
 

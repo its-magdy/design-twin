@@ -14,6 +14,7 @@ import { formatDone } from "../bridge/src/figma-pull.ts";
 import { base64Bytes, timingsTarget } from "../bridge/src/timings.ts";
 import type { Asset } from "../bridge/src/doc-types.ts";
 import type { ScreenReply, ScreenshotReply, WhoamiReply } from "../bridge/src/commands.ts";
+import type { ChangeRecord, ChangesReply } from "../bridge/src/change-feed.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bridgeEnv, dtwin as runDtwin, startChild, DTWIN } from "./children.ts";
 
@@ -182,6 +183,39 @@ try {
     plugin.stop();
     const j = json(r.stdout);
     check("an older plugin (no w/h/scale): those keys are absent, png is still there", !!j && !("w" in j) && !("h" in j) && !("scale" in j) && JSON.stringify(j.png) === JSON.stringify({ w: 4, h: 3 }));
+  }
+
+  // --changes: the plugin's change feed after --since, with its summary, printed as JSON; nothing written.
+  console.log("\ncli pull — --changes:");
+  {
+    const dir = path.join(tmp, "changes");
+    fs.mkdirSync(dir);
+    const at = "2026-12-20T10:00:00.000Z";
+    const recs: ChangeRecord[] = [
+      { seq: 4, at, kind: "node", type: "create", id: "7:1", name: "Banner", nodeType: "FRAME", page: "Home", pageId: "0:1", parentId: "0:1", origin: "local" },
+      { seq: 5, at, kind: "node", type: "change", id: "5:1", name: "Card", nodeType: "FRAME", page: "Home", pageId: "0:1", properties: ["fills"], origin: "remote" },
+      { seq: 6, at, kind: "node", type: "delete", id: "5:9", nodeType: "TEXT", page: "Home", pageId: "0:1", origin: "local" },
+      { seq: 7, at, kind: "style", type: "change", id: "S:ab", name: "Brand/Accent", styleType: "PAINT", properties: ["paint"], origin: "local" },
+    ];
+    const asked: unknown[] = [];
+    const reply = (since: number | undefined): ChangesReply => ({ cursor: 7, oldest: 4, dropped: since === undefined, watching: { startedAt: at, pages: [{ page: "Home", pageId: "0:1" }] },
+      changes: recs.filter((r) => r.seq > (since ?? 0)) });
+    const plugin = dialPlugin({ instanceId: "fig-a", file: "Sample App", fileKey: "KEYA" }, {
+      getChanges: (a) => { asked.push(a); return reply(typeof a.since === "number" ? a.since : undefined); },
+    });
+    const r = await dtwin(dir, ["--changes", "--since", "3", "--timeout", "30"]);
+    const r2 = await dtwin(dir, ["changes", "--timeout", "30"]);
+    plugin.stop();
+    const j = json(r.stdout);
+    const summary = j && typeof j.summary === "object" && j.summary !== null ? JSON.stringify(j.summary) : "";
+    check("the command succeeds and sends getChanges {since: 3}", r.code === 0 && JSON.stringify(asked[0]) === JSON.stringify({ since: 3 }));
+    check("stdout: cursor, dropped, watching, summary, changes — and nothing else", !!j && Object.keys(j).join() === "cursor,dropped,watching,summary,changes" && j.cursor === 7 && j.dropped === false);
+    check("the summary: created, changed with properties, deleted, the style", summary.includes('"created":[{"id":"7:1","name":"Banner"') && summary.includes('"changed":[{"id":"5:1"') && summary.includes('"properties":["fills"]')
+      && summary.includes('"deleted":[{"id":"5:9"') && summary.includes('"styles":{"created":[],"changed":[{"id":"S:ab"'));
+    check("the records are passed through", !!j && Array.isArray(j.changes) && j.changes.length === 4);
+    check("stderr says the next call", r.stderr.includes("next: dtwin --changes --since 7"));
+    check("nothing is written to disk", fs.readdirSync(dir).length === 0);
+    check("`dtwin changes` without --since sends no cursor, and says when changes were dropped", r2.code === 0 && JSON.stringify(asked[1]) === "{}" && json(r2.stdout)?.dropped === true && r2.stderr.includes("! dropped"));
   }
 
   // Which file a command is routed to, what whoami's socket half describes, and a plugin that connected and

@@ -21,8 +21,8 @@ Every API and behavior below was verified against official Figma / Claude Code d
 
 ## Two front-ends, one bridge, one plugin
 
-Not "CLI = read, MCP = write". The CLI is read-only; the MCP server is **read and write** — 14 of its
-15 tools are reads (12 live `figma_*` reads that mirror the CLI, plus 2 `design_*` tools that read the
+Not "CLI = read, MCP = write". The CLI is read-only; the MCP server is **read and write** — 15 of its
+16 tools are reads (13 live `figma_*` reads that mirror the CLI, plus 2 `design_*` tools that read the
 export on disk), and `figma_write` is the only write surface anywhere. What actually separates the two
 is the calling convention, spelled out under the diagram.
 

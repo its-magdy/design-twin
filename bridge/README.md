@@ -225,6 +225,7 @@ README documents the flags, and either spelling is fine everywhere:
 | `dtwin list children <id\|url>` | `--children <id\|url>` |
 | `dtwin screenshot <id\|url> [--scale N]` | `--screenshot <id\|url>` |
 | `dtwin whoami` | `--whoami` |
+| `dtwin changes [--since <cursor>]` | `--changes [--since <cursor>]` |
 | `dtwin serve` · `stop` · `status` | `--serve` · `--stop` · `--daemon-status` |
 | `dtwin token` · `token show` · `token rotate` · `token forget` | `--token-status` · `--show-token` · `--rotate-token` · `--forget-token` |
 | `dtwin help` | `--help` |
@@ -696,6 +697,32 @@ Use `--list-clients` to see *which* files are connected; use `--whoami` to inter
 
 MCP twin: `figma_whoami`.
 
+### `--changes` — what changed since the plugin started
+```
+dtwin --changes                 # every change the plugin kept
+dtwin --changes --since 42      # only what came after an earlier call's cursor
+```
+The plugin keeps a live change feed: Figma's change events for nodes and styles, from the moment it starts. This
+prints `{cursor, dropped, watching, summary, changes}` as JSON and writes nothing. `summary` lists, per node,
+`created` (with the `parentId` to re-pull), `deleted`, `changed` (with the properties that changed) and a `transient`
+count (made and removed in the window), and the same for styles. `changes` are the records: `seq`, `at`, `kind`
+(`node` | `style`), `type` (`create` | `change` | `delete`), `id`, `name`, `nodeType` / `styleType`, `page`,
+`parentId`, `properties`, `origin` (`local` | `remote`).
+
+The loop: keep `cursor` and pass it as `--since` next time. Re-pull a changed node with `--node <id>` (or its page
+with `--page`). `dropped: true` means records were missed (the feed keeps the last 1000, or the plugin restarted,
+which also changes `watching.startedAt`): re-pull what you depend on.
+
+Limits, all measured in Figma:
+- only pages that have been the current page since the plugin started are watched (`watching.pages`). Figma's
+  file-wide change event needs every page loaded first, which the plugin does not do;
+- nothing from before the plugin started;
+- a delete names only the removed top node, and not by name (it no longer reads); the children removed with it get
+  no record. A child added to a frame gets a record; the frame does not;
+- a style's event id changes on every event, so a style record's `id` is the stable part before the comma.
+
+MCP twin: `figma_get_changes` (optional `since`).
+
 ### `--list-libraries` — which library owns a token
 ```
 dtwin --list-libraries
@@ -937,7 +964,7 @@ registration only if you deliberately want the MCP on a *different* token from t
 The server also hosts the bridge WebSocket the plugin connects to. Built on `@modelcontextprotocol/sdk`
 with the `McpServer` + `registerTool` + zod pattern (tool schemas are zod, validated per call).
 
-Tools (15): `figma_status`, `figma_list_clients`, `figma_whoami`, `figma_get_selection`, `figma_list_libraries`,
+Tools (16): `figma_status`, `figma_list_clients`, `figma_whoami`, `figma_get_selection`, `figma_get_changes`, `figma_list_libraries`,
 `figma_list_pages`, `figma_list_children`, `figma_export_full`, `figma_export_design_system`, `figma_export_selection`, `figma_export_url`,
 `figma_screenshot` (an on-demand PNG of ONE node — the single-node visual-validation counterpart to the
 export tools' whole-frame reference PNG; see `--screenshot` above),
@@ -966,6 +993,7 @@ booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVi
 | `figma_list_clients` | — | — | one row per connected file: `connId`, name, `fileKey`, open page |
 | `figma_whoami` | — | — | one plugin's identity: `instanceId`, file and page, `editsAllowed` |
 | `figma_get_selection` | — | — | what is selected in Figma right now |
+| `figma_get_changes` | — | `since` (an earlier call's `cursor`) | what changed since the plugin started: `cursor`, `dropped`, `watching`, a `summary` (created / deleted / changed nodes and styles) and the records (see `--changes`) |
 | `figma_list_libraries` | — | — | the libraries the file uses, with their collections and component counts |
 | `figma_list_pages` | — | `depth` (`1` page names only, `2` pages + top-level frames; default 2) | pages, and their top-level frames with ids (same-name, same-size frames also get `title` / `distinctTexts`, as in `figma_list_children`) |
 | `figma_list_children` | `nodeId` (an id or a figma.com URL) | — | one node's direct children |

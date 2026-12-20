@@ -328,7 +328,7 @@ Every command accepts `--help`. Unknown flags are rejected, not ignored.
 
 Registered as `designtwin`, so tools appear as `mcp__designtwin__<tool>`:
 `figma_status`, `figma_whoami`, `figma_list_clients`, `figma_list_pages`, `figma_list_children`,
-`figma_list_libraries`, `figma_get_selection`, `figma_screenshot`, `figma_export_full`,
+`figma_list_libraries`, `figma_get_selection`, `figma_get_changes`, `figma_screenshot`, `figma_export_full`,
 `figma_export_selection`, `figma_export_url`, `figma_export_design_system`, `figma_write`. Two more read the export
 already on disk and need no Figma connection: `design_get_component` and `design_drift_lint`.
 

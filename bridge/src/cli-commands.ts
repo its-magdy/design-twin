@@ -111,6 +111,9 @@ export const COMMANDS = [
   // The identity/liveness probe: what the plugin says it is and what the socket did — evidence for whether
   // two files can share the bridge, whether figma.fileKey is available, whether a connection survives idling.
   { id: "whoami", flag: "--whoami", family: "index", reads: null, emits: "only prints connection/plugin identity", verbs: [["whoami"]] },
+  // What changed in the open file since the plugin started (the plugin's live change feed): the cue for which node or
+  // page to re-pull. Prints JSON; `--since <cursor>` gives only what came after an earlier call.
+  { id: "changes", flag: "--changes", family: "index", reads: null, emits: "only prints what changed in the file since the plugin started", verbs: [["changes"]] },
   // Which Figma FILES are connected (one connection per open file): the discovery step before --client.
   { id: "listClients", flag: "--list-clients", family: "index", reads: null, emits: "only prints which Figma files are connected", verbs: [["list", "clients"]] },
   // ---- daemon: --serve holds the bridge open until stopped; every ordinary command then routes through it.
@@ -140,9 +143,9 @@ export interface ModifierDef {
   /** A value-taking modifier; its value is checked where it is read (figma-pull.ts readArgs). */
   value?: boolean;
 }
-/** The value-taking modifiers: --scale (--screenshot's render scale), --client (WHICH connected Figma file),
- *  --token-file (the token to use this run), --timeout (every budget, and the wait for the plugin). */
-export const VALUE_MODIFIERS = ["--scale", "--client", "--token-file", "--timeout"] as const;
+/** The value-taking modifiers: --scale (--screenshot's render scale), --since (--changes' cursor), --client (WHICH
+ *  connected Figma file), --token-file (the token to use this run), --timeout (every budget, and the wait for the plugin). */
+export const VALUE_MODIFIERS = ["--scale", "--since", "--client", "--token-file", "--timeout"] as const;
 export type ValueModifier = (typeof VALUE_MODIFIERS)[number];
 export const MODIFIERS: readonly ModifierDef[] = [
   { flag: "--help" },
@@ -157,7 +160,7 @@ export const MODIFIERS: readonly ModifierDef[] = [
 // before this table, so no refusal changed. --screenshot comes before --scale, whose "only applies to
 // --screenshot" check runs as it is read. test/figma-pull-args.test.ts checks it lists exactly the
 // table's value-taking flags.
-export const VALUE_READ_ORDER: readonly string[] = ["--children", "--node", "--screenshot", "--scale", "--page", "--as-library", "--client", "--token-file", "--timeout"];
+export const VALUE_READ_ORDER: readonly string[] = ["--children", "--node", "--screenshot", "--scale", "--since", "--page", "--as-library", "--client", "--token-file", "--timeout"];
 
 // ---- the combination guards, in the order the first refusal wins
 
@@ -205,7 +208,7 @@ export const GUARDS: readonly Guard[] = [
   // accepted there as a no-op (one habit for every index command) and refused everywhere else — an
   // export writes files and prints no result to make JSON of.
   { kind: "json",
-    say: () => "--json applies to the commands that PRINT (--list-clients, --list-libraries; --list / --list-pages / --children / --whoami are JSON already). An export writes files instead — read its _manifest.json." },
+    say: () => "--json applies to the commands that PRINT (--list-clients, --list-libraries; --list / --list-pages / --children / --whoami / --changes are JSON already). An export writes files instead — read its _manifest.json." },
   // The index commands print and exit before any export runs, so an export flag combined with one is a
   // no-op the user has no way to see.
   { kind: "cross", family: "index", others: ["scope"],
@@ -390,6 +393,26 @@ export const VERB_ROWS = [
       "  Run it from each open file and compare instanceId: two different ids mean two instances coexist;\n" +
       "  a changed id on a repeat call means Figma restarted the plugin runtime.\n\n" +
       "  --client <file>   WHICH connected Figma file, when more than one is open (see `dtwin list clients`)",
+  },
+  {
+    word: "changes", to: "commands",
+    usage: "  dtwin changes [--since <cursor>]         = --changes [--since <cursor>].    See changes --help",
+    help:
+      "dtwin changes [--since <cursor>] [--client <file>]\n\n" +
+      "  What changed in the open file since the plugin started, from the plugin's live change feed. Prints JSON to\n" +
+      "  stdout and writes nothing: { cursor, dropped, watching, summary, changes }.\n" +
+      "    summary    per node: created / deleted / changed (with the properties) / transient (made and removed\n" +
+      "               in the window), and the same for styles\n" +
+      "    changes    the records themselves (seq, time, node or style, create/change/delete, id, name, page,\n" +
+      "               parentId, properties, origin local|remote)\n\n" +
+      "  The loop: keep `cursor`, pass it as --since next time. Re-pull a changed node with --node <id> (a created\n" +
+      "  one: its parentId), or its page with --page. dropped:true means records were missed (the feed keeps the\n" +
+      "  last 1000, or the plugin restarted, which also changes watching.startedAt): re-pull what you depend on.\n\n" +
+      "  Limits: only pages that have been the current page since the plugin started are watched (watching.pages),\n" +
+      "  nothing before it started is known, a delete names only the removed top node (not its children, and not\n" +
+      "  its own name), and a style is identified by the stable part of Figma's event id.\n\n" +
+      "  --since <cursor>   only the records after an earlier call's cursor\n" +
+      "  --client <file>    WHICH connected Figma file, when more than one is open",
   },
   {
     word: "serve", to: "commands",
