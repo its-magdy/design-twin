@@ -207,7 +207,7 @@ design → insets, never a composable.
 
 **Motion** — `transition.duration` SECONDS ×1000 → ms; `easing.cubicBezier` → `CubicBezierEasing(x1,y1,x2,y2)`;
 `spring` → `spring(dampingRatio, stiffness)` (Figma carries mass/stiffness/damping: ratio =
-damping / (2·√(stiffness·mass))). The rules (values verbatim, origin, offset over base) are `references/motion.md`.
+damping / (2·√(stiffness·mass))). The rules (values verbatim, rotation sign, origin, offset over base) are `references/motion.md`.
 
 **Assets (detail)** — SVG → VectorDrawable (no filters/masks/text; gradients API 24+); PNG densities
 mdpi 1x / hdpi 1.5x / xhdpi 2x / xxhdpi 3x / xxxhdpi 4x; prefer WebP.

@@ -30,18 +30,24 @@ effect index.
 
 ## Rules
 
-1. **Values verbatim.** Use the export's `duration`, `t`, `easing` / `cubicBezier` / `spring`, keyframe `value`s
-   and `transformOrigin` exactly as written, converted only in unit (seconds → your stack's unit). Never re-derive a
-   curve from its name, round a duration to a "nice" one, or swap a `spring` for a guessed bezier.
+1. **Values verbatim, rotation sign excepted.** Use the export's `duration`, `t`, `easing` / `cubicBezier` /
+   `spring`, `transformOrigin` and keyframe `value`s exactly as written, converted only in unit (seconds → your
+   stack's unit). Never re-derive a curve from its name, round a duration to a "nice" one, or swap a `spring` for
+   a guessed curve: a spring goes through your profile's named spring conversion and nothing else.
+   **A 2D `ROTATION` track's `base` and keyframe values go through your profile's rotation-sign rule, like the
+   static `rotation`** (Figma positive = counter-clockwise; CSS `rotate(-{value}deg)`), so a track to `90` turns
+   the way the static `rotation: 90` does. `TRANSFORM_3D_ROTATION_X`/`_Y`/`_Z` are not negated: Figma's typings say
+   they "use degrees, matching Transform3d", whose rotations are "equivalent to CSS `rotateX()`" (`rotateY()`,
+   `rotateZ()`).
 2. **`transformOrigin` is per element.** Set it on every node that has one, nested scalers included; a child does
    not inherit its parent's. **Absent = 50% 50% (Figma's default, the centre)** — never top-left, even on stacks
    whose default pivot is top-left (set it explicitly there). Figma calls it the origin of the node's 3D
    transform; for a 2D `ROTATION` / `SCALE_*` track, check the pivot against the `.png`.
 3. **Animate the offset over the base; never apply a rotation twice.** A track's `base` is the property's resting
    value. With no `op`, keyframe values are the property's value (`SET`). `op: "offset"` / `op: "scale"` are
-   Figma's `OFFSET` / `SCALE` keyframe operations; Figma names them without defining them, so read them by their
-   names (offset keyframes are relative to `base`, scale keyframes multiply it) and confirm one against the `.png`
-   before relying on it.
+   Figma's `OFFSET` / `SCALE` keyframe operations. Figma's typings only name them (`'SET' | 'OFFSET' | 'SCALE'`);
+   the likely reading, **unverified** until a live check, is that offset keyframes are added to `base` and scale
+   keyframes multiply it, so confirm one against the `.png` before relying on it.
    When a node has a static `rotation` (or `transform3d`) AND a `ROTATION` (or `TRANSFORM_3D_ROTATION_*`) track,
    the static value is the resting pose the track starts from (compare it with `base`). Keep the static transform
    and animate only the offset on top of it — `keyframe value − base` for a plain track, the keyframes as they are
@@ -50,7 +56,9 @@ effect index.
 4. **Keep layout and motion transforms apart.** A transform that positions the element (centring, the static
    `rotation`/`flipped`, the `transform3d` pose) goes on a wrapper; the animated transform goes on the inner
    element. Otherwise the animation overwrites the layout transform (CSS `transform` is one property) and the
-   element jumps.
+   element jumps. **Every element that carries a transform from that node gets the node's `transformOrigin`**
+   (absent = the centre): the wrapper and the inner element both, or the pose and the animation turn about
+   different points.
 5. **Don't fabricate motion.** A node with no `transition` and no `motion` stays static. Never borrow another
    node's easing or duration, and never add an entrance animation, hover scale or stagger the design does not
    have. A transition's easing belongs to that transition only.

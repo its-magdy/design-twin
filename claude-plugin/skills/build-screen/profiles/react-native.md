@@ -101,7 +101,7 @@ targets 44 (iOS)/48 (Android) via `hitSlop`; padding is PHYSICAL `[t,r,b,l]` →
   (note `hitSlop` extends touch only — VoiceOver/TalkBack still traces the frame).
 
 **Motion** — `transition.duration` SECONDS → ms; `cubicBezier` → `Easing.bezier(x1,y1,x2,y2)`; `spring` →
-`Animated.spring({stiffness,damping,mass})`. Honor reduce motion (`AccessibilityInfo.isReduceMotionEnabled`). The rules (values verbatim, origin, offset over base) are `references/motion.md`.
+`Animated.spring({stiffness,damping,mass})`. Honor reduce motion (`AccessibilityInfo.isReduceMotionEnabled`). The rules (values verbatim, rotation sign, origin, offset over base) are `references/motion.md`.
 
 **Text overflow** — `truncate:true` → `numberOfLines={1}` + `ellipsizeMode="tail"`; `maxLines:N` →
 `numberOfLines={N}`. Figma's manual line breaks are **not authoritative** (different text engine) — don't

@@ -287,11 +287,12 @@ Read these before writing ANY script against an export JSON (field names guessed
     don't apply it. `{type:"freeform"}` is an imported transform whose values the API doesn't expose — match the
     `.png`.
   - **`scene3d`** on a frame/component/instance — `{perspective, preserve3d, visible?}` → CSS `perspective:
-    <perspective>px` on that container (a negative value = no perspective; `visible:false` = perspective switched
-    off) and `transform-style: preserve-3d` when `preserve3d` is true (`flat` when false). With `preserve3d:true`
+    <perspective>px` on that container (a negative value = no perspective; `0` and values below `1` render as
+    `1px`; `visible:false` = perspective switched off) and `transform-style: preserve-3d` when `preserve3d` is true (`flat` when false). With `preserve3d:true`
     Figma draws that container without its own opacity, blend mode, effects or clipping.
   - These are separate from the 2D `rotation` above. Animated 3D values (`TRANSFORM_3D_*`,
-    `SCENE_3D_PERSPECTIVE` tracks) live under `motion` — see `motion.md`.
+    `SCENE_3D_PERSPECTIVE` tracks) live under `motion` — see `motion.md`. Figma's typings: 3D transform tracks
+    require a `FIXED_ORDER` transform (`transform3d.type: "fixed_order"`).
 - **`radius`** — number, or per-corner `{tl,tr,br,bl}`. **`radiusFull:true`** — the corner is Figma's
   "fully rounded" setting: `radius` holds what renders at this size (half the shorter side); emit the stack's
   full-round idiom (CSS `9999px`, a capsule / circle shape) so a pill stays a pill when its height changes. **`cornerSmoothing`** 0..1 — squircle (iOS continuous corners ≈ 0.6).
@@ -364,8 +365,8 @@ Undesigned states use the audit's default (derived from tokens) and are reported
 - Ignore triggers with no code meaning (`mediaHitTime` scrub points) rather than guessing.
 - **`motion`** (opt-in `--motion`) — keyframe timelines/animations; map to the stack's keyframe API.
   `timelines[] {id, duration}`; `manualTracks` (manually keyframed fields, each `{base, keyframes[{t, value,
-  easing}]}`) and `animations` (timeline-animated fields, each `{base, duration, tracks[{op, keyframes}]}`, `op`
-  `offset`/`scale`) are keyed by Figma's field name (`TRANSLATION_X`, `OPACITY`, …), plus `fills` / `strokes` /
+  easing}]}`) and `animations` (timeline-animated fields, each `{base, duration, tracks[{op?, keyframes}]}`, `op`
+  `offset`/`scale`; `op` absent = `SET`, keyframe values are the property's value) are keyed by Figma's field name (`TRANSLATION_X`, `OPACITY`, …), plus `fills` / `strokes` /
   `effects` keyed by paint or effect index. A
   `styles[]` row is an applied animation style: `{id, name, styleId, description, duration, timelineOffset, props}`,
   `duration` and `timelineOffset` in SECONDS (`timelineOffset` absent = 0; `description` only when the style has

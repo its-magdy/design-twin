@@ -187,7 +187,7 @@ Use leading/trailing (padding is PHYSICAL `[t,r,b,l]`); directional images
 - Live/changing values → `.accessibilityValue(_)`; group state → `.accessibilityAddTraits(.isSelected)`.
 
 **Motion** — `transition.duration` is SECONDS; `easing.cubicBezier` → `.timingCurve(x1,y1,x2,y2,
-duration:)`; `spring` → `.spring(...)` / `Spring(mass:stiffness:damping:)`. The rules (values verbatim, origin, offset over base) are `references/motion.md`.
+duration:)`; `spring` → `.spring(...)` / `Spring(mass:stiffness:damping:)`. The rules (values verbatim, rotation sign, origin, offset over base) are `references/motion.md`.
 
 **Assets (detail)** — PDF/SVG with "Preserve Vector Data", @2x/@3x rasters, SF Symbols where they match.
 

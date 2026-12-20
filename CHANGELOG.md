@@ -18,8 +18,10 @@ list of merged PRs.
   field reference maps them to CSS `transform-origin`, `transform`, `perspective`, `transform-style` and
   `backface-visibility`. A new build-screen motion card (`references/motion.md`) tells the building agent how to read a
   screen's prototype animation from the export (transitions, the `--motion` keyframes, the 3D fields) and the rules for
-  building it: the export's timings and curves verbatim, each element's own transform origin, animating the offset
-  over a static rotation instead of applying it twice, no invented motion, and reduced motion honoured (#245).
+  building it: the export's timings and curves verbatim, a 2D rotation track given the stack's rotation sign like a
+  static rotation, each element's own transform origin, animating the offset over a static rotation instead of
+  applying it twice, no invented motion, and reduced motion honoured. A hidden graphic no longer reuses a visible
+  twin's file when their 3D settings differ (#245).
 
 ### Fixed
 

@@ -607,6 +607,7 @@ console.log("build-screen docs (assets):");
   check("README: the pull summary lines (geometry warn, hidden info) are documented", /fell back to raw geometry/.test(readme) && /hidden graphic\(s\) not exported/.test(readme));
   // #245: the 3D reads and the motion card (references/motion.md), linked from the SKILL table, ir-fields and every profile.
   const mot = flat(read("claude-plugin/skills/build-screen/references/motion.md"));
+  const wc = flat(read("claude-plugin/skills/build-screen/profiles/web-common.md"));
   check("ir-fields: transformOrigin absent = the centre (never top-left), transform3d in Figma's fixed order, scene3d → perspective / preserve-3d, all beta",
     /\*\*Absent = 50% 50% \(the centre\)\*\* — never assume top-left/.test(irf) && /translateZ\(<translateZ>px\) rotateX\(<rotateX>deg\) rotateY\(<rotateY>deg\) rotateZ\(<rotateZ>deg\)`, in that order/.test(irf) &&
     /`transform-style: preserve-3d`/.test(irf) && /Figma \*\*beta\*\* fields/.test(irf));
@@ -614,10 +615,22 @@ console.log("build-screen docs (assets):");
     /\| `references\/motion\.md` \|/.test(read("claude-plugin/skills/build-screen/SKILL.md")) && /read `motion\.md`/.test(irf) &&
     ["_template", "web-common", "react-native", "swiftui", "flutter", "android-compose"].every((n) => /`references\/motion\.md`/.test(read(`claude-plugin/skills/build-screen/profiles/${n}.md`))));
   check("motion card: values verbatim, per-element origin (absent = centre), offset over base with no double rotation, layout transform on a wrapper",
-    /\*\*Values verbatim\.\*\*/.test(mot) && /\*\*`transformOrigin` is per element\.\*\*/.test(mot) && /\*\*Absent = 50% 50% \(Figma's default, the centre\)\*\* — never top-left/.test(mot) &&
+    /\*\*Values verbatim, rotation sign excepted\.\*\*/.test(mot) && /\*\*`transformOrigin` is per element\.\*\*/.test(mot) && /\*\*Absent = 50% 50% \(Figma's default, the centre\)\*\* — never top-left/.test(mot) &&
     /never apply a rotation twice/.test(mot) && /One or the other, never both/.test(mot) && /\*\*Keep layout and motion transforms apart\.\*\*/.test(mot));
-  check("motion card: op offset/scale are Figma's OFFSET/SCALE, named but not defined by Figma — confirmed against the .png, not asserted",
-    /Figma names them without defining them/.test(mot) && /confirm one against the `\.png`/.test(mot));
+  check("motion card: op offset/scale are Figma's OFFSET/SCALE, only named by the typings — the reading is marked unverified and confirmed against the .png",
+    /Figma's typings only name them \(`'SET' \| 'OFFSET' \| 'SCALE'`\)/.test(mot) && /the likely reading, \*\*unverified\*\* until a live check/.test(mot) &&
+    /confirm one against the `\.png`/.test(mot));
+  check("motion card: a 2D ROTATION track goes through the profile's rotation sign; TRANSFORM_3D_ROTATION_* are CSS-sense degrees per the typings",
+    /\*\*A 2D `ROTATION` track's `base` and keyframe values go through your profile's rotation-sign rule, like the static `rotation`\*\*/.test(mot) &&
+    /`TRANSFORM_3D_ROTATION_X`\/`_Y`\/`_Z` are not negated: Figma's typings say they "use degrees, matching Transform3d", whose rotations are "equivalent to CSS `rotateX\(\)`"/.test(mot));
+  check("motion card: a spring goes through the profile's named conversion only; web-common prefers the project's JS spring, linear() labelled an approximation",
+    /a spring goes through your profile's named spring conversion and nothing else/.test(mot) &&
+    /the project's JS spring \(its motion library\) when it has one/.test(wc) && /a `linear\(\)` easing sampled from those same parameters, commented as an approximation/.test(wc));
+  check("motion card: the wrapper and the inner element share the node's transformOrigin",
+    /\*\*Every element that carries a transform from that node gets the node's `transformOrigin`\*\* \(absent = the centre\): the wrapper and the inner element both/.test(mot));
+  check("ir-fields: animations tracks op? (absent = SET), perspective below 1 renders as 1px, 3D tracks need a FIXED_ORDER transform",
+    /tracks\[\{op\?, keyframes\}\]/.test(irf) && /`op` absent = `SET`/.test(irf) && /`0` and values below `1` render as `1px`/.test(irf) &&
+    /3D transform tracks require a `FIXED_ORDER` transform/.test(irf));
   check("motion card: no fabricated motion, factor repeats, reduced motion, one end to end first, exact instance id first, the project's motion library, re-pull with --motion",
     /\*\*Don't fabricate motion\.\*\*/.test(mot) && /\*\*Factor repeated motion\.\*\*/.test(mot) && /\*\*Reduced motion\.\*\*/.test(mot) &&
     /\*\*Validate one end to end first\.\*\*/.test(mot) && /\*\*Exact instance id first\.\*\*/.test(mot) && /`I<instance id>;<layer id>`/.test(mot) &&

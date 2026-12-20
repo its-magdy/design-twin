@@ -186,7 +186,9 @@ size ≥24×24 CSS px (2.5.8 AA), 44 recommended — grow it with padding or a p
   `aria-disabled` — and is styled off those attributes so the two can't drift.
 
 **Motion** — `transition.duration` is SECONDS → ms; `easing.cubicBezier{x1,y1,x2,y2}` → `cubic-bezier()`; `spring` →
-a `linear()` approximation or a JS spring. Honour `prefers-reduced-motion`. The rules (values verbatim, origin, offset over base) are `references/motion.md`.
+the project's JS spring (its motion library) when it has one, fed the export's `mass`/`stiffness`/`damping`/
+`initialVelocity`; otherwise a `linear()` easing sampled from those same parameters, commented as an approximation
+of the spring (never a hand-picked curve). Honour `prefers-reduced-motion`. The rules (values verbatim, rotation sign, origin, offset over base) are `references/motion.md`.
 
 **Vector fallback** — a `geometry` field (`fills`/`strokes`: arrays of SVG path `d` strings, plus `w`/`h`) appears on
 a vector whose SVG export failed: render it inline as `<svg viewBox="0 0 w h"><path d="..." /></svg>` — there is no
