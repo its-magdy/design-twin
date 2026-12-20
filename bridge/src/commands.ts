@@ -35,6 +35,7 @@ import { describePlace, placeError } from "./place-spec.ts";
 import { checkReactions, describeFlow, describeReactions, flowNameError, isReactionList, reactionRefusal, type WriteReaction } from "./reaction-spec.ts";
 import type { BindCounts } from "./bind-values.ts";
 import { describeSwap, swapBatchError, swapFieldError, type SwapPlan } from "./swap-spec.ts";
+import type { ChangesReply } from "./change-feed.ts";
 
 // ---------------------------------------------------------------- arguments
 
@@ -50,6 +51,10 @@ export interface ListPagesArgs {
    *  where depth 1 returns pages only and depth 2 pages and their top-level objects. The Plugin API has
    *  no such parameter; collect.ts listPages implements the two levels itself. */
   depth?: 1 | 2;
+}
+/** getChanges: the records after `since` (a reply's `cursor`); every record kept, without it. */
+export interface ChangesArgs {
+  since?: number;
 }
 export interface NodeArgs {
   /** A node id (any form node-id.ts accepts — the plugin normalises it). */
@@ -857,6 +862,7 @@ export interface Commands {
   ping: { args: NoArgs; reply: PingReply };
   whoami: { args: NoArgs; reply: WhoamiReply };
   getSelection: { args: NoArgs; reply: SelectionEntry[] };
+  getChanges: { args: ChangesArgs; reply: ChangesReply };
   listPages: { args: ListPagesArgs; reply: ListPagesReply };
   listChildren: { args: NodeArgs; reply: ListChildrenReply };
   listLibraries: { args: NoArgs; reply: ListLibrariesReply };
@@ -909,6 +915,9 @@ const COMMAND_TRAITS = {
   ping: { run: "identity", export: false },
   whoami: { run: "identity", export: false },
   getSelection: { run: "scene", export: false },
+  // The change feed (figma-plugin/src/change-feed.ts): a copy out of the plugin's own ring, no node read — answered at
+  // once, DURING an export too.
+  getChanges: { run: "identity", export: false },
   listPages: { run: "scene", export: false },
   listChildren: { run: "scene", export: false },
   listLibraries: { run: "scene", export: false },
@@ -971,6 +980,7 @@ const REPLY_CHECKS: { [C in Cmd]: (r: unknown) => string | null } = {
   ping: (r) => (isRecord(r) && r.pong === true ? null : isRecord(r) ? "`pong` is not true" : "not an object"),
   whoami: (r) => fields(r, [["instanceId", "string"], ["file", "string"]]),
   getSelection: (r) => (Array.isArray(r) ? null : "not an array"),
+  getChanges: (r) => fields(r, [["cursor", "number"], ["dropped", "boolean"], ["watching", "object"], ["changes", "array"]]),
   listPages: (r) => fields(r, [["pages", "array"], ["manifest", "object"]]),
   listChildren: (r) => fields(r, [["id", "string"], ["children", "array"], ["manifest", "object"]]),
   listLibraries: (r) => fields(r, [["libraries", "array"], ["warnings", "array"]]),
@@ -1127,6 +1137,7 @@ const ARGS_CHECKS: { [C in Cmd]: ArgsCheck } = {
   ping: noArgs,
   whoami: noArgs,
   getSelection: noArgs,
+  getChanges: (a) => opt(a, "since", (v) => isNum(v) && Number.isInteger(v) && v >= 0, "a whole number ≥ 0"),
   listPages: (a) => opt(a, "depth", (v) => v === 1 || v === 2, "1 or 2"),
   listChildren: nodeArgs,
   listLibraries: noArgs,
@@ -1173,6 +1184,7 @@ export function parseCommandRequest(cmd: string, args: unknown): ParsedRequest {
     case "ping": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
     case "whoami": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
     case "getSelection": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
+    case "getChanges": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
     case "listPages": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
     case "listChildren": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
     case "listLibraries": return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();

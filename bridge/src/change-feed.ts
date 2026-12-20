@@ -1,0 +1,180 @@
+// change-feed.ts — the live change feed's contract and its summary.
+//
+// The plugin (figma-plugin/src/change-feed.ts) keeps a bounded ring of what changed in the open file since it
+// started: Figma's nodechange events for every page that has been the current page, and its stylechange events.
+// `getChanges {since?}` hands back the records after a cursor; the CLI (`dtwin --changes`) and the MCP tool
+// (figma_get_changes) add summarizeChanges' coalesced view, which is what a "re-pull only what changed" consumer reads.
+//
+// Measured limits (real Figma, documentAccess "dynamic-page"), said again in the docs:
+//   - only a page that has been the current page since the plugin started is watched (figma.on("documentchange") throws
+//     in incremental mode unless every page is loaded first, which is too heavy to do on start);
+//   - nothing from before the plugin started;
+//   - a deleted node's own record names nothing (its name no longer reads), and the children deleted with it get no
+//     record of their own; a child added to a frame gets a record, its parent does not;
+//   - a style event's id (`S:<hash>,<n>:<n>`) changes its suffix on every event: a style record's `id` is the part
+//     before the comma, the one part that stays.
+//
+// Pure and dependency-free: the plugin imports its types, and the bridge its summary.
+
+/** Who made the change: this Figma client ("local", the designer here or this plugin's own writes) or a collaborator. */
+export type ChangeOrigin = "local" | "remote";
+export type ChangeKind = "node" | "style";
+export type ChangeType = "create" | "change" | "delete";
+
+/** One normalized change. Node records come from a page's nodechange, style records from stylechange. Every field but
+ *  seq/at/kind/type/id is read defensively and absent when Figma would not say (a removed node's name throws). */
+export interface ChangeRecord {
+  /** grows by one per record, from 1 at plugin start; a cursor is the newest seq seen */
+  seq: number;
+  /** when the plugin recorded it (ISO) */
+  at: string;
+  kind: ChangeKind;
+  type: ChangeType;
+  /** the node id; for a style, the stable part of the event id (before the comma) */
+  id: string;
+  /** the layer or style name, when readable (never on a delete) */
+  name?: string;
+  /** node records: the node's type (still readable on a removed node) */
+  nodeType?: string;
+  /** node records: the page the change happened on */
+  page?: string;
+  pageId?: string;
+  /** node records: the parent's id, on a create and on a change that moved the node ("parent" in properties) */
+  parentId?: string;
+  /** style records: PAINT | TEXT | EFFECT | GRID */
+  styleType?: string;
+  /** style records: the style's key, when readable */
+  styleKey?: string;
+  /** a change: the properties Figma said changed (consecutive changes to one node fold into one record, unioned) */
+  properties?: string[];
+  origin?: ChangeOrigin;
+}
+
+export interface ChangesWatching {
+  /** when the plugin started watching (ISO): a different value from the last call means the plugin restarted */
+  startedAt: string;
+  /** the pages watched: each one that has been the current page since then */
+  pages: Array<{ page: string; pageId: string }>;
+}
+
+/** getChanges' reply. */
+export interface ChangesReply {
+  /** the newest seq (0 before any change): pass it back as `since` */
+  cursor: number;
+  /** the seq of the oldest record kept (cursor + 1 when none is kept) */
+  oldest: number;
+  /** records after `since` were dropped from the ring (it holds CHANGE_FEED_CAP), or `since` is past `cursor` (the plugin
+   *  restarted): changes were missed, so re-pull what you depend on */
+  dropped: boolean;
+  watching: ChangesWatching;
+  /** the records after `since` (every record kept, without it), oldest first */
+  changes: ChangeRecord[];
+}
+
+/** How many records the plugin keeps. */
+export const CHANGE_FEED_CAP = 1000;
+
+/** A style event id's stable part: `S:<hash>,20:12` → `S:<hash>` (the suffix changes on every event). */
+export function stableStyleId(eventId: string): string {
+  const at = eventId.indexOf(",");
+  return at < 0 ? eventId : eventId.slice(0, at);
+}
+
+export interface SummaryNode {
+  id: string;
+  name?: string;
+  nodeType?: string;
+  page?: string;
+  pageId?: string;
+  parentId?: string;
+}
+export interface ChangedNode extends SummaryNode {
+  properties: string[];
+}
+export interface SummaryStyle {
+  id: string;
+  name?: string;
+  styleType?: string;
+  styleKey?: string;
+}
+export interface ChangedStyle extends SummaryStyle {
+  properties: string[];
+}
+export interface ChangeSummary {
+  /** nodes that did not exist before the window and do at its end (a parent add: re-pull `parentId`) */
+  created: SummaryNode[];
+  /** nodes that existed before the window and do not at its end (their children went with them, unnamed) */
+  deleted: SummaryNode[];
+  /** nodes that existed throughout, with every property changed in the window */
+  changed: ChangedNode[];
+  /** nodes created and deleted inside the window: in no list above */
+  transient: number;
+  styles: { created: SummaryStyle[]; changed: ChangedStyle[]; deleted: SummaryStyle[]; transient: number };
+}
+
+interface Acc {
+  first: ChangeType;
+  last: ChangeType;
+  props: string[];
+  rec: ChangeRecord;
+  name?: string;
+  nodeType?: string;
+  page?: string;
+  pageId?: string;
+  parentId?: string;
+  styleType?: string;
+  styleKey?: string;
+}
+
+/**
+ * The records coalesced per node and per style, by what they did across the window: created (absent before, present
+ * after), deleted (present before, absent after), changed (present throughout; properties unioned), or transient
+ * (created and deleted inside it). A field comes from the LAST record that had it, so a deleted node keeps the name an
+ * earlier record read. Order: each id where it first appears. Records are taken in seq order whatever order they come in.
+ */
+export function summarizeChanges(changes: readonly ChangeRecord[]): ChangeSummary {
+  const sorted = changes.slice().sort((a, b) => a.seq - b.seq);
+  const byKey = new Map<string, Acc>();
+  for (const r of sorted) {
+    const key = r.kind + "\u0000" + r.id;
+    let a = byKey.get(key);
+    if (!a) { a = { first: r.type, last: r.type, props: [], rec: r }; byKey.set(key, a); }
+    a.last = r.type;
+    if (r.properties) for (const p of r.properties) if (a.props.indexOf(p) < 0) a.props.push(p);
+    if (r.name !== undefined) a.name = r.name;
+    if (r.nodeType !== undefined) a.nodeType = r.nodeType;
+    if (r.page !== undefined) a.page = r.page;
+    if (r.pageId !== undefined) a.pageId = r.pageId;
+    if (r.parentId !== undefined) a.parentId = r.parentId;
+    if (r.styleType !== undefined) a.styleType = r.styleType;
+    if (r.styleKey !== undefined) a.styleKey = r.styleKey;
+  }
+  const out: ChangeSummary = { created: [], deleted: [], changed: [], transient: 0, styles: { created: [], changed: [], deleted: [], transient: 0 } };
+  for (const a of byKey.values()) {
+    const before = a.first !== "create";
+    const after = a.last !== "delete";
+    const id = a.rec.id;
+    if (a.rec.kind === "node") {
+      const n: SummaryNode = { id };
+      if (a.name !== undefined) n.name = a.name;
+      if (a.nodeType !== undefined) n.nodeType = a.nodeType;
+      if (a.page !== undefined) n.page = a.page;
+      if (a.pageId !== undefined) n.pageId = a.pageId;
+      if (a.parentId !== undefined && after) n.parentId = a.parentId;
+      if (!before && after) out.created.push(n);
+      else if (before && !after) out.deleted.push(n);
+      else if (!before && !after) out.transient++;
+      else out.changed.push({ ...n, properties: a.props });
+    } else {
+      const s: SummaryStyle = { id };
+      if (a.name !== undefined) s.name = a.name;
+      if (a.styleType !== undefined) s.styleType = a.styleType;
+      if (a.styleKey !== undefined) s.styleKey = a.styleKey;
+      if (!before && after) out.styles.created.push(s);
+      else if (before && !after) out.styles.deleted.push(s);
+      else if (!before && !after) out.styles.transient++;
+      else out.styles.changed.push({ ...s, properties: a.props });
+    }
+  }
+  return out;
+}

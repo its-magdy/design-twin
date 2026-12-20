@@ -5,6 +5,7 @@ import { designImpact } from "./creates";
 import { editsAllowed } from "./edits";
 import { answerTicket, holdNew, holdOf, lastWrite, layersSinceApproval, reviewWrites, waitingTicket } from "./review";
 import { listLibraries } from "./libraries";
+import { changesSince } from "./change-feed";
 import { scheduleRun } from "./state";
 import { type RunInfo } from "./progress";
 // The command/reply contract shared with the bridge (bridge/src/commands.ts): the switch below is
@@ -179,6 +180,11 @@ function work(req: CommandRequest): () => Promise<Commands[Cmd]["reply"]> {
     }
     case "getSelection":
       return async () => figma.currentPage.selection.map((n) => ({ id: n.id, name: n.name, type: n.type }));
+    // The change feed's records after `since` (change-feed.ts): a copy out of the plugin's own ring, no node read.
+    case "getChanges": {
+      const since = req.args.since;
+      return async () => changesSince(since);
+    }
     // Scene reads, these three and getSelection: the cheap maps you consult to decide WHICH deep pull to run.
     // They mutate none of the per-run state an exclusive run owns, but they wait for the run ahead of them (it
     // may hold skipInvisibleInstanceChildren on — commands.ts RunKind), unbracketed: a listing behind a long

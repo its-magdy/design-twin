@@ -14,7 +14,7 @@ const AREAS: readonly string[] = [
   // the selection read and what serialize() emits per node
   "screen-read", "layout", "paint-effects", "text", "instances-reactions", "design-system", "motion", "read-misc",
   "assets", "library-variables", "pages", "writes", "structure", "swaps", "places", "review", "review-picture", "announce", "rules", "reactions", "sources", "creates", "rich-text", "svg", "components", "repeat",
-  "vectors", "manifest-warnings", "geometry", "quick-keys", "page-docs", "library",
+  "vectors", "manifest-warnings", "geometry", "quick-keys", "page-docs", "library", "change-feed",
   // the bridge side: the run chain, the wire guard, cancel / abandon / liveness
   "progress-cancel", "run-order", "wire-args", "args-shape", "unread", "abandon", "live", "screenshot",
   "hidden-graphics", "same-name-children", "run-context", "hidden-preservation", "metadata-warnings",

@@ -81,7 +81,9 @@ type FakePage = FakeNode & { selection: FakeNode[]; appendChild?: (node: FakeNod
 export interface FakeFigma {
   mixed: symbol;
   showUI(): void;
-  on(): void;
+  /** figma.on: the handler is kept (World.events fires it); "documentchange" throws as it does for a dynamic-page plugin
+   *  that has not loaded every page (seen live). */
+  on(type: string, callback: (event: unknown) => void): void;
   /** `onmessage` is main.ts's UI -> main handler once code.js has been evaluated. */
   ui: { onmessage: ((msg: unknown) => Promise<void>) | null; postMessage(m: PostedMessage): void };
   /** Per-user plugin storage, keyed like the real one (the bridge token, the Allow edits setting). */
@@ -300,6 +302,49 @@ export interface World {
   storage: Map<string, unknown>;
   /** Tick "Allow edits" the way the plugin window does (a set-allow-edits message) — what a write case needs. */
   allowEdits(on?: boolean): Promise<void>;
+  /** Figma's change events, as the plugin subscribed to them: page.on("nodechange") and figma.on(…). */
+  events: FakeEvents;
+}
+
+/** One entry of a nodechange batch, in the shape Figma sends it (seen live). */
+export interface FakeNodeChange { type: "CREATE" | "DELETE" | "PROPERTY_CHANGE"; id: string; origin: "LOCAL" | "REMOTE"; node: FakeNode; properties?: string[] }
+/** One entry of a stylechange batch (seen live): a delete has only `type`, `id` and `origin`. */
+export interface FakeStyleChange { type: "STYLE_CREATE" | "STYLE_DELETE" | "STYLE_PROPERTY_CHANGE"; id: string; origin: "LOCAL" | "REMOTE"; style?: FakeNode; properties?: string[] }
+export interface FakeEvents {
+  /** how many handlers figma.on registered for `type` */
+  count(type: string): number;
+  /** how many nodechange handlers `page` has */
+  pageHandlers(page: FakeNode): number;
+  /** one nodechange batch on `page`: `{ nodeChanges }` to each of its handlers */
+  nodeChanges(page: FakeNode, changes: FakeNodeChange[]): void;
+  /** one stylechange batch: `{ styleChanges }` to each handler */
+  styleChanges(changes: FakeStyleChange[]): void;
+  /** any value as a batch, for a case about what is not Figma's shape: to `page`'s nodechange handlers, or with no page
+   *  to the stylechange handlers. Returns what a handler threw, or null. */
+  raw(page: FakeNode | null, batch: unknown): unknown;
+  /** the designer opens `page`: figma.currentPage becomes it and currentpagechange fires */
+  setCurrentPage(page: FakeNode & { selection?: FakeNode[] }): void;
+}
+/** A node made in Figma, as the batch says it: CREATE, then PROPERTY_CHANGE of its name, size and place (seen live). */
+export function nodeCreated(node: FakeNode, origin: "LOCAL" | "REMOTE" = "LOCAL"): FakeNodeChange[] {
+  const id = String(node.id);
+  return [{ type: "CREATE", id, origin, node }, { type: "PROPERTY_CHANGE", id, origin, node, properties: ["name", "width", "height", "relativeTransform", "y"] }];
+}
+/** A child added to a frame: CREATE for the child and PROPERTY_CHANGE ["name","parent"] on it; the parent gets nothing (seen live). */
+export function childAdded(child: FakeNode, origin: "LOCAL" | "REMOTE" = "LOCAL"): FakeNodeChange[] {
+  const id = String(child.id);
+  return [{ type: "CREATE", id, origin, node: child }, { type: "PROPERTY_CHANGE", id, origin, node: child, properties: ["name", "parent"] }];
+}
+export function nodeChanged(node: FakeNode, properties: string[], origin: "LOCAL" | "REMOTE" = "LOCAL"): FakeNodeChange {
+  return { type: "PROPERTY_CHANGE", id: String(node.id), origin, node, properties };
+}
+/** A delete: the node removed (markRemoved: its name throws) and one DELETE for it alone, none for its children (seen live). */
+export function nodeDeleted(node: FakeNode, origin: "LOCAL" | "REMOTE" = "LOCAL"): FakeNodeChange {
+  return { type: "DELETE", id: String(node.id), origin, node: markRemoved(node) };
+}
+/** A style event: its id is `S:<hash>,<n>:<suffix>`, and the suffix changes on every event for the same style (seen live). */
+export function styleEvent(type: FakeStyleChange["type"], hash: string, suffix: number, style?: FakeNode, properties?: string[], origin: "LOCAL" | "REMOTE" = "LOCAL"): FakeStyleChange {
+  return { type, id: "S:" + hash + ",20:" + suffix, origin, ...(style && type !== "STYLE_DELETE" ? { style } : {}), ...(properties ? { properties } : {}) };
 }
 
 /** figma.mixed. One symbol for every world, so a fixture can carry it before its world exists. */
@@ -465,9 +510,31 @@ export function fakeWorld(base: Scene, delta: Scene = {}, overrides: FakeOverrid
   root.children = delta.pages ?? base.pages ?? [];
   adopt(currentPage);
 
+  // Figma's change events: figma.on keeps its handlers by type, and each page gets an `on` for "nodechange" (kept out of
+  // the page's own keys, so nothing that walks a page sees it).
+  type Handler = (event: unknown) => void;
+  const figmaHandlers = new Map<string, Handler[]>();
+  const pageHandlers = new Map<FakeNode, Handler[]>();
+  const wirePage = (p: FakeNode): void => {
+    if (typeof p.on === "function") return;
+    Object.defineProperty(p, "on", {
+      configurable: true, enumerable: false,
+      value: (type: string, cb: Handler) => {
+        if (type !== "nodechange") throw new Error("in on: a page only emits nodechange");
+        pageHandlers.set(p, [...(pageHandlers.get(p) ?? []), cb]);
+      },
+    });
+  };
+  wirePage(currentPage);
+  for (const p of pageList) wirePage(p);
+
   const figma: FakeFigma = {
     mixed: MIXED,
-    showUI: noop, on: noop,
+    showUI: noop,
+    on: (type, cb) => {
+      if (type === "documentchange") throw new Error("in on: Cannot register documentchange handler in incremental mode without calling figma.loadAllPagesAsync first.");
+      figmaHandlers.set(type, [...(figmaHandlers.get(type) ?? []), cb]);
+    },
     ui: {
       onmessage: null,
       postMessage: (m) => {
@@ -544,8 +611,24 @@ export function fakeWorld(base: Scene, delta: Scene = {}, overrides: FakeOverrid
     await handler(msg);
     return posted.slice(from);
   };
+  const events: FakeEvents = {
+    count: (type) => (figmaHandlers.get(type) ?? []).length,
+    pageHandlers: (page) => (pageHandlers.get(page) ?? []).length,
+    nodeChanges: (page, changes) => { for (const h of pageHandlers.get(page) ?? []) h({ nodeChanges: changes }); },
+    styleChanges: (changes) => { for (const h of figmaHandlers.get("stylechange") ?? []) h({ styleChanges: changes }); },
+    raw: (page, batch) => {
+      try { for (const h of (page ? pageHandlers.get(page) : figmaHandlers.get("stylechange")) ?? []) h(batch); } catch (e) { return e; }
+      return null;
+    },
+    setCurrentPage: (page) => {
+      wirePage(page);
+      adopt(page);
+      figma.currentPage = Object.assign(page, { selection: Array.isArray(page.selection) ? page.selection : [] });
+      for (const h of figmaHandlers.get("currentpagechange") ?? []) h(undefined);
+    },
+  };
   return {
-    figma, api, scene, posted, send, notified, toastsDown, storage,
+    figma, api, scene, posted, send, notified, toastsDown, storage, events,
     undo,
     async allowEdits(on = true) { await send({ type: "set-allow-edits", allowed: on }); },
   };

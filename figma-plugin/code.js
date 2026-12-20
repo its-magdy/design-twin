@@ -4018,6 +4018,9 @@
     ping: { run: "identity", export: false },
     whoami: { run: "identity", export: false },
     getSelection: { run: "scene", export: false },
+    // The change feed (figma-plugin/src/change-feed.ts): a copy out of the plugin's own ring, no node read — answered at
+    // once, DURING an export too.
+    getChanges: { run: "identity", export: false },
     listPages: { run: "scene", export: false },
     listChildren: { run: "scene", export: false },
     listLibraries: { run: "scene", export: false },
@@ -4142,6 +4145,7 @@
     ping: noArgs,
     whoami: noArgs,
     getSelection: noArgs,
+    getChanges: (a) => opt(a, "since", (v) => isNum5(v) && Number.isInteger(v) && v >= 0, "a whole number \u2265 0"),
     listPages: (a) => opt(a, "depth", (v) => v === 1 || v === 2, "1 or 2"),
     listChildren: nodeArgs,
     listLibraries: noArgs,
@@ -4173,6 +4177,8 @@
       case "whoami":
         return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
       case "getSelection":
+        return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
+      case "getChanges":
         return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
       case "listPages":
         return hasArgs(cmd, a) ? { ok: true, req: { cmd, args: a } } : bad();
@@ -13782,11 +13788,11 @@
       const r = "build" in e ? replaced[e.build] : null;
       if (r && childOf(r, parent)) olds.push(r);
     }
-    const seq2 = nodes.concat(olds);
-    const slots = was.map((c, i) => seq2.indexOf(c) >= 0 ? i : -1).filter((i) => i >= 0);
+    const seq3 = nodes.concat(olds);
+    const slots = was.map((c, i) => seq3.indexOf(c) >= 0 ? i : -1).filter((i) => i >= 0);
     const want = was.slice();
     slots.forEach((slot, k) => {
-      const n = seq2[k];
+      const n = seq3[k];
       if (n) want[slot] = n;
     });
     const putBack4 = () => {
@@ -18049,6 +18055,193 @@
     return out;
   }
 
+  // ../bridge/src/change-feed.ts
+  var CHANGE_FEED_CAP = 1e3;
+  function stableStyleId(eventId) {
+    const at3 = eventId.indexOf(",");
+    return at3 < 0 ? eventId : eventId.slice(0, at3);
+  }
+
+  // src/change-feed.ts
+  var ring = [];
+  var seq2 = 0;
+  var evictedThrough = 0;
+  var startedAt = "";
+  var watched = [];
+  function str3(read) {
+    try {
+      const v = read();
+      return typeof v === "string" ? v : void 0;
+    } catch (e) {
+      return void 0;
+    }
+  }
+  function listOf(v) {
+    const out = [];
+    if (Array.isArray(v)) for (let i = 0; i < v.length; i++) out.push(v[i]);
+    return out;
+  }
+  function strings(v) {
+    const out = [];
+    for (const x of listOf(v)) if (typeof x === "string" && out.indexOf(x) < 0) out.push(x);
+    return out;
+  }
+  function originOf(v) {
+    return v === "LOCAL" ? "local" : v === "REMOTE" ? "remote" : void 0;
+  }
+  var NODE_TYPES = { CREATE: "create", DELETE: "delete", PROPERTY_CHANGE: "change" };
+  var STYLE_TYPES = { STYLE_CREATE: "create", STYLE_DELETE: "delete", STYLE_PROPERTY_CHANGE: "change" };
+  function typeOf(table, v) {
+    return typeof v === "string" && Object.prototype.hasOwnProperty.call(table, v) ? table[v] : void 0;
+  }
+  function push(r) {
+    ring.push(r);
+    while (ring.length > CHANGE_FEED_CAP) {
+      const out = ring.shift();
+      if (out) evictedThrough = out.seq;
+    }
+  }
+  function record(r) {
+    const last3 = ring[ring.length - 1];
+    if (r.type === "change" && last3 && last3.type === "change" && last3.kind === r.kind && last3.id === r.id && last3.origin === r.origin) {
+      ring.pop();
+      const props = (last3.properties || []).slice();
+      for (const p of r.properties || []) if (props.indexOf(p) < 0) props.push(p);
+      const merged = { ...last3, ...r, properties: props };
+      if (r.name === void 0 && last3.name !== void 0) merged.name = last3.name;
+      if (r.parentId === void 0 && last3.parentId !== void 0) merged.parentId = last3.parentId;
+      push(merged);
+      return;
+    }
+    push(r);
+  }
+  function onNodeChanges(event, w) {
+    try {
+      if (!isRecord(event) || !Array.isArray(event.nodeChanges)) return;
+      const list = listOf(event.nodeChanges);
+      const at3 = (/* @__PURE__ */ new Date()).toISOString();
+      const page = str3(() => w.page.name);
+      if (page !== void 0) w.name = page;
+      const createdNow = /* @__PURE__ */ new Map();
+      for (const c of list) {
+        if (!isRecord(c)) continue;
+        const type = typeOf(NODE_TYPES, c.type);
+        const node = isRecord(c.node) ? c.node : {};
+        const id = typeof c.id === "string" ? c.id : str3(() => node.id);
+        if (type === void 0 || id === void 0 || id === "__proto__") continue;
+        const rec = { seq: 0, at: at3, kind: "node", type, id, page: w.name, pageId: w.pageId };
+        const name = type === "delete" ? void 0 : str3(() => node.name);
+        if (name !== void 0) rec.name = name;
+        const nodeType = str3(() => node.type);
+        if (nodeType !== void 0) rec.nodeType = nodeType;
+        const props = type === "change" ? strings(c.properties) : [];
+        if (type === "change") rec.properties = props;
+        if (type === "create" || props.indexOf("parent") >= 0) {
+          const parentId = str3(() => {
+            const p = node.parent;
+            return isRecord(p) ? p.id : void 0;
+          });
+          if (parentId !== void 0) rec.parentId = parentId;
+        }
+        const origin = originOf(c.origin);
+        if (origin) rec.origin = origin;
+        const made2 = createdNow.get(id);
+        if (type === "change" && made2) {
+          if (name !== void 0) made2.name = name;
+          if (rec.parentId !== void 0) made2.parentId = rec.parentId;
+          continue;
+        }
+        rec.seq = ++seq2;
+        record(rec);
+        if (type === "create") {
+          const kept = ring[ring.length - 1];
+          if (kept) createdNow.set(id, kept);
+        }
+      }
+    } catch (e) {
+    }
+  }
+  function onStyleChanges(event) {
+    try {
+      if (!isRecord(event) || !Array.isArray(event.styleChanges)) return;
+      const list = listOf(event.styleChanges);
+      const at3 = (/* @__PURE__ */ new Date()).toISOString();
+      for (const c of list) {
+        if (!isRecord(c)) continue;
+        const type = typeOf(STYLE_TYPES, c.type);
+        if (type === void 0 || typeof c.id !== "string") continue;
+        const rec = { seq: 0, at: at3, kind: "style", type, id: stableStyleId(c.id) };
+        const style = c.style;
+        if (isRecord(style) && type !== "delete") {
+          const name = str3(() => style.name);
+          if (name !== void 0) rec.name = name;
+          const styleType = str3(() => style.type);
+          if (styleType !== void 0) rec.styleType = styleType;
+          const key = str3(() => style.key);
+          if (key !== void 0) rec.styleKey = key;
+        }
+        if (type === "change") rec.properties = strings(c.properties);
+        const origin = originOf(c.origin);
+        if (origin) rec.origin = origin;
+        rec.seq = ++seq2;
+        record(rec);
+      }
+    } catch (e) {
+    }
+  }
+  function watchPage(page) {
+    const pageId = str3(() => page.id);
+    if (pageId === void 0) return;
+    for (const w2 of watched) if (w2.pageId === pageId) return;
+    const name = str3(() => page.name);
+    const w = { page, pageId, name: name === void 0 ? "" : name };
+    page.on("nodechange", (e) => onNodeChanges(e, w));
+    watched.push(w);
+  }
+  function startChangeFeed() {
+    startedAt = (/* @__PURE__ */ new Date()).toISOString();
+    try {
+      watchPage(figma.currentPage);
+    } catch (e) {
+      console.error("[export] change feed: could not watch the current page:", e);
+    }
+    try {
+      figma.on("currentpagechange", () => {
+        try {
+          watchPage(figma.currentPage);
+        } catch (e) {
+          console.error("[export] change feed: could not watch the new page:", e);
+        }
+      });
+    } catch (e) {
+      console.error("[export] change feed: no currentpagechange:", e);
+    }
+    try {
+      figma.on("stylechange", onStyleChanges);
+    } catch (e) {
+      console.error("[export] change feed: no stylechange:", e);
+    }
+  }
+  function changesSince(since) {
+    const from = since === void 0 ? 0 : since;
+    const first2 = ring[0];
+    const pages = [];
+    for (const w of watched) {
+      const name = str3(() => w.page.name);
+      if (name !== void 0) w.name = name;
+      pages.push({ page: w.name, pageId: w.pageId });
+    }
+    const changes = [];
+    for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {} });
+    return {
+      cursor: seq2,
+      oldest: first2 ? first2.seq : seq2 + 1,
+      dropped: from < evictedThrough || from > seq2,
+      watching: { startedAt, pages },
+      changes
+    };
+  }
+
   // src/bridge.ts
   var bridgeRun = (cmd, id) => ({ source: "bridge", label: cmd, ...ifDefined("requestId", id) });
   var INSTANCE_ID = "fig-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
@@ -18171,6 +18364,11 @@
       }
       case "getSelection":
         return async () => figma.currentPage.selection.map((n) => ({ id: n.id, name: n.name, type: n.type }));
+      // The change feed's records after `since` (change-feed.ts): a copy out of the plugin's own ring, no node read.
+      case "getChanges": {
+        const since = req.args.since;
+        return async () => changesSince(since);
+      }
       // Scene reads, these three and getSelection: the cheap maps you consult to decide WHICH deep pull to run.
       // They mutate none of the per-run state an exclusive run owns, but they wait for the run ahead of them (it
       // may hold skipInvisibleInstanceChildren on — commands.ts RunKind), unbracketed: a listing behind a long
@@ -18370,6 +18568,7 @@
     }
   };
   figma.on("selectionchange", notifySelection);
+  startChangeFeed();
   try {
     notifySelection();
   } catch (e) {
