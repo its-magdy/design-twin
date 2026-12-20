@@ -147,7 +147,7 @@ console.log("\n.assets.json names each file's owner:");
 
 // ------------------------------------------------------------------ hidden reuse
 console.log("\na hidden graphic reuses a visible twin's file:");
-interface Variant { hiddenMain?: { id: string; key: string }; visibleOverrides?: Array<{ id: string; fields: string[] }>; hiddenBox?: { w: number; h: number }; hiddenRotation?: number; visibleRotation?: number; hiddenLabel?: string }
+interface Variant { hiddenMain?: { id: string; key: string }; visibleOverrides?: Array<{ id: string; fields: string[] }>; hiddenBox?: { w: number; h: number }; hiddenRotation?: number; visibleRotation?: number; hiddenLabel?: string; hidden3d?: Partial<NodeInput>; visible3d?: Partial<NodeInput> }
 function reuseCase(tag: string, v: Variant = {}): { p: Pull; hidden: IrNode | undefined } {
   const dir = tmp("reuse-" + tag);
   const main = { name: "Button", id: "20:1", key: "kb" };
@@ -156,6 +156,8 @@ function reuseCase(tag: string, v: Variant = {}): { p: Pull; hidden: IrNode | un
   if (v.visibleRotation !== undefined) visGlyph.sourceTransform = { rotation: v.visibleRotation };
   const hidGlyph: NodeInput = { id: "I1:3;20:5", type: "VECTOR", name: "Glyph", hidden: true, box: v.hiddenBox ?? { w: 16, h: 16 }, assetSkipped: "hidden" };
   if (v.hiddenRotation !== undefined) hidGlyph.rotation = v.hiddenRotation;
+  if (v.visible3d) Object.assign(visGlyph, v.visible3d);
+  if (v.hidden3d) Object.assign(hidGlyph, v.hidden3d);
   const visible: NodeInput = { id: "1:2", type: "INSTANCE", name: "Button", mainComponent: main, props: { Label: "Go", "Show icon": true }, children: [visGlyph] };
   if (v.visibleOverrides) visible.overrides = v.visibleOverrides;
   const p = pull(dir, {
@@ -205,6 +207,18 @@ t("[reuse] a different rotation is not reused", () => notReused(reuseCase("rot",
   const h = reuseCase("rot-same", { hiddenRotation: 90, visibleRotation: 90 }).hidden;
   t("[reuse] the same rotation (bare on the hidden, sourceTransform on the visible) is reused, and moves under sourceTransform",
     () => h?.assetFrom === "I1:2;20:5" && h.sourceTransform?.rotation === 90 && h.rotation === undefined);
+}
+{
+  // The Figma beta 3D fields: whether a file has the pose drawn in is unmeasured, so any difference refuses.
+  const pose = (rotateY: number): Partial<NodeInput> => ({ transform3d: { type: "fixed_order", translateZ: 0, rotateX: 0, rotateY, rotateZ: 0 } });
+  const hinge: Partial<NodeInput> = { transformOrigin: { x: { unit: "pixels", value: 0 }, y: { unit: "percent", value: 50 } } };
+  t("[reuse] a transform3d on the hidden only is not reused", () => notReused(reuseCase("3d-one", { hidden3d: pose(30) }).hidden));
+  t("[reuse] a different transform3d rotateY (30 vs 45) is not reused", () => notReused(reuseCase("3d-diff", { hidden3d: pose(30), visible3d: pose(45) }).hidden));
+  t("[reuse] a transformOrigin on the visible only is not reused", () => notReused(reuseCase("origin-one", { visible3d: hinge }).hidden));
+  t("[reuse] two freeform transforms (matrix not exposed) are not reused", () => notReused(reuseCase("3d-free", { hidden3d: { transform3d: { type: "freeform" } }, visible3d: { transform3d: { type: "freeform" } } }).hidden));
+  const same = reuseCase("3d-same", { hidden3d: { ...pose(30), ...hinge }, visible3d: { transformOrigin: { y: { value: 50, unit: "percent" }, x: { value: 0, unit: "pixels" } }, ...pose(30) } }).hidden;
+  t("[reuse] the same transform3d and transformOrigin (keys in another order) is reused, and keeps both fields as they were",
+    () => same?.assetFrom === "I1:2;20:5" && same.transform3d?.type === "fixed_order" && same.transform3d.rotateY === 30 && same.transformOrigin?.x.unit === "pixels" && same.transformOrigin.x.value === 0 && same.transformOrigin.y.value === 50);
 }
 {
   const h = reuseCase("base-tf").hidden;

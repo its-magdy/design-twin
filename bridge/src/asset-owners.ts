@@ -187,10 +187,27 @@ function transformOf(n: IrNode): { rotation: number; flipped: boolean; skew: num
 }
 const BOX_TOL = 0.5;
 const ANGLE_TOL = 0.01;
+// Key-order-independent JSON, so a hand-edited or older tree with the same values still compares equal.
+function canon(v: unknown): string {
+  if (Array.isArray(v)) return "[" + v.map(canon).join(",") + "]";
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return "{" + Object.keys(o).sort().map((k) => JSON.stringify(k) + ":" + canon(o[k])).join(",") + "}";
+  }
+  return JSON.stringify(v) ?? "null";
+}
+// The 3D pose and its pivot (Figma beta fields). Whether an exported file has them drawn in is not yet known,
+// so two graphics that differ in either must not share one file. A `freeform` transform hides its matrix: two of
+// them can look different with equal JSON, so it never matches.
+function same3d(hidden: IrNode, twin: IrNode): boolean {
+  if (hidden.transform3d?.type === "freeform" || twin.transform3d?.type === "freeform") return false;
+  return canon(hidden.transform3d) === canon(twin.transform3d) && canon(hidden.transformOrigin) === canon(twin.transformOrigin);
+}
 function sameLook(hidden: IrNode, twin: IrNode): boolean {
   const a = hidden.box, b = twin.box;
   // `!(d <= tol)`, not `d > tol`: a non-number size (a malformed tree on disk) is NaN and must refuse.
   if (!a || !b || !(Math.abs(a.w - b.w) <= BOX_TOL) || !(Math.abs(a.h - b.h) <= BOX_TOL)) return false;
+  if (!same3d(hidden, twin)) return false;
   const x = transformOf(hidden), y = transformOf(twin);
   return x.flipped === y.flipped && Math.abs(x.rotation - y.rotation) <= ANGLE_TOL && Math.abs(x.skew - y.skew) <= ANGLE_TOL;
 }
