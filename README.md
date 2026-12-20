@@ -3,8 +3,8 @@
   <img alt="Design Twin" src="assets/wordmark-tile.svg" height="72">
 </h1>
 
-> Figma → code with Claude Code, on the **free** Figma plan. No REST API key, no cloud service in between: the design
-> goes from your Figma app to your coding agent and nowhere else.
+> Figma → code with Claude Code, on the **free** Figma plan. No REST API key, no cloud service in between: the plugin
+> hands the design to your coding agent over localhost.
 
 Design Twin reads a Figma screen through a local plugin and has Claude Code build it in your stack, with your own
 components and tokens, then checks the result against the design.
