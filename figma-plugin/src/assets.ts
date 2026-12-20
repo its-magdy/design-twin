@@ -87,8 +87,12 @@ function register(a: { id: string; name: string; format: AssetFormat; base64?: s
   const r = run();
   const { byContent, byName } = r.assetFiles;
 
+  // A --fallbacks render dedupes only against other renders: were it to share a key with the shippable assets, an
+  // image leaf whose bytes match a noisy parent's render would become that render's record (`kind:"fallback"`) and
+  // be listed as a fallback, not as an asset the screen ships.
+  const contentKey = hash + "." + fmt + (a.kind === "fallback" ? ":fallback" : "");
   if (dedupable) {
-    const hit = byContent.get(hash + "." + fmt);
+    const hit = byContent.get(contentKey);
     if (hit) {
       // Same bytes, already on disk. Record who else points at it rather than writing a copy.
       (hit.asset.from || (hit.asset.from = [hit.asset.id])).push(a.id);
@@ -118,7 +122,7 @@ function register(a: { id: string; name: string; format: AssetFormat; base64?: s
 
   const asset: Asset = { ...a, file, hash };
   r.assets.push(asset);
-  if (dedupable) byContent.set(hash + "." + fmt, { file, asset });
+  if (dedupable) byContent.set(contentKey, { file, asset });
   return ASSET_DIR + file;
 }
 

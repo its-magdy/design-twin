@@ -647,6 +647,16 @@ console.log("\na --fallbacks render (a node's `fallback`):");
   const c = pull(d, { name: "Promo3", id: "9:1", nodes: [{ id: "9:1", type: "FRAME", children: [
     { id: "9:2", type: "FRAME", name: "Lost", fallback: "assets/9_2_fallback.png", children: [] }] }], assets: [] });
   t("a `fallback` naming no file on disk is warned", () => c.log.some((l) => /not on disk/.test(l) && l.includes("assets/9_2_fallback.png")));
+  // One file used both ways in one pull (an image leaf whose PNG matches a render): the asset is still a shipped row.
+  const pic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9, 9, 9]);
+  const e = pull(d, { name: "Mixed", id: "10:1", nodes: [{ id: "10:1", type: "FRAME", children: [
+    { id: "10:2", type: "FRAME", name: "Noisy", fallback: "assets/10_2_fallback.png", children: [
+      { id: "10:3", type: "RECTANGLE", name: "Pic", box: { w: 8, h: 8 }, asset: "assets/Pic.png" }] }] }],
+    assets: [fbAsset("10:2", pic), { id: "10:3", name: "Pic", format: "png", file: "Pic.png", base64: pic.toString("base64") }] });
+  const pn = findNode(e.screen.nodes, "10:3"), fbn = findNode(e.screen.nodes, "10:2");
+  t(`one file serves both pointers (asset ${String(pn?.asset)}, fallback ${String(fbn?.fallback)})`, () => !!pn && !!fbn && pn.asset === fbn.fallback && !e.log.some((l) => /not on disk/.test(l)));
+  t("…and the asset use is a shipped row, counted", () => !!e.assets && e.assets.files.some((f) => f.file === pn?.asset && f.node === "10:3") && e.assets.count === 1);
+  t("…while the render is still listed under `fallbacks`", () => !!e.assets?.fallbacks?.some((f) => f.node === "10:2:fallback"));
 }
 
 report();

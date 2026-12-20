@@ -233,7 +233,7 @@ Read these before writing ANY script against an export JSON (field names guessed
   - `{type:"image", scaleMode, hash, scale, rotation, transform, filters, intrinsicSize, opacity}` —
     `fill` = cover, `fit` = contain, `crop` = the `transform` crop rect, `tile` = repeat at `scale`;
     `filters` (`exposure`/`contrast`/`saturation`/`temperature`/`tint`/`highlights`/`shadows`, −1..1).
-  - `video`, `pattern` (`sourceNodeId`, `tileType`, `spacing`), `shader` (use the asset).
+  - `video`, `pattern` (`sourceNodeId`, `tileType`, `spacing`), `shader` (use the asset or the node's `fallback` PNG).
     A shader paint/effect carries `shaderId` + **`properties`** `{defId: value}` — its inputs keyed by
     Figma's opaque property id (colours `{color:"#hex"}`, points `{x,y}`, lines `{x,y,x2,y2}`, circles
     `{x,y,radius,angle}`, gradients `{stops}`; bound
@@ -263,7 +263,7 @@ Read these before writing ANY script against an export JSON (field names guessed
     `spread`, `blendMode`, `behindNode`, `tokens`. Multiple shadows stack in order.
   - `layer_blur` (blurs the node) vs `background_blur` (blurs what's behind it — needs a translucent
     fill to be visible) — `radius`, `blurType:"progressive"` with `startOffset`/`endOffset`/
-    `startRadius` (a ramped blur).
+    `startRadius` (a ramped blur; no platform has one — mask a blur with a gradient, or use the node's `fallback` PNG).
   - `noise` / `glass` / `texture` / `shader` — no code equivalent. Approximate a subtle `noise` as a
     grain overlay; otherwise **use the exported asset** (or the node's `fallback` PNG) when the effect is load-bearing. Don't invent a
     shader. Their fields are context for that choice: `noise` — `noiseType`, `color` / `secondaryColor`,
@@ -284,7 +284,8 @@ Read these before writing ANY script against an export JSON (field names guessed
   strings in the node's own local space (before its rotation; not page space like `box`): set the text along
   them (SVG `<textPath>`, a path-following text view), not as a straight line. `start.segment` indexes Figma's
   vector-network segments, which are not exported, and `position` is 0..1 along that segment — so `start` cannot
-  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png`.
+  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png` (or use the node's
+  `fallback` PNG where the exact placement matters).
 - **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma repeats the
   group's `children`. As measured in Figma: `count` is the TOTAL number of rendered copies, the source included
   (`count:4` = the source + 3). `linear`: `offset` is the start-to-start step along `axis` (not the gap) —

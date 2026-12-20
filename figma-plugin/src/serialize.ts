@@ -22,6 +22,17 @@ import { checkCancelled } from "./progress";
 
 const MAX_DEPTH = 60;
 
+// The blend modes of a node's visible SOLID strokes, lowercased: the IR keeps a solid stroke as a bare hex
+// (paint.ts simplifyStrokes), so fallbackRisks gets its blend from here. NORMAL (and no blend) is left out.
+function solidStrokeBlends(node: SceneNode): string[] {
+  if (!("strokes" in node) || !isList(node.strokes)) return [];
+  const out: string[] = [];
+  for (const s of node.strokes) {
+    if (s && s.type === "SOLID" && s.visible !== false && s.blendMode && s.blendMode !== "NORMAL") out.push(s.blendMode.toLowerCase());
+  }
+  return out;
+}
+
 // Hoisted: this was a fresh array allocated on EVERY node, the vast majority of which have no size limits.
 const SIZE_LIMIT_KEYS: Array<keyof SizeLimits> = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
 
@@ -445,7 +456,7 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   // effects, blendMode, type). Before the leaf returns below so an asset leaf gets one too — its SVG may drop the
   // very effect (a diamond gradient, a noise). Never for a hidden node (Figma renders nothing) nor a walk whose doc
   // has no asset path (policy "none").
-  if (r.reads.fallbacks && assets === "run" && !hidden && fallbackRisks(out).length) {
+  if (r.reads.fallbacks && assets === "run" && !hidden && fallbackRisks(out, solidStrokeBlends(node)).length) {
     const fb = await collectFallback(node);
     if (fb) out.fallback = fb;
   }

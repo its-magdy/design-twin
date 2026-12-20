@@ -36,7 +36,8 @@ const strip = (n: IrNode): string => JSON.stringify(n, (k, v: unknown) => (k ===
 export const cases: Case[] = [{
   name: "[FALLBACKS] fallbackRisks names each risk code cannot express, and nothing else",
   async run() {
-    const has = (n: Partial<IrNode>, risk: string) => fallbackRisks({ type: "FRAME", ...n }).includes(risk as never);
+    // Exactly the one risk: a check by `.includes` would let a rule that also fires for something else pass.
+    const has = (n: Partial<IrNode>, risk: string) => JSON.stringify(fallbackRisks({ type: "FRAME", ...n })) === JSON.stringify([risk]);
     ok("[FALLBACKS] a noise effect", has({ effects: [{ type: "noise" }] }, "noise"));
     ok("[FALLBACKS] a glass effect", has({ effects: [{ type: "glass" }] }, "glass"));
     ok("[FALLBACKS] a texture effect", has({ effects: [{ type: "texture" }] }, "texture"));
@@ -56,6 +57,9 @@ export const cases: Case[] = [{
       blendMode: "multiply", cornerSmoothing: 0.6, radius: 8 };
     const none = fallbackRisks(calm);
     ok(`[FALLBACKS] a linear gradient, a multiply blend, plain shadows/blurs and corner smoothing are no risk (got ${JSON.stringify(none)})`, none.length === 0);
+    ok("[FALLBACKS] a linear-burn SOLID stroke (its blend passed from the raw strokes)",
+      JSON.stringify(fallbackRisks({ type: "FRAME", strokes: { colors: ["#f00"] } }, ["linear_burn"])) === '["linear-burn"]');
+    ok("[FALLBACKS] a multiply solid stroke is none", fallbackRisks({ type: "FRAME", strokes: { colors: ["#f00"] } }, ["multiply"]).length === 0);
     const two = fallbackRisks({ type: "FRAME", effects: [{ type: "noise" }, { type: "noise" }], fills: [{ type: "gradient", kind: "GRADIENT_DIAMOND" }] });
     ok(`[FALLBACKS] each risk is named once, in a fixed order (got ${JSON.stringify(two)})`, JSON.stringify(two) === JSON.stringify(["noise", "diamond-gradient"]));
   },
@@ -143,6 +147,46 @@ export const cases: Case[] = [{
     const { api } = world({ selection: [card("fb:n", NOISE, calls)] });
     const r = await api.collectSelection({ fallbacks: true, skipAssets: true });
     ok("[FALLBACKS] the fallback is there", must(r.screen.nodes[0], "nodes[0]").fallback === "assets/fb_n_fallback.png");
+  },
+}, {
+  name: "[FALLBACKS] a solid linear-burn stroke, text on a path, a glass effect, and --no-assets on a vector leaf",
+  async run() {
+    const calls: ExportCall[] = [];
+    const stroke = card("fb:k", { strokes: [{ type: "SOLID", visible: true, color: { r: 1, g: 0, b: 0 }, opacity: 1, blendMode: "LINEAR_BURN" }], strokeWeight: 2 }, calls);
+    const glass = card("fb:g", { effects: [{ type: "GLASS", visible: true, lightIntensity: 0.5, lightAngle: 45, refraction: 0.2, depth: 4, dispersion: 0.1, radius: 8 }] }, calls);
+    const textPath: FakeNode = { type: "TEXT_PATH", name: "Curve", visible: true, id: "fb:tp", characters: "On a curve", width: 80, height: 40, fontSize: 12,
+      fontName: { family: "Inter", style: "Regular" }, fills: [{ type: "SOLID", visible: true, color: { r: 0, g: 0, b: 0 }, opacity: 1 }],
+      vectorPaths: [{ windingRule: "NONZERO", data: "M 0 40 Q 40 0 80 40" }], textPathStartData: { segment: 0, position: 0 },
+      exportAsync: async (st: unknown) => { calls.push({ id: "fb:tp", settings: st }); return png("fb:tp"); } };
+    const vec: FakeNode = { type: "VECTOR", name: "glow", visible: true, id: "fb:vv", width: 16, height: 16,
+      fills: [{ type: "GRADIENT_DIAMOND", visible: true, gradientStops: [{ position: 0, color: { r: 1, g: 0, b: 0, a: 1 } }], gradientTransform: [[1, 0, 0], [0, 1, 0]] }],
+      exportAsync: async (st: { format?: string }) => { calls.push({ id: "fb:vv", settings: st }); return png("fb:vv"); } };
+    const root = card("fb:r4", {}, calls, { children: [stroke, glass, textPath, vec] });
+    const { api } = world({ selection: [root] });
+    const r = await api.collectSelection({ fallbacks: true });
+    ok("[FALLBACKS] a solid linear-burn stroke gets one", must(findNode(r.screen.nodes, "fb:k"), "fb:k").fallback === "assets/fb_k_fallback.png");
+    ok("[FALLBACKS] a glass card gets one", must(findNode(r.screen.nodes, "fb:g"), "fb:g").fallback === "assets/fb_g_fallback.png");
+    const tp = must(findNode(r.screen.nodes, "fb:tp"), "fb:tp");
+    ok(`[FALLBACKS] text on a path gets one (got ${String(tp.fallback)})`, tp.fallback === "assets/fb_tp_fallback.png");
+    const skip = await api.collectSelection({ fallbacks: true, skipAssets: true });
+    const v = must(findNode(skip.screen.nodes, "fb:vv"), "fb:vv");
+    ok(`[FALLBACKS] --no-assets: the vector stays a skipped leaf AND gets its fallback (assetSkipped ${String(v.assetSkipped)}, fallback ${String(v.fallback)})`,
+      v.assetSkipped === true && v.asset === undefined && v.fallback === "assets/fb_vv_fallback.png");
+  },
+}, {
+  name: "[FALLBACKS] an image leaf whose bytes match a parent's render stays a shipped asset",
+  async run() {
+    const calls: ExportCall[] = [];
+    const photo: FakeNode = { type: "RECTANGLE", name: "Photo", visible: true, id: "fb:ph", width: 40, height: 40,
+      fills: [{ type: "IMAGE", visible: true, scaleMode: "FILL", imageHash: "abc123" }], exportAsync: async () => png("same") };
+    const noisy = card("fb:nz", NOISE, calls, { exportAsync: async () => png("same"), children: [photo] });
+    const { api } = world({ selection: [card("fb:r5", {}, calls, { children: [noisy] })] });
+    const r = await api.collectSelection({ fallbacks: true });
+    const ph = must(findNode(r.screen.nodes, "fb:ph"), "fb:ph");
+    ok(`[FALLBACKS] the photo points at its own asset, not the render (got ${String(ph.asset)})`, ph.asset === "assets/Photo.png");
+    const rec = r.assets.find((a) => a.file === "Photo.png");
+    ok("[FALLBACKS] …registered as a plain asset (no kind)", !!rec && rec.kind === undefined);
+    ok("[FALLBACKS] the render is its own fallback record", r.assets.some((a) => a.kind === "fallback" && a.file === "fb_nz_fallback.png"));
   },
 }, {
   name: "[FALLBACKS] identical renders share one file",

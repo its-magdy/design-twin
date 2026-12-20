@@ -4652,8 +4652,9 @@
     const hash = contentHash(a);
     const r = run();
     const { byContent, byName: byName2 } = r.assetFiles;
+    const contentKey = hash + "." + fmt + (a.kind === "fallback" ? ":fallback" : "");
     if (dedupable) {
-      const hit = byContent.get(hash + "." + fmt);
+      const hit = byContent.get(contentKey);
       if (hit) {
         (hit.asset.from || (hit.asset.from = [hit.asset.id])).push(a.id);
         return ASSET_DIR + hit.file;
@@ -4670,7 +4671,7 @@
     byName2.set(file.toLowerCase(), hash);
     const asset = { ...a, file, hash };
     r.assets.push(asset);
-    if (dedupable) byContent.set(hash + "." + fmt, { file, asset });
+    if (dedupable) byContent.set(contentKey, { file, asset });
     return ASSET_DIR + file;
   }
   function imageFormat(b) {
@@ -5550,13 +5551,14 @@
       }
     }
   }
-  function fallbackRisks(node) {
+  function fallbackRisks(node, solidStrokeBlends2) {
     const found = /* @__PURE__ */ new Set();
     const add = (r) => {
       found.add(r);
     };
     paintRisks(node.fills, add);
     if (node.strokes) paintRisks(node.strokes.paints, add);
+    if (solidStrokeBlends2) for (const b of solidStrokeBlends2) blendRisk(b, add);
     effectRisks(node.effects, add);
     blendRisk(node.blendMode, add);
     if (node.type === "TEXT_PATH") add("text-path");
@@ -5817,6 +5819,14 @@
 
   // src/serialize.ts
   var MAX_DEPTH = 60;
+  function solidStrokeBlends(node) {
+    if (!("strokes" in node) || !isList(node.strokes)) return [];
+    const out = [];
+    for (const s of node.strokes) {
+      if (s && s.type === "SOLID" && s.visible !== false && s.blendMode && s.blendMode !== "NORMAL") out.push(s.blendMode.toLowerCase());
+    }
+    return out;
+  }
   var SIZE_LIMIT_KEYS = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
   function pluginData(node) {
     let keys = [];
@@ -6129,7 +6139,7 @@
     if (reactions) out.reactions = reactions;
     if (varModes) out.variableModes = varModes;
     if (css) out.css = css;
-    if (r.reads.fallbacks && assets === "run" && !hidden2 && fallbackRisks(out).length) {
+    if (r.reads.fallbacks && assets === "run" && !hidden2 && fallbackRisks(out, solidStrokeBlends(node)).length) {
       const fb = await collectFallback(node);
       if (fb) out.fallback = fb;
     }

@@ -51,12 +51,15 @@ function effectRisks(effects: readonly Effect[] | undefined, add: (r: FallbackRi
   }
 }
 
-/** The reasons `node` needs a fallback render — empty when code can draw all of it. Each reason once, in ORDER. */
-export function fallbackRisks(node: RiskInput): FallbackRisk[] {
+/** The reasons `node` needs a fallback render — empty when code can draw all of it. Each reason once, in ORDER.
+ *  `solidStrokeBlends`: the lowercased blend modes of the node's visible SOLID strokes. The IR keeps a solid stroke
+ *  as a bare hex in `strokes.colors`, so its blend is not on `node`; the plugin passes it from the raw strokes. */
+export function fallbackRisks(node: RiskInput, solidStrokeBlends?: readonly string[]): FallbackRisk[] {
   const found = new Set<FallbackRisk>();
   const add = (r: FallbackRisk): void => { found.add(r); };
   paintRisks(node.fills, add);
   if (node.strokes) paintRisks(node.strokes.paints, add);
+  if (solidStrokeBlends) for (const b of solidStrokeBlends) blendRisk(b, add);
   effectRisks(node.effects, add);
   blendRisk(node.blendMode, add);
   if (node.type === "TEXT_PATH") add("text-path");
