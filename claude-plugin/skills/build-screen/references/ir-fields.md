@@ -381,13 +381,17 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   (or the paths), so there is no padding/gap to rebuild. Size the icon box from `box.w`/`box.h`.
 - **`exportSettings[]`** `{format, suffix, constraint}` — the designer's own export presets (formats,
   @2x/@3x).
-- **`fallback`** (a `--fallbacks` pull only) — path of a 2x PNG render of this node's own box (`assets/<id>_fallback.png`;
+- **`fallback`** (a `--fallbacks` pull only) — path of a 2x PNG render of this node (`assets/<id>_fallback.png`;
   identical renders share one file), present when part of its look has no code equivalent: a `noise` / `glass` /
   `texture` / `shader` effect, a `shader` paint, a progressive blur, a diamond gradient, a `linear_burn` /
-  `linear_dodge` blend, or text on a path. Unlike `asset`, the node is NOT a leaf: its children and fields are all
-  there, so build it from them as usual. Where the effect is load-bearing, use the PNG as the node's picture (sized
-  to `box`; an effect reaching past the box is cut at its edge) instead of inventing an approximation. Listed under
-  `fallbacks` in `<Screen>.assets.json`, never counted as shipped.
+  `linear_dodge` blend, or text on a path. An `asset` leaf that is a flattened container (an icon frame) gets one
+  when any visible layer inside it is such a layer, since its file may not draw it. Unlike `asset`, the node is NOT
+  a leaf: its children and fields are all there, so build it from them as usual. Where the effect is load-bearing,
+  use the PNG as the node's picture instead of inventing an approximation. The PNG covers the node's render bounds:
+  place and size it by **`renderBox`** when the node has one (a glass edge, a blur or text on a path reaching past
+  the box), else by `box`. A layer that blends with what is BEHIND it (`linear_burn` / `linear_dodge`) is rendered
+  alone, so its PNG shows its own colours, not the blended result. Listed under `fallbacks` in
+  `<Screen>.assets.json`, never counted as shipped.
 
 ## Agent-only hints — never render these
 

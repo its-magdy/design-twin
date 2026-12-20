@@ -452,7 +452,7 @@
       // skips the per-node SVG/PNG pass, and a fallback is a render the caller asked for by name.
       name: "fallbacks",
       flag: "--fallbacks",
-      describe: "Render each visible node whose look code cannot express (a noise/glass/texture/shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path) to a 2x PNG of its own box, pointed at by the node's `fallback` (assets/<id>_fallback.png). The node keeps its children and fields; the PNG is there to use when the effect is load-bearing. One render per such node.",
+      describe: "Render each visible node whose look code cannot express (a noise/glass/texture/shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path) to a 2x PNG (covering its `renderBox` when it has one, else its `box`), pointed at by the node's `fallback` (assets/<id>_fallback.png). A container flattened into one asset (an icon frame) gets one when any visible descendant does. The node keeps its children and fields; the PNG is there to use when the effect is load-bearing. One render per such node.",
       scopes: WALK
     },
     {
@@ -4848,7 +4848,7 @@
     const r = run();
     progress("assets", { nodes: r.stats.nodes, assets: r.assets.length });
     try {
-      const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true });
+      const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } });
       if (!bytes || !bytes.length) {
         r.warnKind("fallback render empty", node.name + " (" + node.id + ")");
         return void 0;
@@ -5565,6 +5565,73 @@
     return ORDER.filter((r) => found.has(r));
   }
 
+  // src/fallback-scan.ts
+  var blendOf = (m) => m && m !== "NORMAL" && m !== "PASS_THROUGH" ? m.toLowerCase() : void 0;
+  function paintOf(p) {
+    const blend = blendOf(p.blendMode);
+    const base = blend ? { blend } : {};
+    if (p.type === "SOLID") return { type: "solid", color: "", ...base };
+    if (p.type === "SHADER") return { type: "shader", ...base };
+    if (p.type === "GRADIENT_LINEAR" || p.type === "GRADIENT_RADIAL" || p.type === "GRADIENT_ANGULAR" || p.type === "GRADIENT_DIAMOND") return { type: "gradient", kind: p.type, ...base };
+    if (p.type === "IMAGE" || p.type === "VIDEO") return { type: p.type === "IMAGE" ? "image" : "video", ...base };
+    return null;
+  }
+  function paintsOf(v) {
+    if (!isList(v)) return [];
+    const out = [];
+    for (const p of v) {
+      if (!p || p.visible === false) continue;
+      const ir = paintOf(p);
+      if (ir) out.push(ir);
+    }
+    return out;
+  }
+  function effectsOf(v) {
+    if (!isList(v)) return [];
+    const out = [];
+    for (const e of v) {
+      if (!e || e.visible === false) continue;
+      if (e.type === "NOISE") {
+        const b = blendOf(e.blendMode);
+        out.push(b ? { type: "noise", blendMode: b } : { type: "noise" });
+      } else if (e.type === "GLASS") out.push({ type: "glass" });
+      else if (e.type === "TEXTURE") out.push({ type: "texture" });
+      else if (e.type === "SHADER") out.push({ type: "shader" });
+      else if (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") out.push(e.blurType === "PROGRESSIVE" ? { type: "layer_blur", blurType: "progressive" } : { type: "layer_blur" });
+      else if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
+        const b = blendOf(e.blendMode);
+        out.push(b ? { type: "drop_shadow", blendMode: b } : { type: "drop_shadow" });
+      }
+    }
+    return out;
+  }
+  function rawRisky(node) {
+    const strokes = paintsOf("strokes" in node ? node.strokes : void 0);
+    const solidBlends = [];
+    const paints3 = [];
+    for (const s of strokes) {
+      if (s.type === "solid") {
+        if (s.blend) solidBlends.push(s.blend);
+      } else paints3.push(s);
+    }
+    const blendMode = blendOf("blendMode" in node ? node.blendMode : void 0);
+    return fallbackRisks({
+      type: node.type,
+      fills: paintsOf("fills" in node ? node.fills : void 0),
+      effects: effectsOf("effects" in node ? node.effects : void 0),
+      ...paints3.length ? { strokes: { paints: paints3 } } : {},
+      ...blendMode ? { blendMode } : {}
+    }, solidBlends).length > 0;
+  }
+  function descendantRisky(node) {
+    const kids2 = "children" in node && isList(node.children) ? node.children : [];
+    for (const c of kids2) {
+      if (!c || "visible" in c && c.visible === false) continue;
+      if (rawRisky(c) || descendantRisky(c)) return true;
+    }
+    return false;
+  }
+
   // ../bridge/src/instance-overrides.ts
   var OVERRIDE_CAP = 100;
 
@@ -6139,7 +6206,8 @@
     if (reactions) out.reactions = reactions;
     if (varModes) out.variableModes = varModes;
     if (css) out.css = css;
-    if (r.reads.fallbacks && assets === "run" && !hidden2 && fallbackRisks(out, solidStrokeBlends(node)).length) {
+    const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
+    if (r.reads.fallbacks && assets === "run" && !hidden2 && (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || flattened && descendantRisky(node))) {
       const fb = await collectFallback(node);
       if (fb) out.fallback = fb;
     }
@@ -15695,7 +15763,7 @@
     const a = "a" in c ? c.a * (opacity === void 0 ? 1 : opacity) : opacity;
     return "#" + h(c.r) + h(c.g) + h(c.b) + (a !== void 0 && a < 1 ? h(a) : "");
   }
-  function paintsOf(p) {
+  function paintsOf2(p) {
     if (!Array.isArray(p)) return "mixed";
     return p.filter((x) => x.visible !== false).map((x) => x.type === "SOLID" ? { type: "solid", color: hexOf(x.color, x.opacity) } : { type: x.type === "IMAGE" ? "image" : x.type.toLowerCase() });
   }
@@ -15713,9 +15781,9 @@
       case "runs":
         return node.type === "TEXT" ? node.characters : void 0;
       case "fills":
-        return "fills" in node ? paintsOf(r.fills) : void 0;
+        return "fills" in node ? paintsOf2(r.fills) : void 0;
       case "strokes":
-        return "strokes" in node ? paintsOf(r.strokes) : void 0;
+        return "strokes" in node ? paintsOf2(r.strokes) : void 0;
       case "radius":
         return isNum6(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : void 0;
       case "box":
@@ -15863,7 +15931,7 @@
             ids.push(n.id);
             if (op.op === "setText" && n.type === "TEXT") read.old = { text: n.characters };
             if (op.op === "setFill" && "fills" in n) {
-              const paints3 = paintsOf(n.fills);
+              const paints3 = paintsOf2(n.fills);
               const first2 = Array.isArray(paints3) ? paints3[0] : void 0;
               read.old = { fill: first2 && first2.color ? first2.color : Array.isArray(paints3) && !paints3.length ? "none" : "mixed" };
             }
@@ -15913,7 +15981,7 @@
             read.name = st.style.name;
             const old = {};
             for (const k of Object.keys(st.set)) {
-              if (k === "paints" && st.style.type === "PAINT") old.paints = paintsOf(st.style.paints);
+              if (k === "paints" && st.style.type === "PAINT") old.paints = paintsOf2(st.style.paints);
               else {
                 const v = Reflect.get(st.style, k);
                 if (typeof v === "string" || typeof v === "number") old[k] = v;

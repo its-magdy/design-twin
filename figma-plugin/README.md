@@ -148,10 +148,10 @@ The flag is cleared at the *start* of every run, so a stale cancel cannot kill t
 - **`motion`** — motion/animation reads (timelines, manual keyframe tracks, animations, applied styles).
 - **`sharedData`** — cross-plugin shared data (`getSharedPluginData`), notably **Tokens Studio** applied
   tokens — the semantic token layer on files without native Figma Variables.
-- **`fallbacks`** — a 2x PNG render (`exportAsync`, `useAbsoluteBounds`) of each visible node whose look code
+- **`fallbacks`** — a 2x PNG render (`exportAsync` over the render bounds, so it covers `renderBox` when the node has one) of each visible node whose look code
   cannot draw (noise/glass/texture/shader effects, shader paints, progressive blurs, diamond gradients,
   linear-burn/dodge blends, text on a path — `bridge/src/fallback-risk.ts`), registered `{kind:"fallback"}` and
-  pointed at by the node's `fallback`. The node keeps its children and fields. One render per such node.
+  pointed at by the node's `fallback`. A container flattened into one asset gets one when any visible descendant is such a node. The node keeps its children and fields. One render per such node.
 - **`variantVisuals`** — walks each `COMPONENT_SET`'s variant children (design-system pull only) and
   attaches `entry.variants[]` with each variant's real `layout`/`fills`/`radius`/`tokens`/`css` — the
   master-component source of truth, not the set wrapper's own selection-chrome visuals. A standalone

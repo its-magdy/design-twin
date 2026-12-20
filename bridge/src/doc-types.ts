@@ -600,8 +600,9 @@ export interface IrNode extends Partial<TextFields> {
   /** on an `asset` leaf only: the rotation/flip/skew Figma already drew into the file — never apply it again */
   sourceTransform?: { rotation?: number; flipped?: true; skew?: number };
   geometry?: Geometry;
-  /** `--fallbacks` only: a 2x PNG render of this visible node's own box (`assets/<id>_fallback.png`), present when
-   *  part of its look has no code equivalent (bridge/src/fallback-risk.ts). The node keeps its children and fields. */
+  /** `--fallbacks` only: a 2x PNG render of this visible node over its render bounds (`renderBox` when present, else `box`;
+   *  `assets/<id>_fallback.png`), present when part of its look has no code equivalent (bridge/src/fallback-risk.ts) —
+   *  or, on a container flattened into one asset, part of a visible descendant's. The node keeps its children and fields. */
   fallback?: string;
   tableCells?: TableCell[][];
 

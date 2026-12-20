@@ -407,18 +407,19 @@ export async function collectReference(node: SceneNode, opts?: { scale?: number 
   }
 }
 
-// The `--fallbacks` render (serialize.ts decides WHO gets one — bridge/src/fallback-risk.ts): the node's own box at 2x,
-// like an image leaf's PNG. useAbsoluteBounds keeps the PNG exactly the node's `box` (×2), so a builder can place it
-// where the node goes; an effect that paints past the box (a glass edge) is cut there. Named after the node id like the
-// reference PNG (`<id>_fallback.png`); deduped on content like any asset, so a node whose image-leaf PNG is the same
-// picture points at that one file. A failed render is warned and leaves no pointer.
+// The `--fallbacks` render (serialize.ts decides WHO gets one — bridge/src/fallback-risk.ts): the node at 2x over
+// Figma's RENDER bounds (exportAsync's default), i.e. the node's `renderBox` when it has one, else its `box`. Not
+// useAbsoluteBounds: a live check found text on a path spilling past its box (renderBox wider and offset) and the
+// box-only render cut the text off; a glass edge or a blur reaching past the box is part of the look too. Named
+// after the node id like the reference PNG (`<id>_fallback.png`); deduped only against other renders. A failed
+// render is warned and leaves no pointer.
 export async function collectFallback(node: SceneNode): Promise<string | undefined> {
   if (!("exportAsync" in node)) return undefined;
   checkCancelled();
   const r = run();
   progress("assets", { nodes: r.stats.nodes, assets: r.assets.length });
   try {
-    const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true });
+    const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } });
     if (!bytes || !bytes.length) {
       r.warnKind("fallback render empty", node.name + " (" + node.id + ")");
       return undefined;

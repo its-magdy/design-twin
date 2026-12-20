@@ -16,6 +16,7 @@ import { boundTokens, nodeStyles, variableModes, resolveBoundMap } from "./varia
 import { simplifyReactions } from "./prototype";
 import { collectAsset, collectFallback, type AssetPolicy } from "./assets";
 import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
+import { descendantRisky } from "./fallback-scan";
 import { instanceComponentRef, componentPropRefs, instanceOverrides } from "./instance-refs";
 import { collectMotion } from "./motion";
 import { checkCancelled } from "./progress";
@@ -455,8 +456,11 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   // --fallbacks: a picture of a node whose look code cannot draw, read off the IR built above (fills, strokes,
   // effects, blendMode, type). Before the leaf returns below so an asset leaf gets one too — its SVG may drop the
   // very effect (a diamond gradient, a noise). Never for a hidden node (Figma renders nothing) nor a walk whose doc
-  // has no asset path (policy "none").
-  if (r.reads.fallbacks && assets === "run" && !hidden && fallbackRisks(out, solidStrokeBlends(node)).length) {
+  // has no asset path (policy "none"). A container flattened into one file (an icon frame) is a leaf whose children
+  // are never serialized, so its visible descendants are asked too (fallback-scan.ts).
+  const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
+  if (r.reads.fallbacks && assets === "run" && !hidden &&
+    (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || (flattened && descendantRisky(node)))) {
     const fb = await collectFallback(node);
     if (fb) out.fallback = fb;
   }

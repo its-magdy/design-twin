@@ -96,7 +96,7 @@ export const READ_OPTS = [
     name: "fallbacks",
     flag: "--fallbacks",
     describe:
-      "Render each visible node whose look code cannot express (a noise/glass/texture/shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path) to a 2x PNG of its own box, pointed at by the node's `fallback` (assets/<id>_fallback.png). The node keeps its children and fields; the PNG is there to use when the effect is load-bearing. One render per such node.",
+      "Render each visible node whose look code cannot express (a noise/glass/texture/shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path) to a 2x PNG (covering its `renderBox` when it has one, else its `box`), pointed at by the node's `fallback` (assets/<id>_fallback.png). A container flattened into one asset (an icon frame) gets one when any visible descendant does. The node keeps its children and fields; the PNG is there to use when the effect is load-bearing. One render per such node.",
     scopes: WALK,
   },
   {

@@ -90,8 +90,9 @@ export const cases: Case[] = [{
       !!a && a.file === "fb_2_fallback.png" && a.format === "png" && a.id === "fb:2:fallback" && typeof a.base64 === "string" && a.base64.length > 0);
     const own = calls.filter((c) => c.id === "fb:2");
     const settings = JSON.stringify(own.map((c) => c.settings));
-    ok(`[FALLBACKS] rendered as PNG at 2x over the node's own bounds (calls ${settings})`,
-      own.some((c) => JSON.stringify(c.settings) === JSON.stringify({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true })));
+    // Over Figma's render bounds (no useAbsoluteBounds): a live check found text on a path cut off by a box-only render.
+    ok(`[FALLBACKS] rendered as PNG at 2x over the render bounds (calls ${settings})`,
+      own.some((c) => JSON.stringify(c.settings) === JSON.stringify({ format: "PNG", constraint: { type: "SCALE", value: 2 } })));
     ok("[FALLBACKS] the children are still read (the node is not flattened)", findNode(n.children, "fb:2-t") !== undefined);
     ok("[FALLBACKS] apart from `fallback` the tree is the same as without the read",
       strip(n) === strip(must(plain.screen.nodes[0], "plain.nodes[0]")));
@@ -187,6 +188,34 @@ export const cases: Case[] = [{
     const rec = r.assets.find((a) => a.file === "Photo.png");
     ok("[FALLBACKS] …registered as a plain asset (no kind)", !!rec && rec.kind === undefined);
     ok("[FALLBACKS] the render is its own fallback record", r.assets.some((a) => a.kind === "fallback" && a.file === "fb_nz_fallback.png"));
+  },
+}, {
+  name: "[FALLBACKS] a flattened container gets one when a visible layer inside it is a risk",
+  async run() {
+    const calls: ExportCall[] = [];
+    const vecChild = (id: string, extra: Record<string, unknown>): FakeNode => ({ type: "VECTOR", name: "shape", visible: true, id, width: 16, height: 16,
+      fills: [{ type: "SOLID", visible: true, color: { r: 0, g: 0, b: 0 }, opacity: 1 }], exportAsync: async () => "<svg/>", ...extra });
+    // Icon-named, <=96px, no TEXT: collectAsset flattens it to one SVG, so its children are never serialized.
+    const icon = (id: string, kids: FakeNode[]): FakeNode => ({ type: "FRAME", name: "icon/" + id, visible: true, id, width: 24, height: 24, children: kids,
+      findOne: () => null, exportAsync: async (st: { format?: string }) => { calls.push({ id, settings: st }); return st && st.format === "SVG_STRING" ? "<svg><path d=\"M0 0\"/></svg>" : png(id); } });
+    const diamondKid = icon("fi:d", [vecChild("fi:d1", { fills: [{ type: "GRADIENT_DIAMOND", visible: true, gradientStops: [{ position: 0, color: { r: 1, g: 0, b: 0, a: 1 } }], gradientTransform: [[1, 0, 0], [0, 1, 0]] }] })]);
+    const burnKid = icon("fi:b", [vecChild("fi:b1", { blendMode: "LINEAR_BURN" })]);
+    const noiseDeep = icon("fi:n", [{ type: "GROUP", name: "g", visible: true, id: "fi:n1", width: 16, height: 16,
+      children: [vecChild("fi:n2", { effects: [{ type: "NOISE", visible: true, noiseType: "MONOTONE", color: { r: 0, g: 0, b: 0, a: 1 }, density: 0.5, noiseSize: 1, blendMode: "NORMAL" }] })] }]);
+    const plainKid = icon("fi:p", [vecChild("fi:p1", { effects: [{ type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 1 }, radius: 2, spread: 0, blendMode: "NORMAL" }] })]);
+    const hiddenKid = icon("fi:h", [vecChild("fi:h1", { visible: false, blendMode: "LINEAR_DODGE" })]);
+    const { api } = world({ selection: [card("fb:r6", {}, calls, { children: [diamondKid, burnKid, noiseDeep, plainKid, hiddenKid] })] });
+    const r = await api.collectSelection({ fallbacks: true });
+    const at = (id: string) => must(findNode(r.screen.nodes, id), id);
+    ok(`[FALLBACKS] the icon stays a flattened SVG leaf (asset ${String(at("fi:d").asset)}, children ${String(at("fi:d").children)})`,
+      typeof at("fi:d").asset === "string" && at("fi:d").children === undefined);
+    ok("[FALLBACKS] …with a diamond-gradient child: it gets a fallback", at("fi:d").fallback === "assets/fi_d_fallback.png");
+    ok("[FALLBACKS] …with a linear-burn child: it gets a fallback", at("fi:b").fallback === "assets/fi_b_fallback.png");
+    ok("[FALLBACKS] …with a noise layer two levels down: it gets a fallback", at("fi:n").fallback === "assets/fi_n_fallback.png");
+    ok("[FALLBACKS] …with only a plain shadow inside: none", at("fi:p").fallback === undefined);
+    ok("[FALLBACKS] …with the risky layer hidden: none", at("fi:h").fallback === undefined);
+    const off = await api.collectSelection({});
+    ok("[FALLBACKS] without the read, the flattened icon has none", must(findNode(off.screen.nodes, "fi:d"), "fi:d").fallback === undefined);
   },
 }, {
   name: "[FALLBACKS] identical renders share one file",
