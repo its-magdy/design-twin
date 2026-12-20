@@ -291,7 +291,7 @@ Read these before writing ANY script against an export JSON (field names guessed
     off) and `transform-style: preserve-3d` when `preserve3d` is true (`flat` when false). With `preserve3d:true`
     Figma draws that container without its own opacity, blend mode, effects or clipping.
   - These are separate from the 2D `rotation` above. Animated 3D values (`TRANSFORM_3D_*`,
-    `SCENE_3D_PERSPECTIVE` tracks) live under `motion`.
+    `SCENE_3D_PERSPECTIVE` tracks) live under `motion` — see `motion.md`.
 - **`radius`** — number, or per-corner `{tl,tr,br,bl}`. **`radiusFull:true`** — the corner is Figma's
   "fully rounded" setting: `radius` holds what renders at this size (half the shorter side); emit the stack's
   full-round idiom (CSS `9999px`, a capsule / circle shape) so a pill stays a pill when its height changes. **`cornerSmoothing`** 0..1 — squircle (iOS continuous corners ≈ 0.6).
@@ -357,7 +357,8 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   `ease_in_and_out`, `linear`, `ease_in_back`/`ease_out_back`/`ease_in_and_out_back`, `gentle`, `quick`,
   `bouncy`, `slow`, `custom_cubic_bezier`, `custom_spring`), `cubicBezier{x1,y1,x2,y2}`, `spring`
   (Figma's config verbatim: `mass`, `stiffness`, `damping`, `initialVelocity`), `matchLayers`.
-  Smart-animate = shared-element / matched-geometry transition. Honor reduced motion.
+  Smart-animate = shared-element / matched-geometry transition. Honor reduced motion. Before building any of it,
+  read `motion.md` (the prototype animation summary and the motion rules).
 - **`overlay`** on a frame — `{position, closeOnClickOutside, background}` (scrim color).
 - **`flows[]`** (top level) — `{page, pageId, nodeId, name}` prototype entry points → candidate routes.
 - Ignore triggers with no code meaning (`mediaHitTime` scrub points) rather than guessing.

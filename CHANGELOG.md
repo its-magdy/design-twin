@@ -11,12 +11,15 @@ list of merged PRs.
 
 ### Added
 
-- Pulls now include Figma's 3D transform settings (a beta Figma feature): a layer's `transformOrigin` (the point it
-  rotates and scales around), its `transform3d` (Z translation and X/Y/Z rotations, back-face visibility) and a
+- Pulls now include Figma's 3D transform settings (a beta Figma feature): a layer's `transformOrigin` (the point its
+  3D transform pivots around), its `transform3d` (Z translation and X/Y/Z rotations, back-face visibility) and a
   frame's `scene3d` (perspective and preserve-3D). Each appears only when it differs from Figma's default, so files
   without 3D work pull exactly as before, and a Figma version without these settings changes nothing. The build-screen
   field reference maps them to CSS `transform-origin`, `transform`, `perspective`, `transform-style` and
-  `backface-visibility` (#245).
+  `backface-visibility`. A new build-screen motion card (`references/motion.md`) tells the building agent how to read a
+  screen's prototype animation from the export (transitions, the `--motion` keyframes, the 3D fields) and the rules for
+  building it: the export's timings and curves verbatim, each element's own transform origin, animating the offset
+  over a static rotation instead of applying it twice, no invented motion, and reduced motion honoured (#245).
 
 ### Fixed
 

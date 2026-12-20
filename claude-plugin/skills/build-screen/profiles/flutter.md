@@ -170,7 +170,7 @@ still exist in `design/codeconnect.local.json` — look it up and reuse it unles
 **Interactions & motion** — `reactions` navigate → a callback on the widget, wired by the route layer with the project's router (`go_router` `context.go/push`, `Navigator`… — see *Fit the existing app*); overlay →
 `showModalBottomSheet`/`showDialog`. `transition.duration` SECONDS → `Duration(milliseconds:)`;
 `cubicBezier` → `Cubic(x1,y1,x2,y2)`; `spring` → `SpringDescription(mass:, stiffness:, damping:)`. Honor
-`MediaQuery.disableAnimationsOf`.
+`MediaQuery.disableAnimationsOf`. The rules (values verbatim, origin, offset over base) are `references/motion.md`.
 
 **Vector fallback** — `geometry` (`fills`/`strokes` SVG path `d` strings, `w`/`h`) → `CustomPaint` with
 `parseSvgPathData` (path_drawing) in a `0 0 w h` space.

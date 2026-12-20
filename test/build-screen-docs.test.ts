@@ -26,7 +26,7 @@ const flat = (t: string): string => t.replace(/\s*\n\s*/g, " "); // prose wraps;
 const withRefs = (main: string, refs: readonly string[]): string => flat([read(main), ...refs.map((r) => read(r))].join("\n"));
 const extractRefs = ["claude-plugin/skills/extract/references/cross-check.md", "claude-plugin/skills/extract/references/theme-tokens.md"] as const;
 const skill = withRefs("claude-plugin/skills/build-screen/SKILL.md", [
-  ...["gates", "names", "assets", "measurable", "hook-and-status", "plan", "export-layout", "verify"].map((n) => `claude-plugin/skills/build-screen/references/${n}.md`), ...extractRefs]);
+  ...["gates", "names", "assets", "measurable", "hook-and-status", "plan", "export-layout", "verify", "motion"].map((n) => `claude-plugin/skills/build-screen/references/${n}.md`), ...extractRefs]);
 const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", extractRefs);
 // Each web profile sends its reader to web-common.md for the rules both share, so a web profile states a rule when it
 // or web-common.md does.
@@ -605,6 +605,23 @@ console.log("build-screen docs (assets):");
     /not an\s+ancestor's/.test(readme) && /depends on pull order/.test(readme) && /one `reuseKey`/.test(readme) && /old plugin still loaded/.test(readme));
   check("list children: childCount + title on colliding rows + per-group warning (README and MCP tool)", /`childCount`/.test(readme) && /`title`/.test(readme) && /once per such group/.test(readme) && /childCount\/hasChildren/.test(mcp) && /share name \+ size also carry a `title`/.test(mcp));
   check("README: the pull summary lines (geometry warn, hidden info) are documented", /fell back to raw geometry/.test(readme) && /hidden graphic\(s\) not exported/.test(readme));
+  // #245: the 3D reads and the motion card (references/motion.md), linked from the SKILL table, ir-fields and every profile.
+  const mot = flat(read("claude-plugin/skills/build-screen/references/motion.md"));
+  check("ir-fields: transformOrigin absent = the centre (never top-left), transform3d in Figma's fixed order, scene3d → perspective / preserve-3d, all beta",
+    /\*\*Absent = 50% 50% \(the centre\)\*\* — never assume top-left/.test(irf) && /translateZ\(<translateZ>px\) rotateX\(<rotateX>deg\) rotateY\(<rotateY>deg\) rotateZ\(<rotateZ>deg\)`, in that order/.test(irf) &&
+    /`transform-style: preserve-3d`/.test(irf) && /Figma \*\*beta\*\* fields/.test(irf));
+  check("build-screen links references/motion.md (SKILL table, ir-fields' motion section, every bundled profile's Motion paragraph)",
+    /\| `references\/motion\.md` \|/.test(read("claude-plugin/skills/build-screen/SKILL.md")) && /read `motion\.md`/.test(irf) &&
+    ["_template", "web-common", "react-native", "swiftui", "flutter", "android-compose"].every((n) => /`references\/motion\.md`/.test(read(`claude-plugin/skills/build-screen/profiles/${n}.md`))));
+  check("motion card: values verbatim, per-element origin (absent = centre), offset over base with no double rotation, layout transform on a wrapper",
+    /\*\*Values verbatim\.\*\*/.test(mot) && /\*\*`transformOrigin` is per element\.\*\*/.test(mot) && /\*\*Absent = 50% 50% \(Figma's default, the centre\)\*\* — never top-left/.test(mot) &&
+    /never apply a rotation twice/.test(mot) && /one or the other, never both/.test(mot) && /\*\*Keep layout and motion transforms apart\.\*\*/.test(mot));
+  check("motion card: op offset/scale are Figma's OFFSET/SCALE, named but not defined by Figma — confirmed against the .png, not asserted",
+    /Figma names them without defining them/.test(mot) && /confirm one against the `\.png`/.test(mot));
+  check("motion card: no fabricated motion, factor repeats, reduced motion, one end to end first, exact instance id first, the project's motion library, re-pull with --motion",
+    /\*\*Don't fabricate motion\.\*\*/.test(mot) && /\*\*Factor repeated motion\.\*\*/.test(mot) && /\*\*Reduced motion\.\*\*/.test(mot) &&
+    /\*\*Validate one end to end first\.\*\*/.test(mot) && /\*\*Exact instance id first\.\*\*/.test(mot) && /`I<instance id>;<layer id>`/.test(mot) &&
+    /\*\*Match the project's motion library\.\*\*/.test(mot) && /re-pull the screen with `--motion` rather than inventing the animation/.test(mot));
 }
 
 console.log("build-screen docs:");
