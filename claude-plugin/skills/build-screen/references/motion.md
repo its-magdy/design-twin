@@ -43,8 +43,10 @@ effect index.
    names (offset keyframes are relative to `base`, scale keyframes multiply it) and confirm one against the `.png`
    before relying on it.
    When a node has a static `rotation` (or `transform3d`) AND a `ROTATION` (or `TRANSFORM_3D_ROTATION_*`) track,
-   the static value is already the base: animate `keyframe value − base` on top of the static transform, or animate
-   the absolute value with the static one removed — one or the other, never both, or the node turns twice as far.
+   the static value is the resting pose the track starts from (compare it with `base`). Keep the static transform
+   and animate only the offset on top of it — `keyframe value − base` for a plain track, the keyframes as they are
+   for an `offset` track — or drop the static one and animate absolute values. One or the other, never both, or the
+   node turns twice as far.
 4. **Keep layout and motion transforms apart.** A transform that positions the element (centring, the static
    `rotation`/`flipped`, the `transform3d` pose) goes on a wrapper; the animated transform goes on the inner
    element. Otherwise the animation overwrites the layout transform (CSS `transform` is one property) and the

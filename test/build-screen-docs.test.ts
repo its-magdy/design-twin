@@ -615,7 +615,7 @@ console.log("build-screen docs (assets):");
     ["_template", "web-common", "react-native", "swiftui", "flutter", "android-compose"].every((n) => /`references\/motion\.md`/.test(read(`claude-plugin/skills/build-screen/profiles/${n}.md`))));
   check("motion card: values verbatim, per-element origin (absent = centre), offset over base with no double rotation, layout transform on a wrapper",
     /\*\*Values verbatim\.\*\*/.test(mot) && /\*\*`transformOrigin` is per element\.\*\*/.test(mot) && /\*\*Absent = 50% 50% \(Figma's default, the centre\)\*\* — never top-left/.test(mot) &&
-    /never apply a rotation twice/.test(mot) && /one or the other, never both/.test(mot) && /\*\*Keep layout and motion transforms apart\.\*\*/.test(mot));
+    /never apply a rotation twice/.test(mot) && /One or the other, never both/.test(mot) && /\*\*Keep layout and motion transforms apart\.\*\*/.test(mot));
   check("motion card: op offset/scale are Figma's OFFSET/SCALE, named but not defined by Figma — confirmed against the .png, not asserted",
     /Figma names them without defining them/.test(mot) && /confirm one against the `\.png`/.test(mot));
   check("motion card: no fabricated motion, factor repeats, reduced motion, one end to end first, exact instance id first, the project's motion library, re-pull with --motion",
