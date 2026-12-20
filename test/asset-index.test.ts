@@ -257,6 +257,42 @@ console.log("\nhidden reuse across screens:");
   t("[reuse cross-screen] pulled BEFORE the visible screen, the hidden glyph stays assetSkipped:\"hidden\"", () => notReused(findNode(q.screen.nodes, "I8:2;40:3")));
   t("[reuse cross-screen] …and its line says 0 reuse", () => q.log.some((l) => /1 hidden graphic\(s\) not exported .*; 0 reuse a visible twin's file$/.test(l)));
 }
+{
+  // A visible twin pulled by an exporter from before the 3D fields: its SVG can already have a pose drawn in
+  // (the flat artwork inside a CSS-3D <foreignObject data-figma-3d>) while its node says nothing about it.
+  const posedSvg = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">\n'
+    + '<foreignObject x="0" y="0" width="20" height="20" overflow="visible" data-figma-3d="true">\n'
+    + '<div xmlns="http://www.w3.org/1999/xhtml" style="position:relative;width:20px;height:20px">\n'
+    + '<div style="position:absolute;left:0;top:0;width:20px;height:20px;transform-origin:0 0;transform:translate(50%, 50%) rotateY(60deg) translate(-50%, -50%)">\n'
+    + '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M10 0L20 20H0Z" fill="#336699"/></svg>\n'
+    + '</div></div></foreignObject></svg>\n';
+  const fixed60 = { type: "fixed_order" as const, translateZ: 0, rotateX: 0, rotateY: 60, rotateZ: 0 };
+  const visible = (glyph: Partial<NodeInput>): NodeInput[] => [{ id: "7:1", type: "FRAME", children: [
+    { id: "7:2", type: "INSTANCE", name: "Tab", mainComponent: { name: "Tab", id: "40:1", key: "kt" }, props: { Text: "Home" },
+      children: [{ id: "I7:2;40:3", type: "VECTOR", name: "Icon", box: { w: 20, h: 20 }, asset: "assets/tab-icon.svg", ...glyph }] },
+  ] }];
+  const hidden = (glyph: Partial<NodeInput>): NodeInput[] => [{ id: "8:1", type: "FRAME", children: [
+    { id: "8:2", type: "INSTANCE", name: "Tab", hidden: true, mainComponent: { name: "Tab", id: "40:1", key: "kt" }, props: { Text: "Home" },
+      children: [{ id: "I8:2;40:3", type: "VECTOR", name: "Icon", box: { w: 20, h: 20 }, assetSkipped: "hidden", ...glyph }] },
+  ] }];
+  const run = (tag: string, svg: string, vis: Partial<NodeInput>, hid: Partial<NodeInput>): IrNode | undefined => {
+    const d = tmp("cross-legacy-" + tag);
+    pull(d, { name: "Home", id: "7:1", nodes: visible(vis), assets: [svgAsset("I7:2;40:3", "tab-icon.svg", svg, "Icon")] });
+    const p = pull(d, { name: "Settings", id: "8:1", nodes: hidden(hid), assets: [], manifest: { assetsHidden: 1 } });
+    return findNode(p.screen.nodes, "I8:2;40:3");
+  };
+  t("[reuse cross-screen] a legacy twin whose SVG has a data-figma-3d pose and whose node has no 3D fields is not reused by a flat hidden icon",
+    () => notReused(run("posed", posedSvg, {}, {})));
+  t("[reuse cross-screen] …nor by a hidden icon with a pose (the twin's pose is unknown)",
+    () => notReused(run("posed-hid", posedSvg, {}, { transform3d: fixed60 })));
+  t("[reuse cross-screen] a plain flat legacy twin (no data-figma-3d, no 3D fields) is still reused",
+    () => run("flat", read("badge-a.svg"), {}, {})?.assetFrom === "I7:2;40:3");
+  const known = run("posed-known", posedSvg, { sourceTransform: { transform3d: fixed60 } }, { transform3d: fixed60 });
+  t("[reuse cross-screen] a posed SVG twin whose node carries the same pose under sourceTransform is reused, and the pose moves under sourceTransform",
+    () => known?.assetFrom === "I7:2;40:3" && known.sourceTransform?.transform3d?.rotateY === 60 && known.transform3d === undefined);
+  t("[reuse cross-screen] a posed SVG twin with a pose is not reused by a flat hidden icon",
+    () => notReused(run("posed-flat", posedSvg, { sourceTransform: { transform3d: fixed60 } }, {})));
+}
 
 // ------------------------------------------------------------------ the reuse key's context, outer overrides
 console.log("\nthe parent variant (the chain above the owner) and outer-instance overrides keep a twin apart:");

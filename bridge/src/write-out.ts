@@ -441,6 +441,15 @@ function exactExists(dir: string): (rel: string) => boolean {
     return names.has(path.basename(rel));
   };
 }
+// The hidden-reuse guard's pose probe: an SVG whose bytes carry `data-figma-3d` has a 3D pose drawn in
+// (measured live: the flat artwork sits in a CSS-3D <foreignObject>). Unreadable counts as posed, so an
+// unverifiable twin is refused; a non-SVG file cannot be probed and counts as flat.
+function svgPosed(dir: string): (rel: string) => boolean {
+  return (rel: string): boolean => {
+    if (!/\.svg$/i.test(rel)) return false;
+    try { return fs.readFileSync(path.join(dir, rel), "utf8").includes("data-figma-3d"); } catch { return true; }
+  };
+}
 function danglingPointers(dir: string, tree: unknown): string[] {
   const exists = exactExists(dir);
   const out = new Set<string>();
@@ -713,7 +722,7 @@ function writeExport(outDir: string | null | undefined, r: Stamped<FullExportRep
     if (log && moved) log(`rewired ${moved} asset pointer(s) to the names written (content-reused or collision-renamed files)`);
     // A page walk reuses a visible twin within its own walk only (no per-screen .assets.json to read).
     const roots = (full.layersDoc.layers || []).map((l) => l.tree).filter((t): t is IrNode => !!t && typeof t === "object");
-    const reuse = reuseHiddenAssets(roots, { pointerExists: exactExists(dir) });
+    const reuse = reuseHiddenAssets(roots, { pointerExists: exactExists(dir), filePosed: svgPosed(dir) });
     if (log && reuse.hidden) log(`info  ${reuse.hidden} hidden graphic(s) not exported (\`assetSkipped:"hidden"\`); ${reuse.reused} reuse a visible twin's file`);
     const hn = hiddenNodesLine(full.layersDoc.manifest);
     if (log && hn) log(hn);
@@ -856,6 +865,7 @@ function writeScreen(outDir: string | null | undefined, r: Stamped<ScreenReply>,
   const reuse = reuseHiddenAssets(r.screen.nodes, {
     otherTrees: (keys) => otherScreenTrees(dir, paths.assets, keys, new Set((r.screen.nodes || []).map((n) => n.id))),
     pointerExists: exactExists(dir),
+    filePosed: svgPosed(dir),
   });
   const screenDoc = r.sourceFile
     ? Object.assign({}, r.screen, { sourceFile: r.sourceFile }, r.sourceFileKey ? { sourceFileKey: r.sourceFileKey } : {})

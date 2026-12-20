@@ -230,6 +230,10 @@ export interface ReuseOptions {
   otherTrees?: (keys: ReadonlySet<string>) => Iterable<readonly IrNode[]>;
   /** The twin's pointer names a file on disk — a reuse must never create a dangling pointer. */
   pointerExists?: (pointer: string) => boolean;
+  /** The twin's file has a 3D pose drawn in (an SVG with `data-figma-3d`). A twin whose file is posed but
+   *  whose node carries no pose — an export from before the 3D fields existed — is never reused: its pose
+   *  is unknown, and a flat hidden node would otherwise point at a posed file. */
+  filePosed?: (pointer: string) => boolean;
 }
 export interface ReuseResult {
   /** `assetSkipped:"hidden"` nodes seen */
@@ -260,6 +264,15 @@ export function reuseHiddenAssets(roots: readonly IrNode[] | null | undefined, o
   const result: ReuseResult = { hidden: candidates.length, reused: 0, crossScreen: 0 };
   if (!candidates.length) return result;
   const exists = opts.pointerExists || (() => true);
+  const posedCache = new Map<string, boolean>();
+  const posed = (pointer: string): boolean => {
+    if (!opts.filePosed) return false;
+    let v = posedCache.get(pointer);
+    if (v === undefined) { v = opts.filePosed(pointer); posedCache.set(pointer, v); }
+    return v;
+  };
+  // A posed file needs the twin to say which pose (bare or under sourceTransform) for same3d to compare.
+  const poseKnown = (t: IrNode, pointer: string): boolean => pose3dOf(t).transform3d !== undefined || !posed(pointer);
   const pool = (list: readonly Graphic[]): Map<string, Graphic[]> => {
     const m = new Map<string, Graphic[]>();
     for (const g of list) {
@@ -271,7 +284,7 @@ export function reuseHiddenAssets(roots: readonly IrNode[] | null | undefined, o
     return m;
   };
   const pick = (c: Graphic, twins: Map<string, Graphic[]>): Graphic | undefined =>
-    c.reuseKey === undefined ? undefined : (twins.get(c.reuseKey) || []).find((t) => typeof t.node.asset === "string" && exists(t.node.asset) && sameLook(c.node, t.node));
+    c.reuseKey === undefined ? undefined : (twins.get(c.reuseKey) || []).find((t) => typeof t.node.asset === "string" && exists(t.node.asset) && sameLook(c.node, t.node) && poseKnown(t.node, t.node.asset));
   const apply = (c: Graphic, t: Graphic): void => {
     const n = c.node, file = t.node.asset;
     if (typeof file !== "string") return; // pick() only returns twins with a pointer
