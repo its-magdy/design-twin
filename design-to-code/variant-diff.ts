@@ -40,7 +40,7 @@ export interface VariantDiffEntry {
   reordered: Array<VariantLayerRef & { before: string[]; after: string[] }>;
 }
 /** One property assignment's effect, e.g. "State=Hover": [{layer:"Background", fields:["fills"]}]. */
-export interface PropertyEffect { layer: string; fields?: string[]; only?: "variant" | "default" }
+export interface PropertyEffect { layer: string; fields?: string[]; only?: "variant" | "default"; reordered?: true }
 export interface VariantDiff {
   component: string;
   setId?: string;
@@ -80,7 +80,10 @@ function chooseDefault(component: CatalogComponent | null, variants: CatalogVari
 }
 
 // A raw layer name as a path segment: escaped so it can never read as an occurrence suffix (`[2]`) or a separator.
-const escapeSegment = (name: string): string => name.replace(/[\\>]/g, "\\$&").replace(/\[(\d+)\]$/, "\\[$1]");
+const escapeSegment = (name: string): string => {
+  const s = name.replace(/[\\>]/g, "\\$&").replace(/\[(\d+)\]$/, "\\[$1]");
+  return s === ROOT_LAYER ? "\\" + s : s; // a layer literally named "(root)" is not the root
+};
 
 // The tree re-keyed by name path: every node's `id` becomes its path from the root (the root is ROOT_LAYER) and its
 // `name` the path's last segment, so diffScreens matches layers across variants by position in the name hierarchy.
@@ -176,6 +179,7 @@ export function variantDiff(detail: ComponentDetailFile, component: CatalogCompo
       ...entry.changed.map((c) => ({ layer: c.layer, fields: [...new Set(c.fields.map((f) => topField(f.field)))] })),
       ...entry.onlyInVariant.map((a): PropertyEffect => ({ layer: a.layer, only: "variant" })),
       ...entry.onlyInDefault.map((r): PropertyEffect => ({ layer: r.layer, only: "default" })),
+      ...entry.reordered.map((r): PropertyEffect => ({ layer: r.layer, reordered: true })),
     ];
     byProperty[key] = [...(byProperty[key] || []), ...effects];
   }

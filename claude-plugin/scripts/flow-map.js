@@ -253,9 +253,19 @@ function readExportIndex(exportRoot2) {
     const k = pageKey(page.doc.pageId, page.doc.page);
     if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
   }
-  if (!pageIndexFlows) for (const pd of rootDoc?.pageDirs ?? []) {
-    const k = pageKey(pd.pageId, pd.page);
-    if (!flowsByPage.has(k)) flowsByPage.set(k, []);
+  if (!pageIndexFlows) {
+    const walked = /* @__PURE__ */ new Set();
+    const settings = Array.isArray(rootDoc?.pageSettings) ? rootDoc.pageSettings : [];
+    for (const s of settings) if (isRecord(s)) walked.add(pageKey(s.pageId, s.page));
+    const names = /* @__PURE__ */ new Set();
+    if (typeof rootDoc?.page === "string" && rootDoc.page) names.add(rootDoc.page);
+    const pages = Array.isArray(rootDoc?.pages) ? rootDoc.pages : [];
+    for (const p of pages) if (typeof p === "string" && p) names.add(p);
+    const covered = (pd) => walked.size ? walked.has(pageKey(pd.pageId, pd.page)) : names.size ? typeof pd.page === "string" && names.has(pd.page) : true;
+    for (const pd of rootDoc?.pageDirs ?? []) {
+      const k = pageKey(pd.pageId, pd.page);
+      if (!flowsByPage.has(k) && covered(pd)) flowsByPage.set(k, []);
+    }
   }
   const flowsKnown = (row) => flowsByPage.has(pageKey(row.pageId, row.page));
   const unknownPages = /* @__PURE__ */ new Map();
@@ -723,8 +733,8 @@ ${usage}`);
 // design-to-code/flow-map.ts
 import { parseArgs as parseArgs2 } from "node:util";
 var EDGE_NAVIGATIONS = /* @__PURE__ */ new Set(["navigate", "swap", "overlay"]);
-var SECTION_SCREEN_TYPES = /* @__PURE__ */ new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE", "GROUP"]);
-var COMPONENT_TYPES = /* @__PURE__ */ new Set(["COMPONENT", "COMPONENT_SET"]);
+var LISTED_TYPES = /* @__PURE__ */ new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE", "GROUP"]);
+var SCREEN_TYPES = /* @__PURE__ */ new Set(["FRAME", "INSTANCE", "GROUP"]);
 function actionsOf(node, hidden, out) {
   const visit = (a, trigger, conditional) => {
     if (!a || typeof a !== "object") return;
@@ -767,6 +777,7 @@ function flowMap(root) {
   const holder = /* @__PURE__ */ new Map();
   const inSection = /* @__PURE__ */ new Map();
   const typeOf = /* @__PURE__ */ new Map();
+  const rowIds = new Set(index.rows.map((r) => r.id));
   for (const row of index.rows) {
     if (screens.has(row.id) || inSection.has(row.id)) continue;
     const file = index.fileOf(row);
@@ -778,10 +789,10 @@ function flowMap(root) {
         for (const c of Array.isArray(n.children) ? n.children : []) open(c);
         return;
       }
-      if (SECTION_SCREEN_TYPES.has(String(n.type))) units.push({ node: n, id: String(n.id), name: n.name });
+      if (LISTED_TYPES.has(String(n.type)) && !rowIds.has(String(n.id))) units.push({ node: n, id: String(n.id), name: n.name });
     };
     const sectionRow = row.type === "SECTION" || !row.type && roots.length === 1 && roots[0]?.type === "SECTION";
-    if (sectionRow && roots.length) for (const r of roots) open(r);
+    if (sectionRow) for (const r of roots) open(r);
     else units.push({ node: null, id: row.id, name: row.name });
     for (const u of units) {
       if (screens.has(u.id)) continue;
@@ -893,7 +904,10 @@ function flowMap(root) {
   }
   const flowsUnknown = new Set(index.rows.filter((r) => !index.flowsKnown(r)).map((r) => r.id));
   const unknownFlows = (id) => flowsUnknown.has(inSection.get(id)?.id ?? id);
-  const screensOnly = exported.filter((s) => !COMPONENT_TYPES.has(typeOf.get(s.id) ?? ""));
+  const screensOnly = exported.filter((s) => {
+    const t = typeOf.get(s.id);
+    return t === void 0 || SCREEN_TYPES.has(t);
+  });
   const unreached = index.flows.length ? screensOnly.filter((s) => !reached.has(s.id) && !unknownFlows(s.id)).map((s) => s.id) : [];
   const deadEnds = screensOnly.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
   const notExported = all.filter((s) => !s.exported && s.inbound.length).map((s) => ({ id: s.id, ...s.name !== s.id ? { name: s.name } : {}, referencedBy: [...new Set(s.inbound.map((i) => i.from))] }));

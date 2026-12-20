@@ -2241,9 +2241,19 @@ function readExportIndex(exportRoot) {
     const k = pageKey(page.doc.pageId, page.doc.page);
     if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
   }
-  if (!pageIndexFlows) for (const pd of rootDoc?.pageDirs ?? []) {
-    const k = pageKey(pd.pageId, pd.page);
-    if (!flowsByPage.has(k)) flowsByPage.set(k, []);
+  if (!pageIndexFlows) {
+    const walked = /* @__PURE__ */ new Set();
+    const settings = Array.isArray(rootDoc?.pageSettings) ? rootDoc.pageSettings : [];
+    for (const s of settings) if (isRecord(s)) walked.add(pageKey(s.pageId, s.page));
+    const names = /* @__PURE__ */ new Set();
+    if (typeof rootDoc?.page === "string" && rootDoc.page) names.add(rootDoc.page);
+    const pages = Array.isArray(rootDoc?.pages) ? rootDoc.pages : [];
+    for (const p of pages) if (typeof p === "string" && p) names.add(p);
+    const covered = (pd) => walked.size ? walked.has(pageKey(pd.pageId, pd.page)) : names.size ? typeof pd.page === "string" && names.has(pd.page) : true;
+    for (const pd of rootDoc?.pageDirs ?? []) {
+      const k = pageKey(pd.pageId, pd.page);
+      if (!flowsByPage.has(k) && covered(pd)) flowsByPage.set(k, []);
+    }
   }
   const flowsKnown = (row) => flowsByPage.has(pageKey(row.pageId, row.page));
   const unknownPages = /* @__PURE__ */ new Map();

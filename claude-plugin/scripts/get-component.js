@@ -698,7 +698,10 @@ function chooseDefault(component, variants) {
   }
   return { variant: first, chosenBy: "first" };
 }
-var escapeSegment = (name) => name.replace(/[\\>]/g, "\\$&").replace(/\[(\d+)\]$/, "\\[$1]");
+var escapeSegment = (name) => {
+  const s = name.replace(/[\\>]/g, "\\$&").replace(/\[(\d+)\]$/, "\\[$1]");
+  return s === ROOT_LAYER ? "\\" + s : s;
+};
 function rekey(root, real, warnings, variantName) {
   const walk = (node, key, segment) => {
     real.set(key, String(node.id));
@@ -790,7 +793,8 @@ function variantDiff(detail, component = null) {
     const effects = [
       ...entry.changed.map((c) => ({ layer: c.layer, fields: [...new Set(c.fields.map((f) => topField(f.field)))] })),
       ...entry.onlyInVariant.map((a) => ({ layer: a.layer, only: "variant" })),
-      ...entry.onlyInDefault.map((r) => ({ layer: r.layer, only: "default" }))
+      ...entry.onlyInDefault.map((r) => ({ layer: r.layer, only: "default" })),
+      ...entry.reordered.map((r) => ({ layer: r.layer, reordered: true }))
     ];
     byProperty[key] = [...byProperty[key] || [], ...effects];
   }

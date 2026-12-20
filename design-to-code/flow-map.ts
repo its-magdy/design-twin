@@ -13,11 +13,12 @@
 // outside the app and is listed per screen. A layer hidden in the export still contributes, flagged `hidden` (a
 // variant or a conditional can show it). A walk files a SECTION as one layer, but a section is no screen: each frame
 // directly inside it (nested sections opened) is a screen of its own, carrying the section's file — teams group screens
-// in sections, and a link between two of them is an edge, not a self-loop. A destination NESTED inside a screen is
-// exported, the edge names the screen that holds it (`inScreen`), and the graph joins there (Figma refuses a navigate to
-// a frame nested in a frame — measured live — but the data allows one). A component set or component filed beside the
-// screens is listed but is never `unreached` or a dead end. Reachability follows the edges
-// from every flow start in the index's `flows` — merged across walks by export-reader.ts; a page whose flows the export
+// in sections, and a link between two of them is an edge, not a self-loop. A section frame that also has an index row
+// of its own (pulled again alone) is read from that row; an unreadable section is a warning, no screen. A destination
+// NESTED inside a screen is exported, the edge names the screen that holds it (`inScreen`), and the graph joins there
+// (Figma refuses a navigate to a frame nested in a frame — measured live — but the data allows one). A component set,
+// a component or a loose text filed beside the screens is listed but is never `unreached` or a dead end. Reachability
+// follows the edges from every flow start in the index's `flows` — merged across walks by export-reader.ts; a page whose flows the export
 // no longer holds (an earlier walk's, written before page indexes kept them) is named in a warning and its screens are
 // left out of `unreached`, never reported unreached from a partial list.
 import { exportRoot, readExportIndex } from "../bridge/src/export-reader.ts";
@@ -32,10 +33,11 @@ import { runCli } from "./proc.ts";
 
 /** The navigations that are edges between screens. */
 const EDGE_NAVIGATIONS = new Set(["navigate", "swap", "overlay"]);
-/** What a section holds that is a screen (a loose text, vector or shape in a section is not one). */
-const SECTION_SCREEN_TYPES = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE", "GROUP"]);
-/** Listed beside the screens but never a screen nothing reaches, nor a dead end. */
-const COMPONENT_TYPES = new Set(["COMPONENT", "COMPONENT_SET"]);
+/** What a section holds that is listed (a loose text, vector or shape in a section is not). */
+const LISTED_TYPES = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE", "GROUP"]);
+/** The types that are screens: only these (or a row with no type) can be `unreached` or a dead end — a component set,
+ *  a component, or a loose top-level text or shape on the page is listed but is no screen. */
+const SCREEN_TYPES = new Set(["FRAME", "INSTANCE", "GROUP"]);
 
 export interface FlowEdge {
   from: string;
@@ -130,6 +132,7 @@ export function flowMap(root: string): FlowMap {
   const inSection = new Map<string, IndexRow>();
   // a screen's own type (a row's, or a section frame's): component types are listed but are never unreached / dead ends
   const typeOf = new Map<string, string>();
+  const rowIds = new Set(index.rows.map((r) => r.id));
   for (const row of index.rows) {
     if (screens.has(row.id) || inSection.has(row.id)) continue;
     const file = index.fileOf(row);
@@ -137,12 +140,14 @@ export function flowMap(root: string): FlowMap {
     const roots = read && "doc" in read ? screenRoots(read.doc) : [];
     // a section row is no screen: its frames are (nested sections opened too; a loose text or shape in one is not a screen)
     const units: Array<{ node: IrNode | null; id: string; name: string }> = [];
+    // A frame with an index row of its own (a later single-screen pull of it) is read from that row, never from the
+    // section's older copy of it.
     const open = (n: IrNode): void => {
       if (n.type === "SECTION") { for (const c of Array.isArray(n.children) ? n.children : []) open(c); return; }
-      if (SECTION_SCREEN_TYPES.has(String(n.type))) units.push({ node: n, id: String(n.id), name: n.name });
+      if (LISTED_TYPES.has(String(n.type)) && !rowIds.has(String(n.id))) units.push({ node: n, id: String(n.id), name: n.name });
     };
     const sectionRow = row.type === "SECTION" || (!row.type && roots.length === 1 && roots[0]?.type === "SECTION");
-    if (sectionRow && roots.length) for (const r of roots) open(r);
+    if (sectionRow) for (const r of roots) open(r); // an unreadable section: a warning below, no screen
     else units.push({ node: null, id: row.id, name: row.name });
     for (const u of units) {
       if (screens.has(u.id)) continue;
@@ -225,8 +230,8 @@ export function flowMap(root: string): FlowMap {
   }
   const flowsUnknown = new Set(index.rows.filter((r) => !index.flowsKnown(r)).map((r) => r.id));
   const unknownFlows = (id: string): boolean => flowsUnknown.has(inSection.get(id)?.id ?? id);
-  // a component set / component filed beside the screens is not a screen: never unreached, never a dead end
-  const screensOnly = exported.filter((s) => !COMPONENT_TYPES.has(typeOf.get(s.id) ?? ""));
+  // a component set / component / loose text filed beside the screens is not a screen: never unreached, never a dead end
+  const screensOnly = exported.filter((s) => { const t = typeOf.get(s.id); return t === undefined || SCREEN_TYPES.has(t); });
   const unreached = index.flows.length ? screensOnly.filter((s) => !reached.has(s.id) && !unknownFlows(s.id)).map((s) => s.id) : [];
   const deadEnds = screensOnly.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
   const notExported = all.filter((s) => !s.exported && s.inbound.length).map((s) => ({ id: s.id, ...(s.name !== s.id ? { name: s.name } : {}), referencedBy: [...new Set(s.inbound.map((i) => i.from))] }));

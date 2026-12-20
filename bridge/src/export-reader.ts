@@ -100,7 +100,7 @@ const optStr = (x: unknown): boolean => x === undefined || typeof x === "string"
 const isIndexRowLike = (x: unknown): x is IndexRow => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
 const isRowList = (x: unknown): x is Array<IndexRow | null> => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
 /** pages/index.json as read: `pageDirs` entries are checked for their `dir`/`index` pointers only. */
-interface RootIndexOnDisk { pageDirs: Array<Partial<Pick<PageDirEntry, "dir" | "index">> & { page?: unknown; pageId?: unknown }>; layers?: Array<IndexRow | null>; exportedAt?: string; file?: unknown; sourceFile?: unknown; flows?: unknown }
+interface RootIndexOnDisk { pageDirs: Array<Partial<Pick<PageDirEntry, "dir" | "index">> & { page?: unknown; pageId?: unknown }>; layers?: Array<IndexRow | null>; exportedAt?: string; file?: unknown; sourceFile?: unknown; flows?: unknown; page?: unknown; pages?: unknown; pageSettings?: unknown }
 // A prototype flow's start as pages-layout.ts writes it into pages/index.json `flows`; the reader keeps the rows that name a node.
 const isFlowLike = (x: unknown): x is PrototypeFlow => isRecord(x) && typeof x.nodeId === "string" && typeof x.name === "string" && optStr(x.page) && optStr(x.pageId);
 const isPagesRootIndex: DocGuard<RootIndexOnDisk> = /* @__PURE__ */ Object.assign(
@@ -284,8 +284,21 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     const k = pageKey(page.doc.pageId, page.doc.page);
     if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
   }
-  // an export from before page indexes carried flows: the root's flows are its own pages'
-  if (!pageIndexFlows) for (const pd of rootDoc?.pageDirs ?? []) { const k = pageKey(pd.pageId, pd.page); if (!flowsByPage.has(k)) flowsByPage.set(k, []); }
+  // an export from before page indexes carried flows: the root's flows are those of the pages its walk covered — by
+  // pageSettings' identity, else the walk's page name(s). A page a later single-screen pull added to pageDirs was not
+  // walked: its flows stay unknown (a merge keeps the root's walk fields). With neither recorded, every page dir.
+  if (!pageIndexFlows) {
+    const walked = new Set<string>();
+    const settings: unknown[] = Array.isArray(rootDoc?.pageSettings) ? rootDoc.pageSettings : [];
+    for (const s of settings) if (isRecord(s)) walked.add(pageKey(s.pageId, s.page));
+    const names = new Set<string>();
+    if (typeof rootDoc?.page === "string" && rootDoc.page) names.add(rootDoc.page);
+    const pages: unknown[] = Array.isArray(rootDoc?.pages) ? rootDoc.pages : [];
+    for (const p of pages) if (typeof p === "string" && p) names.add(p);
+    const covered = (pd: RootIndexOnDisk["pageDirs"][number]): boolean =>
+      walked.size ? walked.has(pageKey(pd.pageId, pd.page)) : names.size ? typeof pd.page === "string" && names.has(pd.page) : true;
+    for (const pd of rootDoc?.pageDirs ?? []) { const k = pageKey(pd.pageId, pd.page); if (!flowsByPage.has(k) && covered(pd)) flowsByPage.set(k, []); }
+  }
   const flowsKnown = (row: IndexRow): boolean => flowsByPage.has(pageKey(row.pageId, row.page));
   const unknownPages = new Map<string, { page?: string; pageId?: string }>();
   for (const row of rows) {

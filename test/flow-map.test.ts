@@ -181,11 +181,38 @@ writeExport(parts, { scope: "page", page: "App", flows: [{ ...PAGE, nodeId: "30:
   { id: "30:3", type: "COMPONENT_SET", name: "Chip", children: [{ id: "30:31", type: "COMPONENT", name: "State=Rest" }] },
   { id: "30:4", type: "COMPONENT", name: "Icon" },
   frame("30:5", "Lost", []),
+  { id: "30:6", type: "TEXT", name: "Caption", text: "Notes for the team" },
 ]);
 const pm = flowMap(parts);
-check("[flow-map] a component set / component on the page is listed but never unreached or a dead end; a lost frame is both",
-  pm.screens.some((s) => s.id === "30:3") && pm.screens.some((s) => s.id === "30:4")
+check("[flow-map] a component set / component / loose text on the page is listed but never unreached or a dead end; a lost frame is both",
+  pm.screens.some((s) => s.id === "30:3") && pm.screens.some((s) => s.id === "30:4") && pm.screens.some((s) => s.id === "30:6")
   && JSON.stringify(pm.unreached) === JSON.stringify(["30:5"]) && JSON.stringify(pm.deadEnds) === JSON.stringify(["30:5"]));
+
+// A frame inside a section, pulled again on its own later: its own row is the fresh copy. The section's older copy of
+// it neither overrides it nor adds its stale link — in either row order.
+const fresh = frame("60:11", "Comments", [{ id: "60:111", type: "INSTANCE", name: "Go", reactions: click(go("navigate", "60:2", "Post")) }]);
+const stale = frame("60:11", "Comments", [{ id: "60:111", type: "INSTANCE", name: "Go", reactions: click(go("navigate", "88:1", "Old")) }]);
+const sectionWithStale: NodeInput = { id: "60:1", type: "SECTION", name: "Feed", children: [stale] };
+const post = frame("60:2", "Post", [{ id: "60:21", type: "INSTANCE", name: "Back", reactions: click({ type: "back" }) }]);
+const freshFlows = { scope: "page" as const, page: "App", flows: [{ ...PAGE, nodeId: "60:11", name: "Main" }] };
+const shadowOk = (sm: FlowMap): boolean => {
+  const c = sm.screens.filter((s) => s.id === "60:11");
+  return c.length === 1 && JSON.stringify(c[0]?.outbound.map((l) => l.to)) === JSON.stringify(["60:2"]) && sm.notExported.length === 0 && sm.summary.edges === 1;
+};
+const shadowA = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-shadowA-"));
+writeExport(shadowA, freshFlows, [sectionWithStale, fresh, post]);
+const shadowB = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-shadowB-"));
+writeExport(shadowB, freshFlows, [fresh, sectionWithStale, post]);
+check("[flow-map] a section frame with its own (fresher) row is read from that row only — section row first", shadowOk(flowMap(shadowA)));
+check("[flow-map] a section frame with its own (fresher) row is read from that row only — frame row first", shadowOk(flowMap(shadowB)));
+
+// A section whose file cannot be read: a warning, and no screen made up for it (so no false dead end).
+const lostSection = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-lostsection-"));
+writeExport(lostSection, { scope: "page", page: "App" }, [{ id: "70:1", type: "SECTION", name: "Feed", children: [frame("70:11", "A", [])] }, frame("70:2", "B", [])]);
+fs.rmSync(path.join(lostSection, "pages", "App", "Feed__70_1.json"));
+const lsm = flowMap(lostSection);
+check("[flow-map] an unreadable section is a warning, not a screen or a dead end",
+  !lsm.screens.some((s) => s.id === "70:1") && !lsm.deadEnds.includes("70:1") && lsm.warnings.some((w) => w.includes("Feed__70_1.json")));
 
 // A screen whose index row's file leads outside the export: a warning naming it, not a silent dead end.
 const indexFile = path.join(nested, "pages", "index.json");
@@ -247,6 +274,22 @@ stripFlows(oneLegacy);
 const om = flowMap(oneLegacy);
 check("[flow-map] a single walk from before page indexes kept flows still maps reachability from the root's flows",
   JSON.stringify(om.unreached) === JSON.stringify(["10:4"]) && om.warnings.length === 0);
+// Then a single-screen pull on ANOTHER page: the merge adds that page to pageDirs (and its row) but keeps the root's walk
+// fields, and the page index it writes has no flows. That page was never walked: its flows are unknown, not "none".
+const OTHER = { page: "Other", pageId: "5:1" };
+const otherTmp = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-other-"));
+writeExport(otherTmp, { scope: "page", page: "Other" }, [frame("50:1", "Lone", [])], OTHER);
+stripFlows(otherTmp);
+fs.cpSync(path.join(otherTmp, "pages", "Other"), path.join(oneLegacy, "pages", "Other"), { recursive: true });
+const otherRoot = JSON.parse(fs.readFileSync(path.join(otherTmp, "pages", "index.json"), "utf8")) as { pageDirs: unknown[]; layers: unknown[] };
+const legacyRootFile = path.join(oneLegacy, "pages", "index.json");
+const legacyRoot = JSON.parse(fs.readFileSync(legacyRootFile, "utf8")) as { pageDirs: unknown[]; layers: unknown[] };
+legacyRoot.pageDirs.push(...otherRoot.pageDirs);
+legacyRoot.layers.push(...otherRoot.layers);
+fs.writeFileSync(legacyRootFile, JSON.stringify(legacyRoot));
+const mixed = flowMap(oneLegacy);
+check("[flow-map] legacy walk + a single pull on another page: that page's screen is not unreached, and a warning names it",
+  JSON.stringify(mixed.unreached) === JSON.stringify(["10:4"]) && mixed.warnings.length === 1 && /page\(s\) 'Other' \(5:1\)/.test(mixed.warnings[0] ?? ""));
 
-for (const d of [root, empty, noFlows, nested, parts, walks, legacy, oneLegacy]) fs.rmSync(d, { recursive: true, force: true });
+for (const d of [root, empty, noFlows, nested, parts, walks, legacy, oneLegacy, otherTmp, shadowA, shadowB, lostSection]) fs.rmSync(d, { recursive: true, force: true });
 report();

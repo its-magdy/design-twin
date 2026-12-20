@@ -131,6 +131,24 @@ const iconsOnly = diffOf(variantDiff({ name: "I", variants: [variant("12:1", { S
 check("[variant-diff] the real `Icon[2]` and a name holding the separator are escaped in their paths (`Icon\\[2]`, `A \\> B`)",
   JSON.stringify(must(iconsOnly.variants[0], "variant B").onlyInDefault.map((r) => r.layer)) === JSON.stringify(["Icon", "Icon[2]", "Icon\\[2]", "A \\> B"]));
 
+// A child literally named `(root)` is not the root: its change is reported under an escaped path, and indexed.
+const rooted = (id: string, color: string): NodeInput => ({ type: "COMPONENT", id, name: id, component: id, children: [
+  { type: "RECTANGLE", id: id + ":r", name: "(root)", fills: [{ type: "solid", color }] },
+] });
+const rootClash = diffOf(variantDiff({ name: "R", variants: [variant("13:1", { State: "Rest" }, rooted("13:1", "#111111")), variant("13:2", { State: "Hover" }, rooted("13:2", "#222222"))] }), "the (root) diff");
+check("[variant-diff] a layer named `(root)` does not collide with the root: its fill change is reported (`\\(root)`) and indexed",
+  JSON.stringify(must(rootClash.variants[0], "Hover").changed.map((c) => [c.layer, c.id])) === JSON.stringify([["\\(root)", "13:2:r"]])
+  && JSON.stringify(rootClash.byProperty["State=Hover"]) === JSON.stringify([{ layer: "\\(root)", fields: ["fills"] }]) && rootClash.warnings.length === 0);
+
+// A variant that only reorders two siblings: the property index says so (not an empty entry).
+const ordered = (id: string, names: string[]): NodeInput => ({ type: "COMPONENT", id, name: id, component: id,
+  children: names.map((n, i): NodeInput => ({ type: "RECTANGLE", id: `${id}:${i}`, name: n })) });
+const reorder = diffOf(variantDiff({ name: "O", variants: [variant("14:1", { State: "Rest" }, ordered("14:1", ["Lead", "Tail"])), variant("14:2", { State: "Hover" }, ordered("14:2", ["Tail", "Lead"]))] }), "the reorder diff");
+const reorderEntry = must(reorder.variants[0], "Hover");
+check("[variant-diff] a reorder-only variant: `reordered` is listed and byProperty names it",
+  reorderEntry.summary.reordered > 0 && (reorder.byProperty["State=Hover"] ?? []).length === reorderEntry.reordered.length
+  && (reorder.byProperty["State=Hover"] ?? []).every((e) => e.reordered === true));
+
 // ---- the CLI, on an export written the way the bridge writes it
 const ds: DesignSystemDoc = {
   exportedAt: "2026-12-01T00:00:00.000Z", file: "Demo", colorProfile: "srgb",
