@@ -13,10 +13,11 @@ list of merged PRs.
 
 - The README's demo loop (`assets/demo.gif`) shows the current flow: `extract` pulls the frame, `audit-design` reviews
   it from disk, `build-screen` and `verify` take the screen name, and the fix comes between two `verify` runs (verify
-  itself never changes code; a spacing mismatch is `incomplete`, not `fail`). It also shows the plugin window as it
-  is now.
+  itself never changes code; the demo's one medium spacing mismatch grades `incomplete`, not `fail`). It also shows
+  the plugin window as it is now.
 - The README, the CLI README and the help skill no longer say the design goes to your coding agent "and nowhere
-  else". The plugin sends it only to the bridge on localhost. What the agent then sends to its model is up to the agent.
+  else" or "only". The plugin sends it only to the bridge on localhost. What the agent then sends to its model is up
+  to the agent.
 
 ## [0.2.2] - 2026-12-19
 

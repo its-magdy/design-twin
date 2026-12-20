@@ -99,7 +99,7 @@ plugin in your own Figma desktop app, on your machine.
 | | Design Twin | Figma's MCP server / Dev Mode | Typical design-to-code tools |
 |---|---|---|---|
 | **Figma plan** | Any, including free. No Dev seat, no documented request quota | Paid Dev or Full seat; otherwise 20 tool calls a month | REST reads: up to 20 a month on View and Collab seats, 6 for a Starter-plan file |
-| **Where your design goes** | Your coding agent only. The plugin can reach `localhost` and nothing else | Figma's hosted server (recommended setup) | Often a hosted service |
+| **Where your design goes** | Your coding agent, through the bridge on `localhost` (the plugin can reach nothing else). What the agent sends to its model is up to the agent | Figma's hosted server (recommended setup) | Often a hosted service |
 | **Your components and tokens** | Component and token maps on any plan, checked against the live catalog | Code Connect: paid Dev or Full seat | Varies |
 | **Checking the build** | Measured node by node (web); the verdict comes from the report | Left to the agent | Varies |
 | **Target stacks** | Web, React Native, SwiftUI, Jetpack Compose, Flutter, or your own | Any, through the agent | Varies |
