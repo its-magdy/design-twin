@@ -660,7 +660,7 @@ function visit(ac: AuditCtx, node: IrNode, w: WalkContext, ctx: WalkCtx): void {
       if (["noise", "glass", "texture", "shader"].includes(e.type)) add("info", "exotic-effect", `'${node.name}' uses a '${e.type}' effect — no code equivalent; ${node.fallback ? `use its fallback render ${node.fallback}` : "rasterize via the exported asset (or re-pull with --fallbacks for a render of it)"} if it's load-bearing`, node, here);
     }
   }
-  if (node.blendMode && (platform === "android" || platform === "react-native")) add("info", "blend-mode", `'${node.name}' uses blend mode '${node.blendMode}' — limited support on ${platform}; flag or bake into an asset`, node, here);
+  if (node.blendMode && (platform === "android" || platform === "react-native")) add("info", "blend-mode", `'${node.name}' uses blend mode '${node.blendMode}' — limited support on ${platform}; flag or bake into an asset${node.fallback ? ` (its fallback render ${node.fallback} shows the layer alone, not blended with what is behind it)` : ""}`, node, here);
 
   // ---- touch targets
   const tappable = !hiddenBranch && isTappable(node);

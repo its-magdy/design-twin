@@ -16,7 +16,7 @@ import { boundTokens, nodeStyles, variableModes, resolveBoundMap } from "./varia
 import { simplifyReactions } from "./prototype";
 import { collectAsset, collectFallback, type AssetPolicy } from "./assets";
 import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
-import { descendantRisky } from "./fallback-scan";
+import { descendantRisky, mixedTextPaints } from "./fallback-scan";
 import { instanceComponentRef, componentPropRefs, instanceOverrides } from "./instance-refs";
 import { collectMotion } from "./motion";
 import { checkCancelled } from "./progress";
@@ -25,6 +25,12 @@ const MAX_DEPTH = 60;
 
 // The blend modes of a node's visible SOLID strokes, lowercased: the IR keeps a solid stroke as a bare hex
 // (paint.ts simplifyStrokes), so fallbackRisks gets its blend from here. NORMAL (and no blend) is left out.
+// A text with per-range fills: are any of its range paints a risk (fallback-scan.ts mixedTextPaints)?
+function textRangesRisky(node: SceneNode): boolean {
+  const paints = mixedTextPaints(node);
+  return paints.length > 0 && fallbackRisks({ type: node.type, fills: paints }).length > 0;
+}
+
 function solidStrokeBlends(node: SceneNode): string[] {
   if (!("strokes" in node) || !isList(node.strokes)) return [];
   const out: string[] = [];
@@ -460,7 +466,7 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   // are never serialized, so its visible descendants are asked too (fallback-scan.ts).
   const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
   if (r.reads.fallbacks && assets === "run" && !hidden &&
-    (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || (flattened && descendantRisky(node)))) {
+    (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node) || (flattened && descendantRisky(node)))) {
     const fb = await collectFallback(node);
     if (fb) out.fallback = fb;
   }

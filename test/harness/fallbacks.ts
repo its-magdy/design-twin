@@ -4,7 +4,7 @@
 // structure is the same with or without it. Names are invented.
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
-import type { FakeNode } from "../fake-figma.ts";
+import { MIXED, type FakeNode } from "../fake-figma.ts";
 import type { IrNode } from "../../bridge/src/doc-types.ts";
 import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
 import type { Case } from "./helpers.ts";
@@ -216,6 +216,31 @@ export const cases: Case[] = [{
     ok("[FALLBACKS] …with the risky layer hidden: none", at("fi:h").fallback === undefined);
     const off = await api.collectSelection({});
     ok("[FALLBACKS] without the read, the flattened icon has none", must(findNode(off.screen.nodes, "fi:d"), "fi:d").fallback === undefined);
+  },
+}, {
+  name: "[FALLBACKS] a text with one linear-burn range, and a flattened icon holding a linear-dodge pattern",
+  async run() {
+    const calls: ExportCall[] = [];
+    const black = { type: "SOLID", visible: true, color: { r: 0, g: 0, b: 0 }, opacity: 1, blendMode: "NORMAL" };
+    const burn = { type: "SOLID", visible: true, color: { r: 0.2, g: 0.5, b: 1 }, opacity: 1, blendMode: "LINEAR_BURN" };
+    // Per-range fills read as figma.mixed on the node; the IR runs keep only each range's colour.
+    const seg = (start: number, end: number, fills: unknown[]) => ({ characters: "Hello world".slice(start, end), start, end, fills,
+      fontName: { family: "Inter", style: "Regular" }, fontSize: 14, fontWeight: 400, textDecoration: "NONE", textCase: "ORIGINAL",
+      lineHeight: { unit: "AUTO" }, letterSpacing: { unit: "PERCENT", value: 0 } });
+    const mixedText = (id: string, second: unknown[]): FakeNode => ({ type: "TEXT", name: "Mixed", visible: true, id, characters: "Hello world", width: 80, height: 16,
+      fontSize: 14, fontName: { family: "Inter", style: "Regular" }, fills: MIXED,
+      getStyledTextSegments: () => [seg(0, 6, [black]), seg(6, 11, second)],
+      exportAsync: async (st: unknown) => { calls.push({ id, settings: st }); return png(id); } });
+    const pattern = { type: "PATTERN", visible: true, sourceNodeId: "9:99", tileType: "RECTANGULAR", scalingFactor: 1, spacing: { x: 0, y: 0 }, horizontalAlignment: "START", blendMode: "LINEAR_DODGE" };
+    const icon: FakeNode = { type: "FRAME", name: "icon/pattern", visible: true, id: "fp:i", width: 24, height: 24, findOne: () => null,
+      children: [{ type: "VECTOR", name: "shape", visible: true, id: "fp:i1", width: 16, height: 16, fills: [pattern], exportAsync: async () => "<svg/>" }],
+      exportAsync: async (st: { format?: string }) => { calls.push({ id: "fp:i", settings: st }); return st && st.format === "SVG_STRING" ? "<svg><path d=\"M0 0\"/></svg>" : png("fp:i"); } };
+    const { api } = world({ selection: [card("fb:r7", {}, calls, { children: [mixedText("fp:t", [burn]), mixedText("fp:u", [black]), icon] })] });
+    const r = await api.collectSelection({ fallbacks: true });
+    const at = (id: string) => must(findNode(r.screen.nodes, id), id);
+    ok(`[FALLBACKS] a text with one linear-burn range gets one (got ${String(at("fp:t").fallback)})`, at("fp:t").fallback === "assets/fp_t_fallback.png");
+    ok("[FALLBACKS] a text whose ranges are all plain gets none", at("fp:u").fallback === undefined);
+    ok(`[FALLBACKS] a flattened icon with a linear-dodge pattern inside gets one (got ${String(at("fp:i").fallback)})`, at("fp:i").fallback === "assets/fp_i_fallback.png");
   },
 }, {
   name: "[FALLBACKS] identical renders share one file",

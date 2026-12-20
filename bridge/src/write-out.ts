@@ -388,6 +388,9 @@ function reuseExisting(a: Asset, dirPrefix: string, existingName: string, priorB
 const assetPointer = (file: string): string => "assets/" + path.basename(file);
 // The tree keys that hold such a pointer: a node's `asset` and `fallback` (--fallbacks), and a root's `reference`.
 const POINTER_KEYS: ReadonlySet<string> = new Set(["asset", "fallback", "reference"]);
+// The node maps that hold the designer's or another plugin's own strings (plugin data, shared data, Figma's CSS): a
+// key there that happens to read `asset`/`fallback`/`reference` is data, never a pointer to rewire or check.
+const USER_MAPS: ReadonlySet<string> = new Set(["pluginData", "sharedData", "css"]);
 
 // The names writeAssets actually used, as tree pointers: `before` is each asset's `file` captured before
 // the call (same order), so a content-reused or collision-suffixed asset maps
@@ -418,6 +421,7 @@ function rewireAssetPointers(tree: unknown, renamed: ReadonlyMap<string, string>
     const rec = v;
     for (const k of Object.keys(rec)) {
       const val = rec[k];
+      if (USER_MAPS.has(k)) continue;
       if (POINTER_KEYS.has(k) && typeof val === "string") {
         const to = renamed.get(val);
         if (to !== undefined) { rec[k] = to; moved++; }
@@ -451,6 +455,7 @@ function danglingPointers(dir: string, tree: unknown): string[] {
     if (!isObj(v)) return;
     if (Array.isArray(v)) { for (const x of v) visit(x); return; }
     for (const [k, val] of Object.entries(v)) {
+      if (USER_MAPS.has(k)) continue;
       if (POINTER_KEYS.has(k) && typeof val === "string") { if (!exists(val)) out.add(val); }
       else visit(val);
     }

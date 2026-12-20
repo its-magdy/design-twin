@@ -657,6 +657,16 @@ console.log("\na --fallbacks render (a node's `fallback`):");
   t(`one file serves both pointers (asset ${String(pn?.asset)}, fallback ${String(fbn?.fallback)})`, () => !!pn && !!fbn && pn.asset === fbn.fallback && !e.log.some((l) => /not on disk/.test(l)));
   t("…and the asset use is a shipped row, counted", () => !!e.assets && e.assets.files.some((f) => f.file === pn?.asset && f.node === "10:3") && e.assets.count === 1);
   t("…while the render is still listed under `fallbacks`", () => !!e.assets?.fallbacks?.some((f) => f.node === "10:2:fallback"));
+  // Plugin data is the designer's own strings: a key named `fallback`/`asset` there is never a pointer.
+  const g = pull(d, { name: "Data", id: "11:1", nodes: [{ id: "11:1", type: "FRAME", children: [
+    { id: "11:2", type: "FRAME", name: "Tagged", pluginData: { fallback: "use-default-layout", asset: "assets/11_3_fallback.png" }, sharedData: { ns: { reference: "none" } }, children: [] },
+    { id: "11:3", type: "FRAME", name: "Promo card", fallback: "assets/11_3_fallback.png", children: [] }] }],
+    assets: [fbAsset("11:3", big)] });
+  const tagged = findNode(g.screen.nodes, "11:2");
+  t("plugin/shared data that reads like a pointer is not warned as dangling", () => !g.log.some((l) => /not on disk/.test(l)));
+  t("…and not rewired, though this pull renamed `assets/11_3_fallback.png` on disk", () =>
+    tagged?.pluginData?.fallback === "use-default-layout" && tagged.pluginData.asset === "assets/11_3_fallback.png" && tagged.sharedData?.ns?.reference === "none");
+  t("…while the node's own `fallback` still is (same bytes as the first render)", () => findNode(g.screen.nodes, "11:3")?.fallback === "assets/7_2_fallback.png");
 }
 
 report();

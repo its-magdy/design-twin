@@ -16,6 +16,7 @@ function paintOf(p: Paint): IrPaint | null {
   if (p.type === "SHADER") return { type: "shader", ...base };
   if (p.type === "GRADIENT_LINEAR" || p.type === "GRADIENT_RADIAL" || p.type === "GRADIENT_ANGULAR" || p.type === "GRADIENT_DIAMOND") return { type: "gradient", kind: p.type, ...base };
   if (p.type === "IMAGE" || p.type === "VIDEO") return { type: p.type === "IMAGE" ? "image" : "video", ...base };
+  if (p.type === "PATTERN") return { type: "pattern", ...base };
   return null;
 }
 
@@ -45,6 +46,18 @@ function effectsOf(v: ReadonlyArray<Effect> | typeof figma.mixed | undefined): I
   return out;
 }
 
+/** A text whose fills differ per range reads `fills` as figma.mixed, and the IR keeps only each run's colour, so a
+ *  range painted with a diamond gradient or a linear-burn blend is invisible to fallbackRisks. Its visible range
+ *  paints, from Figma's styled-text segments; [] for a text with uniform fills (those are in its IR) or any other node. */
+export function mixedTextPaints(node: SceneNode): IrPaint[] {
+  if ((node.type !== "TEXT" && node.type !== "TEXT_PATH") || node.fills !== figma.mixed) return [];
+  const out: IrPaint[] = [];
+  try {
+    for (const seg of node.getStyledTextSegments(["fills"])) out.push(...paintsOf(seg.fills));
+  } catch (e) { /* unreadable segments: judge the node by its other fields */ }
+  return out;
+}
+
 /** Does `node` itself have a look code cannot draw, read off its raw fields? */
 function rawRisky(node: SceneNode): boolean {
   const strokes = paintsOf("strokes" in node ? node.strokes : undefined);
@@ -56,7 +69,7 @@ function rawRisky(node: SceneNode): boolean {
   const blendMode = blendOf("blendMode" in node ? node.blendMode : undefined);
   return fallbackRisks({
     type: node.type,
-    fills: paintsOf("fills" in node ? node.fills : undefined),
+    fills: paintsOf("fills" in node ? node.fills : undefined).concat(mixedTextPaints(node)),
     effects: effectsOf("effects" in node ? node.effects : undefined),
     ...(paints.length ? { strokes: { paints } } : {}),
     ...(blendMode ? { blendMode } : {}),

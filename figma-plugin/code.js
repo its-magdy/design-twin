@@ -5574,6 +5574,7 @@
     if (p.type === "SHADER") return { type: "shader", ...base };
     if (p.type === "GRADIENT_LINEAR" || p.type === "GRADIENT_RADIAL" || p.type === "GRADIENT_ANGULAR" || p.type === "GRADIENT_DIAMOND") return { type: "gradient", kind: p.type, ...base };
     if (p.type === "IMAGE" || p.type === "VIDEO") return { type: p.type === "IMAGE" ? "image" : "video", ...base };
+    if (p.type === "PATTERN") return { type: "pattern", ...base };
     return null;
   }
   function paintsOf(v) {
@@ -5605,6 +5606,15 @@
     }
     return out;
   }
+  function mixedTextPaints(node) {
+    if (node.type !== "TEXT" && node.type !== "TEXT_PATH" || node.fills !== figma.mixed) return [];
+    const out = [];
+    try {
+      for (const seg of node.getStyledTextSegments(["fills"])) out.push(...paintsOf(seg.fills));
+    } catch (e) {
+    }
+    return out;
+  }
   function rawRisky(node) {
     const strokes = paintsOf("strokes" in node ? node.strokes : void 0);
     const solidBlends = [];
@@ -5617,7 +5627,7 @@
     const blendMode = blendOf("blendMode" in node ? node.blendMode : void 0);
     return fallbackRisks({
       type: node.type,
-      fills: paintsOf("fills" in node ? node.fills : void 0),
+      fills: paintsOf("fills" in node ? node.fills : void 0).concat(mixedTextPaints(node)),
       effects: effectsOf("effects" in node ? node.effects : void 0),
       ...paints3.length ? { strokes: { paints: paints3 } } : {},
       ...blendMode ? { blendMode } : {}
@@ -5886,6 +5896,10 @@
 
   // src/serialize.ts
   var MAX_DEPTH = 60;
+  function textRangesRisky(node) {
+    const paints3 = mixedTextPaints(node);
+    return paints3.length > 0 && fallbackRisks({ type: node.type, fills: paints3 }).length > 0;
+  }
   function solidStrokeBlends(node) {
     if (!("strokes" in node) || !isList(node.strokes)) return [];
     const out = [];
@@ -6207,7 +6221,7 @@
     if (varModes) out.variableModes = varModes;
     if (css) out.css = css;
     const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
-    if (r.reads.fallbacks && assets === "run" && !hidden2 && (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || flattened && descendantRisky(node))) {
+    if (r.reads.fallbacks && assets === "run" && !hidden2 && (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node) || flattened && descendantRisky(node))) {
       const fb = await collectFallback(node);
       if (fb) out.fallback = fb;
     }
