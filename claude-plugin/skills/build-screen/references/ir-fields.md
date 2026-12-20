@@ -229,7 +229,7 @@ Read these before writing ANY script against an export JSON (field names guessed
   - `{type:"gradient", kind, stops[{pos, color, tokens}], transform, opacity, blend}` — `kind`
     `GRADIENT_LINEAR|RADIAL|ANGULAR|DIAMOND`. `transform` `[[a,c,e],[b,d,f]]` maps the gradient's unit
     square onto the node: **derive the angle/center from it** — never assume top-to-bottom. Diamond has
-    no native equivalent (use the asset or approximate).
+    no native equivalent (use the asset or `fallback`, or approximate).
   - `{type:"image", scaleMode, hash, scale, rotation, transform, filters, intrinsicSize, opacity}` —
     `fill` = cover, `fit` = contain, `crop` = the `transform` crop rect, `tile` = repeat at `scale`;
     `filters` (`exposure`/`contrast`/`saturation`/`temperature`/`tint`/`highlights`/`shadows`, −1..1).
@@ -265,7 +265,7 @@ Read these before writing ANY script against an export JSON (field names guessed
     fill to be visible) — `radius`, `blurType:"progressive"` with `startOffset`/`endOffset`/
     `startRadius` (a ramped blur).
   - `noise` / `glass` / `texture` / `shader` — no code equivalent. Approximate a subtle `noise` as a
-    grain overlay; otherwise **use the exported asset** when the effect is load-bearing. Don't invent a
+    grain overlay; otherwise **use the exported asset** (or the node's `fallback` PNG) when the effect is load-bearing. Don't invent a
     shader. Their fields are context for that choice: `noise` — `noiseType`, `color` / `secondaryColor`,
     `density`, `noiseSize` (or `noiseSizeVector {x,y}`), `opacity`, `blendMode`; `glass` — `lightIntensity`,
     `lightAngle`, `refraction`, `depth`, `dispersion`, `radius`; `texture` — `noiseSize` / `noiseSizeVector`,
@@ -380,6 +380,13 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   (or the paths), so there is no padding/gap to rebuild. Size the icon box from `box.w`/`box.h`.
 - **`exportSettings[]`** `{format, suffix, constraint}` — the designer's own export presets (formats,
   @2x/@3x).
+- **`fallback`** (a `--fallbacks` pull only) — path of a 2x PNG render of this node's own box (`assets/<id>_fallback.png`;
+  identical renders share one file), present when part of its look has no code equivalent: a `noise` / `glass` /
+  `texture` / `shader` effect, a `shader` paint, a progressive blur, a diamond gradient, a `linear_burn` /
+  `linear_dodge` blend, or text on a path. Unlike `asset`, the node is NOT a leaf: its children and fields are all
+  there, so build it from them as usual. Where the effect is load-bearing, use the PNG as the node's picture (sized
+  to `box`; an effect reaching past the box is cut at its edge) instead of inventing an approximation. Listed under
+  `fallbacks` in `<Screen>.assets.json`, never counted as shipped.
 
 ## Agent-only hints — never render these
 

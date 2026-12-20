@@ -14,7 +14,8 @@ import { nodePaints, nodeCorners, nodeOpacity, nodeBlendMode } from "./node-visu
 import { serializeText } from "./text";
 import { boundTokens, nodeStyles, variableModes, resolveBoundMap } from "./variables";
 import { simplifyReactions } from "./prototype";
-import { collectAsset, type AssetPolicy } from "./assets";
+import { collectAsset, collectFallback, type AssetPolicy } from "./assets";
+import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
 import { instanceComponentRef, componentPropRefs, instanceOverrides } from "./instance-refs";
 import { collectMotion } from "./motion";
 import { checkCancelled } from "./progress";
@@ -440,6 +441,14 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   // `resolvedModes` (the EFFECTIVE theme inherited from ancestors/page) is root-only, so it lives
   // with the other per-root enrichment in collect.ts — not behind a `depth === 0` branch in here.
   if (css) out.css = css;
+  // --fallbacks: a picture of a node whose look code cannot draw, read off the IR built above (fills, strokes,
+  // effects, blendMode, type). Before the leaf returns below so an asset leaf gets one too — its SVG may drop the
+  // very effect (a diamond gradient, a noise). Never for a hidden node (Figma renders nothing) nor a walk whose doc
+  // has no asset path (policy "none").
+  if (r.reads.fallbacks && assets === "run" && !hidden && fallbackRisks(out).length) {
+    const fb = await collectFallback(node);
+    if (fb) out.fallback = fb;
+  }
   // NOTE: `inferredVariables` (Figma's guess at which token COULD apply to an unbound value) was
   // emitted here as `inferredTokens` and has been REMOVED. A live export measured it at 20.5% of the
   // whole payload — 2,151 occurrences — while the matches are pure value-coincidence (line-width

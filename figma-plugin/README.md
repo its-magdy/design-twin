@@ -137,7 +137,7 @@ The flag is cleared at the *start* of every run, so a stale cancel cannot kill t
 
 ## Read options (opt-in)
 
-`collectFull` / `collectSelection` / `collectNode` accept `{ css?, measurements?, pluginData?, motion?, sharedData?, variantVisuals? }`:
+`collectFull` / `collectSelection` / `collectNode` accept `{ css?, measurements?, pluginData?, motion?, sharedData?, fallbacks?, variantVisuals? }`:
 
 - **`css`** — Figma's own computed CSS per node (`getCSSAsync`), the design-to-code oracle. One
   async call **per node**, so it stays opt-in for large/full exports — but it **auto-enables** for a
@@ -148,6 +148,10 @@ The flag is cleared at the *start* of every run, so a stale cancel cannot kill t
 - **`motion`** — motion/animation reads (timelines, manual keyframe tracks, animations, applied styles).
 - **`sharedData`** — cross-plugin shared data (`getSharedPluginData`), notably **Tokens Studio** applied
   tokens — the semantic token layer on files without native Figma Variables.
+- **`fallbacks`** — a 2x PNG render (`exportAsync`, `useAbsoluteBounds`) of each visible node whose look code
+  cannot draw (noise/glass/texture/shader effects, shader paints, progressive blurs, diamond gradients,
+  linear-burn/dodge blends, text on a path — `bridge/src/fallback-risk.ts`), registered `{kind:"fallback"}` and
+  pointed at by the node's `fallback`. The node keeps its children and fields. One render per such node.
 - **`variantVisuals`** — walks each `COMPONENT_SET`'s variant children (design-system pull only) and
   attaches `entry.variants[]` with each variant's real `layout`/`fills`/`radius`/`tokens`/`css` — the
   master-component source of truth, not the set wrapper's own selection-chrome visuals. A standalone
@@ -160,8 +164,8 @@ Image
 `modifiers`) are always on. Every `INSTANCE` also emits `mainComponent`
 (`{name,id,key,remote,setId,setKey,setName,variant}`) alongside the unchanged `component` name string —
 the join key back to the component catalog — always on, no flag. Reachable from the bridge: MCP tool
-args (`css`/`measurements`/`pluginData`/`motion`/`sharedData`/`variantVisuals`) and the `figma-pull`
-CLI flags (`--css` / `--measurements` / `--plugin-data` / `--motion` / `--shared-data` / `--variant-visuals`).
+args (`css`/`measurements`/`pluginData`/`motion`/`sharedData`/`fallbacks`/`variantVisuals`) and the `figma-pull`
+CLI flags (`--css` / `--measurements` / `--plugin-data` / `--motion` / `--shared-data` / `--fallbacks` / `--variant-visuals`).
 
 ## The plugin window
 

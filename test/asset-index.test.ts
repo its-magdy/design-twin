@@ -23,7 +23,7 @@ const tmp = (tag: string): string => fs.mkdtempSync(path.join(os.tmpdir(), "dtwi
 const svgAsset = (id: string, file: string, text: string, name = file.replace(/\.svg$/, "")): Asset => ({ id, name, format: "svg", file, text });
 
 // <Screen>.assets.json as writeScreenAssets writes it (the fields read below).
-interface AssetsDoc { duplicates: Array<{ hash: string; files: string[] }>; heavy: Array<{ file: string; bytes: number; paths?: number; embeddedRaster?: number }>; files: AssetIndexEntry[] }
+interface AssetsDoc { duplicates: Array<{ hash: string; files: string[] }>; heavy: Array<{ file: string; bytes: number; paths?: number; embeddedRaster?: number }>; files: AssetIndexEntry[]; fallbacks?: AssetIndexEntry[]; count?: number; totalBytes?: number }
 const readJson = <T>(file: string): T => {
   const v: T = JSON.parse(fs.readFileSync(file, "utf8")) as T;
   return v;
@@ -614,6 +614,39 @@ console.log("\nthe content index is built only when a consumer needs it, and dup
   t(`…and reports the tolerance group and the PNG group (its reference included, after p.png), representative first, in the directory's bucket order (want ${wantGroups})`,
     () => JSON.stringify(icons.assets?.duplicates.map((g) => g.files)) === wantGroups);
   t("…with the icon and the picture reusing the files already on disk", () => icons.assets?.files.map((f) => f.file).join(",") === "assets/x.svg,assets/p.png");
+}
+
+// ------------------------------------------------------------------ --fallbacks renders
+console.log("\na --fallbacks render (a node's `fallback`):");
+{
+  const d = tmp("fallbacks");
+  // Over BIG_ASSET_BYTES (250 KB), PNG-signed: a fallback is a picture of a whole node, so it can be big.
+  const big = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(300 * 1024, 7)]);
+  const fbAsset = (id: string, bytes: Buffer): Asset => ({ id: id + ":fallback", name: "Promo card", format: "png", kind: "fallback", file: id.replace(/:/g, "_") + "_fallback.png", base64: bytes.toString("base64") });
+  const a = pull(d, { name: "Promo", id: "7:1", nodes: [{ id: "7:1", type: "FRAME", children: [
+    { id: "7:2", type: "FRAME", name: "Promo card", fallback: "assets/7_2_fallback.png", children: [{ id: "7:3", type: "TEXT", name: "Title", text: "Hi" }] },
+    { id: "7:4", type: "VECTOR", name: "Cross", asset: "assets/cross.svg" }] }],
+    assets: [fbAsset("7:2", big), svgAsset("7:4", "cross.svg", read("cross-a.svg"))] });
+  const fbDoc = a.assets;
+  t("the render is written under its own name", () => assetFiles(d).includes("7_2_fallback.png"));
+  t("the node keeps its pointer and its children", () => { const n = findNode(a.screen.nodes, "7:2"); return n?.fallback === "assets/7_2_fallback.png" && findNode(n.children, "7:3") !== undefined; });
+  t("it is listed under `fallbacks`, with its node and bytes", () => {
+    const r = fbDoc?.fallbacks?.[0];
+    return fbDoc?.fallbacks?.length === 1 && r?.file === "assets/7_2_fallback.png" && r.node === "7:2:fallback" && r.bytes === big.length;
+  });
+  t("…not under `files`, and not counted as shipped", () => !!fbDoc && !fbDoc.files.some((f) => f.file.includes("fallback")) && fbDoc.count === 1 && fbDoc.totalBytes === fbDoc.files[0]?.bytes);
+  t("…nor in `heavy`, and the pull does not warn it is too heavy to inline", () => !!fbDoc && fbDoc.heavy.length === 0 && !a.log.some((l) => /fallback/.test(l) && /heavy|MB/.test(l)));
+  // A second screen whose render has the same bytes under another name reuses the file on disk, and the pointer follows.
+  const b = pull(d, { name: "Promo2", id: "8:1", nodes: [{ id: "8:1", type: "FRAME", children: [
+    { id: "8:2", type: "FRAME", name: "Promo card", fallback: "assets/8_2_fallback.png", children: [] }] }],
+    assets: [fbAsset("8:2", big)] });
+  t(`the same picture under another name is not written twice (${assetFiles(d).filter((f) => f.includes("fallback")).join(",")})`, () => !assetFiles(d).includes("8_2_fallback.png"));
+  t("…and the node's `fallback` is rewired to the file on disk", () => findNode(b.screen.nodes, "8:2")?.fallback === "assets/7_2_fallback.png");
+  t("…with no dangling-pointer warning", () => !b.log.some((l) => /not on disk/.test(l)));
+  // A pointer naming no file is warned like a missing `asset`.
+  const c = pull(d, { name: "Promo3", id: "9:1", nodes: [{ id: "9:1", type: "FRAME", children: [
+    { id: "9:2", type: "FRAME", name: "Lost", fallback: "assets/9_2_fallback.png", children: [] }] }], assets: [] });
+  t("a `fallback` naming no file on disk is warned", () => c.log.some((l) => /not on disk/.test(l) && l.includes("assets/9_2_fallback.png")));
 }
 
 report();

@@ -70,6 +70,7 @@ function assetSafe(x: string): string {
 
 function baseNameFor(a: { id: string; name: string; kind?: string }): string {
   if (a.kind === "reference") return safe(a.id.replace(/:ref$/, "")) + "_ref";
+  if (a.kind === "fallback") return safe(a.id.replace(/:fallback$/, "")) + "_fallback";
   if (a.kind === "source") return safe(a.id); // img:<hash> -> img_<hash>: the join back to a fill's `hash`
   const last = String(a.name || "").split("/").pop() || "";
   const cleaned = assetSafe(last.trim()).replace(/^[-_]+|[-_]+$/g, "");
@@ -398,6 +399,29 @@ export async function collectReference(node: SceneNode, opts?: { scale?: number 
     return register({ id: node.id + ":ref", name: node.name + " (reference)", format: "png", base64: toBase64(bytes), kind: "reference" });
   } catch (e) {
     run().warn("reference screenshot failed: " + node.name + " (" + errMsg(e) + ")");
+    return undefined;
+  }
+}
+
+// The `--fallbacks` render (serialize.ts decides WHO gets one — bridge/src/fallback-risk.ts): the node's own box at 2x,
+// like an image leaf's PNG. useAbsoluteBounds keeps the PNG exactly the node's `box` (×2), so a builder can place it
+// where the node goes; an effect that paints past the box (a glass edge) is cut there. Named after the node id like the
+// reference PNG (`<id>_fallback.png`); deduped on content like any asset, so a node whose image-leaf PNG is the same
+// picture points at that one file. A failed render is warned and leaves no pointer.
+export async function collectFallback(node: SceneNode): Promise<string | undefined> {
+  if (!("exportAsync" in node)) return undefined;
+  checkCancelled();
+  const r = run();
+  progress("assets", { nodes: r.stats.nodes, assets: r.assets.length });
+  try {
+    const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true });
+    if (!bytes || !bytes.length) {
+      r.warnKind("fallback render empty", node.name + " (" + node.id + ")");
+      return undefined;
+    }
+    return register({ id: node.id + ":fallback", name: node.name, format: "png", base64: toBase64(bytes), kind: "fallback" });
+  } catch (e) {
+    r.warnKind("fallback render failed", node.name + " (" + node.id + "): " + errMsg(e));
     return undefined;
   }
 }

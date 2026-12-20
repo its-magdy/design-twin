@@ -448,6 +448,14 @@
       scopes: [...WALK, "designSystem", "library"]
     },
     {
+      // The rule for "code cannot draw this" is bridge/src/fallback-risk.ts. Not cancelled by --no-assets: that flag
+      // skips the per-node SVG/PNG pass, and a fallback is a render the caller asked for by name.
+      name: "fallbacks",
+      flag: "--fallbacks",
+      describe: "Render each visible node whose look code cannot express (a noise/glass/texture/shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path) to a 2x PNG of its own box, pointed at by the node's `fallback` (assets/<id>_fallback.png). The node keeps its children and fields; the PNG is there to use when the effect is load-bearing. One render per such node.",
+      scopes: WALK
+    },
+    {
       // The odd one out: the others ADD work, this one REMOVES it. Asset export is one exportAsync (a
       // real render round-trip — SVG per vector, 2x PNG per image) PER NODE, run sequentially, and
       // unlike getCSSAsync it was never gated despite being the same O(nodes) shape and far more
@@ -2186,6 +2194,8 @@
     tableCells: NOT_YET,
     reference: str,
     // the read's path to its reference PNG: accepted, sets nothing
+    fallback: str,
+    // the read's path to a --fallbacks render: accepted, sets nothing (the node's own fields are what is written)
     devResources: NOT_YET,
     // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
     runs: runsShape,
@@ -2241,6 +2251,7 @@
     "box",
     "renderBox",
     "reference",
+    "fallback",
     "absolute",
     "grow",
     "alignSelf",
@@ -2263,6 +2274,7 @@
     "box",
     "renderBox",
     "reference",
+    "fallback",
     "absolute",
     "grow",
     "alignSelf",
@@ -4628,6 +4640,7 @@
   }
   function baseNameFor(a) {
     if (a.kind === "reference") return safe(a.id.replace(/:ref$/, "")) + "_ref";
+    if (a.kind === "fallback") return safe(a.id.replace(/:fallback$/, "")) + "_fallback";
     if (a.kind === "source") return safe(a.id);
     const last3 = String(a.name || "").split("/").pop() || "";
     const cleaned = assetSafe(last3.trim()).replace(/^[-_]+|[-_]+$/g, "");
@@ -4825,6 +4838,23 @@
       return register({ id: node.id + ":ref", name: node.name + " (reference)", format: "png", base64: toBase64(bytes), kind: "reference" });
     } catch (e) {
       run().warn("reference screenshot failed: " + node.name + " (" + errMsg(e) + ")");
+      return void 0;
+    }
+  }
+  async function collectFallback(node) {
+    if (!("exportAsync" in node)) return void 0;
+    checkCancelled();
+    const r = run();
+    progress("assets", { nodes: r.stats.nodes, assets: r.assets.length });
+    try {
+      const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true });
+      if (!bytes || !bytes.length) {
+        r.warnKind("fallback render empty", node.name + " (" + node.id + ")");
+        return void 0;
+      }
+      return register({ id: node.id + ":fallback", name: node.name, format: "png", base64: toBase64(bytes), kind: "fallback" });
+    } catch (e) {
+      r.warnKind("fallback render failed", node.name + " (" + node.id + "): " + errMsg(e));
       return void 0;
     }
   }
@@ -5474,6 +5504,65 @@
     return out.length ? out : void 0;
   }
 
+  // ../bridge/src/fallback-risk.ts
+  var ORDER = ["noise", "glass", "texture", "shader", "progressive-blur", "diamond-gradient", "linear-burn", "linear-dodge", "text-path"];
+  function blendRisk(mode, add) {
+    if (mode === "linear_burn") add("linear-burn");
+    else if (mode === "linear_dodge") add("linear-dodge");
+  }
+  function paintRisks(paints3, add) {
+    if (!paints3) return;
+    for (const p of paints3) {
+      if (!p) continue;
+      if (p.type === "shader") add("shader");
+      if (p.type === "gradient" && p.kind === "GRADIENT_DIAMOND") add("diamond-gradient");
+      blendRisk(p.blend, add);
+    }
+  }
+  function effectRisks(effects, add) {
+    if (!effects) return;
+    for (const e of effects) {
+      if (!e) continue;
+      switch (e.type) {
+        case "noise":
+          add("noise");
+          blendRisk(e.blendMode, add);
+          break;
+        case "glass":
+          add("glass");
+          break;
+        case "texture":
+          add("texture");
+          break;
+        case "shader":
+          add("shader");
+          break;
+        case "layer_blur":
+        case "background_blur":
+          if (e.blurType === "progressive") add("progressive-blur");
+          break;
+        case "drop_shadow":
+        case "inner_shadow":
+          blendRisk(e.blendMode, add);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  function fallbackRisks(node) {
+    const found = /* @__PURE__ */ new Set();
+    const add = (r) => {
+      found.add(r);
+    };
+    paintRisks(node.fills, add);
+    if (node.strokes) paintRisks(node.strokes.paints, add);
+    effectRisks(node.effects, add);
+    blendRisk(node.blendMode, add);
+    if (node.type === "TEXT_PATH") add("text-path");
+    return ORDER.filter((r) => found.has(r));
+  }
+
   // ../bridge/src/instance-overrides.ts
   var OVERRIDE_CAP = 100;
 
@@ -6040,6 +6129,10 @@
     if (reactions) out.reactions = reactions;
     if (varModes) out.variableModes = varModes;
     if (css) out.css = css;
+    if (r.reads.fallbacks && assets === "run" && !hidden2 && fallbackRisks(out).length) {
+      const fb = await collectFallback(node);
+      if (fb) out.fallback = fb;
+    }
     if (asset && "skipped" in asset) {
       out.assetSkipped = asset.skipped;
       return leaf(out);
@@ -7902,7 +7995,7 @@
     const out = {};
     for (const k of Object.keys(s)) {
       const v = s[k];
-      if (v === void 0 || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "key" || k === "propRefs" || k === "textStyleOverrides") continue;
+      if (v === void 0 || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "fallback" || k === "key" || k === "propRefs" || k === "textStyleOverrides") continue;
       if (k === "props" && (s.type === "COMPONENT" || s.type === "COMPONENT_SET")) continue;
       if (k === "text" && kind === "TEXT" && Array.isArray(s.runs) && s.runs.length) continue;
       if (k === "box") {

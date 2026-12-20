@@ -1060,7 +1060,7 @@ var CATEGORY = {
   tokens: ["tokens", "styles", "variableModes", "propTokens"],
   component: ["component", "mainComponent", "props", "propRefs", "overrides", "exposedInstances", "detachedFrom", "tableCells"],
   visibility: ["hidden"],
-  asset: ["asset", "assetFrom", "geometry", "assetSkipped", "exportSettings"],
+  asset: ["asset", "assetFrom", "geometry", "assetSkipped", "exportSettings", "fallback"],
   interaction: ["reactions", "overlay", "motion"],
   handoff: ["annotations", "devStatus", "devStatusNote", "name", "type"]
 };
