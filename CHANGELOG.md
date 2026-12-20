@@ -9,6 +9,15 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- Pulls now include Figma's 3D transform settings (a beta Figma feature): a layer's `transformOrigin` (the point it
+  rotates and scales around), its `transform3d` (Z translation and X/Y/Z rotations, back-face visibility) and a
+  frame's `scene3d` (perspective and preserve-3D). Each appears only when it differs from Figma's default, so files
+  without 3D work pull exactly as before, and a Figma version without these settings changes nothing. The build-screen
+  field reference maps them to CSS `transform-origin`, `transform`, `perspective`, `transform-style` and
+  `backface-visibility` (#245).
+
 ### Fixed
 
 - The README's demo loop (`assets/demo.gif`) shows the current flow: `extract` pulls the frame, `audit-design` reviews

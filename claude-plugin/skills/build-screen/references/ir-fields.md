@@ -275,6 +275,23 @@ Read these before writing ANY script against an export JSON (field names guessed
 - **`rotation`** — **DEGREES**, −180..180, Figma positive = **counter-clockwise** (clockwise-positive
   stacks negate it).
 - **`flipped`** — mirrored (check the axis against the `.png`). **`skew`** — degrees.
+- **3D transforms** (Figma **beta** fields; each written only when it differs from Figma's default):
+  - **`transformOrigin`** `{x:{unit, value}, y:{unit, value}}` → CSS `transform-origin`. `unit:"percent"` is
+    relative to the node's width (x) / height (y), `"pixels"` an offset from its top-left corner, e.g.
+    `{x:{unit:"pixels", value:0}, y:{unit:"percent", value:50}}` = `transform-origin: 0px 50%` (a hinge on the left
+    edge). **Absent = 50% 50% (the centre)** — never assume top-left. It is per element.
+  - **`transform3d`** — `{type:"fixed_order", translateZ, rotateX, rotateY, rotateZ}` (px and degrees, all four
+    always present) → CSS `transform: translateZ(<translateZ>px) rotateX(<rotateX>deg) rotateY(<rotateY>deg)
+    rotateZ(<rotateZ>deg)`, in that order (Figma's fixed order). `backfaceVisible:false` → `backface-visibility:
+    hidden` (absent = visible). `visible:false` = the designer turned the 3D transform off, keeping its settings:
+    don't apply it. `{type:"freeform"}` is an imported transform whose values the API doesn't expose — match the
+    `.png`.
+  - **`scene3d`** on a frame/component/instance — `{perspective, preserve3d, visible?}` → CSS `perspective:
+    <perspective>px` on that container (a negative value = no perspective; `visible:false` = perspective switched
+    off) and `transform-style: preserve-3d` when `preserve3d` is true (`flat` when false). With `preserve3d:true`
+    Figma draws that container without its own opacity, blend mode, effects or clipping.
+  - These are separate from the 2D `rotation` above. Animated 3D values (`TRANSFORM_3D_*`,
+    `SCENE_3D_PERSPECTIVE` tracks) live under `motion`.
 - **`radius`** — number, or per-corner `{tl,tr,br,bl}`. **`radiusFull:true`** — the corner is Figma's
   "fully rounded" setting: `radius` holds what renders at this size (half the shorter side); emit the stack's
   full-round idiom (CSS `9999px`, a capsule / circle shape) so a pill stays a pill when its height changes. **`cornerSmoothing`** 0..1 — squircle (iOS continuous corners ≈ 0.6).

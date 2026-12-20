@@ -17,6 +17,7 @@ import { simplifyReactions } from "./prototype";
 import { collectAsset, type AssetPolicy } from "./assets";
 import { instanceComponentRef, componentPropRefs, instanceOverrides } from "./instance-refs";
 import { collectMotion } from "./motion";
+import { transformOriginOf, transform3dOf, scene3dOf } from "./transform3d";
 import { checkCancelled } from "./progress";
 
 const MAX_DEPTH = 60;
@@ -314,6 +315,13 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
       if (Math.abs(skewDeg) > 0.01) out.skew = round(skewDeg);
     }
   }
+  // The 3D transform (Figma beta): each only when it differs from Figma's default (transform3d.ts).
+  const transformOrigin = transformOriginOf(node);
+  if (transformOrigin) out.transformOrigin = transformOrigin;
+  const transform3d = transform3dOf(node);
+  if (transform3d) out.transform3d = transform3d;
+  const scene3d = scene3dOf(node);
+  if (scene3d) out.scene3d = scene3d;
   const blendMode = nodeBlendMode(node);
   if (blendMode) out.blendMode = blendMode;
   if ("isMask" in node && node.isMask) out.mask = true;

@@ -268,7 +268,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
 - **Geometry:** `box`/`renderBox` are the resolved pixel bounds (`box.x/y` is omitted under auto-layout/grid
   parents); `rotation`, `skew` (decomposed from `relativeTransform`), `arc` (ellipse arcs/donuts),
   `shape {points,innerRadius}` (stars/polygons), `booleanOp`, `textPath` (a `TEXT_PATH`'s curve and start
-  point), `modifiers` (a `TRANSFORM_GROUP`'s repeats); `TABLE` cells are reached through `cellAt()`
+  point), `modifiers` (a `TRANSFORM_GROUP`'s repeats), and the Figma-beta 3D reads `transformOrigin`,
+  `transform3d` and `scene3d` (`figma-plugin/src/transform3d.ts`, each only when not Figma's default); `TABLE` cells are reached through `cellAt()`
   because tables have no `children`.
 - **Paint:** gradient stops, image `scaleMode`/filters/`intrinsicSize`, pattern paints, per-side stroke
   `weights`, per-corner `radius`, `blendMode`, `isMask`, and `stroke.variableWidth` for tapered strokes.

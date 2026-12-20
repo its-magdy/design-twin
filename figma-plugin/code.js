@@ -2155,6 +2155,9 @@
     rotation: NOT_YET,
     flipped: NOT_YET,
     skew: NOT_YET,
+    transformOrigin: NOT_YET,
+    transform3d: NOT_YET,
+    scene3d: NOT_YET,
     blendMode: NOT_YET,
     mask: NOT_YET,
     maskType: NOT_YET,
@@ -5726,6 +5729,53 @@
     }
   }
 
+  // src/transform3d.ts
+  function readBeta(get) {
+    try {
+      return get();
+    } catch (e) {
+      return void 0;
+    }
+  }
+  var isRecord2 = (v) => !!v && typeof v === "object";
+  var isNum6 = (v) => typeof v === "number" && isFinite(v);
+  function originAxis(v) {
+    if (!isRecord2(v) || !isNum6(v.value)) return void 0;
+    if (v.unit === "PERCENT") return { unit: "percent", value: round(v.value) };
+    if (v.unit === "PIXELS") return { unit: "pixels", value: round(v.value) };
+    return void 0;
+  }
+  function transformOriginOf(node) {
+    const o = "transformOrigin" in node ? readBeta(() => node.transformOrigin) : void 0;
+    if (!isRecord2(o)) return void 0;
+    const x = originAxis(o.x), y = originAxis(o.y);
+    if (!x || !y) return void 0;
+    const centred = (a) => a.unit === "percent" && a.value === 50;
+    return centred(x) && centred(y) ? void 0 : { x, y };
+  }
+  function transform3dOf(node) {
+    const t = "transform3d" in node ? readBeta(() => node.transform3d) : void 0;
+    if (!isRecord2(t) || typeof t.type !== "string" || !t.type || t.type === "NONE") return void 0;
+    const out = { type: lower(t.type) };
+    if (t.type === "FIXED_ORDER") {
+      if (!isNum6(t.translateZ) || !isNum6(t.rotateX) || !isNum6(t.rotateY) || !isNum6(t.rotateZ)) return void 0;
+      out.translateZ = round(t.translateZ);
+      out.rotateX = round(t.rotateX);
+      out.rotateY = round(t.rotateY);
+      out.rotateZ = round(t.rotateZ);
+    }
+    if (t.backfaceVisible === false) out.backfaceVisible = false;
+    if (t.visible === false) out.visible = false;
+    return out;
+  }
+  function scene3dOf(node) {
+    const s = "scene3d" in node ? readBeta(() => node.scene3d) : void 0;
+    if (!isRecord2(s) || !isNum6(s.perspective) || typeof s.preserve3d !== "boolean") return void 0;
+    const out = { perspective: round(s.perspective), preserve3d: s.preserve3d };
+    if (s.visible === false) out.visible = false;
+    return out;
+  }
+
   // src/serialize.ts
   var MAX_DEPTH = 60;
   var SIZE_LIMIT_KEYS = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
@@ -5940,6 +5990,12 @@
         if (Math.abs(skewDeg) > 0.01) out.skew = round(skewDeg);
       }
     }
+    const transformOrigin = transformOriginOf(node);
+    if (transformOrigin) out.transformOrigin = transformOrigin;
+    const transform3d = transform3dOf(node);
+    if (transform3d) out.transform3d = transform3d;
+    const scene3d = scene3dOf(node);
+    if (scene3d) out.scene3d = scene3d;
     const blendMode = nodeBlendMode(node);
     if (blendMode) out.blendMode = blendMode;
     if ("isMask" in node && node.isMask) out.mask = true;
@@ -15337,7 +15393,7 @@
     applied.rows = outcome;
     return applied;
   }
-  var isRecord2 = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
+  var isRecord3 = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
   var own3 = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   function comparableStyle(st) {
     const parsed = JSON.parse(styleSnapshot(st));
@@ -15345,25 +15401,25 @@
     const kept = parsed[0];
     const textBound = parsed[1];
     const drop = (o, bound) => {
-      if (!isRecord2(bound)) return;
+      if (!isRecord3(bound)) return;
       for (const k of Object.keys(bound)) {
         if (k === "offsetX" || k === "offsetY") {
           const off = o.offset;
-          if (isRecord2(off)) delete off[k === "offsetX" ? "x" : "y"];
+          if (isRecord3(off)) delete off[k === "offsetX" ? "x" : "y"];
           continue;
         }
         if (k === "fontFamily" || k === "fontStyle" || k === "fontWeight") {
           const f = o.fontName;
-          if (isRecord2(f)) delete f[k === "fontFamily" ? "family" : "style"];
+          if (isRecord3(f)) delete f[k === "fontFamily" ? "family" : "style"];
           continue;
         }
         if (own3(o, k)) delete o[k];
       }
     };
-    if (isRecord2(kept)) {
+    if (isRecord3(kept)) {
       for (const list of [kept.paints, kept.effects]) {
         if (!Array.isArray(list)) continue;
-        for (const item of list) if (isRecord2(item)) drop(item, item.boundVariables);
+        for (const item of list) if (isRecord3(item)) drop(item, item.boundVariables);
       }
       drop(kept, textBound);
     }
@@ -15596,7 +15652,7 @@
     if (!Array.isArray(p)) return "mixed";
     return p.filter((x) => x.visible !== false).map((x) => x.type === "SOLID" ? { type: "solid", color: hexOf(x.color, x.opacity) } : { type: x.type === "IMAGE" ? "image" : x.type.toLowerCase() });
   }
-  var isNum6 = (v) => typeof v === "number";
+  var isNum7 = (v) => typeof v === "number";
   function oldOf(node, field, to) {
     const r = node;
     switch (field) {
@@ -15605,7 +15661,7 @@
       case "hidden":
         return !node.visible;
       case "opacity":
-        return isNum6(r.opacity) ? r.opacity : void 0;
+        return isNum7(r.opacity) ? r.opacity : void 0;
       case "text":
       case "runs":
         return node.type === "TEXT" ? node.characters : void 0;
@@ -15614,7 +15670,7 @@
       case "strokes":
         return "strokes" in node ? paintsOf(r.strokes) : void 0;
       case "radius":
-        return isNum6(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : void 0;
+        return isNum7(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : void 0;
       case "box":
         return { w: Math.round(node.width), h: Math.round(node.height) };
       case "widthMode":
