@@ -779,6 +779,7 @@ var problemOf = (root, file, read) => "error" in read && !read.missing ? { file:
 var optStr2 = (x) => x === void 0 || typeof x === "string";
 var isIndexRowLike = (x) => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
 var isRowList = (x) => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
+var isFlowLike = (x) => isRecord(x) && typeof x.nodeId === "string" && typeof x.name === "string" && optStr2(x.page) && optStr2(x.pageId);
 var isPagesRootIndex = /* @__PURE__ */ Object.assign(
   (x) => isRecord(x) && Array.isArray(x.pageDirs) && x.pageDirs.every((d) => isRecord(d) && optStr2(d.dir) && optStr2(d.index)) && (x.layers === void 0 || isRowList(x.layers)) && optStr2(x.exportedAt),
   { expected: "the export's pages/index.json: an object with a `pageDirs` array (and `layers`, when present, an array of {id, name, file})" }
@@ -900,6 +901,7 @@ function readExportIndex(exportRoot) {
     rows,
     rootExportedAt: rootStamp,
     rootSourceFile: rootLabel,
+    flows: Array.isArray(rootDoc?.flows) ? rootDoc.flows.filter(isFlowLike) : [],
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf: (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0)

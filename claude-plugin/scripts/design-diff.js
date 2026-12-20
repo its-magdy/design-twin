@@ -410,6 +410,182 @@ function manifestOf(doc) {
   return isScreenExport(doc) || isLayerFile(doc) ? doc.manifest : void 0;
 }
 
+// design-to-code/screen-diff.ts
+var CATEGORY = {
+  text: ["text", "runs", "truncate", "maxLines", "autoResize"],
+  typography: ["font", "textTokens", "missingFont", "textStyleOverrides"],
+  // overrides sit over the text STYLE the font came from
+  paint: ["fills", "strokes", "effects", "opacity", "blendMode", "mask", "maskType"],
+  layout: [
+    "layout",
+    "widthMode",
+    "heightMode",
+    "sizeLimits",
+    "aspectRatio",
+    "grow",
+    "alignSelf",
+    "absolute",
+    "pin",
+    "clip",
+    "fixedChildren",
+    "strokesInLayout",
+    "layoutGrids",
+    "gridColumnSpan",
+    "gridRowSpan",
+    "gridColumnStart",
+    "gridRowStart",
+    "gridJustifySelf",
+    "gridAlignSelf",
+    "size",
+    "scroll"
+  ],
+  shape: ["radius", "cornerSmoothing", "rotation", "flipped", "skew", "sourceTransform", "arc", "shape", "booleanOp", "textPath", "modifiers"],
+  tokens: ["tokens", "styles", "variableModes", "propTokens"],
+  component: ["component", "mainComponent", "props", "propRefs", "overrides", "exposedInstances", "detachedFrom", "tableCells"],
+  visibility: ["hidden"],
+  asset: ["asset", "assetFrom", "geometry", "assetSkipped", "exportSettings"],
+  interaction: ["reactions", "overlay", "motion"],
+  handoff: ["annotations", "devStatus", "devStatusNote", "name", "type"]
+};
+var isDiffCategory = (k) => Object.hasOwn(CATEGORY, k);
+var CATEGORY_OF = /* @__PURE__ */ new Map();
+for (const cat of Object.keys(CATEGORY)) if (isDiffCategory(cat)) for (const f of CATEGORY[cat] || []) CATEGORY_OF.set(f, cat);
+var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData"]);
+var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+var brief = (v) => {
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  return s === void 0 ? void 0 : s.length > 160 ? s.slice(0, 157) + "\u2026" : s;
+};
+var MAX_LEAVES = 12;
+var isObj = (v) => v !== null && typeof v === "object";
+function leaves(before, after, at, out = []) {
+  if (same(before, after)) return out;
+  if (!isObj(before) || !isObj(after) || Array.isArray(before) !== Array.isArray(after)) {
+    out.push({ at, before, after });
+    return out;
+  }
+  const keys = Array.isArray(before) && Array.isArray(after) ? Array.from({ length: Math.max(before.length, after.length) }, (_, i) => i) : [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])];
+  for (const k of keys) leaves(bag(before)[k], bag(after)[k], typeof k === "number" ? `${at}[${k}]` : `${at}.${k}`, out);
+  return out;
+}
+function fieldDiffs(key, before, after, category) {
+  const all = leaves(before, after, key);
+  const out = all.slice(0, MAX_LEAVES).map((l) => ({ field: l.at, category, before: brief(l.before), after: brief(l.after) }));
+  if (all.length > MAX_LEAVES) out.push({ field: key, category, before: void 0, after: `\u2026 and ${all.length - MAX_LEAVES} more difference(s) under \`${key}\`` });
+  return out;
+}
+function index(doc) {
+  const out = /* @__PURE__ */ new Map();
+  const walk2 = (node, parent, trail) => {
+    if (!node || typeof node !== "object" || node.id === void 0) return;
+    const here = [...trail, node.name || node.type || node.id];
+    const kids = Array.isArray(node.children) ? node.children : [];
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)) });
+    for (const k of kids) walk2(k, node, here);
+  };
+  for (const r of screenRoots(doc)) walk2(r, null, []);
+  return out;
+}
+var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
+var nameOf = (idx, id) => {
+  const e = idx.get(id);
+  return e ? e.node.name || e.node.type || id : id;
+};
+var describe = (e) => ({ id: String(e.node.id), name: e.node.name, type: e.node.type, path: e.path, parentId: e.parentId });
+var CONTAINERS = /* @__PURE__ */ new Set([
+  "FRAME",
+  "COMPONENT",
+  "COMPONENT_SET",
+  "INSTANCE",
+  "GROUP",
+  "BOOLEAN_OPERATION",
+  "SECTION",
+  "TRANSFORM_GROUP",
+  "SLOT",
+  "SLIDE",
+  "SLIDE_ROW",
+  "SLIDE_GRID",
+  "PAGE"
+]);
+var GRID_CHILD_KEYS = ["gridColumnStart", "gridRowStart", "gridColumnSpan", "gridRowSpan", "gridJustifySelf", "gridAlignSelf"];
+var ABSOLUTE_ONLY = /* @__PURE__ */ new Set(["mode", "width", "height"]);
+function formatNoise(n, parent) {
+  const lay = n.layout, isAssetLeaf = n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0;
+  const gridItem = !!parent && !n.absolute && parent.layout?.display === "grid";
+  const dropGrid = GRID_CHILD_KEYS.filter((k) => n[k] !== void 0 && (!gridItem || (k === "gridColumnStart" || k === "gridRowStart") && n[k] === -1));
+  const dropLayout = !!lay && !n.children && (isAssetLeaf || !CONTAINERS.has(n.type) && lay.mode === "absolute" && Object.keys(lay).every((k) => ABSOLUTE_ONLY.has(k)));
+  if (!dropGrid.length && !dropLayout) return n;
+  const out = { ...n };
+  for (const k of dropGrid) delete out[k];
+  if (dropLayout) delete out.layout;
+  return out;
+}
+var hasNoise = (e) => formatNoise(e.node, e.parent) !== e.node;
+function nodeFields(old, neu, raw = false) {
+  const before = raw ? old.node : formatNoise(old.node, old.parent), after = raw ? neu.node : formatNoise(neu.node, neu.parent);
+  const fields = [];
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
+    fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
+  }
+  const fixedW = !after.widthMode && !before.widthMode, fixedH = !after.heightMode && !before.heightMode;
+  const b = before.box || {}, a = after.box || {};
+  if (fixedW && b.w !== a.w || fixedH && b.h !== a.h) fields.push({ field: "size", category: "layout", before: `${b.w}\xD7${b.h}`, after: `${a.w}\xD7${a.h}` });
+  return fields;
+}
+var truncatedOf = (m) => m && m.truncated;
+function diffScreens(oldDoc, newDoc, opts = {}) {
+  const redrawn = opts.redrawn || /* @__PURE__ */ new Set();
+  const A = index(oldDoc), B = index(newDoc);
+  const added = [], removed = [], changed = [], reordered = [];
+  let positionOnly = 0, formatOnly = 0;
+  const swapped = /* @__PURE__ */ new Map();
+  for (const [id, b] of B) {
+    const a = A.get(id);
+    if (a && !same(a.node.mainComponent, b.node.mainComponent)) swapped.set(id, { gone: 0, came: 0 });
+  }
+  const underSwap = (idx, e) => {
+    for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) {
+      const sw = swapped.get(p);
+      if (sw) return sw;
+    }
+    return null;
+  };
+  for (const [id, e] of B) if (!A.has(id)) {
+    const sw = underSwap(B, e);
+    if (sw) sw.came++;
+    else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
+  }
+  for (const [id, e] of A) if (!B.has(id)) {
+    const sw = underSwap(A, e);
+    if (sw) sw.gone++;
+    else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
+  }
+  for (const [id, b] of B) {
+    const a = A.get(id);
+    if (!a) continue;
+    const fields = nodeFields(a, b);
+    if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
+    if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
+    const sw = swapped.get(id);
+    if (sw && (sw.gone || sw.came)) fields.push({ field: "sublayers", category: "component", before: `${sw.gone} from the old main component`, after: `${sw.came} from the new one (regenerated by the swap \u2014 not listed)` });
+    if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
+    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) formatOnly++;
+    else if (!same(a.node.box, b.node.box)) positionOnly++;
+    const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
+    if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
+  }
+  const document = [];
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
+    if (!ROOT_IGNORED.has(key)) document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
+  }
+  const warnings = [];
+  const trunc = truncatedOf(manifestOf(newDoc));
+  if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
+  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
+  return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
+}
+
 // design-to-code/proc.ts
 import { spawn, spawnSync } from "node:child_process";
 import fs4 from "node:fs";
@@ -1028,180 +1204,6 @@ var COMPONENTS = "components.json";
 var LIBRARY_FILE_NAMES = [TOKENS2, ...STYLE_KINDS.map((row) => row.file), COMPONENTS, HYGIENE2, INDEX2];
 
 // design-to-code/design-diff.ts
-var CATEGORY = {
-  text: ["text", "runs", "truncate", "maxLines", "autoResize"],
-  typography: ["font", "textTokens", "missingFont", "textStyleOverrides"],
-  // overrides sit over the text STYLE the font came from
-  paint: ["fills", "strokes", "effects", "opacity", "blendMode", "mask", "maskType"],
-  layout: [
-    "layout",
-    "widthMode",
-    "heightMode",
-    "sizeLimits",
-    "aspectRatio",
-    "grow",
-    "alignSelf",
-    "absolute",
-    "pin",
-    "clip",
-    "fixedChildren",
-    "strokesInLayout",
-    "layoutGrids",
-    "gridColumnSpan",
-    "gridRowSpan",
-    "gridColumnStart",
-    "gridRowStart",
-    "gridJustifySelf",
-    "gridAlignSelf",
-    "size",
-    "scroll"
-  ],
-  shape: ["radius", "cornerSmoothing", "rotation", "flipped", "skew", "sourceTransform", "arc", "shape", "booleanOp", "textPath", "modifiers"],
-  tokens: ["tokens", "styles", "variableModes", "propTokens"],
-  component: ["component", "mainComponent", "props", "propRefs", "overrides", "exposedInstances", "detachedFrom", "tableCells"],
-  visibility: ["hidden"],
-  asset: ["asset", "assetFrom", "geometry", "assetSkipped", "exportSettings"],
-  interaction: ["reactions", "overlay", "motion"],
-  handoff: ["annotations", "devStatus", "devStatusNote", "name", "type"]
-};
-var isDiffCategory = (k) => Object.hasOwn(CATEGORY, k);
-var CATEGORY_OF = /* @__PURE__ */ new Map();
-for (const cat of Object.keys(CATEGORY)) if (isDiffCategory(cat)) for (const f of CATEGORY[cat] || []) CATEGORY_OF.set(f, cat);
-var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData"]);
-var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-var brief = (v) => {
-  const s = typeof v === "string" ? v : JSON.stringify(v);
-  return s === void 0 ? void 0 : s.length > 160 ? s.slice(0, 157) + "\u2026" : s;
-};
-var MAX_LEAVES = 12;
-var isObj = (v) => v !== null && typeof v === "object";
-function leaves(before, after, at, out = []) {
-  if (same(before, after)) return out;
-  if (!isObj(before) || !isObj(after) || Array.isArray(before) !== Array.isArray(after)) {
-    out.push({ at, before, after });
-    return out;
-  }
-  const keys = Array.isArray(before) && Array.isArray(after) ? Array.from({ length: Math.max(before.length, after.length) }, (_, i) => i) : [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])];
-  for (const k of keys) leaves(bag(before)[k], bag(after)[k], typeof k === "number" ? `${at}[${k}]` : `${at}.${k}`, out);
-  return out;
-}
-function fieldDiffs(key, before, after, category) {
-  const all = leaves(before, after, key);
-  const out = all.slice(0, MAX_LEAVES).map((l) => ({ field: l.at, category, before: brief(l.before), after: brief(l.after) }));
-  if (all.length > MAX_LEAVES) out.push({ field: key, category, before: void 0, after: `\u2026 and ${all.length - MAX_LEAVES} more difference(s) under \`${key}\`` });
-  return out;
-}
-function index(doc) {
-  const out = /* @__PURE__ */ new Map();
-  const walk2 = (node, parent, trail) => {
-    if (!node || typeof node !== "object" || node.id === void 0) return;
-    const here = [...trail, node.name || node.type || node.id];
-    const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)) });
-    for (const k of kids) walk2(k, node, here);
-  };
-  for (const r of screenRoots(doc)) walk2(r, null, []);
-  return out;
-}
-var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
-var nameOf = (idx, id) => {
-  const e = idx.get(id);
-  return e ? e.node.name || e.node.type || id : id;
-};
-var describe = (e) => ({ id: String(e.node.id), name: e.node.name, type: e.node.type, path: e.path, parentId: e.parentId });
-var CONTAINERS = /* @__PURE__ */ new Set([
-  "FRAME",
-  "COMPONENT",
-  "COMPONENT_SET",
-  "INSTANCE",
-  "GROUP",
-  "BOOLEAN_OPERATION",
-  "SECTION",
-  "TRANSFORM_GROUP",
-  "SLOT",
-  "SLIDE",
-  "SLIDE_ROW",
-  "SLIDE_GRID",
-  "PAGE"
-]);
-var GRID_CHILD_KEYS = ["gridColumnStart", "gridRowStart", "gridColumnSpan", "gridRowSpan", "gridJustifySelf", "gridAlignSelf"];
-var ABSOLUTE_ONLY = /* @__PURE__ */ new Set(["mode", "width", "height"]);
-function formatNoise(n, parent) {
-  const lay = n.layout, isAssetLeaf = n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0;
-  const gridItem = !!parent && !n.absolute && parent.layout?.display === "grid";
-  const dropGrid = GRID_CHILD_KEYS.filter((k) => n[k] !== void 0 && (!gridItem || (k === "gridColumnStart" || k === "gridRowStart") && n[k] === -1));
-  const dropLayout = !!lay && !n.children && (isAssetLeaf || !CONTAINERS.has(n.type) && lay.mode === "absolute" && Object.keys(lay).every((k) => ABSOLUTE_ONLY.has(k)));
-  if (!dropGrid.length && !dropLayout) return n;
-  const out = { ...n };
-  for (const k of dropGrid) delete out[k];
-  if (dropLayout) delete out.layout;
-  return out;
-}
-var hasNoise = (e) => formatNoise(e.node, e.parent) !== e.node;
-function nodeFields(old, neu, raw = false) {
-  const before = raw ? old.node : formatNoise(old.node, old.parent), after = raw ? neu.node : formatNoise(neu.node, neu.parent);
-  const fields = [];
-  for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
-    fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
-  }
-  const fixedW = !after.widthMode && !before.widthMode, fixedH = !after.heightMode && !before.heightMode;
-  const b = before.box || {}, a = after.box || {};
-  if (fixedW && b.w !== a.w || fixedH && b.h !== a.h) fields.push({ field: "size", category: "layout", before: `${b.w}\xD7${b.h}`, after: `${a.w}\xD7${a.h}` });
-  return fields;
-}
-var truncatedOf = (m) => m && m.truncated;
-function diffScreens(oldDoc, newDoc, opts = {}) {
-  const redrawn = opts.redrawn || /* @__PURE__ */ new Set();
-  const A = index(oldDoc), B = index(newDoc);
-  const added = [], removed = [], changed = [], reordered = [];
-  let positionOnly = 0, formatOnly = 0;
-  const swapped = /* @__PURE__ */ new Map();
-  for (const [id, b] of B) {
-    const a = A.get(id);
-    if (a && !same(a.node.mainComponent, b.node.mainComponent)) swapped.set(id, { gone: 0, came: 0 });
-  }
-  const underSwap = (idx, e) => {
-    for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) {
-      const sw = swapped.get(p);
-      if (sw) return sw;
-    }
-    return null;
-  };
-  for (const [id, e] of B) if (!A.has(id)) {
-    const sw = underSwap(B, e);
-    if (sw) sw.came++;
-    else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
-  }
-  for (const [id, e] of A) if (!B.has(id)) {
-    const sw = underSwap(A, e);
-    if (sw) sw.gone++;
-    else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
-  }
-  for (const [id, b] of B) {
-    const a = A.get(id);
-    if (!a) continue;
-    const fields = nodeFields(a, b);
-    if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
-    if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
-    const sw = swapped.get(id);
-    if (sw && (sw.gone || sw.came)) fields.push({ field: "sublayers", category: "component", before: `${sw.gone} from the old main component`, after: `${sw.came} from the new one (regenerated by the swap \u2014 not listed)` });
-    if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
-    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) formatOnly++;
-    else if (!same(a.node.box, b.node.box)) positionOnly++;
-    const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
-    if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
-  }
-  const document = [];
-  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
-    if (!ROOT_IGNORED.has(key)) document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
-  }
-  const warnings = [];
-  const trunc = truncatedOf(manifestOf(newDoc));
-  if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
-  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
-  return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
-}
 function diffTokens(oldDoc, newDoc) {
   const idOf = (v) => typeof v.key === "string" && v.key ? "k:" + v.key : "n:" + JSON.stringify([v.collection || "", v.name]);
   const keyed = (doc) => new Map((doc.variables || []).map((v) => [idOf(v), v]));

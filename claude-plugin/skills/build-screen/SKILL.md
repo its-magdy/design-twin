@@ -128,7 +128,8 @@ Work the steps in order and track them; each ends on what it names.
    - **Components**: every visible instance → a mapped component (`verdict:"reused"`), a native platform control (per the
      profile), or `verdict:"new"`. Check by structure, not name — a new component for something the codebase has is a
      bug. **Before reusing a shared component or shell across frames, compare every use** — size, variant, strokes,
-     which children exist — and make each difference a prop, never a copy of the first frame's.
+     which children exist — and make each difference a prop, never a copy of the first frame's. A component set's
+     variants: `get-component.js --diff` gives each one's delta from the default (`references/export-layout.md`).
    - **Layout tree**: stacks, grids and native containers, each axis sized per the card above; system chrome drawn in
      the frame (status bar, home indicator, keyboard) becomes insets, never views.
    - **States**: the designed states per control and screen data states (loading/empty/error); an undesigned one comes
@@ -201,7 +202,9 @@ Work the steps in order and track them; each ends on what it names.
 ## Several screens, and the verifier
 
 Each layer's node JSON is large, and loading five into one context degrades all five. For more than one screen,
-scaffold shared navigation and tokens, then **delegate one layer per `designtwin:screen-builder` agent**: give it the
+scaffold shared navigation and tokens — map it first with `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/flow-map.js" design/export --md`
+(flow starts, every screen's inbound/outbound links and overlays, unexported destinations, unreached screens; JSON
+without `--md`) — then **delegate one layer per `designtwin:screen-builder` agent**: give it the
 layer name/id and the shared files to reuse. A shared shell or component has one owner; every frame that uses it is
 still compared. When the builders have returned, run `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/verify-build.js" --status` and report each plan's computed
 status — not the one a builder expected.

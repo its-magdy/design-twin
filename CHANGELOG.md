@@ -9,6 +9,14 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- Two offline reads of an export on disk. `get-component --diff` (MCP: `design_get_component` with `diff: true`)
+  shows how a component set's variants differ from its default variant: only the changed fields per layer, layers
+  matched by name, plus which property value changes what (`State=Hover` → `fills` on `Background`). The new
+  `flow-map` script maps the app's screen flow from the prototype links: flow starts, each screen's inbound and
+  outbound links and overlays, destinations that were never exported, and exported screens no flow reaches. (#245)
+
 ### Fixed
 
 - The README's demo loop (`assets/demo.gif`) shows the current flow: `extract` pulls the frame, `audit-design` reviews
