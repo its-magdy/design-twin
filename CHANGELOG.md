@@ -12,7 +12,8 @@ list of merged PRs.
 ### Fixed
 
 - The README's demo loop (`assets/demo.gif`) shows the current flow: `extract` pulls the frame, `audit-design` reviews
-  it from disk, and `build-screen` and `verify` take the screen name. It also shows the plugin window as it is now.
+  it from disk, `build-screen` and `verify` take the screen name, and the fix comes between two `verify` runs (verify
+  itself never changes code). It also shows the plugin window as it is now.
 
 ## [0.2.2] - 2026-12-19
 
