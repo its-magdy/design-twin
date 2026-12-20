@@ -136,22 +136,41 @@ const broken = flowMap(root);
 check("[flow-map] an unreadable screen file is a warning naming it; the rest still maps",
   broken.warnings.length === 1 && broken.warnings[0]?.includes("Details") === true && broken.summary.edges === 5);
 
-// A link to a frame NESTED inside an exported layer — a frame inside a SECTION (a walk files the section as one layer;
-// Figma refuses a navigate to a frame nested in a frame): exported, the edge names the layer that holds it, and the
-// graph (inbound, reachability, the mermaid edge) joins at that layer — not a "destination not exported".
+// A SECTION holds screens: a walk files the section as ONE layer, but each frame directly inside it (nested sections
+// included) is a screen of its own — a link between two of them is an edge, not a self-loop on the section. A loose
+// text in a section is no screen. A link to a node NESTED inside a screen (here a frame inside a section's frame) is
+// exported and joins at the screen that holds it (`inScreen`). Live: Figma refuses a navigate to a frame nested in a
+// frame ("Reaction at index 0 was invalid"), so a screen's own nested frames are rarely targets — but the data allows it.
 const nested = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-nested-"));
 writeExport(nested, { scope: "page", page: "App", flows: [{ ...PAGE, nodeId: "20:2", name: "Start" }] }, [
-  { id: "20:1", type: "SECTION", name: "Feed", children: [{ id: "20:11", type: "FRAME", name: "Comments", children: [{ id: "20:111", type: "TEXT", name: "Title", text: "Comments" }] }] },
-  frame("20:2", "Post", [{ id: "20:21", type: "INSTANCE", name: "Reply", reactions: click(go("navigate", "20:11", "Comments")) }]),
+  frame("20:2", "Post", [
+    { id: "20:21", type: "INSTANCE", name: "Reply", reactions: click(go("navigate", "20:11", "Comments")) },
+    { id: "20:22", type: "INSTANCE", name: "Quote", reactions: click(go("navigate", "20:121", "Box")) },
+  ]),
+  { id: "20:1", type: "SECTION", name: "Feed", children: [
+    frame("20:11", "Comments", [{ id: "20:111", type: "INSTANCE", name: "Next", reactions: click(go("navigate", "20:12", "Thread")) }]),
+    { id: "20:13", type: "TEXT", name: "Note", text: "Draft" },
+    { id: "20:3", type: "SECTION", name: "Inner", children: [frame("20:12", "Thread", [{ id: "20:121", type: "FRAME", name: "Box" }])] },
+  ] },
 ]);
 const nm = flowMap(nested);
-const reply = must(nm.screens.find((s) => s.id === "20:2"), "Post").outbound[0];
+const nscreen = (id: string) => must(nm.screens.find((s) => s.id === id), `screen ${id}`);
+check("[flow-map] a section's frames are screens (nested sections too); the section and a loose text in it are not",
+  JSON.stringify(nm.screens.map((s) => s.id)) === JSON.stringify(["20:2", "20:11", "20:12"]) && nm.summary.screens === 3);
+check("[flow-map] a screen inside a section carries the section's file and page",
+  nscreen("20:12").file === "pages/App/Feed__20_1.json" && nscreen("20:12").pageId === "1:1" && nscreen("20:12").exported);
+const [reply, quote] = nscreen("20:2").outbound;
+check("[flow-map] a link to a frame in a section is an exported edge to that screen (no inScreen)",
+  reply?.to === "20:11" && reply.exported === true && reply.inScreen === undefined && nm.notExported.length === 0);
+check("[flow-map] a link between two frames of a section is an edge between them",
+  JSON.stringify(nscreen("20:11").outbound.map((l) => [l.to, l.exported, l.inScreen ?? null])) === JSON.stringify([["20:12", true, null]]));
 check("[flow-map] a nested destination is exported, with the screen that holds it (inScreen)",
-  reply?.to === "20:11" && reply.exported === true && reply.inScreen === "20:1" && nm.notExported.length === 0);
-check("[flow-map] the holding screen gets the inbound edge; no node is made for the nested frame; it counts as reached",
-  must(nm.screens.find((s) => s.id === "20:1"), "Feed").inbound.map((i) => i.from).join() === "20:2" && !nm.screens.some((s) => s.id === "20:11")
-  && nm.unreached.length === 0 && nm.summary.screens === 2);
-check("[flow-map --md] the mermaid edge joins at the holding screen", /s2 -->\|navigate\| s1/.test(flowMarkdown(nm)));
+  quote?.to === "20:121" && quote.exported === true && quote.inScreen === "20:12");
+check("[flow-map] the holding screen gets the inbound edges; no node is made for the nested frame; all are reached",
+  nscreen("20:12").inbound.map((i) => i.from).join() === "20:2,20:11" && !nm.screens.some((s) => s.id === "20:121")
+  && nm.unreached.length === 0 && JSON.stringify(nm.deadEnds) === JSON.stringify(["20:12"]));
+check("[flow-map --md] mermaid edges join the section's screens, and the nested link at its holding screen",
+  /s1 -->\|navigate\| s2/.test(flowMarkdown(nm)) && /s1 -->\|navigate\| s3/.test(flowMarkdown(nm)) && /s2 -->\|navigate\| s3/.test(flowMarkdown(nm)));
 
 // A component set and a component sitting beside the screens on the walked page: listed, never called unreached or a
 // dead end (they are not screens). A plain frame nothing reaches still is.
@@ -174,8 +193,9 @@ const ix = JSON.parse(fs.readFileSync(indexFile, "utf8")) as { layers: Array<{ i
 for (const l of ix.layers) if (l.id === "20:2") l.file = "../outside.json";
 fs.writeFileSync(indexFile, JSON.stringify(ix));
 const escaped = flowMap(nested);
-check("[flow-map] an index row whose file does not resolve is a warning naming the screen; its reactions are missing",
-  escaped.warnings.length === 1 && /screen 'Post' \(20:2\)/.test(escaped.warnings[0] ?? "") && /does not resolve inside the export/.test(escaped.warnings[0] ?? "") && escaped.summary.edges === 0);
+check("[flow-map] an index row whose file does not resolve is a warning naming the screen; its reactions are missing (the section's link stays)",
+  escaped.warnings.length === 1 && /screen 'Post' \(20:2\)/.test(escaped.warnings[0] ?? "") && /does not resolve inside the export/.test(escaped.warnings[0] ?? "") && escaped.summary.edges === 1
+  && escaped.screens.some((s) => s.id === "20:2" && s.exported && !s.outbound.length));
 
 // Two page walks in a row (--page Home, then --page Settings): the second REPLACES the root index, flows and all. Each
 // page index keeps its own page's flows, so both walks' flow starts are known and nothing is falsely unreached.

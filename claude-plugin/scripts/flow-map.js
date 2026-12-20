@@ -723,6 +723,8 @@ ${usage}`);
 // design-to-code/flow-map.ts
 import { parseArgs as parseArgs2 } from "node:util";
 var EDGE_NAVIGATIONS = /* @__PURE__ */ new Set(["navigate", "swap", "overlay"]);
+var SECTION_SCREEN_TYPES = /* @__PURE__ */ new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE", "GROUP"]);
+var COMPONENT_TYPES = /* @__PURE__ */ new Set(["COMPONENT", "COMPONENT_SET"]);
 function actionsOf(node, hidden, out) {
   const visit = (a, trigger, conditional) => {
     if (!a || typeof a !== "object") return;
@@ -761,28 +763,54 @@ function flowMap(root) {
     screens.set(id, s);
     return s;
   };
-  for (const row of index.rows) if (!screens.has(row.id)) newScreen(row.id, row.name, true, row);
   const edges = [];
   const holder = /* @__PURE__ */ new Map();
+  const inSection = /* @__PURE__ */ new Map();
+  const typeOf = /* @__PURE__ */ new Map();
   for (const row of index.rows) {
-    const from = screens.get(row.id);
-    if (!from) continue;
+    if (screens.has(row.id) || inSection.has(row.id)) continue;
     const file = index.fileOf(row);
+    const read = file === null ? null : readJson(file, isScreenDoc);
+    const roots = read && "doc" in read ? screenRoots(read.doc) : [];
+    const units = [];
+    const open = (n) => {
+      if (n.type === "SECTION") {
+        for (const c of Array.isArray(n.children) ? n.children : []) open(c);
+        return;
+      }
+      if (SECTION_SCREEN_TYPES.has(String(n.type))) units.push({ node: n, id: String(n.id), name: n.name });
+    };
+    const sectionRow = row.type === "SECTION" || !row.type && roots.length === 1 && roots[0]?.type === "SECTION";
+    if (sectionRow && roots.length) for (const r of roots) open(r);
+    else units.push({ node: null, id: row.id, name: row.name });
+    for (const u of units) {
+      if (screens.has(u.id)) continue;
+      newScreen(u.id, u.name, true, row);
+      if (u.node) inSection.set(u.id, row);
+      const t = u.node ? u.node.type : row.type;
+      if (t) typeOf.set(u.id, String(t));
+    }
     if (file === null) {
       warnings.push(`screen '${row.name}' (${row.id}): its index row's file ${JSON.stringify(row.file ?? null)} does not resolve inside the export \u2014 its reactions are not in the map`);
       continue;
     }
-    const read = readJson(file, isScreenDoc);
-    if (!("doc" in read)) {
-      warnings.push(`${row.file}: ${read.error} \u2014 its reactions are not in the map`);
+    if (!read || !("doc" in read)) {
+      warnings.push(`${row.file}: ${read ? read.error : "unreadable"} \u2014 its reactions are not in the map`);
       continue;
     }
-    const found = [];
-    walkNodes(screenRoots(read.doc), (n, ctx) => {
-      const id = String(n.id);
-      if (id !== row.id && !holder.has(id)) holder.set(id, row.id);
-      actionsOf(n, ctx.hidden, found);
-    });
+    for (const u of units) {
+      const from = screens.get(u.id);
+      if (!from) continue;
+      const found = [];
+      walkNodes(u.node ? [u.node] : roots, (n, ctx) => {
+        const id = String(n.id);
+        if (id !== u.id && !holder.has(id)) holder.set(id, u.id);
+        actionsOf(n, ctx.hidden, found);
+      });
+      collect(from, found);
+    }
+  }
+  function collect(from, found) {
     for (const f of found) {
       const a = f.action;
       if (a.type === "back") {
@@ -817,7 +845,7 @@ function flowMap(root) {
     }
   }
   const where = (id) => {
-    if (index.isExported(id)) return { exported: true };
+    if (inSection.has(id) || index.isExported(id) && screens.has(id)) return { exported: true };
     const inScreen = holder.get(id);
     return inScreen === void 0 ? { exported: false } : { exported: true, inScreen };
   };
@@ -864,9 +892,9 @@ function flowMap(root) {
     warnings.push(`the prototype flows of page(s) ${pages} are not in the export (a later walk replaced the root index's flows, or only single-screen pulls filed the page) \u2014 their screens are left out of \`unreached\`; re-walk those pages (--page, or --all-pages) to map their flow starts`);
   }
   const flowsUnknown = new Set(index.rows.filter((r) => !index.flowsKnown(r)).map((r) => r.id));
-  const parts = new Set(index.rows.filter((r) => r.type === "COMPONENT_SET" || r.type === "COMPONENT").map((r) => r.id));
-  const screensOnly = exported.filter((s) => !parts.has(s.id));
-  const unreached = index.flows.length ? screensOnly.filter((s) => !reached.has(s.id) && !flowsUnknown.has(s.id)).map((s) => s.id) : [];
+  const unknownFlows = (id) => flowsUnknown.has(inSection.get(id)?.id ?? id);
+  const screensOnly = exported.filter((s) => !COMPONENT_TYPES.has(typeOf.get(s.id) ?? ""));
+  const unreached = index.flows.length ? screensOnly.filter((s) => !reached.has(s.id) && !unknownFlows(s.id)).map((s) => s.id) : [];
   const deadEnds = screensOnly.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
   const notExported = all.filter((s) => !s.exported && s.inbound.length).map((s) => ({ id: s.id, ...s.name !== s.id ? { name: s.name } : {}, referencedBy: [...new Set(s.inbound.map((i) => i.from))] }));
   return {

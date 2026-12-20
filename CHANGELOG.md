@@ -16,6 +16,7 @@ list of merged PRs.
   matched by name, plus which property value changes what (`State=Hover` → `fills` on `Background`). The new
   `flow-map` script maps the app's screen flow from the prototype links: flow starts, each screen's inbound and
   outbound links and overlays, destinations that were never exported, and exported screens no flow reaches. Each
+  frame inside a section counts as its own screen, and a component set on the page is never called unreached. Each
   page's `index.json` now keeps that page's flow starts (`flows`), so a later `--page` walk no longer drops an
   earlier walk's. (#245)
 
