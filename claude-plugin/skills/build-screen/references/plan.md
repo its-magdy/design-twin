@@ -204,8 +204,9 @@ Rules while building:
   `<svg>`/`<path>`, no icon of your own, no placeholder — the only exception is a node carrying `geometry` (export
   failed; its paths are provided; a graphic with `assetSkipped:"hidden"` — hidden itself or under a hidden
   ancestor — has no file unless
-  `assetFrom` names a visible twin whose file it reuses). An asset that has `sourceTransform` is already rotated
-  or flipped in the file — apply no rotation or flip of your own. Reuse a project icon only if the glyph clearly matches. Size every
+  `assetFrom` names a visible twin whose file it reuses). An asset that has `sourceTransform` is already rotated,
+  flipped or 3D-posed in the file — apply none of it again (a renderer without `foreignObject` support: see
+  `sourceTransform` in `ir-fields.md`). Reuse a project icon only if the glyph clearly matches. Size every
   icon explicitly (square container, both dimensions set).
   Of the exported files, import only those listed in THIS screen's `.assets.json`; another screen's file is that screen's art, never a substitute.
 

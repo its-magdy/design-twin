@@ -290,6 +290,8 @@ Read these before writing ANY script against an export JSON (field names guessed
     <perspective>px` on that container (a negative value = no perspective; `0` and values below `1` render as
     `1px`; `visible:false` = perspective switched off) and `transform-style: preserve-3d` when `preserve3d` is true (`flat` when false). With `preserve3d:true`
     Figma draws that container without its own opacity, blend mode, effects or clipping.
+  - On an `asset` leaf, `transform3d` and `transformOrigin` sit under `sourceTransform` instead: the file
+    already draws the pose (see `sourceTransform` under *Images and vectors*).
   - These are separate from the 2D `rotation` above. Animated 3D values (`TRANSFORM_3D_*`,
     `SCENE_3D_PERSPECTIVE` tracks) live under `motion` — see `motion.md`. Figma's typings: 3D transform tracks
     require a `FIXED_ORDER` transform (`transform3d.type: "fixed_order"`).
@@ -366,8 +368,12 @@ Undesigned states use the audit's default (derived from tokens) and are reported
 - **`motion`** (opt-in `--motion`) — keyframe timelines/animations; map to the stack's keyframe API.
   `timelines[] {id, duration}`; `manualTracks` (manually keyframed fields, each `{base, keyframes[{t, value,
   easing}]}`) and `animations` (timeline-animated fields, each `{base, duration, tracks[{op?, keyframes}]}`, `op`
-  `offset`/`scale`; `op` absent = `SET`, keyframe values are the property's value) are keyed by Figma's field name (`TRANSLATION_X`, `OPACITY`, …), plus `fills` / `strokes` /
-  `effects` keyed by paint or effect index. A
+  `offset`/`scale`) are keyed by Figma's field name (`TRANSLATION_X`, `OPACITY`, …), plus `fills` / `strokes` /
+  `effects` keyed by paint or effect index. Measured live: with `op` absent, keyframe values are the property's
+  absolute value; `op: "offset"` keyframes are deltas added to `base` (the node's static value), ending at `0` =
+  the rest pose; `op: "scale"` keyframes multiply `base`. A `manualTracks` keyframe is absolute too, but its `base`
+  is not the static value (`0` under a static `rotation: 30`), so read the static pose from the node's own field or
+  `animations[FIELD].base`. See `motion.md`. A
   `styles[]` row is an applied animation style: `{id, name, styleId, description, duration, timelineOffset, props}`,
   `duration` and `timelineOffset` in SECONDS (`timelineOffset` absent = 0; `description` only when the style has
   one). One with `custom: true` is a custom animation style:
@@ -393,8 +399,13 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   is gone. No `asset` and no `assetFrom` means no file — don't draw one. A pulled ROOT that is hidden itself or under a hidden
   ancestor gets a pull warning: every graphic in it is `"hidden"` and its reference PNG may be blank.
 - **`sourceTransform`** — on an `asset` leaf: the file already has that rotation/flip drawn into it. Never
-  rotate or flip the file again. A bare `rotation`/`flipped` still applies on a `geometry` leaf (and on
-  non-asset nodes).
+  rotate or flip the file again. The same holds for the 3D pose, `sourceTransform.transform3d` + its pivot
+  `sourceTransform.transformOrigin` (measured live): the SVG is sized to the posed bounds and wraps the FLAT
+  artwork in a `<foreignObject>` carrying the CSS 3D transform. On the web, use the file as is and never apply
+  `sourceTransform` again. With a renderer without `foreignObject` support (many native SVG importers), the
+  file's path is the flat artwork: draw it and apply `sourceTransform.transform3d` / `transformOrigin` yourself
+  (or use a PNG export of the node). A bare `rotation`/`flipped` still applies on a `geometry` leaf (and on
+  non-asset nodes), and so do bare `transform3d` / `transformOrigin`.
 - **`layout` is absent on asset, `geometry` and `assetSkipped` leaves** — the inset is already in the file
   (or the paths), so there is no padding/gap to rebuild. Size the icon box from `box.w`/`box.h`.
 - **`exportSettings[]`** `{format, suffix, constraint}` — the designer's own export presets (formats,

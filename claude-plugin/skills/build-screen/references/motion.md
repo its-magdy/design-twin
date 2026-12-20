@@ -18,7 +18,7 @@ these fields.
 | `overlay` on the destination frame | the sheet/modal's position, scrim, close-on-outside-click | profile |
 | `flows[]` (top level) | the prototype's entry points: candidate routes, not animation | — |
 | `motion.timelines[] {id, duration}` (`--motion` only) | one keyframe timeline per entry, `duration` in seconds | profile **Motion** |
-| `motion.manualTracks[FIELD] {base, keyframes[{t, value, easing}]}` | a keyframed property: `t` is the timeline position in **seconds**, `value` the field's value there, `easing` that keyframe's curve | profile **Motion** |
+| `motion.manualTracks[FIELD] {base, keyframes[{t, value, easing}]}` | a keyframed property: `t` is the timeline position in **seconds**, `value` the field's absolute value there, `easing` that keyframe's curve; `base` is not the static value (rule 3) | profile **Motion** |
 | `motion.animations[FIELD] {base, duration, tracks[{op?, keyframes}]}` | a timeline-animated property; each track's `op` says how its keyframes combine with `base` (below) | profile **Motion** |
 | `motion.styles[]` | an applied animation style (`name`, `duration`, `timelineOffset`, `props`): reuse the project's matching preset if it has one | profile **Motion** |
 | `transformOrigin` / `transform3d` / `scene3d` | the static pivot, 3D pose and perspective the animation starts from (CSS `transform-origin`, `transform`, `perspective`, `transform-style`) | `ir-fields.md` |
@@ -42,17 +42,21 @@ effect index.
 2. **`transformOrigin` is per element.** Set it on every node that has one, nested scalers included; a child does
    not inherit its parent's. **Absent = 50% 50% (Figma's default, the centre)** — never top-left, even on stacks
    whose default pivot is top-left (set it explicitly there). Figma calls it the origin of the node's 3D
-   transform; for a 2D `ROTATION` / `SCALE_*` track, check the pivot against the `.png`.
-3. **Animate the offset over the base; never apply a rotation twice.** A track's `base` is the property's resting
-   value. With no `op`, keyframe values are the property's value (`SET`). `op: "offset"` / `op: "scale"` are
-   Figma's `OFFSET` / `SCALE` keyframe operations. Figma's typings only name them (`'SET' | 'OFFSET' | 'SCALE'`);
-   the likely reading, **unverified** until a live check, is that offset keyframes are added to `base` and scale
-   keyframes multiply it, so confirm one against the `.png` before relying on it.
-   When a node has a static `rotation` (or `transform3d`) AND a `ROTATION` (or `TRANSFORM_3D_ROTATION_*`) track,
-   the static value is the resting pose the track starts from (compare it with `base`). Keep the static transform
-   and animate only the offset on top of it — `keyframe value − base` for a plain track, the keyframes as they are
-   for an `offset` track — or drop the static one and animate absolute values. One or the other, never both, or the
-   node turns twice as far.
+   transform; for a 2D `ROTATION` / `SCALE_*` track, check the pivot against the `.png`. On an `asset` leaf it
+   sits under `sourceTransform.transformOrigin` (the file already draws the pose) and is still the pivot of that
+   leaf's own tracks.
+3. **Animate the offset over the base; never apply a rotation twice.** How keyframes combine with the static pose
+   (measured live): with **no `op`** (every `manualTracks` entry, and `animations` tracks without one) a keyframe
+   is the property's **absolute** value; with **`op: "offset"`** it is a delta added to `base`, the node's static
+   value, and ends at `0` = the rest pose (`TRANSLATION_X` `-200` → `0` slides in from 200 px left); with
+   **`op: "scale"`** it multiplies `base` (`1.2` → `1`). **A `manualTracks[FIELD].base` is not the static
+   value** (it read `0` under a static `rotation: 30`): read the static pose from the node's own field
+   (`rotation`, `transform3d`, `x`, …) or from `animations[FIELD].base`.
+   When a node has a static `rotation` (or `transform3d`) AND a `ROTATION` (or `TRANSFORM_3D_ROTATION_*`) track:
+   a track with no `op` is absolute, so build `rotate(keyframe)` (through the profile's sign rule) in place of the
+   static rotation, never `static rotation + keyframe`; an `offset` track adds to the static value, so keep the
+   static transform and animate the keyframes on top of it. One or the other, never both, or the node turns twice
+   as far.
 4. **Keep layout and motion transforms apart.** A transform that positions the element (centring, the static
    `rotation`/`flipped`, the `transform3d` pose) goes on a wrapper; the animated transform goes on the inner
    element. Otherwise the animation overwrites the layout transform (CSS `transform` is one property) and the

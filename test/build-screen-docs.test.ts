@@ -575,6 +575,12 @@ console.log("build-screen docs (assets):");
   const ck = flat(read("claude-plugin/skills/audit-design/references/checklist.md"));
   check("ir-fields: a hidden graphic pointed at its visible twin's file still keeps hidden:true (still conditional UI)", /`assetFrom`\*\* = the twin's node id; the node keeps `hidden:true`/.test(irf));
   check("ir-fields: sourceTransform is already drawn into the asset file — never rotate/flip again", /`sourceTransform`.{0,200}drawn into it\. Never rotate or flip/.test(irf) && /bare `rotation`\/`flipped` still applies on a `geometry` leaf/.test(irf));
+  check("ir-fields (measured live): an asset leaf's 3D pose is under sourceTransform; the SVG wraps the flat artwork in a foreignObject; web uses the file as is, a renderer without foreignObject applies transform3d itself",
+    /`sourceTransform\.transform3d` \+ its pivot `sourceTransform\.transformOrigin` \(measured live\)/.test(irf) &&
+    /wraps the FLAT artwork in a `<foreignObject>` carrying the CSS 3D transform/.test(irf) &&
+    /On the web, use the file as is and never apply `sourceTransform` again/.test(irf) &&
+    /draw it and apply `sourceTransform\.transform3d` \/ `transformOrigin` yourself/.test(irf) &&
+    /On an `asset` leaf, `transform3d` and `transformOrigin` sit under `sourceTransform` instead/.test(irf));
   check("ir-fields: layout is absent on asset/geometry/assetSkipped leaves", /`layout` is absent on asset, `geometry` and `assetSkipped` leaves/.test(irf));
   check("extract manifest table: assetsHidden + hiddenNodes, and any geometry fallback warns", /\| `assetsHidden` \|/.test(ext) && /\| `hiddenNodes` \|/.test(ext) && /any fallback warns and names them/.test(ext));
   check("export-layout: .assets.json row fields and 'search owner/name, not file names'", ["name", "owner", "context", "usedBy", "usedByCount", "hiddenUses", "reuseKey", "componentKey", "paintOverrides"].every((k) => exl.includes("`" + k + "`")) && /[Ss]earch `owner`\/`name`, not file names/.test(exl));
@@ -617,9 +623,17 @@ console.log("build-screen docs (assets):");
   check("motion card: values verbatim, per-element origin (absent = centre), offset over base with no double rotation, layout transform on a wrapper",
     /\*\*Values verbatim, rotation sign excepted\.\*\*/.test(mot) && /\*\*`transformOrigin` is per element\.\*\*/.test(mot) && /\*\*Absent = 50% 50% \(Figma's default, the centre\)\*\* — never top-left/.test(mot) &&
     /never apply a rotation twice/.test(mot) && /One or the other, never both/.test(mot) && /\*\*Keep layout and motion transforms apart\.\*\*/.test(mot));
-  check("motion card: op offset/scale are Figma's OFFSET/SCALE, only named by the typings — the reading is marked unverified and confirmed against the .png",
-    /Figma's typings only name them \(`'SET' \| 'OFFSET' \| 'SCALE'`\)/.test(mot) && /the likely reading, \*\*unverified\*\* until a live check/.test(mot) &&
-    /confirm one against the `\.png`/.test(mot));
+  check("motion card (measured live): no op = absolute, offset = delta on base ending at 0, scale multiplies base; manualTracks base is not the static value",
+    /with \*\*no `op`\*\* \(every `manualTracks` entry, and `animations` tracks without one\) a keyframe is the property's \*\*absolute\*\* value/.test(mot) &&
+    /\*\*`op: "offset"`\*\* it is a delta added to `base`, the node's static value, and ends at `0` = the rest pose/.test(mot) &&
+    /\*\*`op: "scale"`\*\* it multiplies `base`/.test(mot) &&
+    /\*\*A `manualTracks\[FIELD\]\.base` is not the static value\*\* \(it read `0` under a static `rotation: 30`\)/.test(mot) &&
+    !/\*\*unverified\*\* until a live check/.test(mot));
+  check("motion card: an absolute rotation track is rotate(keyframe), never static rotation + keyframe; an offset track adds to the static value",
+    /build `rotate\(keyframe\)` \(through the profile's sign rule\) in place of the static rotation, never `static rotation \+ keyframe`/.test(mot) &&
+    /an `offset` track adds to the static value/.test(mot));
+  check("motion card: on an asset leaf the pivot sits under sourceTransform.transformOrigin",
+    /On an `asset` leaf it sits under `sourceTransform\.transformOrigin`/.test(mot));
   check("motion card: a 2D ROTATION track goes through the profile's rotation sign; TRANSFORM_3D_ROTATION_* are CSS-sense degrees per the typings",
     /\*\*A 2D `ROTATION` track's `base` and keyframe values go through your profile's rotation-sign rule, like the static `rotation`\*\*/.test(mot) &&
     /`TRANSFORM_3D_ROTATION_X`\/`_Y`\/`_Z` are not negated: Figma's typings say they "use degrees, matching Transform3d", whose rotations are "equivalent to CSS `rotateX\(\)`"/.test(mot));
@@ -629,7 +643,8 @@ console.log("build-screen docs (assets):");
   check("motion card: the wrapper and the inner element share the node's transformOrigin",
     /\*\*Every element that carries a transform from that node gets the node's `transformOrigin`\*\* \(absent = the centre\): the wrapper and the inner element both/.test(mot));
   check("ir-fields: animations tracks op? (absent = SET), perspective below 1 renders as 1px, 3D tracks need a FIXED_ORDER transform",
-    /tracks\[\{op\?, keyframes\}\]/.test(irf) && /`op` absent = `SET`/.test(irf) && /`0` and values below `1` render as `1px`/.test(irf) &&
+    /tracks\[\{op\?, keyframes\}\]/.test(irf) && /with `op` absent, keyframe values are the property's absolute value; `op: "offset"` keyframes are deltas added to `base`/.test(irf) &&
+    /A `manualTracks` keyframe is absolute too, but its `base` is not the static value/.test(irf) && /`0` and values below `1` render as `1px`/.test(irf) &&
     /3D transform tracks require a `FIXED_ORDER` transform/.test(irf));
   check("motion card: no fabricated motion, factor repeats, reduced motion, one end to end first, exact instance id first, the project's motion library, re-pull with --motion",
     /\*\*Don't fabricate motion\.\*\*/.test(mot) && /\*\*Factor repeated motion\.\*\*/.test(mot) && /\*\*Reduced motion\.\*\*/.test(mot) &&
