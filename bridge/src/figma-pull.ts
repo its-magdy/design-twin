@@ -51,7 +51,7 @@ import type { Cmd, Commands, ListChildrenReply, ListLibrariesReply, ListPagesRep
 // normalisation is replace(/-/g, ":") — a pasted design URL would work through the MCP twin
 // (figma_list_children calls parseNodeId) and fail here. Same input, same answer, one parser.
 import { toNodeId } from "./node-id.ts";
-import { summarizeChanges } from "./change-feed.ts";
+import { changesView } from "./change-feed.ts";
 // write-out.ts is the ONE writer, shared with the MCP export tools' writeToDisk path — so a file
 // pulled through the CLI and the same file pulled through MCP land in the same layout, by
 // construction rather than by two implementations agreeing. The `log` argument is what differs:
@@ -993,12 +993,12 @@ async function whoamiCmd({ route, send, finish }: Session): Promise<void> {
 }
 
 // The live change feed (figma-plugin/src/change-feed.ts): the plugin's records after --since, with their summary
-// (change-feed.ts summarizeChanges), as JSON on stdout. Prints, never writes outDir, like the index commands.
+// (change-feed.ts changesView), as JSON on stdout. Prints, never writes outDir, like the index commands.
 async function changesCmd({ send, finish }: Session, since: number | undefined, timeoutMs: number): Promise<void> {
   const { reply: r } = await send("getChanges", ifDefined("since", since), timeoutMs);
-  const summary = summarizeChanges(r.changes);
-  console.log(JSON.stringify({ cursor: r.cursor, dropped: r.dropped, watching: r.watching, summary, changes: r.changes }, null, 2));
-  const s = summary;
+  const view = changesView(r);
+  console.log(JSON.stringify(view, null, 2));
+  const s = view.summary;
   console.error(`[dtwin] ${r.changes.length} record(s): ${s.created.length} created, ${s.changed.length} changed, ${s.deleted.length} deleted` +
     `, ${s.styles.created.length + s.styles.changed.length + s.styles.deleted.length} style(s); watching ${r.watching.pages.length} page(s) since ${r.watching.startedAt}.`);
   if (r.dropped) console.error("[dtwin] ! dropped: some changes were missed (the feed keeps the last 1000, or the plugin restarted) — re-pull what you depend on.");

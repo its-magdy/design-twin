@@ -400,14 +400,14 @@ export const VERB_ROWS = [
     help:
       "dtwin changes [--since <cursor>] [--client <file>]\n\n" +
       "  What changed in the open file since the plugin started, from the plugin's live change feed. Prints JSON to\n" +
-      "  stdout and writes nothing: { cursor, dropped, watching, summary, changes }.\n" +
+      "  stdout and writes nothing: { cursor, oldest, dropped, watching, summary, changes }.\n" +
       "    summary    per node: created / deleted / changed (with the properties) / transient (made and removed\n" +
       "               in the window), and the same for styles\n" +
       "    changes    the records themselves (seq, time, node or style, create/change/delete, id, name, page,\n" +
       "               parentId, properties, origin local|remote)\n\n" +
       "  The loop: keep `cursor`, pass it as --since next time. Re-pull a changed node with --node <id> (a created\n" +
       "  one: its parentId), or its page with --page. dropped:true means records were missed (the feed keeps the\n" +
-      "  last 1000, or the plugin restarted, which also changes watching.startedAt): re-pull what you depend on.\n\n" +
+      "  last 1000, or the cursor is from an earlier plugin session): re-pull what you depend on.\n\n" +
       "  Limits: only pages that have been the current page since the plugin started are watched (watching.pages),\n" +
       "  nothing before it started is known, a delete names only the removed top node (not its children, and not\n" +
       "  its own name), and a style is identified by the stable part of Figma's event id.\n\n" +

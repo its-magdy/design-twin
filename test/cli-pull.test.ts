@@ -209,7 +209,7 @@ try {
     const j = json(r.stdout);
     const summary = j && typeof j.summary === "object" && j.summary !== null ? JSON.stringify(j.summary) : "";
     check("the command succeeds and sends getChanges {since: 3}", r.code === 0 && JSON.stringify(asked[0]) === JSON.stringify({ since: 3 }));
-    check("stdout: cursor, dropped, watching, summary, changes — and nothing else", !!j && Object.keys(j).join() === "cursor,dropped,watching,summary,changes" && j.cursor === 7 && j.dropped === false);
+    check("stdout: cursor, oldest, dropped, watching, summary, changes — and nothing else", !!j && Object.keys(j).join() === "cursor,oldest,dropped,watching,summary,changes" && j.cursor === 7 && j.dropped === false);
     check("the summary: created, changed with properties, deleted, the style", summary.includes('"created":[{"id":"7:1","name":"Banner"') && summary.includes('"changed":[{"id":"5:1"') && summary.includes('"properties":["fills"]')
       && summary.includes('"deleted":[{"id":"5:9"') && summary.includes('"styles":{"created":[],"changed":[{"id":"S:ab"'));
     check("the records are passed through", !!j && Array.isArray(j.changes) && j.changes.length === 4);

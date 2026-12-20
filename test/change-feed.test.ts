@@ -3,7 +3,7 @@
 // the measured event shapes) is test/harness/change-feed.ts.
 //   bun test/change-feed.test.ts
 import { check, report } from "./assert.ts";
-import { stableStyleId, summarizeChanges, type ChangeRecord } from "../bridge/src/change-feed.ts";
+import { CHANGE_FEED_CAP, changesView, fitChangesView, stableStyleId, summarizeChanges, type ChangeRecord } from "../bridge/src/change-feed.ts";
 
 let seq = 0;
 const at = "2026-12-20T00:00:00.000Z";
@@ -83,6 +83,29 @@ console.log("\nstyles:");
 {
   const s = summarizeChanges([node("change", "S:aa", { properties: ["fills"] }), style("change", "S:aa", { properties: ["paint"] })]);
   check("a node and a style with the same id stay apart", s.changed.length === 1 && s.styles.changed.length === 1);
+}
+
+console.log("\nthe size-limited view (an MCP reply is inlined; a full ring is ~375k chars):");
+{
+  const watching = { startedAt: at, pages: [{ page: "Page 1", pageId: "0:1" }] };
+  const recs: ChangeRecord[] = [];
+  for (let i = 0; i < CHANGE_FEED_CAP; i++) recs.push(node("change", "40:" + i, { name: "Layer " + i, nodeType: "FRAME", properties: ["fills", "relativeTransform", "x"] }));
+  const reply = { cursor: recs.length, oldest: 1, dropped: false, watching, changes: recs };
+  const full = changesView(reply);
+  check("the view: cursor, oldest, dropped, watching, summary, changes", Object.keys(full).join() === "cursor,oldest,dropped,watching,summary,changes" && full.summary.changed.length === CHANGE_FEED_CAP);
+  const within = (limit: number) => (v: unknown) => JSON.stringify(v).length <= limit;
+  check("a view that fits comes back as it is", fitChangesView(full, within(10_000_000)) === full);
+  const fullSize = JSON.stringify(full).length;
+  const summarySize = JSON.stringify(full.summary).length;
+  const lean = fitChangesView(full, within(summarySize + 2_000));
+  check("over the limit: the raw records go, the whole summary stays, the count says so, the cursor is kept",
+    lean.changes === undefined && lean.summary.changed.length === CHANGE_FEED_CAP && lean.omitted?.changes === CHANGE_FEED_CAP && lean.cursor === reply.cursor && fullSize > summarySize + 2_000);
+  const cut = fitChangesView(full, within(48_000));
+  check("over the limit even as a summary: the first entries of each list, the rest counted, and it fits",
+    JSON.stringify(cut).length <= 48_000 && cut.summary.changed.length > 0 && cut.summary.changed.length < CHANGE_FEED_CAP
+    && cut.omitted?.summary?.changed === CHANGE_FEED_CAP - cut.summary.changed.length && cut.summary.changed[0]?.id === "40:0" && typeof cut.note === "string");
+  const tiny = fitChangesView(full, within(10));
+  check("a limit nothing fits: empty lists with every entry counted (never a loop)", tiny.summary.changed.length === 0 && tiny.omitted?.summary?.changed === CHANGE_FEED_CAP);
 }
 
 report();

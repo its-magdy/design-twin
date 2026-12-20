@@ -40,8 +40,11 @@ export const cases: Case[] = [{
     ok("another page has none yet", w.events.pageHandlers(other) === 0);
     ok("stylechange and currentpagechange are registered once each", w.events.count("stylechange") === 1 && w.events.count("currentpagechange") === 1);
     ok("documentchange is not (it throws for a dynamic-page plugin)", w.events.count("documentchange") === 0);
+    const before = Date.now() * 1000;
     const r = await changes(w);
-    ok("an empty feed: cursor 0, oldest 1, nothing dropped", r.cursor === 0 && r.oldest === 1 && r.dropped === false && r.changes.length === 0);
+    ok("an empty feed: the cursor is the session's base (start ms × 1000), oldest one past it, nothing dropped",
+      Number.isSafeInteger(r.cursor) && r.cursor <= before && r.cursor > before - 60_000_000 && r.oldest === r.cursor + 1 && r.dropped === false && r.changes.length === 0);
+    ok("since 0 is the whole session, not an old cursor", (await changes(w, { since: 0 })).dropped === false);
     ok("watching: the start time and the current page", !isNaN(Date.parse(r.watching.startedAt)) && JSON.stringify(r.watching.pages) === JSON.stringify([{ page: "Home", pageId: "0:1" }]));
   },
 }, {
@@ -83,7 +86,8 @@ export const cases: Case[] = [{
     ok("a child add is one create, from a collaborator, with its parent", kidRec?.type === "create" && kidRec.origin === "remote" && kidRec.parentId === "20:142" && c.filter((x) => x.id === "20:143").length === 1);
     const del = c[c.length - 1];
     ok("a delete: id and node type, no name (it throws on a removed node)", del?.type === "delete" && del.id === "20:142" && del.nodeType === "FRAME" && del.name === undefined);
-    ok("seq grows by one per record and cursor is the last", c.every((x, i) => x.seq === i + 1) && r.cursor === c.length);
+    const b = r.cursor - c.length;
+    ok("seq grows by one per record from the session base and cursor is the last", c.every((x, i) => x.seq === b + i + 1));
     ok("every record has an ISO time", c.every((x) => !isNaN(Date.parse(x.at))));
   },
 }, {
@@ -95,7 +99,7 @@ export const cases: Case[] = [{
     for (let i = 0; i < 50; i++) w.events.nodeChanges(home, [nodeChanged(frame, ["relativeTransform", i % 2 ? "x" : "y"])]);
     const r = await changes(w);
     ok("fifty moves after the first are still one record", r.changes.length === 1 && r.changes[0]?.properties?.join() === "relativeTransform,x,y");
-    ok("…its seq moved to the end, so a cursor past the first sees it again", r.cursor === 51 && r.changes[0]?.seq === 51);
+    ok("…its seq moved to the end, so a cursor past the first sees it again", r.cursor === first.cursor + 50 && r.changes[0]?.seq === r.cursor);
     const since = await changes(w, { since: first.cursor });
     ok("since the first call: the folded record, nothing dropped", since.changes.length === 1 && since.dropped === false);
     const other: FakeNode = { type: "TEXT", name: "Title", id: "5:2", visible: true, parent: home };
@@ -114,27 +118,35 @@ export const cases: Case[] = [{
     w.events.nodeChanges(home, [nodeChanged(t, ["characters"])]);
     w.events.nodeChanges(home, [nodeChanged(frame, ["opacity"])]);
     const r = await changes(w, { since: one.cursor });
-    ok("since=cursor of the first call: the two after it", r.changes.map((x) => x.seq).join() === "2,3" && r.dropped === false);
+    ok("since=cursor of the first call: the two after it", r.changes.map((x) => x.seq - one.cursor).join() === "1,2" && r.dropped === false);
     const none = await changes(w, { since: r.cursor });
     ok("since=the newest cursor: nothing, nothing dropped", none.changes.length === 0 && none.dropped === false && none.cursor === r.cursor);
-    const ahead = await changes(w, { since: 500 });
-    ok("since past the cursor: dropped (the plugin restarted since that cursor)", ahead.dropped === true && ahead.changes.length === 0);
+    const ahead = await changes(w, { since: r.cursor + 500 });
+    ok("since past the cursor: dropped", ahead.dropped === true && ahead.changes.length === 0);
+    // A cursor kept from an EARLIER plugin session, however this session's count compares with it: dropped, with every
+    // record of this session (a session counting from 0 again let an old cursor match a new seq and read as caught up).
+    const oldSession = await changes(w, { since: 3 });
+    ok("a cursor from an earlier session (below this one's base): dropped, and this session's records all returned",
+      oldSession.dropped === true && oldSession.changes.length === 3);
+    const justBefore = await changes(w, { since: one.cursor - 2 });
+    ok("one below the session base: dropped too", justBefore.dropped === true);
     ok("a since that is not a whole number ≥ 0 is refused", (await refusal(w, { since: -1 })).includes("`since` is not a whole number") && (await refusal(w, { since: "3" })).includes("`since`"));
   },
 }, {
   name: "the ring keeps CHANGE_FEED_CAP records; a since older than what it kept is dropped",
   async run() {
     const { w, home } = file();
+    const b = (await changes(w)).cursor;
     const n = CHANGE_FEED_CAP + 25;
     for (let i = 1; i <= n; i++) w.events.nodeChanges(home, [nodeChanged({ type: "FRAME", name: "F" + i, id: "9:" + i, parent: home }, ["fills"])]);
     const all = await changes(w);
-    ok("the ring holds the cap", all.changes.length === CHANGE_FEED_CAP && all.cursor === n);
-    ok("oldest is the first record kept", all.oldest === 26 && all.changes[0]?.seq === 26);
+    ok("the ring holds the cap", all.changes.length === CHANGE_FEED_CAP && all.cursor === b + n);
+    ok("oldest is the first record kept", all.oldest === b + 26 && all.changes[0]?.seq === b + 26);
     ok("no since, with records evicted: dropped", all.dropped === true);
-    ok("since older than what was kept: dropped", (await changes(w, { since: 10 })).dropped === true);
-    const edge = await changes(w, { since: 25 });
+    ok("since older than what was kept: dropped", (await changes(w, { since: b + 10 })).dropped === true);
+    const edge = await changes(w, { since: b + 25 });
     ok("since = the last evicted seq: nothing missed", edge.dropped === false && edge.changes.length === CHANGE_FEED_CAP);
-    ok("since inside the ring: not dropped", (await changes(w, { since: 1000 })).dropped === false);
+    ok("since inside the ring: not dropped", (await changes(w, { since: b + 1000 })).dropped === false);
   },
 }, {
   name: "styles: the stable id before the comma, name/type/key while readable, a delete with id and origin only",

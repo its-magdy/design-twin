@@ -293,7 +293,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   prop drives a layer), instance `overrides` (direct `overriddenFields`, capped at 100), `detachedFrom`,
   `exposedInstances`. Every `INSTANCE` also emits `mainComponent {name,id,key,remote,setId,setKey,setName,
   variant}` beside the `component` name string, the join key back to `components.local.json` /
-  `components.library.json`.
+  `components.library.json`. An instance scaled with the K tool also carries `scaleFactor` (every value under it is
+  already multiplied by it).
 - **`--variant-visuals` (opt-in):** a `COMPONENT_SET` wrapper's own paint is Figma's selection chrome, not a
   design value, so the flag walks each set's variants and attaches `entry.variants[]` with each variant's real
   layout/fills/radius/tokens/css (through the node `serialize()`, injected as a parameter to avoid an import

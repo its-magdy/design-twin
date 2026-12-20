@@ -20,8 +20,8 @@ list of merged PRs.
   (with the properties) and deleted, and styles, from this client or a collaborator. `dtwin changes [--since <cursor>]`
   and the MCP tool `figma_get_changes` print a summary per node and style plus the records, and a cursor to pass back
   next time, so an agent re-pulls only what changed. `dropped: true` says changes were missed (the feed keeps the last
-  1000, or the plugin restarted). Only pages that have been open since the plugin started are watched, and a delete
-  names only the removed top node. (#245)
+  1000, or the plugin restarted since that cursor). Only pages that have been the current page since the plugin
+  started are watched, and a delete names only the removed top node. (#245)
 
 ### Fixed
 

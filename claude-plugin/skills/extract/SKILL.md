@@ -127,8 +127,8 @@ writeToDisk:true}` for one screen. `figma_export_full({page:[id]})` is for a who
 **Re-pulling after the designer edits? Ask what changed first.** `dtwin changes` (MCP: `figma_get_changes`) prints
 what changed since the plugin started — created / deleted / changed nodes (with the properties) and styles — and a
 `cursor`. Keep the cursor, pass it as `--since` (MCP: `since`) next time, and re-pull only the nodes or pages it
-names. On `dropped: true`, or for a page not in `watching.pages` (only pages that have been open since the plugin
-started are watched), re-pull as usual.
+names. On `dropped: true` (records missed, or the plugin restarted since that cursor), or for a page not in
+`watching.pages` (only pages that have been the current page since the plugin started are watched), re-pull as usual.
 
 Two narrower pulls worth knowing: `dtwin pull --design-system` gets tokens/styles/components with **no**
 page walk and no assets (~15–40 s on a real file; progress shows only for clients that send a progress

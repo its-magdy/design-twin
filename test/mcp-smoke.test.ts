@@ -708,9 +708,9 @@ void (async () => {
       const ch = parse(await client.callTool({ name: "figma_get_changes", arguments: { client: "Sample App", since: 1 } }));
       const sent = sentSince(before).filter((f) => isCmd(f, "getChanges"));
       const chSummary = rec(ch.summary);
-      ok("figma_get_changes {since: 1} sends getChanges {since: 1} and answers cursor, dropped, watching, summary, changes",
+      ok("figma_get_changes {since: 1} sends getChanges {since: 1} and answers cursor, oldest, dropped, watching, summary, changes",
         sent.length === 1 && JSON.stringify(sent[0]?.args ?? null) === JSON.stringify({ since: 1 })
-        && Object.keys(ch).join() === "cursor,dropped,watching,summary,changes" && ch.cursor === 3 && ch.dropped === false);
+        && Object.keys(ch).join() === "cursor,oldest,dropped,watching,summary,changes" && ch.cursor === 3 && ch.dropped === false);
       ok("…its summary: the changed node with its properties, the created one with its parent",
         JSON.stringify(chSummary.changed) === JSON.stringify([{ id: "9:1", name: "Sample", page: "Page", pageId: "0:1", properties: ["fills"] }])
         && JSON.stringify(chSummary.created) === JSON.stringify([{ id: "9:2", name: "Badge", page: "Page", pageId: "0:1", parentId: "9:1" }]));

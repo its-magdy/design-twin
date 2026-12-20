@@ -54,7 +54,7 @@ import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 import { planRead, readOptsFor } from "./read-plan.ts";
 import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScopeKind } from "./read-plan.ts";
 import { ifDefined } from "./json-util.ts";
-import { summarizeChanges } from "./change-feed.ts";
+import { changesView, fitChangesView } from "./change-feed.ts";
 import type { ReadOptNameFor } from "./read-opts.ts";
 import { parseNodeId, toNodeId } from "./node-id.ts";
 import { HEX_COLOR_RE, HEX_COLOR_HINT } from "./hex-color.ts";
@@ -492,7 +492,7 @@ registerTool(
   "figma_get_changes",
   {
     description:
-      "What changed in the open file since the plugin started (its live change feed), as {cursor, dropped, watching, summary, changes}. " +
+      "What changed in the open file since the plugin started (its live change feed), as {cursor, oldest, dropped, watching, summary, changes}. " +
       "`summary` lists nodes created / deleted / changed (with the properties) / transient, and the same for styles; `changes` are the records. " +
       "The loop: keep `cursor` and pass it as `since` next time; re-pull a changed node with figma_export_url (a created one: its parentId) or its page, " +
       "and on dropped:true (records missed: the feed keeps the last 1000, or the plugin restarted) re-pull what you depend on. " +
@@ -506,7 +506,9 @@ registerTool(
   },
   guarded(async (a, extra) => {
     const r = await ask("getChanges", ifDefined("since", a && a.since), { timeoutMs: TIMEOUTS.command, target: a && a.client, signal: callSignal(extra) });
-    return textResult({ cursor: r.cursor, dropped: r.dropped, watching: r.watching, summary: summarizeChanges(r.changes), changes: r.changes });
+    // A full ring is ~375k chars of records: over the inline cap, the summary (or its first entries) goes instead.
+    const limit = inlineLimitChars();
+    return textResult(fitChangesView(changesView(r), (v) => compactJsonWithin(v, limit) !== null));
   })
 );
 

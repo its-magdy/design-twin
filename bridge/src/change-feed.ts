@@ -178,3 +178,50 @@ export function summarizeChanges(changes: readonly ChangeRecord[]): ChangeSummar
   }
   return out;
 }
+
+/** What a front-end returns for one getChanges: the reply with its summary, `changes` kept only when it fits. */
+export interface ChangesView {
+  cursor: number;
+  oldest: number;
+  dropped: boolean;
+  watching: ChangesWatching;
+  summary: ChangeSummary;
+  changes?: ChangeRecord[];
+  /** set when `changes` (or part of `summary`) was left out to fit a size limit */
+  omitted?: { changes: number; summary?: { created: number; deleted: number; changed: number; styles: number } };
+  note?: string;
+}
+
+/** The front-end view of a reply: the summary always, the raw records when they fit. */
+export function changesView(r: ChangesReply): ChangesView {
+  return { cursor: r.cursor, oldest: r.oldest, dropped: r.dropped, watching: r.watching, summary: summarizeChanges(r.changes), changes: r.changes };
+}
+
+/**
+ * `view` shrunk until `fits` says yes, for a caller with a hard size limit (an MCP reply inlined into the context):
+ * first without the raw `changes` (the summary says everything a re-pull needs), then with the summary's lists cut to
+ * their first entries, halving until it fits. What was left out is counted in `omitted`; the cursor never changes, so
+ * the loop goes on. Returns `view` itself when it already fits.
+ */
+export function fitChangesView(view: ChangesView, fits: (v: ChangesView) => boolean): ChangesView {
+  if (fits(view)) return view;
+  const total = view.changes ? view.changes.length : 0;
+  const lean: ChangesView = { cursor: view.cursor, oldest: view.oldest, dropped: view.dropped, watching: view.watching, summary: view.summary,
+    omitted: { changes: total },
+    note: "the raw records are over the size limit: `summary` lists every node and style to re-pull (`dtwin changes` prints the records)" };
+  if (fits(lean)) return lean;
+  const s = view.summary;
+  const longest = Math.max(s.created.length, s.deleted.length, s.changed.length, s.styles.created.length + s.styles.changed.length + s.styles.deleted.length);
+  for (let keep = Math.floor(longest / 2); ; keep = Math.floor(keep / 2)) {
+    const cut: ChangeSummary = {
+      created: s.created.slice(0, keep), deleted: s.deleted.slice(0, keep), changed: s.changed.slice(0, keep), transient: s.transient,
+      styles: { created: s.styles.created.slice(0, keep), changed: s.styles.changed.slice(0, keep), deleted: s.styles.deleted.slice(0, keep), transient: s.styles.transient },
+    };
+    const styles = s.styles.created.length + s.styles.changed.length + s.styles.deleted.length;
+    const cutStyles = cut.styles.created.length + cut.styles.changed.length + cut.styles.deleted.length;
+    const out: ChangesView = { ...lean, summary: cut,
+      omitted: { changes: total, summary: { created: s.created.length - cut.created.length, deleted: s.deleted.length - cut.deleted.length, changed: s.changed.length - cut.changed.length, styles: styles - cutStyles } },
+      note: "over the size limit even as a summary: the first entries of each list are here, the rest counted in `omitted` — re-pull the pages in `watching.pages`, or read everything with `dtwin changes`" };
+    if (keep === 0 || fits(out)) return out;
+  }
+}

@@ -88,6 +88,8 @@ export const cases: Case[] = [{
     ok("no scaleFactor on the instance's children", (s.children || []).every((c) => c.scaleFactor === undefined));
     const plain = await api.serialize({ ...scaled, id: "9:2", scaleFactor: 1, children: [] }, 0, false);
     ok("scaleFactor 1 (a resize alone) is omitted", plain.scaleFactor === undefined && "scaleFactor" in plain === false);
+    const slight = await api.serialize({ ...scaled, id: "9:5", scaleFactor: 1.004, children: [] }, 0, false);
+    ok("a slight scale (1.004) is a scale, kept to 4 places — not rounded to 1 and dropped", slight.scaleFactor === 1.004);
     const odd = await api.serialize({ ...scaled, id: "9:3", scaleFactor: "2", children: [] }, 0, false);
     ok("a scaleFactor that is not a number is omitted", odd.scaleFactor === undefined);
     const frame = await api.serialize({ type: "FRAME", name: "F", id: "9:4", visible: true, scaleFactor: 2, children: [] }, 0, false);

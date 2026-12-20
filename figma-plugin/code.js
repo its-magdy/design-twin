@@ -113,15 +113,15 @@
     const layerFiles = [];
     const usedDirs = /* @__PURE__ */ new Set();
     const uniqueDir = (name) => {
-      const base = safe(name) || "page";
-      if (!usedDirs.has(base)) {
-        usedDirs.add(base);
-        return base;
+      const base2 = safe(name) || "page";
+      if (!usedDirs.has(base2)) {
+        usedDirs.add(base2);
+        return base2;
       }
       let i = 2;
-      while (usedDirs.has(base + "_" + i)) i++;
-      usedDirs.add(base + "_" + i);
-      return base + "_" + i;
+      while (usedDirs.has(base2 + "_" + i)) i++;
+      usedDirs.add(base2 + "_" + i);
+      return base2 + "_" + i;
     };
     (layers || []).forEach((l, i) => {
       const pageName = l.page || "(no page)";
@@ -133,16 +133,16 @@
         byPage.set(key, bucket);
         pages.push(bucket);
       }
-      const base = screenStem(l.name, l.id) + ".json";
+      const base2 = screenStem(l.name, l.id) + ".json";
       const src = layersDoc && layersDoc.sourceFile ? { sourceFile: layersDoc.sourceFile } : {};
       const rowSrc = layersDoc && layersDoc.sourceFile && layersDoc.sourceFileKey ? { ...src, sourceFileKey: layersDoc.sourceFileKey } : src;
       layerFiles.push({
-        path: join(bucket.dir, base),
+        path: join(bucket.dir, base2),
         data: { name: l.name, id: l.id, ...ifDefined("page", l.page), ...ifDefined("pageId", l.pageId), ...src, tree: l.tree, ...ifDefined("reference", l.reference), ...ifDefined("devResources", l.devResources) }
       });
       const title = l.tree ? deriveTitle(l.tree) : void 0;
       const texts = l.tree ? collectTexts(l.tree) : void 0;
-      bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...rowSrc, file: join(bucket.dir, base) }));
+      bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...rowSrc, file: join(bucket.dir, base2) }));
     });
     const pageDirs = pages.map((b) => ({ page: b.page, ...ifDefined("pageId", b.pageId), dir: b.dir, index: b.index, layers: b.entries.length }));
     const meta = Object.assign(rest, { pageDirs, layers: pages.flatMap((b) => b.entries) });
@@ -305,15 +305,15 @@
     const hygiene = Array.isArray(d.hygiene) ? d.hygiene : [];
     const usedNames = /* @__PURE__ */ new Set();
     const uniqueDetailName = (name, id) => {
-      const base = safe(name || "component") + "__" + safe(id);
-      if (!usedNames.has(base)) {
-        usedNames.add(base);
-        return base;
+      const base2 = safe(name || "component") + "__" + safe(id);
+      if (!usedNames.has(base2)) {
+        usedNames.add(base2);
+        return base2;
       }
       let i = 2;
-      while (usedNames.has(base + "_" + i)) i++;
-      usedNames.add(base + "_" + i);
-      return base + "_" + i;
+      while (usedNames.has(base2 + "_" + i)) i++;
+      usedNames.add(base2 + "_" + i);
+      return base2 + "_" + i;
     };
     const componentFiles = [];
     const local = rawLocal.map((c) => {
@@ -1223,19 +1223,19 @@
     };
     const variants = (n, path, stack) => {
       const before = problems.length;
-      const base = n.variant;
+      const base2 = n.variant;
       const cols = n.columns;
       const rows = n.rows;
       if (n.children !== void 0) say2(path + ".children: a component set's variants come from its table: `variant` (what every variant starts from), `columns` and one row of values per variant");
       if (n.use !== void 0) say2(path + ".use: a component set is not a fragment");
-      if (!isObj2(base)) say2(path + ".variant: must be the node spec every variant starts from (a component's own fields and its `children`)");
+      if (!isObj2(base2)) say2(path + ".variant: must be the node spec every variant starts from (a component's own fields and its `children`)");
       else {
-        if (base.type !== void 0 && base.type !== "COMPONENT") say2(path + ".variant.type: every variant is a COMPONENT, so the field is not needed");
-        if (base.name !== void 0) say2(path + ".variant.name: a variant's name is its row's values (\"Size=md, State=default\"); leave `name` out");
-        if (base.handle !== void 0) say2(path + '.variant.handle: a handle names one variant, and every variant starts from the base; give it in that row\'s object (`["md", "default", {"handle": "primary"}]`)');
+        if (base2.type !== void 0 && base2.type !== "COMPONENT") say2(path + ".variant.type: every variant is a COMPONENT, so the field is not needed");
+        if (base2.name !== void 0) say2(path + ".variant.name: a variant's name is its row's values (\"Size=md, State=default\"); leave `name` out");
+        if (base2.handle !== void 0) say2(path + '.variant.handle: a handle names one variant, and every variant starts from the base; give it in that row\'s object (`["md", "default", {"handle": "primary"}]`)');
         for (const k of ["key", "props", "use", "rows", "columns", "fragments", "variant", "component"]) {
           const why = VARIANT_FIXED[k];
-          if (base[k] !== void 0 && why !== void 0) say2(path + ".variant." + k + ": not on a variant \u2014 " + why);
+          if (base2[k] !== void 0 && why !== void 0) say2(path + ".variant." + k + ": not on a variant \u2014 " + why);
         }
       }
       if (!Array.isArray(cols) || !cols.length || !cols.every((c) => typeof c === "string" && c.trim().length > 0)) say2(path + '.columns: must be a non-empty list of the variant properties, e.g. ["Size", "State"]');
@@ -1249,7 +1249,7 @@
         if (odd >= 0) say2(path + ".columns[" + odd + `]: a variant property's name cannot hold '=' or ',' (Figma writes a variant's name as "Size=md, State=default")`);
       }
       if (!Array.isArray(rows) || !rows.length) say2(path + ".rows: must be a non-empty list of rows, each its variant's values in column order (and, last, an optional object of the fields that variant changes)");
-      if (problems.length !== before || !isObj2(base) || !Array.isArray(cols) || !Array.isArray(rows)) return [];
+      if (problems.length !== before || !isObj2(base2) || !Array.isArray(cols) || !Array.isArray(rows)) return [];
       const names = cols.map(String);
       const seen = /* @__PURE__ */ new Map();
       const kids2 = [];
@@ -1282,8 +1282,8 @@
           return;
         }
         seen.set(name, i);
-        if (!affords(base)) return;
-        const v = copy(base);
+        if (!affords(base2)) return;
+        const v = copy(base2);
         if (!isObj2(v)) return;
         put(v, "type", "COMPONENT");
         put(v, "name", name);
@@ -1339,7 +1339,7 @@
         say2(path + ".props: must be an object of property name \u2192 value (the values every row shares)");
         return [];
       }
-      const base = isObj2(n.props) ? n.props : {};
+      const base2 = isObj2(n.props) ? n.props : {};
       const out = [];
       rows.forEach((row, i) => {
         const r = at3 + "[" + i + "]";
@@ -1375,7 +1375,7 @@
         const inst = {};
         for (const k of Object.keys(n)) if (k !== "rows" && k !== "columns" && k !== "props" && k !== "handle") put(inst, k, copy(n[k]));
         const merged = {};
-        for (const src of [base, props]) for (const k of Object.keys(src)) put(merged, k, copy(src[k]));
+        for (const src of [base2, props]) for (const k of Object.keys(src)) put(merged, k, copy(src[k]));
         inst.props = merged;
         labels.set(inst, r);
         out.push(inst);
@@ -2416,7 +2416,7 @@
     const add = (list, v) => {
       if (list.indexOf(v) < 0) list.push(v);
     };
-    const base = { family: typeof (nodeFont && nodeFont.family) === "string" ? String(nodeFont && nodeFont.family) : void 0, weight: typeof (nodeFont && nodeFont.weight) === "string" ? String(nodeFont && nodeFont.weight) : void 0 };
+    const base2 = { family: typeof (nodeFont && nodeFont.family) === "string" ? String(nodeFont && nodeFont.family) : void 0, weight: typeof (nodeFont && nodeFont.weight) === "string" ? String(nodeFont && nodeFont.weight) : void 0 };
     runs.forEach((r, i) => {
       const f = r.font || {};
       const overStyle = styled || r.textStyle !== void 0;
@@ -2430,8 +2430,8 @@
       if (overStyle) {
         for (const k of RUN_STYLE_FONT_FIELDS) if (f[k] !== void 0) out.unset.push("`runs[" + i + "].font." + k + "`");
       } else if (f.family !== void 0 || f.weight !== void 0) {
-        const family = f.family !== void 0 ? f.family : base.family;
-        const weight = f.weight !== void 0 ? f.weight : base.weight;
+        const family = f.family !== void 0 ? f.family : base2.family;
+        const weight = f.weight !== void 0 ? f.weight : base2.weight;
         const font = fontOf({ ...family !== void 0 ? { family } : {}, ...weight !== void 0 ? { weight } : {} });
         if (!out.fonts.some((x) => x.family === font.family && x.weight === font.weight)) out.fonts.push(font);
       }
@@ -3876,8 +3876,8 @@
     if (o.op === "setVariable" || o.op === "setStyle") return sourcePreview(o, index, missing);
     if (o.op === "createVariables" || o.op === "createStyles") return createPreview(o, index, missing);
     if (o.op === "replaceWithInstance") {
-      const base = { index, op: o.op, effect: "deletes", target: o.nodeId || null };
-      return missing.length ? { ...base, invalid: `missing ${missing.join(", ")}` } : { ...base, change: describeSwap(o.nodeId, o.component, o.props) };
+      const base2 = { index, op: o.op, effect: "deletes", target: o.nodeId || null };
+      return missing.length ? { ...base2, invalid: `missing ${missing.join(", ")}` } : { ...base2, change: describeSwap(o.nodeId, o.component, o.props) };
     }
     return {
       index,
@@ -3894,74 +3894,74 @@
   function treePreview(o, index, missing) {
     const comp = componentRootOf(o.tree);
     const what = comp ? comp.type === "COMPONENT_SET" ? "component set" : "component" : "frame";
-    const base = { index, op: o.op, effect: "creates", target: `new ${what} ${describePlace(o)}` };
-    if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+    const base2 = { index, op: o.op, effect: "creates", target: `new ${what} ${describePlace(o)}` };
+    if (missing.length) return { ...base2, invalid: `missing ${missing.join(", ")}` };
     const badPlace = placeError({ ...o }, `ops[${index}]`);
-    if (badPlace !== null) return { ...base, invalid: badPlace };
+    if (badPlace !== null) return { ...base2, invalid: badPlace };
     const { problems, summary, expanded } = checkTree(o.tree);
-    if (problems.length || !expanded) return { ...base, invalid: problems.join("\n") };
+    if (problems.length || !expanded) return { ...base2, invalid: problems.join("\n") };
     const bind = o.bind === true ? "; `bind`: its raw colours, spacing, radii and text fonts are bound to the file's variables and text styles where exactly one equals them (a node's colour no variable equals, to its one equal paint style; its effects, to their one equal effect style) \u2014 decided by the file when it is applied (a dry run a plugin answers counts them)" : "";
-    return { ...base, change: describeTree(expanded, o, summary) + bind, ...summary.warnings.length ? { warnings: summary.warnings } : {} };
+    return { ...base2, change: describeTree(expanded, o, summary) + bind, ...summary.warnings.length ? { warnings: summary.warnings } : {} };
   }
   function patchPreview(o, index, missing) {
-    const base = { index, op: o.op, effect: "overwrites", target: o.nodeId || null };
-    if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+    const base2 = { index, op: o.op, effect: "overwrites", target: o.nodeId || null };
+    if (missing.length) return { ...base2, invalid: `missing ${missing.join(", ")}` };
     const { problems, summary } = checkPatch(o.set);
-    if (problems.length || !isPatchSet(o.set)) return { ...base, invalid: problems.join("\n") };
-    return { ...base, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary), ...summary.warnings.length ? { warnings: summary.warnings } : {} };
+    if (problems.length || !isPatchSet(o.set)) return { ...base2, invalid: problems.join("\n") };
+    return { ...base2, fields: patchRows(o.set, summary), change: describePatch(o.nodeId, summary), ...summary.warnings.length ? { warnings: summary.warnings } : {} };
   }
   function rulePreview(o, index, missing) {
-    const base = { index, op: o.op, effect: "overwrites", target: describeScope(o.scope) };
-    if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+    const base2 = { index, op: o.op, effect: "overwrites", target: describeScope(o.scope) };
+    if (missing.length) return { ...base2, invalid: `missing ${missing.join(", ")}` };
     const r = checkRule({ ...o }, `ops[${index}]`);
     const { problems, summary } = checkPatch(o.set);
-    if (r.problems.length || !r.rule || problems.length || !isPatchSet(o.set)) return { ...base, invalid: [...r.problems, ...problems].join("\n") };
+    if (r.problems.length || !r.rule || problems.length || !isPatchSet(o.set)) return { ...base2, invalid: [...r.problems, ...problems].join("\n") };
     const sets = "sets " + summary.fields.join(", ") + (summary.refs.variables.length ? "; variables " + summary.refs.variables.map((v) => "'" + v + "'").join(", ") : "") + (summary.refs.textStyles.length ? "; text styles " + summary.refs.textStyles.map((v) => "'" + v + "'").join(", ") : "") + (summary.refs.paintStyles.length ? "; paint styles " + summary.refs.paintStyles.map((v) => "'" + v + "'").join(", ") : "");
     return {
-      ...base,
+      ...base2,
       fields: patchRows(o.set, summary),
       change: `every layer matching ${describeWhere(r.rule.where)} on ${describeScope(r.rule.scope)}: ${sets} \u2014 the plugin counts the matches (a dry run it answers gives \`match\`: per page, samples and a \`token\`); a real run over ${RULE_TOKEN_MIN} matches must carry that token, and is refused when the matches changed since; always waits for the designer's review; one undo step, put back whole if it fails`,
       ...summary.warnings.length ? { warnings: summary.warnings } : {}
     };
   }
   function structurePreview(o, index, missing) {
-    const base = { index, op: o.op, effect: WRITE_OPS[o.op].effect, target: o.nodeId || null };
-    if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+    const base2 = { index, op: o.op, effect: WRITE_OPS[o.op].effect, target: o.nodeId || null };
+    if (missing.length) return { ...base2, invalid: `missing ${missing.join(", ")}` };
     const rules = " \u2014 never a page, a layer inside an instance or a locked one (checked when applied)";
     const change = o.op === "delete" ? `deletes node ${o.nodeId} and everything inside it${rules}, nor a main component this plugin session did not create; deletes run after every other op of the batch has landed; one that takes a layer this plugin session did not create always waits for the designer's review, and only their Undo in Figma brings it back` : `moves node ${o.nodeId} into ${o.parentId}${o.index !== void 0 ? ` at index ${o.index}` : " as its last child"}${rules}; a variant stays in its set; put back if a later op fails`;
-    return { ...base, change };
+    return { ...base2, change };
   }
   function prototypePreview(o, index, missing) {
-    const base = { index, op: o.op, effect: "overwrites", target: o.nodeId || null };
-    if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+    const base2 = { index, op: o.op, effect: "overwrites", target: o.nodeId || null };
+    if (missing.length) return { ...base2, invalid: `missing ${missing.join(", ")}` };
     if (o.op === "setReactions") {
       const { problems } = checkReactions(o.reactions);
-      if (problems.length || !isReactionList(o.reactions)) return { ...base, invalid: problems.join("\n") };
-      return { ...base, change: describeReactions(o.nodeId, o.reactions) };
+      if (problems.length || !isReactionList(o.reactions)) return { ...base2, invalid: problems.join("\n") };
+      return { ...base2, change: describeReactions(o.nodeId, o.reactions) };
     }
-    return { ...base, change: describeFlow(o.nodeId, o.op === "setFlowStart" ? o.name : void 0) };
+    return { ...base2, change: describeFlow(o.nodeId, o.op === "setFlowStart" ? o.name : void 0) };
   }
   function sourcePreview(o, index, missing) {
-    const base = { index, op: o.op, effect: "overwrites", target: (o.op === "setVariable" ? o.variable : o.style) || null };
-    if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+    const base2 = { index, op: o.op, effect: "overwrites", target: (o.op === "setVariable" ? o.variable : o.style) || null };
+    if (missing.length) return { ...base2, invalid: `missing ${missing.join(", ")}` };
     if (o.op === "setVariable") {
       const { problems: problems2 } = checkVariableEdit(o);
-      if (problems2.length) return { ...base, invalid: problems2.join("\n") };
-      return { ...base, change: describeVariableEdit(o.variable, { values: isRecord(o.values) ? o.values : void 0, value: o.value }) };
+      if (problems2.length) return { ...base2, invalid: problems2.join("\n") };
+      return { ...base2, change: describeVariableEdit(o.variable, { values: isRecord(o.values) ? o.values : void 0, value: o.value }) };
     }
     const { problems, summary } = checkStyleSet(o.set);
-    if (problems.length || !isStyleSet(o.set)) return { ...base, invalid: problems.join("\n") };
-    return { ...base, fields: styleRows(o.set, summary), change: describeStyleEdit(o.style, summary) };
+    if (problems.length || !isStyleSet(o.set)) return { ...base2, invalid: problems.join("\n") };
+    return { ...base2, fields: styleRows(o.set, summary), change: describeStyleEdit(o.style, summary) };
   }
   function createPreview(o, index, missing) {
-    const base = { index, op: o.op, effect: "creates", target: o.op === "createVariables" ? o.collection ? `collection '${o.collection}'` : null : "local styles" };
-    if (missing.length) return { ...base, invalid: `missing ${missing.join(", ")}` };
+    const base2 = { index, op: o.op, effect: "creates", target: o.op === "createVariables" ? o.collection ? `collection '${o.collection}'` : null : "local styles" };
+    if (missing.length) return { ...base2, invalid: `missing ${missing.join(", ")}` };
     if (o.op === "createVariables") {
       const { problems: problems2, summary } = checkCreateVariables(o);
-      return problems2.length ? { ...base, invalid: problems2.join("\n") } : { ...base, change: describeCreateVariables(summary) };
+      return problems2.length ? { ...base2, invalid: problems2.join("\n") } : { ...base2, change: describeCreateVariables(summary) };
     }
     const { problems, rows } = checkCreateStyles(o);
-    return problems.length ? { ...base, invalid: problems.join("\n") } : { ...base, change: describeCreateStyles(rows) };
+    return problems.length ? { ...base2, invalid: problems.join("\n") } : { ...base2, change: describeCreateStyles(rows) };
   }
   function modeChange(o, shows) {
     const newMode = shows === INHERITED ? INHERITED : o[shows];
@@ -4653,13 +4653,13 @@
         return ASSET_DIR + hit.file;
       }
     }
-    const base = baseNameFor(a);
-    let file = base + "." + fmt;
+    const base2 = baseNameFor(a);
+    let file = base2 + "." + fmt;
     const key = file.toLowerCase();
     const taken = byName2.get(key);
     if (taken !== void 0 && taken !== hash) {
       const [head = ""] = hash.split("-");
-      file = base + "-" + head.slice(0, 6) + "." + fmt;
+      file = base2 + "-" + head.slice(0, 6) + "." + fmt;
     }
     byName2.set(file.toLowerCase(), hash);
     const asset = { ...a, file, hash };
@@ -5582,8 +5582,8 @@
   async function manualTrack(binding) {
     if (!binding || typeof binding !== "object") return void 0;
     const o = {};
-    const base = keyframeValue(binding.baseValue);
-    if (base !== void 0) o.base = base;
+    const base2 = keyframeValue(binding.baseValue);
+    if (base2 !== void 0) o.base = base2;
     const kf = await keyframes(binding.keyframes);
     if (kf) o.keyframes = kf;
     return o;
@@ -5591,8 +5591,8 @@
   async function animationTrack(binding) {
     if (!binding || typeof binding !== "object") return void 0;
     const o = {};
-    const base = keyframeValue(binding.baseValue);
-    if (base !== void 0) o.base = base;
+    const base2 = keyframeValue(binding.baseValue);
+    if (base2 !== void 0) o.base = base2;
     if (typeof binding.timelineDuration === "number") o.duration = round(binding.timelineDuration);
     if (isList(binding.tracks) && binding.tracks.length) {
       o.tracks = await Promise.all(binding.tracks.map(async (t) => {
@@ -5739,8 +5739,8 @@
     try {
       const sf = node.scaleFactor;
       if (typeof sf !== "number" || !isFinite(sf) || sf <= 0) return void 0;
-      const r = round(sf);
-      return r !== 1 ? r : void 0;
+      if (Math.abs(sf - 1) < 1e-6) return void 0;
+      return Math.round(sf * 1e4) / 1e4;
     } catch (e) {
       return void 0;
     }
@@ -8368,8 +8368,8 @@
     if (!("color" in e)) return { type: e.type === "layer_blur" ? "LAYER_BLUR" : "BACKGROUND_BLUR", blurType: "NORMAL", radius: e.radius, visible: true };
     const c = parseHexColor(e.color);
     const color = c ? { r: c.r, g: c.g, b: c.b, a: c.a === void 0 ? 1 : c.a } : { r: 0, g: 0, b: 0, a: 1 };
-    const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === void 0 ? 0 : e.spread, visible: true, blendMode: "NORMAL" };
-    return e.type === "drop_shadow" ? { type: "DROP_SHADOW", ...base, showShadowBehindNode: e.behindNode === true } : { type: "INNER_SHADOW", ...base };
+    const base2 = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === void 0 ? 0 : e.spread, visible: true, blendMode: "NORMAL" };
+    return e.type === "drop_shadow" ? { type: "DROP_SHADOW", ...base2, showShadowBehindNode: e.behindNode === true } : { type: "INNER_SHADOW", ...base2 };
   }
   function boundEffect(e, variables) {
     let out = effectOf(e);
@@ -9457,14 +9457,14 @@
       const sid = len ? node.getRangeTextStyleId(0, 1) : node.textStyleId;
       const f0 = len ? node.getRangeFontName(0, 1) : node.fontName;
       if (!(typeof sid === "string" && sid) && f0 !== figma.mixed) {
-        const base = { family: f0.family, weight: f0.style };
-        for (const f of runSummary(set.runs, base, false).fonts) {
+        const base2 = { family: f0.family, weight: f0.style };
+        for (const f of runSummary(set.runs, base2, false).fonts) {
           const err = await loadFont({ family: f.family, style: f.weight });
           if (err) bad("set.runs: the " + err);
         }
         set.runs.forEach((r, i) => {
           if (r.textStyle !== void 0 || !r.font) return;
-          const axis = axisProblem(r.font.variationSettings, runFontName(r.font, base).family, "set.runs[" + i + "]");
+          const axis = axisProblem(r.font.variationSettings, runFontName(r.font, base2).family, "set.runs[" + i + "]");
           if (axis !== null) bad(axis);
         });
         if (gone()) return null;
@@ -14266,14 +14266,14 @@
     return formatHex({ r: r * 255, g: g * 255, b: b * 255, a: typeof a === "number" ? a : 1 });
   }
   function entryOf(ref2, name, type, x, scopes, candidate) {
-    const base = candidate ? { ref: ref2, name, scopes } : { ref: ref2, name, scopes, candidate: false };
+    const base2 = candidate ? { ref: ref2, name, scopes } : { ref: ref2, name, scopes, candidate: false };
     const to = aliasId(x);
-    if (to !== null) return { ...base, aliasOf: to };
+    if (to !== null) return { ...base2, aliasOf: to };
     if (type === "COLOR") {
       const hex2 = hexOfRgba(x);
-      return hex2 === null ? null : { ...base, value: hex2 };
+      return hex2 === null ? null : { ...base2, value: hex2 };
     }
-    return typeof x === "number" ? { ...base, value: x } : null;
+    return typeof x === "number" ? { ...base2, value: x } : null;
   }
   async function bindTable(creates, ops) {
     const colors = /* @__PURE__ */ new Map();
@@ -14328,22 +14328,22 @@
         const ref2 = r.existing ? r.existing.id : r.name;
         const unique = (r.existing !== null || !localNames.get(r.name) && plannedNames.get(r.name) === 1) && !readsAsRef(r.name, "VariableID:");
         const scopes = r.existing ? r.existing.scopes : ["ALL_SCOPES"];
-        const base = unique ? { ref: ref2, name: r.name, scopes } : { ref: ref2, name: r.name, scopes, candidate: false };
+        const base2 = unique ? { ref: ref2, name: r.name, scopes } : { ref: ref2, name: r.name, scopes, candidate: false };
         let e = null;
         if (typeof cell === "object") {
           const target = r.targets[at3];
-          if (target && "row" in target) e = target.row.existing ? { ...base, aliasOf: target.row.existing.id } : readsAsRef(target.row.name, "VariableID:") ? null : { ...base, aliasOf: target.row.name };
+          if (target && "row" in target) e = target.row.existing ? { ...base2, aliasOf: target.row.existing.id } : readsAsRef(target.row.name, "VariableID:") ? null : { ...base2, aliasOf: target.row.name };
           else if (target && creates) {
             const v = creates.refs.variables.get(target.ref);
             if (v) {
-              e = { ...base, aliasOf: v.id };
+              e = { ...base2, aliasOf: v.id };
               pending2.push(v.id);
             }
           }
         } else if (r.type === "COLOR") {
           const hex2 = canonicalHex(cell);
-          if (hex2 !== null) e = { ...base, value: hex2 };
-        } else if (typeof cell === "number") e = { ...base, value: cell };
+          if (hex2 !== null) e = { ...base2, value: hex2 };
+        } else if (typeof cell === "number") e = { ...base2, value: cell };
         if (e) list.set(ref2, e);
         else list.delete(ref2);
       }
@@ -14519,8 +14519,8 @@
         if (!plainColor(e.color)) return null;
         const color = hexOfRgba(e.color);
         if (color === null) return null;
-        const base = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === void 0 ? 0 : e.spread };
-        out.push(e.type === "DROP_SHADOW" ? { type: "drop_shadow", ...base, ...e.showShadowBehindNode === true ? { behindNode: true } : {} } : { type: "inner_shadow", ...base });
+        const base2 = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === void 0 ? 0 : e.spread };
+        out.push(e.type === "DROP_SHADOW" ? { type: "drop_shadow", ...base2, ...e.showShadowBehindNode === true ? { behindNode: true } : {} } : { type: "inner_shadow", ...base2 });
       } else if (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") {
         const kind = getF3(e, "blurType");
         if (kind !== void 0 && kind !== "NORMAL") return null;
@@ -18064,6 +18064,7 @@
 
   // src/change-feed.ts
   var ring = [];
+  var base = 0;
   var seq2 = 0;
   var evictedThrough = 0;
   var startedAt = "";
@@ -18199,7 +18200,11 @@
     watched.push(w);
   }
   function startChangeFeed() {
-    startedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const now = Date.now();
+    startedAt = new Date(now).toISOString();
+    base = now * 1e3;
+    seq2 = base;
+    evictedThrough = base;
     try {
       watchPage(figma.currentPage);
     } catch (e) {
@@ -18223,7 +18228,7 @@
     }
   }
   function changesSince(since) {
-    const from = since === void 0 ? 0 : since;
+    const from = since === void 0 || since === 0 ? base : since;
     const first2 = ring[0];
     const pages = [];
     for (const w of watched) {
@@ -18236,7 +18241,7 @@
     return {
       cursor: seq2,
       oldest: first2 ? first2.seq : seq2 + 1,
-      dropped: from < evictedThrough || from > seq2,
+      dropped: from < base || from < evictedThrough || from > seq2,
       watching: { startedAt, pages },
       changes
     };

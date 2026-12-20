@@ -14,6 +14,10 @@ import { isRecord } from "../../bridge/src/json-util.ts";
 interface Watched { page: PageNode; pageId: string; name: string }
 
 const ring: ChangeRecord[] = [];
+// Each plugin session numbers its records from its own BASE: the start time in ms × 1000 (a safe integer until the year
+// 2255). A cursor from an earlier session is then below this one's base however many records this session has made, so
+// it reads as `dropped` — a session restarting from 0 would let an old cursor silently match a new seq.
+let base = 0;
 let seq = 0;
 // The highest seq the cap pushed out of the ring: a `since` below it has missed records. (A record folded into a later
 // one is superseded, not lost, so it does not count.)
@@ -164,7 +168,11 @@ function watchPage(page: PageNode): void {
 /** Starts the feed: the current page, every page that becomes current later, and the file's styles. Safe to call
  *  once at plugin start; a failure leaves the plugin running with whatever subscribed. */
 export function startChangeFeed(): void {
-  startedAt = new Date().toISOString();
+  const now = Date.now();
+  startedAt = new Date(now).toISOString();
+  base = now * 1000;
+  seq = base;
+  evictedThrough = base;
   try { watchPage(figma.currentPage); } catch (e) { console.error("[export] change feed: could not watch the current page:", e); }
   try {
     figma.on("currentpagechange", () => {
@@ -174,9 +182,11 @@ export function startChangeFeed(): void {
   try { figma.on("stylechange", onStyleChanges); } catch (e) { console.error("[export] change feed: no stylechange:", e); }
 }
 
-/** getChanges: the records after `since` (all kept records without it), with the cursor to pass next time. */
+/** getChanges: the records after `since` (all kept records without it, or with 0), with the cursor to pass next time.
+ *  `dropped`: `since` is from an earlier plugin session (below this one's base), older than what the ring kept, or
+ *  past this session's cursor. */
 export function changesSince(since: number | undefined): ChangesReply {
-  const from = since === undefined ? 0 : since;
+  const from = since === undefined || since === 0 ? base : since;
   const first = ring[0];
   const pages: ChangesReply["watching"]["pages"] = [];
   for (const w of watched) {
@@ -189,7 +199,7 @@ export function changesSince(since: number | undefined): ChangesReply {
   return {
     cursor: seq,
     oldest: first ? first.seq : seq + 1,
-    dropped: from < evictedThrough || from > seq,
+    dropped: from < base || from < evictedThrough || from > seq,
     watching: { startedAt, pages },
     changes,
   };
