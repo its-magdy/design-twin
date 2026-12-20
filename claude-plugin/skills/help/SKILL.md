@@ -6,7 +6,7 @@ argument-hint: "[question or symptom]"
 
 # Design Twin — what it is, how to connect, what to do when it breaks
 
-Design Twin feeds a Figma design to Claude Code **on a free Figma plan, with no network egress of its own** (the design goes from Figma to your coding agent and nowhere else).
+Design Twin feeds a Figma design to Claude Code **on a free Figma plan, with no network egress of its own** (the plugin hands the design to your coding agent over localhost; what the agent sends to its model is up to the agent).
 A self-authored Figma plugin (its manifest's `allowedDomains`, the network addresses Figma lets it reach: loopback only) extracts the design as stack-neutral
 JSON + real assets into **`design/export/`**; `/designtwin:audit-design` reviews it for
 implementation gaps, and `/designtwin:build-screen` turns it into code for any stack.
