@@ -1107,6 +1107,8 @@ export interface GetComponentModule {
   getComponent(catalogFile: string, handle: string):
     | { found: false }
     | { found: true; component: CatalogComponent; detail: ComponentDetailFile | null; detailPath?: string };
+  /** design-to-code/variant-diff.ts: how each variant differs from the default one; null when the detail is no set with trees. */
+  variantDiff(detail: ComponentDetailFile, component?: CatalogComponent | null): object | null;
 }
 /** design-to-code/drift-lint.ts runDriftLint(): the one run the CLI prints and design_drift_lint returns. */
 export interface DriftLintModule {
@@ -1130,11 +1132,7 @@ async function loadLayer<T>(mod: string, tool: string): Promise<T> {
   }
   return (await import(url.href)) as T;
 }
-const getComponent = async (catalogFile: string, handle: string) =>
-  (await loadLayer<GetComponentModule>("get-component", "design_get_component")).getComponent(
-    catalogFile,
-    handle
-  );
+const getComponentLayer = () => loadLayer<GetComponentModule>("get-component", "design_get_component");
 const driftLintLayer = () => loadLayer<DriftLintModule>("drift-lint", "design_drift_lint");
 
 // The export's component catalog is export-reader.ts readComponentCatalog's: the `files.componentsLocal` pointer
@@ -1165,12 +1163,14 @@ registerTool(
       "Read ONE component out of the design export on disk, with its real variant node trees. Handle is the component's stable publish `key` (preferred — survives renames), its node id, or its exact name (an ambiguous name is an ERROR listing the keys, never a guess). Use this when building a screen and you need one component's actual variant visuals: the catalog is deliberately slim, so every COMPONENT_SET's heavy per-variant node trees live in their own file and this is the tool that follows that pointer. Needs NO Figma connection and costs nothing — it reads files an earlier export already wrote.",
     inputSchema: {
       handle: z.string().describe("Component publish key, node id, or exact name. Keys come from design_drift_lint or the components.local.json catalog."),
+      diff: z.boolean().optional().describe("COMPONENT_SET only: return `diff` INSTEAD of the whole variant trees — the default variant and, per other variant, only the layer fields that differ from it (layers matched by name path), plus `byProperty`: which variant property value changes which fields on which layer. The CLI's get-component --diff."),
       ...exportDirShape,
     },
     annotations: READ_ONLY,
   },
   guarded(async (a) => {
-    const res = await getComponent(componentCatalogFile(a.exportDir), a.handle);
+    const layer = await getComponentLayer();
+    const res = layer.getComponent(componentCatalogFile(a.exportDir), a.handle);
     if (!res.found) return errorResult(`No component matches '${a.handle}' in the export. Try its publish key or id.`);
     // A catalog entry with no exported node tree is a real, non-error outcome (the export ran without
     // variantVisuals) — say so rather than returning an empty-looking success.
@@ -1180,6 +1180,11 @@ registerTool(
         detail: null,
         note: "No node trees were exported for this component — re-run the export with variantVisuals:true to get its variant visuals.",
       });
+    }
+    if (a.diff) {
+      const diff = layer.variantDiff(res.detail, res.component);
+      if (!diff) return errorResult(`'${a.handle}' is not a component set with exported variant trees — diff compares the variants of a COMPONENT_SET.`);
+      return textResult({ component: res.component, diff });
     }
     return textResult({ component: res.component, detail: res.detail });
   })
