@@ -47,6 +47,27 @@ console.log("\nnodes:");
   check("created then deleted inside the window: in no list, counted as transient", s.created.length + s.deleted.length + s.changed.length === 0 && s.transient === 1);
 }
 {
+  // Live: a frame made, a child made inside it, the frame deleted — Figma records the frame's delete only; the child
+  // went with it. Its recorded parent chain reaches the deleted frame, so it is gone too.
+  const s = summarizeChanges([
+    node("create", "20:146", { name: "Watch me", parentId: "0:1" }),
+    node("create", "20:147", { name: "Kid", parentId: "20:146" }),
+    node("create", "20:149", { name: "Grandkid", parentId: "20:147" }),
+    node("delete", "20:146", { nodeType: "FRAME" }),
+  ]);
+  check("a child (and grandchild) made inside a frame later deleted in the window: transient with it, not created",
+    s.created.length === 0 && s.transient === 3);
+  const kept = summarizeChanges([
+    node("change", "5:2", { name: "Row", properties: ["name", "parent"], parentId: "5:1" }),
+    node("change", "5:1", { name: "List", properties: ["fills"] }),
+    node("create", "5:9", { name: "Moved out", parentId: "5:1" }),
+    node("change", "5:9", { properties: ["parent"], parentId: "0:1" }),
+    node("delete", "5:1", { nodeType: "FRAME" }),
+  ]);
+  check("a node that existed, recorded inside a deleted frame: deleted with it; one moved out before is kept",
+    kept.deleted.map((n) => n.id).join() === "5:2,5:1" && kept.created.map((n) => n.id).join() === "5:9");
+}
+{
   // undo of a delete brings the node back under the same id: it existed before and after
   const s = summarizeChanges([node("delete", "3:3", { nodeType: "TEXT" }), node("create", "3:3", { name: "Title", nodeType: "TEXT" })]);
   check("deleted then re-created (an undo) is changed, not created or deleted", s.changed.length === 1 && s.changed[0]?.id === "3:3" && s.created.length === 0 && s.deleted.length === 0);
@@ -62,7 +83,7 @@ console.log("\nnodes:");
 
 console.log("\nstyles:");
 {
-  check("a style event id's stable part is before the comma", stableStyleId("S:34e6f4,20:12") === "S:34e6f4" && stableStyleId("S:34e6f4,20:17") === "S:34e6f4");
+  check("a style event id's stable part runs through the comma (the style's own id, as the export spells it)", stableStyleId("S:34e6f4,20:12") === "S:34e6f4," && stableStyleId("S:34e6f4,20:17") === "S:34e6f4,");
   check("an id with no comma is kept whole", stableStyleId("S:abc") === "S:abc");
   const s = summarizeChanges([
     style("create", "S:aa", { name: "Brand/Primary", styleType: "PAINT", styleKey: "k1" }),

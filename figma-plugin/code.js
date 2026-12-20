@@ -18058,7 +18058,7 @@
   var CHANGE_FEED_CAP = 1e3;
   function stableStyleId(eventId) {
     const at3 = eventId.indexOf(",");
-    return at3 < 0 ? eventId : eventId.slice(0, at3);
+    return at3 < 0 ? eventId : eventId.slice(0, at3 + 1);
   }
 
   // src/change-feed.ts

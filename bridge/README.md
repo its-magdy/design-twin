@@ -722,8 +722,12 @@ Limits, all measured in Figma:
   file-wide change event needs every page loaded first, which the plugin does not do;
 - nothing from before the plugin started;
 - a delete names only the removed top node, and not by name (it no longer reads); the children removed with it get
-  no record. A child added to a frame gets a record; the frame does not;
-- a style's event id changes on every event, so a style record's `id` is the stable part before the comma.
+  no record (the summary still counts a child it has a record of as gone with it). A child added to a frame gets a
+  record; the frame does not;
+- a style's event id changes on every event, so a style record's `id` is its stable part up to and including the
+  comma (`S:<hash>,`) — the style's own id, as the design-system export and `figma_write` spell it;
+- undoing a style's creation removes it with no event at all, so no delete record appears (re-pull the design system
+  if it matters); a style edit may also list `name` among its properties when only its paint changed.
 
 MCP twin: `figma_get_changes` (optional `since`).
 

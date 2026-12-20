@@ -12,7 +12,7 @@
 //   - a deleted node's own record names nothing (its name no longer reads), and the children deleted with it get no
 //     record of their own; a child added to a frame gets a record, its parent does not;
 //   - a style event's id (`S:<hash>,<n>:<n>`) changes its suffix on every event: a style record's `id` is the part
-//     before the comma, the one part that stays.
+//     up to and including the comma (the style's own id), the one part that stays.
 //
 // Pure and dependency-free: the plugin imports its types, and the bridge its summary.
 
@@ -30,7 +30,7 @@ export interface ChangeRecord {
   at: string;
   kind: ChangeKind;
   type: ChangeType;
-  /** the node id; for a style, the stable part of the event id (before the comma) */
+  /** the node id; for a style, the stable part of the event id (up to and including the comma: the style's own id) */
   id: string;
   /** the layer or style name, when readable (never on a delete) */
   name?: string;
@@ -75,10 +75,12 @@ export interface ChangesReply {
 /** How many records the plugin keeps. */
 export const CHANGE_FEED_CAP = 1000;
 
-/** A style event id's stable part: `S:<hash>,20:12` → `S:<hash>` (the suffix changes on every event). */
+/** A style event id's stable part: `S:<hash>,20:12` → `S:<hash>,` (the suffix changes on every event). Kept through
+ *  the comma: that is the style's own id (`style.id`), as the design-system export and figma_write's replies spell it
+ *  (seen live), so a record joins to them. */
 export function stableStyleId(eventId: string): string {
   const at = eventId.indexOf(",");
-  return at < 0 ? eventId : eventId.slice(0, at);
+  return at < 0 ? eventId : eventId.slice(0, at + 1);
 }
 
 export interface SummaryNode {
@@ -150,10 +152,22 @@ export function summarizeChanges(changes: readonly ChangeRecord[]): ChangeSummar
     if (r.styleType !== undefined) a.styleType = r.styleType;
     if (r.styleKey !== undefined) a.styleKey = r.styleKey;
   }
+  // Figma removes a deleted frame's children with no record of their own (seen live), so a node whose recorded parent
+  // chain reaches a node gone at the window's end is gone too: a child made and then removed with its parent is
+  // transient, not "created".
+  const nodeAcc = (id: string): Acc | undefined => byKey.get("node\u0000" + id);
+  const goneAtEnd = (a: Acc): boolean => {
+    let cur: Acc | undefined = a;
+    for (let hops = 0; cur && hops < 1000; hops++) {
+      if (cur.last === "delete") return true;
+      cur = cur.parentId === undefined ? undefined : nodeAcc(cur.parentId);
+    }
+    return false;
+  };
   const out: ChangeSummary = { created: [], deleted: [], changed: [], transient: 0, styles: { created: [], changed: [], deleted: [], transient: 0 } };
   for (const a of byKey.values()) {
     const before = a.first !== "create";
-    const after = a.last !== "delete";
+    const after = a.rec.kind === "node" ? !goneAtEnd(a) : a.last !== "delete";
     const id = a.rec.id;
     if (a.rec.kind === "node") {
       const n: SummaryNode = { id };

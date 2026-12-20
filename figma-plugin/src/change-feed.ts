@@ -141,7 +141,7 @@ function onStyleChanges(event: unknown): void {
       if (!isRecord(c)) continue;
       const type = typeOf(STYLE_TYPES, c.type);
       if (type === undefined || typeof c.id !== "string") continue;
-      // The event id's suffix changes on every event for the same style; the part before the comma stays.
+      // The event id's suffix changes on every event for the same style; the part through the comma (the style's own id) stays.
       const rec: ChangeRecord = { seq: 0, at, kind: "style", type, id: stableStyleId(c.id) };
       const style = c.style;
       if (isRecord(style) && type !== "delete") {

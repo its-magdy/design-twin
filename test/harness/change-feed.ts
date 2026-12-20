@@ -181,7 +181,7 @@ export const cases: Case[] = [{
     ok("since inside the ring: not dropped", (await changes(w, { since: b + 1000 })).dropped === false);
   },
 }, {
-  name: "styles: the stable id before the comma, name/type/key while readable, a delete with id and origin only",
+  name: "styles: the stable id through the comma (the style's own id), name/type/key while readable, a delete with id and origin only",
   async run() {
     const { w } = file();
     const st: FakeNode = { type: "PAINT", name: "Brand/Accent", id: "S:34e6,20:12", key: "stylekey1" };
@@ -189,7 +189,7 @@ export const cases: Case[] = [{
     w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "34e6", 15, st, ["paint", "description"])]);
     w.events.styleChanges([styleEvent("STYLE_DELETE", "34e6", 17, st, undefined, "REMOTE")]);
     const c = (await changes(w)).changes;
-    ok("three suffixes, one id", c.length >= 3 && c.every((x) => x.kind === "style" && x.id === "S:34e6"));
+    ok("three suffixes, one id", c.length >= 3 && c.every((x) => x.kind === "style" && x.id === "S:34e6,"));
     ok("a create carries name, style type and key", c[0]?.type === "create" && c[0]?.name === "Brand/Accent" && c[0]?.styleType === "PAINT" && c[0]?.styleKey === "stylekey1");
     ok("the changes fold into one, properties unioned", c[1]?.type === "change" && c[1]?.properties?.join() === "paint,name,description");
     const del = c[c.length - 1];
@@ -209,7 +209,7 @@ export const cases: Case[] = [{
     Object.defineProperty(badStyle, "name", { get: () => { throw new Error("gone"); } });
     w.events.styleChanges([{ type: "STYLE_PROPERTY_CHANGE", id: "S:x,1:1", origin: "LOCAL", style: badStyle, properties: ["paint"] }]);
     const r2 = await changes(w);
-    ok("a style whose name throws is still recorded", r2.changes.length === 3 && r2.changes[2]?.id === "S:x" && r2.changes[2]?.name === undefined);
+    ok("a style whose name throws is still recorded", r2.changes.length === 3 && r2.changes[2]?.id === "S:x," && r2.changes[2]?.name === undefined);
     const junkEntries: unknown[] = [null, 7, "x", { type: "NOPE", id: "1:1", origin: "LOCAL", node: frame }, { type: "PROPERTY_CHANGE", origin: "LOCAL", node: {} },
       { type: "PROPERTY_CHANGE", id: "__proto__", origin: "LOCAL", node: frame, properties: ["fills"] }];
     const threw = [
