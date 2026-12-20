@@ -939,7 +939,7 @@ export function componentApi(node: FakeNode, layers: () => readonly FakeNode[], 
  *  not start with `<svg` throws, as Figma's import refuses what it cannot parse. Not a parser: just enough for tests. */
 export interface FakeSvgShape { tag: string; fill: { r: number; g: number; b: number } | null; stroke: { r: number; g: number; b: number } | null; opacity?: number }
 export function fakeSvgImport(svg: string): { w: number; h: number; shapes: FakeSvgShape[] } {
-  if (!/^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>/]/i.test(svg)) throw new Error("in Figma: Failed to import SVG");
+  if (!/^\s*(<\?xml[^>]*\?>\s*)?(<!--(?:[^-]|-(?!->))*-->\s*)*<svg[\s>/]/i.test(svg)) throw new Error("in Figma: Failed to import SVG");
   const root = /<svg\b([^>]*)>/i.exec(svg)?.[1] ?? "";
   const attr = (attrs: string, n: string): string | null => new RegExp("\\s" + n + "\\s*=\\s*\"([^\"]*)\"", "i").exec(attrs)?.[1] ?? null;
   const vb = (attr(root, "viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
