@@ -209,7 +209,7 @@ t("[reuse] a different rotation is not reused", () => notReused(reuseCase("rot",
     () => h?.assetFrom === "I1:2;20:5" && h.sourceTransform?.rotation === 90 && h.rotation === undefined);
 }
 {
-  // The Figma beta 3D fields: whether a file has the pose drawn in is unmeasured, so any difference refuses.
+  // The Figma beta 3D fields: the file has the pose drawn in (measured live), so any difference refuses.
   const pose = (rotateY: number): Partial<NodeInput> => ({ transform3d: { type: "fixed_order", translateZ: 0, rotateX: 0, rotateY, rotateZ: 0 } });
   const hinge: Partial<NodeInput> = { transformOrigin: { x: { unit: "pixels", value: 0 }, y: { unit: "percent", value: 50 } } };
   t("[reuse] a transform3d on the hidden only is not reused", () => notReused(reuseCase("3d-one", { hidden3d: pose(30) }).hidden));
@@ -217,8 +217,17 @@ t("[reuse] a different rotation is not reused", () => notReused(reuseCase("rot",
   t("[reuse] a transformOrigin on the visible only is not reused", () => notReused(reuseCase("origin-one", { visible3d: hinge }).hidden));
   t("[reuse] two freeform transforms (matrix not exposed) are not reused", () => notReused(reuseCase("3d-free", { hidden3d: { transform3d: { type: "freeform" } }, visible3d: { transform3d: { type: "freeform" } } }).hidden));
   const same = reuseCase("3d-same", { hidden3d: { ...pose(30), ...hinge }, visible3d: { transformOrigin: { y: { value: 50, unit: "percent" }, x: { value: 0, unit: "pixels" } }, ...pose(30) } }).hidden;
-  t("[reuse] the same transform3d and transformOrigin (keys in another order) is reused, and keeps both fields as they were",
-    () => same?.assetFrom === "I1:2;20:5" && same.transform3d?.type === "fixed_order" && same.transform3d.rotateY === 30 && same.transformOrigin?.x.unit === "pixels" && same.transformOrigin.x.value === 0 && same.transformOrigin.y.value === 50);
+  t("[reuse] the same transform3d and transformOrigin (keys in another order, bare on an older visible export) is reused, and both move under sourceTransform",
+    () => same?.assetFrom === "I1:2;20:5" && same.sourceTransform?.transform3d?.type === "fixed_order" && same.sourceTransform.transform3d.rotateY === 30
+      && same.sourceTransform.transformOrigin?.x.unit === "pixels" && same.sourceTransform.transformOrigin.x.value === 0 && same.sourceTransform.transformOrigin.y.value === 50
+      && same.transform3d === undefined && same.transformOrigin === undefined);
+  // A current visible asset leaf carries its pose under sourceTransform; the hidden node carries it bare.
+  const srcPose = (rotateY: number): Partial<NodeInput> => ({ sourceTransform: { transform3d: { type: "fixed_order", translateZ: 0, rotateX: 0, rotateY, rotateZ: 0 } } });
+  const moved = reuseCase("3d-src-same", { hidden3d: pose(60), visible3d: srcPose(60) }).hidden;
+  t("[reuse] a bare transform3d on the hidden matches the same pose under the visible's sourceTransform, and moves under sourceTransform",
+    () => moved?.assetFrom === "I1:2;20:5" && moved.sourceTransform?.transform3d?.rotateY === 60 && moved.transform3d === undefined);
+  t("[reuse] a different pose under the visible's sourceTransform (60 vs 30) is not reused", () => notReused(reuseCase("3d-src-diff", { hidden3d: pose(30), visible3d: srcPose(60) }).hidden));
+  t("[reuse] a pose under the visible's sourceTransform only is not reused", () => notReused(reuseCase("3d-src-one", { visible3d: srcPose(60) }).hidden));
 }
 {
   const h = reuseCase("base-tf").hidden;

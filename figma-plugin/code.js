@@ -5845,6 +5845,14 @@
       st.skew = out.skew;
       delete out.skew;
     }
+    if (out.transform3d) {
+      st.transform3d = out.transform3d;
+      delete out.transform3d;
+    }
+    if (out.transformOrigin) {
+      st.transformOrigin = out.transformOrigin;
+      delete out.transformOrigin;
+    }
     putNonEmpty(out, "sourceTransform", st);
   }
   function textPathOf(node) {

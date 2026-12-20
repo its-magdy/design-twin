@@ -638,8 +638,11 @@ export interface IrNode extends Partial<TextFields> {
   assetSkipped?: true | "hidden";
   /** a hidden node whose `asset` is a visible twin's file (set by the bridge): the twin's node id */
   assetFrom?: string;
-  /** on an `asset` leaf only: the rotation/flip/skew Figma already drew into the file — never apply it again */
-  sourceTransform?: { rotation?: number; flipped?: true; skew?: number };
+  /** on an `asset` leaf only: the rotation/flip/skew and 3D pose (`transform3d` + its pivot `transformOrigin`)
+   *  Figma already drew into the file — never apply it again. The SVG of a 3D-posed node is sized to the posed
+   *  bounds and wraps the FLAT artwork in a foreignObject carrying the CSS 3D transform (measured live), so a
+   *  renderer without foreignObject support draws the flat path and needs `transform3d` applied by hand. */
+  sourceTransform?: { rotation?: number; flipped?: true; skew?: number; transform3d?: NodeTransform3d; transformOrigin?: NodeTransformOrigin };
   geometry?: Geometry;
   tableCells?: TableCell[][];
 

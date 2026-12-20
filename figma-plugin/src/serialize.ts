@@ -89,13 +89,17 @@ function leaf(out: IrNode): IrNode {
 // exportAsync draws the node in its on-screen orientation (an `angle-left` VECTOR at rotation 90 +
 // flipped exports an 18×10 down chevron whose box already matches), so a bare rotation/flipped/skew
 // on an `asset` leaf invites a consumer to apply it a SECOND time. They move under sourceTransform:
-// what Figma already baked in, kept for provenance. Not for `geometry` leaves — fillGeometry is in the
-// node's local space, so their bare transform still applies.
+// what Figma already baked in, kept for provenance. The 3D pose too (measured live): the SVG of a node
+// with transform3d is sized to the posed bounds and wraps the flat artwork in a foreignObject carrying
+// the CSS 3D transform, so transform3d and its pivot transformOrigin move as well. Not for `geometry`
+// leaves — fillGeometry is in the node's local space, so their bare transform still applies.
 function bakeTransform(out: IrNode): void {
   const st: NonNullable<IrNode["sourceTransform"]> = {};
   if (out.rotation !== undefined) { st.rotation = out.rotation; delete out.rotation; }
   if (out.flipped) { st.flipped = true; delete out.flipped; }
   if (out.skew !== undefined) { st.skew = out.skew; delete out.skew; }
+  if (out.transform3d) { st.transform3d = out.transform3d; delete out.transform3d; }
+  if (out.transformOrigin) { st.transformOrigin = out.transformOrigin; delete out.transformOrigin; }
   putNonEmpty(out, "sourceTransform", st);
 }
 

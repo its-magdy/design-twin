@@ -23,7 +23,7 @@
 //    The chain is in the key because a parent variant may recolour a nested icon in its own DEFINITION
 //    (`Button / Type=Danger` drawing its icon red), and Figma's `overrides` list only what is overridden
 //    directly on an instance, never what it inherits — so no override would block that twin.
-import type { InstanceOverride, IrNode } from "./doc-types.ts";
+import type { InstanceOverride, IrNode, NodeTransform3d, NodeTransformOrigin } from "./doc-types.ts";
 import { OVERRIDE_CAP } from "./instance-overrides.ts";
 
 /** The nearest INSTANCE ancestor-or-self that names its main component. */
@@ -196,12 +196,18 @@ function canon(v: unknown): string {
   }
   return JSON.stringify(v) ?? "null";
 }
-// The 3D pose and its pivot (Figma beta fields). Whether an exported file has them drawn in is not yet known,
-// so two graphics that differ in either must not share one file. A `freeform` transform hides its matrix: two of
-// them can look different with equal JSON, so it never matches.
+// The 3D pose and its pivot (Figma beta fields). The exported file has them drawn in (measured live: the SVG wraps
+// the flat artwork in a CSS 3D transform), so two graphics that differ in either must not share one file. A visible
+// asset leaf carries them under `sourceTransform`; an export from before that move, and the hidden node, carry them
+// bare. A `freeform` transform hides its matrix: two of them can look different with equal JSON, so it never matches.
+function pose3dOf(n: IrNode): { transform3d: NodeTransform3d | undefined; transformOrigin: NodeTransformOrigin | undefined } {
+  const t = n.sourceTransform;
+  return { transform3d: t?.transform3d ?? n.transform3d, transformOrigin: t?.transformOrigin ?? n.transformOrigin };
+}
 function same3d(hidden: IrNode, twin: IrNode): boolean {
-  if (hidden.transform3d?.type === "freeform" || twin.transform3d?.type === "freeform") return false;
-  return canon(hidden.transform3d) === canon(twin.transform3d) && canon(hidden.transformOrigin) === canon(twin.transformOrigin);
+  const a = pose3dOf(hidden), b = pose3dOf(twin);
+  if (a.transform3d?.type === "freeform" || b.transform3d?.type === "freeform") return false;
+  return canon(a.transform3d) === canon(b.transform3d) && canon(a.transformOrigin) === canon(b.transformOrigin);
 }
 function sameLook(hidden: IrNode, twin: IrNode): boolean {
   const a = hidden.box, b = twin.box;
@@ -235,13 +241,15 @@ export interface ReuseResult {
 }
 
 // The transform move: the reused file already has the twin's transform drawn in, so the bare fields go under
-// `sourceTransform` — a builder that applies `rotation` would otherwise rotate it twice.
+// `sourceTransform` — a builder that applies `rotation` (or `transform3d`) would otherwise apply it twice.
 function moveTransform(n: IrNode): void {
   const t: NonNullable<IrNode["sourceTransform"]> = {};
   if (typeof n.rotation === "number") t.rotation = n.rotation;
   if (n.flipped === true) t.flipped = true;
   if (typeof n.skew === "number") t.skew = n.skew;
-  delete n.rotation; delete n.flipped; delete n.skew;
+  if (n.transform3d) t.transform3d = n.transform3d;
+  if (n.transformOrigin) t.transformOrigin = n.transformOrigin;
+  delete n.rotation; delete n.flipped; delete n.skew; delete n.transform3d; delete n.transformOrigin;
   if (Object.keys(t).length) n.sourceTransform = t;
 }
 

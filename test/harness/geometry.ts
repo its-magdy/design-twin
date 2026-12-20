@@ -158,4 +158,33 @@ export const cases: Case[] = [{
     ok("throwing getters: no 3D fields, the node still serializes",
       tolerated.transformOrigin === undefined && tolerated.transform3d === undefined && tolerated.scene3d === undefined && tolerated.rotation === 15);
   },
+}, {
+  // ---- an asset leaf's 3D pose is drawn into its file, so it moves under sourceTransform ----
+  name: "3D transform on an asset leaf moves under sourceTransform; a geometry leaf and a frame keep it bare",
+  async run() {
+    // Measured live: exportAsync of a STAR at rotateY 60 returns an SVG sized to the posed bounds that wraps the
+    // flat path in a foreignObject carrying the CSS rotateY — the pose is already in the file.
+    const solid = [{ type: "SOLID", visible: true, color: { r: 0, g: 0, b: 0 }, opacity: 1 }];
+    const square = [{ data: "M0 0L16 0L16 16L0 16L0 0Z", windingRule: "NONZERO" }];
+    const pose = { type: "FIXED_ORDER", translateZ: 0, rotateX: 0, rotateY: 60, rotateZ: 0 };
+    const hinge = { x: { unit: "PIXELS", value: 0 }, y: { unit: "PIXELS", value: 0 } };
+    const star = { type: "STAR", name: "star", visible: true, id: "t3a:1", width: 58, height: 55, fills: solid,
+      exportAsync: async () => "<svg width=\"29\" height=\"55\"><foreignObject data-figma-3d=\"true\"/></svg>", transform3d: pose, transformOrigin: hinge };
+    const geo = { type: "VECTOR", name: "star-geo", visible: true, id: "t3a:2", width: 16, height: 16, fills: solid, fillGeometry: square,
+      exportAsync: async () => { throw new Error("could not be exported"); }, transform3d: pose };
+    const host = { type: "FRAME", name: "Host", visible: true, id: "t3a:0", width: 200, height: 100, layoutMode: "NONE",
+      exportAsync: async () => new Uint8Array([137, 80, 78, 71]), transform3d: pose, children: [star, geo] };
+    const { api } = world({ selection: [host] });
+    const run = await api.collectSelection({ css: false });
+    const root = must(run.screen.nodes[0], "host");
+    const [aStar, aGeo] = [root.children?.[0], root.children?.[1]];
+    ok("an asset leaf: sourceTransform.transform3d and .transformOrigin carry the pose, no bare transform3d/transformOrigin",
+      typeof aStar?.asset === "string"
+        && JSON.stringify(aStar.sourceTransform) === '{"transform3d":{"type":"fixed_order","translateZ":0,"rotateX":0,"rotateY":60,"rotateZ":0},"transformOrigin":{"x":{"unit":"pixels","value":0},"y":{"unit":"pixels","value":0}}}'
+        && aStar.transform3d === undefined && aStar.transformOrigin === undefined);
+    ok("a geometry leaf keeps the bare transform3d (paths are the flat local shape), no sourceTransform",
+      !!aGeo?.geometry && aGeo.transform3d?.type === "fixed_order" && aGeo.transform3d.rotateY === 60 && aGeo.sourceTransform === undefined);
+    ok("a non-asset frame keeps the bare transform3d, no sourceTransform",
+      root.asset === undefined && root.transform3d?.rotateY === 60 && root.sourceTransform === undefined);
+  },
 }];
