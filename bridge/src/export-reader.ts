@@ -46,7 +46,7 @@ import { DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from "./design-system-layout.t
 import { isRecord } from "./json-util.ts";
 import { readJson } from "./read-json.ts";
 import type { DocGuard, ReadResult } from "./read-json.ts";
-import type { DesignSystemManifest, DesignSystemStamp, IndexRow, PageDirEntry } from "./doc-types.ts";
+import type { DesignSystemManifest, DesignSystemStamp, IndexRow, PageDirEntry, PrototypeFlow } from "./doc-types.ts";
 
 const PAGES = "pages";
 const INDEX = "index.json";
@@ -92,7 +92,9 @@ const optStr = (x: unknown): boolean => x === undefined || typeof x === "string"
 const isIndexRowLike = (x: unknown): x is IndexRow => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
 const isRowList = (x: unknown): x is Array<IndexRow | null> => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
 /** pages/index.json as read: `pageDirs` entries are checked for their `dir`/`index` pointers only. */
-interface RootIndexOnDisk { pageDirs: Array<Partial<Pick<PageDirEntry, "dir" | "index">>>; layers?: Array<IndexRow | null>; exportedAt?: string; file?: unknown; sourceFile?: unknown }
+interface RootIndexOnDisk { pageDirs: Array<Partial<Pick<PageDirEntry, "dir" | "index">>>; layers?: Array<IndexRow | null>; exportedAt?: string; file?: unknown; sourceFile?: unknown; flows?: unknown }
+// A prototype flow's start as pages-layout.ts writes it into pages/index.json `flows`; the reader keeps the rows that name a node.
+const isFlowLike = (x: unknown): x is PrototypeFlow => isRecord(x) && typeof x.nodeId === "string" && typeof x.name === "string" && optStr(x.page) && optStr(x.pageId);
 const isPagesRootIndex: DocGuard<RootIndexOnDisk> = /* @__PURE__ */ Object.assign(
   (x: unknown): x is RootIndexOnDisk => isRecord(x) && Array.isArray(x.pageDirs) && x.pageDirs.every((d) => isRecord(d) && optStr(d.dir) && optStr(d.index))
     && (x.layers === undefined || isRowList(x.layers)) && optStr(x.exportedAt),
@@ -158,6 +160,8 @@ export interface ExportIndex {
   readonly rootExportedAt: string | undefined;
   /** the Figma file pages/index.json names: its `file`, else its `sourceFile`, when a non-empty string */
   readonly rootSourceFile: string | undefined;
+  /** pages/index.json's prototype flow starts (`flows`): the rows that name a start node; empty when there are none */
+  readonly flows: readonly PrototypeFlow[];
   /** some index lists the node */
   isExported(id: string): boolean;
   /** the row's screen file (absolute), when its `file` lies inside the export root; else null */
@@ -257,6 +261,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     rows,
     rootExportedAt: rootStamp,
     rootSourceFile: rootLabel,
+    flows: Array.isArray(rootDoc?.flows) ? rootDoc.flows.filter(isFlowLike) : [],
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf: (row) => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined),

@@ -1,0 +1,138 @@
+// Offline tests for design-to-code/flow-map.ts: the screen-flow graph of an export on disk.
+// Invented screens; the export is written by bridge/src/pages-layout.ts buildPageLayout, as write-out.ts lands a page walk.
+//   bun test/flow-map.test.ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { check, report } from "./assert.ts";
+import { cliRunner } from "./cli-runner.ts";
+import { must, node } from "./fixtures.ts";
+import type { NodeInput } from "./fixtures.ts";
+import { buildPageLayout } from "../bridge/src/pages-layout.ts";
+import type { LayersDoc, Reaction } from "../bridge/src/doc-types.ts";
+import { flowMap, flowMarkdown, main as flowMapMain } from "../design-to-code/flow-map.ts";
+import type { FlowMap } from "../design-to-code/flow-map.ts";
+import { isJsonObject } from "../design-to-code/types.ts";
+
+const CLI = path.join(import.meta.dirname, "..", "design-to-code", "flow-map.ts");
+const fm = cliRunner(CLI, flowMapMain);
+const put = (file: string, body: unknown): void => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(body, null, 2) + "\n");
+};
+const PAGE = { page: "App", pageId: "1:1" };
+const click = (...actions: NonNullable<Reaction["actions"]>): Reaction[] => [{ trigger: "on_click", actions }];
+const go = (navigation: string, destinationId: string, destination?: string) => ({ type: "node", navigation, destinationId, ...(destination ? { destination } : {}) });
+const frame = (id: string, name: string, children: NodeInput[], reactions?: Reaction[]): NodeInput => ({ id, type: "FRAME", name, ...(reactions ? { reactions } : {}), children });
+
+// Home → Details (navigate), Home opens Sheet (overlay), a HIDDEN Promo on Home → Settings, Home's tabs change_to and
+// scroll_to (inside the screen). Details: back + a CONDITIONAL save → Settings or a url. Settings → Help (never
+// exported) + a url + a `__proto__` destination id. Sheet: close. Orphan: nothing at all.
+const screens: NodeInput[] = [
+  frame("10:1", "Home", [
+    { id: "10:11", type: "INSTANCE", name: "Open", reactions: click({ ...go("navigate", "10:2", "Details"), transition: { type: "smart_animate", duration: 0.3 } }) },
+    { id: "10:12", type: "INSTANCE", name: "More", reactions: click(go("overlay", "10:5", "Sheet")) },
+    { id: "10:13", type: "FRAME", name: "Promo", hidden: true, reactions: [{ trigger: "after_timeout", timeout: 2, actions: [go("navigate", "10:3", "Settings")] }] },
+    { id: "10:14", type: "INSTANCE", name: "Tabs", reactions: click(go("change_to", "10:99", "Tab=Second"), go("scroll_to", "10:15", "Footer")) },
+    { id: "10:15", type: "FRAME", name: "Footer" },
+  ]),
+  frame("10:2", "Details", [
+    { id: "10:21", type: "INSTANCE", name: "Back", reactions: click({ type: "back" }) },
+    { id: "10:22", type: "INSTANCE", name: "Save", reactions: click({ type: "conditional", conditionalBlocks: [
+      { condition: { token: "Form/valid" }, actions: [go("navigate", "10:3", "Settings")] },
+      { actions: [{ type: "url", url: "https://example.com/help" }] },
+    ] }) },
+  ]),
+  frame("10:3", "Settings", [
+    { id: "10:31", type: "INSTANCE", name: "Help", reactions: click(go("navigate", "99:1", "Help")) },
+    { id: "10:32", type: "TEXT", name: "Terms", text: "Terms", reactions: click({ type: "url", url: "https://example.com/terms" }) },
+    { id: "10:33", type: "INSTANCE", name: "Odd", reactions: click(go("navigate", "__proto__")) },
+  ]),
+  frame("10:4", "Orphan", [{ id: "10:41", type: "TEXT", name: "Note", text: "Nothing leads here" }]),
+  frame("10:5", "Sheet", [{ id: "10:51", type: "INSTANCE", name: "Dismiss", reactions: click({ type: "close" }) }]),
+];
+
+function writeExport(root: string, extra: Partial<LayersDoc>): void {
+  const doc: LayersDoc = {
+    ...extra,
+    layers: screens.map((s) => ({ name: String(s.name), id: s.id, ...PAGE, tree: node(s) })),
+    index: screens.map((s) => ({ name: String(s.name), id: s.id, type: "FRAME", ...PAGE })),
+  };
+  const built = buildPageLayout(doc, "/");
+  for (const f of [...built.layerFiles, ...built.indexFiles]) put(path.join(root, f.path), f.data);
+  put(path.join(root, built.rootIndex), built.meta);
+}
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-"));
+writeExport(root, { scope: "page", page: "App", flows: [{ ...PAGE, nodeId: "10:1", name: "Main" }, { ...PAGE, nodeId: "77:1", name: "Gone" }] });
+const m = flowMap(root);
+const screen = (id: string) => must(m.screens.find((s) => s.id === id), `screen ${id}`);
+
+check("[flow-map] entry points are the index's flows, each marked exported or not",
+  JSON.stringify(m.entryPoints) === JSON.stringify([{ flow: "Main", nodeId: "10:1", page: "App", exported: true }, { flow: "Gone", nodeId: "77:1", page: "App", exported: false }]));
+check("[flow-map] a flow start is marked on its screen", JSON.stringify(screen("10:1").flowStarts) === JSON.stringify(["Main"]));
+const home = screen("10:1");
+check("[flow-map] Home's outbound edges: navigate, overlay, and the hidden layer's timed navigate — change_to/scroll_to are not edges",
+  JSON.stringify(home.outbound.map((l) => [l.layer, l.trigger, l.navigation, l.to, l.toName, l.exported, l.hidden ?? false])) === JSON.stringify([
+    ["Open", "on_click", "navigate", "10:2", "Details", true, false],
+    ["More", "on_click", "overlay", "10:5", "Sheet", true, false],
+    ["Promo", "after_timeout", "navigate", "10:3", "Settings", true, true],
+  ]));
+check("[flow-map] an edge carries the source layer id", home.outbound[0]?.layerId === "10:11");
+check("[flow-map] overlays per screen", JSON.stringify(home.overlays) === JSON.stringify(["10:5"]) && screen("10:2").overlays.length === 0);
+const details = screen("10:2");
+check("[flow-map] a CONDITIONAL block's navigate is an edge, flagged conditional; its url is listed; back is counted, not an edge",
+  details.outbound.length === 1 && details.outbound[0]?.to === "10:3" && details.outbound[0].conditional === true
+  && JSON.stringify(details.urls) === JSON.stringify(["https://example.com/help"]) && details.back === 1);
+check("[flow-map] inbound edges name the source screen and layer",
+  JSON.stringify(screen("10:3").inbound.map((i) => [i.fromName, i.layer, i.navigation, i.conditional ?? false, i.hidden ?? false])) === JSON.stringify([["Home", "Promo", "navigate", false, true], ["Details", "Save", "navigate", true, false]]));
+check("[flow-map] close is counted on the overlay", screen("10:5").close === 1 && screen("10:5").inbound[0]?.navigation === "overlay");
+check("[flow-map] a destination nobody exported is a node (exported:false) and in notExported with who leads there",
+  screen("99:1").exported === false && screen("99:1").name === "Help" && screen("99:1").file === undefined
+  && JSON.stringify(m.notExported.find((n) => n.id === "99:1")) === JSON.stringify({ id: "99:1", name: "Help", referencedBy: ["10:3"] }));
+check("[flow-map] a `__proto__` destination id is data, not a prototype key", m.notExported.some((n) => n.id === "__proto__" && n.name === undefined));
+check("[flow-map] unreached: the exported screen no flow reaches (Settings is reached through the hidden and conditional edges)",
+  JSON.stringify(m.unreached) === JSON.stringify(["10:4"]));
+check("[flow-map] dead ends: an exported screen with no edge, back, close or url (the overlay with only close is not one)", JSON.stringify(m.deadEnds) === JSON.stringify(["10:4"]));
+check("[flow-map] the summary counts", JSON.stringify(m.summary) === JSON.stringify({ screens: 8, exported: 5, edges: 6, overlays: 1, notExported: 2, unreached: 1, deadEnds: 1 }));
+check("[flow-map] each exported screen carries its file, relative to the export root", typeof home.file === "string" && fs.existsSync(path.join(root, home.file)) && m.warnings.length === 0);
+
+const md = flowMarkdown(m);
+check("[flow-map --md] a mermaid flowchart: overlays dotted, a not-exported destination rounded",
+  /```mermaid\nflowchart LR/.test(md) && /s1 -\.->\|overlay\| s5/.test(md) && /s1 -->\|navigate\| s2/.test(md) && /\(\["Help \(not exported\)"\]\)/.test(md));
+check("[flow-map --md] lists flow starts, overlays, unexported destinations, unreached and dead ends",
+  /## Flow starts\n\n- Main → Home \(10:1\)\n- Gone → Gone \(77:1\) — NOT exported/.test(md) && /Home \(10:1\) opens Sheet \(10:5\)/.test(md)
+  && /- Help \(99:1\) — from Settings \(10:3\)/.test(md) && /## Exported screens no flow reaches\n\n- Orphan \(10:4\)/.test(md));
+
+// The CLI
+const isFlowMap = (x: unknown): x is FlowMap => isJsonObject(x) && Array.isArray(x.screens) && isJsonObject(x.summary);
+const r = fm([root]);
+const printed: unknown = r.status === 0 ? JSON.parse(r.stdout) as unknown : null;
+check("[flow-map cli] prints the JSON graph (exit 0)", isFlowMap(printed) && printed.summary.edges === 6 && r.stderr === "");
+const rmd = fm([root, "--md"]);
+check("[flow-map cli] --md prints the markdown", rmd.status === 0 && rmd.stdout.startsWith("# Screen flow"));
+const fromEnv = fm([], { env: { ...process.env, FIGMA_EXPORT_DIR: root } });
+check("[flow-map cli] with no directory, the export is FIGMA_EXPORT_DIR's", fromEnv.status === 0 && /"edges": 6/.test(fromEnv.stdout));
+const empty = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-empty-"));
+const none = fm([empty]);
+check("[flow-map cli] a directory with no export index is an error (exit 1)", none.status === 1 && /no pages\/index\.json/.test(none.stderr) && none.stdout === "");
+const bad = fm([root, "--nope"]);
+check("[flow-map cli] an unknown flag is a usage error (exit 2)", bad.status === 2 && /unknown flag --nope/.test(bad.stderr));
+
+// No flows: nothing is "unreached" (there is no start), and the warning says why.
+const noFlows = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-noflows-"));
+writeExport(noFlows, { scope: "page", page: "App" });
+const nf = flowMap(noFlows);
+check("[flow-map] without flows: unreached is empty, entryPoints empty, and a warning explains it",
+  nf.unreached.length === 0 && nf.entryPoints.length === 0 && nf.warnings.length === 1 && /no prototype flows/.test(nf.warnings[0] ?? ""));
+const nfCli = fm([noFlows]);
+check("[flow-map cli] that warning goes to stderr, the JSON still to stdout (exit 0)", nfCli.status === 0 && /^warn {3}the export carries no prototype flows/m.test(nfCli.stderr) && /"screens"/.test(nfCli.stdout));
+
+// An unreadable screen file: its reactions are missing, and a warning says so.
+fs.writeFileSync(path.join(root, must(screen("10:2").file, "Details file")), "{ not json");
+const broken = flowMap(root);
+check("[flow-map] an unreadable screen file is a warning naming it; the rest still maps",
+  broken.warnings.length === 1 && broken.warnings[0]?.includes("Details") === true && broken.summary.edges === 5);
+
+for (const d of [root, empty, noFlows]) fs.rmSync(d, { recursive: true, force: true });
+report();
