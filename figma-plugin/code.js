@@ -2138,6 +2138,7 @@
     overrides: NOT_YET,
     exposedInstances: NOT_YET,
     detachedFrom: NOT_YET,
+    scaleFactor: refuse("an instance's scale (Figma's scale tool) cannot be written yet; give the instance its component's size, or build the scaled values on plain nodes"),
     renderBox: objOf(RENDER_BOX_RULES),
     // it follows `box`: accepted, sets nothing
     layoutGrids: NOT_YET,
@@ -5728,6 +5729,16 @@
 
   // src/serialize.ts
   var MAX_DEPTH = 60;
+  function readScaleFactor(node) {
+    try {
+      const sf = node.scaleFactor;
+      if (typeof sf !== "number" || !isFinite(sf) || sf <= 0) return void 0;
+      const r = round(sf);
+      return r !== 1 ? r : void 0;
+    } catch (e) {
+      return void 0;
+    }
+  }
   var SIZE_LIMIT_KEYS = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
   function pluginData(node) {
     let keys = [];
@@ -5851,6 +5862,10 @@
       putNonEmpty(out, "propTokens", propTokens);
     }
     if (node.type === "COMPONENT" || node.type === "COMPONENT_SET") out.component = node.name;
+    if (node.type === "INSTANCE") {
+      const sf = readScaleFactor(node);
+      if (sf !== void 0) out.scaleFactor = sf;
+    }
     const lay = layout(node);
     if (lay) out.layout = lay;
     const absoluteInParent = "layoutPositioning" in node && node.layoutPositioning === "ABSOLUTE";

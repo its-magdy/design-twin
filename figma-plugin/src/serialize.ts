@@ -21,6 +21,18 @@ import { checkCancelled } from "./progress";
 
 const MAX_DEPTH = 60;
 
+// InstanceNode.scaleFactor: a number other than 1, or undefined (the read is guarded: an older Figma lacks it).
+function readScaleFactor(node: InstanceNode): number | undefined {
+  try {
+    const sf: unknown = node.scaleFactor;
+    if (typeof sf !== "number" || !isFinite(sf) || sf <= 0) return undefined;
+    const r = round(sf);
+    return r !== 1 ? r : undefined;
+  } catch (e) {
+    return undefined;
+  }
+}
+
 // Hoisted: this was a fresh array allocated on EVERY node, the vast majority of which have no size limits.
 const SIZE_LIMIT_KEYS: Array<keyof SizeLimits> = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
 
@@ -173,6 +185,12 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
     putNonEmpty(out, "propTokens", propTokens);
   }
   if (node.type === "COMPONENT" || node.type === "COMPONENT_SET") out.component = node.name;
+  // The scale tool (K) on an instance: Figma then reports every value in its subtree already multiplied, and only this
+  // says the instance is its component drawn ×n (a resize alone keeps 1). Values are left as reported.
+  if (node.type === "INSTANCE") {
+    const sf = readScaleFactor(node);
+    if (sf !== undefined) out.scaleFactor = sf;
+  }
 
   const lay = layout(node);
   if (lay) out.layout = lay;

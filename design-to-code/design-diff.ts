@@ -77,7 +77,7 @@ const CATEGORY: Partial<Record<DiffCategory, string[]>> = {
     "gridColumnSpan", "gridRowSpan", "gridColumnStart", "gridRowStart", "gridJustifySelf", "gridAlignSelf", "size", "scroll"],
   shape: ["radius", "cornerSmoothing", "rotation", "flipped", "skew", "sourceTransform", "arc", "shape", "booleanOp", "textPath", "modifiers"],
   tokens: ["tokens", "styles", "variableModes", "propTokens"],
-  component: ["component", "mainComponent", "props", "propRefs", "overrides", "exposedInstances", "detachedFrom", "tableCells"],
+  component: ["component", "mainComponent", "props", "propRefs", "overrides", "exposedInstances", "detachedFrom", "scaleFactor", "tableCells"],
   visibility: ["hidden"],
   asset: ["asset", "assetFrom", "geometry", "assetSkipped", "exportSettings"],
   interaction: ["reactions", "overlay", "motion"],

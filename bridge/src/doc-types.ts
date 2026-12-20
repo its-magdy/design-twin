@@ -512,6 +512,11 @@ export interface IrNode extends Partial<TextFields> {
   overrides?: InstanceOverride[];
   exposedInstances?: string[];
   detachedFrom?: { key?: string; componentId?: string };
+  /** INSTANCE only, and only when not 1: the instance was scaled with Figma's scale tool (K) by this factor. Every value
+   *  in its subtree (size, radius, stroke weight, padding, gap, effects, font size, letter spacing) is ALREADY multiplied
+   *  by it, as Figma reports it: render the component at its base size scaled by this, or use the values as they are —
+   *  never both. A plain resize keeps 1 (absent). */
+  scaleFactor?: number;
 
   // geometry + layout
   x?: number;

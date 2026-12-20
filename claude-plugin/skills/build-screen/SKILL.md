@@ -145,7 +145,8 @@ Work the steps in order and track them; each ends on what it names.
      only files THIS screen's `.assets.json` lists — another screen's file is that screen's art, never a substitute).
      Size every icon explicitly.
    - Instances: a sublayer driven by `propRefs`/`overrides`/`exposedInstances` is a **prop on the mapped component**,
-     never markup beside it. `reactions` become real navigation and state; hints (`layoutGrids`, `measurements`,
+     never markup beside it. An instance with `scaleFactor` carries values already scaled: scale the base component
+     by it or use the values as drawn, never both. `reactions` become real navigation and state; hints (`layoutGrids`, `measurements`,
      `devStatus`) are never rendered.
    - As each file lands, add it to the plan's `files[]` and fill `anchors["<node id>"].mapModule`; carry the node id
      into the markup on each element that implements a node (`data-dt-node` on web) — `references/measurable.md`.

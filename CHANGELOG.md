@@ -9,6 +9,14 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- An instance scaled with Figma's scale tool (K) carries `scaleFactor` in the export. Figma reports every value under
+  it already multiplied (size, radius, stroke, padding, gap, effects, font size), and nothing said so before: a builder
+  now knows the instance is its component drawn ×n, and either scales the base component or uses the values as they
+  are, never both. A plain resize keeps 1 and writes nothing. The outline shows it, and a screen diff files a change
+  under `component`. (#245)
+
 ### Fixed
 
 - The README's demo loop (`assets/demo.gif`) shows the current flow: `extract` pulls the frame, `audit-design` reviews

@@ -72,4 +72,25 @@ export const cases: Case[] = [{
     const { btn } = await selection();
     ok("instance component-prop variable binding -> propTokens", !!(btn.propTokens && btn.propTokens.Label === "color/primary"));
   },
+}, {
+  // Measured live: after rescale(2) an instance reads scaleFactor 2 and every value under it already scaled (200x80 for a
+  // 100x40 component, radius 16 for 8, a child's font 24 for 12); a resize() alone keeps scaleFactor 1.
+  name: "INSTANCE scaleFactor: emitted only when a number other than 1, values left as Figma reports them",
+  async run() {
+    const { api } = world();
+    const main = async () => ({ name: "Chip", id: "c:1", key: "ck:1", parent: null });
+    const label = { type: "TEXT", name: "Label", id: "I9:1;1:2", visible: true, characters: "Hi", fontSize: 24, absoluteBoundingBox: { x: 0, y: 0, width: 26, height: 29 } };
+    const scaled = { type: "INSTANCE", name: "Chip x2", id: "9:1", visible: true, scaleFactor: 2, cornerRadius: 16, getMainComponentAsync: main,
+      absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 80 }, children: [label] };
+    const s = await api.serialize(scaled, 0, false);
+    ok("scaleFactor 2 carried on the instance", s.scaleFactor === 2);
+    ok("the instance's values stay as reported (already scaled)", s.box?.w === 200 && s.box?.h === 80 && s.radius === 16);
+    ok("no scaleFactor on the instance's children", (s.children || []).every((c) => c.scaleFactor === undefined));
+    const plain = await api.serialize({ ...scaled, id: "9:2", scaleFactor: 1, children: [] }, 0, false);
+    ok("scaleFactor 1 (a resize alone) is omitted", plain.scaleFactor === undefined && "scaleFactor" in plain === false);
+    const odd = await api.serialize({ ...scaled, id: "9:3", scaleFactor: "2", children: [] }, 0, false);
+    ok("a scaleFactor that is not a number is omitted", odd.scaleFactor === undefined);
+    const frame = await api.serialize({ type: "FRAME", name: "F", id: "9:4", visible: true, scaleFactor: 2, children: [] }, 0, false);
+    ok("scaleFactor only on an INSTANCE", frame.scaleFactor === undefined);
+  },
 }];

@@ -307,6 +307,11 @@ Read these before writing ANY script against an export JSON (field names guessed
   **`overrides`** `[{id, fields[]}]` (field NAMES overridden on this instance — read the values from
   the node itself), **`exposedInstances`**. Before writing markup for an instance's sublayer, map it back
   onto the existing component's props/variants rather than hand-building the divergence.
+- **`scaleFactor`** (INSTANCE, only when not 1) — the instance was scaled with Figma's scale tool (K): it is
+  its component drawn ×`scaleFactor`, and EVERY value in its subtree (box, radius, stroke weight, padding,
+  gap, effects, font size, letter spacing) is already multiplied. Either render the component at its base
+  size and scale it by `scaleFactor`, or build the values as they are, never both (that scales twice). A
+  plain resize keeps 1, so it is absent.
 - **`detachedFrom`** (`{key}` or `{componentId}`) — used to be an instance. Reuse that component unless
   the detach was clearly intentional.
 - **`tableCells`** — a table's cell grid (`row`, `col`, text fields, `fills`).
