@@ -26,6 +26,14 @@
 //        - exportedAtOf(row): when the row's screen was pulled — its own stamp, else (a page walk stamps its root index
 //          once) the root index's, for a row the root index lists.
 //        - problems: every index that is there but unusable, by its export-relative name.
+//        - flows: the prototype flow starts, merged the same way, since a walk replaces the root's `flows` with its own
+//          pages' alone. A page's flows are KNOWN from the root's `flows`, or from its page index's `flows` (a walk
+//          writes them there, empty for a page with none); one page's flows come from one source — the root first,
+//          then the first page index that has them (each pageDirs entry's index before the leftovers). An export none
+//          of whose page indexes carries `flows` (written before they did) knows the flows of the root's own pages
+//          (its pageDirs). Every other indexed page's flows are UNKNOWN — an earlier walk's page whose index predates
+//          `flows`, a page only single-screen pulls filed — and flowsKnown(row) / flowsUnknownPages say which, so a
+//          reader never computes reachability from a partial list.
 //   3) THE DESIGN SYSTEM'S STAMP: readDesignSystemStamp(root) — design-system.json's exportedAt/file/colorProfile, else
 //      those a split part carries (design-system-layout.ts stamps every part).
 //   4) A MANIFEST POINTER: designSystemPart(root, part) — the file design-system.json's `files.<part>` names, inside the
@@ -92,15 +100,16 @@ const optStr = (x: unknown): boolean => x === undefined || typeof x === "string"
 const isIndexRowLike = (x: unknown): x is IndexRow => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
 const isRowList = (x: unknown): x is Array<IndexRow | null> => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
 /** pages/index.json as read: `pageDirs` entries are checked for their `dir`/`index` pointers only. */
-interface RootIndexOnDisk { pageDirs: Array<Partial<Pick<PageDirEntry, "dir" | "index">>>; layers?: Array<IndexRow | null>; exportedAt?: string; file?: unknown; sourceFile?: unknown; flows?: unknown }
+interface RootIndexOnDisk { pageDirs: Array<Partial<Pick<PageDirEntry, "dir" | "index">> & { page?: unknown; pageId?: unknown }>; layers?: Array<IndexRow | null>; exportedAt?: string; file?: unknown; sourceFile?: unknown; flows?: unknown }
 // A prototype flow's start as pages-layout.ts writes it into pages/index.json `flows`; the reader keeps the rows that name a node.
 const isFlowLike = (x: unknown): x is PrototypeFlow => isRecord(x) && typeof x.nodeId === "string" && typeof x.name === "string" && optStr(x.page) && optStr(x.pageId);
 const isPagesRootIndex: DocGuard<RootIndexOnDisk> = /* @__PURE__ */ Object.assign(
   (x: unknown): x is RootIndexOnDisk => isRecord(x) && Array.isArray(x.pageDirs) && x.pageDirs.every((d) => isRecord(d) && optStr(d.dir) && optStr(d.index))
     && (x.layers === undefined || isRowList(x.layers)) && optStr(x.exportedAt),
   { expected: "the export's pages/index.json: an object with a `pageDirs` array (and `layers`, when present, an array of {id, name, file})" });
-const isPageIndex: DocGuard<{ layers: Array<IndexRow | null> }> = /* @__PURE__ */ Object.assign(
-  (x: unknown): x is { layers: Array<IndexRow | null> } => isRecord(x) && isRowList(x.layers),
+interface PageIndexOnDisk { layers: Array<IndexRow | null>; page?: unknown; pageId?: unknown; flows?: unknown }
+const isPageIndex: DocGuard<PageIndexOnDisk> = /* @__PURE__ */ Object.assign(
+  (x: unknown): x is PageIndexOnDisk => isRecord(x) && isRowList(x.layers),
   { expected: "a page index (pages/<Page>/index.json): an object with a `layers` array of {id, name, file}" });
 
 // ---------------------------------------------------------------- where the index lives
@@ -160,8 +169,14 @@ export interface ExportIndex {
   readonly rootExportedAt: string | undefined;
   /** the Figma file pages/index.json names: its `file`, else its `sourceFile`, when a non-empty string */
   readonly rootSourceFile: string | undefined;
-  /** pages/index.json's prototype flow starts (`flows`): the rows that name a start node; empty when there are none */
+  /** the prototype flow starts of every page whose flows are known (see the top of the file): the rows that name a
+   *  start node; empty when there are none */
   readonly flows: readonly PrototypeFlow[];
+  /** the indexed pages whose flows are not known, each once (by pageId, else name) — their screens' reachability
+   *  cannot be told from `flows` */
+  readonly flowsUnknownPages: ReadonlyArray<{ readonly page?: string; readonly pageId?: string }>;
+  /** whether the flows of the row's page are known */
+  flowsKnown(row: IndexRow): boolean;
   /** some index lists the node */
   isExported(id: string): boolean;
   /** the row's screen file (absolute), when its `file` lies inside the export root; else null */
@@ -170,6 +185,10 @@ export interface ExportIndex {
    *  page walk stamps its root index once); undefined when neither is there */
   exportedAtOf(row: IndexRow): string | undefined;
 }
+
+// A page's identity: its id, else (an export from before page ids) its name — buildPageLayout's bucket key.
+const pageKey = (pageId: unknown, page: unknown): string =>
+  typeof pageId === "string" && pageId ? "id:" + pageId : "name:" + (typeof page === "string" && page ? page : "(no page)");
 
 // Every page index file, each once (absolute): each pageDirs entry's `index` pointer (else pages/<dir>/index.json), then
 // every other pages/<dir>/index.json on disk — a page an earlier walk exported is listed by no pageDirs entry any more.
@@ -244,12 +263,41 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     rows.splice(at, 0, row);
   };
   for (const row of rootDoc?.layers ?? []) if (row) take(row, true);
+  // flows, by page identity (pageId, else the name): the root's first, then each page index's that carries them
+  const flowsByPage = new Map<string, PrototypeFlow[]>();
+  const rootFlows = Array.isArray(rootDoc?.flows) ? rootDoc.flows.filter(isFlowLike) : [];
+  for (const fl of rootFlows) {
+    const k = pageKey(fl.pageId, fl.page);
+    const list = flowsByPage.get(k);
+    if (list) list.push(fl); else flowsByPage.set(k, [fl]);
+  }
+  const fromRootFlows = new Set(flowsByPage.keys());
+  let pageIndexFlows = false;
   for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
     const page = readJson(f, isPageIndex);
     const problem = problemOf(root, f, page);
     if (problem) problems.push(problem);
-    if ("doc" in page) for (const row of page.doc.layers) if (row) take(row, false);
+    if (!("doc" in page)) continue;
+    for (const row of page.doc.layers) if (row) take(row, false);
+    if (!Array.isArray(page.doc.flows)) continue;
+    pageIndexFlows = true;
+    const k = pageKey(page.doc.pageId, page.doc.page);
+    if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
   }
+  // an export from before page indexes carried flows: the root's flows are its own pages'
+  if (!pageIndexFlows) for (const pd of rootDoc?.pageDirs ?? []) { const k = pageKey(pd.pageId, pd.page); if (!flowsByPage.has(k)) flowsByPage.set(k, []); }
+  const flowsKnown = (row: IndexRow): boolean => flowsByPage.has(pageKey(row.pageId, row.page));
+  const unknownPages = new Map<string, { page?: string; pageId?: string }>();
+  for (const row of rows) {
+    const k = pageKey(row.pageId, row.page);
+    if (flowsByPage.has(k) || unknownPages.has(k)) continue;
+    const p: { page?: string; pageId?: string } = {};
+    if (typeof row.page === "string" && row.page) p.page = row.page;
+    if (typeof row.pageId === "string" && row.pageId) p.pageId = row.pageId;
+    unknownPages.set(k, p);
+  }
+  // the root's flows in their order, then each other known page's
+  const flows = [...rootFlows, ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
   const rootStamp = rootDoc?.exportedAt || undefined;
   const label = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : undefined;
@@ -261,7 +309,9 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     rows,
     rootExportedAt: rootStamp,
     rootSourceFile: rootLabel,
-    flows: Array.isArray(rootDoc?.flows) ? rootDoc.flows.filter(isFlowLike) : [],
+    flows,
+    flowsUnknownPages: [...unknownPages.values()],
+    flowsKnown,
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf: (row) => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined),

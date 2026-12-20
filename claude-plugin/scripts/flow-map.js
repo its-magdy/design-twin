@@ -150,6 +150,7 @@ var isPageIndex = /* @__PURE__ */ Object.assign(
   { expected: "a page index (pages/<Page>/index.json): an object with a `layers` array of {id, name, file}" }
 );
 var rootIndexFile = (exportRoot2) => path2.join(exportRoot2, PAGES, INDEX);
+var pageKey = (pageId, page) => typeof pageId === "string" && pageId ? "id:" + pageId : "name:" + (typeof page === "string" && page ? page : "(no page)");
 function pageIndexFiles(root, pageDirs) {
   const files = [];
   const add = (f) => {
@@ -231,14 +232,42 @@ function readExportIndex(exportRoot2) {
     rows.splice(at, 0, row);
   };
   for (const row of rootDoc?.layers ?? []) if (row) take(row, true);
+  const flowsByPage = /* @__PURE__ */ new Map();
+  const rootFlows = Array.isArray(rootDoc?.flows) ? rootDoc.flows.filter(isFlowLike) : [];
+  for (const fl of rootFlows) {
+    const k = pageKey(fl.pageId, fl.page);
+    const list = flowsByPage.get(k);
+    if (list) list.push(fl);
+    else flowsByPage.set(k, [fl]);
+  }
+  const fromRootFlows = new Set(flowsByPage.keys());
+  let pageIndexFlows = false;
   for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
     const page = readJson(f, isPageIndex);
     const problem = problemOf(root, f, page);
     if (problem) problems.push(problem);
-    if ("doc" in page) {
-      for (const row of page.doc.layers) if (row) take(row, false);
-    }
+    if (!("doc" in page)) continue;
+    for (const row of page.doc.layers) if (row) take(row, false);
+    if (!Array.isArray(page.doc.flows)) continue;
+    pageIndexFlows = true;
+    const k = pageKey(page.doc.pageId, page.doc.page);
+    if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
   }
+  if (!pageIndexFlows) for (const pd of rootDoc?.pageDirs ?? []) {
+    const k = pageKey(pd.pageId, pd.page);
+    if (!flowsByPage.has(k)) flowsByPage.set(k, []);
+  }
+  const flowsKnown = (row) => flowsByPage.has(pageKey(row.pageId, row.page));
+  const unknownPages = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const k = pageKey(row.pageId, row.page);
+    if (flowsByPage.has(k) || unknownPages.has(k)) continue;
+    const p = {};
+    if (typeof row.page === "string" && row.page) p.page = row.page;
+    if (typeof row.pageId === "string" && row.pageId) p.pageId = row.pageId;
+    unknownPages.set(k, p);
+  }
+  const flows = [...rootFlows, ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
   const rootStamp = rootDoc?.exportedAt || void 0;
   const label2 = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label2(rootDoc.file) ?? label2(rootDoc.sourceFile) : void 0;
@@ -250,7 +279,9 @@ function readExportIndex(exportRoot2) {
     rows,
     rootExportedAt: rootStamp,
     rootSourceFile: rootLabel,
-    flows: Array.isArray(rootDoc?.flows) ? rootDoc.flows.filter(isFlowLike) : [],
+    flows,
+    flowsUnknownPages: [...unknownPages.values()],
+    flowsKnown,
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf: (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0)
@@ -713,23 +744,45 @@ function flowMap(root) {
   for (const p of index.problems) if (p.error !== index.rootProblem) warnings.push(`${p.file}: ${p.error}`);
   const screens = /* @__PURE__ */ new Map();
   const newScreen = (id, name, exported2, row) => {
-    const s = { id, name, ...row && row.page ? { page: row.page } : {}, ...row && row.file ? { file: row.file } : {}, exported: exported2, outbound: [], inbound: [], overlays: [], back: 0, close: 0, urls: [] };
+    const s = {
+      id,
+      name,
+      ...row && row.page ? { page: row.page } : {},
+      ...row && row.pageId ? { pageId: row.pageId } : {},
+      ...row && row.file ? { file: row.file } : {},
+      exported: exported2,
+      outbound: [],
+      inbound: [],
+      overlays: [],
+      back: 0,
+      close: 0,
+      urls: []
+    };
     screens.set(id, s);
     return s;
   };
   for (const row of index.rows) if (!screens.has(row.id)) newScreen(row.id, row.name, true, row);
   const edges = [];
+  const holder = /* @__PURE__ */ new Map();
   for (const row of index.rows) {
     const from = screens.get(row.id);
+    if (!from) continue;
     const file = index.fileOf(row);
-    if (!from || file === null) continue;
+    if (file === null) {
+      warnings.push(`screen '${row.name}' (${row.id}): its index row's file ${JSON.stringify(row.file ?? null)} does not resolve inside the export \u2014 its reactions are not in the map`);
+      continue;
+    }
     const read = readJson(file, isScreenDoc);
     if (!("doc" in read)) {
       warnings.push(`${row.file}: ${read.error} \u2014 its reactions are not in the map`);
       continue;
     }
     const found = [];
-    walkNodes(screenRoots(read.doc), (n, ctx) => actionsOf(n, ctx.hidden, found));
+    walkNodes(screenRoots(read.doc), (n, ctx) => {
+      const id = String(n.id);
+      if (id !== row.id && !holder.has(id)) holder.set(id, row.id);
+      actionsOf(n, ctx.hidden, found);
+    });
     for (const f of found) {
       const a = f.action;
       if (a.type === "back") {
@@ -756,13 +809,19 @@ function flowMap(root) {
         navigation,
         to: a.destinationId,
         ...ifDefined("toName", a.destination),
-        exported: index.isExported(a.destinationId),
+        exported: false,
         ...f.conditional ? { conditional: true } : {},
         ...f.hidden ? { hidden: true } : {}
       };
       edges.push(edge);
     }
   }
+  const where = (id) => {
+    if (index.isExported(id)) return { exported: true };
+    const inScreen = holder.get(id);
+    return inScreen === void 0 ? { exported: false } : { exported: true, inScreen };
+  };
+  for (const e of edges) Object.assign(e, where(e.to));
   for (const e of edges) {
     const { from: _from, fromName: _fromName, ...link } = e;
     const src = screens.get(e.from);
@@ -770,7 +829,7 @@ function flowMap(root) {
       src.outbound.push(link);
       if (e.navigation === "overlay" && !src.overlays.includes(e.to)) src.overlays.push(e.to);
     }
-    const dst = screens.get(e.to) || newScreen(e.to, e.toName || e.to, false);
+    const dst = screens.get(e.inScreen ?? e.to) || newScreen(e.to, e.toName || e.to, false);
     if (!dst.exported && dst.name === dst.id && e.toName) dst.name = e.toName;
     dst.inbound.push({
       from: e.from,
@@ -783,23 +842,29 @@ function flowMap(root) {
       ...e.hidden ? { hidden: true } : {}
     });
   }
-  const entryPoints = index.flows.map((fl) => ({ flow: fl.name, nodeId: fl.nodeId, ...ifDefined("page", fl.page), exported: index.isExported(fl.nodeId) }));
+  const entryPoints = index.flows.map((fl) => ({ flow: fl.name, nodeId: fl.nodeId, ...ifDefined("page", fl.page), ...ifDefined("pageId", fl.pageId), ...where(fl.nodeId) }));
   for (const fl of index.flows) {
-    const s = screens.get(fl.nodeId) || newScreen(fl.nodeId, fl.name, false);
+    const s = screens.get(where(fl.nodeId).inScreen ?? fl.nodeId) || newScreen(fl.nodeId, fl.name, false);
     s.flowStarts = [...s.flowStarts || [], fl.name];
   }
   const reached = /* @__PURE__ */ new Set();
-  const queue = index.flows.map((fl) => fl.nodeId);
+  const queue = index.flows.map((fl) => where(fl.nodeId).inScreen ?? fl.nodeId);
   while (queue.length) {
     const id = queue.shift();
     if (id === void 0 || reached.has(id)) continue;
     reached.add(id);
-    for (const l of screens.get(id)?.outbound || []) if (!reached.has(l.to)) queue.push(l.to);
+    for (const l of screens.get(id)?.outbound || []) if (!reached.has(l.inScreen ?? l.to)) queue.push(l.inScreen ?? l.to);
   }
   const all = [...screens.values()];
   const exported = all.filter((s) => s.exported);
   if (index.indexed && !index.flows.length) warnings.push("the export carries no prototype flows (pages/index.json `flows`) \u2014 `unreached` is empty because there is no start to reach from; add a flow starting point in Figma and re-pull, or read `inbound` (a screen nothing leads to has none)");
-  const unreached = index.flows.length ? exported.filter((s) => !reached.has(s.id)).map((s) => s.id) : [];
+  const unknown = index.flowsUnknownPages;
+  if (index.indexed && unknown.length) {
+    const pages = unknown.map((p) => `'${p.page ?? "(no page)"}'${p.pageId ? ` (${p.pageId})` : ""}`).join(", ");
+    warnings.push(`the prototype flows of page(s) ${pages} are not in the export (a later walk replaced the root index's flows, or only single-screen pulls filed the page) \u2014 their screens are left out of \`unreached\`; re-walk those pages (--page, or --all-pages) to map their flow starts`);
+  }
+  const flowsUnknown = new Set(index.rows.filter((r) => !index.flowsKnown(r)).map((r) => r.id));
+  const unreached = index.flows.length ? exported.filter((s) => !reached.has(s.id) && !flowsUnknown.has(s.id)).map((s) => s.id) : [];
   const deadEnds = exported.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
   const notExported = all.filter((s) => !s.exported && s.inbound.length).map((s) => ({ id: s.id, ...s.name !== s.id ? { name: s.name } : {}, referencedBy: [...new Set(s.inbound.map((i) => i.from))] }));
   return {
@@ -835,10 +900,11 @@ function flowMarkdown(m) {
   for (const s of m.screens) {
     const seen = /* @__PURE__ */ new Set();
     for (const l of s.outbound) {
-      const key = l.navigation + "|" + l.to;
+      const to = l.inScreen ?? l.to;
+      const key = l.navigation + "|" + to;
       if (seen.has(key)) continue;
       seen.add(key);
-      L.push(`  ${idOf(s.id)} ${l.navigation === "overlay" ? "-.->" : "-->"}|${l.navigation}| ${idOf(l.to)}`);
+      L.push(`  ${idOf(s.id)} ${l.navigation === "overlay" ? "-.->" : "-->"}|${l.navigation}| ${idOf(to)}`);
     }
   }
   L.push("```", "");
@@ -846,7 +912,7 @@ function flowMarkdown(m) {
     if (rows.length) L.push(`## ${title}`, "", ...rows.map((r) => `- ${r}`), "");
   };
   const named = (id) => `${nameOf.get(id) ?? id} (${id})`;
-  list("Flow starts", m.entryPoints.map((e) => `${e.flow} \u2192 ${named(e.nodeId)}${e.exported ? "" : " \u2014 NOT exported"}`));
+  list("Flow starts", m.entryPoints.map((e) => `${e.flow} \u2192 ${named(e.nodeId)}${e.inScreen ? ` in ${named(e.inScreen)}` : ""}${e.exported ? "" : " \u2014 NOT exported"}`));
   list("Overlays", m.screens.filter((s) => s.overlays.length).map((s) => `${named(s.id)} opens ${s.overlays.map(named).join(", ")}`));
   list("Destinations not exported", m.notExported.map((n) => `${named(n.id)} \u2014 from ${n.referencedBy.map(named).join(", ")}`));
   list("Exported screens no flow reaches", m.unreached.map(named));

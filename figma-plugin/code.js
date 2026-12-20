@@ -146,7 +146,9 @@
     });
     const pageDirs = pages.map((b) => ({ page: b.page, ...ifDefined("pageId", b.pageId), dir: b.dir, index: b.index, layers: b.entries.length }));
     const meta = Object.assign(rest, { pageDirs, layers: pages.flatMap((b) => b.entries) });
-    const indexFiles = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), layers: b.entries } }));
+    const flows = Array.isArray(rest.flows) ? rest.flows : [];
+    const flowsOf = (b) => flows.filter((f) => b.pageId ? f.pageId === b.pageId : !f.pageId && f.page === b.page);
+    const indexFiles = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), flows: flowsOf(b), layers: b.entries } }));
     return { meta, layerFiles, indexFiles, rootIndex: join("index.json") };
   }
 

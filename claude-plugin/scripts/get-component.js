@@ -684,6 +684,7 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
 
 // design-to-code/variant-diff.ts
 var ROOT_LAYER = "(root)";
+var isVariantDiffProblem = (d) => "problem" in d;
 function chooseDefault(component, variants) {
   const first = variants[0];
   if (!first) return null;
@@ -697,19 +698,27 @@ function chooseDefault(component, variants) {
   }
   return { variant: first, chosenBy: "first" };
 }
-function rekey(root, real) {
+var escapeSegment = (name) => name.replace(/[\\>]/g, "\\$&").replace(/\[(\d+)\]$/, "\\[$1]");
+function rekey(root, real, warnings, variantName) {
   const walk = (node, key, segment) => {
     real.set(key, String(node.id));
     const out2 = { ...node, id: key, name: segment };
     if (Array.isArray(node.children)) {
       const seen = /* @__PURE__ */ new Map();
-      out2.children = node.children.map((child) => {
-        const base = child.name || child.type;
+      const kids = [];
+      for (const child of node.children) {
+        const base = escapeSegment(child.name || child.type);
         const n = (seen.get(base) || 0) + 1;
         seen.set(base, n);
         const seg = n === 1 ? base : `${base}[${n}]`;
-        return walk(child, key === ROOT_LAYER ? seg : `${key} > ${seg}`, seg);
-      });
+        const childKey = key === ROOT_LAYER ? seg : `${key} > ${seg}`;
+        if (real.has(childKey)) {
+          warnings.push(`${variantName}: two layers share the path '${childKey}' \u2014 ${String(child.id)} is left out of the comparison`);
+          continue;
+        }
+        kids.push(walk(child, childKey, seg));
+      }
+      out2.children = kids;
     }
     return out2;
   };
@@ -743,18 +752,30 @@ function entryOf(variant, d, differsOn, realDefault, realVariant) {
 function variantDiff(detail, component = null) {
   const all = detail.variants || [];
   const withTree = all.filter((v) => v.node !== void 0);
-  const chosen = chooseDefault(component, withTree);
+  if (!withTree.length) return null;
+  const chosen = chooseDefault(component, all);
   if (!chosen) return null;
   const def = chosen.variant;
+  const defaultVariant = { id: def.id, name: def.name, chosenBy: chosen.chosenBy };
+  if (def.values) defaultVariant.values = def.values;
   const defNode = def.node;
-  if (!defNode) return null;
+  if (!defNode) {
+    const problem = {
+      component: detail.name,
+      defaultVariant,
+      problem: `the default variant '${def.name}' (${chosen.chosenBy === "first" ? "the first listed" : "by its property defaults"}) has no exported node tree, so there is nothing to diff the others against \u2014 re-run the export with --variant-visuals (MCP: variantVisuals:true)`
+    };
+    if (detail.setId) problem.setId = detail.setId;
+    return problem;
+  }
+  const warnings = [];
   const axes = /* @__PURE__ */ Object.create(null);
   for (const v of all) for (const [axis, value] of Object.entries(v.values || {})) {
     const list = axes[axis] || (axes[axis] = []);
     if (!list.includes(value)) list.push(value);
   }
   const realDefault = /* @__PURE__ */ new Map();
-  const defTree = rekey(defNode, realDefault);
+  const defTree = rekey(defNode, realDefault, warnings, def.name);
   const byProperty = /* @__PURE__ */ Object.create(null);
   const variants = [];
   for (const v of withTree) {
@@ -762,7 +783,7 @@ function variantDiff(detail, component = null) {
     const differsOn = /* @__PURE__ */ Object.create(null);
     for (const [axis, value] of Object.entries(v.values || {})) if (!def.values || def.values[axis] !== value) differsOn[axis] = value;
     const realVariant = /* @__PURE__ */ new Map();
-    const d = diffScreens({ name: detail.name, id: ROOT_LAYER, tree: defTree }, { name: detail.name, id: ROOT_LAYER, tree: rekey(v.node, realVariant) });
+    const d = diffScreens({ name: detail.name, id: ROOT_LAYER, tree: defTree }, { name: detail.name, id: ROOT_LAYER, tree: rekey(v.node, realVariant, warnings, v.name) });
     const entry = entryOf(v, d, differsOn, realDefault, realVariant);
     variants.push(entry);
     const key = Object.entries(differsOn).map(([axis, value]) => `${axis}=${value}`).join(", ") || v.name;
@@ -773,15 +794,14 @@ function variantDiff(detail, component = null) {
     ];
     byProperty[key] = [...byProperty[key] || [], ...effects];
   }
-  const defaultVariant = { id: def.id, name: def.name, chosenBy: chosen.chosenBy };
-  if (def.values) defaultVariant.values = def.values;
   const out = {
     component: detail.name,
     defaultVariant,
     axes,
     variants,
     byProperty,
-    skipped: all.filter((v) => v.node === void 0).map((v) => v.name)
+    skipped: all.filter((v) => v.node === void 0).map((v) => v.name),
+    warnings
   };
   if (detail.setId) out.setId = detail.setId;
   return out;
@@ -862,6 +882,11 @@ function main(argv) {
         console.error(`error  '${handle}' is not a component set with exported variant trees \u2014 --diff compares the variants of a COMPONENT_SET`);
         return 1;
       }
+      if (isVariantDiffProblem(d)) {
+        console.error(`error  '${handle}': ${d.problem}`);
+        return 1;
+      }
+      for (const w of d.warnings) console.error(`warn   ${w}`);
       process.stdout.write(JSON.stringify(d, null, 2) + "\n");
       return 0;
     }

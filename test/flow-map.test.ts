@@ -9,6 +9,7 @@ import { cliRunner } from "./cli-runner.ts";
 import { must, node } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
 import { buildPageLayout } from "../bridge/src/pages-layout.ts";
+import { readExportIndex } from "../bridge/src/export-reader.ts";
 import type { LayersDoc, Reaction } from "../bridge/src/doc-types.ts";
 import { flowMap, flowMarkdown, main as flowMapMain } from "../design-to-code/flow-map.ts";
 import type { FlowMap } from "../design-to-code/flow-map.ts";
@@ -160,5 +161,56 @@ const escaped = flowMap(nested);
 check("[flow-map] an index row whose file does not resolve is a warning naming the screen; its reactions are missing",
   escaped.warnings.length === 1 && /screen 'Post' \(20:2\)/.test(escaped.warnings[0] ?? "") && /does not resolve inside the export/.test(escaped.warnings[0] ?? "") && escaped.summary.edges === 0);
 
-for (const d of [root, empty, noFlows, nested]) fs.rmSync(d, { recursive: true, force: true });
+// Two page walks in a row (--page Home, then --page Settings): the second REPLACES the root index, flows and all. Each
+// page index keeps its own page's flows, so both walks' flow starts are known and nothing is falsely unreached.
+const HOME = { page: "Home", pageId: "2:1" }, PREFS = { page: "Settings", pageId: "3:1" };
+const homeScreens = [frame("30:1", "Start", [{ id: "30:11", type: "INSTANCE", name: "Go", reactions: click(go("navigate", "30:2", "Next")) }]), frame("30:2", "Next", [{ id: "30:21", type: "INSTANCE", name: "Back", reactions: click({ type: "back" }) }])];
+const prefsScreens = [frame("40:1", "Prefs", [{ id: "40:11", type: "INSTANCE", name: "Done", reactions: click({ type: "back" }) }])];
+const twoWalks = (dir: string): void => {
+  writeExport(dir, { scope: "page", page: "Home", flows: [{ ...HOME, nodeId: "30:1", name: "Main" }] }, homeScreens, HOME);
+  writeExport(dir, { scope: "page", page: "Settings", flows: [{ ...PREFS, nodeId: "40:1", name: "PrefsFlow" }] }, prefsScreens, PREFS);
+};
+const walks = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-walks-"));
+twoWalks(walks);
+const homeIndex = JSON.parse(fs.readFileSync(path.join(walks, "pages", "Home", "index.json"), "utf8")) as { flows?: unknown };
+check("[pages-layout] a walk writes each page's own flow starts into its page index",
+  JSON.stringify(homeIndex.flows) === JSON.stringify([{ ...HOME, nodeId: "30:1", name: "Main" }]));
+const wm = flowMap(walks);
+check("[flow-map] after two page walks, both walks' flow starts are entry points (the root's first)",
+  JSON.stringify(wm.entryPoints.map((e) => [e.flow, e.nodeId, e.pageId])) === JSON.stringify([["PrefsFlow", "40:1", "3:1"], ["Main", "30:1", "2:1"]]));
+check("[flow-map] after two page walks, nothing is falsely unreached and nothing warns",
+  wm.unreached.length === 0 && wm.warnings.length === 0 && wm.summary.exported === 3);
+
+// The same two walks by a writer from before page indexes kept flows: the first walk's flows are gone. Its page is
+// named in a warning and its screens are left out of `unreached` — never reported unreached from a partial list.
+const stripFlows = (dir: string): void => {
+  for (const d of fs.readdirSync(path.join(dir, "pages"))) {
+    const f = path.join(dir, "pages", d, "index.json");
+    if (!fs.existsSync(f)) continue;
+    const doc = JSON.parse(fs.readFileSync(f, "utf8")) as Record<string, unknown>;
+    delete doc.flows;
+    fs.writeFileSync(f, JSON.stringify(doc));
+  }
+};
+const legacy = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-legacy-"));
+writeExport(legacy, { scope: "page", page: "Home", flows: [{ ...HOME, nodeId: "30:1", name: "Main" }] }, homeScreens, HOME);
+stripFlows(legacy);
+writeExport(legacy, { scope: "page", page: "Settings", flows: [{ ...PREFS, nodeId: "40:1", name: "PrefsFlow" }] }, prefsScreens, PREFS);
+stripFlows(legacy);
+const lm = flowMap(legacy);
+check("[flow-map] an earlier walk's lost flows: its screens are not unreached, and a warning names the page by name and id",
+  lm.unreached.length === 0 && lm.entryPoints.map((e) => e.flow).join() === "PrefsFlow" && lm.warnings.length === 1
+  && /page\(s\) 'Home' \(2:1\) are not in the export/.test(lm.warnings[0] ?? ""));
+const lix = readExportIndex(legacy);
+check("[export-reader] flowsKnown / flowsUnknownPages: the root's pages are known, the earlier walk's page is not",
+  JSON.stringify(lix.flowsUnknownPages) === JSON.stringify([HOME]) && lix.rows.filter((r) => lix.flowsKnown(r)).map((r) => r.id).join() === "40:1");
+// One walk by that older writer: the root's own pages' flows are known from the root, as before.
+const oneLegacy = fs.mkdtempSync(path.join(os.tmpdir(), "flow-map-legacy1-"));
+writeExport(oneLegacy, { scope: "page", page: "App", flows: [{ ...PAGE, nodeId: "10:1", name: "Main" }] });
+stripFlows(oneLegacy);
+const om = flowMap(oneLegacy);
+check("[flow-map] a single walk from before page indexes kept flows still maps reachability from the root's flows",
+  JSON.stringify(om.unreached) === JSON.stringify(["10:4"]) && om.warnings.length === 0);
+
+for (const d of [root, empty, noFlows, nested, walks, legacy, oneLegacy]) fs.rmSync(d, { recursive: true, force: true });
 report();

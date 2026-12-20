@@ -13,7 +13,9 @@
 // outside the app and is listed per screen. A layer hidden in the export still contributes, flagged `hidden` (a
 // variant or a conditional can show it). A destination may be a frame NESTED inside an exported screen (Figma lets a
 // link target one): it is exported, the edge names the screen that holds it (`inScreen`), and the graph joins at that
-// screen. Reachability follows the edges from every flow start in the index's `flows`.
+// screen. Reachability follows the edges from every flow start in the index's `flows` — merged across walks by
+// export-reader.ts; a page whose flows the export no longer holds (an earlier walk's, written before page indexes kept
+// them) is named in a warning and its screens are left out of `unreached`, never reported unreached from a partial list.
 import { exportRoot, readExportIndex } from "../bridge/src/export-reader.ts";
 import { readJson } from "../bridge/src/read-json.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
@@ -75,7 +77,8 @@ export interface FlowMap {
   screens: FlowScreen[];
   /** destinations some reaction leads to that the export does not hold, with the screens that lead there */
   notExported: Array<{ id: string; name?: string; referencedBy: string[] }>;
-  /** exported screens no flow start reaches (empty when the export has no flows — see `warnings`) */
+  /** exported screens no flow start reaches (empty when the export has no flows; screens of a page whose flows are not
+   *  known are left out — see `warnings`) */
   unreached: string[];
   /** exported screens with no way out: no edge, no back, no close, no url */
   deadEnds: string[];
@@ -181,7 +184,13 @@ export function flowMap(root: string): FlowMap {
   const all = [...screens.values()];
   const exported = all.filter((s) => s.exported);
   if (index.indexed && !index.flows.length) warnings.push("the export carries no prototype flows (pages/index.json `flows`) — `unreached` is empty because there is no start to reach from; add a flow starting point in Figma and re-pull, or read `inbound` (a screen nothing leads to has none)");
-  const unreached = index.flows.length ? exported.filter((s) => !reached.has(s.id)).map((s) => s.id) : [];
+  const unknown = index.flowsUnknownPages;
+  if (index.indexed && unknown.length) {
+    const pages = unknown.map((p) => `'${p.page ?? "(no page)"}'${p.pageId ? ` (${p.pageId})` : ""}`).join(", ");
+    warnings.push(`the prototype flows of page(s) ${pages} are not in the export (a later walk replaced the root index's flows, or only single-screen pulls filed the page) — their screens are left out of \`unreached\`; re-walk those pages (--page, or --all-pages) to map their flow starts`);
+  }
+  const flowsUnknown = new Set(index.rows.filter((r) => !index.flowsKnown(r)).map((r) => r.id));
+  const unreached = index.flows.length ? exported.filter((s) => !reached.has(s.id) && !flowsUnknown.has(s.id)).map((s) => s.id) : [];
   const deadEnds = exported.filter((s) => !s.outbound.length && !s.back && !s.close && !s.urls.length).map((s) => s.id);
   const notExported = all.filter((s) => !s.exported && s.inbound.length).map((s) => ({ id: s.id, ...(s.name !== s.id ? { name: s.name } : {}), referencedBy: [...new Set(s.inbound.map((i) => i.from))] }));
   return {
