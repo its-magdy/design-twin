@@ -823,7 +823,7 @@ cases.push({
       ok(`[ANNOUNCE] two problems after a preview (${how}): the agent gets both, and what landed, once (got ${JSON.stringify(r.error)})`,
         r.ok === false && r.error === "the file changed while the write waited for review: 2 problems — no layer was changed, but the batch had already loaded 1 image file into Figma:\n" + lines);
       ok(`[ANNOUNCE] …and the designer the same, both on one line (got ${JSON.stringify(text)}, ${JSON.stringify(w.notified.slice(t))})`,
-        saidOnce(w, t, p, text) && text === "Design Twin refused an edit request — no layer changed, but it had already loaded 1 image file into Figma: the file changed while the write waited for review: 2 problems: " + lines.replace("\n", "; "));
+        saidOnce(w, t, p, text) && text === "Design Twin refused an edit request — no layer changed, but it had already loaded 1 image file into Figma: the file changed while the write waited for review: 2 problems: " + lines.replaceAll("\n", "; "));
     }
     // Previewed again instead: the same, after the preview's own head.
     const { w, card, reply } = await previewedAndPutBack("two-again", { drop: ["x:1", "x:2"] });
