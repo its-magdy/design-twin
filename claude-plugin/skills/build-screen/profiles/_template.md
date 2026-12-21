@@ -86,7 +86,8 @@ absent, it takes none). Say how each `align` is drawn with and without it; the c
 
 **Accessibility & RTL** (optional) — min touch target, contrast, focus; `padding` is PHYSICAL → start/end.
 
-**Motion** (optional) — `transition.duration` (SECONDS), `easing.cubicBezier{x1,y1,x2,y2}`, `spring`.
+**Motion** (optional) — `transition.duration` (SECONDS), `easing.cubicBezier{x1,y1,x2,y2}`, `spring`. The stack-neutral rules are
+`references/motion.md`: keep only the syntax here.
 
 **Fit the existing app** (REQUIRED — 8–15 lines) — what to DETECT in the project before emitting, and
 what to do for each answer: user-facing strings (the l10n mechanism and key style — including

@@ -23,7 +23,7 @@
 //    The chain is in the key because a parent variant may recolour a nested icon in its own DEFINITION
 //    (`Button / Type=Danger` drawing its icon red), and Figma's `overrides` list only what is overridden
 //    directly on an instance, never what it inherits — so no override would block that twin.
-import type { InstanceOverride, IrNode } from "./doc-types.ts";
+import type { InstanceOverride, IrNode, NodeTransform3d, NodeTransformOrigin } from "./doc-types.ts";
 import { OVERRIDE_CAP } from "./instance-overrides.ts";
 
 /** The nearest INSTANCE ancestor-or-self that names its main component. */
@@ -187,10 +187,33 @@ function transformOf(n: IrNode): { rotation: number; flipped: boolean; skew: num
 }
 const BOX_TOL = 0.5;
 const ANGLE_TOL = 0.01;
+// Key-order-independent JSON, so a hand-edited or older tree with the same values still compares equal.
+function canon(v: unknown): string {
+  if (Array.isArray(v)) return "[" + v.map(canon).join(",") + "]";
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return "{" + Object.keys(o).sort().map((k) => JSON.stringify(k) + ":" + canon(o[k])).join(",") + "}";
+  }
+  return JSON.stringify(v) ?? "null";
+}
+// The 3D pose and its pivot (Figma beta fields). The exported file has them drawn in (measured live: the SVG wraps
+// the flat artwork in a CSS 3D transform), so two graphics that differ in either must not share one file. A visible
+// asset leaf carries them under `sourceTransform`; an export from before that move, and the hidden node, carry them
+// bare. A `freeform` transform hides its matrix: two of them can look different with equal JSON, so it never matches.
+function pose3dOf(n: IrNode): { transform3d: NodeTransform3d | undefined; transformOrigin: NodeTransformOrigin | undefined } {
+  const t = n.sourceTransform;
+  return { transform3d: t?.transform3d ?? n.transform3d, transformOrigin: t?.transformOrigin ?? n.transformOrigin };
+}
+function same3d(hidden: IrNode, twin: IrNode): boolean {
+  const a = pose3dOf(hidden), b = pose3dOf(twin);
+  if (a.transform3d?.type === "freeform" || b.transform3d?.type === "freeform") return false;
+  return canon(a.transform3d) === canon(b.transform3d) && canon(a.transformOrigin) === canon(b.transformOrigin);
+}
 function sameLook(hidden: IrNode, twin: IrNode): boolean {
   const a = hidden.box, b = twin.box;
   // `!(d <= tol)`, not `d > tol`: a non-number size (a malformed tree on disk) is NaN and must refuse.
   if (!a || !b || !(Math.abs(a.w - b.w) <= BOX_TOL) || !(Math.abs(a.h - b.h) <= BOX_TOL)) return false;
+  if (!same3d(hidden, twin)) return false;
   const x = transformOf(hidden), y = transformOf(twin);
   return x.flipped === y.flipped && Math.abs(x.rotation - y.rotation) <= ANGLE_TOL && Math.abs(x.skew - y.skew) <= ANGLE_TOL;
 }
@@ -207,6 +230,10 @@ export interface ReuseOptions {
   otherTrees?: (keys: ReadonlySet<string>) => Iterable<readonly IrNode[]>;
   /** The twin's pointer names a file on disk — a reuse must never create a dangling pointer. */
   pointerExists?: (pointer: string) => boolean;
+  /** The twin's file has a 3D pose drawn in (an SVG with `data-figma-3d`). A twin whose file is posed but
+   *  whose node carries no pose — an export from before the 3D fields existed — is never reused: its pose
+   *  is unknown, and a flat hidden node would otherwise point at a posed file. */
+  filePosed?: (pointer: string) => boolean;
 }
 export interface ReuseResult {
   /** `assetSkipped:"hidden"` nodes seen */
@@ -218,13 +245,15 @@ export interface ReuseResult {
 }
 
 // The transform move: the reused file already has the twin's transform drawn in, so the bare fields go under
-// `sourceTransform` — a builder that applies `rotation` would otherwise rotate it twice.
+// `sourceTransform` — a builder that applies `rotation` (or `transform3d`) would otherwise apply it twice.
 function moveTransform(n: IrNode): void {
   const t: NonNullable<IrNode["sourceTransform"]> = {};
   if (typeof n.rotation === "number") t.rotation = n.rotation;
   if (n.flipped === true) t.flipped = true;
   if (typeof n.skew === "number") t.skew = n.skew;
-  delete n.rotation; delete n.flipped; delete n.skew;
+  if (n.transform3d) t.transform3d = n.transform3d;
+  if (n.transformOrigin) t.transformOrigin = n.transformOrigin;
+  delete n.rotation; delete n.flipped; delete n.skew; delete n.transform3d; delete n.transformOrigin;
   if (Object.keys(t).length) n.sourceTransform = t;
 }
 
@@ -235,6 +264,15 @@ export function reuseHiddenAssets(roots: readonly IrNode[] | null | undefined, o
   const result: ReuseResult = { hidden: candidates.length, reused: 0, crossScreen: 0 };
   if (!candidates.length) return result;
   const exists = opts.pointerExists || (() => true);
+  const posedCache = new Map<string, boolean>();
+  const posed = (pointer: string): boolean => {
+    if (!opts.filePosed) return false;
+    let v = posedCache.get(pointer);
+    if (v === undefined) { v = opts.filePosed(pointer); posedCache.set(pointer, v); }
+    return v;
+  };
+  // A posed file needs the twin to say which pose (bare or under sourceTransform) for same3d to compare.
+  const poseKnown = (t: IrNode, pointer: string): boolean => pose3dOf(t).transform3d !== undefined || !posed(pointer);
   const pool = (list: readonly Graphic[]): Map<string, Graphic[]> => {
     const m = new Map<string, Graphic[]>();
     for (const g of list) {
@@ -246,7 +284,7 @@ export function reuseHiddenAssets(roots: readonly IrNode[] | null | undefined, o
     return m;
   };
   const pick = (c: Graphic, twins: Map<string, Graphic[]>): Graphic | undefined =>
-    c.reuseKey === undefined ? undefined : (twins.get(c.reuseKey) || []).find((t) => typeof t.node.asset === "string" && exists(t.node.asset) && sameLook(c.node, t.node));
+    c.reuseKey === undefined ? undefined : (twins.get(c.reuseKey) || []).find((t) => typeof t.node.asset === "string" && exists(t.node.asset) && sameLook(c.node, t.node) && poseKnown(t.node, t.node.asset));
   const apply = (c: Graphic, t: Graphic): void => {
     const n = c.node, file = t.node.asset;
     if (typeof file !== "string") return; // pick() only returns twins with a pointer

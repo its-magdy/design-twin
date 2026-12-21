@@ -147,7 +147,7 @@ console.log("\n.assets.json names each file's owner:");
 
 // ------------------------------------------------------------------ hidden reuse
 console.log("\na hidden graphic reuses a visible twin's file:");
-interface Variant { hiddenMain?: { id: string; key: string }; visibleOverrides?: Array<{ id: string; fields: string[] }>; hiddenBox?: { w: number; h: number }; hiddenRotation?: number; visibleRotation?: number; hiddenLabel?: string }
+interface Variant { hiddenMain?: { id: string; key: string }; visibleOverrides?: Array<{ id: string; fields: string[] }>; hiddenBox?: { w: number; h: number }; hiddenRotation?: number; visibleRotation?: number; hiddenLabel?: string; hidden3d?: Partial<NodeInput>; visible3d?: Partial<NodeInput> }
 function reuseCase(tag: string, v: Variant = {}): { p: Pull; hidden: IrNode | undefined } {
   const dir = tmp("reuse-" + tag);
   const main = { name: "Button", id: "20:1", key: "kb" };
@@ -156,6 +156,8 @@ function reuseCase(tag: string, v: Variant = {}): { p: Pull; hidden: IrNode | un
   if (v.visibleRotation !== undefined) visGlyph.sourceTransform = { rotation: v.visibleRotation };
   const hidGlyph: NodeInput = { id: "I1:3;20:5", type: "VECTOR", name: "Glyph", hidden: true, box: v.hiddenBox ?? { w: 16, h: 16 }, assetSkipped: "hidden" };
   if (v.hiddenRotation !== undefined) hidGlyph.rotation = v.hiddenRotation;
+  if (v.visible3d) Object.assign(visGlyph, v.visible3d);
+  if (v.hidden3d) Object.assign(hidGlyph, v.hidden3d);
   const visible: NodeInput = { id: "1:2", type: "INSTANCE", name: "Button", mainComponent: main, props: { Label: "Go", "Show icon": true }, children: [visGlyph] };
   if (v.visibleOverrides) visible.overrides = v.visibleOverrides;
   const p = pull(dir, {
@@ -207,6 +209,27 @@ t("[reuse] a different rotation is not reused", () => notReused(reuseCase("rot",
     () => h?.assetFrom === "I1:2;20:5" && h.sourceTransform?.rotation === 90 && h.rotation === undefined);
 }
 {
+  // The Figma beta 3D fields: the file has the pose drawn in (measured live), so any difference refuses.
+  const pose = (rotateY: number): Partial<NodeInput> => ({ transform3d: { type: "fixed_order", translateZ: 0, rotateX: 0, rotateY, rotateZ: 0 } });
+  const hinge: Partial<NodeInput> = { transformOrigin: { x: { unit: "pixels", value: 0 }, y: { unit: "percent", value: 50 } } };
+  t("[reuse] a transform3d on the hidden only is not reused", () => notReused(reuseCase("3d-one", { hidden3d: pose(30) }).hidden));
+  t("[reuse] a different transform3d rotateY (30 vs 45) is not reused", () => notReused(reuseCase("3d-diff", { hidden3d: pose(30), visible3d: pose(45) }).hidden));
+  t("[reuse] a transformOrigin on the visible only is not reused", () => notReused(reuseCase("origin-one", { visible3d: hinge }).hidden));
+  t("[reuse] two freeform transforms (matrix not exposed) are not reused", () => notReused(reuseCase("3d-free", { hidden3d: { transform3d: { type: "freeform" } }, visible3d: { transform3d: { type: "freeform" } } }).hidden));
+  const same = reuseCase("3d-same", { hidden3d: { ...pose(30), ...hinge }, visible3d: { transformOrigin: { y: { value: 50, unit: "percent" }, x: { value: 0, unit: "pixels" } }, ...pose(30) } }).hidden;
+  t("[reuse] the same transform3d and transformOrigin (keys in another order, bare on an older visible export) is reused, and both move under sourceTransform",
+    () => same?.assetFrom === "I1:2;20:5" && same.sourceTransform?.transform3d?.type === "fixed_order" && same.sourceTransform.transform3d.rotateY === 30
+      && same.sourceTransform.transformOrigin?.x.unit === "pixels" && same.sourceTransform.transformOrigin.x.value === 0 && same.sourceTransform.transformOrigin.y.value === 50
+      && same.transform3d === undefined && same.transformOrigin === undefined);
+  // A current visible asset leaf carries its pose under sourceTransform; the hidden node carries it bare.
+  const srcPose = (rotateY: number): Partial<NodeInput> => ({ sourceTransform: { transform3d: { type: "fixed_order", translateZ: 0, rotateX: 0, rotateY, rotateZ: 0 } } });
+  const moved = reuseCase("3d-src-same", { hidden3d: pose(60), visible3d: srcPose(60) }).hidden;
+  t("[reuse] a bare transform3d on the hidden matches the same pose under the visible's sourceTransform, and moves under sourceTransform",
+    () => moved?.assetFrom === "I1:2;20:5" && moved.sourceTransform?.transform3d?.rotateY === 60 && moved.transform3d === undefined);
+  t("[reuse] a different pose under the visible's sourceTransform (60 vs 30) is not reused", () => notReused(reuseCase("3d-src-diff", { hidden3d: pose(30), visible3d: srcPose(60) }).hidden));
+  t("[reuse] a pose under the visible's sourceTransform only is not reused", () => notReused(reuseCase("3d-src-one", { visible3d: srcPose(60) }).hidden));
+}
+{
   const h = reuseCase("base-tf").hidden;
   t("[reuse] with no transform, no sourceTransform is added (the default)", () => !!h && h.sourceTransform === undefined && h.rotation === undefined);
 }
@@ -233,6 +256,42 @@ console.log("\nhidden reuse across screens:");
   pull(d2, { name: "Home", id: "7:1", nodes: visible(), assets: tabAsset() });
   t("[reuse cross-screen] pulled BEFORE the visible screen, the hidden glyph stays assetSkipped:\"hidden\"", () => notReused(findNode(q.screen.nodes, "I8:2;40:3")));
   t("[reuse cross-screen] …and its line says 0 reuse", () => q.log.some((l) => /1 hidden graphic\(s\) not exported .*; 0 reuse a visible twin's file$/.test(l)));
+}
+{
+  // A visible twin pulled by an exporter from before the 3D fields: its SVG can already have a pose drawn in
+  // (the flat artwork inside a CSS-3D <foreignObject data-figma-3d>) while its node says nothing about it.
+  const posedSvg = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">\n'
+    + '<foreignObject x="0" y="0" width="20" height="20" overflow="visible" data-figma-3d="true">\n'
+    + '<div xmlns="http://www.w3.org/1999/xhtml" style="position:relative;width:20px;height:20px">\n'
+    + '<div style="position:absolute;left:0;top:0;width:20px;height:20px;transform-origin:0 0;transform:translate(50%, 50%) rotateY(60deg) translate(-50%, -50%)">\n'
+    + '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M10 0L20 20H0Z" fill="#336699"/></svg>\n'
+    + '</div></div></foreignObject></svg>\n';
+  const fixed60 = { type: "fixed_order" as const, translateZ: 0, rotateX: 0, rotateY: 60, rotateZ: 0 };
+  const visible = (glyph: Partial<NodeInput>): NodeInput[] => [{ id: "7:1", type: "FRAME", children: [
+    { id: "7:2", type: "INSTANCE", name: "Tab", mainComponent: { name: "Tab", id: "40:1", key: "kt" }, props: { Text: "Home" },
+      children: [{ id: "I7:2;40:3", type: "VECTOR", name: "Icon", box: { w: 20, h: 20 }, asset: "assets/tab-icon.svg", ...glyph }] },
+  ] }];
+  const hidden = (glyph: Partial<NodeInput>): NodeInput[] => [{ id: "8:1", type: "FRAME", children: [
+    { id: "8:2", type: "INSTANCE", name: "Tab", hidden: true, mainComponent: { name: "Tab", id: "40:1", key: "kt" }, props: { Text: "Home" },
+      children: [{ id: "I8:2;40:3", type: "VECTOR", name: "Icon", box: { w: 20, h: 20 }, assetSkipped: "hidden", ...glyph }] },
+  ] }];
+  const run = (tag: string, svg: string, vis: Partial<NodeInput>, hid: Partial<NodeInput>): IrNode | undefined => {
+    const d = tmp("cross-legacy-" + tag);
+    pull(d, { name: "Home", id: "7:1", nodes: visible(vis), assets: [svgAsset("I7:2;40:3", "tab-icon.svg", svg, "Icon")] });
+    const p = pull(d, { name: "Settings", id: "8:1", nodes: hidden(hid), assets: [], manifest: { assetsHidden: 1 } });
+    return findNode(p.screen.nodes, "I8:2;40:3");
+  };
+  t("[reuse cross-screen] a legacy twin whose SVG has a data-figma-3d pose and whose node has no 3D fields is not reused by a flat hidden icon",
+    () => notReused(run("posed", posedSvg, {}, {})));
+  t("[reuse cross-screen] …nor by a hidden icon with a pose (the twin's pose is unknown)",
+    () => notReused(run("posed-hid", posedSvg, {}, { transform3d: fixed60 })));
+  t("[reuse cross-screen] a plain flat legacy twin (no data-figma-3d, no 3D fields) is still reused",
+    () => run("flat", read("badge-a.svg"), {}, {})?.assetFrom === "I7:2;40:3");
+  const known = run("posed-known", posedSvg, { sourceTransform: { transform3d: fixed60 } }, { transform3d: fixed60 });
+  t("[reuse cross-screen] a posed SVG twin whose node carries the same pose under sourceTransform is reused, and the pose moves under sourceTransform",
+    () => known?.assetFrom === "I7:2;40:3" && known.sourceTransform?.transform3d?.rotateY === 60 && known.transform3d === undefined);
+  t("[reuse cross-screen] a posed SVG twin with a pose is not reused by a flat hidden icon",
+    () => notReused(run("posed-flat", posedSvg, { sourceTransform: { transform3d: fixed60 } }, {})));
 }
 
 // ------------------------------------------------------------------ the reuse key's context, outer overrides
