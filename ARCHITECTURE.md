@@ -316,7 +316,9 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   zoomed out; it is deliberately not a bulk pass, which would pay the O(nodes) cost `--no-assets` avoids.
 - **Opt-in readers:** `css` (Figma's `getCSSAsync`, automatic when the exported subtree (a single node or a
   one-node selection) is at most 60 nodes; an explicit `css:false` wins), `measurements`, `pluginData`, `motion`, `sharedData` (cross-plugin
-  `getSharedPluginData`, which surfaces Tokens Studio applied tokens as `sharedData.tokens.{prop}`) and
+  `getSharedPluginData`, which surfaces Tokens Studio applied tokens as `sharedData.tokens.{prop}`),
+  `fallbacks` (a 2x PNG `{kind:"fallback"}` of each visible node whose look code cannot draw, by the rule in
+  `bridge/src/fallback-risk.ts`, pointed at by the node's `fallback`; the node keeps its children) and
   `variantVisuals`, all registered in `bridge/src/read-opts.ts`. The Tokens Studio document-level
   `values`/`themes` blob (compressed and chunked) is not decoded.
 - **Handoff and file facts:** dev resources (`getDevResourcesAsync`, batched once per root), annotations

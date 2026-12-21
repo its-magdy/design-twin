@@ -65,7 +65,7 @@ const NODE_FIELDS: Record<keyof IrNode, Shown> = {
   // opt-in reads
   css: "never", pluginData: "never", sharedData: "never", motion: "never",
   // assets
-  asset: "full", assetSkipped: "layout", assetFrom: "full", sourceTransform: "full", geometry: "never", tableCells: "never",
+  asset: "full", assetSkipped: "layout", assetFrom: "full", sourceTransform: "full", geometry: "never", fallback: "full", tableCells: "never",
   reference: "full", devResources: "never",
   // text
   text: "layout", runs: "full", font: "full", textTokens: "full", href: "full", linkNode: "full", list: "full", indent: "full",

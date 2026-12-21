@@ -600,6 +600,10 @@ export interface IrNode extends Partial<TextFields> {
   /** on an `asset` leaf only: the rotation/flip/skew Figma already drew into the file — never apply it again */
   sourceTransform?: { rotation?: number; flipped?: true; skew?: number };
   geometry?: Geometry;
+  /** `--fallbacks` only: a 2x PNG render of this visible node over its render bounds (`renderBox` when present, else `box`;
+   *  `assets/<id>_fallback.png`), present when part of its look has no code equivalent (bridge/src/fallback-risk.ts) —
+   *  or, on a container flattened into one asset, part of a visible descendant's. The node keeps its children and fields. */
+  fallback?: string;
   tableCells?: TableCell[][];
 
   // root-only enrichment attached inline by collect.ts rootTree() (single-screen pulls)
@@ -636,8 +640,9 @@ export interface Manifest {
 // and by the bridge's write-out.ts alike)
 /** What assets.ts registers: an SVG (`text`), a 2x PNG (`base64`), or a source image's own bytes. */
 export type AssetFormat = "svg" | "png" | "jpg" | "webp" | "gif" | "bin";
-/** `reference`: the whole-frame screenshot; `source`: an image fill's original bytes; absent: a rendered node. */
-export type AssetKind = "reference" | "source";
+/** `reference`: the whole-frame screenshot; `source`: an image fill's original bytes; `fallback`: a `--fallbacks`
+ *  render of one node (its `fallback`); absent: a rendered node. */
+export type AssetKind = "reference" | "source" | "fallback";
 /** One exported asset. Exactly one of `base64`/`text` carries the bytes (a manifest-only entry has neither). */
 export interface Asset {
   id: string;

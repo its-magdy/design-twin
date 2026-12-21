@@ -229,11 +229,11 @@ Read these before writing ANY script against an export JSON (field names guessed
   - `{type:"gradient", kind, stops[{pos, color, tokens}], transform, opacity, blend}` — `kind`
     `GRADIENT_LINEAR|RADIAL|ANGULAR|DIAMOND`. `transform` `[[a,c,e],[b,d,f]]` maps the gradient's unit
     square onto the node: **derive the angle/center from it** — never assume top-to-bottom. Diamond has
-    no native equivalent (use the asset or approximate).
+    no native equivalent (use the asset or `fallback`, or approximate).
   - `{type:"image", scaleMode, hash, scale, rotation, transform, filters, intrinsicSize, opacity}` —
     `fill` = cover, `fit` = contain, `crop` = the `transform` crop rect, `tile` = repeat at `scale`;
     `filters` (`exposure`/`contrast`/`saturation`/`temperature`/`tint`/`highlights`/`shadows`, −1..1).
-  - `video`, `pattern` (`sourceNodeId`, `tileType`, `spacing`), `shader` (use the asset).
+  - `video`, `pattern` (`sourceNodeId`, `tileType`, `spacing`), `shader` (use the asset or the node's `fallback` PNG).
     A shader paint/effect carries `shaderId` + **`properties`** `{defId: value}` — its inputs keyed by
     Figma's opaque property id (colours `{color:"#hex"}`, points `{x,y}`, lines `{x,y,x2,y2}`, circles
     `{x,y,radius,angle}`, gradients `{stops}`; bound
@@ -263,9 +263,9 @@ Read these before writing ANY script against an export JSON (field names guessed
     `spread`, `blendMode`, `behindNode`, `tokens`. Multiple shadows stack in order.
   - `layer_blur` (blurs the node) vs `background_blur` (blurs what's behind it — needs a translucent
     fill to be visible) — `radius`, `blurType:"progressive"` with `startOffset`/`endOffset`/
-    `startRadius` (a ramped blur).
+    `startRadius` (a ramped blur; no platform has one — mask a blur with a gradient, or use the node's `fallback` PNG).
   - `noise` / `glass` / `texture` / `shader` — no code equivalent. Approximate a subtle `noise` as a
-    grain overlay; otherwise **use the exported asset** when the effect is load-bearing. Don't invent a
+    grain overlay; otherwise **use the exported asset** (or the node's `fallback` PNG) when the effect is load-bearing. Don't invent a
     shader. Their fields are context for that choice: `noise` — `noiseType`, `color` / `secondaryColor`,
     `density`, `noiseSize` (or `noiseSizeVector {x,y}`), `opacity`, `blendMode`; `glass` — `lightIntensity`,
     `lightAngle`, `refraction`, `depth`, `dispersion`, `radius`; `texture` — `noiseSize` / `noiseSizeVector`,
@@ -284,7 +284,8 @@ Read these before writing ANY script against an export JSON (field names guessed
   strings in the node's own local space (before its rotation; not page space like `box`): set the text along
   them (SVG `<textPath>`, a path-following text view), not as a straight line. `start.segment` indexes Figma's
   vector-network segments, which are not exported, and `position` is 0..1 along that segment — so `start` cannot
-  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png`.
+  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png` (or use the node's
+  `fallback` PNG where the exact placement matters).
 - **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma repeats the
   group's `children`. As measured in Figma: `count` is the TOTAL number of rendered copies, the source included
   (`count:4` = the source + 3). `linear`: `offset` is the start-to-start step along `axis` (not the gap) —
@@ -380,6 +381,17 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   (or the paths), so there is no padding/gap to rebuild. Size the icon box from `box.w`/`box.h`.
 - **`exportSettings[]`** `{format, suffix, constraint}` — the designer's own export presets (formats,
   @2x/@3x).
+- **`fallback`** (a `--fallbacks` pull only) — path of a 2x PNG render of this node (`assets/<id>_fallback.png`;
+  identical renders share one file), present when part of its look has no code equivalent: a `noise` / `glass` /
+  `texture` / `shader` effect, a `shader` paint, a progressive blur, a diamond gradient, a `linear_burn` /
+  `linear_dodge` blend, or text on a path. An `asset` leaf that is a flattened container (an icon frame) gets one
+  when any visible layer inside it is such a layer, since its file may not draw it. Unlike `asset`, the node is NOT
+  a leaf: its children and fields are all there, so build it from them as usual. Where the effect is load-bearing,
+  use the PNG as the node's picture instead of inventing an approximation. The PNG covers the node's render bounds:
+  place and size it by **`renderBox`** when the node has one (a glass edge, a blur or text on a path reaching past
+  the box), else by `box`. A layer that blends with what is BEHIND it (`linear_burn` / `linear_dodge`) is rendered
+  alone, so its PNG shows its own colours, not the blended result. Listed under `fallbacks` in
+  `<Screen>.assets.json`, never counted as shipped.
 
 ## Agent-only hints — never render these
 

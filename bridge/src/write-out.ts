@@ -386,6 +386,11 @@ function reuseExisting(a: Asset, dirPrefix: string, existingName: string, priorB
 // is the BARE name (figma-plugin/src/assets.ts register() returns ASSET_DIR + file), and writeAssets turns
 // it into `./<name>` or `<dir>/<name>` — so the base name is the one stable part to match on.
 const assetPointer = (file: string): string => "assets/" + path.basename(file);
+// The tree keys that hold such a pointer: a node's `asset` and `fallback` (--fallbacks), and a root's `reference`.
+const POINTER_KEYS: ReadonlySet<string> = new Set(["asset", "fallback", "reference"]);
+// The node maps that hold the designer's or another plugin's own strings (plugin data, shared data, Figma's CSS): a
+// key there that happens to read `asset`/`fallback`/`reference` is data, never a pointer to rewire or check.
+const USER_MAPS: ReadonlySet<string> = new Set(["pluginData", "sharedData", "css"]);
 
 // The names writeAssets actually used, as tree pointers: `before` is each asset's `file` captured before
 // the call (same order), so a content-reused or collision-suffixed asset maps
@@ -401,7 +406,7 @@ function renamedAssets(assets: Asset[] | null | undefined, before: readonly stri
   return map;
 }
 
-// Point every `asset`/`reference` string in a written tree (screen nodes, a page walk's layersDoc) at the
+// Point every `asset`/`fallback`/`reference` string in a written tree (screen nodes, a page walk's layersDoc) at the
 // file writeAssets really wrote. A deep walk over plain JSON, so it covers every node of every root and
 // the root-level `reference` of a layer file alike. Returns how many pointers moved.
 function rewireAssetPointers(tree: unknown, renamed: ReadonlyMap<string, string>): number {
@@ -416,7 +421,8 @@ function rewireAssetPointers(tree: unknown, renamed: ReadonlyMap<string, string>
     const rec = v;
     for (const k of Object.keys(rec)) {
       const val = rec[k];
-      if ((k === "asset" || k === "reference") && typeof val === "string") {
+      if (USER_MAPS.has(k)) continue;
+      if (POINTER_KEYS.has(k) && typeof val === "string") {
         const to = renamed.get(val);
         if (to !== undefined) { rec[k] = to; moved++; }
       } else visit(val);
@@ -426,7 +432,7 @@ function rewireAssetPointers(tree: unknown, renamed: ReadonlyMap<string, string>
   return moved;
 }
 
-// Every `asset`/`reference` pointer in `tree` that names no file under `dir` — checked by EXACT name (a
+// Every `asset`/`fallback`/`reference` pointer in `tree` that names no file under `dir` — checked by EXACT name (a
 // case-insensitive disk would otherwise "find" a different-case file, which would ship the wrong
 // chevron). A pull should never produce one; if it does, say so instead of leaving a silent hole.
 // `exactExists(dir)` is that check on its own — also the hidden-reuse guard's (`fs.existsSync` would say
@@ -449,7 +455,8 @@ function danglingPointers(dir: string, tree: unknown): string[] {
     if (!isObj(v)) return;
     if (Array.isArray(v)) { for (const x of v) visit(x); return; }
     for (const [k, val] of Object.entries(v)) {
-      if ((k === "asset" || k === "reference") && typeof val === "string") { if (!exists(val)) out.add(val); }
+      if (USER_MAPS.has(k)) continue;
+      if (POINTER_KEYS.has(k) && typeof val === "string") { if (!exists(val)) out.add(val); }
       else visit(val);
     }
   };
@@ -541,7 +548,8 @@ function writeAssets(dir: string, assets: Asset[] | null | undefined, log?: Log,
     // — writeScreenAssets already excludes it from `count`/`totalBytes` and its own `heavy` list for
     // exactly this reason (see there). This pull-time warning must agree: a "20174_143363_
     // ref.png 0.25 MB is too heavy to inline" is pure noise about a file the app never inlines.
-    if (a.kind !== "reference" && (bytes.length >= BIG_ASSET_BYTES || paths >= BUSY_SVG_PATHS)) heavy.push({ file: baseName, node: a.id, bytes: bytes.length, paths, rasters });
+    // A --fallbacks render (a.kind === "fallback") likewise: a picture of a whole node, used as an image when used at all.
+    if (a.kind !== "reference" && a.kind !== "fallback" && (bytes.length >= BIG_ASSET_BYTES || paths >= BUSY_SVG_PATHS)) heavy.push({ file: baseName, node: a.id, bytes: bytes.length, paths, rasters });
     n++;
   }
   if (log) log("wrote " + n + " asset(s) to " + adir);
@@ -1100,13 +1108,14 @@ function writeScreenAssets(dir: string, paths: ScreenPaths, assets: Asset[] | nu
   // hidden nodes reuse (never the reference PNG: below) — so only those files' buckets are clustered, and a pull
   // listing none (a reference PNG alone) does not build the index at all.
   const want = new Set<string>();
-  for (const a of assets) if (a && a.file && a.kind !== "reference") want.add(path.basename(a.file));
+  for (const a of assets) if (a && a.file && a.kind !== "reference" && a.kind !== "fallback") want.add(path.basename(a.file));
   for (const [pointer, list] of uses) if (list.some((u) => typeof u.node.assetFrom === "string")) want.add(path.basename(pointer));
   const groups = want.size ? (index || new PullIndex(path.join(dir, "assets"))).get().groupsOf(want).filter((g) => g.files.length > 1) : [];
   const groupOf = new Map<string, { hash: string; files: string[] }>(); // basename -> its duplicate group
   for (const g of groups) for (const f of g.files) groupOf.set(f, g);
   const files: AssetIndexEntry[] = [];
   const reference: AssetIndexEntry[] = []; // the frame's own screenshot — see note below on why it's split out
+  const fallbacks: AssetIndexEntry[] = []; // --fallbacks renders, split out the same way
   const dupHashes = new Set<string>();
   for (const a of assets) {
     if (!a || !a.file) continue;
@@ -1117,13 +1126,16 @@ function writeScreenAssets(dir: string, paths: ScreenPaths, assets: Asset[] | nu
     if (typeof a.name === "string" && a.name) entry.name = a.name;
     if (Array.isArray(a.from) && a.from.length > 1) entry.from = a.from; // one file, several nodes reached it
     if (a.text != null && /\.svg$/i.test(a.file)) Object.assign(entry, svgPalette(a.text));
-    if (a.kind !== "reference") ownerFields(entry, uses.get(file));
+    if (a.kind !== "reference" && a.kind !== "fallback") ownerFields(entry, uses.get(file));
     // The whole-frame reference PNG (a.kind === "reference", <id>_ref.png — see figma-plugin/src/assets.ts)
     // is a discovery/self-check aid, not a shippable UI asset: on one real screen it was 196,049 of
     // 312,234 total bytes (63%) and headed the `heavy` list purely because of its own size.
     // It still gets a manifest ROW (build-screen looks it up), just not counted into `count`/`totalBytes`,
     // which exist to answer "how much of this do I actually ship".
     if (a.kind === "reference") { reference.push(entry); continue; }
+    // A --fallbacks render (<id>_fallback.png) is the same kind of row: a picture of a node the builder MAY use
+    // where code cannot draw it, so it is listed on its own and not counted as shipped either.
+    if (a.kind === "fallback") { fallbacks.push(entry); continue; }
     files.push(entry);
     const g = groupOf.get(path.basename(a.file));
     if (g) dupHashes.add(g.hash);
@@ -1132,7 +1144,7 @@ function writeScreenAssets(dir: string, paths: ScreenPaths, assets: Asset[] | nu
   // points at a file this pull never exported — still one this screen references, so it gets a row too,
   // its bytes read from disk, `reusedFrom` naming the twin. A pointer that names no file on disk (by exact
   // name) gets no row: danglingPointers already warned about it.
-  const listed = new Set([...files, ...reference].map((f) => f.file));
+  const listed = new Set([...files, ...reference, ...fallbacks].map((f) => f.file));
   const onDisk = exactExists(dir);
   for (const [pointer, list] of uses) {
     const reused = list.find((u) => typeof u.node.assetFrom === "string");
@@ -1165,6 +1177,7 @@ function writeScreenAssets(dir: string, paths: ScreenPaths, assets: Asset[] | nu
     monochrome,
     heavy,
     reference: reference.length ? reference : undefined,
+    fallbacks: fallbacks.length ? fallbacks : undefined,
     note:
       "Every SHIPPABLE asset this screen references, with a content hash. `duplicates` is computed over " +
       "the WHOLE shared assets/ directory (every screen ever pulled), not just this screen's own files: two " +
@@ -1179,7 +1192,9 @@ function writeScreenAssets(dir: string, paths: ScreenPaths, assets: Asset[] | nu
       "are the ones safe to recolour to currentColor at render time; the rest carry semantic colour (a red " +
       "trash, a green tick) and must keep it. `heavy` lists assets too large to inline. `reference` (if " +
       "present) is the frame's own whole-screen screenshot — useful for visual comparison, not something " +
-      "the app ships, so it is excluded from `count`/`totalBytes`. Never edit an exported asset in place: " +
+      "the app ships, so it is excluded from `count`/`totalBytes`. `fallbacks` (if present, a --fallbacks pull) lists " +
+      "the 2x PNG renders of nodes whose look code cannot draw (a node's `fallback`) — use one as an image only where " +
+      "that effect matters; also excluded from `count`/`totalBytes`. Never edit an exported asset in place: " +
       "the producer owns these filenames and a re-pull will overwrite them.",
     files,
   };
