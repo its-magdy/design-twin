@@ -691,6 +691,11 @@ void (async () => {
           on: {
             whoami: () => malformed<WhoamiReply>({ instanceId, file, fileKey: null, page: "Page", pluginVersion: null }),
             ping: (): PingReply => ({ pong: true, page: "Page", file }),
+            getChanges: (a) => ({ cursor: 3, oldest: 1, dropped: false, watching: { startedAt: "2026-12-20T00:00:00.000Z", pages: [{ page: "Page", pageId: "0:1" }] },
+              changes: [
+                { seq: 2, at: "2026-12-20T00:00:01.000Z", kind: "node" as const, type: "change" as const, id: "9:1", name: "Sample", page: "Page", pageId: "0:1", properties: ["fills"], origin: "local" as const },
+                { seq: 3, at: "2026-12-20T00:00:02.000Z", kind: "node" as const, type: "create" as const, id: "9:2", name: "Badge", page: "Page", pageId: "0:1", parentId: "9:1", origin: "remote" as const },
+              ].filter((r) => r.seq > (typeof a.since === "number" ? a.since : 0)) }),
             exportFull: () => fail("smoke: page args captured"),
             screenshot: () => malformed<ScreenshotReply>({ id: "9:1", name: "Shot", type: "FRAME", reference: "refs/Shot_ref.png", manifest: { nodes: 1 }, w: 1440, h: 1236, scale: 1.4222,
               assets: [{ id: "9:1", name: "Shot", format: "png", kind: "reference", file: "Shot_ref.png", base64: png.toString("base64") }] }),
@@ -719,6 +724,20 @@ void (async () => {
       const who = parse(await client.callTool({ name: "figma_whoami", arguments: { client: String(c2) } }));
       ok("figma_whoami {client: c2} → connection.connId is c2 (not the first connected file)",
         typeof c2 === "string" && c1 !== c2 && rec(who.plugin).file === "Acme Kit" && rec(who.connection).connId === c2);
+
+      // figma_get_changes: the feed after `since`, its summary, the cursor to pass next.
+      const before = mark();
+      const ch = parse(await client.callTool({ name: "figma_get_changes", arguments: { client: "Sample App", since: 1 } }));
+      const sent = sentSince(before).filter((f) => isCmd(f, "getChanges"));
+      const chSummary = rec(ch.summary);
+      ok("figma_get_changes {since: 1} sends getChanges {since: 1} and answers cursor, oldest, dropped, watching, summary, changes",
+        sent.length === 1 && JSON.stringify(sent[0]?.args ?? null) === JSON.stringify({ since: 1 })
+        && Object.keys(ch).join() === "cursor,oldest,dropped,watching,summary,changes" && ch.cursor === 3 && ch.dropped === false);
+      ok("…its summary: the changed node with its properties, the created one with its parent",
+        JSON.stringify(chSummary.changed) === JSON.stringify([{ id: "9:1", name: "Sample", page: "Page", pageId: "0:1", properties: ["fills"] }])
+        && JSON.stringify(chSummary.created) === JSON.stringify([{ id: "9:2", name: "Badge", page: "Page", pageId: "0:1", parentId: "9:1" }]));
+      const badSince = await client.callTool({ name: "figma_get_changes", arguments: { client: "Sample App", since: -2 } });
+      ok("figma_get_changes refuses a negative since", badSince.isError === true);
 
       // written export carries sourceFile (screen JSON + pages/index.json row); durationMs.
       const exportDir = path.join(CWD, "design", "export");

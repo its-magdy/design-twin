@@ -124,6 +124,14 @@ MCP twins, in the same order: `figma_status` (which files; pass a row's connId a
 writeToDisk:true}` for one screen. `figma_export_full({page:[id]})` is for a whole page only, and
 `figma_list_libraries` stays out of the default sequence (it is the slow one).
 
+**Re-pulling after the designer edits? Ask what changed first.** `dtwin changes` (MCP: `figma_get_changes`) prints
+what changed since the plugin started — created / deleted / changed nodes (with the properties) and styles — and a
+`cursor`. Keep the cursor, pass it as `--since` (MCP: `since`) next time, and re-pull only the nodes or pages it
+names. Re-pull as usual, not just what it names, when the reply has `dropped: true` (records missed, or the plugin
+restarted since that cursor) or `omitted` (MCP cut it to fit: some entries are not in it), and for a page that is
+marked `partial` or missing from `watching.pages` (only pages that have been the current page since the plugin
+started are watched; `partial` means since after your cursor).
+
 Two narrower pulls worth knowing: `dtwin pull --design-system` gets tokens/styles/components with **no**
 page walk and no assets (~15–40 s on a real file; progress shows only for clients that send a progress
 token); `dtwin pull --as-library "<name>"` gets a library file's complete catalog (run it with the

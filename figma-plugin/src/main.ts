@@ -28,6 +28,7 @@ import { applyWrites } from "./writes";
 import { editsAllowed, setEditsAllowed } from "./edits";
 import { answerReview, endReviews, reviewWrites, setReviewWrites, showLines } from "./review";
 import { isUIToMain, type ExportFile, type ExportLayerFile, type MainToUI } from "./messages";
+import { startChangeFeed } from "./change-feed";
 
 // Test surface: the bundle is an IIFE, so internals aren't global. Expose the read AND write APIs
 // under one namespaced global so the VM test harness (test/harness.ts) can drive them. Harmless in
@@ -239,5 +240,7 @@ figma.ui.onmessage = async (raw: unknown) => {
 };
 
 figma.on("selectionchange", notifySelection);
+// What changes in the file from here on, for getChanges (`dtwin --changes`, figma_get_changes). Never throws.
+startChangeFeed();
 try { notifySelection(); } catch (e) { console.error("[export] notifySelection failed:", e); }
 console.log("[export] main thread ready — onmessage registered");

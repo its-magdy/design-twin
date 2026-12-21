@@ -54,6 +54,7 @@ import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 import { planRead, readOptsFor } from "./read-plan.ts";
 import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScopeKind } from "./read-plan.ts";
 import { ifDefined } from "./json-util.ts";
+import { changesView, fitChangesView } from "./change-feed.ts";
 import type { ReadOptNameFor } from "./read-opts.ts";
 import { parseNodeId, toNodeId } from "./node-id.ts";
 import { HEX_COLOR_RE, HEX_COLOR_HINT } from "./hex-color.ts";
@@ -484,6 +485,34 @@ registerTool(
     annotations: READ_ONLY,
   },
   guarded(async (a, extra) => textResult(await ask("getSelection", {}, { timeoutMs: TIMEOUTS.command, target: a && a.client, signal: callSignal(extra) })))
+);
+
+// The plugin's live change feed (figma-plugin/src/change-feed.ts) with its summary: which nodes and styles to re-pull.
+registerTool(
+  "figma_get_changes",
+  {
+    description:
+      "What changed in the open file since the plugin started (its live change feed), as {cursor, oldest, dropped, watching, summary, changes}. " +
+      "`summary` lists nodes created / deleted / changed (with the properties) / transient, and the same for styles; `changes` are the records. " +
+      "The loop: keep `cursor` and pass it as `since` next time; re-pull a changed node with figma_export_url (a created one: its parentId) or its page, " +
+      "and on dropped:true (records missed: the feed keeps the last 1000, or the plugin restarted) re-pull what you depend on. " +
+      "Re-pull too a page marked `partial` in `watching.pages` (watched only after your cursor), and, when the reply has `omitted` " +
+      "(too big to inline: records or summary entries left out), every page in `watching.pages` — or read it all with `dtwin changes`. " +
+      "Under a very small output limit the reply is only {cursor, dropped:true}. " +
+      "Limits: only pages that have been the current page since the plugin started are watched (`watching.pages`); nothing before it started; " +
+      "a delete names only the removed top node, not its children. Costs nothing (no node read).",
+    inputSchema: {
+      ...clientShape,
+      since: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe("Only the records after this cursor (an earlier call's `cursor`)."),
+    },
+    annotations: READ_ONLY,
+  },
+  guarded(async (a, extra) => {
+    const r = await ask("getChanges", ifDefined("since", a && a.since), { timeoutMs: TIMEOUTS.command, target: a && a.client, signal: callSignal(extra) });
+    // A full ring is ~375k chars of records: over the inline cap, the summary (or its first entries) goes instead.
+    const limit = inlineLimitChars();
+    return textResult(fitChangesView(changesView(r), (v) => compactJsonWithin(v, limit) !== null));
+  })
 );
 
 // The cheap map. This is the tool an agent should reach for FIRST: every other read here

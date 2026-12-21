@@ -24,6 +24,19 @@ import { checkCancelled } from "./progress";
 
 const MAX_DEPTH = 60;
 
+// InstanceNode.scaleFactor: a number other than 1, or undefined (the read is guarded: an older Figma lacks it).
+function readScaleFactor(node: InstanceNode): number | undefined {
+  try {
+    const sf: unknown = node.scaleFactor;
+    if (typeof sf !== "number" || !isFinite(sf) || sf <= 0) return undefined;
+    // Figma's own number, unrounded: every value under the instance is already multiplied by exactly this, so a builder
+    // scaling the base component needs it exact (rounding turned 1.00002 into 1 and dropped 1.004 or less).
+    return sf !== 1 ? sf : undefined;
+  } catch (e) {
+    return undefined;
+  }
+}
+
 // The blend modes of a node's visible SOLID strokes, lowercased: the IR keeps a solid stroke as a bare hex
 // (paint.ts simplifyStrokes), so fallbackRisks gets its blend from here. NORMAL (and no blend) is left out.
 // A text with per-range fills: are any of its range paints a risk (fallback-scan.ts mixedTextPaints)?
@@ -197,6 +210,12 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
     putNonEmpty(out, "propTokens", propTokens);
   }
   if (node.type === "COMPONENT" || node.type === "COMPONENT_SET") out.component = node.name;
+  // The scale tool (K) on an instance: Figma then reports every value in its subtree already multiplied, and only this
+  // says the instance is its component drawn ×n (a resize alone keeps 1). Values are left as reported.
+  if (node.type === "INSTANCE") {
+    const sf = readScaleFactor(node);
+    if (sf !== undefined) out.scaleFactor = sf;
+  }
 
   const lay = layout(node);
   if (lay) out.layout = lay;

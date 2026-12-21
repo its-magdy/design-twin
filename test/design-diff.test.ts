@@ -92,6 +92,11 @@ check("assetFrom (a hidden node reusing a visible twin's file) is an `asset` cha
   const f = diffScreens(a, b).changed.flatMap((c) => c.fields);
   return f.some((x) => x.field === "assetFrom" && x.category === "asset") && f.every((x) => x.category === "asset");
 })());
+check("an instance's `scaleFactor` change is a `component` change (not `other`)", (() => {
+  const b = screen(); must(b.tree.children[1], "b card").scaleFactor = 2;
+  const f = diffScreens(screen(), b).changed.flatMap((c) => c.fields);
+  return f.length === 1 && f[0]?.field === "scaleFactor" && f[0]?.category === "component";
+})());
 check("a node-level `scroll` change is a `layout` change (not `other`)", (() => {
   const b = screen(); must(b.tree.children[1], "b card").scroll = "vertical";
   const d = diffScreens(screen(), b);

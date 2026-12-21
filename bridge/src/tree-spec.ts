@@ -690,6 +690,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
   propTokens: refuse("a property bound to a variable cannot be written yet; give its value in `props`"),
   mainComponent: refuse("name the component in `component` (its name, key or id)"),
   propRefs: propRefsShape, overrides: NOT_YET, exposedInstances: NOT_YET, detachedFrom: NOT_YET,
+  scaleFactor: refuse("an instance's scale (Figma's scale tool) cannot be written yet; give the instance its component's size, or build the scaled values on plain nodes"),
   renderBox: objOf(RENDER_BOX_RULES), // it follows `box`: accepted, sets nothing
   layoutGrids: NOT_YET, scroll: NOT_YET,
   gridColumnSpan: NOT_YET, gridRowSpan: NOT_YET, gridColumnStart: NOT_YET, gridRowStart: NOT_YET, gridJustifySelf: NOT_YET,

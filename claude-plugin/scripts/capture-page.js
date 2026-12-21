@@ -3331,6 +3331,7 @@ var NODE_RULES = {
   overrides: NOT_YET,
   exposedInstances: NOT_YET,
   detachedFrom: NOT_YET,
+  scaleFactor: refuse("an instance's scale (Figma's scale tool) cannot be written yet; give the instance its component's size, or build the scaled values on plain nodes"),
   renderBox: objOf(RENDER_BOX_RULES),
   // it follows `box`: accepted, sets nothing
   layoutGrids: NOT_YET,

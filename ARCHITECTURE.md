@@ -21,8 +21,8 @@ Every API and behavior below was verified against official Figma / Claude Code d
 
 ## Two front-ends, one bridge, one plugin
 
-Not "CLI = read, MCP = write". The CLI is read-only; the MCP server is **read and write** — 14 of its
-15 tools are reads (12 live `figma_*` reads that mirror the CLI, plus 2 `design_*` tools that read the
+Not "CLI = read, MCP = write". The CLI is read-only; the MCP server is **read and write** — 15 of its
+16 tools are reads (13 live `figma_*` reads that mirror the CLI, plus 2 `design_*` tools that read the
 export on disk), and `figma_write` is the only write surface anywhere. What actually separates the two
 is the calling convention, spelled out under the diagram.
 
@@ -294,7 +294,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   prop drives a layer), instance `overrides` (direct `overriddenFields`, capped at 100), `detachedFrom`,
   `exposedInstances`. Every `INSTANCE` also emits `mainComponent {name,id,key,remote,setId,setKey,setName,
   variant}` beside the `component` name string, the join key back to `components.local.json` /
-  `components.library.json`.
+  `components.library.json`. An instance scaled with the K tool also carries `scaleFactor` (every value under it is
+  already multiplied by it).
 - **`--variant-visuals` (opt-in):** a `COMPONENT_SET` wrapper's own paint is Figma's selection chrome, not a
   design value, so the flag walks each set's variants and attaches `entry.variants[]` with each variant's real
   layout/fills/radius/tokens/css (through the node `serialize()`, injected as a parameter to avoid an import

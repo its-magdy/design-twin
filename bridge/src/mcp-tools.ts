@@ -14,6 +14,7 @@ export const MCP_TOOLS = [
   { name: "figma_list_clients", plane: "read", source: "live" },
   { name: "figma_whoami", plane: "read", source: "live" },
   { name: "figma_get_selection", plane: "read", source: "live" },
+  { name: "figma_get_changes", plane: "read", source: "live" },
   { name: "figma_list_pages", plane: "read", source: "live" },
   { name: "figma_list_libraries", plane: "read", source: "live" },
   { name: "figma_list_children", plane: "read", source: "live" },

@@ -51,6 +51,7 @@ import type { Cmd, Commands, ListChildrenReply, ListLibrariesReply, ListPagesRep
 // normalisation is replace(/-/g, ":") — a pasted design URL would work through the MCP twin
 // (figma_list_children calls parseNodeId) and fail here. Same input, same answer, one parser.
 import { toNodeId } from "./node-id.ts";
+import { changesView } from "./change-feed.ts";
 // write-out.ts is the ONE writer, shared with the MCP export tools' writeToDisk path — so a file
 // pulled through the CLI and the same file pulled through MCP land in the same layout, by
 // construction rather than by two implementations agreeing. The `log` argument is what differs:
@@ -211,6 +212,12 @@ except a capped text walk of same-name, same-size frames; prints JSON to stdout)
                                     # "can two Figma files use the bridge at once?" — run it from
                                     # each open file and compare instanceId. Costs nothing (no page
                                     # load, no node walk, no assets) and writes no files.
+  dtwin --changes [--since <cursor>]  # what changed in the file since the plugin started (its live
+                                    # change feed): a summary per node and style (created / deleted /
+                                    # changed with the properties) and the records, as JSON. Keep
+                                    # \`cursor\` and pass it as --since next time; re-pull what changed with
+                                    # --node / --page. dropped:true = some were missed, re-pull. Only pages
+                                    # that have been the current page since the plugin started are watched.
   --json               # machine output for the two that print a TABLE (--list-clients, --list-libraries).
                        # The others above already print JSON; there it is accepted as a no-op.
   These take NO read options (--css/--measurements/--plugin-data/--motion/--shared-data/
@@ -331,8 +338,10 @@ function readArgs(args: string[]) {
   // Infinity at all (JSON writes it as null).
   const MAX_TIMEOUT_SEC = Math.floor(MAX_TIMER_MS / 1000);
   const BAD_TIMEOUT = `--timeout expects a positive number of seconds (at most ${MAX_TIMEOUT_SEC}, about 24 days)`;
+  const BAD_SINCE = "--since expects a cursor: a whole number ≥ 0 (the `cursor` an earlier --changes printed)";
   const MISSING: Record<ValueModifier, string> = {
     "--scale": BAD_SCALE,
+    "--since": BAD_SINCE,
     "--client": "--client needs a connection id, fileKey, or part of a file name (see --list-clients)",
     "--token-file": "--token-file needs a path to a file containing the token",
     "--timeout": BAD_TIMEOUT,
@@ -358,6 +367,11 @@ function readArgs(args: string[]) {
       const v = takeValues(args, f, MISSING[f], consumedIdx)[0];
       if (v === undefined) continue;
       modifier.set(f, v);
+      if (f === "--since") {
+        if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) throw new UsageError(`${BAD_SINCE}, got '${v}'`);
+        if (!args.includes("--changes")) throw new UsageError("--since only applies to --changes — pass both, or drop --since.");
+        continue;
+      }
       if (f !== "--scale") continue;
       if (!(Number(v) > 0)) throw new UsageError(`${BAD_SCALE}, got '${v}'`);
       // Refused here while reading, not in validateArgs: this error comes before the outDir warning.
@@ -366,6 +380,8 @@ function readArgs(args: string[]) {
   }
   const scaleArg = modifier.get("--scale");
   const scale = scaleArg !== undefined ? Number(scaleArg) : undefined;
+  const sinceArg = modifier.get("--since");
+  const since = sinceArg !== undefined ? Number(sinceArg) : undefined;
   // --client: WHICH connected Figma file this command talks to. Unlike every command flag it is not a
   // scope or a read option — it is the ADDRESS, and it composes with all of them. Omit it and the
   // bridge uses the only connected file; with several connected it refuses and lists them rather than
@@ -471,7 +487,7 @@ function readArgs(args: string[]) {
     nodeId: valueOf("node"), childrenId: valueOf("children"), screenshotId: valueOf("screenshot"), asLibrary: valueOf("asLibrary"), pageSel: values.get("page") ?? [],
     allPages: given.some((r) => r.id === "allPages"),
     listDepth,
-    scale, client, tokenFile, json, timeoutOverrideMs, listTimeoutMs, connectWaitMs, outDir, userOutDir,
+    scale, since, client, tokenFile, json, timeoutOverrideMs, listTimeoutMs, connectWaitMs, outDir, userOutDir,
   };
 }
 
@@ -979,6 +995,20 @@ async function whoamiCmd({ route, send, finish }: Session): Promise<void> {
   finish();
 }
 
+// The live change feed (figma-plugin/src/change-feed.ts): the plugin's records after --since, with their summary
+// (change-feed.ts changesView), as JSON on stdout. Prints, never writes outDir, like the index commands.
+async function changesCmd({ send, finish }: Session, since: number | undefined, timeoutMs: number): Promise<void> {
+  const { reply: r } = await send("getChanges", ifDefined("since", since), timeoutMs);
+  const view = changesView(r);
+  console.log(JSON.stringify(view, null, 2));
+  const s = view.summary;
+  console.error(`[dtwin] ${r.changes.length} record(s): ${s.created.length} created, ${s.changed.length} changed, ${s.deleted.length} deleted` +
+    `, ${s.styles.created.length + s.styles.changed.length + s.styles.deleted.length} style(s); watching ${r.watching.pages.length} page(s) since ${r.watching.startedAt}.`);
+  if (r.dropped) console.error("[dtwin] ! dropped: some changes were missed (the feed keeps the last 1000, or the plugin restarted) — re-pull what you depend on.");
+  console.error(`[dtwin] next: dtwin --changes --since ${r.cursor}`);
+  finish();
+}
+
 // The library discovery command. Same cost/budget tier as the two below (cheap relative to an
 // export) and the same "print, never write outDir" contract — but its own branch, because it
 // prints a TABLE rather than the JSON id-catalogue those two exist to hand you.
@@ -1111,6 +1141,7 @@ const RUN_SESSIONLESS = {
 const RUN_ON_SESSION = {
   listClients: (s, p) => listClientsCmd(s, p.json),
   whoami: (s) => whoamiCmd(s),
+  changes: (s, p) => changesCmd(s, p.since, p.listTimeoutMs),
   listLibraries: (s, p) => listLibrariesCmd(s, p.json, p.listTimeoutMs),
   list: (s, p) => listIndexCmd(s, p.childrenId, p.listDepth, p.listTimeoutMs),
   listPages: (s, p) => listIndexCmd(s, p.childrenId, p.listDepth, p.listTimeoutMs),

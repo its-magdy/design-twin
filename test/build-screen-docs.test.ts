@@ -1036,10 +1036,10 @@ console.log("build-screen docs:");
   // A held port — the CLI exits with EADDRINUSE; an MCP server stays up and only that call errors (retry).
   check("README + help: on a held port an MCP tool call errors and a retry works — the server never exits with EADDRINUSE",
     [readme20, help20].every((d) => /stays up/.test(d) && /retry/.test(d) && !/an MCP server\s+or second pull started while it runs exits/.test(d) && !/anything else that needs the port exits/.test(d)));
-  check("README: the MCP tool list names all 15 tools",
-    ["figma_status", "figma_list_clients", "figma_whoami", "figma_get_selection", "figma_list_libraries", "figma_list_pages", "figma_list_children", "figma_export_full",
+  check("README: the MCP tool list names all 16 tools",
+    ["figma_status", "figma_list_clients", "figma_whoami", "figma_get_selection", "figma_get_changes", "figma_list_libraries", "figma_list_pages", "figma_list_children", "figma_export_full",
       "figma_export_design_system", "figma_export_selection", "figma_export_url", "figma_screenshot", "figma_write", "design_get_component", "design_drift_lint"]
-      .every((t) => readme20.includes("`" + t + "`")) && /Tools \(15\):/.test(readme20));
+      .every((t) => readme20.includes("`" + t + "`")) && /Tools \(16\):/.test(readme20));
   check("build-screen + audit-design: the legacy code#i id is accepted with a warning",
     [skill, audit20].every((d) => /`code#i` is still accepted,? \(?with a warning/.test(d)));
   check("README + extract: outDir is checked before the export", [readme20, extract20].every((d) => /before the export/.test(d)));

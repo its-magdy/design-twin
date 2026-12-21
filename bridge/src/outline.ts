@@ -49,7 +49,7 @@ const NODE_FIELDS: Record<keyof IrNode, Shown> = {
   type: "layout", name: "layout", id: "layout", children: "layout", hidden: "layout",
   // identity
   props: "layout", propTokens: "full", component: "layout", mainComponent: "layout", propRefs: "full", overrides: "never",
-  exposedInstances: "full", detachedFrom: "full",
+  exposedInstances: "full", detachedFrom: "full", scaleFactor: "layout",
   // geometry + layout
   x: "layout", y: "layout", box: "layout", renderBox: "never", layout: "layout", layoutGrids: "never", absolute: "layout",
   grow: "layout", alignSelf: "layout", widthMode: "layout", heightMode: "layout", scroll: "layout",

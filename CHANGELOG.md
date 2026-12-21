@@ -43,6 +43,17 @@ list of merged PRs.
   frame inside a section counts as its own screen, and a component set on the page is never called unreached. Each
   page's `index.json` now keeps that page's flow starts (`flows`), so a later `--page` walk no longer drops an
   earlier walk's. (#245)
+- An instance scaled with Figma's scale tool (K) carries `scaleFactor` in the export. Figma reports every value under
+  it already multiplied (size, radius, stroke, padding, gap, effects, font size), and nothing said so before: a builder
+  now knows the instance is its component drawn ×n, and either scales the base component or uses the values as they
+  are, never both. A plain resize keeps 1 and writes nothing. The outline shows it, and a screen diff files a change
+  under `component`. (#245)
+- A live change feed. From the moment it starts, the plugin keeps what changes in the file: nodes created, changed
+  (with the properties) and deleted, and styles, from this client or a collaborator. `dtwin changes [--since <cursor>]`
+  and the MCP tool `figma_get_changes` print a summary per node and style plus the records, and a cursor to pass back
+  next time, so an agent re-pulls only what changed. `dropped: true` says changes were missed (the feed keeps the last
+  1000, or the cursor is from another plugin session). Only pages that have been the current page since the plugin
+  started are watched, and a delete names only the removed top node. (#245)
 
 ### Fixed
 

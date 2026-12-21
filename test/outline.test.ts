@@ -33,6 +33,8 @@ console.log("\nthe lines:");
   check("a default layer name is dropped", lineOf(text, "1:3") === "  [RECTANGLE] #1:3 10x10");
   check("an instance: → its component with the join key, its props; `component` not said twice",
     lineOf(text, "1:4").includes("→ {name:\"State=On\",key:abc,setName:Nav}") && lineOf(text, "1:4").includes("{State:On}") && !lineOf(text, "1:4").includes("component="));
+  const scaled = full(source([{ type: "INSTANCE", name: "Chip", id: "1:9", scaleFactor: 2, box: { w: 200, h: 80 }, component: "Chip", mainComponent: { name: "Chip", key: "k" } }])).text;
+  check("an instance's scaleFactor is on the line (its values are already scaled)", lineOf(scaled, "1:9").includes("scaleFactor=2"));
   const long = "x".repeat(500);
   check("full level keeps the whole text", full(source([{ type: "TEXT", name: "T", id: "1:1", text: long }])).text.includes(long));
 }
