@@ -91,6 +91,15 @@ export const READ_OPTS = [
     scopes: [...WALK, "designSystem", "library"],
   },
   {
+    // The rule for "code cannot draw this" is bridge/src/fallback-risk.ts. Not cancelled by --no-assets: that flag
+    // skips the per-node SVG/PNG pass, and a fallback is a render the caller asked for by name.
+    name: "fallbacks",
+    flag: "--fallbacks",
+    describe:
+      "Render each visible node whose look code cannot express (a noise/glass/texture/shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path) to a 2x PNG (covering its `renderBox` when it has one, else its `box`), pointed at by the node's `fallback` (assets/<id>_fallback.png). A container flattened into one asset (an icon frame) gets one when any visible descendant does. The node keeps its children and fields; the PNG is there to use when the effect is load-bearing. One render per such node.",
+    scopes: WALK,
+  },
+  {
     // The odd one out: the others ADD work, this one REMOVES it. Asset export is one exportAsync (a
     // real render round-trip — SVG per vector, 2x PNG per image) PER NODE, run sequentially, and
     // unlike getCSSAsync it was never gated despite being the same O(nodes) shape and far more

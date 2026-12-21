@@ -414,6 +414,7 @@ nodes (`--node`, `--page`, `--selection`, `--all-pages` or a plain `dtwin pull`)
 | `--plugin-data` | Own-scope plugin data (`getPluginData`) stamped on nodes; usually empty unless the write plane wrote it |
 | `--motion` | Motion/animation reads: timelines, manual keyframe tracks, animations, applied animation styles. Can be verbose |
 | `--shared-data` | Cross-plugin shared data (`getSharedPluginData`), notably Tokens Studio applied tokens on files without native Figma Variables |
+| `--fallbacks` | A 2x PNG of each visible node whose look code cannot draw (a noise/glass/texture/shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path), pointed at by the node's `fallback` (`assets/<id>_fallback.png`; identical renders share one file), covering its `renderBox` when it has one. A container flattened into one asset gets one when a visible layer inside it qualifies. The node keeps its children and fields. One render per such node |
 | `--variant-visuals` | Walks each `COMPONENT_SET`'s variants and records their real layout/fills/radius/tokens/css; slower on large systems. The one read option `--design-system` and `--as-library` also accept |
 | `--no-assets` | Skips the per-node SVG/PNG export pass (the dominant cost on a big file); structure and tokens are unaffected, and the manifest reports how many were skipped |
 | `--timeout N` | Seconds to allow; see "`--timeout <seconds>`" below |

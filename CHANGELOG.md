@@ -11,6 +11,12 @@ list of merged PRs.
 
 ### Added
 
+- `dtwin pull --fallbacks` (MCP `fallbacks: true`) renders a 2x PNG of each visible node whose look code cannot draw: a
+  noise, glass, texture or shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn or
+  linear-dodge blend, or text on a path. An icon or other container flattened into one asset gets one when a visible
+  layer inside it qualifies. The node's `fallback` points at it (`assets/<id>_fallback.png`, covering its `renderBox`
+  when it has one) and keeps its children and fields, so a builder can use the picture only where that effect
+  matters. `<Screen>.assets.json` lists these under `fallbacks`, outside `count` and `totalBytes` (#245).
 - Pulls now include Figma's 3D transform settings (a beta Figma feature): a layer's `transformOrigin` (the point its
   3D transform pivots around), its `transform3d` (Z translation and X/Y/Z rotations, back-face visibility) and a
   frame's `scene3d` (perspective and preserve-3D). Each appears only when it differs from Figma's default, so files
