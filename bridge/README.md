@@ -710,11 +710,12 @@ count (made and removed in the window), and the same for styles. `changes` are t
 `parentId`, `ancestors` (with `parentId`: the frames above it, nearest first), `properties`, `origin` (`local` | `remote`).
 
 The loop: keep `cursor` and pass it as `--since` next time. Re-pull a changed node with `--node <id>` (or its page
-with `--page`). `dropped: true` means records were missed — the feed keeps the last 1000, or the cursor is not one
-this plugin session handed out (the plugin restarted since, or it is another file's cursor): re-pull what you depend
-on. Over MCP, a reply too big to inline (a full feed is ~375k characters) leaves out the records and keeps the summary
-(or its first entries), counting what it left out in `omitted`: treat such a reply as incomplete. A page in `watching.pages` marked `partial` was first watched after your cursor, so its edits
-before then are not in the feed: re-pull it.
+with `--page`). `dropped: true` means records were missed — the feed keeps the last 1000, or the cursor is not this
+plugin session's (the plugin restarted since, or it is another file's cursor): re-pull what you depend on. Over MCP, a
+reply too big to inline (a full feed is ~375k characters) leaves out the records and keeps the summary (or its first
+entries), counting what it left out in `omitted`: treat such a reply as incomplete. Under a limit too small even for
+the counts the reply is only `{cursor, dropped: true}`. A page in `watching.pages` marked `partial` was first watched
+after your cursor, so its edits before then are not in the feed: re-pull it.
 
 Limits, all measured in Figma:
 - only pages that have been the current page since the plugin started are watched (`watching.pages`). Figma's

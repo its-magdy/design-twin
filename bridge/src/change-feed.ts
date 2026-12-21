@@ -24,7 +24,7 @@ export type ChangeType = "create" | "change" | "delete";
 /** One normalized change. Node records come from a page's nodechange, style records from stylechange. Every field but
  *  seq/at/kind/type/id is read defensively and absent when Figma would not say (a removed node's name throws). */
 export interface ChangeRecord {
-  /** grows by one per record from the session's base; a cursor is the newest seq seen */
+  /** grows by one per record from the session's own random base; a cursor is the newest seq seen */
   seq: number;
   /** when the plugin recorded it (ISO) */
   at: string;
@@ -67,8 +67,8 @@ export interface ChangesReply {
   cursor: number;
   /** the seq of the oldest record kept (cursor + 1 when none is kept) */
   oldest: number;
-  /** records after `since` were dropped from the ring (it holds CHANGE_FEED_CAP), or `since` is not a cursor this plugin
-   *  session handed out (the plugin restarted, or it is another file's): changes were missed, so re-pull what you
+  /** records after `since` were dropped from the ring (it holds CHANGE_FEED_CAP), or `since` is not one of this plugin
+   *  session's numbers (the plugin restarted, or it is another file's): changes were missed, so re-pull what you
    *  depend on */
   dropped: boolean;
   watching: ChangesWatching;

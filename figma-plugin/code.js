@@ -18063,11 +18063,8 @@
 
   // src/change-feed.ts
   var ring = [];
-  var HIGH_KEY = "changeFeedHighCursor";
   var base = 0;
   var seq2 = 0;
-  var ready = Promise.resolve();
-  var issued = /* @__PURE__ */ new Set();
   function nextSeq() {
     return ++seq2;
   }
@@ -18104,7 +18101,7 @@
     const out = [];
     try {
       let p = node.parent;
-      while (isRecord(p) && out.length < 64) {
+      while (isRecord(p)) {
         const cur = p;
         const t = str3(() => cur.type);
         if (t === "PAGE" || t === "DOCUMENT") break;
@@ -18225,12 +18222,10 @@
     watched.push(w);
   }
   function startChangeFeed() {
-    const now = Date.now();
-    startedAt = new Date(now).toISOString();
-    base = now * 1e3;
+    startedAt = (/* @__PURE__ */ new Date()).toISOString();
+    base = 1 + Math.floor(Math.random() * 2 ** 52);
     seq2 = base;
     evictedThrough = base;
-    ready = loadHigh();
     try {
       watchPage(figma.currentPage, true);
     } catch (e) {
@@ -18253,34 +18248,8 @@
       console.error("[export] change feed: no stylechange:", e);
     }
   }
-  async function loadHigh() {
-    try {
-      const stored = await figma.clientStorage.getAsync(HIGH_KEY);
-      if (typeof stored !== "number" || !isFinite(stored) || stored < base) return;
-      const shift = stored + 1 - base;
-      base += shift;
-      seq2 += shift;
-      evictedThrough += shift;
-      for (const r of ring) r.seq += shift;
-      for (const w of watched) w.from += shift;
-    } catch (e) {
-      console.error("[export] change feed: could not read the last cursor:", e);
-    }
-  }
-  async function getChanges(since) {
-    await ready;
-    const reply = changesSince(since);
-    try {
-      const stored = await figma.clientStorage.getAsync(HIGH_KEY);
-      if (typeof stored !== "number" || !isFinite(stored) || stored < reply.cursor) await figma.clientStorage.setAsync(HIGH_KEY, reply.cursor);
-    } catch (e) {
-      console.error("[export] change feed: could not save the cursor:", e);
-    }
-    return reply;
-  }
-  function changesSince(since) {
-    const fresh = since === void 0 || since === 0;
-    const from = fresh ? base : since;
+  function getChanges(since) {
+    const from = since === void 0 || since === 0 ? base : since;
     const first2 = ring[0];
     const pages = [];
     for (const w of watched) {
@@ -18290,12 +18259,7 @@
     }
     const changes = [];
     for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {}, ...r.ancestors ? { ancestors: r.ancestors.slice() } : {} });
-    const known = fresh || issued.has(from);
-    const dropped = !known || from < base || from < evictedThrough || from > seq2;
-    issued.add(seq2);
-    issued.forEach((c) => {
-      if (c < evictedThrough) issued.delete(c);
-    });
+    const dropped = from < base || from < evictedThrough || from > seq2;
     return { cursor: seq2, oldest: first2 ? first2.seq : seq2 + 1, dropped, watching: { startedAt, pages }, changes };
   }
 

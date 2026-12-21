@@ -41,10 +41,9 @@ export const cases: Case[] = [{
     ok("another page has none yet", w.events.pageHandlers(other) === 0);
     ok("stylechange and currentpagechange are registered once each", w.events.count("stylechange") === 1 && w.events.count("currentpagechange") === 1);
     ok("documentchange is not (it throws for a dynamic-page plugin)", w.events.count("documentchange") === 0);
-    const before = Date.now() * 1000;
     const r = await changes(w);
-    ok("an empty feed: the cursor is the session's base (start ms × 1000), oldest one past it, nothing dropped",
-      Number.isSafeInteger(r.cursor) && r.cursor <= before && r.cursor > before - 60_000_000 && r.oldest === r.cursor + 1 && r.dropped === false && r.changes.length === 0);
+    ok("an empty feed: the cursor is the session's base (a safe integer, never 0), oldest one past it, nothing dropped",
+      Number.isSafeInteger(r.cursor) && r.cursor > 0 && r.oldest === r.cursor + 1 && r.dropped === false && r.changes.length === 0);
     ok("since 0 is the whole session, not an old cursor", (await changes(w, { since: 0 })).dropped === false);
     ok("watching: the start time and the current page", !isNaN(Date.parse(r.watching.startedAt)) && JSON.stringify(r.watching.pages) === JSON.stringify([{ page: "Home", pageId: "0:1" }]));
   },
@@ -113,6 +112,11 @@ export const cases: Case[] = [{
     ok("the created child: the inner frame, then the outer one, not the page", rec("5:11")?.ancestors?.join() === "5:10,5:1" && rec("5:11")?.parentId === "5:10");
     ok("a node moved out to the page: the fold keeps the newer, empty, chain", rec("5:12")?.parentId === "0:1" && rec("5:12")?.ancestors?.length === 0);
     ok("a change that moved nothing has no chain", rec("5:1")?.ancestors === undefined);
+    let deep: FakeNode = home;
+    for (let i = 0; i < 80; i++) deep = { type: "FRAME", name: "D" + i, id: "6:" + i, visible: true, parent: deep };
+    w.events.nodeChanges(home, childAdded(deep));
+    const deepRec = (await changes(w)).changes.find((x) => x.id === "6:79");
+    ok("a deep chain is whole, to the outermost frame", deepRec?.ancestors?.length === 79 && deepRec.ancestors[78] === "6:0");
     const s = summarizeChanges(r.changes);
     ok("the summary: the child is transient (the inner frame has no record), the moved-out one is still there",
       s.transient === 1 && s.created.length === 0 && s.changed.map((n) => n.id).join() === "5:12" && s.deleted.map((n) => n.id).join() === "5:1");
@@ -160,36 +164,8 @@ export const cases: Case[] = [{
     ok("a since that is not a whole number ≥ 0 is refused", (await refusal(w, { since: -1 })).includes("`since` is not a whole number") && (await refusal(w, { since: "3" })).includes("`since`"));
   },
 }, {
-  // The overlap the start-time base alone left open: an earlier session that handed out a cursor ABOVE this session's
-  // start-time base (it made more records than 1000 per ms of its life — a big paste, then a quick restart; here the
-  // clock is pinned so the two bases are equal). Each reply saves its cursor first, and a session numbers above the
-  // highest one saved, so the old cursor is below this session's base: dropped, with all of this session's records.
-  name: "a cursor is saved before it leaves; a new session numbers above the highest one saved",
-  async run() {
-    const realNow = Date.now;
-    const T = realNow();
-    Date.now = () => T;
-    try {
-      const oldCursor = T * 1000 + 2;
-      const { w, home, frame } = fileWith({ changeFeedHighCursor: oldCursor });
-      for (const p of ["fills", "opacity", "effects"]) {
-        const t: FakeNode = { type: "TEXT", name: p, id: "6:" + p, visible: true, parent: home };
-        w.events.nodeChanges(home, [nodeChanged(p === "fills" ? frame : t, [p])]);
-      }
-      const r = await changes(w, { since: oldCursor });
-      ok("the earlier session's cursor (above this one's start-time base): dropped, every record of this session returned",
-        r.dropped === true && r.changes.length === 3 && r.changes.every((x) => x.seq > oldCursor));
-      ok("this reply's cursor is saved before it leaves", w.storage.get("changeFeedHighCursor") === r.cursor);
-      const next = await changes(w, { since: r.cursor });
-      ok("…and this session's own cursor still reads as caught up", next.dropped === false && next.changes.length === 0);
-    } finally {
-      Date.now = realNow;
-    }
-  },
-}, {
-  // The clock is pinned, so every session here would number from the same base: only what was handed out, or saved, can
-  // tell one session's cursor from another's.
-  name: "another session's cursor reads as dropped with two files on one storage, and with no storage at all",
+  // The clock is pinned and storage fails: nothing a restart or a second open file shares may bring its numbers back.
+  name: "another session's cursor reads as dropped, both ways, with the same start time and no storage",
   async run() {
     const realNow = Date.now;
     const T = realNow();
@@ -197,41 +173,26 @@ export const cases: Case[] = [{
     const edit = (x: { w: World; home: FakeNode }, n: number): void => {
       for (let i = 0; i < n; i++) x.w.events.nodeChanges(x.home, [nodeChanged({ type: "FRAME", name: "F" + i, id: "7:" + i, parent: x.home }, ["fills"])]);
     };
-    const share = (x: { w: World }, store: Map<string, unknown>): void => {
-      x.w.figma.clientStorage.getAsync = async (k) => store.get(k);
-      x.w.figma.clientStorage.setAsync = async (k, v) => { store.set(k, v); };
-    };
-    const KEY = "changeFeedHighCursor";
     try {
-      const store = new Map<string, unknown>();
       const a = file(), b = file();
-      share(a, store);
-      share(b, store);
-      edit(a, 5);
-      const high = (await changes(a.w)).cursor;
-      edit(b, 2);
-      const low = (await changes(b.w)).cursor;
-      ok("two open files: the lower cursor of one never overwrites the higher one saved by the other", low < high && store.get(KEY) === high);
-      edit(b, 6);
-      const cross = await changes(b.w, { since: high });
-      ok("one file's cursor asked of the other, inside its range: dropped", high < cross.cursor && cross.dropped === true);
-      const a2 = fileWith({ [KEY]: store.get(KEY) });
-      edit(a2, 9);
-      const back = await changes(a2.w, { since: high });
-      ok("the first file restarted: its old cursor is dropped, every new record returned", back.dropped === true && back.changes.length === 9);
-
-      // storage that saves and reads nothing: the restarted session starts on the very same numbers
+      for (const x of [a, b]) {
+        x.w.figma.clientStorage.getAsync = async () => { throw new Error("storage is gone"); };
+        x.w.figma.clientStorage.setAsync = async () => { throw new Error("storage is full"); };
+      }
+      // the same number of edits and of calls on each side: numbering from anything shared gives equal cursors
+      edit(a, 3);
+      edit(b, 3);
+      const ca = await changes(a.w), cb = await changes(b.w);
+      ok("two sessions started in the same millisecond hand out different cursors", ca.cursor !== cb.cursor);
+      ok("one's cursor asked of the other: dropped, whichever way", (await changes(b.w, { since: ca.cursor })).dropped === true && (await changes(a.w, { since: cb.cursor })).dropped === true);
+      edit(a, 2);
+      const next = await changes(a.w, { since: ca.cursor });
+      ok("its own cursor still works", next.dropped === false && next.changes.length === 2);
       const c = file();
-      c.w.figma.clientStorage.getAsync = async () => { throw new Error("storage is gone"); };
-      c.w.figma.clientStorage.setAsync = async () => { throw new Error("storage is full"); };
-      edit(c, 3);
-      const one = await changes(c.w);
-      ok("a storage that fails does not fail the read, and the session's own cursor still works",
-        one.changes.length === 3 && (await changes(c.w, { since: one.cursor })).dropped === false);
-      const c2 = file();
-      edit(c2, 8);
-      const after = await changes(c2.w, { since: one.cursor });
-      ok("…and a restart with nothing saved: the old cursor, now inside the new range, is dropped", one.cursor < after.cursor && after.dropped === true);
+      edit(c, 1);
+      await changes(c.w);
+      const saved = [...c.w.storage.keys()];
+      ok("the feed stores nothing", !saved.some((k) => /change/i.test(k)));
     } finally {
       Date.now = realNow;
     }
@@ -242,21 +203,15 @@ export const cases: Case[] = [{
     const { w, home } = file();
     const b = (await changes(w)).cursor;
     const n = CHANGE_FEED_CAP + 25;
-    // the cursors a consumer calling at these points holds: only a cursor handed out can be anything but dropped
-    const held = new Map<number, number>();
-    for (let i = 1; i <= n; i++) {
-      w.events.nodeChanges(home, [nodeChanged({ type: "FRAME", name: "F" + i, id: "9:" + i, parent: home }, ["fills"])]);
-      if (i === 10 || i === 24 || i === 25 || i === 1000) held.set(i, (await changes(w)).cursor);
-    }
+    for (let i = 1; i <= n; i++) w.events.nodeChanges(home, [nodeChanged({ type: "FRAME", name: "F" + i, id: "9:" + i, parent: home }, ["fills"])]);
     const all = await changes(w);
     ok("the ring holds the cap", all.changes.length === CHANGE_FEED_CAP && all.cursor === b + n);
     ok("oldest is the first record kept", all.oldest === b + 26 && all.changes[0]?.seq === b + 26);
     ok("no since, with records evicted: dropped", all.dropped === true);
-    ok("since older than what was kept: dropped", (await changes(w, { since: held.get(10) })).dropped === true && (await changes(w, { since: held.get(24) })).dropped === true);
-    const edge = await changes(w, { since: held.get(25) });
+    ok("since older than what was kept: dropped", (await changes(w, { since: b + 10 })).dropped === true && (await changes(w, { since: b + 24 })).dropped === true);
+    const edge = await changes(w, { since: b + 25 });
     ok("since = the last evicted seq: nothing missed", edge.dropped === false && edge.changes.length === CHANGE_FEED_CAP);
-    ok("since inside the ring: not dropped", (await changes(w, { since: held.get(1000) })).dropped === false);
-    ok("a number inside the ring that was never handed out: dropped", (await changes(w, { since: b + 500 })).dropped === true);
+    ok("since inside the ring: not dropped", (await changes(w, { since: b + 1000 })).dropped === false);
   },
 }, {
   name: "styles: the stable id through the comma (the style's own id), name/type/key while readable, a delete with id and origin only",
