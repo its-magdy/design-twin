@@ -310,7 +310,7 @@ Every command accepts `--help`. Unknown flags are rejected, not ignored.
 | `--as-library <name>` | The full catalog of a **library** file (run it with the library file open) |
 | `--client <fileKey\|name>` | Which file, when several are connected |
 | `--timeout N` | Seconds to allow, for the plugin to connect and for the export (export default 300; 900 with `--all-pages`; 120 with `--selection`. Connect default 10 min at a terminal, 90 s otherwise) |
-| `--css` `--measurements` `--motion` `--variant-visuals` `--plugin-data` `--shared-data` | Opt-in extra reads |
+| `--css` `--measurements` `--motion` `--variant-visuals` `--plugin-data` `--shared-data` `--fallbacks` | Opt-in extra reads |
 
 ### Claude Code skills
 

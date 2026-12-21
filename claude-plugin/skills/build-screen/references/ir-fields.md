@@ -229,11 +229,11 @@ Read these before writing ANY script against an export JSON (field names guessed
   - `{type:"gradient", kind, stops[{pos, color, tokens}], transform, opacity, blend}` — `kind`
     `GRADIENT_LINEAR|RADIAL|ANGULAR|DIAMOND`. `transform` `[[a,c,e],[b,d,f]]` maps the gradient's unit
     square onto the node: **derive the angle/center from it** — never assume top-to-bottom. Diamond has
-    no native equivalent (use the asset or approximate).
+    no native equivalent (use the asset or `fallback`, or approximate).
   - `{type:"image", scaleMode, hash, scale, rotation, transform, filters, intrinsicSize, opacity}` —
     `fill` = cover, `fit` = contain, `crop` = the `transform` crop rect, `tile` = repeat at `scale`;
     `filters` (`exposure`/`contrast`/`saturation`/`temperature`/`tint`/`highlights`/`shadows`, −1..1).
-  - `video`, `pattern` (`sourceNodeId`, `tileType`, `spacing`), `shader` (use the asset).
+  - `video`, `pattern` (`sourceNodeId`, `tileType`, `spacing`), `shader` (use the asset or the node's `fallback` PNG).
     A shader paint/effect carries `shaderId` + **`properties`** `{defId: value}` — its inputs keyed by
     Figma's opaque property id (colours `{color:"#hex"}`, points `{x,y}`, lines `{x,y,x2,y2}`, circles
     `{x,y,radius,angle}`, gradients `{stops}`; bound
@@ -263,9 +263,9 @@ Read these before writing ANY script against an export JSON (field names guessed
     `spread`, `blendMode`, `behindNode`, `tokens`. Multiple shadows stack in order.
   - `layer_blur` (blurs the node) vs `background_blur` (blurs what's behind it — needs a translucent
     fill to be visible) — `radius`, `blurType:"progressive"` with `startOffset`/`endOffset`/
-    `startRadius` (a ramped blur).
+    `startRadius` (a ramped blur; no platform has one — mask a blur with a gradient, or use the node's `fallback` PNG).
   - `noise` / `glass` / `texture` / `shader` — no code equivalent. Approximate a subtle `noise` as a
-    grain overlay; otherwise **use the exported asset** when the effect is load-bearing. Don't invent a
+    grain overlay; otherwise **use the exported asset** (or the node's `fallback` PNG) when the effect is load-bearing. Don't invent a
     shader. Their fields are context for that choice: `noise` — `noiseType`, `color` / `secondaryColor`,
     `density`, `noiseSize` (or `noiseSizeVector {x,y}`), `opacity`, `blendMode`; `glass` — `lightIntensity`,
     `lightAngle`, `refraction`, `depth`, `dispersion`, `radius`; `texture` — `noiseSize` / `noiseSizeVector`,
@@ -275,6 +275,26 @@ Read these before writing ANY script against an export JSON (field names guessed
 - **`rotation`** — **DEGREES**, −180..180, Figma positive = **counter-clockwise** (clockwise-positive
   stacks negate it).
 - **`flipped`** — mirrored (check the axis against the `.png`). **`skew`** — degrees.
+- **3D transforms** (Figma **beta** fields; each written only when it differs from Figma's default):
+  - **`transformOrigin`** `{x:{unit, value}, y:{unit, value}}` → CSS `transform-origin`. `unit:"percent"` is
+    relative to the node's width (x) / height (y), `"pixels"` an offset from its top-left corner, e.g.
+    `{x:{unit:"pixels", value:0}, y:{unit:"percent", value:50}}` = `transform-origin: 0px 50%` (a hinge on the left
+    edge). **Absent = 50% 50% (the centre)** — never assume top-left. It is per element.
+  - **`transform3d`** — `{type:"fixed_order", translateZ, rotateX, rotateY, rotateZ}` (px and degrees, all four
+    always present) → CSS `transform: translateZ(<translateZ>px) rotateX(<rotateX>deg) rotateY(<rotateY>deg)
+    rotateZ(<rotateZ>deg)`, in that order (Figma's fixed order). `backfaceVisible:false` → `backface-visibility:
+    hidden` (absent = visible). `visible:false` = the designer turned the 3D transform off, keeping its settings:
+    don't apply it. `{type:"freeform"}` is an imported transform whose values the API doesn't expose — match the
+    `.png`.
+  - **`scene3d`** on a frame/component/instance — `{perspective, preserve3d, visible?}` → CSS `perspective:
+    <perspective>px` on that container (a negative value = no perspective; `0` and values below `1` render as
+    `1px`; `visible:false` = perspective switched off) and `transform-style: preserve-3d` when `preserve3d` is true (`flat` when false). With `preserve3d:true`
+    Figma draws that container without its own opacity, blend mode, effects or clipping.
+  - On an `asset` leaf, `transform3d` and `transformOrigin` sit under `sourceTransform` instead: the file
+    already draws the pose (see `sourceTransform` under *Images and vectors*).
+  - These are separate from the 2D `rotation` above. Animated 3D values (`TRANSFORM_3D_*`,
+    `SCENE_3D_PERSPECTIVE` tracks) live under `motion` — see `motion.md`. Figma's typings: 3D transform tracks
+    require a `FIXED_ORDER` transform (`transform3d.type: "fixed_order"`).
 - **`radius`** — number, or per-corner `{tl,tr,br,bl}`. **`radiusFull:true`** — the corner is Figma's
   "fully rounded" setting: `radius` holds what renders at this size (half the shorter side); emit the stack's
   full-round idiom (CSS `9999px`, a capsule / circle shape) so a pill stays a pill when its height changes. **`cornerSmoothing`** 0..1 — squircle (iOS continuous corners ≈ 0.6).
@@ -284,7 +304,8 @@ Read these before writing ANY script against an export JSON (field names guessed
   strings in the node's own local space (before its rotation; not page space like `box`): set the text along
   them (SVG `<textPath>`, a path-following text view), not as a straight line. `start.segment` indexes Figma's
   vector-network segments, which are not exported, and `position` is 0..1 along that segment — so `start` cannot
-  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png`.
+  be turned into an exact SVG `startOffset` from `paths` alone; check it against the `.png` (or use the node's
+  `fallback` PNG where the exact placement matters).
 - **`modifiers`** `[{type:"repeat", repeat, count, unit, offset, axis?}]` (a `TRANSFORM_GROUP`) — Figma repeats the
   group's `children`. As measured in Figma: `count` is the TOTAL number of rendered copies, the source included
   (`count:4` = the source + 3). `linear`: `offset` is the start-to-start step along `axis` (not the gap) —
@@ -340,20 +361,27 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   (`conditionalBlocks[{condition, actions}]`) / `update_media_runtime` (`mediaAction`, with `amountToSkip` for a
   skip or `newTimestamp` for a seek). `preserveScroll`/`resetScroll`, `resetVideo` (reset the video position) and
   `resetInteractive` (reset interactive components) flags when set.
-- **`transition`** — `type` (`dissolve`, `smart_animate`, `move_in`/`move_out`/`push`/`slide_in`/
-  `slide_out` + `direction`), **`duration` in SECONDS**, `easing` (`ease_in`, `ease_out`,
+- **`transition`** — `type` (`dissolve`, `smart_animate`, `scroll_animate`, `move_in`/`move_out`/`push`/
+  `slide_in`/`slide_out` + `direction`), **`duration` in SECONDS**, `easing` (`ease_in`, `ease_out`,
   `ease_in_and_out`, `linear`, `ease_in_back`/`ease_out_back`/`ease_in_and_out_back`, `gentle`, `quick`,
   `bouncy`, `slow`, `custom_cubic_bezier`, `custom_spring`), `cubicBezier{x1,y1,x2,y2}`, `spring`
-  (Figma's config verbatim: `mass`, `stiffness`, `damping`, `initialVelocity`), `matchLayers`.
-  Smart-animate = shared-element / matched-geometry transition. Honor reduced motion.
+  (Figma's config verbatim: `mass`, `stiffness`, `damping`, `initialVelocity`), `matchLayers` (directional types only;
+  `true` adds smart-animate layer matching to the directional move). Smart-animate = shared-element /
+  matched-geometry transition. A `conditional` action's transitions sit in its `conditionalBlocks[].actions`. Honor reduced motion. Before building any of it,
+  read `motion.md` (the prototype animation summary and the motion rules).
 - **`overlay`** on a frame — `{position, closeOnClickOutside, background}` (scrim color).
 - **`flows[]`** (top level) — `{page, pageId, nodeId, name}` prototype entry points → candidate routes.
 - Ignore triggers with no code meaning (`mediaHitTime` scrub points) rather than guessing.
 - **`motion`** (opt-in `--motion`) — keyframe timelines/animations; map to the stack's keyframe API.
   `timelines[] {id, duration}`; `manualTracks` (manually keyframed fields, each `{base, keyframes[{t, value,
-  easing}]}`) and `animations` (timeline-animated fields, each `{base, duration, tracks[{op, keyframes}]}`, `op`
+  easing}]}`) and `animations` (timeline-animated fields, each `{base, duration, tracks[{op?, keyframes}]}`, `op`
   `offset`/`scale`) are keyed by Figma's field name (`TRANSLATION_X`, `OPACITY`, …), plus `fills` / `strokes` /
-  `effects` keyed by paint or effect index. A
+  `effects` keyed by paint or effect index. Measured live: with `op` absent, keyframe values are the property's
+  absolute value; `op: "offset"` keyframes are deltas added to `base` (the node's static value), where `0` is the
+  rest pose (the measured entrance presets ended there; keep whatever last value the export has); `op: "scale"`
+  keyframes multiply `base`. A `manualTracks` keyframe is absolute too, but its `base` can differ from the static
+  value (it read `0` under a static `rotation: 30`), so read the static pose from the node's own field or
+  `animations[FIELD].base`. See `motion.md`. A
   `styles[]` row is an applied animation style: `{id, name, styleId, description, duration, timelineOffset, props}`,
   `duration` and `timelineOffset` in SECONDS (`timelineOffset` absent = 0; `description` only when the style has
   one). One with `custom: true` is a custom animation style:
@@ -365,7 +393,8 @@ Undesigned states use the audit's default (derived from tokens) and are reported
 
 ## Images and vectors
 
-- **`asset`** — path of the exported SVG/PNG for this node; the node is a leaf. Import it; never redraw.
+- **`asset`** — path of the exported SVG/PNG for this node; the node is a leaf. Import it; never redraw (a
+  3D-posed SVG on a renderer without `foreignObject` support: see `sourceTransform` below).
 - **`intrinsicSize`** `{w,h}` on image fills → natural aspect ratio for placeholders so layout doesn't
   jump.
 - **`geometry`** `{fills[], strokes[], w, h}` (SVG path `d` strings) — the SVG export **failed and there
@@ -379,12 +408,32 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   is gone. No `asset` and no `assetFrom` means no file — don't draw one. A pulled ROOT that is hidden itself or under a hidden
   ancestor gets a pull warning: every graphic in it is `"hidden"` and its reference PNG may be blank.
 - **`sourceTransform`** — on an `asset` leaf: the file already has that rotation/flip drawn into it. Never
-  rotate or flip the file again. A bare `rotation`/`flipped` still applies on a `geometry` leaf (and on
-  non-asset nodes).
+  rotate or flip the file again. The same holds for the 3D pose, `sourceTransform.transform3d` + its pivot
+  `sourceTransform.transformOrigin` (measured live): the SVG is sized to the posed bounds and wraps the FLAT
+  artwork in a `<foreignObject>` carrying the CSS 3D transform. On the web, use the file as is and never apply
+  `sourceTransform` again. A renderer without `foreignObject` support (many native SVG importers) skips that
+  whole subtree and **draws nothing**: the flat artwork is a nested `<svg>` inside the `<foreignObject>`, in its
+  own coordinate space (its own `width`/`height`, the unposed size), not in the outer viewport (the posed
+  bounds). There, either (a) copy that inner `<svg>` out of the file unchanged (the exported artwork, not a
+  redraw), import it at its own size, and apply `sourceTransform.transform3d` / `transformOrigin` yourself to
+  it; or (b) use a PNG export of the node, which has the pose drawn in (apply nothing). A bare
+  `rotation`/`flipped` still applies on a `geometry` leaf (and on non-asset nodes), and so do bare `transform3d` /
+  `transformOrigin`.
 - **`layout` is absent on asset, `geometry` and `assetSkipped` leaves** — the inset is already in the file
   (or the paths), so there is no padding/gap to rebuild. Size the icon box from `box.w`/`box.h`.
 - **`exportSettings[]`** `{format, suffix, constraint}` — the designer's own export presets (formats,
   @2x/@3x).
+- **`fallback`** (a `--fallbacks` pull only) — path of a 2x PNG render of this node (`assets/<id>_fallback.png`;
+  identical renders share one file), present when part of its look has no code equivalent: a `noise` / `glass` /
+  `texture` / `shader` effect, a `shader` paint, a progressive blur, a diamond gradient, a `linear_burn` /
+  `linear_dodge` blend, or text on a path. An `asset` leaf that is a flattened container (an icon frame) gets one
+  when any visible layer inside it is such a layer, since its file may not draw it. Unlike `asset`, the node is NOT
+  a leaf: its children and fields are all there, so build it from them as usual. Where the effect is load-bearing,
+  use the PNG as the node's picture instead of inventing an approximation. The PNG covers the node's render bounds:
+  place and size it by **`renderBox`** when the node has one (a glass edge, a blur or text on a path reaching past
+  the box), else by `box`. A layer that blends with what is BEHIND it (`linear_burn` / `linear_dodge`) is rendered
+  alone, so its PNG shows its own colours, not the blended result. Listed under `fallbacks` in
+  `<Screen>.assets.json`, never counted as shipped.
 
 ## Agent-only hints — never render these
 

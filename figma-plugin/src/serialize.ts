@@ -14,9 +14,12 @@ import { nodePaints, nodeCorners, nodeOpacity, nodeBlendMode } from "./node-visu
 import { serializeText } from "./text";
 import { boundTokens, nodeStyles, variableModes, resolveBoundMap } from "./variables";
 import { simplifyReactions } from "./prototype";
-import { collectAsset, type AssetPolicy } from "./assets";
+import { collectAsset, collectFallback, type AssetPolicy } from "./assets";
+import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
+import { descendantRisky, mixedTextPaints } from "./fallback-scan";
 import { instanceComponentRef, componentPropRefs, instanceOverrides } from "./instance-refs";
 import { collectMotion } from "./motion";
+import { transformOriginOf, transform3dOf, scene3dOf } from "./transform3d";
 import { checkCancelled } from "./progress";
 
 const MAX_DEPTH = 60;
@@ -32,6 +35,23 @@ function readScaleFactor(node: InstanceNode): number | undefined {
   } catch (e) {
     return undefined;
   }
+}
+
+// The blend modes of a node's visible SOLID strokes, lowercased: the IR keeps a solid stroke as a bare hex
+// (paint.ts simplifyStrokes), so fallbackRisks gets its blend from here. NORMAL (and no blend) is left out.
+// A text with per-range fills: are any of its range paints a risk (fallback-scan.ts mixedTextPaints)?
+function textRangesRisky(node: SceneNode): boolean {
+  const paints = mixedTextPaints(node);
+  return paints.length > 0 && fallbackRisks({ type: node.type, fills: paints }).length > 0;
+}
+
+function solidStrokeBlends(node: SceneNode): string[] {
+  if (!("strokes" in node) || !isList(node.strokes)) return [];
+  const out: string[] = [];
+  for (const s of node.strokes) {
+    if (s && s.type === "SOLID" && s.visible !== false && s.blendMode && s.blendMode !== "NORMAL") out.push(s.blendMode.toLowerCase());
+  }
+  return out;
 }
 
 // Hoisted: this was a fresh array allocated on EVERY node, the vast majority of which have no size limits.
@@ -101,13 +121,17 @@ function leaf(out: IrNode): IrNode {
 // exportAsync draws the node in its on-screen orientation (an `angle-left` VECTOR at rotation 90 +
 // flipped exports an 18×10 down chevron whose box already matches), so a bare rotation/flipped/skew
 // on an `asset` leaf invites a consumer to apply it a SECOND time. They move under sourceTransform:
-// what Figma already baked in, kept for provenance. Not for `geometry` leaves — fillGeometry is in the
-// node's local space, so their bare transform still applies.
+// what Figma already baked in, kept for provenance. The 3D pose too (measured live): the SVG of a node
+// with transform3d is sized to the posed bounds and wraps the flat artwork in a foreignObject carrying
+// the CSS 3D transform, so transform3d and its pivot transformOrigin move as well. Not for `geometry`
+// leaves — fillGeometry is in the node's local space, so their bare transform still applies.
 function bakeTransform(out: IrNode): void {
   const st: NonNullable<IrNode["sourceTransform"]> = {};
   if (out.rotation !== undefined) { st.rotation = out.rotation; delete out.rotation; }
   if (out.flipped) { st.flipped = true; delete out.flipped; }
   if (out.skew !== undefined) { st.skew = out.skew; delete out.skew; }
+  if (out.transform3d) { st.transform3d = out.transform3d; delete out.transform3d; }
+  if (out.transformOrigin) { st.transformOrigin = out.transformOrigin; delete out.transformOrigin; }
   putNonEmpty(out, "sourceTransform", st);
 }
 
@@ -333,6 +357,13 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
       if (Math.abs(skewDeg) > 0.01) out.skew = round(skewDeg);
     }
   }
+  // The 3D transform (Figma beta): each only when it differs from Figma's default (transform3d.ts).
+  const transformOrigin = transformOriginOf(node);
+  if (transformOrigin) out.transformOrigin = transformOrigin;
+  const transform3d = transform3dOf(node);
+  if (transform3d) out.transform3d = transform3d;
+  const scene3d = scene3dOf(node);
+  if (scene3d) out.scene3d = scene3d;
   const blendMode = nodeBlendMode(node);
   if (blendMode) out.blendMode = blendMode;
   if ("isMask" in node && node.isMask) out.mask = true;
@@ -459,6 +490,17 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   // `resolvedModes` (the EFFECTIVE theme inherited from ancestors/page) is root-only, so it lives
   // with the other per-root enrichment in collect.ts — not behind a `depth === 0` branch in here.
   if (css) out.css = css;
+  // --fallbacks: a picture of a node whose look code cannot draw, read off the IR built above (fills, strokes,
+  // effects, blendMode, type). Before the leaf returns below so an asset leaf gets one too — its SVG may drop the
+  // very effect (a diamond gradient, a noise). Never for a hidden node (Figma renders nothing) nor a walk whose doc
+  // has no asset path (policy "none"). A container flattened into one file (an icon frame) is a leaf whose children
+  // are never serialized, so its visible descendants are asked too (fallback-scan.ts).
+  const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
+  if (r.reads.fallbacks && assets === "run" && !hidden &&
+    (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node) || (flattened && descendantRisky(node)))) {
+    const fb = await collectFallback(node);
+    if (fb) out.fallback = fb;
+  }
   // NOTE: `inferredVariables` (Figma's guess at which token COULD apply to an unbound value) was
   // emitted here as `inferredTokens` and has been REMOVED. A live export measured it at 20.5% of the
   // whole payload — 2,151 occurrences — while the matches are pure value-coincidence (line-width

@@ -23,7 +23,7 @@ const tmp = (tag: string): string => fs.mkdtempSync(path.join(os.tmpdir(), "dtwi
 const svgAsset = (id: string, file: string, text: string, name = file.replace(/\.svg$/, "")): Asset => ({ id, name, format: "svg", file, text });
 
 // <Screen>.assets.json as writeScreenAssets writes it (the fields read below).
-interface AssetsDoc { duplicates: Array<{ hash: string; files: string[] }>; heavy: Array<{ file: string; bytes: number; paths?: number; embeddedRaster?: number }>; files: AssetIndexEntry[] }
+interface AssetsDoc { duplicates: Array<{ hash: string; files: string[] }>; heavy: Array<{ file: string; bytes: number; paths?: number; embeddedRaster?: number }>; files: AssetIndexEntry[]; fallbacks?: AssetIndexEntry[]; count?: number; totalBytes?: number }
 const readJson = <T>(file: string): T => {
   const v: T = JSON.parse(fs.readFileSync(file, "utf8")) as T;
   return v;
@@ -147,7 +147,7 @@ console.log("\n.assets.json names each file's owner:");
 
 // ------------------------------------------------------------------ hidden reuse
 console.log("\na hidden graphic reuses a visible twin's file:");
-interface Variant { hiddenMain?: { id: string; key: string }; visibleOverrides?: Array<{ id: string; fields: string[] }>; hiddenBox?: { w: number; h: number }; hiddenRotation?: number; visibleRotation?: number; hiddenLabel?: string }
+interface Variant { hiddenMain?: { id: string; key: string }; visibleOverrides?: Array<{ id: string; fields: string[] }>; hiddenBox?: { w: number; h: number }; hiddenRotation?: number; visibleRotation?: number; hiddenLabel?: string; hidden3d?: Partial<NodeInput>; visible3d?: Partial<NodeInput> }
 function reuseCase(tag: string, v: Variant = {}): { p: Pull; hidden: IrNode | undefined } {
   const dir = tmp("reuse-" + tag);
   const main = { name: "Button", id: "20:1", key: "kb" };
@@ -156,6 +156,8 @@ function reuseCase(tag: string, v: Variant = {}): { p: Pull; hidden: IrNode | un
   if (v.visibleRotation !== undefined) visGlyph.sourceTransform = { rotation: v.visibleRotation };
   const hidGlyph: NodeInput = { id: "I1:3;20:5", type: "VECTOR", name: "Glyph", hidden: true, box: v.hiddenBox ?? { w: 16, h: 16 }, assetSkipped: "hidden" };
   if (v.hiddenRotation !== undefined) hidGlyph.rotation = v.hiddenRotation;
+  if (v.visible3d) Object.assign(visGlyph, v.visible3d);
+  if (v.hidden3d) Object.assign(hidGlyph, v.hidden3d);
   const visible: NodeInput = { id: "1:2", type: "INSTANCE", name: "Button", mainComponent: main, props: { Label: "Go", "Show icon": true }, children: [visGlyph] };
   if (v.visibleOverrides) visible.overrides = v.visibleOverrides;
   const p = pull(dir, {
@@ -207,6 +209,27 @@ t("[reuse] a different rotation is not reused", () => notReused(reuseCase("rot",
     () => h?.assetFrom === "I1:2;20:5" && h.sourceTransform?.rotation === 90 && h.rotation === undefined);
 }
 {
+  // The Figma beta 3D fields: the file has the pose drawn in (measured live), so any difference refuses.
+  const pose = (rotateY: number): Partial<NodeInput> => ({ transform3d: { type: "fixed_order", translateZ: 0, rotateX: 0, rotateY, rotateZ: 0 } });
+  const hinge: Partial<NodeInput> = { transformOrigin: { x: { unit: "pixels", value: 0 }, y: { unit: "percent", value: 50 } } };
+  t("[reuse] a transform3d on the hidden only is not reused", () => notReused(reuseCase("3d-one", { hidden3d: pose(30) }).hidden));
+  t("[reuse] a different transform3d rotateY (30 vs 45) is not reused", () => notReused(reuseCase("3d-diff", { hidden3d: pose(30), visible3d: pose(45) }).hidden));
+  t("[reuse] a transformOrigin on the visible only is not reused", () => notReused(reuseCase("origin-one", { visible3d: hinge }).hidden));
+  t("[reuse] two freeform transforms (matrix not exposed) are not reused", () => notReused(reuseCase("3d-free", { hidden3d: { transform3d: { type: "freeform" } }, visible3d: { transform3d: { type: "freeform" } } }).hidden));
+  const same = reuseCase("3d-same", { hidden3d: { ...pose(30), ...hinge }, visible3d: { transformOrigin: { y: { value: 50, unit: "percent" }, x: { value: 0, unit: "pixels" } }, ...pose(30) } }).hidden;
+  t("[reuse] the same transform3d and transformOrigin (keys in another order, bare on an older visible export) is reused, and both move under sourceTransform",
+    () => same?.assetFrom === "I1:2;20:5" && same.sourceTransform?.transform3d?.type === "fixed_order" && same.sourceTransform.transform3d.rotateY === 30
+      && same.sourceTransform.transformOrigin?.x.unit === "pixels" && same.sourceTransform.transformOrigin.x.value === 0 && same.sourceTransform.transformOrigin.y.value === 50
+      && same.transform3d === undefined && same.transformOrigin === undefined);
+  // A current visible asset leaf carries its pose under sourceTransform; the hidden node carries it bare.
+  const srcPose = (rotateY: number): Partial<NodeInput> => ({ sourceTransform: { transform3d: { type: "fixed_order", translateZ: 0, rotateX: 0, rotateY, rotateZ: 0 } } });
+  const moved = reuseCase("3d-src-same", { hidden3d: pose(60), visible3d: srcPose(60) }).hidden;
+  t("[reuse] a bare transform3d on the hidden matches the same pose under the visible's sourceTransform, and moves under sourceTransform",
+    () => moved?.assetFrom === "I1:2;20:5" && moved.sourceTransform?.transform3d?.rotateY === 60 && moved.transform3d === undefined);
+  t("[reuse] a different pose under the visible's sourceTransform (60 vs 30) is not reused", () => notReused(reuseCase("3d-src-diff", { hidden3d: pose(30), visible3d: srcPose(60) }).hidden));
+  t("[reuse] a pose under the visible's sourceTransform only is not reused", () => notReused(reuseCase("3d-src-one", { visible3d: srcPose(60) }).hidden));
+}
+{
   const h = reuseCase("base-tf").hidden;
   t("[reuse] with no transform, no sourceTransform is added (the default)", () => !!h && h.sourceTransform === undefined && h.rotation === undefined);
 }
@@ -233,6 +256,42 @@ console.log("\nhidden reuse across screens:");
   pull(d2, { name: "Home", id: "7:1", nodes: visible(), assets: tabAsset() });
   t("[reuse cross-screen] pulled BEFORE the visible screen, the hidden glyph stays assetSkipped:\"hidden\"", () => notReused(findNode(q.screen.nodes, "I8:2;40:3")));
   t("[reuse cross-screen] …and its line says 0 reuse", () => q.log.some((l) => /1 hidden graphic\(s\) not exported .*; 0 reuse a visible twin's file$/.test(l)));
+}
+{
+  // A visible twin pulled by an exporter from before the 3D fields: its SVG can already have a pose drawn in
+  // (the flat artwork inside a CSS-3D <foreignObject data-figma-3d>) while its node says nothing about it.
+  const posedSvg = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">\n'
+    + '<foreignObject x="0" y="0" width="20" height="20" overflow="visible" data-figma-3d="true">\n'
+    + '<div xmlns="http://www.w3.org/1999/xhtml" style="position:relative;width:20px;height:20px">\n'
+    + '<div style="position:absolute;left:0;top:0;width:20px;height:20px;transform-origin:0 0;transform:translate(50%, 50%) rotateY(60deg) translate(-50%, -50%)">\n'
+    + '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M10 0L20 20H0Z" fill="#336699"/></svg>\n'
+    + '</div></div></foreignObject></svg>\n';
+  const fixed60 = { type: "fixed_order" as const, translateZ: 0, rotateX: 0, rotateY: 60, rotateZ: 0 };
+  const visible = (glyph: Partial<NodeInput>): NodeInput[] => [{ id: "7:1", type: "FRAME", children: [
+    { id: "7:2", type: "INSTANCE", name: "Tab", mainComponent: { name: "Tab", id: "40:1", key: "kt" }, props: { Text: "Home" },
+      children: [{ id: "I7:2;40:3", type: "VECTOR", name: "Icon", box: { w: 20, h: 20 }, asset: "assets/tab-icon.svg", ...glyph }] },
+  ] }];
+  const hidden = (glyph: Partial<NodeInput>): NodeInput[] => [{ id: "8:1", type: "FRAME", children: [
+    { id: "8:2", type: "INSTANCE", name: "Tab", hidden: true, mainComponent: { name: "Tab", id: "40:1", key: "kt" }, props: { Text: "Home" },
+      children: [{ id: "I8:2;40:3", type: "VECTOR", name: "Icon", box: { w: 20, h: 20 }, assetSkipped: "hidden", ...glyph }] },
+  ] }];
+  const run = (tag: string, svg: string, vis: Partial<NodeInput>, hid: Partial<NodeInput>): IrNode | undefined => {
+    const d = tmp("cross-legacy-" + tag);
+    pull(d, { name: "Home", id: "7:1", nodes: visible(vis), assets: [svgAsset("I7:2;40:3", "tab-icon.svg", svg, "Icon")] });
+    const p = pull(d, { name: "Settings", id: "8:1", nodes: hidden(hid), assets: [], manifest: { assetsHidden: 1 } });
+    return findNode(p.screen.nodes, "I8:2;40:3");
+  };
+  t("[reuse cross-screen] a legacy twin whose SVG has a data-figma-3d pose and whose node has no 3D fields is not reused by a flat hidden icon",
+    () => notReused(run("posed", posedSvg, {}, {})));
+  t("[reuse cross-screen] …nor by a hidden icon with a pose (the twin's pose is unknown)",
+    () => notReused(run("posed-hid", posedSvg, {}, { transform3d: fixed60 })));
+  t("[reuse cross-screen] a plain flat legacy twin (no data-figma-3d, no 3D fields) is still reused",
+    () => run("flat", read("badge-a.svg"), {}, {})?.assetFrom === "I7:2;40:3");
+  const known = run("posed-known", posedSvg, { sourceTransform: { transform3d: fixed60 } }, { transform3d: fixed60 });
+  t("[reuse cross-screen] a posed SVG twin whose node carries the same pose under sourceTransform is reused, and the pose moves under sourceTransform",
+    () => known?.assetFrom === "I7:2;40:3" && known.sourceTransform?.transform3d?.rotateY === 60 && known.transform3d === undefined);
+  t("[reuse cross-screen] a posed SVG twin with a pose is not reused by a flat hidden icon",
+    () => notReused(run("posed-flat", posedSvg, { sourceTransform: { transform3d: fixed60 } }, {})));
 }
 
 // ------------------------------------------------------------------ the reuse key's context, outer overrides
@@ -614,6 +673,59 @@ console.log("\nthe content index is built only when a consumer needs it, and dup
   t(`…and reports the tolerance group and the PNG group (its reference included, after p.png), representative first, in the directory's bucket order (want ${wantGroups})`,
     () => JSON.stringify(icons.assets?.duplicates.map((g) => g.files)) === wantGroups);
   t("…with the icon and the picture reusing the files already on disk", () => icons.assets?.files.map((f) => f.file).join(",") === "assets/x.svg,assets/p.png");
+}
+
+// ------------------------------------------------------------------ --fallbacks renders
+console.log("\na --fallbacks render (a node's `fallback`):");
+{
+  const d = tmp("fallbacks");
+  // Over BIG_ASSET_BYTES (250 KB), PNG-signed: a fallback is a picture of a whole node, so it can be big.
+  const big = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(300 * 1024, 7)]);
+  const fbAsset = (id: string, bytes: Buffer): Asset => ({ id: id + ":fallback", name: "Promo card", format: "png", kind: "fallback", file: id.replace(/:/g, "_") + "_fallback.png", base64: bytes.toString("base64") });
+  const a = pull(d, { name: "Promo", id: "7:1", nodes: [{ id: "7:1", type: "FRAME", children: [
+    { id: "7:2", type: "FRAME", name: "Promo card", fallback: "assets/7_2_fallback.png", children: [{ id: "7:3", type: "TEXT", name: "Title", text: "Hi" }] },
+    { id: "7:4", type: "VECTOR", name: "Cross", asset: "assets/cross.svg" }] }],
+    assets: [fbAsset("7:2", big), svgAsset("7:4", "cross.svg", read("cross-a.svg"))] });
+  const fbDoc = a.assets;
+  t("the render is written under its own name", () => assetFiles(d).includes("7_2_fallback.png"));
+  t("the node keeps its pointer and its children", () => { const n = findNode(a.screen.nodes, "7:2"); return n?.fallback === "assets/7_2_fallback.png" && findNode(n.children, "7:3") !== undefined; });
+  t("it is listed under `fallbacks`, with its node and bytes", () => {
+    const r = fbDoc?.fallbacks?.[0];
+    return fbDoc?.fallbacks?.length === 1 && r?.file === "assets/7_2_fallback.png" && r.node === "7:2:fallback" && r.bytes === big.length;
+  });
+  t("…not under `files`, and not counted as shipped", () => !!fbDoc && !fbDoc.files.some((f) => f.file.includes("fallback")) && fbDoc.count === 1 && fbDoc.totalBytes === fbDoc.files[0]?.bytes);
+  t("…nor in `heavy`, and the pull does not warn it is too heavy to inline", () => !!fbDoc && fbDoc.heavy.length === 0 && !a.log.some((l) => /fallback/.test(l) && /heavy|MB/.test(l)));
+  // A second screen whose render has the same bytes under another name reuses the file on disk, and the pointer follows.
+  const b = pull(d, { name: "Promo2", id: "8:1", nodes: [{ id: "8:1", type: "FRAME", children: [
+    { id: "8:2", type: "FRAME", name: "Promo card", fallback: "assets/8_2_fallback.png", children: [] }] }],
+    assets: [fbAsset("8:2", big)] });
+  t(`the same picture under another name is not written twice (${assetFiles(d).filter((f) => f.includes("fallback")).join(",")})`, () => !assetFiles(d).includes("8_2_fallback.png"));
+  t("…and the node's `fallback` is rewired to the file on disk", () => findNode(b.screen.nodes, "8:2")?.fallback === "assets/7_2_fallback.png");
+  t("…with no dangling-pointer warning", () => !b.log.some((l) => /not on disk/.test(l)));
+  // A pointer naming no file is warned like a missing `asset`.
+  const c = pull(d, { name: "Promo3", id: "9:1", nodes: [{ id: "9:1", type: "FRAME", children: [
+    { id: "9:2", type: "FRAME", name: "Lost", fallback: "assets/9_2_fallback.png", children: [] }] }], assets: [] });
+  t("a `fallback` naming no file on disk is warned", () => c.log.some((l) => /not on disk/.test(l) && l.includes("assets/9_2_fallback.png")));
+  // One file used both ways in one pull (an image leaf whose PNG matches a render): the asset is still a shipped row.
+  const pic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9, 9, 9]);
+  const e = pull(d, { name: "Mixed", id: "10:1", nodes: [{ id: "10:1", type: "FRAME", children: [
+    { id: "10:2", type: "FRAME", name: "Noisy", fallback: "assets/10_2_fallback.png", children: [
+      { id: "10:3", type: "RECTANGLE", name: "Pic", box: { w: 8, h: 8 }, asset: "assets/Pic.png" }] }] }],
+    assets: [fbAsset("10:2", pic), { id: "10:3", name: "Pic", format: "png", file: "Pic.png", base64: pic.toString("base64") }] });
+  const pn = findNode(e.screen.nodes, "10:3"), fbn = findNode(e.screen.nodes, "10:2");
+  t(`one file serves both pointers (asset ${String(pn?.asset)}, fallback ${String(fbn?.fallback)})`, () => !!pn && !!fbn && pn.asset === fbn.fallback && !e.log.some((l) => /not on disk/.test(l)));
+  t("…and the asset use is a shipped row, counted", () => !!e.assets && e.assets.files.some((f) => f.file === pn?.asset && f.node === "10:3") && e.assets.count === 1);
+  t("…while the render is still listed under `fallbacks`", () => !!e.assets?.fallbacks?.some((f) => f.node === "10:2:fallback"));
+  // Plugin data is the designer's own strings: a key named `fallback`/`asset` there is never a pointer.
+  const g = pull(d, { name: "Data", id: "11:1", nodes: [{ id: "11:1", type: "FRAME", children: [
+    { id: "11:2", type: "FRAME", name: "Tagged", pluginData: { fallback: "use-default-layout", asset: "assets/11_3_fallback.png" }, sharedData: { ns: { reference: "none" } }, children: [] },
+    { id: "11:3", type: "FRAME", name: "Promo card", fallback: "assets/11_3_fallback.png", children: [] }] }],
+    assets: [fbAsset("11:3", big)] });
+  const tagged = findNode(g.screen.nodes, "11:2");
+  t("plugin/shared data that reads like a pointer is not warned as dangling", () => !g.log.some((l) => /not on disk/.test(l)));
+  t("…and not rewired, though this pull renamed `assets/11_3_fallback.png` on disk", () =>
+    tagged?.pluginData?.fallback === "use-default-layout" && tagged.pluginData.asset === "assets/11_3_fallback.png" && tagged.sharedData?.ns?.reference === "none");
+  t("…while the node's own `fallback` still is (same bytes as the first render)", () => findNode(g.screen.nodes, "11:3")?.fallback === "assets/7_2_fallback.png");
 }
 
 report();

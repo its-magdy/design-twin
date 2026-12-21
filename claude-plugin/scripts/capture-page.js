@@ -3349,6 +3349,9 @@ var NODE_RULES = {
   rotation: NOT_YET,
   flipped: NOT_YET,
   skew: NOT_YET,
+  transformOrigin: NOT_YET,
+  transform3d: NOT_YET,
+  scene3d: NOT_YET,
   blendMode: NOT_YET,
   mask: NOT_YET,
   maskType: NOT_YET,
@@ -3380,6 +3383,8 @@ var NODE_RULES = {
   tableCells: NOT_YET,
   reference: str,
   // the read's path to its reference PNG: accepted, sets nothing
+  fallback: str,
+  // the read's path to a --fallbacks render: accepted, sets nothing (the node's own fields are what is written)
   devResources: NOT_YET,
   // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
   runs: runsShape,
@@ -3435,6 +3440,7 @@ var INSTANCE_FIELDS = /* @__PURE__ */ new Set([
   "box",
   "renderBox",
   "reference",
+  "fallback",
   "absolute",
   "grow",
   "alignSelf",
@@ -3457,6 +3463,7 @@ var SVG_FIELDS = /* @__PURE__ */ new Set([
   "box",
   "renderBox",
   "reference",
+  "fallback",
   "absolute",
   "grow",
   "alignSelf",

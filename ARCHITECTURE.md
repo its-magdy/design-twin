@@ -268,7 +268,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
 - **Geometry:** `box`/`renderBox` are the resolved pixel bounds (`box.x/y` is omitted under auto-layout/grid
   parents); `rotation`, `skew` (decomposed from `relativeTransform`), `arc` (ellipse arcs/donuts),
   `shape {points,innerRadius}` (stars/polygons), `booleanOp`, `textPath` (a `TEXT_PATH`'s curve and start
-  point), `modifiers` (a `TRANSFORM_GROUP`'s repeats); `TABLE` cells are reached through `cellAt()`
+  point), `modifiers` (a `TRANSFORM_GROUP`'s repeats), and the Figma-beta 3D reads `transformOrigin`,
+  `transform3d` and `scene3d` (`figma-plugin/src/transform3d.ts`, each only when not Figma's default); `TABLE` cells are reached through `cellAt()`
   because tables have no `children`.
 - **Paint:** gradient stops, image `scaleMode`/filters/`intrinsicSize`, pattern paints, per-side stroke
   `weights`, per-corner `radius`, `blendMode`, `isMask`, and `stroke.variableWidth` for tapered strokes.
@@ -317,7 +318,9 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   zoomed out; it is deliberately not a bulk pass, which would pay the O(nodes) cost `--no-assets` avoids.
 - **Opt-in readers:** `css` (Figma's `getCSSAsync`, automatic when the exported subtree (a single node or a
   one-node selection) is at most 60 nodes; an explicit `css:false` wins), `measurements`, `pluginData`, `motion`, `sharedData` (cross-plugin
-  `getSharedPluginData`, which surfaces Tokens Studio applied tokens as `sharedData.tokens.{prop}`) and
+  `getSharedPluginData`, which surfaces Tokens Studio applied tokens as `sharedData.tokens.{prop}`),
+  `fallbacks` (a 2x PNG `{kind:"fallback"}` of each visible node whose look code cannot draw, by the rule in
+  `bridge/src/fallback-risk.ts`, pointed at by the node's `fallback`; the node keeps its children) and
   `variantVisuals`, all registered in `bridge/src/read-opts.ts`. The Tokens Studio document-level
   `values`/`themes` blob (compressed and chunked) is not decoded.
 - **Handoff and file facts:** dev resources (`getDevResourcesAsync`, batched once per root), annotations

@@ -9,6 +9,10 @@ var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
 function isJsonObject(x) {
   return typeof x === "object" && x !== null && !Array.isArray(x);
 }
+function bag(o) {
+  const u = o;
+  return u;
+}
 
 // bridge/src/json-util.ts
 function isStringArray(x) {
@@ -478,6 +482,336 @@ var STYLE_KINDS = Object.values(STYLE_KIND_ROWS);
 var DESIGN_SYSTEM_DIR = DIR;
 var DESIGN_SYSTEM_FILE_NAMES = [TOKENS, ...STYLE_KINDS.map((row) => row.file), COMPONENTS_LOCAL, COMPONENTS_LIBRARY, HYGIENE, MANIFEST];
 
+// design-to-code/export-shape.ts
+function isIrNode(x) {
+  return isJsonObject(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
+}
+function isScreenExport(x) {
+  return isJsonObject(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
+}
+function isLayerFile(x) {
+  return isJsonObject(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
+}
+function isScreenDoc(x) {
+  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
+}
+isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
+function screenRoots(doc) {
+  if (isScreenExport(doc)) return doc.nodes;
+  if (isLayerFile(doc)) return [doc.tree];
+  if (isIrNode(doc)) return [doc];
+  return [];
+}
+function manifestOf(doc) {
+  return isScreenExport(doc) || isLayerFile(doc) ? doc.manifest : void 0;
+}
+
+// design-to-code/screen-diff.ts
+var CATEGORY = {
+  text: ["text", "runs", "truncate", "maxLines", "autoResize"],
+  typography: ["font", "textTokens", "missingFont", "textStyleOverrides"],
+  // overrides sit over the text STYLE the font came from
+  paint: ["fills", "strokes", "effects", "opacity", "blendMode", "mask", "maskType"],
+  layout: [
+    "layout",
+    "widthMode",
+    "heightMode",
+    "sizeLimits",
+    "aspectRatio",
+    "grow",
+    "alignSelf",
+    "absolute",
+    "pin",
+    "clip",
+    "fixedChildren",
+    "strokesInLayout",
+    "layoutGrids",
+    "gridColumnSpan",
+    "gridRowSpan",
+    "gridColumnStart",
+    "gridRowStart",
+    "gridJustifySelf",
+    "gridAlignSelf",
+    "size",
+    "scroll"
+  ],
+  shape: ["radius", "cornerSmoothing", "rotation", "flipped", "skew", "transformOrigin", "transform3d", "scene3d", "sourceTransform", "arc", "shape", "booleanOp", "textPath", "modifiers"],
+  tokens: ["tokens", "styles", "variableModes", "propTokens"],
+  component: ["component", "mainComponent", "props", "propRefs", "overrides", "exposedInstances", "detachedFrom", "scaleFactor", "tableCells"],
+  visibility: ["hidden"],
+  asset: ["asset", "assetFrom", "geometry", "assetSkipped", "exportSettings", "fallback"],
+  interaction: ["reactions", "overlay", "motion"],
+  handoff: ["annotations", "devStatus", "devStatusNote", "name", "type"]
+};
+var isDiffCategory = (k) => Object.hasOwn(CATEGORY, k);
+var CATEGORY_OF = /* @__PURE__ */ new Map();
+for (const cat of Object.keys(CATEGORY)) if (isDiffCategory(cat)) for (const f of CATEGORY[cat] || []) CATEGORY_OF.set(f, cat);
+var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData"]);
+var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+var brief = (v) => {
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  return s === void 0 ? void 0 : s.length > 160 ? s.slice(0, 157) + "\u2026" : s;
+};
+var MAX_LEAVES = 12;
+var isObj = (v) => v !== null && typeof v === "object";
+function leaves(before, after, at, out = []) {
+  if (same(before, after)) return out;
+  if (!isObj(before) || !isObj(after) || Array.isArray(before) !== Array.isArray(after)) {
+    out.push({ at, before, after });
+    return out;
+  }
+  const keys = Array.isArray(before) && Array.isArray(after) ? Array.from({ length: Math.max(before.length, after.length) }, (_, i) => i) : [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])];
+  for (const k of keys) leaves(bag(before)[k], bag(after)[k], typeof k === "number" ? `${at}[${k}]` : `${at}.${k}`, out);
+  return out;
+}
+function fieldDiffs(key, before, after, category) {
+  const all = leaves(before, after, key);
+  const out = all.slice(0, MAX_LEAVES).map((l) => ({ field: l.at, category, before: brief(l.before), after: brief(l.after) }));
+  if (all.length > MAX_LEAVES) out.push({ field: key, category, before: void 0, after: `\u2026 and ${all.length - MAX_LEAVES} more difference(s) under \`${key}\`` });
+  return out;
+}
+function index(doc) {
+  const out = /* @__PURE__ */ new Map();
+  const walk = (node, parent, trail) => {
+    if (!node || typeof node !== "object" || node.id === void 0) return;
+    const here = [...trail, node.name || node.type || node.id];
+    const kids = Array.isArray(node.children) ? node.children : [];
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)) });
+    for (const k of kids) walk(k, node, here);
+  };
+  for (const r of screenRoots(doc)) walk(r, null, []);
+  return out;
+}
+var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
+var nameOf = (idx, id) => {
+  const e = idx.get(id);
+  return e ? e.node.name || e.node.type || id : id;
+};
+var describe = (e) => ({ id: String(e.node.id), name: e.node.name, type: e.node.type, path: e.path, parentId: e.parentId });
+var CONTAINERS = /* @__PURE__ */ new Set([
+  "FRAME",
+  "COMPONENT",
+  "COMPONENT_SET",
+  "INSTANCE",
+  "GROUP",
+  "BOOLEAN_OPERATION",
+  "SECTION",
+  "TRANSFORM_GROUP",
+  "SLOT",
+  "SLIDE",
+  "SLIDE_ROW",
+  "SLIDE_GRID",
+  "PAGE"
+]);
+var GRID_CHILD_KEYS = ["gridColumnStart", "gridRowStart", "gridColumnSpan", "gridRowSpan", "gridJustifySelf", "gridAlignSelf"];
+var ABSOLUTE_ONLY = /* @__PURE__ */ new Set(["mode", "width", "height"]);
+function formatNoise(n, parent) {
+  const lay = n.layout, isAssetLeaf = n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0;
+  const gridItem = !!parent && !n.absolute && parent.layout?.display === "grid";
+  const dropGrid = GRID_CHILD_KEYS.filter((k) => n[k] !== void 0 && (!gridItem || (k === "gridColumnStart" || k === "gridRowStart") && n[k] === -1));
+  const dropLayout = !!lay && !n.children && (isAssetLeaf || !CONTAINERS.has(n.type) && lay.mode === "absolute" && Object.keys(lay).every((k) => ABSOLUTE_ONLY.has(k)));
+  if (!dropGrid.length && !dropLayout) return n;
+  const out = { ...n };
+  for (const k of dropGrid) delete out[k];
+  if (dropLayout) delete out.layout;
+  return out;
+}
+var hasNoise = (e) => formatNoise(e.node, e.parent) !== e.node;
+function nodeFields(old, neu, raw = false) {
+  const before = raw ? old.node : formatNoise(old.node, old.parent), after = raw ? neu.node : formatNoise(neu.node, neu.parent);
+  const fields = [];
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
+    fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
+  }
+  const fixedW = !after.widthMode && !before.widthMode, fixedH = !after.heightMode && !before.heightMode;
+  const b = before.box || {}, a = after.box || {};
+  if (fixedW && b.w !== a.w || fixedH && b.h !== a.h) fields.push({ field: "size", category: "layout", before: `${b.w}\xD7${b.h}`, after: `${a.w}\xD7${a.h}` });
+  return fields;
+}
+var truncatedOf = (m) => m && m.truncated;
+function diffScreens(oldDoc, newDoc, opts = {}) {
+  const redrawn = opts.redrawn || /* @__PURE__ */ new Set();
+  const A = index(oldDoc), B = index(newDoc);
+  const added = [], removed = [], changed = [], reordered = [];
+  let positionOnly = 0, formatOnly = 0;
+  const swapped = /* @__PURE__ */ new Map();
+  for (const [id, b] of B) {
+    const a = A.get(id);
+    if (a && !same(a.node.mainComponent, b.node.mainComponent)) swapped.set(id, { gone: 0, came: 0 });
+  }
+  const underSwap = (idx, e) => {
+    for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) {
+      const sw = swapped.get(p);
+      if (sw) return sw;
+    }
+    return null;
+  };
+  for (const [id, e] of B) if (!A.has(id)) {
+    const sw = underSwap(B, e);
+    if (sw) sw.came++;
+    else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
+  }
+  for (const [id, e] of A) if (!B.has(id)) {
+    const sw = underSwap(A, e);
+    if (sw) sw.gone++;
+    else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
+  }
+  for (const [id, b] of B) {
+    const a = A.get(id);
+    if (!a) continue;
+    const fields = nodeFields(a, b);
+    if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
+    if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
+    if (typeof b.node.fallback === "string" && b.node.fallback === a.node.fallback && redrawn.has(b.node.fallback)) fields.push({ field: "fallback bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.fallback} has different contents under the same node id` });
+    const sw = swapped.get(id);
+    if (sw && (sw.gone || sw.came)) fields.push({ field: "sublayers", category: "component", before: `${sw.gone} from the old main component`, after: `${sw.came} from the new one (regenerated by the swap \u2014 not listed)` });
+    if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
+    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) formatOnly++;
+    else if (!same(a.node.box, b.node.box)) positionOnly++;
+    const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
+    if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
+  }
+  const document = [];
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
+    if (!ROOT_IGNORED.has(key)) document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
+  }
+  const warnings = [];
+  const trunc = truncatedOf(manifestOf(newDoc));
+  if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
+  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
+  return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
+}
+
+// design-to-code/variant-diff.ts
+var ROOT_LAYER = "(root)";
+var isVariantDiffProblem = (d) => "problem" in d;
+function chooseDefault(component, variants) {
+  const first = variants[0];
+  if (!first) return null;
+  const defaults = [];
+  for (const [axis, def] of Object.entries(component && component.props || {})) {
+    if (def.type === "VARIANT" && typeof def.default === "string") defaults.push([axis, def.default]);
+  }
+  if (defaults.length) {
+    const hit = variants.find((v) => defaults.every(([axis, value]) => v.values !== void 0 && v.values[axis] === value));
+    if (hit) return { variant: hit, chosenBy: "property-defaults" };
+  }
+  return { variant: first, chosenBy: "first" };
+}
+var escapeSegment = (name) => {
+  const s = name.replace(/[\\>]/g, "\\$&").replace(/\[(\d+)\]$/, "\\[$1]");
+  return s === ROOT_LAYER ? "\\" + s : s;
+};
+function rekey(root, real, warnings, variantName) {
+  const walk = (node, key, segment) => {
+    real.set(key, String(node.id));
+    const out2 = { ...node, id: key, name: segment };
+    if (Array.isArray(node.children)) {
+      const seen = /* @__PURE__ */ new Map();
+      const kids = [];
+      for (const child of node.children) {
+        const base = escapeSegment(child.name || child.type);
+        const n = (seen.get(base) || 0) + 1;
+        seen.set(base, n);
+        const seg = n === 1 ? base : `${base}[${n}]`;
+        const childKey = key === ROOT_LAYER ? seg : `${key} > ${seg}`;
+        if (real.has(childKey)) {
+          warnings.push(`${variantName}: two layers share the path '${childKey}' \u2014 ${String(child.id)} is left out of the comparison`);
+          continue;
+        }
+        kids.push(walk(child, childKey, seg));
+      }
+      out2.children = kids;
+    }
+    return out2;
+  };
+  const out = walk(root, ROOT_LAYER, ROOT_LAYER);
+  delete out.component;
+  return out;
+}
+var topField = (field) => field.split(/[.[]/, 1)[0] || field;
+function entryOf(variant, d, differsOn, realDefault, realVariant) {
+  const ref = (r, real) => {
+    const id = real.get(r.id);
+    return id === void 0 ? { layer: r.id, type: r.type } : { layer: r.id, type: r.type, id };
+  };
+  const changed = d.changed.map((c) => ({ ...ref(c, realVariant), categories: c.categories, fields: c.fields }));
+  const onlyInVariant = d.added.map((a) => ref(a, realVariant));
+  const onlyInDefault = d.removed.map((r) => ref(r, realDefault));
+  const reordered = d.reordered.map((r) => ({ ...ref(r, realVariant), before: r.before, after: r.after }));
+  const out = {
+    id: variant.id,
+    name: variant.name,
+    differsOn,
+    summary: { changed: changed.length, onlyInVariant: onlyInVariant.length, onlyInDefault: onlyInDefault.length, reordered: reordered.length },
+    changed,
+    onlyInVariant,
+    onlyInDefault,
+    reordered
+  };
+  if (variant.values) out.values = variant.values;
+  return out;
+}
+function variantDiff(detail, component = null) {
+  const all = detail.variants || [];
+  const withTree = all.filter((v) => v.node !== void 0);
+  if (!withTree.length) return null;
+  const chosen = chooseDefault(component, all);
+  if (!chosen) return null;
+  const def = chosen.variant;
+  const defaultVariant = { id: def.id, name: def.name, chosenBy: chosen.chosenBy };
+  if (def.values) defaultVariant.values = def.values;
+  const defNode = def.node;
+  if (!defNode) {
+    const problem = {
+      component: detail.name,
+      defaultVariant,
+      problem: `the default variant '${def.name}' (${chosen.chosenBy === "first" ? "the first listed" : "by its property defaults"}) has no exported node tree, so there is nothing to diff the others against \u2014 re-run the export with --variant-visuals (MCP: variantVisuals:true)`
+    };
+    if (detail.setId) problem.setId = detail.setId;
+    return problem;
+  }
+  const warnings = [];
+  const axes = /* @__PURE__ */ Object.create(null);
+  for (const v of all) for (const [axis, value] of Object.entries(v.values || {})) {
+    const list = axes[axis] || (axes[axis] = []);
+    if (!list.includes(value)) list.push(value);
+  }
+  const realDefault = /* @__PURE__ */ new Map();
+  const defTree = rekey(defNode, realDefault, warnings, def.name);
+  const byProperty = /* @__PURE__ */ Object.create(null);
+  const variants = [];
+  for (const v of withTree) {
+    if (v === def || !v.node) continue;
+    const differsOn = /* @__PURE__ */ Object.create(null);
+    for (const [axis, value] of Object.entries(v.values || {})) if (!def.values || def.values[axis] !== value) differsOn[axis] = value;
+    const realVariant = /* @__PURE__ */ new Map();
+    const d = diffScreens({ name: detail.name, id: ROOT_LAYER, tree: defTree }, { name: detail.name, id: ROOT_LAYER, tree: rekey(v.node, realVariant, warnings, v.name) });
+    const entry = entryOf(v, d, differsOn, realDefault, realVariant);
+    variants.push(entry);
+    const key = Object.entries(differsOn).map(([axis, value]) => `${axis}=${value}`).join(", ") || v.name;
+    const effects = [
+      ...entry.changed.map((c) => ({ layer: c.layer, fields: [...new Set(c.fields.map((f) => topField(f.field)))] })),
+      ...entry.onlyInVariant.map((a) => ({ layer: a.layer, only: "variant" })),
+      ...entry.onlyInDefault.map((r) => ({ layer: r.layer, only: "default" })),
+      ...entry.reordered.map((r) => ({ layer: r.layer, reordered: true }))
+    ];
+    byProperty[key] = [...byProperty[key] || [], ...effects];
+  }
+  const out = {
+    component: detail.name,
+    defaultVariant,
+    axes,
+    variants,
+    byProperty,
+    skipped: all.filter((v) => v.node === void 0).map((v) => v.name),
+    warnings
+  };
+  if (detail.setId) out.setId = detail.setId;
+  return out;
+}
+
 // design-to-code/get-component.ts
 function findComponent(catalog, handle) {
   const comps = catalog && catalog.components || [];
@@ -518,12 +852,14 @@ function getComponent(catalogFile, handle) {
   return { found: true, component: comp, detail, detailPath };
 }
 function main(argv) {
-  const usage = `usage: ${scriptCmd("get-component")} <design-system/components.local.json> <key|id|name>`;
+  const usage = `usage: ${scriptCmd("get-component")} [--diff] <design-system/components.local.json> <key|id|name>
+  --diff  a COMPONENT_SET only: print how each variant differs from the default variant, not the whole trees`;
   if (argv.includes("--help") || argv.includes("-h")) {
     console.log(usage);
     return 0;
   }
-  const positionals = bareArgs(argv);
+  const diff = argv[0] === "--diff";
+  const positionals = bareArgs(diff ? argv.slice(1) : argv);
   if (!cliArity("get-component", positionals, 2, 2, usage)) return 2;
   const [catalogFile, handle] = positionals;
   if (!catalogFile || !handle) {
@@ -536,9 +872,27 @@ function main(argv) {
       console.error(`error  no component matches '${handle}' in ${catalogFile}`);
       return 1;
     }
+    if (!res.detail && diff) {
+      console.error(`error  '${handle}' has no variantsFile (no variant trees were exported for it) \u2014 re-run the export with \`--variant-visuals\` (MCP: variantVisuals:true) before --diff`);
+      return 1;
+    }
     if (!res.detail) {
       console.error(`warn   '${handle}' has no variantsFile/nodeFile (no node trees were exported for it \u2014 re-run the export with \`--variant-visuals\` (MCP: variantVisuals:true)) \u2014 printing the catalog entry only`);
       process.stdout.write(JSON.stringify(res.component, null, 2) + "\n");
+      return 0;
+    }
+    if (diff) {
+      const d = variantDiff(res.detail, res.component);
+      if (!d) {
+        console.error(`error  '${handle}' is not a component set with exported variant trees \u2014 --diff compares the variants of a COMPONENT_SET`);
+        return 1;
+      }
+      if (isVariantDiffProblem(d)) {
+        console.error(`error  '${handle}': ${d.problem}`);
+        return 1;
+      }
+      for (const w of d.warnings) console.error(`warn   ${w}`);
+      process.stdout.write(JSON.stringify(d, null, 2) + "\n");
       return 0;
     }
     process.stdout.write(JSON.stringify(res.detail, null, 2) + "\n");
@@ -554,5 +908,6 @@ export {
   findComponent,
   getComponent,
   main,
-  resolveVariantsFile
+  resolveVariantsFile,
+  variantDiff
 };

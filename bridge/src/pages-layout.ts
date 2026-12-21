@@ -22,7 +22,7 @@
 // (no Node imports, ES2019-safe) so the bridge CLI can import it and esbuild can inline it into the
 // plugin bundle — it type-checks under the plugin's tsconfig as well as the bridge's.
 
-import type { LayerFile, IndexRow, PageDirEntry, PageIndex, PagesRootIndex, LayersDoc } from "./doc-types.ts";
+import type { LayerFile, IndexRow, PageDirEntry, PageIndex, PagesRootIndex, LayersDoc, PrototypeFlow } from "./doc-types.ts";
 import { ifDefined } from "./json-util.ts";
 
 /** One file a layout builder emits: where it lands (joined with the caller's separator — emit this
@@ -41,7 +41,9 @@ export interface PageLayout {
    */
   meta: PagesRootIndex;
   layerFiles: Array<PageLayoutFile<LayerFile>>;
-  /** One per page: where its index.json lands, and what goes in it (`{page, pageId?, layers}`). */
+  /** One per page: where its index.json lands, and what goes in it (`{page, pageId?, flows, layers}`). `flows` is the
+   *  page's prototype flow starts, always written (empty when it has none): the root index's `flows` are replaced by
+   *  the next walk's, and a page index is where an earlier walk's page keeps its own (export-reader.ts merges them). */
   indexFiles: Array<PageLayoutFile<PageIndex>>;
   /** Path of the root pages index, joined with the caller's separator. */
   rootIndex: string;
@@ -296,7 +298,11 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
   // The per-page index CONTENTS, not just its path — same reasoning as layerFiles. Both writers would
   // otherwise spell `{ page, layers: entries }` out themselves, which would put the one shape this module exists to
   // single-source back into two files; they only stringify and write.
-  const indexFiles: Array<PageLayoutFile<PageIndex>> = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), layers: b.entries } }));
+  // Each page's flow starts, by the same page identity the buckets use (a flow always carries its page's id; a pre-pageId
+  // bucket matches on the name).
+  const flows = Array.isArray(rest.flows) ? rest.flows : [];
+  const flowsOf = (b: PageBucket): PrototypeFlow[] => flows.filter((f) => (b.pageId ? f.pageId === b.pageId : !f.pageId && f.page === b.page));
+  const indexFiles: Array<PageLayoutFile<PageIndex>> = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), flows: flowsOf(b), layers: b.entries } }));
   // `pages`/`byPage` stay BUILD STATE, deliberately not returned: the same page list is already public
   // as meta.pageDirs (dir + index + layer count), and returning a second view of it invited each writer
   // to pick a different one — three shapes to keep in sync for one list. Writers mkdir from pageDirs.

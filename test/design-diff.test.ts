@@ -416,6 +416,15 @@ check("a re-drawn icon (same node id, same path, different bytes) is a change", 
   const c0 = d.changed[0];
   return /1 asset hash/.test(snap.stdout) && d.summary.changed === 1 && c0?.fields[0]?.field === "asset bytes" && c0?.categories[0] === "asset";
 })());
+check("a re-drawn --fallbacks render (same node id, same path, different bytes) is a change", (() => {
+  const root = project(); const png = path.join(root, "design", "assets", "1_5_fallback.png");
+  fs.writeFileSync(png, Buffer.from([137, 80, 78, 71, 1])); put(root, "v1", "2026-01-01T00:00:00Z", { fallback: "assets/1_5_fallback.png" });
+  const snap = cli(root, "--snapshot", "design/login.json");
+  fs.writeFileSync(png, Buffer.from([137, 80, 78, 71, 2])); put(root, "v1", "2026-02-01T00:00:00Z", { fallback: "assets/1_5_fallback.png" });
+  const d = parseAs(cli(root, "design/login.json", "--json").stdout, isScreenResult, "design-diff --json");
+  const c0 = d.changed[0];
+  return /1 asset hash/.test(snap.stdout) && d.summary.changed === 1 && c0?.fields[0]?.field === "fallback bytes" && c0?.categories[0] === "asset";
+})());
 {
   const root = project(); git(root, "init", "-q"); const icon = path.join(root, "design", "assets", "1_5.svg");
   fs.writeFileSync(icon, ""); put(root, "v1", "2026-01-01T00:00:00Z", { asset: "assets/1_5.svg" }); git(root, "add", "-A"); git(root, "commit", "-qm", "v1");

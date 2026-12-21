@@ -119,14 +119,14 @@ function without(o: unknown, keys: readonly string[]): Record<string, unknown> |
   return Object.keys(out).length ? out : undefined;
 }
 
-/** The fields compared as they set something: the ones that set nothing (`handle`, `renderBox`, `reference`, a box's
+/** The fields compared as they set something: the ones that set nothing (`handle`, `renderBox`, `reference`, `fallback`, a box's
  *  page coordinates, a font's numeric weight, a text's style overrides, the `text` of a text with runs) are left out, and a frame's size is one field (`box`, or `layout`'s
  *  width/height). */
 function compared(s: TreeNodeSpec, kind: NodeKind): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(s)) {
     const v = (s as Record<string, unknown>)[k];
-    if (v === undefined || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "key" || k === "propRefs" || k === "textStyleOverrides") continue;
+    if (v === undefined || k === "children" || k === "handle" || k === "renderBox" || k === "reference" || k === "fallback" || k === "key" || k === "propRefs" || k === "textStyleOverrides") continue;
     // A component's property definitions: brought to the new spec by the plugin, not by a patch.
     if (k === "props" && (s.type === "COMPONENT" || s.type === "COMPONENT_SET")) continue;
     // A text with `runs`: its `text` is the runs joined (checkTree made sure), so the runs say it; a re-send adding the

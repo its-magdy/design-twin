@@ -3035,6 +3035,7 @@ var problemOf = (root, file, read2) => "error" in read2 && !read2.missing ? { fi
 var optStr3 = (x) => x === void 0 || typeof x === "string";
 var isIndexRowLike = (x) => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
 var isRowList = (x) => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
+var isFlowLike = (x) => isRecord(x) && typeof x.nodeId === "string" && typeof x.name === "string" && optStr3(x.page) && optStr3(x.pageId);
 var isPagesRootIndex = /* @__PURE__ */ Object.assign(
   (x) => isRecord(x) && Array.isArray(x.pageDirs) && x.pageDirs.every((d) => isRecord(d) && optStr3(d.dir) && optStr3(d.index)) && (x.layers === void 0 || isRowList(x.layers)) && optStr3(x.exportedAt),
   { expected: "the export's pages/index.json: an object with a `pageDirs` array (and `layers`, when present, an array of {id, name, file})" }
@@ -3063,6 +3064,7 @@ function findExportRoot(dir) {
   }
   return null;
 }
+var pageKey = (pageId, page) => typeof pageId === "string" && pageId ? "id:" + pageId : "name:" + (typeof page === "string" && page ? page : "(no page)");
 function pageIndexFiles(root, pageDirs) {
   const files = [];
   const add = (f) => {
@@ -3144,14 +3146,52 @@ function readExportIndex(exportRoot) {
     rows.splice(at, 0, row);
   };
   for (const row of rootDoc?.layers ?? []) if (row) take(row, true);
+  const flowsByPage = /* @__PURE__ */ new Map();
+  const rootFlows = Array.isArray(rootDoc?.flows) ? rootDoc.flows.filter(isFlowLike) : [];
+  for (const fl of rootFlows) {
+    const k = pageKey(fl.pageId, fl.page);
+    const list = flowsByPage.get(k);
+    if (list) list.push(fl);
+    else flowsByPage.set(k, [fl]);
+  }
+  const fromRootFlows = new Set(flowsByPage.keys());
+  let pageIndexFlows = false;
   for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
     const page = readJson(f, isPageIndex);
     const problem = problemOf(root, f, page);
     if (problem) problems.push(problem);
-    if ("doc" in page) {
-      for (const row of page.doc.layers) if (row) take(row, false);
+    if (!("doc" in page)) continue;
+    for (const row of page.doc.layers) if (row) take(row, false);
+    if (!Array.isArray(page.doc.flows)) continue;
+    pageIndexFlows = true;
+    const k = pageKey(page.doc.pageId, page.doc.page);
+    if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+  }
+  if (!pageIndexFlows) {
+    const walked = /* @__PURE__ */ new Set();
+    const settings = Array.isArray(rootDoc?.pageSettings) ? rootDoc.pageSettings : [];
+    for (const s of settings) if (isRecord(s)) walked.add(pageKey(s.pageId, s.page));
+    const names = /* @__PURE__ */ new Set();
+    if (typeof rootDoc?.page === "string" && rootDoc.page) names.add(rootDoc.page);
+    const pages = Array.isArray(rootDoc?.pages) ? rootDoc.pages : [];
+    for (const p of pages) if (typeof p === "string" && p) names.add(p);
+    const covered = (pd) => walked.size ? walked.has(pageKey(pd.pageId, pd.page)) : names.size ? typeof pd.page === "string" && names.has(pd.page) : true;
+    for (const pd of rootDoc?.pageDirs ?? []) {
+      const k = pageKey(pd.pageId, pd.page);
+      if (!flowsByPage.has(k) && covered(pd)) flowsByPage.set(k, []);
     }
   }
+  const flowsKnown = (row) => flowsByPage.has(pageKey(row.pageId, row.page));
+  const unknownPages = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const k = pageKey(row.pageId, row.page);
+    if (flowsByPage.has(k) || unknownPages.has(k)) continue;
+    const p = {};
+    if (typeof row.page === "string" && row.page) p.page = row.page;
+    if (typeof row.pageId === "string" && row.pageId) p.pageId = row.pageId;
+    unknownPages.set(k, p);
+  }
+  const flows = [...rootFlows, ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
   const rootStamp = rootDoc?.exportedAt || void 0;
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
@@ -3163,6 +3203,9 @@ function readExportIndex(exportRoot) {
     rows,
     rootExportedAt: rootStamp,
     rootSourceFile: rootLabel,
+    flows,
+    flowsUnknownPages: [...unknownPages.values()],
+    flowsKnown,
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf: (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0)

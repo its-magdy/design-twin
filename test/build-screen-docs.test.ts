@@ -26,7 +26,7 @@ const flat = (t: string): string => t.replace(/\s*\n\s*/g, " "); // prose wraps;
 const withRefs = (main: string, refs: readonly string[]): string => flat([read(main), ...refs.map((r) => read(r))].join("\n"));
 const extractRefs = ["claude-plugin/skills/extract/references/cross-check.md", "claude-plugin/skills/extract/references/theme-tokens.md"] as const;
 const skill = withRefs("claude-plugin/skills/build-screen/SKILL.md", [
-  ...["gates", "names", "assets", "measurable", "hook-and-status", "plan", "export-layout", "verify"].map((n) => `claude-plugin/skills/build-screen/references/${n}.md`), ...extractRefs]);
+  ...["gates", "names", "assets", "measurable", "hook-and-status", "plan", "export-layout", "verify", "motion"].map((n) => `claude-plugin/skills/build-screen/references/${n}.md`), ...extractRefs]);
 const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", extractRefs);
 // Each web profile sends its reader to web-common.md for the rules both share, so a web profile states a rule when it
 // or web-common.md does.
@@ -575,6 +575,16 @@ console.log("build-screen docs (assets):");
   const ck = flat(read("claude-plugin/skills/audit-design/references/checklist.md"));
   check("ir-fields: a hidden graphic pointed at its visible twin's file still keeps hidden:true (still conditional UI)", /`assetFrom`\*\* = the twin's node id; the node keeps `hidden:true`/.test(irf));
   check("ir-fields: sourceTransform is already drawn into the asset file — never rotate/flip again", /`sourceTransform`.{0,200}drawn into it\. Never rotate or flip/.test(irf) && /bare `rotation`\/`flipped` still applies on a `geometry` leaf/.test(irf));
+  check("ir-fields (measured live): an asset leaf's 3D pose is under sourceTransform; the SVG wraps the flat artwork in a foreignObject; web uses the file as is, a renderer without foreignObject applies transform3d itself",
+    /`sourceTransform\.transform3d` \+ its pivot `sourceTransform\.transformOrigin` \(measured live\)/.test(irf) &&
+    /wraps the FLAT artwork in a `<foreignObject>` carrying the CSS 3D transform/.test(irf) &&
+    /On the web, use the file as is and never apply `sourceTransform` again/.test(irf) &&
+    /apply `sourceTransform\.transform3d` \/ `transformOrigin` yourself/.test(irf) &&
+    /skips that\s+whole subtree and \*\*draws nothing\*\*: the flat artwork is a nested `<svg>` inside the `<foreignObject>`, in its\s+own coordinate space/.test(irf) &&
+    /\(a\) copy that inner `<svg>` out of the file unchanged \(the exported artwork, not a\s+redraw\)/.test(irf) &&
+    /\(b\) use a PNG export of the node, which has the pose drawn in \(apply nothing\)/.test(irf) &&
+    /the only exceptions are a node carrying `geometry` \(export\s+failed; its paths are provided\) and a 3D-posed file's inner flat `<svg>`, copied out unchanged/.test(flat(read("claude-plugin/skills/build-screen/references/plan.md"))) &&
+    /On an `asset` leaf, `transform3d` and `transformOrigin` sit under `sourceTransform` instead/.test(irf));
   check("ir-fields: layout is absent on asset/geometry/assetSkipped leaves", /`layout` is absent on asset, `geometry` and `assetSkipped` leaves/.test(irf));
   check("extract manifest table: assetsHidden + hiddenNodes, and any geometry fallback warns", /\| `assetsHidden` \|/.test(ext) && /\| `hiddenNodes` \|/.test(ext) && /any fallback warns and names them/.test(ext));
   check("export-layout: .assets.json row fields and 'search owner/name, not file names'", ["name", "owner", "context", "usedBy", "usedByCount", "hiddenUses", "reuseKey", "componentKey", "paintOverrides"].every((k) => exl.includes("`" + k + "`")) && /[Ss]earch `owner`\/`name`, not file names/.test(exl));
@@ -605,6 +615,60 @@ console.log("build-screen docs (assets):");
     /not an\s+ancestor's/.test(readme) && /depends on pull order/.test(readme) && /one `reuseKey`/.test(readme) && /old plugin still loaded/.test(readme));
   check("list children: childCount + title on colliding rows + per-group warning (README and MCP tool)", /`childCount`/.test(readme) && /`title`/.test(readme) && /once per such group/.test(readme) && /childCount\/hasChildren/.test(mcp) && /share name \+ size also carry a `title`/.test(mcp));
   check("README: the pull summary lines (geometry warn, hidden info) are documented", /fell back to raw geometry/.test(readme) && /hidden graphic\(s\) not exported/.test(readme));
+  // #245: the 3D reads and the motion card (references/motion.md), linked from the SKILL table, ir-fields and every profile.
+  const mot = flat(read("claude-plugin/skills/build-screen/references/motion.md"));
+  const wc = flat(read("claude-plugin/skills/build-screen/profiles/web-common.md"));
+  check("ir-fields: transformOrigin absent = the centre (never top-left), transform3d in Figma's fixed order, scene3d → perspective / preserve-3d, all beta",
+    /\*\*Absent = 50% 50% \(the centre\)\*\* — never assume top-left/.test(irf) && /translateZ\(<translateZ>px\) rotateX\(<rotateX>deg\) rotateY\(<rotateY>deg\) rotateZ\(<rotateZ>deg\)`, in that order/.test(irf) &&
+    /`transform-style: preserve-3d`/.test(irf) && /Figma \*\*beta\*\* fields/.test(irf));
+  check("build-screen links references/motion.md (SKILL table, ir-fields' motion section, every bundled profile's Motion paragraph)",
+    /\| `references\/motion\.md` \|/.test(read("claude-plugin/skills/build-screen/SKILL.md")) && /read `motion\.md`/.test(irf) &&
+    ["_template", "web-common", "react-native", "swiftui", "flutter", "android-compose"].every((n) => /`references\/motion\.md`/.test(read(`claude-plugin/skills/build-screen/profiles/${n}.md`))));
+  check("motion card: values verbatim, per-element origin (absent = centre), offset over base with no double rotation, layout transform on a wrapper",
+    /\*\*Values verbatim, rotation sign excepted\.\*\*/.test(mot) && /\*\*`transformOrigin` is per element\.\*\*/.test(mot) && /\*\*Absent = 50% 50% \(Figma's default, the centre\)\*\* — never top-left/.test(mot) &&
+    /never apply a rotation twice/.test(mot) && /One or the other, never both/.test(mot) && /\*\*Keep layout and motion transforms apart\.\*\*/.test(mot));
+  check("motion card (measured live): no op = absolute, offset = delta on base with 0 the rest pose (keep the exported last keyframe), scale multiplies base; manualTracks base can differ from the static value",
+    /with \*\*no `op`\*\* \(every `manualTracks` entry, and `animations` tracks without one\) a keyframe is the property's \*\*absolute\*\* value/.test(mot) &&
+    /\*\*`op: "offset"`\*\* it is a delta added to `base`, the\s+node's static value, where `0` is the rest pose/.test(mot) &&
+    /the\s+measured entrance presets ended at `0`, but keep the export's last keyframe whatever it is/.test(mot) && !/and ends at `0` = the rest pose/.test(mot) &&
+    /\*\*`op: "scale"`\*\* it multiplies `base`/.test(mot) &&
+    /\*\*A `manualTracks\[FIELD\]\.base` can differ from the\s+static value\*\* \(it read `0` under a static `rotation: 30`\)/.test(mot) && !/base` is not the static value/.test(mot) &&
+    !/\*\*unverified\*\* until a live check/.test(mot));
+  check("motion card: an absolute rotation track is rotate(keyframe), never static rotation + keyframe; an offset track adds to the static value",
+    /build `rotate\(keyframe\)` \(through the profile's sign rule\) in place of the static rotation, never `static rotation \+ keyframe`/.test(mot) &&
+    /an `offset` track adds to the static value/.test(mot));
+  check("motion card: on an asset leaf the pivot sits under sourceTransform.transformOrigin",
+    /On an `asset` leaf it sits under `sourceTransform\.transformOrigin`/.test(mot));
+  check("motion card: a 2D ROTATION track goes through the profile's rotation sign; TRANSFORM_3D_ROTATION_* are CSS-sense degrees per the typings",
+    /\*\*A 2D `ROTATION` track's `base` and keyframe values go through your profile's rotation-sign rule, like the static `rotation`\*\*/.test(mot) &&
+    /`TRANSFORM_3D_ROTATION_X`\/`_Y`\/`_Z` are not negated: Figma's typings say they "use degrees, matching Transform3d", whose rotations are "equivalent to CSS `rotateX\(\)`"/.test(mot));
+  check("motion card: a spring goes through the profile's named conversion only; web-common prefers the project's JS spring, linear() labelled an approximation",
+    /a spring goes through your profile's named spring conversion and nothing else/.test(mot) &&
+    /the project's JS spring \(its motion library\) when it has one/.test(wc) && /a `linear\(\)` easing sampled from those same parameters, commented as an approximation/.test(wc));
+  check("motion card: an animated value stays in its own slot on the animating element (absolute replaces, offset adds), never static on a wrapper + absolute inside; the wrapper only places; fixed 3D order on one element; a pose baked into an asset needs unposed artwork",
+    /animate it \*\*in the slot the static value occupies, on the same\s+element\*\*/.test(mot) && /a track with no `op` is absolute and REPLACES the static value there/.test(mot) &&
+    /that slot animates `static \+ keyframe`/.test(mot) && /a static `rotateY\(60deg\)` outside and an absolute `30` inside render `90deg`/.test(mot) &&
+    /A transform that only places the element \(the layout's centring\s+translate, a position no track touches\) goes on a wrapper/.test(mot) &&
+    /\*\*The 3D order is fixed:\*\* `translateZ` → `rotateX` →\s+`rotateY` → `rotateZ` in one `transform` on one element/.test(mot) &&
+    /a track that changes it needs\s+unposed artwork — the flat inner `<svg>` copied out of the file/.test(mot) && /Never stack an outer rotation on a posed\s+file/.test(mot) &&
+    !/the `transform3d` pose\) goes on a wrapper/.test(mot));
+  check("motion card: transitions are collected recursively (conditionalBlocks[].actions); motion.timelines is membership metadata; move_out / scroll_animate listed; matchLayers adds to a directional transition",
+    /Walk each reaction's `actions\[\]` \*\*recursively\*\*: a `conditional` action keeps its own actions under\s+`conditionalBlocks\[\]\.actions`/.test(mot) &&
+    /`motion\.timelines` alone\s+never means a node animates: it is membership metadata/.test(mot) && /membership only, static nodes carry it too/.test(mot) &&
+    /`move_in`\/`move_out`\/`push`\/`slide_in`\/`slide_out`/.test(mot) && /`scroll_animate` = an animated scroll/.test(mot) &&
+    /`matchLayers: true` on one adds that layer matching to the directional move \(it does not replace it\)/.test(mot) &&
+    /`scroll_animate`, `move_in`\/`move_out`/.test(irf) && /A `conditional` action's transitions sit in its `conditionalBlocks\[\]\.actions`/.test(irf));
+  check("motion card: the wrapper and the inner element share the node's transformOrigin",
+    /\*\*Every element that carries a transform from that node gets the node's `transformOrigin`\*\* \(absent = the centre\): the wrapper and the inner element both/.test(mot));
+  check("ir-fields: animations tracks op? (absent = SET), perspective below 1 renders as 1px, 3D tracks need a FIXED_ORDER transform",
+    /tracks\[\{op\?, keyframes\}\]/.test(irf) && /with `op` absent, keyframe values are the property's absolute value; `op: "offset"` keyframes are deltas added to `base`/.test(irf) &&
+    /A `manualTracks` keyframe is absolute too, but its `base` can differ from the static\s+value/.test(irf) && !/its `base`\s+is not the static value/.test(irf) &&
+    /where `0` is the\s+rest pose \(the measured entrance presets ended there; keep whatever last value the export has\)/.test(irf) && /`0` and values below `1` render as `1px`/.test(irf) &&
+    /3D transform tracks require a `FIXED_ORDER` transform/.test(irf));
+  check("motion card: no fabricated motion, factor repeats, reduced motion, one end to end first, exact instance id first, the project's motion library, re-pull with --motion",
+    /\*\*Don't fabricate motion\.\*\*/.test(mot) && /\*\*Factor repeated motion\.\*\*/.test(mot) && /\*\*Reduced motion\.\*\*/.test(mot) &&
+    /\*\*Validate one end to end first\.\*\*/.test(mot) && /\*\*Exact instance id first\.\*\*/.test(mot) && /`I<instance id>;<layer id>`/.test(mot) &&
+    /\*\*Match the project's motion library\.\*\*/.test(mot) && /re-pull the screen with `--motion` rather than inventing the animation/.test(mot));
 }
 
 console.log("build-screen docs:");

@@ -159,6 +159,9 @@ Optional Tier-1 reads (opt-in — each costs extra Plugin-API work):
   --plugin-data    # own-scope plugin data stamped on nodes
   --motion         # motion/animation reads (timelines, keyframe tracks, animations, styles)
   --shared-data    # cross-plugin shared data (Tokens Studio applied tokens via getSharedPluginData)
+  --fallbacks      # a 2x PNG of each visible node code cannot draw (noise/glass/texture/shader, a
+                   # progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path),
+                   # pointed at by the node's \`fallback\`. One render per such node.
   --variant-visuals  # walk each COMPONENT_SET's variants and attach their REAL layout/fills/radius/
                      # tokens (not the set wrapper's own selection-chrome visuals). One node walk
                      # per variant, so slower on large systems. The ONE read option --design-system
@@ -218,7 +221,7 @@ except a capped text walk of same-name, same-size frames; prints JSON to stdout)
   --json               # machine output for the two that print a TABLE (--list-clients, --list-libraries).
                        # The others above already print JSON; there it is accepted as a no-op.
   These take NO read options (--css/--measurements/--plugin-data/--motion/--shared-data/
-  --no-assets): they emit structural fields only, so those flags are refused rather than ignored.
+  --fallbacks/--no-assets): they emit structural fields only, so those flags are refused rather than ignored.
   --timeout DOES apply to them — to the command AND to the wait for the plugin to connect
   (default: 10 min at a terminal, 90 s when stderr is not a TTY, e.g. run by an agent).
 
