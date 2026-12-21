@@ -70,6 +70,7 @@ function assetSafe(x: string): string {
 
 function baseNameFor(a: { id: string; name: string; kind?: string }): string {
   if (a.kind === "reference") return safe(a.id.replace(/:ref$/, "")) + "_ref";
+  if (a.kind === "fallback") return safe(a.id.replace(/:fallback$/, "")) + "_fallback";
   if (a.kind === "source") return safe(a.id); // img:<hash> -> img_<hash>: the join back to a fill's `hash`
   const last = String(a.name || "").split("/").pop() || "";
   const cleaned = assetSafe(last.trim()).replace(/^[-_]+|[-_]+$/g, "");
@@ -86,8 +87,12 @@ function register(a: { id: string; name: string; format: AssetFormat; base64?: s
   const r = run();
   const { byContent, byName } = r.assetFiles;
 
+  // A --fallbacks render dedupes only against other renders: were it to share a key with the shippable assets, an
+  // image leaf whose bytes match a noisy parent's render would become that render's record (`kind:"fallback"`) and
+  // be listed as a fallback, not as an asset the screen ships.
+  const contentKey = hash + "." + fmt + (a.kind === "fallback" ? ":fallback" : "");
   if (dedupable) {
-    const hit = byContent.get(hash + "." + fmt);
+    const hit = byContent.get(contentKey);
     if (hit) {
       // Same bytes, already on disk. Record who else points at it rather than writing a copy.
       (hit.asset.from || (hit.asset.from = [hit.asset.id])).push(a.id);
@@ -117,7 +122,7 @@ function register(a: { id: string; name: string; format: AssetFormat; base64?: s
 
   const asset: Asset = { ...a, file, hash };
   r.assets.push(asset);
-  if (dedupable) byContent.set(hash + "." + fmt, { file, asset });
+  if (dedupable) byContent.set(contentKey, { file, asset });
   return ASSET_DIR + file;
 }
 
@@ -398,6 +403,30 @@ export async function collectReference(node: SceneNode, opts?: { scale?: number 
     return register({ id: node.id + ":ref", name: node.name + " (reference)", format: "png", base64: toBase64(bytes), kind: "reference" });
   } catch (e) {
     run().warn("reference screenshot failed: " + node.name + " (" + errMsg(e) + ")");
+    return undefined;
+  }
+}
+
+// The `--fallbacks` render (serialize.ts decides WHO gets one — bridge/src/fallback-risk.ts): the node at 2x over
+// Figma's RENDER bounds (exportAsync's default), i.e. the node's `renderBox` when it has one, else its `box`. Not
+// useAbsoluteBounds: a live check found text on a path spilling past its box (renderBox wider and offset) and the
+// box-only render cut the text off; a glass edge or a blur reaching past the box is part of the look too. Named
+// after the node id like the reference PNG (`<id>_fallback.png`); deduped only against other renders. A failed
+// render is warned and leaves no pointer.
+export async function collectFallback(node: SceneNode): Promise<string | undefined> {
+  if (!("exportAsync" in node)) return undefined;
+  checkCancelled();
+  const r = run();
+  progress("assets", { nodes: r.stats.nodes, assets: r.assets.length });
+  try {
+    const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } });
+    if (!bytes || !bytes.length) {
+      r.warnKind("fallback render empty", node.name + " (" + node.id + ")");
+      return undefined;
+    }
+    return register({ id: node.id + ":fallback", name: node.name, format: "png", base64: toBase64(bytes), kind: "fallback" });
+  } catch (e) {
+    r.warnKind("fallback render failed", node.name + " (" + node.id + "): " + errMsg(e));
     return undefined;
   }
 }

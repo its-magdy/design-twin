@@ -695,6 +695,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
   gridColumnSpan: NOT_YET, gridRowSpan: NOT_YET, gridColumnStart: NOT_YET, gridRowStart: NOT_YET, gridJustifySelf: NOT_YET,
   gridAlignSelf: NOT_YET, pin: NOT_YET, fixedChildren: NOT_YET, strokesInLayout: trueOnly,
   radiusFull: refuse("set `radius` to the size it should render at"), rotation: NOT_YET, flipped: NOT_YET, skew: NOT_YET,
+  transformOrigin: NOT_YET, transform3d: NOT_YET, scene3d: NOT_YET,
   blendMode: NOT_YET, mask: NOT_YET, maskType: NOT_YET, cornerSmoothing: NOT_YET, aspectRatio: NOT_YET, arc: NOT_YET,
   shape: NOT_YET, booleanOp: NOT_YET, textPath: NOT_YET, modifiers: NOT_YET, exportSettings: NOT_YET,
   overlay: refuse("a frame's overlay settings (position, background, close on click outside) are read-only to plugins in Figma's API; set them in Figma's Prototype panel"),
@@ -704,6 +705,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
   devStatusNote: NOT_YET, css: refuse("it is read-only"), pluginData: NOT_YET, sharedData: NOT_YET, motion: NOT_YET,
   asset: refuse("a vector drawing goes back as an SVG node, `{type: \"SVG\", svgFile: \"<the asset's path>\"}`; an image is a fill: `fills: [{type: \"image\", file}]` (a path on disk) or `{type: \"image\", hash}` (one already in the file)"), assetSkipped: refuse("it is read-only"), assetFrom: refuse("it is read-only"),
   sourceTransform: refuse("it is read-only"), geometry: NOT_YET, tableCells: NOT_YET, reference: str, // the read's path to its reference PNG: accepted, sets nothing
+  fallback: str, // the read's path to a --fallbacks render: accepted, sets nothing (the node's own fields are what is written)
   devResources: NOT_YET,
   // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
   runs: runsShape, href, list: listType, indent,
@@ -752,10 +754,10 @@ export function nodeKind(n: { type?: unknown; text?: unknown; runs?: unknown; co
 }
 /** The fields an INSTANCE node may carry: its place and size, and the component with its property values. Its
  *  content comes from the component, so everything else is refused on it. */
-const INSTANCE_FIELDS = new Set(["type", "component", "props", "name", "handle", "hidden", "x", "y", "box", "renderBox", "reference",
+const INSTANCE_FIELDS = new Set(["type", "component", "props", "name", "handle", "hidden", "x", "y", "box", "renderBox", "reference", "fallback",
   "absolute", "grow", "alignSelf", "widthMode", "heightMode", "opacity", "tokens", "propRefs"]);
 /** The fields an SVG node may carry: its drawing, its one colour, its place and size. Its layers come from the markup. */
-const SVG_FIELDS = new Set(["type", "svg", "svgFile", "color", "name", "handle", "hidden", "x", "y", "box", "renderBox", "reference",
+const SVG_FIELDS = new Set(["type", "svg", "svgFile", "color", "name", "handle", "hidden", "x", "y", "box", "renderBox", "reference", "fallback",
   "absolute", "grow", "alignSelf", "widthMode", "heightMode", "opacity", "tokens", "propRefs"]);
 /** The font fields a text style sets: on a styled text they are accepted and set nothing. */
 const STYLE_FONT_FIELDS = ["family", "weight", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"] as const;

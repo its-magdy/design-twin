@@ -12,7 +12,7 @@ import type { ReadScope } from "../bridge/src/read-plan.ts";
 import { READ_OPTS } from "../bridge/src/read-opts.ts";
 import { cliReadPlan, parseArgs } from "../bridge/src/figma-pull.ts";
 
-const OFF = '"css":false,"measurements":false,"pluginData":false,"motion":false,"sharedData":false,"variantVisuals":false,"skipAssets":false';
+const OFF = '"css":false,"measurements":false,"pluginData":false,"motion":false,"sharedData":false,"variantVisuals":false,"fallbacks":false,"skipAssets":false';
 type Want = { cmd: string; args: string; timeout: number; label: string };
 const plan = (s: ReadScope, opts: Partial<Record<string, boolean>> = {}, o: { timeoutMs?: number } = {}): Want | { refused: string[] } => {
   const p = planRead(s, opts, o);

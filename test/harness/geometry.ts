@@ -1,5 +1,6 @@
 // Geometry the serializer emits: box.x/y under auto-layout, widthMode/heightMode, numberOfFixedChildren,
-// the designer's exportSettings, and skew from a sheared relativeTransform.
+// the designer's exportSettings, skew from a sheared relativeTransform, and the beta 3D transform reads
+// (transformOrigin, transform3d, scene3d).
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import type { FakeNode } from "../fake-figma.ts";
@@ -99,5 +100,91 @@ export const cases: Case[] = [{
     ok("a pure rotation emits NO skew", rotated.skew === undefined);
     const flippedNode = await api.serialize(xf([[-1, 0, 0], [0, 1, 0]]), 0, false);
     ok("a pure flip still reads as flipped, with no skew", flippedNode.flipped === true && flippedNode.skew === undefined);
+  },
+}, {
+  // ---- the 3D transform (Figma beta): transformOrigin, transform3d, scene3d ----
+  name: "3D transform: transformOrigin / transform3d / scene3d, only when not Figma's default",
+  async run() {
+    const { api } = world();
+    const pct = (value: number) => ({ unit: "PERCENT", value });
+    const px = (value: number) => ({ unit: "PIXELS", value });
+    const node = (extra: FakeNode): FakeNode => Object.assign({ type: "FRAME", name: "Card", visible: true, id: "t3:1",
+      width: 160, height: 100, layoutMode: "NONE", children: [] }, extra);
+    const read = (extra: FakeNode) => api.serialize(node(extra), 0, false);
+
+    // Figma's defaults (centre origin, NONE, null) emit nothing, and neither does a Figma without the properties.
+    const defaults = await read({ transformOrigin: { x: pct(50), y: pct(50) }, transform3d: { type: "NONE" }, scene3d: null });
+    ok("default origin / NONE / null scene emit nothing",
+      defaults.transformOrigin === undefined && defaults.transform3d === undefined && defaults.scene3d === undefined);
+    const older = await read({});
+    ok("a Figma without the beta properties emits nothing",
+      older.transformOrigin === undefined && older.transform3d === undefined && older.scene3d === undefined);
+
+    // A hinge origin: left edge in px, vertical centre in percent; both axes written, units lower-cased.
+    const hinge = await read({ transformOrigin: { x: px(0), y: pct(50) } });
+    ok("a non-default origin round-trips with both axes",
+      JSON.stringify(hinge.transformOrigin) === '{"x":{"unit":"pixels","value":0},"y":{"unit":"percent","value":50}}');
+    const offCentre = await read({ transformOrigin: { x: pct(50), y: pct(12.3456) } });
+    ok("one off-centre axis is enough, the value rounded",
+      JSON.stringify(offCentre.transformOrigin) === '{"x":{"unit":"percent","value":50},"y":{"unit":"percent","value":12.35}}');
+    const odd = await read({ transformOrigin: { x: { unit: "EM", value: 1 }, y: pct(0) } });
+    ok("an unknown unit drops the whole origin (no half origin)", odd.transformOrigin === undefined);
+
+    // FIXED_ORDER keeps every number (zeros too); the true-by-default flags appear only when false.
+    const fixed = await read({ transform3d: { type: "FIXED_ORDER", translateZ: 40, rotateX: 0, rotateY: 30.004, rotateZ: 0 } });
+    ok("FIXED_ORDER round-trips with all four numbers",
+      JSON.stringify(fixed.transform3d) === '{"type":"fixed_order","translateZ":40,"rotateX":0,"rotateY":30,"rotateZ":0}');
+    const flags = await read({ transform3d: { type: "FIXED_ORDER", translateZ: 0, rotateX: 180, rotateY: 0, rotateZ: 0, backfaceVisible: false, visible: false } });
+    ok("backfaceVisible:false and visible:false are kept",
+      JSON.stringify(flags.transform3d) === '{"type":"fixed_order","translateZ":0,"rotateX":180,"rotateY":0,"rotateZ":0,"backfaceVisible":false,"visible":false}');
+    const trueFlags = await read({ transform3d: { type: "FIXED_ORDER", translateZ: 1, rotateX: 0, rotateY: 0, rotateZ: 0, backfaceVisible: true, visible: true } });
+    ok("true flags (the defaults) are omitted", JSON.stringify(trueFlags.transform3d) === '{"type":"fixed_order","translateZ":1,"rotateX":0,"rotateY":0,"rotateZ":0}');
+    const free = await read({ transform3d: { type: "FREEFORM", backfaceVisible: false } });
+    ok("FREEFORM: its type and flags (the API gives no matrix)", JSON.stringify(free.transform3d) === '{"type":"freeform","backfaceVisible":false}');
+
+    // A configured scene, and one with its perspective switched off.
+    const scene = await read({ scene3d: { perspective: 800, preserve3d: true } });
+    ok("scene3d round-trips", JSON.stringify(scene.scene3d) === '{"perspective":800,"preserve3d":true}');
+    const sceneOff = await read({ scene3d: { perspective: -1, preserve3d: false, visible: false } });
+    ok("a scene with perspective off keeps the stored value and visible:false",
+      JSON.stringify(sceneOff.scene3d) === '{"perspective":-1,"preserve3d":false,"visible":false}');
+
+    // A beta getter that throws is tolerated: the field is absent and the rest of the node still reads.
+    const throwing = node({ rotation: 15 });
+    for (const key of ["transformOrigin", "transform3d", "scene3d"]) {
+      Object.defineProperty(throwing, key, { enumerable: true, configurable: true, get() { throw new Error("in get_" + key + ": not supported"); } });
+    }
+    const tolerated = await api.serialize(throwing, 0, false);
+    ok("throwing getters: no 3D fields, the node still serializes",
+      tolerated.transformOrigin === undefined && tolerated.transform3d === undefined && tolerated.scene3d === undefined && tolerated.rotation === 15);
+  },
+}, {
+  // ---- an asset leaf's 3D pose is drawn into its file, so it moves under sourceTransform ----
+  name: "3D transform on an asset leaf moves under sourceTransform; a geometry leaf and a frame keep it bare",
+  async run() {
+    // Measured live: exportAsync of a STAR at rotateY 60 returns an SVG sized to the posed bounds that wraps the
+    // flat path in a foreignObject carrying the CSS rotateY — the pose is already in the file.
+    const solid = [{ type: "SOLID", visible: true, color: { r: 0, g: 0, b: 0 }, opacity: 1 }];
+    const square = [{ data: "M0 0L16 0L16 16L0 16L0 0Z", windingRule: "NONZERO" }];
+    const pose = { type: "FIXED_ORDER", translateZ: 0, rotateX: 0, rotateY: 60, rotateZ: 0 };
+    const hinge = { x: { unit: "PIXELS", value: 0 }, y: { unit: "PIXELS", value: 0 } };
+    const star = { type: "STAR", name: "star", visible: true, id: "t3a:1", width: 58, height: 55, fills: solid,
+      exportAsync: async () => "<svg width=\"29\" height=\"55\"><foreignObject data-figma-3d=\"true\"/></svg>", transform3d: pose, transformOrigin: hinge };
+    const geo = { type: "VECTOR", name: "star-geo", visible: true, id: "t3a:2", width: 16, height: 16, fills: solid, fillGeometry: square,
+      exportAsync: async () => { throw new Error("could not be exported"); }, transform3d: pose };
+    const host = { type: "FRAME", name: "Host", visible: true, id: "t3a:0", width: 200, height: 100, layoutMode: "NONE",
+      exportAsync: async () => new Uint8Array([137, 80, 78, 71]), transform3d: pose, children: [star, geo] };
+    const { api } = world({ selection: [host] });
+    const run = await api.collectSelection({ css: false });
+    const root = must(run.screen.nodes[0], "host");
+    const [aStar, aGeo] = [root.children?.[0], root.children?.[1]];
+    ok("an asset leaf: sourceTransform.transform3d and .transformOrigin carry the pose, no bare transform3d/transformOrigin",
+      typeof aStar?.asset === "string"
+        && JSON.stringify(aStar.sourceTransform) === '{"transform3d":{"type":"fixed_order","translateZ":0,"rotateX":0,"rotateY":60,"rotateZ":0},"transformOrigin":{"x":{"unit":"pixels","value":0},"y":{"unit":"pixels","value":0}}}'
+        && aStar.transform3d === undefined && aStar.transformOrigin === undefined);
+    ok("a geometry leaf keeps the bare transform3d (paths are the flat local shape), no sourceTransform",
+      !!aGeo?.geometry && aGeo.transform3d?.type === "fixed_order" && aGeo.transform3d.rotateY === 60 && aGeo.sourceTransform === undefined);
+    ok("a non-asset frame keeps the bare transform3d, no sourceTransform",
+      root.asset === undefined && root.transform3d?.rotateY === 60 && root.sourceTransform === undefined);
   },
 }];

@@ -483,6 +483,38 @@ export interface MotionStyle extends Omit<MotionStyleEntry, "id" | "name" | "sty
    *  has none; absent means the lookup found no custom animation style or its entries could not be read. */
   entries?: MotionStyleEntry[];
 }
+/** One axis of a NodeTransformOrigin: `percent` (50 = the centre) or `pixels` (from the left/top edge). Values
+ *  outside the node's bounds are allowed. */
+export interface NodeTransformOriginAxis { unit: "percent" | "pixels"; value: number }
+/** IrNode.transformOrigin, written only when an axis is not 50 percent. Both axes are always present. */
+export interface NodeTransformOrigin { x: NodeTransformOriginAxis; y: NodeTransformOriginAxis }
+/** IrNode.transform3d (Figma's Transform3d), written only when its type is not NONE.
+ *  - `fixed_order`: "the transform order translateZ → rotateX → rotateY → rotateZ", i.e. CSS
+ *    `transform: translateZ(<translateZ>px) rotateX(<rotateX>deg) rotateY(<rotateY>deg) rotateZ(<rotateZ>deg)`.
+ *    All four numbers are always present (zeros included), so the CSS is a one-to-one read.
+ *  - `freeform`: "an imported transform". The API exposes no matrix for it, so only the flags are written; the
+ *    reference render is the only record of its shape.
+ *  - any other type a newer Figma adds: its lower-cased name only.
+ *  `backfaceVisible: false` = CSS `backface-visibility: hidden` (absent = Figma's default, visible).
+ *  `visible: false` = "the 3D transform is turned off, keeping its settings": do not apply it (absent = on). */
+export interface NodeTransform3d {
+  /** "fixed_order" | "freeform" | a newer type's lower-cased name */
+  type: string;
+  /** `fixed_order` only, each always present: px */
+  translateZ?: number;
+  /** `fixed_order` only, each always present: degrees */
+  rotateX?: number;
+  rotateY?: number;
+  rotateZ?: number;
+  backfaceVisible?: false;
+  visible?: false;
+}
+/** IrNode.scene3d (Figma's Scene3d), written only when one is configured.
+ *  `perspective`: px, CSS `perspective` on this container; "negative values disable perspective; -1 is the
+ *  default", and 0..1 render as 1px. `preserve3d`: CSS `transform-style: preserve-3d` (true) or `flat` (false) —
+ *  with true, Figma renders the container itself without its opacity, blend mode, effects and clipping.
+ *  `visible: false` = the perspective effect is off (the stored value kept; preserve3d still applies). */
+export interface NodeScene3d { perspective: number; preserve3d: boolean; visible?: false }
 export interface NodeMotion {
   timelines?: Array<{ id: string; duration: number }>;
   manualTracks?: MotionTracks;
@@ -550,6 +582,15 @@ export interface IrNode extends Partial<TextFields> {
   rotation?: number;
   flipped?: true;
   skew?: number;
+  /** Figma beta (transformOrigin): "the origin for the node's 3D transform, corresponding to CSS
+   *  `transform-origin`". Absent = Figma's default, 50 percent on both axes (the centre, never top-left).
+   *  `percent` is relative to the node's width (x) or height (y); `pixels` is an offset from its top-left. */
+  transformOrigin?: NodeTransformOrigin;
+  /** Figma beta (transform3d): the node's 3D transform. Absent = `{type: 'NONE'}`. */
+  transform3d?: NodeTransform3d;
+  /** Figma beta (scene3d), frames/components/instances: "the shared 3D rendering context" for the children.
+   *  Absent = none configured (`null`). */
+  scene3d?: NodeScene3d;
   blendMode?: string;
   mask?: true;
   maskType?: string;
@@ -597,9 +638,16 @@ export interface IrNode extends Partial<TextFields> {
   assetSkipped?: true | "hidden";
   /** a hidden node whose `asset` is a visible twin's file (set by the bridge): the twin's node id */
   assetFrom?: string;
-  /** on an `asset` leaf only: the rotation/flip/skew Figma already drew into the file — never apply it again */
-  sourceTransform?: { rotation?: number; flipped?: true; skew?: number };
+  /** on an `asset` leaf only: the rotation/flip/skew and 3D pose (`transform3d` + its pivot `transformOrigin`)
+   *  Figma already drew into the file — never apply it again. The SVG of a 3D-posed node is sized to the posed
+   *  bounds and wraps the FLAT artwork in a foreignObject carrying the CSS 3D transform (measured live), so a
+   *  renderer without foreignObject support draws the flat path and needs `transform3d` applied by hand. */
+  sourceTransform?: { rotation?: number; flipped?: true; skew?: number; transform3d?: NodeTransform3d; transformOrigin?: NodeTransformOrigin };
   geometry?: Geometry;
+  /** `--fallbacks` only: a 2x PNG render of this visible node over its render bounds (`renderBox` when present, else `box`;
+   *  `assets/<id>_fallback.png`), present when part of its look has no code equivalent (bridge/src/fallback-risk.ts) —
+   *  or, on a container flattened into one asset, part of a visible descendant's. The node keeps its children and fields. */
+  fallback?: string;
   tableCells?: TableCell[][];
 
   // root-only enrichment attached inline by collect.ts rootTree() (single-screen pulls)
@@ -636,8 +684,9 @@ export interface Manifest {
 // and by the bridge's write-out.ts alike)
 /** What assets.ts registers: an SVG (`text`), a 2x PNG (`base64`), or a source image's own bytes. */
 export type AssetFormat = "svg" | "png" | "jpg" | "webp" | "gif" | "bin";
-/** `reference`: the whole-frame screenshot; `source`: an image fill's original bytes; absent: a rendered node. */
-export type AssetKind = "reference" | "source";
+/** `reference`: the whole-frame screenshot; `source`: an image fill's original bytes; `fallback`: a `--fallbacks`
+ *  render of one node (its `fallback`); absent: a rendered node. */
+export type AssetKind = "reference" | "source" | "fallback";
 /** One exported asset. Exactly one of `base64`/`text` carries the bytes (a manifest-only entry has neither). */
 export interface Asset {
   id: string;

@@ -345,7 +345,10 @@ function hashAssetBytes(fileName: string, buf: Buffer | string): string {
 function assetPaths(doc: ScreenDoc): string[] {
   const out = new Set<string>();
   // every layer's file, a hidden one's too: the diff compares what the export wrote, not what renders
-  for (const r of screenRoots(doc)) walkWithHidden(r, (n) => { if (typeof n.asset === "string") out.add(n.asset); });
+  for (const r of screenRoots(doc)) walkWithHidden(r, (n) => {
+    if (typeof n.asset === "string") out.add(n.asset);
+    if (typeof n.fallback === "string") out.add(n.fallback); // a --fallbacks render: named by node id, so a re-render keeps its path
+  });
   return [...out];
 }
 // Asset paths are relative to the export root (design/), which may be several directories above a page file.

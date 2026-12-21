@@ -11,6 +11,30 @@ list of merged PRs.
 
 ### Added
 
+- `dtwin pull --fallbacks` (MCP `fallbacks: true`) renders a 2x PNG of each visible node whose look code cannot draw: a
+  noise, glass, texture or shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn or
+  linear-dodge blend, or text on a path. An icon or other container flattened into one asset gets one when a visible
+  layer inside it qualifies. The node's `fallback` points at it (`assets/<id>_fallback.png`, covering its `renderBox`
+  when it has one) and keeps its children and fields, so a builder can use the picture only where that effect
+  matters. `<Screen>.assets.json` lists these under `fallbacks`, outside `count` and `totalBytes` (#245).
+- Pulls now include Figma's 3D transform settings (a beta Figma feature): a layer's `transformOrigin` (the point its
+  3D transform pivots around), its `transform3d` (Z translation and X/Y/Z rotations, back-face visibility) and a
+  frame's `scene3d` (perspective and preserve-3D). Each appears only when it differs from Figma's default, so files
+  without 3D work pull exactly as before, and a Figma version without these settings changes nothing. The build-screen
+  field reference maps them to CSS `transform-origin`, `transform`, `perspective`, `transform-style` and
+  `backface-visibility`. A new build-screen motion card (`references/motion.md`) tells the building agent how to read
+  a screen's prototype animation from the export (transitions, the `--motion` keyframes, the 3D fields) and the rules
+  for building it: the export's timings and curves verbatim, a 2D rotation track given the stack's rotation sign like
+  a static rotation, each element's own transform origin, each animated value in its own transform slot (an absolute
+  track replaces the static value, an offset track adds to it) instead of applying it twice, no invented motion, and
+  reduced motion honoured. A hidden graphic no longer reuses a visible twin's file when their 3D settings differ, or
+  when the twin comes from an older pull whose SVG already has a 3D pose drawn in but whose layer does not say which
+  pose. On an exported icon or picture (an `asset` leaf), the 3D pose goes under `sourceTransform` with the rotation
+  and flip, because Figma already draws it into the file (an SVG sized to the posed shape, wrapping the flat artwork
+  in a CSS 3D transform), so a builder does not apply it twice; a renderer without `foreignObject` support copies the
+  file's inner flat artwork out or uses a PNG. The motion card also says how keyframes combine with the static value,
+  as measured in Figma: no operation means absolute values, `offset` adds to the static value (0 being the rest pose),
+  `scale` multiplies it (#245).
 - Two offline reads of an export on disk. `get-component --diff` (MCP: `design_get_component` with `diff: true`)
   shows how a component set's variants differ from its default variant: only the changed fields per layer, layers
   matched by name, plus which property value changes what (`State=Hover` → `fills` on `Background`). The new

@@ -83,7 +83,7 @@ const sent = (): string => {
 };
 
 // ---------------------------------------------------------------- what each read sends
-const OFF = '"css":false,"measurements":false,"pluginData":false,"motion":false,"sharedData":false,"variantVisuals":false,"skipAssets":false';
+const OFF = '"css":false,"measurements":false,"pluginData":false,"motion":false,"sharedData":false,"variantVisuals":false,"fallbacks":false,"skipAssets":false';
 const W = {
   node: `exportNode {"nodeId":"1:2",${OFF}} 300000`,
   nodeCss: `exportNode {"nodeId":"1:2",${OFF.replace('"css":false', '"css":true').replace('"skipAssets":false', '"skipAssets":true')}} 300000`,
