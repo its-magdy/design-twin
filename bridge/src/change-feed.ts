@@ -24,7 +24,7 @@ export type ChangeType = "create" | "change" | "delete";
 /** One normalized change. Node records come from a page's nodechange, style records from stylechange. Every field but
  *  seq/at/kind/type/id is read defensively and absent when Figma would not say (a removed node's name throws). */
 export interface ChangeRecord {
-  /** grows by one per record, from 1 at plugin start; a cursor is the newest seq seen */
+  /** grows by one per record from the session's base; a cursor is the newest seq seen */
   seq: number;
   /** when the plugin recorded it (ISO) */
   at: string;
@@ -41,6 +41,9 @@ export interface ChangeRecord {
   pageId?: string;
   /** node records: the parent's id, on a create and on a change that moved the node ("parent" in properties) */
   parentId?: string;
+  /** node records, with parentId: the id of every frame above it, nearest first, up to its page ([] straight on the
+   *  page). A deleted frame takes its children with no record of their own, so the summary checks the whole chain */
+  ancestors?: string[];
   /** style records: PAINT | TEXT | EFFECT | GRID */
   styleType?: string;
   /** style records: the style's key, when readable */
@@ -60,12 +63,13 @@ export interface ChangesWatching {
 
 /** getChanges' reply. */
 export interface ChangesReply {
-  /** the newest seq (0 before any change): pass it back as `since` */
+  /** the newest seq (the session's base before any change): pass it back as `since` */
   cursor: number;
   /** the seq of the oldest record kept (cursor + 1 when none is kept) */
   oldest: number;
-  /** records after `since` were dropped from the ring (it holds CHANGE_FEED_CAP), or `since` is past `cursor` (the plugin
-   *  restarted): changes were missed, so re-pull what you depend on */
+  /** records after `since` were dropped from the ring (it holds CHANGE_FEED_CAP), or `since` is not a cursor this plugin
+   *  session handed out (the plugin restarted, or it is another file's): changes were missed, so re-pull what you
+   *  depend on */
   dropped: boolean;
   watching: ChangesWatching;
   /** the records after `since` (every record kept, without it), oldest first */
@@ -125,6 +129,9 @@ interface Acc {
   page?: string;
   pageId?: string;
   parentId?: string;
+  ancestors?: string[];
+  /** seq of the record parentId and ancestors came from: which of two nodes' places is the newer */
+  placedAt: number;
   styleType?: string;
   styleKey?: string;
 }
@@ -141,26 +148,41 @@ export function summarizeChanges(changes: readonly ChangeRecord[]): ChangeSummar
   for (const r of sorted) {
     const key = r.kind + "\u0000" + r.id;
     let a = byKey.get(key);
-    if (!a) { a = { first: r.type, last: r.type, props: [], rec: r }; byKey.set(key, a); }
+    if (!a) { a = { first: r.type, last: r.type, props: [], rec: r, placedAt: 0 }; byKey.set(key, a); }
     a.last = r.type;
     if (r.properties) for (const p of r.properties) if (a.props.indexOf(p) < 0) a.props.push(p);
     if (r.name !== undefined) a.name = r.name;
     if (r.nodeType !== undefined) a.nodeType = r.nodeType;
     if (r.page !== undefined) a.page = r.page;
     if (r.pageId !== undefined) a.pageId = r.pageId;
-    if (r.parentId !== undefined) a.parentId = r.parentId;
+    if (r.parentId !== undefined) {
+      a.parentId = r.parentId;
+      a.placedAt = r.seq;
+      if (r.ancestors) a.ancestors = r.ancestors; else delete a.ancestors;
+    }
     if (r.styleType !== undefined) a.styleType = r.styleType;
     if (r.styleKey !== undefined) a.styleKey = r.styleKey;
   }
-  // Figma removes a deleted frame's children with no record of their own (seen live), so a node whose recorded parent
-  // chain reaches a node gone at the window's end is gone too: a child made and then removed with its parent is
-  // transient, not "created".
+  // Figma removes a deleted frame's children with no record of their own (seen live), so a node with a frame above it
+  // gone at the window's end is gone too: a child made and then removed with its frame is transient, not "created".
+  // The frames above are its recorded `ancestors` (one in between may have no record at all), until one of them was
+  // itself moved later: from there on that frame's own, newer, chain counts. (No `ancestors`: parent by parent.)
   const nodeAcc = (id: string): Acc | undefined => byKey.get("node\u0000" + id);
   const goneAtEnd = (a: Acc): boolean => {
+    const seen = new Set<Acc>();
     let cur: Acc | undefined = a;
-    for (let hops = 0; cur && hops < 1000; hops++) {
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
       if (cur.last === "delete") return true;
-      cur = cur.parentId === undefined ? undefined : nodeAcc(cur.parentId);
+      const chain: string[] = cur.ancestors ?? (cur.parentId === undefined ? [] : [cur.parentId]);
+      let next: Acc | undefined;
+      for (const id of chain) {
+        const up = nodeAcc(id);
+        if (!up) continue;
+        if (up.last === "delete") return true;
+        if (!cur.ancestors || up.placedAt > cur.placedAt) { next = up; break; }
+      }
+      cur = next;
     }
     return false;
   };
@@ -207,6 +229,10 @@ export interface ChangesView {
   note?: string;
 }
 
+/** What is left of a view under a limit too small for even its counts: the cursor to go on from, and `dropped`, always
+ *  true — nothing says what changed, so re-pull what you depend on. */
+export interface BareChanges { cursor: number; dropped: true }
+
 /** The front-end view of a reply: the summary always, the raw records when they fit. */
 export function changesView(r: ChangesReply): ChangesView {
   return { cursor: r.cursor, oldest: r.oldest, dropped: r.dropped, watching: r.watching, summary: summarizeChanges(r.changes), changes: r.changes };
@@ -216,9 +242,10 @@ export function changesView(r: ChangesReply): ChangesView {
  * `view` shrunk until `fits` says yes, for a caller with a hard size limit (an MCP reply inlined into the context):
  * first without the raw `changes` (the summary says everything a re-pull needs), then with the summary's lists cut to
  * their first entries, halving until it fits. What was left out is counted in `omitted`; the cursor never changes, so
- * the loop goes on. Returns `view` itself when it already fits.
+ * the loop goes on. Last, BareChanges: about 40 characters, whatever was in the view. Returns `view` itself when it
+ * already fits.
  */
-export function fitChangesView(view: ChangesView, fits: (v: ChangesView) => boolean): ChangesView {
+export function fitChangesView(view: ChangesView, fits: (v: ChangesView) => boolean): ChangesView | BareChanges {
   if (fits(view)) return view;
   const total = view.changes ? view.changes.length : 0;
   const lean: ChangesView = { cursor: view.cursor, oldest: view.oldest, dropped: view.dropped, watching: view.watching, summary: view.summary,
@@ -242,8 +269,9 @@ export function fitChangesView(view: ChangesView, fits: (v: ChangesView) => bool
       // Not even empty lists fit: the watched pages go too (counted), leaving the cursor, the flags and the counts.
       const pages = view.watching.pages.length;
       const omitted = { changes: total, pages, ...(out.omitted && out.omitted.summary ? { summary: out.omitted.summary } : {}) };
-      return { ...out, watching: { startedAt: view.watching.startedAt, pages: [] }, omitted,
+      const counts: ChangesView = { ...out, watching: { startedAt: view.watching.startedAt, pages: [] }, omitted,
         note: "over the size limit even without the summary's entries: the watched pages are counted in `omitted` too — re-pull what you depend on, or read everything with `dtwin changes`" };
+      return fits(counts) ? counts : { cursor: view.cursor, dropped: true };
     }
   }
 }

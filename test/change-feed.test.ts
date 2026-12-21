@@ -68,6 +68,35 @@ console.log("\nnodes:");
     kept.deleted.map((n) => n.id).join() === "5:2,5:1" && kept.created.map((n) => n.id).join() === "5:9");
 }
 {
+  // the frame in between (6:2) was there before and never changed, so only the child's own chain reaches the deleted one
+  const s = summarizeChanges([
+    node("create", "6:9", { name: "Kid", parentId: "6:2", ancestors: ["6:2", "6:1"] }),
+    node("change", "6:8", { name: "Moved in", properties: ["parent"], parentId: "6:2", ancestors: ["6:2", "6:1"] }),
+    node("delete", "6:1", { nodeType: "FRAME" }),
+  ]);
+  check("a child made in an untouched inner frame goes with the deleted outer frame: transient; one moved in: deleted",
+    s.created.length === 0 && s.transient === 1 && s.changed.length === 0 && s.deleted.map((n) => n.id).join() === "6:8,6:1");
+  const moved = summarizeChanges([
+    node("create", "6:9", { name: "Kid", parentId: "6:2", ancestors: ["6:2", "6:1"] }),
+    node("change", "6:2", { name: "Inner", properties: ["parent"], parentId: "0:1", ancestors: [] }),
+    node("delete", "6:1", { nodeType: "FRAME" }),
+  ]);
+  check("…but the inner frame moved out before the delete takes the child with it: still created",
+    moved.created.map((n) => n.id).join() === "6:9" && moved.transient === 0);
+  const movedIn = summarizeChanges([
+    node("create", "6:9", { name: "Kid", parentId: "6:2", ancestors: ["6:2"] }),
+    node("change", "6:2", { name: "Inner", properties: ["parent"], parentId: "6:4", ancestors: ["6:4", "6:3"] }),
+    node("delete", "6:3", { nodeType: "FRAME" }),
+  ]);
+  check("…and the inner frame moved INTO a frame deleted later takes the child too", movedIn.created.length === 0 && movedIn.transient === 1);
+  const stale = summarizeChanges([
+    node("change", "6:2", { name: "Inner", properties: ["parent"], parentId: "6:1", ancestors: ["6:1"] }),
+    node("create", "6:9", { name: "Kid", parentId: "6:2", ancestors: ["6:2", "6:5"] }),
+    node("delete", "6:1", { nodeType: "FRAME" }),
+  ]);
+  check("a chain read after a frame's own record is the newer one and wins", stale.created.map((n) => n.id).join() === "6:9");
+}
+{
   // undo of a delete brings the node back under the same id: it existed before and after
   const s = summarizeChanges([node("delete", "3:3", { nodeType: "TEXT" }), node("create", "3:3", { name: "Title", nodeType: "TEXT" })]);
   check("deleted then re-created (an undo) is changed, not created or deleted", s.changed.length === 1 && s.changed[0]?.id === "3:3" && s.created.length === 0 && s.deleted.length === 0);
@@ -120,19 +149,23 @@ console.log("\nthe size-limited view (an MCP reply is inlined; a full ring is ~3
   const summarySize = JSON.stringify(full.summary).length;
   const lean = fitChangesView(full, within(summarySize + 2_000));
   check("over the limit: the raw records go, the whole summary stays, the count says so, the cursor is kept",
-    lean.changes === undefined && lean.summary.changed.length === CHANGE_FEED_CAP && lean.omitted?.changes === CHANGE_FEED_CAP && lean.cursor === reply.cursor && fullSize > summarySize + 2_000);
+    "summary" in lean && lean.changes === undefined && lean.summary.changed.length === CHANGE_FEED_CAP && lean.omitted?.changes === CHANGE_FEED_CAP && lean.cursor === reply.cursor && fullSize > summarySize + 2_000);
   const cut = fitChangesView(full, within(48_000));
   check("over the limit even as a summary: the first entries of each list, the rest counted, and it fits",
-    JSON.stringify(cut).length <= 48_000 && cut.summary.changed.length > 0 && cut.summary.changed.length < CHANGE_FEED_CAP
+    JSON.stringify(cut).length <= 48_000 && "summary" in cut && cut.summary.changed.length > 0 && cut.summary.changed.length < CHANGE_FEED_CAP
     && cut.omitted?.summary?.changed === CHANGE_FEED_CAP - cut.summary.changed.length && cut.summary.changed[0]?.id === "40:0" && typeof cut.note === "string");
-  const tiny = fitChangesView(full, within(10));
-  check("a limit nothing fits: empty lists with every entry counted, the watched pages counted too (never a loop)",
-    tiny.summary.changed.length === 0 && tiny.omitted?.summary?.changed === CHANGE_FEED_CAP && tiny.watching.pages.length === 0 && tiny.omitted?.pages === 1 && tiny.cursor === reply.cursor);
+  const tiny = fitChangesView(full, within(540));
+  check("a limit no entry fits: empty lists with every entry counted, the watched pages counted too, and it fits",
+    JSON.stringify(tiny).length <= 540 && "summary" in tiny && tiny.summary.changed.length === 0 && tiny.omitted?.summary?.changed === CHANGE_FEED_CAP && tiny.watching.pages.length === 0 && tiny.omitted?.pages === 1 && tiny.cursor === reply.cursor);
+  // 224 chars is MAX_MCP_OUTPUT_TOKENS=100
+  const bare = fitChangesView(full, within(224));
+  check("a limit even the counts are over: the cursor and dropped:true, which says to re-pull, and it fits",
+    JSON.stringify(bare) === JSON.stringify({ cursor: reply.cursor, dropped: true }));
   // many watched pages and an empty feed: the summary is already empty, so only dropping the page list can fit
   const pagesView = changesView({ ...reply, changes: [], watching: { startedAt: at, pages: Array.from({ length: 250 }, (_, i) => ({ page: "A page with a long enough name " + i, pageId: "1:" + i })) } });
   const pagesFit = fitChangesView(pagesView, within(2_000));
   check("an empty feed whose page list alone is over the limit: the pages are counted instead, and it fits",
-    JSON.stringify(pagesFit).length <= 2_000 && pagesFit.watching.pages.length === 0 && pagesFit.omitted?.pages === 250);
+    JSON.stringify(pagesFit).length <= 2_000 && "summary" in pagesFit && pagesFit.watching.pages.length === 0 && pagesFit.omitted?.pages === 250);
 }
 
 report();

@@ -18066,8 +18066,8 @@
   var HIGH_KEY = "changeFeedHighCursor";
   var base = 0;
   var seq2 = 0;
-  var savedHigh = 0;
   var ready = Promise.resolve();
+  var issued = /* @__PURE__ */ new Set();
   function nextSeq() {
     return ++seq2;
   }
@@ -18100,6 +18100,23 @@
   function typeOf(table, v) {
     return typeof v === "string" && Object.prototype.hasOwnProperty.call(table, v) ? table[v] : void 0;
   }
+  function ancestorIds(node) {
+    const out = [];
+    try {
+      let p = node.parent;
+      while (isRecord(p) && out.length < 64) {
+        const cur = p;
+        const t = str3(() => cur.type);
+        if (t === "PAGE" || t === "DOCUMENT") break;
+        const id = str3(() => cur.id);
+        if (id === void 0) break;
+        out.push(id);
+        p = cur.parent;
+      }
+    } catch (e) {
+    }
+    return out;
+  }
   function push(r) {
     ring.push(r);
     while (ring.length > CHANGE_FEED_CAP) {
@@ -18116,6 +18133,7 @@
       const merged = { ...last3, ...r, properties: props };
       if (r.name === void 0 && last3.name !== void 0) merged.name = last3.name;
       if (r.parentId === void 0 && last3.parentId !== void 0) merged.parentId = last3.parentId;
+      if (r.ancestors === void 0 && last3.ancestors !== void 0) merged.ancestors = last3.ancestors;
       push(merged);
       return;
     }
@@ -18148,6 +18166,7 @@
             return isRecord(p) ? p.id : void 0;
           });
           if (parentId !== void 0) rec.parentId = parentId;
+          if (parentId !== void 0) rec.ancestors = ancestorIds(node);
         }
         const origin = originOf(c.origin);
         if (origin) rec.origin = origin;
@@ -18155,6 +18174,7 @@
         if (type === "change" && made2) {
           if (name !== void 0) made2.name = name;
           if (rec.parentId !== void 0) made2.parentId = rec.parentId;
+          if (rec.ancestors !== void 0) made2.ancestors = rec.ancestors;
           continue;
         }
         rec.seq = nextSeq();
@@ -18236,9 +18256,7 @@
   async function loadHigh() {
     try {
       const stored = await figma.clientStorage.getAsync(HIGH_KEY);
-      if (typeof stored !== "number" || !isFinite(stored)) return;
-      savedHigh = stored;
-      if (stored < base) return;
+      if (typeof stored !== "number" || !isFinite(stored) || stored < base) return;
       const shift = stored + 1 - base;
       base += shift;
       seq2 += shift;
@@ -18252,18 +18270,17 @@
   async function getChanges(since) {
     await ready;
     const reply = changesSince(since);
-    if (reply.cursor > savedHigh) {
-      try {
-        await figma.clientStorage.setAsync(HIGH_KEY, reply.cursor);
-        savedHigh = reply.cursor;
-      } catch (e) {
-        console.error("[export] change feed: could not save the cursor:", e);
-      }
+    try {
+      const stored = await figma.clientStorage.getAsync(HIGH_KEY);
+      if (typeof stored !== "number" || !isFinite(stored) || stored < reply.cursor) await figma.clientStorage.setAsync(HIGH_KEY, reply.cursor);
+    } catch (e) {
+      console.error("[export] change feed: could not save the cursor:", e);
     }
     return reply;
   }
   function changesSince(since) {
-    const from = since === void 0 || since === 0 ? base : since;
+    const fresh = since === void 0 || since === 0;
+    const from = fresh ? base : since;
     const first2 = ring[0];
     const pages = [];
     for (const w of watched) {
@@ -18272,14 +18289,14 @@
       pages.push({ page: w.name, pageId: w.pageId, ...w.from > from ? { partial: true } : {} });
     }
     const changes = [];
-    for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {} });
-    return {
-      cursor: seq2,
-      oldest: first2 ? first2.seq : seq2 + 1,
-      dropped: from < base || from < evictedThrough || from > seq2,
-      watching: { startedAt, pages },
-      changes
-    };
+    for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {}, ...r.ancestors ? { ancestors: r.ancestors.slice() } : {} });
+    const known = fresh || issued.has(from);
+    const dropped = !known || from < base || from < evictedThrough || from > seq2;
+    issued.add(seq2);
+    issued.forEach((c) => {
+      if (c < evictedThrough) issued.delete(c);
+    });
+    return { cursor: seq2, oldest: first2 ? first2.seq : seq2 + 1, dropped, watching: { startedAt, pages }, changes };
   }
 
   // src/bridge.ts

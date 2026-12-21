@@ -707,14 +707,13 @@ prints `{cursor, oldest, dropped, watching, summary, changes}` as JSON and write
 `created` (with the `parentId` to re-pull), `deleted`, `changed` (with the properties that changed) and a `transient`
 count (made and removed in the window), and the same for styles. `changes` are the records: `seq`, `at`, `kind`
 (`node` | `style`), `type` (`create` | `change` | `delete`), `id`, `name`, `nodeType` / `styleType`, `page`,
-`parentId`, `properties`, `origin` (`local` | `remote`).
+`parentId`, `ancestors` (with `parentId`: the frames above it, nearest first), `properties`, `origin` (`local` | `remote`).
 
 The loop: keep `cursor` and pass it as `--since` next time. Re-pull a changed node with `--node <id>` (or its page
-with `--page`). `dropped: true` means records were missed — the feed keeps the last 1000, or the cursor is from an
-earlier plugin session (each session numbers its records above every cursor handed out before, so an old one reads as
-dropped): re-pull what you depend on. Over MCP, a reply too big to inline (a full feed is ~375k characters) leaves
-out the records and keeps the summary (or its first entries), counting what it left out in `omitted`: treat such a
-reply as incomplete. A page in `watching.pages` marked `partial` was first watched after your cursor, so its edits
+with `--page`). `dropped: true` means records were missed — the feed keeps the last 1000, or the cursor is not one
+this plugin session handed out (the plugin restarted since, or it is another file's cursor): re-pull what you depend
+on. Over MCP, a reply too big to inline (a full feed is ~375k characters) leaves out the records and keeps the summary
+(or its first entries), counting what it left out in `omitted`: treat such a reply as incomplete. A page in `watching.pages` marked `partial` was first watched after your cursor, so its edits
 before then are not in the feed: re-pull it.
 
 Limits, all measured in Figma:
@@ -722,8 +721,8 @@ Limits, all measured in Figma:
   file-wide change event needs every page loaded first, which the plugin does not do;
 - nothing from before the plugin started;
 - a delete names only the removed top node, and not by name (it no longer reads); the children removed with it get
-  no record (the summary still counts a child it has a record of as gone with it). A child added to a frame gets a
-  record; the frame does not;
+  no record. The summary counts a child as gone with it when the window has the child's creation or move; a child
+  only edited in the window stays under `changed`. A child added to a frame gets a record; the frame does not;
 - a style's event id changes on every event, so a style record's `id` is its stable part up to and including the
   comma (`S:<hash>,`) — the style's own id, as the design-system export and `figma_write` spell it;
 - undoing a style's creation removes it with no event at all, so no delete record appears (re-pull the design system

@@ -3,7 +3,7 @@
 // `since`, and getChanges through the bridge handler. The summary over the records is test/change-feed.test.ts.
 import { ok } from "../assert.ts";
 import { replyShapeError } from "../../bridge/src/commands.ts";
-import { CHANGE_FEED_CAP, type ChangesReply } from "../../bridge/src/change-feed.ts";
+import { CHANGE_FEED_CAP, summarizeChanges, type ChangesReply } from "../../bridge/src/change-feed.ts";
 import { childAdded, fakeWorld, markRemoved, nodeChanged, nodeCreated, nodeDeleted, styleEvent, type FakeNode, type World } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 
@@ -96,6 +96,28 @@ export const cases: Case[] = [{
     ok("every record has an ISO time", c.every((x) => !isNaN(Date.parse(x.at))));
   },
 }, {
+  name: "a create or a move carries every frame above it, so a child goes with an outer frame deleted later",
+  async run() {
+    const { w, home, frame } = file();
+    const inner: FakeNode = { type: "FRAME", name: "Inner", id: "5:10", visible: true, parent: frame, children: [] };
+    const kid: FakeNode = { type: "RECTANGLE", name: "Kid", id: "5:11", visible: true, parent: inner };
+    const loose: FakeNode = { type: "TEXT", name: "Loose", id: "5:12", visible: true, parent: inner };
+    w.events.nodeChanges(home, childAdded(kid));
+    w.events.nodeChanges(home, [nodeChanged(loose, ["parent"])]);
+    loose.parent = home;
+    w.events.nodeChanges(home, [nodeChanged(loose, ["parent"])]);
+    w.events.nodeChanges(home, [nodeChanged(frame, ["fills"])]);
+    w.events.nodeChanges(home, [nodeDeleted(frame)]);
+    const r = await changes(w);
+    const rec = (id: string) => r.changes.find((x) => x.id === id);
+    ok("the created child: the inner frame, then the outer one, not the page", rec("5:11")?.ancestors?.join() === "5:10,5:1" && rec("5:11")?.parentId === "5:10");
+    ok("a node moved out to the page: the fold keeps the newer, empty, chain", rec("5:12")?.parentId === "0:1" && rec("5:12")?.ancestors?.length === 0);
+    ok("a change that moved nothing has no chain", rec("5:1")?.ancestors === undefined);
+    const s = summarizeChanges(r.changes);
+    ok("the summary: the child is transient (the inner frame has no record), the moved-out one is still there",
+      s.transient === 1 && s.created.length === 0 && s.changed.map((n) => n.id).join() === "5:12" && s.deleted.map((n) => n.id).join() === "5:1");
+  },
+}, {
   name: "consecutive changes to one node fold into one record with a new seq (a drag is dozens of events)",
   async run() {
     const { w, home, frame } = file();
@@ -165,20 +187,76 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  // The clock is pinned, so every session here would number from the same base: only what was handed out, or saved, can
+  // tell one session's cursor from another's.
+  name: "another session's cursor reads as dropped with two files on one storage, and with no storage at all",
+  async run() {
+    const realNow = Date.now;
+    const T = realNow();
+    Date.now = () => T;
+    const edit = (x: { w: World; home: FakeNode }, n: number): void => {
+      for (let i = 0; i < n; i++) x.w.events.nodeChanges(x.home, [nodeChanged({ type: "FRAME", name: "F" + i, id: "7:" + i, parent: x.home }, ["fills"])]);
+    };
+    const share = (x: { w: World }, store: Map<string, unknown>): void => {
+      x.w.figma.clientStorage.getAsync = async (k) => store.get(k);
+      x.w.figma.clientStorage.setAsync = async (k, v) => { store.set(k, v); };
+    };
+    const KEY = "changeFeedHighCursor";
+    try {
+      const store = new Map<string, unknown>();
+      const a = file(), b = file();
+      share(a, store);
+      share(b, store);
+      edit(a, 5);
+      const high = (await changes(a.w)).cursor;
+      edit(b, 2);
+      const low = (await changes(b.w)).cursor;
+      ok("two open files: the lower cursor of one never overwrites the higher one saved by the other", low < high && store.get(KEY) === high);
+      edit(b, 6);
+      const cross = await changes(b.w, { since: high });
+      ok("one file's cursor asked of the other, inside its range: dropped", high < cross.cursor && cross.dropped === true);
+      const a2 = fileWith({ [KEY]: store.get(KEY) });
+      edit(a2, 9);
+      const back = await changes(a2.w, { since: high });
+      ok("the first file restarted: its old cursor is dropped, every new record returned", back.dropped === true && back.changes.length === 9);
+
+      // storage that saves and reads nothing: the restarted session starts on the very same numbers
+      const c = file();
+      c.w.figma.clientStorage.getAsync = async () => { throw new Error("storage is gone"); };
+      c.w.figma.clientStorage.setAsync = async () => { throw new Error("storage is full"); };
+      edit(c, 3);
+      const one = await changes(c.w);
+      ok("a storage that fails does not fail the read, and the session's own cursor still works",
+        one.changes.length === 3 && (await changes(c.w, { since: one.cursor })).dropped === false);
+      const c2 = file();
+      edit(c2, 8);
+      const after = await changes(c2.w, { since: one.cursor });
+      ok("…and a restart with nothing saved: the old cursor, now inside the new range, is dropped", one.cursor < after.cursor && after.dropped === true);
+    } finally {
+      Date.now = realNow;
+    }
+  },
+}, {
   name: "the ring keeps CHANGE_FEED_CAP records; a since older than what it kept is dropped",
   async run() {
     const { w, home } = file();
     const b = (await changes(w)).cursor;
     const n = CHANGE_FEED_CAP + 25;
-    for (let i = 1; i <= n; i++) w.events.nodeChanges(home, [nodeChanged({ type: "FRAME", name: "F" + i, id: "9:" + i, parent: home }, ["fills"])]);
+    // the cursors a consumer calling at these points holds: only a cursor handed out can be anything but dropped
+    const held = new Map<number, number>();
+    for (let i = 1; i <= n; i++) {
+      w.events.nodeChanges(home, [nodeChanged({ type: "FRAME", name: "F" + i, id: "9:" + i, parent: home }, ["fills"])]);
+      if (i === 10 || i === 24 || i === 25 || i === 1000) held.set(i, (await changes(w)).cursor);
+    }
     const all = await changes(w);
     ok("the ring holds the cap", all.changes.length === CHANGE_FEED_CAP && all.cursor === b + n);
     ok("oldest is the first record kept", all.oldest === b + 26 && all.changes[0]?.seq === b + 26);
     ok("no since, with records evicted: dropped", all.dropped === true);
-    ok("since older than what was kept: dropped", (await changes(w, { since: b + 10 })).dropped === true);
-    const edge = await changes(w, { since: b + 25 });
+    ok("since older than what was kept: dropped", (await changes(w, { since: held.get(10) })).dropped === true && (await changes(w, { since: held.get(24) })).dropped === true);
+    const edge = await changes(w, { since: held.get(25) });
     ok("since = the last evicted seq: nothing missed", edge.dropped === false && edge.changes.length === CHANGE_FEED_CAP);
-    ok("since inside the ring: not dropped", (await changes(w, { since: b + 1000 })).dropped === false);
+    ok("since inside the ring: not dropped", (await changes(w, { since: held.get(1000) })).dropped === false);
+    ok("a number inside the ring that was never handed out: dropped", (await changes(w, { since: b + 500 })).dropped === true);
   },
 }, {
   name: "styles: the stable id through the comma (the style's own id), name/type/key while readable, a delete with id and origin only",

@@ -16,15 +16,17 @@ interface Watched { page: PageNode; pageId: string; name: string; from: number }
 const ring: ChangeRecord[] = [];
 // A cursor from an earlier plugin session must read as `dropped`, never as a seq of this one (numbering from 0 again
 // let an old cursor match a new seq and read as caught up). A cursor leaves the plugin only in a getChanges reply, so
-// each reply first saves its cursor (clientStorage, HIGH_KEY), and a session numbers its records from a BASE above
-// both its start time in ms × 1000 (a safe integer until the year 2255) and the highest cursor any session handed out:
-// every cursor a consumer holds from before is below it. Records that arrive before the saved value loads are shifted
-// up once it does, and getChanges waits for that load, so no cursor is handed out unshifted.
+// the session remembers every cursor it handed out (`issued`), and a `since` it never handed out — another session's,
+// or a number made up — is `dropped`. That needs nothing stored. Two layers keep an old cursor from even colliding with
+// an issued one: a session numbers from a BASE of its start time in ms × 1000 (a safe integer until the year 2255),
+// raised above the highest cursor any session saved to clientStorage (HIGH_KEY, best effort: kept as the larger of the
+// stored and the new; records that arrive before it loads are shifted, and getChanges waits for the load).
 const HIGH_KEY = "changeFeedHighCursor";
 let base = 0;
 let seq = 0;
-let savedHigh = 0;
 let ready: Promise<void> = Promise.resolve();
+// the cursors this session handed out that are still worth knowing (none below evictedThrough: those are dropped anyway)
+const issued = new Set<number>();
 function nextSeq(): number {
   return ++seq;
 }
@@ -63,6 +65,26 @@ function typeOf(table: Record<string, ChangeType>, v: unknown): ChangeType | und
   return typeof v === "string" && Object.prototype.hasOwnProperty.call(table, v) ? table[v] : undefined;
 }
 
+/** The ids of the scene nodes above `node`, nearest first, stopping at its page (at most 64; every read guarded). */
+function ancestorIds(node: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  try {
+    let p: unknown = node.parent;
+    while (isRecord(p) && out.length < 64) {
+      const cur: Record<string, unknown> = p;
+      const t = str(() => cur.type);
+      if (t === "PAGE" || t === "DOCUMENT") break;
+      const id = str(() => cur.id);
+      if (id === undefined) break;
+      out.push(id);
+      p = cur.parent;
+    }
+  } catch (e) {
+    // a removed node's chain stops where it throws
+  }
+  return out;
+}
+
 function push(r: ChangeRecord): void {
   ring.push(r);
   while (ring.length > CHANGE_FEED_CAP) {
@@ -82,6 +104,7 @@ function record(r: ChangeRecord): void {
     const merged: ChangeRecord = { ...last, ...r, properties: props };
     if (r.name === undefined && last.name !== undefined) merged.name = last.name;
     if (r.parentId === undefined && last.parentId !== undefined) merged.parentId = last.parentId;
+    if (r.ancestors === undefined && last.ancestors !== undefined) merged.ancestors = last.ancestors;
     push(merged);
     return;
   }
@@ -114,6 +137,9 @@ function onNodeChanges(event: unknown, w: Watched): void {
       if (type === "create" || props.indexOf("parent") >= 0) {
         const parentId = str(() => { const p = node.parent; return isRecord(p) ? p.id : undefined; });
         if (parentId !== undefined) rec.parentId = parentId;
+        // every frame above it ([] straight on the page): a deleted frame takes its children with no record of their
+        // own, so the summary needs the chain even where a frame in between never changed
+        if (parentId !== undefined) rec.ancestors = ancestorIds(node);
       }
       const origin = originOf(c.origin);
       if (origin) rec.origin = origin;
@@ -121,6 +147,7 @@ function onNodeChanges(event: unknown, w: Watched): void {
       if (type === "change" && made) {
         if (name !== undefined) made.name = name;
         if (rec.parentId !== undefined) made.parentId = rec.parentId;
+        if (rec.ancestors !== undefined) made.ancestors = rec.ancestors;
         continue;
       }
       rec.seq = nextSeq();
@@ -199,9 +226,7 @@ export function startChangeFeed(): void {
 async function loadHigh(): Promise<void> {
   try {
     const stored: unknown = await figma.clientStorage.getAsync(HIGH_KEY);
-    if (typeof stored !== "number" || !isFinite(stored)) return;
-    savedHigh = stored;
-    if (stored < base) return;
+    if (typeof stored !== "number" || !isFinite(stored) || stored < base) return;
     const shift = stored + 1 - base;
     base += shift;
     seq += shift;
@@ -213,26 +238,27 @@ async function loadHigh(): Promise<void> {
   }
 }
 
-/** getChanges as the bridge runs it: after the saved cursor loaded, and the reply's cursor saved before it leaves. */
+/** getChanges as the bridge runs it: after the saved cursor loaded, and the reply's cursor saved (as the larger of the
+ *  stored one and this one — another open file shares the storage) before it leaves. A storage failure costs only the
+ *  extra layer: `issued` still marks another session's cursor dropped. */
 export async function getChanges(since: number | undefined): Promise<ChangesReply> {
   await ready;
   const reply = changesSince(since);
-  if (reply.cursor > savedHigh) {
-    try {
-      await figma.clientStorage.setAsync(HIGH_KEY, reply.cursor);
-      savedHigh = reply.cursor;
-    } catch (e) {
-      console.error("[export] change feed: could not save the cursor:", e);
-    }
+  try {
+    const stored: unknown = await figma.clientStorage.getAsync(HIGH_KEY);
+    if (typeof stored !== "number" || !isFinite(stored) || stored < reply.cursor) await figma.clientStorage.setAsync(HIGH_KEY, reply.cursor);
+  } catch (e) {
+    console.error("[export] change feed: could not save the cursor:", e);
   }
   return reply;
 }
 
 /** getChanges: the records after `since` (all kept records without it, or with 0), with the cursor to pass next time.
- *  `dropped`: `since` is from an earlier plugin session (below this one's base), older than what the ring kept, or
- *  past this session's cursor. */
+ *  `dropped`: `since` is a cursor this session never handed out (another session's, or made up), older than what the
+ *  ring kept, or past this session's cursor. */
 export function changesSince(since: number | undefined): ChangesReply {
-  const from = since === undefined || since === 0 ? base : since;
+  const fresh = since === undefined || since === 0;
+  const from = fresh ? base : since;
   const first = ring[0];
   const pages: ChangesReply["watching"]["pages"] = [];
   for (const w of watched) {
@@ -242,12 +268,11 @@ export function changesSince(since: number | undefined): ChangesReply {
     pages.push({ page: w.name, pageId: w.pageId, ...(w.from > from ? { partial: true as const } : {}) });
   }
   const changes: ChangeRecord[] = [];
-  for (const r of ring) if (r.seq > from) changes.push({ ...r, ...(r.properties ? { properties: r.properties.slice() } : {}) });
-  return {
-    cursor: seq,
-    oldest: first ? first.seq : seq + 1,
-    dropped: from < base || from < evictedThrough || from > seq,
-    watching: { startedAt, pages },
-    changes,
-  };
+  for (const r of ring) if (r.seq > from) changes.push({ ...r, ...(r.properties ? { properties: r.properties.slice() } : {}), ...(r.ancestors ? { ancestors: r.ancestors.slice() } : {}) });
+  const known = fresh || issued.has(from);
+  const dropped = !known || from < base || from < evictedThrough || from > seq;
+  // remember this cursor; forget the ones the ring has evicted past (a since below evictedThrough is dropped anyway)
+  issued.add(seq);
+  issued.forEach((c) => { if (c < evictedThrough) issued.delete(c); });
+  return { cursor: seq, oldest: first ? first.seq : seq + 1, dropped, watching: { startedAt, pages }, changes };
 }
