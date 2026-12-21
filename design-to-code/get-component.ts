@@ -18,6 +18,7 @@ import { loadSplitFile } from "./catalog-input.ts";
 import { DESIGN_SYSTEM_DIR } from "../bridge/src/design-system-layout.ts";
 import type { CatalogComponent, ComponentDetailFile, ComponentsCatalog } from "./types.ts";
 import { runCli } from "./proc.ts";
+import { isVariantDiffProblem, variantDiff } from "./variant-diff.ts";
 
 export type GetComponentResult =
   | { found: false }
@@ -79,14 +80,17 @@ function getComponent(catalogFile: string, handle: string): GetComponentResult {
   return { found: true, component: comp, detail, detailPath };
 }
 
-export { getComponent, findComponent, resolveVariantsFile };
+export { getComponent, findComponent, resolveVariantsFile, variantDiff };
 
-// CLI: bun design-to-code/get-component.ts <design-system/components.local.json> <key|id|name>
+// CLI: bun design-to-code/get-component.ts [--diff] <design-system/components.local.json> <key|id|name>
 export function main(argv: string[]): number {
-  const usage = `usage: ${scriptCmd("get-component")} <design-system/components.local.json> <key|id|name>`;
+  const usage = `usage: ${scriptCmd("get-component")} [--diff] <design-system/components.local.json> <key|id|name>
+  --diff  a COMPONENT_SET only: print how each variant differs from the default variant, not the whole trees`;
   if (argv.includes("--help") || argv.includes("-h")) { console.log(usage); return 0; }
-  // --help is the only flag, so every other word is an argument — a component named "-Divider" is looked up, not parsed
-  const positionals = bareArgs(argv);
+  // --help and a LEADING --diff are the only flags, so every other word is an argument — a component named
+  // "-Divider" is looked up, not parsed
+  const diff = argv[0] === "--diff";
+  const positionals = bareArgs(diff ? argv.slice(1) : argv);
   if (!cliArity("get-component", positionals, 2, 2, usage)) return 2;
   const [catalogFile, handle] = positionals;
   if (!catalogFile || !handle) {
@@ -99,9 +103,27 @@ export function main(argv: string[]): number {
       console.error(`error  no component matches '${handle}' in ${catalogFile}`);
       return 1;
     }
+    if (!res.detail && diff) {
+      console.error(`error  '${handle}' has no variantsFile (no variant trees were exported for it) — re-run the export with \`--variant-visuals\` (MCP: variantVisuals:true) before --diff`);
+      return 1;
+    }
     if (!res.detail) {
       console.error(`warn   '${handle}' has no variantsFile/nodeFile (no node trees were exported for it — re-run the export with \`--variant-visuals\` (MCP: variantVisuals:true)) — printing the catalog entry only`);
       process.stdout.write(JSON.stringify(res.component, null, 2) + "\n");
+      return 0;
+    }
+    if (diff) {
+      const d = variantDiff(res.detail, res.component);
+      if (!d) {
+        console.error(`error  '${handle}' is not a component set with exported variant trees — --diff compares the variants of a COMPONENT_SET`);
+        return 1;
+      }
+      if (isVariantDiffProblem(d)) {
+        console.error(`error  '${handle}': ${d.problem}`);
+        return 1;
+      }
+      for (const w of d.warnings) console.error(`warn   ${w}`);
+      process.stdout.write(JSON.stringify(d, null, 2) + "\n");
       return 0;
     }
     process.stdout.write(JSON.stringify(res.detail, null, 2) + "\n");

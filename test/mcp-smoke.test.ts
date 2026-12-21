@@ -242,6 +242,28 @@ void (async () => {
       fs.writeFileSync(path.join(dsx, "components.local.json"), JSON.stringify({ components: [{ key: "k1", id: "1:1", name: "Btn" }] }));
       const good = await get(JSON.stringify({ files: { componentsLocal: "components.local.json" } }));
       ok("design_get_component: a split export resolves through its pointer (control)", !good.isError && /"k1"/.test(good.text));
+      // diff:true: the layer's variantDiff on the detail file the entry points at (test/variant-diff.test.ts checks its values)
+      const chipNode = (id: string, color: string) => ({ id, type: "COMPONENT", name: id, children: [{ id: id + ":1", type: "RECTANGLE", name: "Bg", fills: [{ type: "solid", color }] }] });
+      fs.mkdirSync(path.join(dsx, "components"), { recursive: true });
+      fs.writeFileSync(path.join(dsx, "components", "Chip.json"), JSON.stringify({ name: "Chip", setId: "2:0", variants: [
+        { id: "2:1", name: "State=Rest", values: { State: "Rest" }, node: chipNode("2:1", "#eeeeee") },
+        { id: "2:2", name: "State=Hover", values: { State: "Hover" }, node: chipNode("2:2", "#dddddd") }] }));
+      fs.writeFileSync(path.join(dsx, "components.local.json"), JSON.stringify({ components: [{ key: "k1", id: "1:1", name: "Btn" },
+        { key: "kchip", id: "2:0", name: "Chip", type: "COMPONENT_SET", variantsFile: "components/Chip.json" }] }));
+      const diffed = await client.callTool({ name: "design_get_component", arguments: { handle: "kchip", exportDir: "dsx", diff: true } });
+      const diffText = firstText(diffed);
+      ok(`design_get_component diff:true returns the variant diff instead of the trees (got ${diffText.slice(0, 160)})`,
+        diffed.isError !== true && /"byProperty"/.test(diffText) && /"State=Hover"/.test(diffText) && /"fills\[0\]\.color"/.test(diffText) && !/"detail"/.test(diffText));
+      fs.writeFileSync(path.join(dsx, "components", "Chip.json"), JSON.stringify({ name: "Chip", setId: "2:0", variants: [
+        { id: "2:1", name: "State=Rest", values: { State: "Rest" } },
+        { id: "2:2", name: "State=Hover", values: { State: "Hover" }, node: chipNode("2:2", "#dddddd") }] }));
+      const treeless = await client.callTool({ name: "design_get_component", arguments: { handle: "kchip", exportDir: "dsx", diff: true } });
+      const treelessText = firstText(treeless);
+      ok(`design_get_component diff:true when the default variant has no tree: diff null and a note naming it, not a diff against another variant (got ${treelessText.slice(0, 160)})`,
+        treeless.isError !== true && /"diff":null/.test(treelessText) && /default variant 'State=Rest'/.test(treelessText) && !/"byProperty"/.test(treelessText));
+      const flatDiff = await client.callTool({ name: "design_get_component", arguments: { handle: "k1", exportDir: "dsx", diff: true } });
+      ok("design_get_component diff:true on an entry with no variant trees says so (the no-trees note, not a diff)",
+        flatDiff.isError !== true && /variantVisuals:true/.test(firstText(flatDiff)) && !/"byProperty"/.test(firstText(flatDiff)));
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-mcp-outside-"));
       const esc = await client.callTool({ name: "design_get_component", arguments: { handle: "Btn", exportDir: outside } });
       ok("design_get_component: an exportDir outside the server directory is refused",

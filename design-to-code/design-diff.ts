@@ -42,14 +42,15 @@ import { hasExportIndex, pagesRootOfScreen, rootIndexFile, screenSiblingFile } f
 import fs from "node:fs";
 import path from "node:path";
 import type {
-  AnyStyle, Box, CatalogBrief, CatalogComponent, CatalogDiff, ComponentsCatalog, DesignSystemManifest, DiffCategory, DiffNodeRef, DiffReport, DiffResult,
-  DirDiffResult, FieldDiff, HygieneDiff, HygieneDoc, IrNode, ManifestDiff, ScreenDiff, ScreenDoc, StyleBrief, StylesDiff, StylesDoc, TokensDiff, TokensDoc,
+  AnyStyle, CatalogBrief, CatalogComponent, CatalogDiff, ComponentsCatalog, DesignSystemManifest, DiffReport, DiffResult,
+  DirDiffResult, FieldDiff, HygieneDiff, HygieneDoc, ManifestDiff, ScreenDoc, StyleBrief, StylesDiff, StylesDoc, TokensDiff, TokensDoc,
   Variable, VariableCollection,
 } from "./types.ts";
 import { bag, isJsonObject } from "./types.ts";
 import type { VariableValue } from "./types.ts";
 import { extensionOverrides } from "./variable-resolve.ts";
-import { isLayerFile, isScreenExport, manifestOf, screenRoots } from "./export-shape.ts";
+import { isLayerFile, isScreenExport, screenRoots } from "./export-shape.ts";
+import { brief, diffScreens, fieldDiffs, same } from "./screen-diff.ts";
 import { readJsonFile } from "./catalog-input.ts";
 import { walkWithHidden } from "./visible-tree.ts";
 import { isComponentsCatalog, isStringRecord, isTokensDoc } from "./doc-guards.ts";
@@ -67,164 +68,8 @@ import { LIBRARY_FILE_NAMES, ROOT as LIBRARIES_DIR } from "../bridge/src/library
 import { runCli, runSync } from "./proc.ts";
 
 // The generic key loops below compare WHATEVER a document or node carries, named field or not; they
-// read through types.ts `bag()` (the interfaces there name SOME keys and have no string index).
-
-const CATEGORY: Partial<Record<DiffCategory, string[]>> = {
-  text: ["text", "runs", "truncate", "maxLines", "autoResize"],
-  typography: ["font", "textTokens", "missingFont", "textStyleOverrides"], // overrides sit over the text STYLE the font came from
-  paint: ["fills", "strokes", "effects", "opacity", "blendMode", "mask", "maskType"],
-  layout: ["layout", "widthMode", "heightMode", "sizeLimits", "aspectRatio", "grow", "alignSelf", "absolute", "pin", "clip", "fixedChildren", "strokesInLayout", "layoutGrids",
-    "gridColumnSpan", "gridRowSpan", "gridColumnStart", "gridRowStart", "gridJustifySelf", "gridAlignSelf", "size", "scroll"],
-  shape: ["radius", "cornerSmoothing", "rotation", "flipped", "skew", "transformOrigin", "transform3d", "scene3d", "sourceTransform", "arc", "shape", "booleanOp", "textPath", "modifiers"],
-  tokens: ["tokens", "styles", "variableModes", "propTokens"],
-  component: ["component", "mainComponent", "props", "propRefs", "overrides", "exposedInstances", "detachedFrom", "tableCells"],
-  visibility: ["hidden"],
-  asset: ["asset", "assetFrom", "geometry", "assetSkipped", "exportSettings", "fallback"],
-  interaction: ["reactions", "overlay", "motion"],
-  handoff: ["annotations", "devStatus", "devStatusNote", "name", "type"],
-};
-// Object.keys widens CATEGORY's keys to string; the guard narrows them back (each IS a key of CATEGORY).
-const isDiffCategory = (k: string): k is DiffCategory => Object.hasOwn(CATEGORY, k);
-const CATEGORY_OF = new Map<string, DiffCategory>();
-for (const cat of Object.keys(CATEGORY)) if (isDiffCategory(cat)) for (const f of CATEGORY[cat] || []) CATEGORY_OF.set(f, cat);
-const IGNORED = new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData"]);
-
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const brief = (v: unknown): string | undefined => { const s = typeof v === "string" ? v : JSON.stringify(v); return s === undefined ? undefined : s.length > 160 ? s.slice(0, 157) + "…" : s; };
-
-// Every differing LEAF under a field, as `fills[0].stops[2].color`. Reporting a nested value whole
-// meant a one-stop gradient edit printed as two blobs truncated to the same 157 characters — "paint
-// changed", with nothing to say what. A value that changes TYPE (object ↔ scalar, array ↔ object) is a leaf.
-const MAX_LEAVES = 12;
-interface Leaf { at: string; before: unknown; after: unknown }
-const isObj = (v: unknown): v is object => v !== null && typeof v === "object";
-function leaves(before: unknown, after: unknown, at: string, out: Leaf[] = []): Leaf[] {
-  if (same(before, after)) return out;
-  if (!isObj(before) || !isObj(after) || Array.isArray(before) !== Array.isArray(after)) { out.push({ at, before, after }); return out; }
-  // Past the guard above both sides are arrays or neither is.
-  const keys: Array<string | number> = Array.isArray(before) && Array.isArray(after) ? Array.from({ length: Math.max(before.length, after.length) }, (_, i) => i) : [...new Set([...Object.keys(before), ...Object.keys(after)])];
-  for (const k of keys) leaves(bag(before)[k], bag(after)[k], typeof k === "number" ? `${at}[${k}]` : `${at}.${k}`, out);
-  return out;
-}
-function fieldDiffs(key: string, before: unknown, after: unknown, category: DiffCategory): FieldDiff[] {
-  const all = leaves(before, after, key);
-  const out: FieldDiff[] = all.slice(0, MAX_LEAVES).map((l) => ({ field: l.at, category, before: brief(l.before), after: brief(l.after) }));
-  if (all.length > MAX_LEAVES) out.push({ field: key, category, before: undefined, after: `… and ${all.length - MAX_LEAVES} more difference(s) under \`${key}\`` });
-  return out;
-}
-
-// id -> { node, parentId, path, childIds }
-// `parent`: the parent NODE (null on a root) — the format normaliser decides grid-child noise by it.
-interface IndexEntry { node: IrNode; parent: IrNode | null; parentId: string | null; path: string; childIds: string[] }
-function index(doc: ScreenDoc): Map<string, IndexEntry> {
-  const out = new Map<string, IndexEntry>();
-  const walk = (node: IrNode, parent: IrNode | null, trail: string[]): void => {
-    if (!node || typeof node !== "object" || node.id === undefined) return;
-    const here = [...trail, node.name || node.type || node.id];
-    const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)) });
-    for (const k of kids) walk(k, node, here);
-  };
-  for (const r of screenRoots(doc)) walk(r, null, []);
-  return out;
-}
-
-const ROOT_IGNORED = new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
-const nameOf = (idx: Map<string, IndexEntry>, id: string): string => { const e = idx.get(id); return e ? e.node.name || e.node.type || id : id; };
-const describe = (e: IndexEntry): DiffNodeRef => ({ id: String(e.node.id), name: e.node.name, type: e.node.type, path: e.path, parentId: e.parentId });
-
-// The node types that hold children (Figma's ChildrenMixin) — `layout` describes how a node lays out ITS
-// OWN children, so a newer plugin writes it only on these. An ALLOW-list: every other type (text, shapes,
-// vectors, SLICE, STICKY, any type added later) counts as a leaf, so its `{mode:"absolute"}` is noise.
-const CONTAINERS = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE", "GROUP", "BOOLEAN_OPERATION", "SECTION", "TRANSFORM_GROUP",
-  "SLOT", "SLIDE", "SLIDE_ROW", "SLIDE_GRID", "PAGE"]);
-const GRID_CHILD_KEYS = ["gridColumnStart", "gridRowStart", "gridColumnSpan", "gridRowSpan", "gridJustifySelf", "gridAlignSelf"] as const;
-const ABSOLUTE_ONLY = new Set(["mode", "width", "height"]);
-// What an older plugin wrote and a newer one does not, decided exactly as the plugin decides it:
-//   - the six grid-child keys on a node that is NOT an in-flow child of a grid: a root (its parent is not
-//     exported), an `absolute` child, or a child of a parent whose layout is not `display:"grid"` (the old
-//     plugin wrote anchors -1 on every node and `gridAlignSelf/gridJustifySelf:"start"` off a grid). On an
-//     in-flow grid child only an anchor of -1 (not a track index) is noise; a real anchor/span/self-align compares.
-//   - `layout` that is the bare `{mode:"absolute",width,height}` record on a type that is not a container,
-//     and any `layout` on an asset/geometry/assetSkipped leaf (the inset is baked into the picture). A node
-//     that HAS children keeps its layout whatever its type. Everything else compares.
-// Returns `n` itself when there is nothing to strip, else a shallow copy.
-function formatNoise(n: IrNode, parent: IrNode | null): IrNode {
-  const lay = n.layout, isAssetLeaf = n.asset !== undefined || n.geometry !== undefined || n.assetSkipped !== undefined;
-  const gridItem = !!parent && !n.absolute && parent.layout?.display === "grid";
-  const dropGrid = GRID_CHILD_KEYS.filter((k) => n[k] !== undefined && (!gridItem || ((k === "gridColumnStart" || k === "gridRowStart") && n[k] === -1)));
-  const dropLayout = !!lay && !n.children && (isAssetLeaf || (!CONTAINERS.has(n.type) && lay.mode === "absolute" && Object.keys(lay).every((k) => ABSOLUTE_ONLY.has(k))));
-  if (!dropGrid.length && !dropLayout) return n;
-  const out: IrNode = { ...n };
-  for (const k of dropGrid) delete out[k];
-  if (dropLayout) delete out.layout;
-  return out;
-}
-const hasNoise = (e: IndexEntry): boolean => formatNoise(e.node, e.parent) !== e.node;
-
-function nodeFields(old: IndexEntry, neu: IndexEntry, raw = false): FieldDiff[] {
-  const before = raw ? old.node : formatNoise(old.node, old.parent), after = raw ? neu.node : formatNoise(neu.node, neu.parent);
-  const fields: FieldDiff[] = [];
-  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
-    fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
-  }
-  // A fixed-size node's own size is a design decision; a hug/fill node's size only echoes other changes.
-  const fixedW = !after.widthMode && !before.widthMode, fixedH = !after.heightMode && !before.heightMode;
-  const b: Partial<Box> = before.box || {}, a: Partial<Box> = after.box || {};
-  if ((fixedW && b.w !== a.w) || (fixedH && b.h !== a.h)) fields.push({ field: "size", category: "layout", before: `${b.w}×${b.h}`, after: `${a.w}×${a.h}` });
-  return fields;
-}
-
-interface SwapCount { gone: number; came: number }
-// Older export spelling, still read: the producer (run.ts) writes `truncated` as a count; an older
-// export wrote `true`, and the message below still spells that case out.
-interface LegacyManifest { truncated?: number | boolean }
-const truncatedOf = (m: LegacyManifest | undefined): number | boolean | undefined => m && m.truncated;
-function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set<string> } = {}): ScreenDiff {
-  const redrawn = opts.redrawn || new Set<string>();
-  const A = index(oldDoc), B = index(newDoc);
-  const added: DiffNodeRef[] = [], removed: DiffNodeRef[] = [], changed: ScreenDiff["changed"] = [], reordered: ScreenDiff["reordered"] = [];
-  let positionOnly = 0, formatOnly = 0;
-  // Instances whose main component was swapped: their sublayer ids are regenerated (see the header).
-  const swapped = new Map<string, SwapCount>(); // instance id -> { gone, came }
-  for (const [id, b] of B) { const a = A.get(id); if (a && !same(a.node.mainComponent, b.node.mainComponent)) swapped.set(id, { gone: 0, came: 0 }); }
-  const underSwap = (idx: Map<string, IndexEntry>, e: IndexEntry): SwapCount | null => {
-    for (let p: string | null | undefined = e.parentId; p !== null && p !== undefined; p = idx.get(p)?.parentId) { const sw = swapped.get(p); if (sw) return sw; }
-    return null;
-  };
-  // Top-most only: a node whose parent is ALSO new/gone is covered by that parent's entry.
-  for (const [id, e] of B) if (!A.has(id)) { const sw = underSwap(B, e); if (sw) sw.came++; else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e)); }
-  for (const [id, e] of A) if (!B.has(id)) { const sw = underSwap(A, e); if (sw) sw.gone++; else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e)); }
-  for (const [id, b] of B) {
-    const a = A.get(id);
-    if (!a) continue;
-    const fields = nodeFields(a, b);
-    if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
-    if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn — ${b.node.asset} has different contents under the same node id` });
-    if (typeof b.node.fallback === "string" && b.node.fallback === a.node.fallback && redrawn.has(b.node.fallback)) fields.push({ field: "fallback bytes", category: "asset", before: "the previous render", after: `re-drawn — ${b.node.fallback} has different contents under the same node id` });
-    const sw = swapped.get(id);
-    if (sw && (sw.gone || sw.came)) fields.push({ field: "sublayers", category: "component", before: `${sw.gone} from the old main component`, after: `${sw.came} from the new one (regenerated by the swap — not listed)` });
-    if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
-    // Only the old plugin's format noise differed, and it sits on ONE side (a re-pull with a newer plugin):
-    // neither a change nor a move. Two exports from one plugin (noise on both or neither) never count here.
-    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) formatOnly++;
-    else if (!same(a.node.box, b.node.box)) positionOnly++;
-    const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
-    if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
-  }
-  // Facts that live beside the tree, not in it: prototype flows, the modes the frame resolves in,
-  // dev resources. A new flow changes what has to be built as surely as a new layer does.
-  const document: FieldDiff[] = [];
-  for (const key of new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
-    if (!ROOT_IGNORED.has(key)) document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
-  }
-  const warnings: string[] = [];
-  const trunc = truncatedOf(manifestOf(newDoc));
-  if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) — anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
-  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) — not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
-  return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
-}
+// read through types.ts `bag()` (the interfaces there name SOME keys and have no string index). The screen
+// comparison itself (field categories, nodeFields, diffScreens) lives in screen-diff.ts, shared with get-component --diff.
 
 // Tokens are keyed by their Figma KEY — the one thing that identifies a variable. Names are not
 // unique: a merged variables.json can hold two `Spacing / Space 4` (24 and 16, distinct keys)

@@ -831,6 +831,13 @@ reason to gate them the way `--design-system` gates a page walk. **Two honest li
    in the slim catalog keeps only `id`/`name`/`key`/`values`. Fetch one component's real node tree(s) with
    `bun design-to-code/get-component.ts design/export/design-system/components.local.json <key|id|name>`
    (from a clone of the repo; the `designtwin` Claude Code plugin ships the same script as `scripts/get-component.js`).
+   `get-component.ts --diff <catalog> <handle>` prints how a set's variants differ instead: the default variant (the
+   one matching every VARIANT property's `default`, else the first) and, per other variant, only the changed fields
+   per layer — layers matched by name path from the variant root — plus `byProperty` (which `Axis=Value` changes
+   which fields on which layer); when the default variant's own tree was not exported it exits 1 naming it rather than
+   diffing against another variant. The app's screen-flow graph (prototype links across every exported screen, flow
+   starts, overlays, unexported destinations, unreached screens) is `bun design-to-code/flow-map.ts [design/export] [--md]`
+   (`scripts/flow-map.js` in the plugin).
 2. It only covers components DEFINED in this file. Components consumed from a published library
    (the `remote:true` entries, recovered via instance-walk — see the honest-limits note above) are
    not covered here; pull `--as-library` on the *source* library file for those. There is no
@@ -976,7 +983,7 @@ booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVi
 | `figma_export_url` | `url` (a figma.com URL with `?node-id=`, or a bare id) | `format` (`outline` default, `json`), walk options | that node's outline; with `format: "json"`, its node JSON, variables, assets |
 | `figma_screenshot` | `nodeId` (an id or a URL) | `scale` (> 0) | a PNG of one node (the bytes only with `writeToDisk`) |
 | `figma_write` | `ops` (at most 50, applied in order, checked whole and put back on a failure as far as it can be), or `ticket` (a write waiting for the designer's review) | `dryRun` (never with `ticket`: refused, nothing asked); with `ticket`, `cancel` | `{pending, ticket}` while the designer has not answered (see the designer's review below; the hold counts from when the call arrives), `{cancelled: true}` when a `cancel` withdrew it, a refusal `unreviewed` (with `unreviewed`: `withdrawn`, `expired` or `timed-out`) when it had ended unanswered, else the ids of applied ops (a `createTree`: the root id, counts, the ids of nodes with a `handle` and the `unbound` count, or with `bind` what was bound, instanced and left raw; a component: its name and its properties' keys; a keyed or component re-send: only what changed), any `warnings`, the images made from files (`images`: file, hash, size); with `dryRun`, a preview, `editsAllowed`, `wouldWait` / `waitReason` (and, with a plugin connected, what a source edit carries to: `affects`, what a create table would make or update: `plan`, and what a `bind` spec would bind: `bind`) |
-| `design_get_component` | `handle` (publish key, node id or exact name) | `exportDir` | one catalog entry and its variant node trees |
+| `design_get_component` | `handle` (publish key, node id or exact name) | `exportDir`, `diff` | one catalog entry and its variant node trees; with `diff: true`, how each variant differs from the default one instead of the trees |
 | `design_drift_lint` | — | `map`, `maxAgeHours`, `catalogs`, `screens`, `exportDir` | drift findings, snapshot age, and `screenCoverage` with `screens` |
 
 `figma_write`'s ops (a hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`; a create with no `parentId` lands on

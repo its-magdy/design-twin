@@ -132,6 +132,14 @@ above — to learn the system before building.
   ```
   bun --no-install --no-env-file "<scripts>/get-component.js" design/export/design-system/components.local.json <key|id|name>
   ```
+  To build a set's variants or states, ask for how they DIFFER instead of reading every tree: `--diff` first
+  (MCP: `diff:true`) prints the default variant (the one whose values match every VARIANT property's `default`,
+  else the first) and, per other variant, only the fields that differ, per layer (layers matched by name path
+  from the variant root, a second same-name sibling as `Icon[2]`, a real name of that form escaped as `Icon\[2]`;
+  `onlyInVariant` / `onlyInDefault` for layers one side lacks), with `byProperty` saying which value changes what —
+  e.g. `"State=Hover": [{"layer":"Background", "fields":["fills"]}]`. Build the default from its tree and each
+  variant as those deltas. When the default variant's own tree was not exported there is nothing to diff against:
+  `--diff` exits 1 naming it (MCP: `diff: null` and a `note`) — re-export with `--variant-visuals`.
 - **`design-system/components.library.json`** — the same shape for components consumed from a
   published LIBRARY (`remote: true`). These are recovered by walking instances, so their props are a
   SAMPLE of what this file uses, not the component's full API — don't treat an absent prop as
@@ -174,7 +182,9 @@ layer list).
 - **A page walk rewrites the root.** `--page`/`--all-pages` replace `pageDirs[]` and `layers[]` with that walk's
   pages only; a page an earlier walk exported keeps its own `pages/<dir>/index.json` and files, listed by the root no
   longer. The shipped scripts (resolve-screen, audit, cross-check, verify) read the root and every page index on disk;
-  when a screen you expect is missing from the root, look for its page's own index before re-pulling.
+  when a screen you expect is missing from the root, look for its page's own index before re-pulling. The root's
+  `flows` (prototype flow starts) are that walk's pages' only; each page index keeps its own page's in `flows`, which
+  flow-map merges — it names a page whose flows an older export lost and leaves its screens out of `unreached`.
 - **Both `index` and `file` are already relative to the export dir.** The path to open is
   `design/export/<pointer>` — do NOT prepend `pages/<dir>/` a second time, and do not reassemble
   either path from `dir` (that only works on the CLI layout, not the browser-download one).

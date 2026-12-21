@@ -807,7 +807,9 @@ export interface IndexRow {
   h?: number;
 }
 export interface PageDirEntry { page: string; pageId?: string; dir: string; index: string; layers: number }
-export interface PageIndex { page: string; pageId?: string; layers: IndexRow[] }
+/** pages/<dir>/index.json. `flows`: the page's prototype flow starts as its walk read them (empty: none); absent on a
+ *  page index written before page indexes carried them, or created by a single-screen pull (its flows were not read). */
+export interface PageIndex { page: string; pageId?: string; flows?: PrototypeFlow[]; layers: IndexRow[] }
 export interface PrototypeFlow { page: string; pageId: string; nodeId: string; name: string }
 export interface PageSettings { page: string; pageId: string; background?: Paint[]; prototypeBackground?: Paint[] }
 /** pages/index.json (pages-layout.ts meta + mergeRootIndex). `layers` is absent on the oldest exports. */

@@ -35,6 +35,14 @@ list of merged PRs.
   file's inner flat artwork out or uses a PNG. The motion card also says how keyframes combine with the static value,
   as measured in Figma: no operation means absolute values, `offset` adds to the static value (0 being the rest pose),
   `scale` multiplies it (#245).
+- Two offline reads of an export on disk. `get-component --diff` (MCP: `design_get_component` with `diff: true`)
+  shows how a component set's variants differ from its default variant: only the changed fields per layer, layers
+  matched by name, plus which property value changes what (`State=Hover` → `fills` on `Background`). The new
+  `flow-map` script maps the app's screen flow from the prototype links: flow starts, each screen's inbound and
+  outbound links and overlays, destinations that were never exported, and exported screens no flow reaches. Each
+  frame inside a section counts as its own screen, and a component set on the page is never called unreached. Each
+  page's `index.json` now keeps that page's flow starts (`flows`), so a later `--page` walk no longer drops an
+  earlier walk's. (#245)
 
 ### Fixed
 
