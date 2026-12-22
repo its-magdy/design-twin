@@ -823,9 +823,11 @@ export interface PlanPlaceholdersInput { plan: string; sha256: string; nodeIds: 
  *  --compare lists it as not measured, never as checked. */
 /** who paints an element whose own background-color is transparent. */
 export interface PaintedBy { backgroundColor: string; via: "ancestor" | "child"; tag: string; depth: number; dt?: string }
-/** A table cell: per side [top, right, bottom, left], the cells across that edge in a `border-collapse: collapse` table
- *  (their data-dt-node) and the width of the ONE line the two draw there. Empty: nobody shares it. */
-export type SharedEdges = Array<Array<{ dt: string | null; line: number }>>;
+/** A table cell: per side [top, right, bottom, left], the cells across that edge in a `border-collapse: collapse` table —
+ *  `dt` the expectation's id for it (else its data-dt-node, null when it has none) — and the width of the ONE line the two
+ *  show there. `line` null: who shares the edge could not be worked out. `outer`: a part of the edge with no cell across
+ *  (an empty slot). Empty list: nobody shares the edge. */
+export type SharedEdges = Array<Array<{ dt: string | null; line: number | null; outer?: true }>>;
 /** `id` when the source could be identified, else `why` it could not. */
 export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string; id?: string; why?: string;
   /** a CSS rotation or flip on it or above it: the picture on screen is not the file's as drawn */

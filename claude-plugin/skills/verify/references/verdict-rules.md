@@ -183,7 +183,8 @@ a ring's against the designed width; tolerance 0.5px either way, so a 1px design
 report it (`sharedEdges` names the cells across each side and the line drawn there). Per-side border widths on such an
 edge are compared as that one line: designed on either cell, it is right for both. An extra outer edge, a line neither
 cell has in the design, or a designed line that is not drawn is a delta; an undesigned line beside a cell that is no node
-of the design is `unverifiable`.
+of the design is `unverifiable`. So is every side of a cell in a table that is not a plain one (its display or its rows'
+changed, vertical writing, overlapping spans, a collapsed row, generated content between cells).
 
 ## Excluded by method; numbers are px
 

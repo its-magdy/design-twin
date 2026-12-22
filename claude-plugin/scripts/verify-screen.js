@@ -4623,7 +4623,7 @@ var idSuffix = (id) => {
 };
 var PAINT_TYPES = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "POLYGON", "LINE"]);
 function isSharedEdges(x) {
-  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && typeof n.line === "number" && n.line >= 0));
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true)));
 }
 
 // design-to-code/verify-expect.ts
@@ -6476,19 +6476,27 @@ function checkProperties(cx, n) {
   }
 }
 var matchedByOf = (n) => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matchedBy || void 0 : void 0);
-function sharedLine(cx, got, i, want, have, tol) {
-  const across = isSharedEdges(got.sharedEdges) ? got.sharedEdges[i] ?? [] : [];
+function sharedLine(cx, n, i, want, have, tol) {
+  const across = isSharedEdges(n.got.sharedEdges) ? n.got.sharedEdges[i] ?? [] : [];
   if (!across.length) return null;
   const ownRight = Math.abs(drawnStroke(want, false).want - have) <= tol;
+  const reports = (other) => {
+    const m = other?.borderWidths && other.drawnState === void 0 && n.measuredIn === "rest" ? cx.byId.get(String(other.nodeId)) : void 0;
+    const s = m ? m.styles || m : void 0;
+    return !!s && !isRing(s) && Array.isArray(s.borderWidths) && isSharedEdges(s.sharedEdges);
+  };
   let unknown = false;
-  for (const { dt, line } of across) {
+  for (const { dt, line, outer } of across) {
+    if (line === null) {
+      unknown = true;
+      continue;
+    }
     const other = dt === null ? void 0 : cx.specById.get(dt);
-    const states = other?.borderWidths !== void 0 || other?.borderWidth !== void 0;
     const theirs = other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
     const designed = drawnStroke(Math.max(want, theirs), false).want;
     if (Math.abs(designed - line) <= tol) continue;
-    if (ownRight && states && line >= have) continue;
-    if (!other && want === 0) {
+    if (ownRight && line >= have && reports(other)) continue;
+    if (!other && !outer && want === 0) {
       unknown = true;
       continue;
     }
@@ -6576,7 +6584,7 @@ var COMPARE = {
       cx.fieldsChecked++;
       const { want, note } = drawnStroke(ws[i] ?? 0, ring), h = four[i] ?? 0;
       const d = Math.abs(want - h);
-      const shared = ring ? null : sharedLine(cx, got, i, ws[i] ?? 0, h, s.tol ?? 0);
+      const shared = ring ? null : sharedLine(cx, n, i, ws[i] ?? 0, h, s.tol ?? 0);
       if (shared === "ok" || shared === null && d <= (s.tol ?? 0)) return;
       if (shared === "unknown") {
         cx.unverifiable.push({
@@ -6584,13 +6592,13 @@ var COMPARE = {
           name: spec.name,
           field: `${s.label} (${side})`,
           expected: want,
-          why: "a collapsed table draws a line between this cell and its neighbour, and that neighbour is no node of this design \u2014 whose line it is cannot be told: check it by eye"
+          why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, or the table is not a plain one): check it by eye"
         });
         return;
       }
       if (shared) {
         const off = Number(Math.abs(shared.want - shared.got).toFixed(3));
-        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: "the one line a collapsed table draws between this cell and its neighbour" });
+        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: "the one line a collapsed table shows on this edge of the cell" });
         return;
       }
       cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...note ? { note } : {} });

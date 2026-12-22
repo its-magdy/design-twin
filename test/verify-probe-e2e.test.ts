@@ -540,11 +540,12 @@ check("an inset `2px 0 0` shadow in the Tailwind stack is a left stroke → bord
   sidesOf("60:43") === "[0,0,0,2]" && styleOf(node(m12, "60:43"), "borderColor") === "rgb(10, 132, 255)");
 
 // ---- a collapsed table's shared edges, a turned icon, a word on another layer's element
-const g18Cells = ["11", "12", "13", "14", "21", "51", "52", "53", "54", "55", "56", "57", "58", "61", "62", "71", "72", "73", "74", "75", "76", "91", "92", "95"];
-// turned: 32–35, 37, 44, 45; upright (moved, scaled, turned twice, flipped in depth only): 31, 36, 38–43
+const g18Cells = ["11", "12", "13", "14", "21", "51", "52", "53", "54", "55", "56", "57", "58", "61", "62", "71", "72", "73", "74", "75", "76", "91", "92", "95", "a1", "a2", "b1", "b2", "c1", "c2", "d1", "d2", "e1", "e2", "f1", "f2", "g1"];
+// turned: 32–35, 37, 44, 45, 47; upright (moved, scaled, turned twice, flipped in depth, on a plain inline box): 31, 36, 38–43, 46, 48
 const g18Icons: Array<[string, string, string]> = [["31", "", ""], ["32", "transform:rotate(180deg)", ""], ["33", "rotate:180deg", ""], ["34", "", "transform:scaleY(-1)"], ["35", "scale:1 -1", ""],
   ["36", "transform:translateY(2px) scale(1.5)", ""], ["37", "transform:rotate3d(0,0,1,90deg) translateZ(1px)", ""], ["38", "rotate:180deg", "rotate:180deg"], ["39", "transform:rotate(180deg)", "rotate:180deg"], ["40", "scale:1 1 -1", ""],
-  ["41", "rotate:360deg", ""], ["42", "rotate:x 180deg", "scale:1 -1"], ["43", "scale:-1", "transform:rotate(180deg)"], ["44", "rotate:y 180deg", ""], ["45", "rotate:30deg", "transform:rotate(30deg)"]];
+  ["41", "rotate:360deg", ""], ["42", "rotate:x 180deg", "scale:1 -1"], ["43", "scale:-1", "transform:rotate(180deg)"], ["44", "rotate:y 180deg", ""], ["45", "rotate:30deg", "transform:rotate(30deg)"],
+  ["46", "", "display:inline;rotate:180deg"], ["47", "rotate:y 90deg", "transform-style:preserve-3d;rotate:y 90deg"], ["48", "rotate:x 60deg", "rotate:x 60deg"]];
 const g18Nodes: VerifySpec[] = [
   { nodeId: "80:1", name: "Crew Table", type: "FRAME" },
   ...g18Cells.map((n): VerifySpec => ({ nodeId: `80:${n}`, name: `Cell ${n}`, type: "FRAME", borderWidths: [1, 0, 0, 1], borderColor: "#46464fff", ...(n === "95" ? { drawnState: "hover" as const } : {}) })),
@@ -567,6 +568,13 @@ fs.writeFileSync(g18Html, `<!doctype html><style>body{margin:0}table{border-spac
 <table class="c"><tr>${td("61", 'style="border-right:1px solid"')}${td("62", 'style="border-left-style:hidden"')}</tr></table>
 <table class="c"><tfoot><tr>${td("76")}<td>f</td></tr></tfoot><thead><tr>${td("71")}${td("72")}</tr></thead><tbody><tr>${td("73", 'rowspan="2"')}${td("74")}</tr><tr style="display:none"><td>x</td></tr><tr>${td("75")}</tr></tbody></table>
 <table class="c"><tr>${td("91", 'colspan="2"')}</tr><tr>${td("92")}</tr></table>
+<table class="c"><tr>${td("a1", 'style="border-right:0"')}${td("a2", 'style="border-left:1px solid transparent"')}</tr></table>
+<table class="c"><tr>${td("b1", 'style="border-right:2px solid transparent"')}${td("b2")}</tr></table>
+<table class="c" style="display:block"><tbody><tr>${td("c1")}</tr></tbody><caption style="display:block">x</caption><tbody><tr>${td("c2")}</tr></tbody></table>
+<table class="c"><tbody style="display:contents"><tr>${td("d1")}${td("d2")}</tr></tbody></table>
+<table class="c"><tr><td>x</td>${td("e1", 'rowspan="2"')}</tr><tr>${td("e2", 'colspan="2"')}</tr></table>
+<table class="c"><tr>${td("f1", 'style="border-right:1px dotted"')}${td("f2", 'style="border-left:1px solid transparent"')}</tr></table>
+<style>#gen::before{content:"g"}</style><table class="c"><tr id="gen">${td("g1")}<td>y</td></tr></table>
 <table class="c" id="hv"><tr>${td("95")}<td>next</td></tr></table>
 ${g18Icons.map(([n, style, wrap]) => `<span style="display:inline-block;${wrap}"><svg data-dt-node="80:${n}" width="16" height="16" viewBox="0 0 16 16" style="${style}"><path d="M2 5L8 11L14 5" stroke="#000"/></svg></span>`).join("")}
 </div>`);
@@ -575,22 +583,25 @@ const r18 = await probe(["--expected", g18Exp, "--url", new URL(`file://${encode
 const m18 = read(b18);
 if (r18.status !== 0) console.log(r18.stderr);
 /** a cell's sharedEdges as `top|right|bottom|left`, each `<id>:<line>` (a bare `-` for an untagged neighbour) */
-const edgesText = (v: unknown): string => (Array.isArray(v) ? v.map((side: unknown) => (Array.isArray(side) ? side.map((n: unknown) => (isJsonObject(n) ? `${typeof n.dt === "string" ? n.dt.slice(3) : "-"}:${String(n.line)}` : "?")).join(",") : "?")).join("|") : String(v));
+const edgesText = (v: unknown): string => (Array.isArray(v) ? v.map((side: unknown) => (Array.isArray(side) ? side.map((n: unknown) => (isJsonObject(n) ? `${n.outer === true ? "outer" : typeof n.dt === "string" ? n.dt.slice(3) : "-"}:${String(n.line)}` : "?")).join(",") : "?")).join("|") : String(v));
+const ODD = "-:null|-:null|-:null|-:null";
 const edgesAre = (want: Record<string, string>): boolean => Object.entries(want).every(([n, w]) => { const g = edgesText(styleOf(node(m18, `80:${n}`), "sharedEdges")); if (g !== w) console.log(`    80:${n}: ${g} (want ${w})`); return g === w; });
 check("a collapsed table: each cell names the cell across each edge and the line there; the table's outer edges are empty", r18.status === 0 && edgesAre({ 11: "|12:1|13:1|", 12: "||13:1|11:1" }));
 check("…a spanning cell lists every cell on the edge, an untagged one too; the nested table's cell is not one of them", edgesAre({ 13: "11:1,12:1||-:1,14:1|" }));
 check("…separate borders share nothing; a cell whose design border is uniform reports none", edgesAre({ 21: "|||" }) && node(m18, "80:15") !== undefined && styleOf(node(m18, "80:15"), "sharedEdges") === undefined);
 check("…a turned table keeps each cell's own sides, a table scaled to nothing keeps its neighbours, a right-to-left one swaps left and right",
   edgesAre({ 51: "|52:1||", 52: "|||51:1", 55: "|56:1||", 56: "|||55:1", 53: "|||54:1", 54: "|53:1||" }));
-check("…a vertical table names no neighbour (every side unknown)", edgesAre({ 57: "-:1|-:1|-:1|-:1" }));
+check("…a vertical table names no neighbour (every side unknown)", edgesAre({ 57: ODD }));
+check("…nor does one that is not a plain table (display changed on it or its groups, cells that overlap, generated content in a row)", edgesAre({ c1: ODD, c2: ODD, d1: ODD, e1: ODD, e2: ODD, g1: ODD }));
+check("…a transparent border shows no line where it wins (wider, or the stronger style), and none is invented beside a missing one", edgesAre({ a1: "|a2:0||", a2: "|||a1:0", b1: "|b2:0||", f1: "|f2:0||" }));
 check("…`border-style: hidden` on one cell removes the line both share", edgesAre({ 61: "|62:0||", 62: "|||61:0" }));
 check("…header first and footer last whatever the source order, a rowspan, a row that is not shown", edgesAre({ 71: "|72:1|73:1|", 73: "71:1|74:1,75:1|76:1|", 74: "72:1||75:1|73:1", 75: "74:1||-:1|73:1", 76: "73:1|-:1||" }));
-check("…an edge partly beside an empty slot says so for that part", edgesAre({ 91: "||92:1,-:1|", 92: "91:1|||" }));
+check("…an edge partly beside an empty slot says so for that part", edgesAre({ 91: "||92:1,outer:1|", 92: "91:1|||" }));
 const hov18 = node(m18, "80:95")?.states?.hover, hov18Styles: unknown = isJsonObject(hov18) ? hov18.styles : undefined;
 check("…a table that stops collapsing under the pointer: the hovered cell shares nothing, the resting one does", edgesAre({ 95: "|-:1||" }) && edgesText(isJsonObject(hov18Styles) ? hov18Styles.sharedEdges : undefined) === "|||");
 const turnedIcons = g18Icons.map(([n]) => n).filter((n) => { const a = styleOf(node(m18, `80:${n}`), "assetIdentity"); return isJsonObject(a) && a.turned === true; });
 check(`a turned or mirrored icon says so (transform, rotate, scale, on its wrapper, in 3D); one moved, scaled, turned back again or flipped in depth does not (got ${turnedIcons.join(" ")})`,
-  JSON.stringify(turnedIcons) === JSON.stringify(["32", "33", "34", "35", "37", "44", "45"]));
+  JSON.stringify(turnedIcons) === JSON.stringify(["32", "33", "34", "35", "37", "44", "45", "47"]));
 check("a word only on an element tagged as another layer → notMeasured naming that element", node(m18, "80:80") === undefined
   && (m18?.notMeasured || []).some((n) => isJsonObject(n) && n.nodeId === "80:80" && typeof n.why === "string" && /only on an element tagged as another node \(data-dt-node="5:5"/.test(n.why)));
 

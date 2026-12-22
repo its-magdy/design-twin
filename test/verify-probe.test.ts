@@ -1014,6 +1014,16 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
   const hiddenFree = cand({ flags: { box: false, visible: false } });
   t("[text] …a visible claimed one is named even beside a hidden free copy", () =>
     /only on an element tagged as another node \(data-dt-node="5:5"/.test(whyOf(chooseMatch(total, pool([total], { tagged: [table, oldCell], text: { "14": { exact: [hiddenFree, oldCell], caseless: [oldCell] } } }, ["10:14", "10:20"]), { position: false }))));
+  const outside = cand({ taggedAncestors: ["10:40"] });
+  t("[text] …and beside a free copy outside the tagged ancestor; one claimed outside it is not this row's either", () =>
+    /only on an element tagged as another node \(data-dt-node="5:5"/.test(whyOf(chooseMatch(total, pool([total], { tagged: [table, oldCell], text: { "14": { exact: [outside, oldCell], caseless: [] } } }, ["10:14", "10:20"]), { position: false })))
+    && /is not inside data-dt-node="10:20"/.test(whyOf(chooseMatch(total, pool([total], { tagged: [table], text: { "14": { exact: [outside, cand({ dt: "5:6" })], caseless: [] } } }, ["10:14", "10:20"]), { position: false }))));
+  t("[edges] a neighbour matched by an alias or a drifted prefix is named by the expectation's id; any other tag stays", () => {
+    const styles: MeasuredStyles = { sharedEdges: [[{ dt: "old-b", line: 2 }], [{ dt: "I9:1;7:2", line: 1 }], [{ dt: "5:5", line: 1 }], [{ dt: null, line: 1 }]] };
+    const m = (nodeId: string, matchedBy: Match["matchedBy"], dt: string): Match => ({ nodeId, matchedBy, selector: "s", path: "p", cand: cand({ dt }) });
+    PM.nameEdges(styles, [m("10:30", "tag-alias", "old-b"), m("I10:16;7:2", "tag-shared-path", "I9:1;7:2"), m("10:31", "text", "5:5")]);
+    return JSON.stringify(styles.sharedEdges?.map((s) => s[0]?.dt)) === JSON.stringify(["10:30", "I10:16;7:2", "5:5", null]);
+  });
   const drift = spec({ nodeId: "I10:16;7:2", text: "Assign", x: 10 });
   const d1 = cand({ dt: "I9:1;7:2", rect: { x: 10, y: 0, w: 40, h: 16 } }), d2 = cand({ dt: "I9:2;7:2", rect: { x: 400, y: 0, w: 40, h: 16 } });
   t("[text] the same component node under a drifted instance prefix is still this node's (two of them: the spec's x picks)", () =>
