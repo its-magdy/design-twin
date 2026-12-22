@@ -380,9 +380,10 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       const s = getComputedStyle(e, p), v = (k: string): string => s.getPropertyValue(k).trim(), c = v("content");
       return c !== "" && c !== "none" && c !== "normal" && v("display") !== "none" && !/^(absolute|fixed)$/.test(v("position"));
     });
-    /** the shown children, or null when one is not a part a table has there */
+    /** the children in the table's flow (a caption hidden for sighted users is positioned out of it), or null when one of
+     *  them is not a part a table has there */
     const parts = (e: PageElement, allowed: RegExp): PageElement[] | null => {
-      const kids = Array.from(e.children).filter((c) => show(c) !== "none");
+      const kids = Array.from(e.children).filter((c) => show(c) !== "none" && !/^(absolute|fixed)$/.test(getComputedStyle(c).getPropertyValue("position").trim()));
       return generated(e) || kids.some((c) => !allowed.test(show(c))) ? null : kids;
     };
     if (!/^(inline-)?table$/.test(show(table))) return null;

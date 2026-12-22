@@ -304,7 +304,7 @@ function measureElements(input) {
       return c !== "" && c !== "none" && c !== "normal" && v("display") !== "none" && !/^(absolute|fixed)$/.test(v("position"));
     });
     const parts = (e, allowed) => {
-      const kids = Array.from(e.children).filter((c) => show(c) !== "none");
+      const kids = Array.from(e.children).filter((c) => show(c) !== "none" && !/^(absolute|fixed)$/.test(getComputedStyle(c).getPropertyValue("position").trim()));
       return generated(e) || kids.some((c) => !allowed.test(show(c))) ? null : kids;
     };
     if (!/^(inline-)?table$/.test(show(table))) return null;
