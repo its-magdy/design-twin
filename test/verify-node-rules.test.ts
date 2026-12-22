@@ -425,6 +425,30 @@ console.log("overfull padding sides, per-side strokes, dropped specs, mutation g
   const eHalf = expect1([{ type: "FRAME", id: "9:13", name: "Hairline", box: { w: 300, h: 40 }, fills: [{ type: "solid", color: "#ffffff" }], strokes: { colors: ["#e6e6e6"], weights: { bottom: 0.5 } } }]);
   safe("a 0.5px bottom side draws as a 1px CSS border: [0,0,1,0] passes", () => !deltaOn(compare(eHalf, measured([node("9:13", sideStyles([0, 0, 1, 0], { borderWidth: 1 }))])), "9:13", /border-width/));
 
+  // border-collapse: one line between two cells, reported by both (styles.sharedEdges)
+  const cellNode = (id: string, weights: Record<string, number>): NodeInput => ({ type: "FRAME", id, name: `Cell ${id}`, box: { w: 100, h: 40 }, fills: [{ type: "solid", color: "#ffffff" }], strokes: { colors: ["#e6e6e6"], weights, align: "inside" } });
+  const eC = expect1([cellNode("9:20", { top: 1, left: 1 }), cellNode("9:21", { top: 1, left: 1 }), cellNode("9:22", { top: 1 })]);
+  type Edge = { dt: string | null; width: number };
+  const cellM = (id: string, bw: number[], edges?: [Edge[], Edge[], Edge[], Edge[]], extra: MeasuredStyles = {}): MeasuredNode => node(id, { ...sideStyles(bw, { borderWidth: 1, width: 100, ...extra }), ...(edges ? { sharedEdges: edges } : {}) });
+  const sidesOff = (r: VerifyReportV2, id: string): string[] => r.deltas.filter((d) => d.nodeId === id && d.field.startsWith("border-width")).map((d) => d.field);
+  const cells = (edge: Edge[], bw = [1, 1, 1, 1]): VerifyReportV2 => compare(eC, measured([cellM("9:20", bw, [[], edge, [], []])]));
+  safe("a collapsed cell: the line on its right is the neighbour's left stroke in the design → no delta there; its outer bottom edge stays one", () =>
+    JSON.stringify(sidesOff(cells([{ dt: "9:21", width: 1 }]), "9:20")) === JSON.stringify(["border-width (bottom)"]));
+  safe("…without sharedEdges (separate borders): both sides are deltas", () => sidesOff(compare(eC, measured([cellM("9:20", [1, 1, 1, 1])])), "9:20").length === 2);
+  safe("…neither cell has that line in the design: still a delta", () => sidesOff(cells([{ dt: "9:22", width: 1 }]), "9:20").includes("border-width (right)"));
+  safe("…a line drawn thicker than either stroke: still a delta", () => sidesOff(cells([{ dt: "9:21", width: 3 }], [1, 3, 0, 1]), "9:20").includes("border-width (right)"));
+  safe("…two cells across the edge, one of them without the line in the design: a delta", () => sidesOff(cells([{ dt: "9:21", width: 1 }, { dt: "9:22", width: 1 }]), "9:20").includes("border-width (right)"));
+  safe("…beside a cell that is no node of the design: unverifiable, never a delta and never silent", () => {
+    const r = cells([{ dt: null, width: 1 }]), r2 = cells([{ dt: "5:5", width: 1 }]);
+    return [r, r2].every((x) => !sidesOff(x, "9:20").includes("border-width (right)") && x.unverifiable.some((u) => u.nodeId === "9:20" && u.field === "border-width (right)" && /collapsed table/.test(u.why)));
+  });
+  safe("…a designed left line drawn by the cell on its left (own width 0) → no delta; drawn by neither → a delta", () => {
+    const at = (w: number): string[] => sidesOff(compare(eC, measured([cellM("9:20", [1, 0, 0, 0], [[], [], [], [{ dt: "5:5", width: w }]])])), "9:20");
+    return !at(1).includes("border-width (left)") && at(0).includes("border-width (left)");
+  });
+  safe("…a ring ignores sharedEdges (it is the cell's own)", () => sidesOff(compare(eC, measured([cellM("9:20", [1, 1, 1, 1], [[], [{ dt: "9:21", width: 1 }], [], []], { strokeFrom: "box-shadow", strokeAlign: "inside" })])), "9:20").includes("border-width (right)"));
+  safe("…sharedEdges is a known key", () => cells([{ dt: "9:21", width: 1 }]).probe.unknownKeys.length === 0);
+
   // strokesInLayout: a hug box whose stroke the build draws as a ring (no layout space) measures 2×weight smaller
   const eL = expect1([{ type: "FRAME", id: "9:14", name: "Chip", box: { w: 82, h: 32 }, widthMode: "hug", fills: [{ type: "solid", color: "#ffffff" }], strokesInLayout: true, strokes: { colors: ["#e6e6e6"], weight: 1, align: "inside" } }]);
   safe("strokesInLayout is carried onto the spec", () => spec(eL, "9:14")?.strokesInLayout === true);

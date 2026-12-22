@@ -1349,8 +1349,40 @@ function measureElements(input) {
       if (mask && mask !== "none") return { v: null, why: "a mask-drawn icon with a transparent background", source: "background" };
       return { v: null, why: shapes.length ? "no SVG shape has a fill" : "no SVG shape, no background: nothing paints this node", source: "css" };
     };
+    const sharedEdges = () => {
+      const table = tag === "td" || tag === "th" ? el.closest("table") : null;
+      if (!table || getComputedStyle(table).getPropertyValue("border-collapse").trim() !== "collapse") return null;
+      const a = el.getBoundingClientRect();
+      const out = [[], [], [], []];
+      for (const c of Array.from(table.querySelectorAll("td, th"))) {
+        if (c === el || c.closest("table") !== table) continue;
+        const b = c.getBoundingClientRect();
+        if (b.width <= 0 || b.height <= 0) continue;
+        const acrossX = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5, acrossY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5;
+        const at2 = acrossX && Math.abs(b.bottom - a.top) <= 1 ? 0 : acrossY && Math.abs(b.left - a.right) <= 1 ? 1 : acrossX && Math.abs(b.top - a.bottom) <= 1 ? 2 : acrossY && Math.abs(b.right - a.left) <= 1 ? 3 : -1;
+        const side = out[at2], facing = ["bottom", "left", "top", "right"][at2];
+        if (!side || facing === void 0) continue;
+        side.push({ dt: c.getAttribute("data-dt-node"), width: px(getComputedStyle(c).getPropertyValue(`border-${facing}-width`)) ?? 0 });
+      }
+      return out;
+    };
+    const turned = (e) => {
+      for (let p = e; p; p = p.parentElement) {
+        const s = getComputedStyle(p), m = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
+        const n = m ? (m[2] ?? "").split(",").map(Number) : [];
+        const [xx = 1, xy2 = 0, yx = 0, yy = 1] = m && m[1] ? [n[0], n[1], n[4], n[5]] : n;
+        if (xx < 0 || yy < 0 || Math.abs(xy2) > 1e-3 || Math.abs(yx) > 1e-3) return true;
+        const rotate = s.getPropertyValue("rotate").trim();
+        if (rotate && rotate !== "none" && !/(^|\s)0deg$/.test(rotate)) return true;
+        if (/(^|\s)-/.test(s.getPropertyValue("scale").trim())) return true;
+      }
+      return false;
+    };
     const assetOf = () => {
-      const of = (e) => e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "" } : { from: "img", src: e.currentSrc || e.src || "" };
+      const of = (e) => {
+        const t = turned(e) ? { turned: true } : {};
+        return e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "", ...t } : { from: "img", src: e.currentSrc || e.src || "", ...t };
+      };
       if (tag === "img" || tag === "svg") return of(el);
       const inner = Array.from(el.querySelectorAll("img, svg")).filter((e) => !e.parentElement?.closest("svg"));
       const only = inner[0];
@@ -1429,6 +1461,10 @@ function measureElements(input) {
         case "borderWidths": {
           const st = drawnStroke();
           put2(k, st ? st.sides ?? [st.width, st.width, st.width, st.width] : sides2((s) => `border-${s}-width`), "");
+          if (item.sidesSpec && !st) {
+            const edges = sharedEdges();
+            if (edges !== null) styles.sharedEdges = edges;
+          }
           putStroke();
           break;
         }

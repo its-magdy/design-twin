@@ -476,8 +476,40 @@ function measureElements(input) {
       if (mask && mask !== "none") return { v: null, why: "a mask-drawn icon with a transparent background", source: "background" };
       return { v: null, why: shapes.length ? "no SVG shape has a fill" : "no SVG shape, no background: nothing paints this node", source: "css" };
     };
+    const sharedEdges = () => {
+      const table = tag === "td" || tag === "th" ? el.closest("table") : null;
+      if (!table || getComputedStyle(table).getPropertyValue("border-collapse").trim() !== "collapse") return null;
+      const a = el.getBoundingClientRect();
+      const out = [[], [], [], []];
+      for (const c of Array.from(table.querySelectorAll("td, th"))) {
+        if (c === el || c.closest("table") !== table) continue;
+        const b = c.getBoundingClientRect();
+        if (b.width <= 0 || b.height <= 0) continue;
+        const acrossX = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5, acrossY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5;
+        const at = acrossX && Math.abs(b.bottom - a.top) <= 1 ? 0 : acrossY && Math.abs(b.left - a.right) <= 1 ? 1 : acrossX && Math.abs(b.top - a.bottom) <= 1 ? 2 : acrossY && Math.abs(b.right - a.left) <= 1 ? 3 : -1;
+        const side = out[at], facing = ["bottom", "left", "top", "right"][at];
+        if (!side || facing === void 0) continue;
+        side.push({ dt: c.getAttribute("data-dt-node"), width: px(getComputedStyle(c).getPropertyValue(`border-${facing}-width`)) ?? 0 });
+      }
+      return out;
+    };
+    const turned = (e) => {
+      for (let p = e; p; p = p.parentElement) {
+        const s = getComputedStyle(p), m = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
+        const n = m ? (m[2] ?? "").split(",").map(Number) : [];
+        const [xx = 1, xy = 0, yx = 0, yy = 1] = m && m[1] ? [n[0], n[1], n[4], n[5]] : n;
+        if (xx < 0 || yy < 0 || Math.abs(xy) > 1e-3 || Math.abs(yx) > 1e-3) return true;
+        const rotate = s.getPropertyValue("rotate").trim();
+        if (rotate && rotate !== "none" && !/(^|\s)0deg$/.test(rotate)) return true;
+        if (/(^|\s)-/.test(s.getPropertyValue("scale").trim())) return true;
+      }
+      return false;
+    };
     const assetOf = () => {
-      const of = (e) => e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "" } : { from: "img", src: e.currentSrc || e.src || "" };
+      const of = (e) => {
+        const t = turned(e) ? { turned: true } : {};
+        return e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "", ...t } : { from: "img", src: e.currentSrc || e.src || "", ...t };
+      };
       if (tag === "img" || tag === "svg") return of(el);
       const inner = Array.from(el.querySelectorAll("img, svg")).filter((e) => !e.parentElement?.closest("svg"));
       const only = inner[0];
@@ -556,6 +588,10 @@ function measureElements(input) {
         case "borderWidths": {
           const st = drawnStroke();
           put(k, st ? st.sides ?? [st.width, st.width, st.width, st.width] : sides((s) => `border-${s}-width`), "");
+          if (item.sidesSpec && !st) {
+            const edges = sharedEdges();
+            if (edges !== null) styles.sharedEdges = edges;
+          }
           putStroke();
           break;
         }
@@ -1566,7 +1602,9 @@ function chooseMatch(spec, pool, opts) {
     const found = t.placeholder ? { exact: pool.collect.placeholders[t.text] || [], caseless: [] } : pool.collect.text[t.text] || { exact: [], caseless: [] };
     const nearestTagged = (spec.ancestorIds || []).find((a) => (pool.byTag.get(a) || []).some(tagVisible)) ?? null;
     const sharesAncestor = (c) => !t.placeholder && spec.type === "TEXT" && c.dt !== null && c.dt === nearestTagged && c.ownText === t.text;
-    const free = (c) => t.placeholder || c.dt === null || c.dt === id || !pool.expectedIds.has(c.dt) || sharesAncestor(c);
+    const sameNode = (dt) => (spec.aliases || []).includes(dt) || sfx !== null && idSuffix(dt) === sfx || (spec.ancestorIds || []).includes(dt);
+    const otherNode = (c) => !t.placeholder && c.dt !== null && c.dt !== id && !pool.expectedIds.has(c.dt) && !sameNode(c.dt);
+    const free = (c) => t.placeholder || c.dt === null || c.dt === id || sharesAncestor(c) || !pool.expectedIds.has(c.dt) && !otherNode(c);
     let all = found.exact.filter(free);
     let cands = all.filter((c) => textUsable(c, spec));
     if (!cands.length && found.caseless.length) {
@@ -1607,7 +1645,10 @@ function chooseMatch(spec, pool, opts) {
     } else if (all.length) {
       textWhy = `hidden: text '${t.text}' is only in ${all.length} element(s) a person cannot see (${hiddenWhy(all)}); tag the visible one with data-dt-node="${id}"`;
     } else {
-      textWhy = `no data-dt-node="${id}" and no visible element holds the text '${t.text}'; tag it`;
+      const claimed = (cs) => cs.filter((c) => otherNode(c) && textUsable(c, spec));
+      const exactOnes = claimed(found.exact), others = exactOnes.length ? exactOnes : claimed(found.caseless);
+      const [other] = others;
+      textWhy = other ? `text '${t.text}' is only on ${others.length === 1 ? "an element" : `${others.length} elements`} tagged as another node (data-dt-node="${other.dt}"${others.length > 1 ? ", \u2026" : ""}, not in this expectation); if that is this node's element, tag it with data-dt-node="${id}"` : `no data-dt-node="${id}" and no visible element holds the text '${t.text}'; tag it`;
     }
   }
   if (opts.position) {
@@ -1685,14 +1726,15 @@ async function identifyAssets(nodes, read2) {
   const settle2 = async (styles) => {
     const raw = styles?.assetIdentity;
     if (!styles || !raw) return;
+    const turned = raw.turned === true ? { turned: true } : {};
     if (raw.from === "svg") {
       const id = svgIdentity(String(raw.markup ?? ""));
-      styles.assetIdentity = { from: "svg", ...id !== null ? { id } : { why: NO_DRAWING } };
+      styles.assetIdentity = { from: "svg", ...id !== null ? { id } : { why: NO_DRAWING }, ...turned };
       return;
     }
     if (raw.from !== "img") return;
     const src = String(raw.src ?? "");
-    styles.assetIdentity = { from: "img", src: src.startsWith("data:") ? `${src.split(",")[0]},\u2026` : src, ...await fileOf(src) };
+    styles.assetIdentity = { from: "img", src: src.startsWith("data:") ? `${src.split(",")[0]},\u2026` : src, ...await fileOf(src), ...turned };
   };
   await Promise.all([...nodes].flatMap((n) => [settle2(n.styles), ...Object.values(n.states ?? {}).map((st) => {
     const bag = "styles" in st ? st.styles : st;
@@ -1718,6 +1760,8 @@ function shapeNode(spec, match, raw, keys) {
   if (isPaintedBy(pb)) styles.paintedBy = pb;
   const tt = raw.styles.textTransform;
   if (typeof tt === "string" && tt !== "") styles.textTransform = tt;
+  const edges = raw.styles.sharedEdges;
+  if (isSharedEdges(edges)) styles.sharedEdges = edges;
   return {
     nodeId: spec.nodeId,
     matchedBy: match.matchedBy,
@@ -1733,6 +1777,9 @@ function shapeNode(spec, match, raw, keys) {
 }
 function isPaintedBy(x) {
   return typeof x === "object" && x !== null && "backgroundColor" in x && typeof x.backgroundColor === "string" && "via" in x && (x.via === "ancestor" || x.via === "child") && "tag" in x && typeof x.tag === "string" && "depth" in x && typeof x.depth === "number" && (!("dt" in x) || typeof x.dt === "string");
+}
+function isSharedEdges(x) {
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "width" in n && typeof n.width === "number"));
 }
 function census(nodes, notMeasured) {
   const c = { tag: 0, sharedPath: 0, tagAlias: 0, text: 0, textOrdinal: 0, position: 0, frame: 0, notMeasured: notMeasured.length };
@@ -7986,7 +8033,8 @@ async function pass(page, log, o) {
       isPlaceholder: spec.placeholder === true,
       sharesWith: m.sharesWith ?? null,
       ...typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {},
-      ...spec.assetIdentity ? { assetSpec: true } : {}
+      ...spec.assetIdentity ? { assetSpec: true } : {},
+      ...spec.borderWidths ? { sidesSpec: true } : {}
     });
     const frameOf = (spec) => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec) => {

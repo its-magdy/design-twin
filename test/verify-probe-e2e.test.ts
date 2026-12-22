@@ -539,6 +539,40 @@ check("an inset `0 -1px 0` shadow is a bottom stroke → borderWidths [0,0,1,0],
 check("an inset `2px 0 0` shadow in the Tailwind stack is a left stroke → borderWidths [0,0,0,2], its colour",
   sidesOf("60:43") === "[0,0,0,2]" && styleOf(node(m12, "60:43"), "borderColor") === "rgb(10, 132, 255)");
 
+// ---- a collapsed table's shared edges, a turned icon, a word on another layer's element
+const g18Nodes: VerifySpec[] = [
+  { nodeId: "80:1", name: "Crew Table", type: "FRAME" },
+  ...["80:11", "80:12", "80:13", "80:14", "80:21"].map((nodeId): VerifySpec => ({ nodeId, name: `Cell ${nodeId}`, type: "FRAME", borderWidths: [1, 0, 0, 1], borderColor: "#46464fff" })),
+  { nodeId: "80:15", name: "Uniform Cell", type: "FRAME", borderWidth: 1 },
+  ...["80:31", "80:32", "80:33", "80:34", "80:35", "80:36", "80:37"].map((nodeId): VerifySpec => ({ nodeId, name: `Icon ${nodeId}`, type: "INSTANCE", asset: true, assetIdentity: { files: ["assets/up.svg"], ids: ["s:none"] } })),
+  { nodeId: "80:40", name: "New Total", type: "TEXT", text: "14", x: 300 },
+];
+const g18Exp = path.join(tmp, "Crew_Table__80_1.expected.json");
+fs.writeFileSync(g18Exp, JSON.stringify({ frame: { nodeId: "80:1", name: "Crew Table", w: 600, h: 400 }, nodes: g18Nodes }));
+const g18Icon = (id: string, style: string, wrap = ""): string => `<span style="display:inline-block;${wrap}"><svg data-dt-node="${id}" width="16" height="16" viewBox="0 0 16 16" style="${style}"><path d="M2 5L8 11L14 5" stroke="#000"/></svg></span>`;
+const g18Html = path.join(tmp, "crew-table.html");
+fs.writeFileSync(g18Html, `<!doctype html><style>body{margin:0}table{border-spacing:0}td{border:1px solid #46464f;width:80px;height:30px;padding:0}.c{border-collapse:collapse}</style>
+<div data-dt-node="80:1" style="width:600px;height:400px">
+<table class="c"><tr><td data-dt-node="80:11">a</td><td data-dt-node="80:12">b</td></tr><tr><td data-dt-node="80:13" colspan="2">c <table class="c"><tr><td data-dt-node="80:15">n</td></tr></table></td></tr><tr><td>u</td><td data-dt-node="80:14">d</td></tr></table>
+<table><tr><td data-dt-node="80:21">s</td><td data-dt-node="5:5">14</td></tr></table>
+${g18Icon("80:31", "")}${g18Icon("80:32", "transform:rotate(180deg)")}${g18Icon("80:33", "rotate:180deg")}${g18Icon("80:34", "", "transform:scaleY(-1)")}${g18Icon("80:35", "scale:1 -1")}${g18Icon("80:36", "transform:translateY(2px) scale(1.5)")}${g18Icon("80:37", "transform:rotate3d(0,0,1,90deg) translateZ(1px)")}
+</div>`);
+const b18 = path.join(tmp, "run18", "Crew_Table__80_1");
+const r18 = await probe(["--expected", g18Exp, "--url", new URL(`file://${encodeURI(g18Html)}`).href, "--out", outOf(b18), "--project", ROOT]);
+const m18 = read(b18);
+if (r18.status !== 0) console.log(r18.stderr);
+const edgesOf = (id: string): string => JSON.stringify(styleOf(node(m18, id), "sharedEdges"));
+check("a collapsed table: each cell names the cells across its edges [top,right,bottom,left] and their width there; the outer edges are empty",
+  r18.status === 0 && edgesOf("80:11") === '[[],[{"dt":"80:12","width":1}],[{"dt":"80:13","width":1}],[]]' && edgesOf("80:12") === '[[],[],[{"dt":"80:13","width":1}],[{"dt":"80:11","width":1}]]');
+check("…a spanning cell lists every cell on the edge, an untagged one as null; the nested table's cell is not one of them",
+  edgesOf("80:13") === '[[{"dt":"80:11","width":1},{"dt":"80:12","width":1}],[],[{"dt":null,"width":1},{"dt":"80:14","width":1}],[]]');
+check("…a table with separate borders, and a cell whose design border is uniform, report none", edgesOf("80:21") === undefined && node(m18, "80:21") !== undefined && edgesOf("80:15") === undefined && node(m18, "80:15") !== undefined);
+const turnedOf = (id: string): unknown => { const a = styleOf(node(m18, id), "assetIdentity"); return isJsonObject(a) ? a.turned : "no identity"; };
+check("a rotated or flipped icon says so (transform, rotate, scale, on its wrapper, in 3D); an upright, moved or scaled one does not",
+  ["80:32", "80:33", "80:34", "80:35", "80:37"].every((id) => turnedOf(id) === true) && ["80:31", "80:36"].every((id) => turnedOf(id) === undefined));
+check("a word only on an element tagged as another layer → notMeasured naming that element", node(m18, "80:40") === undefined
+  && (m18?.notMeasured || []).some((n) => isJsonObject(n) && n.nodeId === "80:40" && typeof n.why === "string" && /only on an element tagged as another node \(data-dt-node="5:5"/.test(n.why)));
+
 // ---- whose drawn state is hovered and who paints, text-transform, --browser-path
 // The expectation is written here (drawnStateFrom: the node whose state a spec inherits, as --expect writes it).
 const g17Nodes: VerifySpec[] = [

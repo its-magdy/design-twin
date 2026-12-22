@@ -83,6 +83,10 @@ console.log("the comparison:");
   const other = run({ assetIdentity: { from: "img", src: "/b.png", id: "b:other" } });
   const d = fields(other)[0];
   check("another exported file: one high delta naming both", fields(other).length === 1 && d?.severity === "high" && d.expected === "assets/pic.png" && d.actual === "assets/x.png" && other.coverage.assetIdentity?.wrong === 1);
+  const turned = run({ assetIdentity: { from: "img", src: "/b.png", id: "b:other", turned: true } });
+  check("another exported file turned by CSS: unverified naming it, never a delta, not counted as checked", fields(turned).length === 0 && un(turned).length === 1 && /draws assets\/x\.png .*rotation or flip/.test(un(turned)[0]?.why ?? "")
+    && turned.coverage.assetIdentity?.unverified === 1 && turned.coverage.assetIdentity.wrong === 0 && turned.coverage.fieldsChecked === other.coverage.fieldsChecked - 1);
+  check("the expected file turned by CSS stays verified", run({ assetIdentity: { from: "img", src: "/a.png", id: "b:right", turned: true } }).coverage.assetIdentity?.verified === 1);
   const unknown = run({ assetIdentity: { from: "img", src: "/c.webp", id: "b:elsewhere" } });
   check("content the export does not hold: unverified, never a delta", fields(unknown).length === 0 && un(unknown).length === 1 && unknown.coverage.assetIdentity?.unverified === 1);
   const css = run({ assetIdentity: { from: "css", why: "a CSS background" } });

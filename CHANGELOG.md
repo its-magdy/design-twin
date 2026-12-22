@@ -9,6 +9,18 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Fixed
+
+- The verify step raises fewer false alarms:
+  - A layer with no tag of its own is no longer measured on an element tagged as another layer just because the words
+    match (a redesigned table read against the old one's cells). It is listed as not measured, and the reason names
+    that element.
+  - In a table with `border-collapse: collapse`, the one line two cells share is compared as one line, whichever cell the
+    design gave it to. A line neither cell has in the design, or a wrong outer edge, is still a finding. Beside a cell
+    that is not in the design, it is listed as unverifiable.
+  - An icon drawn from another exported file but turned by a CSS rotation or flip (a down arrow used as the up arrow) is
+    listed as unverifiable, to check by eye, instead of a wrong icon.
+
 ## [0.3.1] - 2026-12-22
 
 ### Fixed

@@ -14,7 +14,8 @@
 //                       component, found by name path in a sibling screen's export at --expect) — still a tag;
 //                       two such elements → not measured. Lower confidence than a tag: compare caps it.
 //   3. text             the innermost visible owner of the spec's exact text (then case-insensitive), scoped
-//                       to a tagged ancestor, tie-broken by the spec's x (≥ 8px clearer), then
+//                       to a tagged ancestor, tie-broken by the spec's x (≥ 8px clearer) — never an element whose own
+//                       tag names another node, one this expectation does not know included — then
 //      text-ordinal     k specs sharing the text and exactly k visible owners → paired in document order
 //   4. position         (--position only) the innermost element at the spec's frame-relative box, ±2px
 //   5. otherwise        not measured, with the reason ("tag it")
@@ -26,7 +27,7 @@ import { assetIdentity, svgIdentity } from "./content-hash.ts";
 import { getOrInit } from "./map-util.ts";
 import type { Candidate, CollectOutput, MeasureResult, Rect, SizedCandidate } from "./probe-page.ts";
 import { isJsonObject } from "./types.ts";
-import type { MeasuredNode, MeasuredStyles, PaintedBy, ProbeFrame, VerifySpec } from "./types.ts";
+import type { MeasuredNode, MeasuredStyles, PaintedBy, ProbeFrame, SharedEdges, VerifySpec } from "./types.ts";
 
 export type MatchedBy = "tag" | "tag-shared-path" | "tag-alias" | "text" | "text-ordinal" | "position" | "frame";
 /** Every matchedBy the shipped probe writes, in rule order — the canonical list (compare's caps, the visual-verifier doc). */
@@ -212,7 +213,12 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
     // data-dt-node=X>Filter</button>`) may share X's element — only when that element's own text IS this text.
     const nearestTagged = (spec.ancestorIds || []).find((a) => (pool.byTag.get(a) || []).some(tagVisible)) ?? null;
     const sharesAncestor = (c: Candidate): boolean => !t.placeholder && spec.type === "TEXT" && c.dt !== null && c.dt === nearestTagged && c.ownText === t.text;
-    const free = (c: Candidate): boolean => t.placeholder || c.dt === null || c.dt === id || !pool.expectedIds.has(c.dt) || sharesAncestor(c);
+    // An id this expectation does not name is another node's too (a layer the design no longer has, another screen's), and
+    // its copy matching is a coincidence — unless it is this node under another id: its alias, or the same
+    // component-internal node (a drifted instance prefix). An ancestor's id is this design's, spec or not (the scoping below).
+    const sameNode = (dt: string): boolean => (spec.aliases || []).includes(dt) || (sfx !== null && idSuffix(dt) === sfx) || (spec.ancestorIds || []).includes(dt);
+    const otherNode = (c: Candidate): boolean => !t.placeholder && c.dt !== null && c.dt !== id && !pool.expectedIds.has(c.dt) && !sameNode(c.dt);
+    const free = (c: Candidate): boolean => t.placeholder || c.dt === null || c.dt === id || sharesAncestor(c) || (!pool.expectedIds.has(c.dt) && !otherNode(c));
     let all = found.exact.filter(free);
     let cands = all.filter((c) => textUsable(c, spec));
     if (!cands.length && found.caseless.length) { all = found.caseless.filter(free); cands = all.filter((c) => textUsable(c, spec)); }
@@ -257,7 +263,11 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
     } else if (all.length) {
       textWhy = `hidden: text '${t.text}' is only in ${all.length} element(s) a person cannot see (${hiddenWhy(all)}); tag the visible one with data-dt-node="${id}"`;
     } else {
-      textWhy = `no data-dt-node="${id}" and no visible element holds the text '${t.text}'; tag it`;
+      const claimed = (cs: Candidate[]): Candidate[] => cs.filter((c) => otherNode(c) && textUsable(c, spec));
+      const exactOnes = claimed(found.exact), others = exactOnes.length ? exactOnes : claimed(found.caseless);
+      const [other] = others;
+      textWhy = other ? `text '${t.text}' is only on ${others.length === 1 ? "an element" : `${others.length} elements`} tagged as another node (data-dt-node="${other.dt}"${others.length > 1 ? ", …" : ""}, not in this expectation); if that is this node's element, tag it with data-dt-node="${id}"`
+        : `no data-dt-node="${id}" and no visible element holds the text '${t.text}'; tag it`;
     }
   }
 
@@ -366,10 +376,11 @@ export async function identifyAssets(nodes: Iterable<MeasuredNode>, read: (url: 
   const settle = async (styles: MeasuredStyles | undefined): Promise<void> => {
     const raw = styles?.assetIdentity;
     if (!styles || !raw) return;
-    if (raw.from === "svg") { const id = svgIdentity(String(raw.markup ?? "")); styles.assetIdentity = { from: "svg", ...(id !== null ? { id } : { why: NO_DRAWING }) }; return; }
+    const turned = raw.turned === true ? { turned: true as const } : {};
+    if (raw.from === "svg") { const id = svgIdentity(String(raw.markup ?? "")); styles.assetIdentity = { from: "svg", ...(id !== null ? { id } : { why: NO_DRAWING }), ...turned }; return; }
     if (raw.from !== "img") return;
     const src = String(raw.src ?? "");
-    styles.assetIdentity = { from: "img", src: src.startsWith("data:") ? `${src.split(",")[0]},…` : src, ...(await fileOf(src)) };
+    styles.assetIdentity = { from: "img", src: src.startsWith("data:") ? `${src.split(",")[0]},…` : src, ...(await fileOf(src)), ...turned };
   };
   await Promise.all([...nodes].flatMap((n) => [settle(n.styles), ...Object.values(n.states ?? {}).map((st) => { const bag = "styles" in st ? st.styles : st; return settle(isJsonObject(bag) ? bag : undefined); })]));
 }
@@ -395,6 +406,8 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
   if (isPaintedBy(pb)) styles.paintedBy = pb;
   const tt = raw.styles.textTransform;
   if (typeof tt === "string" && tt !== "") styles.textTransform = tt;
+  const edges = raw.styles.sharedEdges;
+  if (isSharedEdges(edges)) styles.sharedEdges = edges;
   return {
     nodeId: spec.nodeId,
     matchedBy: match.matchedBy,
@@ -414,6 +427,12 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
 export function isPaintedBy(x: unknown): x is PaintedBy {
   return typeof x === "object" && x !== null && "backgroundColor" in x && typeof x.backgroundColor === "string" && "via" in x && (x.via === "ancestor" || x.via === "child")
     && "tag" in x && typeof x.tag === "string" && "depth" in x && typeof x.depth === "number" && (!("dt" in x) || typeof x.dt === "string");
+}
+
+/** probe-page's styles.sharedEdges: four sides, each a list of `{dt, width}`. */
+export function isSharedEdges(x: unknown): x is SharedEdges {
+  return Array.isArray(x) && x.length === 4 && x.every((side: unknown) => Array.isArray(side) && side.every((n: unknown) =>
+    typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "width" in n && typeof n.width === "number"));
 }
 
 /** The matching-strategy census written to measured.matchedByCensus. */

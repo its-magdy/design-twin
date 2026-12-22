@@ -85,7 +85,9 @@ its untagged sets are listed under `untaggedInstanceSetsInShell`. The split neve
 
 **Foreign tags are informational.** `data-dt-node` values on the page that name no node of this expectation — a
 stale id prefix, another screen's id, an alias — are listed in `probe.foreignTags` (classified prefix drift / alias
-/ unknown). They never change the verdict; a stale prefix is worth retagging.
+/ unknown). They never change the verdict; a stale prefix is worth retagging. A layer with no tag of its own is never
+measured by its text on an element tagged with such an id (unless that id is its alias or the same node under a drifted
+prefix): it is not measured, and the reason names the element, so tag it if it is this layer's.
 
 ## How a node was matched caps its severity
 
@@ -152,7 +154,8 @@ drawing (shape geometry, stroke width, transforms and any embedded image — not
 counts `verified`, `wrong` and `unverified`.
 
 - The expected file, an image fill's source file, or a re-export of the same drawing (Figma's noise): verified.
-- Another file of this export (its `assets/`, other screens' too): a high `asset identity` delta naming both files.
+- Another file of this export (its `assets/`, other screens' too): a high `asset identity` delta naming both files —
+  unless a CSS rotation or flip turns it (a down arrow drawn as the up arrow): then `unverifiable`, compare it by eye.
 - Anything else is `unverifiable`, never passed and never failed, with its reason: a re-encoded or optimised image, an SVG
   rewritten by an optimiser, a `<use>` sprite, a CSS background or mask, an image whose bytes cannot be read back, a native
   or hand-written measurement. A placeholder image from elsewhere lands here too — read these rows.
@@ -175,6 +178,11 @@ id, or tag the cells.
 outline at offset 0 / −width / −width/2 (a centre stroke) is read as the border (`strokeFrom` says which, `strokeAlign` which side). A real border
 width is compared against the design width as CSS draws it (Chromium floors a border to whole pixels, minimum 1px),
 a ring's against the designed width; tolerance 0.5px either way, so a 1px design built with no stroke is a delta.
+
+**A collapsed table shares its lines.** With `border-collapse: collapse` two neighbouring cells draw one line, and both
+report it (`sharedEdges` names the cells across each side). Per-side border widths on such an edge are compared as that
+one line: designed on either cell, it is right for both. An outer edge, or a line neither cell has in the design, is a
+delta; a line beside a cell that is no node of the design is `unverifiable`.
 
 ## Excluded by method; numbers are px
 
