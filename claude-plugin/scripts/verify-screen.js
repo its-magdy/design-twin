@@ -1024,6 +1024,14 @@ import path8 from "node:path";
 function safe(id) {
   return String(id).replace(/[^a-zA-Z0-9]/g, "_");
 }
+var MAX_NAME = 180;
+function fitName(name, reserved = 0) {
+  return name.slice(0, Math.max(1, MAX_NAME - reserved));
+}
+function nodeStem(name, id) {
+  const tail = "__" + safe(id);
+  return fitName(safe(name), tail.length) + tail;
+}
 var SAFE_NODE_ID_RE = /^(?:\d+_\d+|I\d+_\d+(?:_\d+_\d+)+)$/;
 function nodeIdFromSafe(safeId) {
   if (!SAFE_NODE_ID_RE.test(safeId)) return null;
@@ -1035,7 +1043,7 @@ function nodeIdFromStem(stem) {
   return i < 0 ? null : nodeIdFromSafe(s.slice(i + 2));
 }
 function screenStem(name, id) {
-  return safe(name || "layer") + "__" + safe(id);
+  return nodeStem(name || "layer", id);
 }
 var isObjectLike = (x) => !!x && typeof x === "object";
 var samePage = (l, entry) => !!entry.pageId && l.pageId === entry.pageId && (l.page ?? null) === (entry.page ?? null);

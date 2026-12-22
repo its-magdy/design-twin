@@ -36,8 +36,17 @@
   function safe(id) {
     return String(id).replace(/[^a-zA-Z0-9]/g, "_");
   }
+  var MAX_NAME = 180;
+  function fitName(name, reserved = 0) {
+    return name.slice(0, Math.max(1, MAX_NAME - reserved));
+  }
+  function nodeStem(name, id) {
+    const tail = "__" + safe(id);
+    return fitName(safe(name), tail.length) + tail;
+  }
+  var pageDirName = (page) => fitName(safe(page));
   function screenStem(name, id) {
-    return safe(name || "layer") + "__" + safe(id);
+    return nodeStem(name || "layer", id);
   }
   var shown = (c) => !!c && typeof c === "object" && !c.hidden;
   function firstByName(node, name) {
@@ -113,7 +122,7 @@
     const layerFiles = [];
     const usedDirs = /* @__PURE__ */ new Set();
     const uniqueDir = (name) => {
-      const base2 = safe(name) || "page";
+      const base2 = pageDirName(name) || "page";
       if (!usedDirs.has(base2)) {
         usedDirs.add(base2);
         return base2;
@@ -307,7 +316,7 @@
     const hygiene = Array.isArray(d.hygiene) ? d.hygiene : [];
     const usedNames = /* @__PURE__ */ new Set();
     const uniqueDetailName = (name, id) => {
-      const base2 = safe(name || "component") + "__" + safe(id);
+      const base2 = nodeStem(name || "component", id);
       if (!usedNames.has(base2)) {
         usedNames.add(base2);
         return base2;
@@ -4656,7 +4665,7 @@
     if (a.kind === "source") return safe(a.id);
     const last3 = String(a.name || "").split("/").pop() || "";
     const cleaned = assetSafe(last3.trim()).replace(/^[-_]+|[-_]+$/g, "");
-    return cleaned || safe(a.id);
+    return fitName(cleaned) || safe(a.id);
   }
   function register(a) {
     const fmt = safe(a.format);

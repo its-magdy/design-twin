@@ -125,7 +125,7 @@ Full reference:
                                            # --children (peek only) and --screenshot (PNG only) this
                                            # walks the subtree and exports its assets, same as a
                                            # --page pull would for that subtree. The CLI twin of the
-                                           # MCP figma_export_url tool.
+                                           # MCP figma_export_url tool. One node per command.
   dtwin [outDir] --design-system    # ONLY tokens/styles/components/hygiene — no page
                                                   # walk, no assets (the cheap "just the design
                                                   # system" pull). Each catalogued component/variant
@@ -308,6 +308,14 @@ function takeValues(args: string[], flag: string, missingMsg: string, consumedId
   return out;
 }
 
+// The value of a flag that takes ONE. A second, different value used to be dropped in silence: `--node A --node B`
+// pulled A alone and said nothing. The same value twice asks for one thing, so it passes.
+function oneValue(flag: string, taken: string[]): string | undefined {
+  const distinct = [...new Set(taken)];
+  if (distinct.length > 1) throw new UsageError(`${flag} takes one value, got ${distinct.length} (${distinct.map((v) => `'${v}'`).join(", ")}) — pass only one; for several, run the command once for each.`);
+  return distinct[0];
+}
+
 // Every flag there is (cli-commands.ts: the commands', then the modifiers'): what the unknown-flag check
 // knows, in the order its did-you-mean breaks a tie in. VALUE_FLAGS are the ones that also take `--flag=value`.
 const KNOWN_FLAGS: string[] = [
@@ -360,11 +368,12 @@ function readArgs(args: string[]) {
   for (const f of VALUE_READ_ORDER) {
     const row = COMMAND_ROWS.find((r) => r.flag === f);
     if (row?.value) {
-      const taken = takeValues(args, f, row.value.missing, consumedIdx);
-      const v = (row.value.many ? taken : taken.slice(0, 1)).map((x) => (row.value?.nodeId ? toNodeId(x) : x));
+      const taken = takeValues(args, f, row.value.missing, consumedIdx).map((x) => (row.value?.nodeId ? toNodeId(x) : x));
+      const one = row.value.many ? undefined : oneValue(f, taken);
+      const v = one === undefined ? taken : [one];
       if (v.length) values.set(row.id, v);
     } else if (isValueModifier(f)) {
-      const v = takeValues(args, f, MISSING[f], consumedIdx)[0];
+      const v = oneValue(f, takeValues(args, f, MISSING[f], consumedIdx));
       if (v === undefined) continue;
       modifier.set(f, v);
       if (f === "--since") {

@@ -30,7 +30,7 @@ import type {
   HygieneDoc, LibrariesIndex, LibrariesIndexRow, LibraryManifest, PageIndex, PagesRootIndex, ScreenExport, StylesDoc,
   TokensDoc, Asset,
 } from "../bridge/src/doc-types.ts";
-import { STYLE_KINDS } from "../bridge/src/design-system-layout.ts";
+import { STYLE_KINDS, buildDesignSystemLayout } from "../bridge/src/design-system-layout.ts";
 import type { ComponentsEntry } from "../bridge/src/seed-components.ts";
 import { writePages } from "../bridge/src/write-out.ts";
 import type { AssetIndexEntry } from "../bridge/src/write-out.ts";
@@ -1860,6 +1860,18 @@ void (async () => {
     rootIndex.layers.map((l) => l.name).sort().join("|") === "A|B|C" &&
     rootIndex.layers.every((l) => l.id && l.file) &&
     JSON.stringify(rootIndex.layers).indexOf("\"children\"") === -1);
+  ok("[page-dirs] a layer and two pages with 300-character names are written, each page in its own directory, names whole in the index", (() => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "figma-long-"));
+    const long = "L".repeat(300);
+    writePages(dir, { exportedAt: "t", index: [{ name: long, id: "1:1" }, { name: long, id: "2:2" }], layers: [
+      { name: long, id: "1:1", page: long + "A", pageId: "0:1", tree: node({ type: "FRAME", id: "1:1", name: long }) },
+      { name: long, id: "2:2", page: long + "B", pageId: "0:2", tree: node({ type: "FRAME", id: "2:2", name: long }) },
+    ] });
+    const idx = readJson<PagesRootIndex>(dir, "pages", "index.json");
+    const good = new Set(idx.pageDirs.map((p) => p.dir)).size === 2 && idx.layers?.length === 2 && idx.layers.every((l) => l.name === long && fs.existsSync(path.join(dir, l.file)));
+    fs.rmSync(dir, { recursive: true, force: true });
+    return good;
+  })());
   ok("[page-dirs] pages/ exists even for a zero-layer run", (() => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), "figma-empty-"));
     writePages(empty, { exportedAt: "t", index: [], layers: [] });
@@ -2241,6 +2253,12 @@ void (async () => {
     (() => { const d = JSON.parse(fs.readFileSync(path.join(wdir, "design", "design-system", "components", "Badge__2_9.json"), "utf8")) as ComponentDetailFile;
       return d.setId === "2:9" && d.setKey === "k3" && d.name === "Badge" && d.variants?.length === 2 &&
         d.variants?.[0]?.node?.type === "COMPONENT" && d.exportedAt === "2026-08-12T00:00:00.000Z"; })());
+  ok("[component-split] a component with a 300-character name gets a detail file a disk can hold, its id whole", (() => {
+    const name = "C".repeat(300);
+    const built = buildDesignSystemLayout({ components: [{ type: "COMPONENT", name, id: "7:8", key: "klong", node: node({ type: "COMPONENT", id: "7:8", name }) }] }, "/");
+    const f = built.files.find((x) => x.path.includes("/components/"));
+    return !!f && f.path.endsWith("__7_8.json") && path.basename(f.path).length <= 190;
+  })());
   ok("[component-split] design-system.json's manifest points at the components/ dir when one was written",
     (JSON.parse(fs.readFileSync(path.join(wdir, "design", "design-system.json"), "utf8")) as DesignSystemManifest).files.componentsDir === "design-system/components");
   // …and OMITS the key when it was not. A pointer that resolves to nothing is worse than an absent

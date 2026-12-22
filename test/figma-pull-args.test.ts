@@ -50,6 +50,18 @@ check("--changes alone has no cursor", readArgs(["--changes"]).since === undefin
   check("with no positional, userOutDir is undefined (the flag value 7 is not it)", t.userOutDir === undefined && t.listTimeoutMs === 7000);
 }
 
+console.log("\nfigma-pull args — a flag that takes one value refuses a second, different one:");
+{
+  const node = usageError(() => readArgs(["--node", "1:2", "--node=3:4"]));
+  check("--node twice names the flag and both values", node === "--node takes one value, got 2 ('1:2', '3:4') — pass only one; for several, run the command once for each.");
+  // Every value-taking flag but --page, from the table: a new one is covered by being there. --scale and --since need the command they modify.
+  const beside: Record<string, string[]> = { "--scale": ["--screenshot", "9:9"], "--since": ["--changes"] };
+  const single = VALUE_READ_ORDER.filter((f) => f !== "--page");
+  const quiet = single.filter((f) => !(usageError(() => readArgs([...(beside[f] ?? []), f, "1", f, "2"])) ?? "").startsWith(`${f} takes one value, got 2 ('1', '2')`));
+  check(`every one of the ${single.length} single-value flags refuses it (silent: ${quiet.join(", ") || "none"})`, single.length > 5 && quiet.length === 0);
+  check("the same value twice is one request, compared after a node id is normalised", readArgs(["--node", "1:2", "--node", "1-2"]).nodeId === "1:2" && readArgs(["--timeout", "5", "--timeout=5"]).timeoutOverrideMs === 5000);
+}
+
 console.log("\nfigma-pull args — the outDir trap is a warning, returned not printed:");
 {
   const real = console.error;

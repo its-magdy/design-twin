@@ -474,7 +474,8 @@ A REAL export scoped to exactly one node — the CLI twin of the MCP `figma_expo
 link and ask about it," see below). It runs the full `serialize()` walk (the plugin's node-to-JSON tree walk) on that node's subtree and
 exports the assets found inside it, exactly as a `--page` pull would for that subtree, just rooted
 lower. Accepts a bare id, dash form, percent-encoded id, a nested-instance path, or a whole figma.com
-URL — the same lenient parsing `--children`/`--screenshot` use.
+URL — the same lenient parsing `--children`/`--screenshot` use. One node per command: a second, different
+`--node` is refused (so is a repeat of any other flag that takes one value; only `--page` is repeatable).
 
 Don't confuse it with its two neighbors:
 - `--children <id>` peeks at one node's **direct children only** — no recursion, no assets, for

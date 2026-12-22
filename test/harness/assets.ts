@@ -134,6 +134,15 @@ export const cases: Case[] = [{
       (() => { const f = fileOf("misc/Diploma"); return f && f !== "Diploma.svg" && /^Diploma-[0-9a-f]{6}\.svg$/.test(f); })()));
     ok("[ASSET-NAME] every filename is still separator-free and ends in its format",
       named.assets.every((a) => a.file.indexOf("/") === -1 && a.file.endsWith("." + a.format)));
+
+    // A layer name has no length limit, a file name does; two names cut to the same stem are told apart by content.
+    const long = "icon-".repeat(60);
+    const longSheet = { type: "FRAME", name: "Long names", visible: true, id: "ln:0", width: 100, height: 100,
+      children: [svgIcon("ln:1", long + "one", "<svg>1</svg>"), svgIcon("ln:2", long + "two", "<svg>2</svg>")],
+      exportAsync: async () => new Uint8Array([137, 80, 78, 71]) };
+    const longFiles = (await world({ selection: [longSheet] }).api.collectSelection({})).assets.filter((a) => a.format === "svg").map((a) => a.file);
+    ok(`[ASSET-NAME] two icons with 300-character names get two file names a disk can hold (lengths ${longFiles.map((f) => f.length).join(", ")})`,
+      new Set(longFiles).size === 2 && longFiles.every((f) => f.startsWith("icon-icon-") && f.length <= 200));
   },
 }, {
   name: "missing font flag and uniform variationSettings",

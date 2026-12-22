@@ -42,7 +42,7 @@
 // (Figma component -> your code component). A generated tokens.json at the root would overwrite the
 // styling source of truth on every pull. The subdirectory keeps the taxonomy names AND that boundary:
 // design/ root = your config + screens, design/design-system/ = the regenerable catalog.
-import { safe } from "./pages-layout.ts"; // same filesystem-boundary sanitiser pages-layout.ts uses for layer files
+import { nodeStem } from "./pages-layout.ts"; // the same `<name>__<id>` file name a layer file gets
 import type { PageLayoutFile } from "./pages-layout.ts";
 import { ifDefined } from "./json-util.ts";
 import type {
@@ -133,7 +133,7 @@ export function buildDesignSystemLayout(ds: DesignSystemDoc | null | undefined, 
   // INCLUDING each variant's id/name/key/values, stays in the catalog byte for byte.
   const usedNames = new Set<string>();
   const uniqueDetailName = (name: string | undefined, id: string | undefined): string => {
-    const base = safe(name || "component") + "__" + safe(id);
+    const base = nodeStem(name || "component", id);
     if (!usedNames.has(base)) { usedNames.add(base); return base; }
     let i = 2;
     while (usedNames.has(base + "_" + i)) i++;

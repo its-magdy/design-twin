@@ -4751,29 +4751,29 @@ function scrimRead(_arg) {
     const stack = document.elementsFromPoint(pt.x, pt.y);
     const top = stack[0];
     if (top && hitDesc === "nothing") hitDesc = window.__dt.describe(top, ["id"]);
-    let safe2 = true, found = false;
+    let safe = true, found = false;
     for (const e of stack) {
       if (native && e === d) {
         found = true;
         break;
       }
       if (box && (e === box || box.contains(e))) {
-        safe2 = false;
+        safe = false;
         break;
       }
       if (e.matches(CONTROL) || e.closest(CONTROL) !== null) {
-        safe2 = false;
+        safe = false;
         break;
       }
       if (!covers(e) || !layered(e)) {
-        safe2 = false;
+        safe = false;
         break;
       }
       const bg = getComputedStyle(e).getPropertyValue("background-color");
       const a = alpha(bg);
       if (a === null) {
         unreadable = unreadable ?? bg;
-        safe2 = false;
+        safe = false;
         break;
       }
       if (a > 0.05) {
@@ -4782,7 +4782,7 @@ function scrimRead(_arg) {
         break;
       }
     }
-    if (found && safe2) {
+    if (found && safe) {
       point = pt;
       break;
     }
