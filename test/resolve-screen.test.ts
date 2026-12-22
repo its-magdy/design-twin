@@ -438,6 +438,23 @@ console.log("\nresolve-screen — nodeIdFromStem/nodeIdFromSafe invert the names
     ok("[stem] control: with no id anywhere the base carries none", bare.base === "Tray" && bare.nodeId === null);
     ok("[stem] a nameless layer's stem is `layer__<id>`", screenStem(undefined, "1:2") === "layer__1_2" && screenStem("", "1:2") === "layer__1_2");
   }
+  {
+    // A Figma name has no length limit; a file name holds 255 bytes, tails and the atomic write's suffix included.
+    const long = "Very long / ".repeat(40);
+    for (const id of ["12:34", "I20173:137670;72:3148"]) {
+      const sp = screenPaths({ screenName: long, page: long, nodeId: id }, "/");
+      const pl = buildPageLayout({ layers: [{ name: long, id, page: long, pageId: "0:1", tree: { id, name: "x", type: "FRAME" } }], index: [{ name: long, id }] }, "/");
+      const file = must(pl.layerFiles[0], "a layer file").path;
+      ok(`[stem] ${id}: a ${long.length}-character name is cut to the same page directory and stem by both pull shapes`, sp.screen === file && sp.base === screenStem(long, id));
+      ok(`[stem] ${id}: the cut stem still reads back as its id, and leaves room for what follows it`, nodeIdFromStem(sp.base) === id && sp.base.length === 180 && sp.dir.length === 245);
+    }
+    ok("[stem] a name that fits is not cut", screenStem("a".repeat(170), "12:34") === "a".repeat(170) + "__12_34");
+    ok("[stem] two long names alike up to the cut stay two files", screenStem(long + "A", "1:2") !== screenStem(long + "B", "1:3"));
+    ok("[stem] …even with one node id (two Figma files pulled into one export)", screenStem(long + "A", "1:2") !== screenStem(long + "B", "1:2"));
+    const dirOf = (page: string): string => screenPaths({ screenName: "S", page, nodeId: "1:2" }, "/").dir.toLowerCase();
+    ok("[stem] …and so do two long page names, on a case-insensitive disk too", new Set([dirOf("P".repeat(300) + "A"), dirOf("P".repeat(300) + "B"), dirOf("p".repeat(300) + "B")]).size === 3);
+    ok("[stem] a page name whose directory fits is not cut", dirOf("p".repeat(240)) === "p".repeat(240));
+  }
   const table: Array<[string, string | null]> = [
     ["Foo__12_34", "12:34"], ["Foo____12_34", "12:34"], ["a__b__12_34", "12:34"], ["__12_34", "12:34"],
     ["Foo__I12_34_56_78", "I12:34;56:78"], ["Foo___I12_34_56_78", "I12:34;56:78"],

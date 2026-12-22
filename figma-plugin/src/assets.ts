@@ -1,7 +1,7 @@
 // Rendering nodes to assets: vector/icon -> SVG, image-fill -> PNG, whole-frame reference PNG,
 // and Dev-Mode resource links.
 import type { Geometry, DevResource as IrDevResource, AssetFormat, AssetKind } from "../../bridge/src/doc-types.ts";
-import { safe, toBase64, errMsg, round, normalizeSvgText } from "./util";
+import { fitName, MAX_ASSET_NAME, safe, toBase64, errMsg, round, normalizeSvgText } from "./util";
 import { type Asset, run } from "./run";
 import { checkCancelled, progress } from "./progress";
 
@@ -74,7 +74,7 @@ function baseNameFor(a: { id: string; name: string; kind?: string }): string {
   if (a.kind === "source") return safe(a.id); // img:<hash> -> img_<hash>: the join back to a fill's `hash`
   const last = String(a.name || "").split("/").pop() || "";
   const cleaned = assetSafe(last.trim()).replace(/^[-_]+|[-_]+$/g, "");
-  return cleaned || safe(a.id);
+  return fitName(cleaned, MAX_ASSET_NAME) || safe(a.id);
 }
 
 function register(a: { id: string; name: string; format: AssetFormat; base64?: string; text?: string; kind?: AssetKind }): string {

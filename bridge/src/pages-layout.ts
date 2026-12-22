@@ -68,6 +68,38 @@ export function safe(id: unknown): string {
   return String(id).replace(/[^a-zA-Z0-9]/g, "_");
 }
 
+// A file name holds 255 bytes on every filesystem this writes to (sanitised names are ASCII, so characters are
+// bytes), and a Figma name has no such limit: one long layer name used to abort the whole pull with ENAMETOOLONG.
+// Each cap leaves room for what is added after the name, and no more, so a path that worked keeps its name:
+/** a stem: `.assets.json`, verify's variant and report tails, atomic-write.ts's `.tmp-<pid>-<random>` */
+const MAX_STEM = 180;
+/** a page directory: uniqueDir's `_<n>` */
+const MAX_PAGE_DIR = 245;
+/** an asset's base name: the content suffixes the plugin and the bridge add to a taken name, and the extension */
+export const MAX_ASSET_NAME = 230;
+
+/**
+ * An already sanitised name, cut to `max`. A name that fits is returned as it is. A cut one ends in a hash of the
+ * WHOLE name: two long names alike up to the cut must stay two names, or one page's index, another file's screen or
+ * another icon's artwork is written over the first. Lower-case hex, so they differ on a case-insensitive disk too.
+ */
+export function fitName(name: string, max: number): string {
+  if (name.length <= max) return name;
+  let h = 0x811c9dc5; // FNV-1a, 32 bits: this module has no Node imports (it is inlined into the plugin)
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+  const hash = (h >>> 0).toString(16).padStart(8, "0");
+  return name.slice(0, Math.max(1, max - hash.length - 1)) + "_" + hash;
+}
+
+/** `<safe(name)>__<safe(id)>`. Only the name is ever cut: the id is read back (nodeIdFromStem). */
+export function nodeStem(name: unknown, id: unknown): string {
+  const tail = "__" + safe(id);
+  return fitName(safe(name), MAX_STEM - tail.length) + tail;
+}
+
+/** A page's directory name under pages/, before uniqueDir's `_2` for two pages that share one. */
+const pageDirName = (page: unknown): string => fitName(safe(page), MAX_PAGE_DIR);
+
 // The inverse of safe() over a node id. safe() folds both of an id's separators to "_" — the ":" inside
 // each "<digits>:<digits>" pair and the ";" that chains an instance sublayer's path — so the inverse
 // rebuilds them from the shape a Figma id has: a plain id is ONE pair ("12:34"); an instance-sublayer id
@@ -99,11 +131,11 @@ export function nodeIdFromStem(stem: unknown): string | null {
 /**
  * The ONE stem a screen's files share, whichever pull shape wrote them: `<safe(name)>__<safe(id)>` ("layer" when the
  * layer has no name). The id makes it unique (two frames called `Popup` are two stems) and nodeIdFromStem reads it
- * back; the name is only for a person reading the tree. buildPageLayout's layer files and screenPaths' `base` are
- * both this.
+ * back; the name is only for a person reading the tree (a very long one is cut, nodeStem). buildPageLayout's layer
+ * files and screenPaths' `base` are both this.
  */
 export function screenStem(name: unknown, id: unknown): string {
-  return safe(name || "layer") + "__" + safe(id);
+  return nodeStem(name || "layer", id);
 }
 
 // --------------------------------------------------------- title / texts
@@ -231,7 +263,7 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
   // an id suffix for exactly this reason; page dirs get the same.
   const usedDirs = new Set<string>();
   const uniqueDir = (name: string): string => {
-    const base = safe(name) || "page";
+    const base = pageDirName(name) || "page";
     if (!usedDirs.has(base)) { usedDirs.add(base); return base; }
     let i = 2;
     while (usedDirs.has(base + "_" + i)) i++;
@@ -374,12 +406,12 @@ export function screenPaths(screenDoc: ScreenPathsInput, sep: string): ScreenPat
   const pageId = screenDoc.pageId || (inner && inner.pageId);
   // An export written before the plugin emitted page identity still has to land somewhere, and
   // somewhere PREDICTABLE — a bucket named for what it is beats inventing a page that was never read.
-  const dir = page ? safe(page) : NO_PAGE_DIR;
+  const dir = page ? pageDirName(page) : NO_PAGE_DIR;
   // The root node's id when the reply names none: the index row (write-out.ts writeScreen) is keyed on that same id,
   // so the file's stem and its row always name one node.
   const root = inner && inner.nodes ? inner.nodes[0] : undefined;
   const nodeId = screenDoc.nodeId || (inner && inner.nodeId) || (root && typeof root.id === "string" ? root.id : undefined);
-  const base = nodeId ? screenStem(screenDoc.screenName, nodeId) : safe(screenDoc.screenName || "screen");
+  const base = nodeId ? screenStem(screenDoc.screenName, nodeId) : fitName(safe(screenDoc.screenName || "screen"), MAX_STEM);
   return {
     page: page || null,
     pageId: pageId || null,
