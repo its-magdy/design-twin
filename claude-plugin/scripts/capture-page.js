@@ -1173,8 +1173,8 @@ function measureElements(input) {
       return Number.isFinite(n) && n >= 0 ? Math.min(n, most) : 1;
     };
     const generated = (e) => ["::before", "::after"].some((p) => {
-      const c = getComputedStyle(e, p).getPropertyValue("content").trim();
-      return c !== "" && c !== "none" && c !== "normal";
+      const s = getComputedStyle(e, p), v = (k) => s.getPropertyValue(k).trim(), c = v("content");
+      return c !== "" && c !== "none" && c !== "normal" && v("display") !== "none" && !/^(absolute|fixed)$/.test(v("position"));
     });
     const parts = (e, allowed) => {
       const kids = Array.from(e.children).filter((c) => show(c) !== "none");

@@ -6480,9 +6480,12 @@ function sharedLine(cx, n, i, want, have, tol) {
   const across = isSharedEdges(n.got.sharedEdges) ? n.got.sharedEdges[i] ?? [] : [];
   if (!across.length) return null;
   const ownRight = Math.abs(drawnStroke(want, false).want - have) <= tol;
+  const stylesOf = (other) => {
+    const m = other ? cx.byId.get(String(other.nodeId)) : void 0;
+    return m ? m.styles || m : void 0;
+  };
   const reports = (other) => {
-    const m = other?.borderWidths && other.drawnState === void 0 && n.measuredIn === "rest" ? cx.byId.get(String(other.nodeId)) : void 0;
-    const s = m ? m.styles || m : void 0;
+    const s = other?.borderWidths && other.drawnState === void 0 && n.measuredIn === "rest" ? stylesOf(other) : void 0;
     return !!s && !isRing(s) && Array.isArray(s.borderWidths) && isSharedEdges(s.sharedEdges);
   };
   let unknown = false;
@@ -6492,7 +6495,7 @@ function sharedLine(cx, n, i, want, have, tol) {
       continue;
     }
     const other = dt === null ? void 0 : cx.specById.get(dt);
-    const theirs = other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
+    const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
     const designed = drawnStroke(Math.max(want, theirs), false).want;
     if (Math.abs(designed - line) <= tol) continue;
     if (ownRight && line >= have && reports(other)) continue;

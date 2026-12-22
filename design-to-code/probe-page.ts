@@ -375,7 +375,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
   const gridOf = (table: PageElement): Grid | null => {
     const show = (e: PageElement): string => getComputedStyle(e).getPropertyValue("display").trim();
     const span = (e: PageElement, name: string, most: number): number => { const n = parseInt(e.getAttribute(name) ?? "", 10); return Number.isFinite(n) && n >= 0 ? Math.min(n, most) : 1; };
-    const generated = (e: PageElement): boolean => ["::before", "::after"].some((p) => { const c = getComputedStyle(e, p).getPropertyValue("content").trim(); return c !== "" && c !== "none" && c !== "normal"; });
+    // (one not shown, or out of the flow — a hover marker — is no part of the table)
+    const generated = (e: PageElement): boolean => ["::before", "::after"].some((p) => {
+      const s = getComputedStyle(e, p), v = (k: string): string => s.getPropertyValue(k).trim(), c = v("content");
+      return c !== "" && c !== "none" && c !== "normal" && v("display") !== "none" && !/^(absolute|fixed)$/.test(v("position"));
+    });
     /** the shown children, or null when one is not a part a table has there */
     const parts = (e: PageElement, allowed: RegExp): PageElement[] | null => {
       const kids = Array.from(e.children).filter((c) => show(c) !== "none");

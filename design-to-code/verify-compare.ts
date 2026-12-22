@@ -1058,17 +1058,18 @@ function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: n
   const across = isSharedEdges(n.got.sharedEdges) ? n.got.sharedEdges[i] ?? [] : [];
   if (!across.length) return null;
   const ownRight = Math.abs(drawnStroke(want, false).want - have) <= tol;
+  const stylesOf = (other: VerifySpec | undefined): MeasuredStyles | undefined => { const m = other ? cx.byId.get(String(other.nodeId)) : undefined; return m ? m.styles || m : undefined; };
   // does the cell across judge this very line itself? Side by side, on a border of its own, both seen at rest
   const reports = (other: VerifySpec | undefined): boolean => {
-    const m = other?.borderWidths && other.drawnState === undefined && n.measuredIn === "rest" ? cx.byId.get(String(other.nodeId)) : undefined;
-    const s = m ? m.styles || m : undefined;
+    const s = other?.borderWidths && other.drawnState === undefined && n.measuredIn === "rest" ? stylesOf(other) : undefined;
     return !!s && !isRing(s) && Array.isArray(s.borderWidths) && isSharedEdges(s.sharedEdges);
   };
   let unknown = false;
   for (const { dt, line, outer } of across) {
     if (line === null) { unknown = true; continue; }
     const other = dt === null ? undefined : cx.specById.get(dt);
-    const theirs = other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
+    // (a cell across that draws its stroke as a ring draws it inside its own box, and is judged there: not on this line)
+    const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
     const designed = drawnStroke(Math.max(want, theirs), false).want;
     if (Math.abs(designed - line) <= tol) continue;
     // this cell's own border is right and still shows (the cell across did not remove it): the difference is the other's

@@ -459,6 +459,11 @@ console.log("overfull padding sides, per-side strokes, dropped specs, mutation g
     same(beside({ borderWidths: [0, 0, 0, 1] }, cellM("9:21", [0, 0, 0, 3], across)), [])
     && [beside({ borderWidths: [0, 0, 0, 1] }, null), beside({ borderWidths: [0, 0, 0, 1], drawnState: "hover" }, cellM("9:21", [0, 0, 0, 3], across)), beside({ borderWidth: 1 }, cellM("9:21", [1, 1, 1, 3])),
       beside({ borderWidths: [0, 0, 0, 1] }, cellM("9:21", [0, 0, 0, 1], across, { strokeFrom: "box-shadow", strokeAlign: "inside" }))].every((r) => same(r, ["right 1→3"])));
+  safe("…a neighbour that draws the shared stroke as its own inset ring: nothing is missing on the shared line, on either cell", () => {
+    const r = compare({ frame: {}, nodes: [{ nodeId: "9:20", name: "A", type: "FRAME", borderWidths: [1, 0, 0, 1] }, { nodeId: "9:21", name: "B", type: "FRAME", borderWidths: [0, 0, 0, 1] }] },
+      measured([cellM("9:20", [1, 0, 0, 1], [[], [{ dt: "9:21", line: 0 }], [], []]), cellM("9:21", [0, 0, 0, 1], [[], [], [], []], { strokeFrom: "box-shadow", strokeAlign: "inside" })]));
+    return same(sideRows(r, "9:20"), []) && same(sideRows(r, "9:21"), []);
+  });
   safe("…this cell measured hovered, its neighbour at rest: the hovered line is a delta here", () => {
     const a: VerifySpec = { nodeId: "9:20", name: "A", type: "FRAME", borderWidths: [1, 1, 0, 1], drawnState: "hover", drawnStateWhy: "State=Hover", drawnStateOwn: true };
     const edges: Edges = [[], [{ dt: "9:21", line: 3 }], [], []];
