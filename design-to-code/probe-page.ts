@@ -367,6 +367,41 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     return first ? { owner: first, mixed } : null;
   };
   const SHAPES = "path, rect, circle, ellipse, polygon, polyline, line, use, text";
+  // a table's cells by row and column (spans filled in), in the order the rows are drawn: a header group first, a footer last
+  interface Grid { rows: Array<Array<PageElement | undefined>>; spans: Map<PageElement, { row: number; col: number; rows: number; cols: number }> }
+  const grids = new Map<PageElement, Grid>();
+  const gridOf = (table: PageElement): Grid => {
+    const show = (e: PageElement): string => getComputedStyle(e).getPropertyValue("display").trim();
+    const span = (e: PageElement, name: string, most: number): number => { const n = parseInt(e.getAttribute(name) ?? "", 10); return Number.isFinite(n) && n >= 0 ? Math.min(n, most) : 1; };
+    const groups: Array<{ rank: number; rows: PageElement[] }> = [];
+    let head = false, foot = false;
+    for (const g of Array.from(table.children)) {
+      const d = show(g), rows = d === "table-row" ? [g] : /^table-(row|header|footer)-group$/.test(d) ? Array.from(g.children).filter((r) => show(r) === "table-row") : [];
+      // only the first header group and the first footer group are moved (CSS 2.2 §17.2)
+      const rank = d === "table-header-group" && !head ? 0 : d === "table-footer-group" && !foot ? 2 : 1;
+      if (rank === 0) head = true;
+      if (rank === 2) foot = true;
+      groups.push({ rank, rows: rows.filter((r) => getComputedStyle(r).getPropertyValue("visibility").trim() !== "collapse") });
+    }
+    const grid: Grid = { rows: [], spans: new Map() };
+    for (const g of [0, 1, 2].flatMap((rank) => groups.filter((x) => x.rank === rank))) {
+      const first = grid.rows.length, end = first + g.rows.length;
+      for (let r = first; r < end; r++) grid.rows[r] = [];
+      g.rows.forEach((tr, k) => {
+        const row = first + k;
+        let col = 0;
+        for (const c of Array.from(tr.children)) {
+          if (show(c) !== "table-cell") continue;
+          while (grid.rows[row]?.[col]) col++;
+          const cols = Math.max(1, span(c, "colspan", 1000)), rs = span(c, "rowspan", 65534), rows = rs === 0 ? end - row : Math.min(rs, end - row);
+          for (let y = row; y < row + rows; y++) for (let x = col; x < col + cols; x++) { const line = grid.rows[y]; if (line && !line[x]) line[x] = c; }
+          grid.spans.set(c, { row, col, rows, cols });
+          col += cols;
+        }
+      });
+    }
+    return grid;
+  };
 
   return input.items.map((item): MeasureResult => {
     const styles: Record<string, PValue> = {};
@@ -565,36 +600,71 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     };
 
     // border-collapse: two neighbouring cells draw ONE line on their shared edge, and each one's computed border-width
-    // says so. Per side [top, right, bottom, left]: the cells across it (a spanning neighbour, or several), by their boxes.
+    // says so. Per side [top, right, bottom, left]: the cells across it and the line drawn there. By the table's grid (rows,
+    // spans, direction), never by boxes: a transform moves a cell's box, not its sides.
     const sharedEdges = (): PValue | null => {
-      const table = tag === "td" || tag === "th" ? el.closest("table") : null;
-      if (!table || getComputedStyle(table).getPropertyValue("border-collapse").trim() !== "collapse") return null;
-      const a = el.getBoundingClientRect();
-      const out: Array<Array<{ dt: string | null; width: number }>> = [[], [], [], []];
-      for (const c of Array.from(table.querySelectorAll("td, th"))) {
-        if (c === el || c.closest("table") !== table) continue;
-        const b = c.getBoundingClientRect();
-        if (b.width <= 0 || b.height <= 0) continue;
-        const acrossX = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5, acrossY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5;
-        const at = acrossX && Math.abs(b.bottom - a.top) <= 1 ? 0 : acrossY && Math.abs(b.left - a.right) <= 1 ? 1 : acrossX && Math.abs(b.top - a.bottom) <= 1 ? 2 : acrossY && Math.abs(b.right - a.left) <= 1 ? 3 : -1;
-        const side = out[at], facing = ["bottom", "left", "top", "right"][at];
-        if (!side || facing === undefined) continue;
-        side.push({ dt: c.getAttribute("data-dt-node"), width: px(getComputedStyle(c).getPropertyValue(`border-${facing}-width`)) ?? 0 });
-      }
-      return out;
+      if (tag !== "td" && tag !== "th") return null;
+      const none: Array<Array<{ dt: string | null; line: number }>> = [[], [], [], []];
+      const table = el.closest("table");
+      if (!table) return none;
+      const ts = getComputedStyle(table);
+      if (ts.getPropertyValue("border-collapse").trim() !== "collapse" || cs.getPropertyValue("display").trim() !== "table-cell") return none;
+      const line = (c: PageElement, side: string): number => { const s = getComputedStyle(c); return s.getPropertyValue(`border-${side}-style`).trim() === "hidden" ? -1 : px(s.getPropertyValue(`border-${side}-width`)) ?? 0; };
+      const NAMES = ["top", "right", "bottom", "left"];
+      // a vertical table's rows run sideways: which side faces whom is not worked out, so no side has a known neighbour
+      if (ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb") return NAMES.map((s) => [{ dt: null, line: Math.max(0, line(el, s)) }]);
+      const grid = grids.get(table) ?? gridOf(table);
+      grids.set(table, grid);
+      const at = grid.spans.get(el);
+      if (!at) return none;
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl";
+      const range = (from: number, n: number): number[] => Array.from({ length: n }, (_, k) => from + k);
+      const across: Array<Array<PageElement | undefined>> = [
+        range(at.col, at.cols).map((c) => grid.rows[at.row - 1]?.[c]),
+        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col + at.cols : at.col - 1]),
+        range(at.col, at.cols).map((c) => grid.rows[at.row + at.rows]?.[c]),
+        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col - 1 : at.col + at.cols]),
+      ];
+      return across.map((slots, i) => {
+        const cells = [...new Set(slots)];
+        if (cells.every((c) => c === undefined)) return []; // the table's own edge (or an empty slot): this cell's line alone
+        const own = line(el, NAMES[i] ?? "");
+        return cells.map((c) => {
+          if (c === undefined) return { dt: null, line: Math.max(0, own) };
+          const theirs = line(c, NAMES[(i + 2) % 4] ?? "");
+          return { dt: c.getAttribute("data-dt-node"), line: own < 0 || theirs < 0 ? 0 : Math.max(own, theirs) }; // `hidden` on either removes the line
+        });
+      });
     };
-    // a rotation or a flip on the element or above it (`transform`, `rotate`, `scale`): the picture shows turned
+    // Is the picture on screen turned or mirrored? The 2D part of every `rotate`, `scale` and `transform` from the element up,
+    // multiplied: two half turns are upright again, a flip in depth (`scale: 1 1 -1`) changes nothing.
     const turned = (e: PageElement): boolean => {
+      type M3 = number[]; // 3×3, row by row
+      const mul = (a: M3, b: M3): M3 => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => [0, 1, 2].reduce((s, k) => s + (a[r * 3 + k] ?? 0) * (b[k * 3 + c] ?? 0), 0)));
+      let xx = 1, xy = 0, yx = 0, yy = 1;
       for (let p: PageElement | null = e; p; p = p.parentElement) {
-        const s = getComputedStyle(p), m = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
-        const n = m ? (m[2] ?? "").split(",").map(Number) : [];
-        const [xx = 1, xy = 0, yx = 0, yy = 1] = m && m[1] ? [n[0], n[1], n[4], n[5]] : n;
-        if (xx < 0 || yy < 0 || Math.abs(xy) > 0.001 || Math.abs(yx) > 0.001) return true;
-        const rotate = s.getPropertyValue("rotate").trim();
-        if (rotate && rotate !== "none" && !/(^|\s)0deg$/.test(rotate)) return true;
-        if (/(^|\s)-/.test(s.getPropertyValue("scale").trim())) return true;
+        const s = getComputedStyle(p);
+        let m: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        const rot = s.getPropertyValue("rotate").trim(), ang = /(-?[\d.]+(?:e-?\d+)?)deg/.exec(rot);
+        if (ang) {
+          const axis = rot.replace(ang[0], "").trim(), w = Number(ang[1]) * Math.PI / 180;
+          let [x = 0, y = 0, z = 1] = axis === "x" ? [1, 0, 0] : axis === "y" ? [0, 1, 0] : axis === "" || axis === "z" ? [0, 0, 1] : axis.split(/\s+/).map(Number);
+          const len = Math.hypot(x, y, z) || 1, c = Math.cos(w), n = Math.sin(w), k = 1 - c;
+          x /= len; y /= len; z /= len;
+          m = [c + x * x * k, x * y * k - z * n, x * z * k + y * n, y * x * k + z * n, c + y * y * k, y * z * k - x * n, z * x * k - y * n, z * y * k + x * n, c + z * z * k];
+        }
+        const sc = s.getPropertyValue("scale").trim();
+        if (sc && sc !== "none") { const [a = 1, b = a, c = 1] = sc.split(/\s+/).map((v) => (v.endsWith("%") ? parseFloat(v) / 100 : Number(v))); m = mul(m, [a, 0, 0, 0, b, 0, 0, 0, c]); }
+        const tf = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
+        if (tf) {
+          const v = (tf[2] ?? "").split(",").map(Number), g = (n: number): number => v[n] ?? 0;
+          m = mul(m, tf[1] ? [g(0), g(4), g(8), g(1), g(5), g(9), g(2), g(6), g(10)] : [g(0), g(2), 0, g(1), g(3), 0, 0, 0, 1]);
+        }
+        const [a = 1, b = 0, , c = 0, d = 1] = m;
+        [xx, xy, yx, yy] = [a * xx + b * yx, a * xy + b * yy, c * xx + d * yx, c * xy + d * yy];
       }
-      return false;
+      const size = Math.max(Math.abs(xx), Math.abs(xy), Math.abs(yx), Math.abs(yy));
+      return size > 0 && (xx < 0 || yy < 0 || Math.abs(xy) > size * 0.001 || Math.abs(yx) > size * 0.001);
     };
     // what draws an exported asset's node: the raw source, which the probe turns into an identity outside the page
     const assetOf = (): PValue => {
@@ -655,7 +725,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         case "borderWidths": {
           const st = drawnStroke();
           put(k, st ? (st.sides ?? [st.width, st.width, st.width, st.width]) : sides((s) => `border-${s}-width`), "");
-          if (item.sidesSpec && !st) { const edges = sharedEdges(); if (edges !== null) styles.sharedEdges = edges; }
+          // (always there on a cell, empty when nothing is shared: a hover state's own answer must replace the resting one)
+          if (item.sidesSpec) { const edges = sharedEdges(); if (edges !== null) styles.sharedEdges = st ? [[], [], [], []] : edges; }
           putStroke();
           break;
         }

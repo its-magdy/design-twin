@@ -4623,7 +4623,7 @@ var idSuffix = (id) => {
 };
 var PAINT_TYPES = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "POLYGON", "LINE"]);
 function isSharedEdges(x) {
-  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "width" in n && typeof n.width === "number"));
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && typeof n.line === "number" && n.line >= 0));
 }
 
 // design-to-code/verify-expect.ts
@@ -6479,16 +6479,22 @@ var matchedByOf = (n) => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matched
 function sharedLine(cx, got, i, want, have, tol) {
   const across = isSharedEdges(got.sharedEdges) ? got.sharedEdges[i] ?? [] : [];
   if (!across.length) return null;
+  const ownRight = Math.abs(drawnStroke(want, false).want - have) <= tol;
   let unknown = false;
-  for (const c of across) {
-    const line = Math.max(have, c.width);
-    const other = c.dt === null ? void 0 : cx.specById.get(c.dt);
-    const theirs = other ? other.borderWidths?.[(i + 2) % 4] ?? other.borderWidth ?? 0 : 0;
-    if (Math.abs(drawnStroke(Math.max(want, theirs), false).want - line) <= tol) continue;
-    if (other || want > 0) return null;
-    unknown = true;
+  for (const { dt, line } of across) {
+    const other = dt === null ? void 0 : cx.specById.get(dt);
+    const states = other?.borderWidths !== void 0 || other?.borderWidth !== void 0;
+    const theirs = other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
+    const designed = drawnStroke(Math.max(want, theirs), false).want;
+    if (Math.abs(designed - line) <= tol) continue;
+    if (ownRight && states && line >= have) continue;
+    if (!other && want === 0) {
+      unknown = true;
+      continue;
+    }
+    return { want: designed, got: line };
   }
-  return unknown ? "unknown" : "drawn";
+  return unknown ? "unknown" : "ok";
 }
 var COMPARE = {
   /** one value against one (the stroke and radius as CSS draws them, a background through its painter) */
@@ -6570,17 +6576,21 @@ var COMPARE = {
       cx.fieldsChecked++;
       const { want, note } = drawnStroke(ws[i] ?? 0, ring), h = four[i] ?? 0;
       const d = Math.abs(want - h);
-      if (d <= (s.tol ?? 0)) return;
       const shared = ring ? null : sharedLine(cx, got, i, ws[i] ?? 0, h, s.tol ?? 0);
-      if (shared === "drawn") return;
+      if (shared === "ok" || shared === null && d <= (s.tol ?? 0)) return;
       if (shared === "unknown") {
         cx.unverifiable.push({
           nodeId: spec.nodeId,
           name: spec.name,
           field: `${s.label} (${side})`,
           expected: want,
-          why: `a collapsed table draws one ${h}px line between this cell and its neighbour, and that neighbour is no node of this design \u2014 whose line it is cannot be told: check it by eye`
+          why: "a collapsed table draws a line between this cell and its neighbour, and that neighbour is no node of this design \u2014 whose line it is cannot be told: check it by eye"
         });
+        return;
+      }
+      if (shared) {
+        const off = Number(Math.abs(shared.want - shared.got).toFixed(3));
+        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: "the one line a collapsed table draws between this cell and its neighbour" });
         return;
       }
       cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...note ? { note } : {} });

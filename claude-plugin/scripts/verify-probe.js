@@ -292,6 +292,44 @@ function measureElements(input) {
     return first ? { owner: first, mixed } : null;
   };
   const SHAPES2 = "path, rect, circle, ellipse, polygon, polyline, line, use, text";
+  const grids = /* @__PURE__ */ new Map();
+  const gridOf = (table) => {
+    const show = (e) => getComputedStyle(e).getPropertyValue("display").trim();
+    const span = (e, name, most) => {
+      const n = parseInt(e.getAttribute(name) ?? "", 10);
+      return Number.isFinite(n) && n >= 0 ? Math.min(n, most) : 1;
+    };
+    const groups = [];
+    let head = false, foot = false;
+    for (const g of Array.from(table.children)) {
+      const d = show(g), rows = d === "table-row" ? [g] : /^table-(row|header|footer)-group$/.test(d) ? Array.from(g.children).filter((r) => show(r) === "table-row") : [];
+      const rank = d === "table-header-group" && !head ? 0 : d === "table-footer-group" && !foot ? 2 : 1;
+      if (rank === 0) head = true;
+      if (rank === 2) foot = true;
+      groups.push({ rank, rows: rows.filter((r) => getComputedStyle(r).getPropertyValue("visibility").trim() !== "collapse") });
+    }
+    const grid = { rows: [], spans: /* @__PURE__ */ new Map() };
+    for (const g of [0, 1, 2].flatMap((rank) => groups.filter((x) => x.rank === rank))) {
+      const first = grid.rows.length, end = first + g.rows.length;
+      for (let r = first; r < end; r++) grid.rows[r] = [];
+      g.rows.forEach((tr, k) => {
+        const row = first + k;
+        let col = 0;
+        for (const c of Array.from(tr.children)) {
+          if (show(c) !== "table-cell") continue;
+          while (grid.rows[row]?.[col]) col++;
+          const cols = Math.max(1, span(c, "colspan", 1e3)), rs = span(c, "rowspan", 65534), rows = rs === 0 ? end - row : Math.min(rs, end - row);
+          for (let y = row; y < row + rows; y++) for (let x = col; x < col + cols; x++) {
+            const line = grid.rows[y];
+            if (line && !line[x]) line[x] = c;
+          }
+          grid.spans.set(c, { row, col, rows, cols });
+          col += cols;
+        }
+      });
+    }
+    return grid;
+  };
   return input.items.map((item) => {
     const styles = {};
     const unmeasured = {};
@@ -477,33 +515,72 @@ function measureElements(input) {
       return { v: null, why: shapes.length ? "no SVG shape has a fill" : "no SVG shape, no background: nothing paints this node", source: "css" };
     };
     const sharedEdges = () => {
-      const table = tag === "td" || tag === "th" ? el.closest("table") : null;
-      if (!table || getComputedStyle(table).getPropertyValue("border-collapse").trim() !== "collapse") return null;
-      const a = el.getBoundingClientRect();
-      const out = [[], [], [], []];
-      for (const c of Array.from(table.querySelectorAll("td, th"))) {
-        if (c === el || c.closest("table") !== table) continue;
-        const b = c.getBoundingClientRect();
-        if (b.width <= 0 || b.height <= 0) continue;
-        const acrossX = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5, acrossY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5;
-        const at = acrossX && Math.abs(b.bottom - a.top) <= 1 ? 0 : acrossY && Math.abs(b.left - a.right) <= 1 ? 1 : acrossX && Math.abs(b.top - a.bottom) <= 1 ? 2 : acrossY && Math.abs(b.right - a.left) <= 1 ? 3 : -1;
-        const side = out[at], facing = ["bottom", "left", "top", "right"][at];
-        if (!side || facing === void 0) continue;
-        side.push({ dt: c.getAttribute("data-dt-node"), width: px(getComputedStyle(c).getPropertyValue(`border-${facing}-width`)) ?? 0 });
-      }
-      return out;
+      if (tag !== "td" && tag !== "th") return null;
+      const none = [[], [], [], []];
+      const table = el.closest("table");
+      if (!table) return none;
+      const ts = getComputedStyle(table);
+      if (ts.getPropertyValue("border-collapse").trim() !== "collapse" || cs.getPropertyValue("display").trim() !== "table-cell") return none;
+      const line = (c, side) => {
+        const s = getComputedStyle(c);
+        return s.getPropertyValue(`border-${side}-style`).trim() === "hidden" ? -1 : px(s.getPropertyValue(`border-${side}-width`)) ?? 0;
+      };
+      const NAMES = ["top", "right", "bottom", "left"];
+      if (ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb") return NAMES.map((s) => [{ dt: null, line: Math.max(0, line(el, s)) }]);
+      const grid = grids.get(table) ?? gridOf(table);
+      grids.set(table, grid);
+      const at = grid.spans.get(el);
+      if (!at) return none;
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl";
+      const range = (from, n) => Array.from({ length: n }, (_, k) => from + k);
+      const across = [
+        range(at.col, at.cols).map((c) => grid.rows[at.row - 1]?.[c]),
+        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col + at.cols : at.col - 1]),
+        range(at.col, at.cols).map((c) => grid.rows[at.row + at.rows]?.[c]),
+        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col - 1 : at.col + at.cols])
+      ];
+      return across.map((slots, i) => {
+        const cells = [...new Set(slots)];
+        if (cells.every((c) => c === void 0)) return [];
+        const own = line(el, NAMES[i] ?? "");
+        return cells.map((c) => {
+          if (c === void 0) return { dt: null, line: Math.max(0, own) };
+          const theirs = line(c, NAMES[(i + 2) % 4] ?? "");
+          return { dt: c.getAttribute("data-dt-node"), line: own < 0 || theirs < 0 ? 0 : Math.max(own, theirs) };
+        });
+      });
     };
     const turned = (e) => {
+      const mul = (a, b) => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => [0, 1, 2].reduce((s, k) => s + (a[r * 3 + k] ?? 0) * (b[k * 3 + c] ?? 0), 0)));
+      let xx = 1, xy = 0, yx = 0, yy = 1;
       for (let p = e; p; p = p.parentElement) {
-        const s = getComputedStyle(p), m = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
-        const n = m ? (m[2] ?? "").split(",").map(Number) : [];
-        const [xx = 1, xy = 0, yx = 0, yy = 1] = m && m[1] ? [n[0], n[1], n[4], n[5]] : n;
-        if (xx < 0 || yy < 0 || Math.abs(xy) > 1e-3 || Math.abs(yx) > 1e-3) return true;
-        const rotate = s.getPropertyValue("rotate").trim();
-        if (rotate && rotate !== "none" && !/(^|\s)0deg$/.test(rotate)) return true;
-        if (/(^|\s)-/.test(s.getPropertyValue("scale").trim())) return true;
+        const s = getComputedStyle(p);
+        let m = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        const rot = s.getPropertyValue("rotate").trim(), ang = /(-?[\d.]+(?:e-?\d+)?)deg/.exec(rot);
+        if (ang) {
+          const axis = rot.replace(ang[0], "").trim(), w = Number(ang[1]) * Math.PI / 180;
+          let [x = 0, y = 0, z = 1] = axis === "x" ? [1, 0, 0] : axis === "y" ? [0, 1, 0] : axis === "" || axis === "z" ? [0, 0, 1] : axis.split(/\s+/).map(Number);
+          const len = Math.hypot(x, y, z) || 1, c2 = Math.cos(w), n = Math.sin(w), k = 1 - c2;
+          x /= len;
+          y /= len;
+          z /= len;
+          m = [c2 + x * x * k, x * y * k - z * n, x * z * k + y * n, y * x * k + z * n, c2 + y * y * k, y * z * k - x * n, z * x * k - y * n, z * y * k + x * n, c2 + z * z * k];
+        }
+        const sc = s.getPropertyValue("scale").trim();
+        if (sc && sc !== "none") {
+          const [a2 = 1, b2 = a2, c2 = 1] = sc.split(/\s+/).map((v) => v.endsWith("%") ? parseFloat(v) / 100 : Number(v));
+          m = mul(m, [a2, 0, 0, 0, b2, 0, 0, 0, c2]);
+        }
+        const tf = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
+        if (tf) {
+          const v = (tf[2] ?? "").split(",").map(Number), g = (n) => v[n] ?? 0;
+          m = mul(m, tf[1] ? [g(0), g(4), g(8), g(1), g(5), g(9), g(2), g(6), g(10)] : [g(0), g(2), 0, g(1), g(3), 0, 0, 0, 1]);
+        }
+        const [a = 1, b = 0, , c = 0, d = 1] = m;
+        [xx, xy, yx, yy] = [a * xx + b * yx, a * xy + b * yy, c * xx + d * yx, c * xy + d * yy];
       }
-      return false;
+      const size = Math.max(Math.abs(xx), Math.abs(xy), Math.abs(yx), Math.abs(yy));
+      return size > 0 && (xx < 0 || yy < 0 || Math.abs(xy) > size * 1e-3 || Math.abs(yx) > size * 1e-3);
     };
     const assetOf = () => {
       const of = (e) => {
@@ -588,9 +665,9 @@ function measureElements(input) {
         case "borderWidths": {
           const st = drawnStroke();
           put(k, st ? st.sides ?? [st.width, st.width, st.width, st.width] : sides((s) => `border-${s}-width`), "");
-          if (item.sidesSpec && !st) {
+          if (item.sidesSpec) {
             const edges = sharedEdges();
-            if (edges !== null) styles.sharedEdges = edges;
+            if (edges !== null) styles.sharedEdges = st ? [[], [], [], []] : edges;
           }
           putStroke();
           break;
@@ -1622,6 +1699,8 @@ function chooseMatch(spec, pool, opts) {
       }
       break;
     }
+    const claimed = (cs) => cs.filter((c) => otherNode(c) && textUsable(c, spec));
+    const exactOnes = claimed(found.exact), others = exactOnes.length ? exactOnes : claimed(found.caseless);
     const one = cands.length === 1 ? cands[0] : void 0;
     if (one) return { nodeId: id, matchedBy: "text", selector: one.path, selectorCount: 1, path: one.path, cand: one, ...t.placeholder ? { placeholder: true } : {}, ...sharesAncestor(one) && one.dt !== null ? { sharesWith: one.dt } : {} };
     if (cands.length > 1) {
@@ -1642,13 +1721,12 @@ function chooseMatch(spec, pool, opts) {
         if (c) return { nodeId: id, matchedBy: "text-ordinal", selector: c.path, selectorCount: 1, path: c.path, cand: c };
       }
       textWhy = `text '${t.text}' matched ${cands.length} visible elements${scope ? ` inside data-dt-node="${scope}"` : ""}; tag it with data-dt-node="${id}"`;
+    } else if (others.length) {
+      textWhy = `text '${t.text}' is only on ${others.length === 1 ? "an element" : `${others.length} elements`} tagged as another node (data-dt-node="${others[0]?.dt}"${others.length > 1 ? ", \u2026" : ""}, not in this expectation); if that is this node's element, tag it with data-dt-node="${id}"`;
     } else if (all.length) {
       textWhy = `hidden: text '${t.text}' is only in ${all.length} element(s) a person cannot see (${hiddenWhy(all)}); tag the visible one with data-dt-node="${id}"`;
     } else {
-      const claimed = (cs) => cs.filter((c) => otherNode(c) && textUsable(c, spec));
-      const exactOnes = claimed(found.exact), others = exactOnes.length ? exactOnes : claimed(found.caseless);
-      const [other] = others;
-      textWhy = other ? `text '${t.text}' is only on ${others.length === 1 ? "an element" : `${others.length} elements`} tagged as another node (data-dt-node="${other.dt}"${others.length > 1 ? ", \u2026" : ""}, not in this expectation); if that is this node's element, tag it with data-dt-node="${id}"` : `no data-dt-node="${id}" and no visible element holds the text '${t.text}'; tag it`;
+      textWhy = `no data-dt-node="${id}" and no visible element holds the text '${t.text}'; tag it`;
     }
   }
   if (opts.position) {
@@ -1779,7 +1857,7 @@ function isPaintedBy(x) {
   return typeof x === "object" && x !== null && "backgroundColor" in x && typeof x.backgroundColor === "string" && "via" in x && (x.via === "ancestor" || x.via === "child") && "tag" in x && typeof x.tag === "string" && "depth" in x && typeof x.depth === "number" && (!("dt" in x) || typeof x.dt === "string");
 }
 function isSharedEdges(x) {
-  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "width" in n && typeof n.width === "number"));
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && typeof n.line === "number" && n.line >= 0));
 }
 function census(nodes, notMeasured) {
   const c = { tag: 0, sharedPath: 0, tagAlias: 0, text: 0, textOrdinal: 0, position: 0, frame: 0, notMeasured: notMeasured.length };

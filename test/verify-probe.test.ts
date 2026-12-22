@@ -1011,6 +1011,9 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
   const hiddenOld = cand({ tag: "td", dt: "5:5", flags: { box: false, visible: false } });
   t("[text] …a hidden one is not named: no visible element holds the text", () =>
     /^no data-dt-node="10:15" and no visible element holds the text '15'/.test(whyOf(chooseMatch(spec({ nodeId: "10:15", text: "15" }), pool([], { text: { "15": { exact: [hiddenOld], caseless: [] } } }), { position: false }))));
+  const hiddenFree = cand({ flags: { box: false, visible: false } });
+  t("[text] …a visible claimed one is named even beside a hidden free copy", () =>
+    /only on an element tagged as another node \(data-dt-node="5:5"/.test(whyOf(chooseMatch(total, pool([total], { tagged: [table, oldCell], text: { "14": { exact: [hiddenFree, oldCell], caseless: [oldCell] } } }, ["10:14", "10:20"]), { position: false }))));
   const drift = spec({ nodeId: "I10:16;7:2", text: "Assign", x: 10 });
   const d1 = cand({ dt: "I9:1;7:2", rect: { x: 10, y: 0, w: 40, h: 16 } }), d2 = cand({ dt: "I9:2;7:2", rect: { x: 400, y: 0, w: 40, h: 16 } });
   t("[text] the same component node under a drifted instance prefix is still this node's (two of them: the spec's x picks)", () =>

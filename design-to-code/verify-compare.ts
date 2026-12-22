@@ -1048,24 +1048,29 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
 /** a finding's matchedBy, when the node was not found by its own id */
 const matchedByOf = (n: NodeCtx): Partial<VerifyDelta> => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matchedBy || undefined : undefined);
 /**
- * A cell's side in a `border-collapse: collapse` table (styles.sharedEdges): the edge is ONE line both cells report, whichever
- * of the two the design gave the stroke to. So the line is compared — the wider of the two strokes, on both sides — across
- * every cell on that edge. "drawn": as designed; "unknown": a line this cell does not state, beside a cell that is no node of
- * the design; null: the edge is this cell's alone, or the line itself is wrong (the cell's own difference stands).
+ * A cell's side in a `border-collapse: collapse` table (styles.sharedEdges): the edge is ONE line, whichever of the two cells
+ * the design gave the stroke to. So the line on screen is judged against the wider of the two designed strokes, across every
+ * cell on that edge. null: nobody shares the edge — the cell's own width decides. "ok": as designed, or the cell across
+ * reports the difference on its own side. "unknown": a line this cell does not state, beside a cell that is no node of the
+ * design. Else the difference.
  */
-function sharedLine(cx: CompareCtx, got: MeasuredStyles, i: number, want: number, have: number, tol: number): "drawn" | "unknown" | null {
+function sharedLine(cx: CompareCtx, got: MeasuredStyles, i: number, want: number, have: number, tol: number): "ok" | "unknown" | { want: number; got: number } | null {
   const across = isSharedEdges(got.sharedEdges) ? got.sharedEdges[i] ?? [] : [];
   if (!across.length) return null;
+  const ownRight = Math.abs(drawnStroke(want, false).want - have) <= tol;
   let unknown = false;
-  for (const c of across) {
-    const line = Math.max(have, c.width);
-    const other = c.dt === null ? undefined : cx.specById.get(c.dt);
-    const theirs = other ? other.borderWidths?.[(i + 2) % 4] ?? other.borderWidth ?? 0 : 0;
-    if (Math.abs(drawnStroke(Math.max(want, theirs), false).want - line) <= tol) continue;
-    if (other || want > 0) return null;
-    unknown = true;
+  for (const { dt, line } of across) {
+    const other = dt === null ? undefined : cx.specById.get(dt);
+    const states = other?.borderWidths !== undefined || other?.borderWidth !== undefined;
+    const theirs = other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
+    const designed = drawnStroke(Math.max(want, theirs), false).want;
+    if (Math.abs(designed - line) <= tol) continue;
+    // this cell's own border is right and still shows (the cell across did not remove it): the difference is the other's to report
+    if (ownRight && states && line >= have) continue;
+    if (!other && want === 0) { unknown = true; continue; }
+    return { want: designed, got: line };
   }
-  return unknown ? "unknown" : "drawn";
+  return unknown ? "unknown" : "ok";
 }
 /** The comparers, one per kind: each counts what it checks and pushes its deltas. */
 const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted) => void>> = {
@@ -1154,12 +1159,16 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       cx.fieldsChecked++;
       const { want, note } = drawnStroke(ws[i] ?? 0, ring), h = four[i] ?? 0;
       const d = Math.abs(want - h);
-      if (d <= (s.tol ?? 0)) return;
       const shared = ring ? null : sharedLine(cx, got, i, ws[i] ?? 0, h, s.tol ?? 0);
-      if (shared === "drawn") return;
+      if (shared === "ok" || (shared === null && d <= (s.tol ?? 0))) return;
       if (shared === "unknown") {
         cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: `${s.label} (${side})`, expected: want,
-          why: `a collapsed table draws one ${h}px line between this cell and its neighbour, and that neighbour is no node of this design — whose line it is cannot be told: check it by eye` });
+          why: "a collapsed table draws a line between this cell and its neighbour, and that neighbour is no node of this design — whose line it is cannot be told: check it by eye" });
+        return;
+      }
+      if (shared) {
+        const off = Number(Math.abs(shared.want - shared.got).toFixed(3));
+        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: "the one line a collapsed table draws between this cell and its neighbour" });
         return;
       }
       cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...(note ? { note } : {}) });

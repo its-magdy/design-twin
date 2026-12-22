@@ -823,9 +823,9 @@ export interface PlanPlaceholdersInput { plan: string; sha256: string; nodeIds: 
  *  --compare lists it as not measured, never as checked. */
 /** who paints an element whose own background-color is transparent. */
 export interface PaintedBy { backgroundColor: string; via: "ancestor" | "child"; tag: string; depth: number; dt?: string }
-/** A cell of a `border-collapse: collapse` table: per side [top, right, bottom, left], the cells across that edge (their
- *  data-dt-node and their own border width on it). The two cells draw ONE line there. */
-export type SharedEdges = Array<Array<{ dt: string | null; width: number }>>;
+/** A table cell: per side [top, right, bottom, left], the cells across that edge in a `border-collapse: collapse` table
+ *  (their data-dt-node) and the width of the ONE line the two draw there. Empty: nobody shares it. */
+export type SharedEdges = Array<Array<{ dt: string | null; line: number }>>;
 /** `id` when the source could be identified, else `why` it could not. */
 export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string; id?: string; why?: string;
   /** a CSS rotation or flip on it or above it: the picture on screen is not the file's as drawn */
@@ -847,7 +847,7 @@ export interface MeasuredStyles {
   borderWidth?: number | null;
   /** [top, right, bottom, left]: the four computed border widths, or the sides a ring draws */
   borderWidths?: Array<number | null> | null;
-  /** optional: only on a cell of a collapsed table whose design states its sides one by one */
+  /** optional: only on a <td>/<th> whose design states its sides one by one */
   sharedEdges?: SharedEdges;
   borderRadius?: number | number[] | string | null;
   padding?: Array<number | null> | null;

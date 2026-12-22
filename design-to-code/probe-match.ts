@@ -236,6 +236,9 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
       }
       break;
     }
+    // (visible elements with these words that are another node's — named when nothing else is left)
+    const claimed = (cs: Candidate[]): Candidate[] => cs.filter((c) => otherNode(c) && textUsable(c, spec));
+    const exactOnes = claimed(found.exact), others = exactOnes.length ? exactOnes : claimed(found.caseless);
     // (b) exactly one
     const one = cands.length === 1 ? cands[0] : undefined;
     if (one) return { nodeId: id, matchedBy: "text", selector: one.path, selectorCount: 1, path: one.path, cand: one, ...(t.placeholder ? { placeholder: true as const } : {}), ...(sharesAncestor(one) && one.dt !== null ? { sharesWith: one.dt } : {}) };
@@ -260,14 +263,12 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
         if (c) return { nodeId: id, matchedBy: "text-ordinal", selector: c.path, selectorCount: 1, path: c.path, cand: c };
       }
       textWhy = `text '${t.text}' matched ${cands.length} visible elements${scope ? ` inside data-dt-node="${scope}"` : ""}; tag it with data-dt-node="${id}"`;
+    } else if (others.length) {
+      textWhy = `text '${t.text}' is only on ${others.length === 1 ? "an element" : `${others.length} elements`} tagged as another node (data-dt-node="${others[0]?.dt}"${others.length > 1 ? ", …" : ""}, not in this expectation); if that is this node's element, tag it with data-dt-node="${id}"`;
     } else if (all.length) {
       textWhy = `hidden: text '${t.text}' is only in ${all.length} element(s) a person cannot see (${hiddenWhy(all)}); tag the visible one with data-dt-node="${id}"`;
     } else {
-      const claimed = (cs: Candidate[]): Candidate[] => cs.filter((c) => otherNode(c) && textUsable(c, spec));
-      const exactOnes = claimed(found.exact), others = exactOnes.length ? exactOnes : claimed(found.caseless);
-      const [other] = others;
-      textWhy = other ? `text '${t.text}' is only on ${others.length === 1 ? "an element" : `${others.length} elements`} tagged as another node (data-dt-node="${other.dt}"${others.length > 1 ? ", …" : ""}, not in this expectation); if that is this node's element, tag it with data-dt-node="${id}"`
-        : `no data-dt-node="${id}" and no visible element holds the text '${t.text}'; tag it`;
+      textWhy = `no data-dt-node="${id}" and no visible element holds the text '${t.text}'; tag it`;
     }
   }
 
@@ -429,10 +430,10 @@ export function isPaintedBy(x: unknown): x is PaintedBy {
     && "tag" in x && typeof x.tag === "string" && "depth" in x && typeof x.depth === "number" && (!("dt" in x) || typeof x.dt === "string");
 }
 
-/** probe-page's styles.sharedEdges: four sides, each a list of `{dt, width}`. */
+/** probe-page's styles.sharedEdges: four sides, each a list of `{dt, line}`. */
 export function isSharedEdges(x: unknown): x is SharedEdges {
   return Array.isArray(x) && x.length === 4 && x.every((side: unknown) => Array.isArray(side) && side.every((n: unknown) =>
-    typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "width" in n && typeof n.width === "number"));
+    typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && typeof n.line === "number" && n.line >= 0));
 }
 
 /** The matching-strategy census written to measured.matchedByCensus. */

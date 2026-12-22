@@ -540,38 +540,59 @@ check("an inset `2px 0 0` shadow in the Tailwind stack is a left stroke → bord
   sidesOf("60:43") === "[0,0,0,2]" && styleOf(node(m12, "60:43"), "borderColor") === "rgb(10, 132, 255)");
 
 // ---- a collapsed table's shared edges, a turned icon, a word on another layer's element
+const g18Cells = ["11", "12", "13", "14", "21", "51", "52", "53", "54", "55", "56", "57", "58", "61", "62", "71", "72", "73", "74", "75", "76", "91", "92", "95"];
+// turned: 32–35, 37, 44, 45; upright (moved, scaled, turned twice, flipped in depth only): 31, 36, 38–43
+const g18Icons: Array<[string, string, string]> = [["31", "", ""], ["32", "transform:rotate(180deg)", ""], ["33", "rotate:180deg", ""], ["34", "", "transform:scaleY(-1)"], ["35", "scale:1 -1", ""],
+  ["36", "transform:translateY(2px) scale(1.5)", ""], ["37", "transform:rotate3d(0,0,1,90deg) translateZ(1px)", ""], ["38", "rotate:180deg", "rotate:180deg"], ["39", "transform:rotate(180deg)", "rotate:180deg"], ["40", "scale:1 1 -1", ""],
+  ["41", "rotate:360deg", ""], ["42", "rotate:x 180deg", "scale:1 -1"], ["43", "scale:-1", "transform:rotate(180deg)"], ["44", "rotate:y 180deg", ""], ["45", "rotate:30deg", "transform:rotate(30deg)"]];
 const g18Nodes: VerifySpec[] = [
   { nodeId: "80:1", name: "Crew Table", type: "FRAME" },
-  ...["80:11", "80:12", "80:13", "80:14", "80:21"].map((nodeId): VerifySpec => ({ nodeId, name: `Cell ${nodeId}`, type: "FRAME", borderWidths: [1, 0, 0, 1], borderColor: "#46464fff" })),
+  ...g18Cells.map((n): VerifySpec => ({ nodeId: `80:${n}`, name: `Cell ${n}`, type: "FRAME", borderWidths: [1, 0, 0, 1], borderColor: "#46464fff", ...(n === "95" ? { drawnState: "hover" as const } : {}) })),
   { nodeId: "80:15", name: "Uniform Cell", type: "FRAME", borderWidth: 1 },
-  ...["80:31", "80:32", "80:33", "80:34", "80:35", "80:36", "80:37"].map((nodeId): VerifySpec => ({ nodeId, name: `Icon ${nodeId}`, type: "INSTANCE", asset: true, assetIdentity: { files: ["assets/up.svg"], ids: ["s:none"] } })),
-  { nodeId: "80:40", name: "New Total", type: "TEXT", text: "14", x: 300 },
+  ...g18Icons.map(([n]): VerifySpec => ({ nodeId: `80:${n}`, name: `Icon ${n}`, type: "INSTANCE", asset: true, assetIdentity: { files: ["assets/up.svg"], ids: ["s:none"] } })),
+  { nodeId: "80:80", name: "New Total", type: "TEXT", text: "14", x: 300 },
 ];
 const g18Exp = path.join(tmp, "Crew_Table__80_1.expected.json");
-fs.writeFileSync(g18Exp, JSON.stringify({ frame: { nodeId: "80:1", name: "Crew Table", w: 600, h: 400 }, nodes: g18Nodes }));
-const g18Icon = (id: string, style: string, wrap = ""): string => `<span style="display:inline-block;${wrap}"><svg data-dt-node="${id}" width="16" height="16" viewBox="0 0 16 16" style="${style}"><path d="M2 5L8 11L14 5" stroke="#000"/></svg></span>`;
+fs.writeFileSync(g18Exp, JSON.stringify({ frame: { nodeId: "80:1", name: "Crew Table", w: 600, h: 900 }, nodes: g18Nodes }));
+const td = (n: string, attrs = ""): string => `<td data-dt-node="80:${n}" ${attrs}>${n}</td>`;
 const g18Html = path.join(tmp, "crew-table.html");
-fs.writeFileSync(g18Html, `<!doctype html><style>body{margin:0}table{border-spacing:0}td{border:1px solid #46464f;width:80px;height:30px;padding:0}.c{border-collapse:collapse}</style>
-<div data-dt-node="80:1" style="width:600px;height:400px">
-<table class="c"><tr><td data-dt-node="80:11">a</td><td data-dt-node="80:12">b</td></tr><tr><td data-dt-node="80:13" colspan="2">c <table class="c"><tr><td data-dt-node="80:15">n</td></tr></table></td></tr><tr><td>u</td><td data-dt-node="80:14">d</td></tr></table>
-<table><tr><td data-dt-node="80:21">s</td><td data-dt-node="5:5">14</td></tr></table>
-${g18Icon("80:31", "")}${g18Icon("80:32", "transform:rotate(180deg)")}${g18Icon("80:33", "rotate:180deg")}${g18Icon("80:34", "", "transform:scaleY(-1)")}${g18Icon("80:35", "scale:1 -1")}${g18Icon("80:36", "transform:translateY(2px) scale(1.5)")}${g18Icon("80:37", "transform:rotate3d(0,0,1,90deg) translateZ(1px)")}
+fs.writeFileSync(g18Html, `<!doctype html><style>body{margin:0}table{border-spacing:0}td{border:1px solid #46464f;width:80px;height:20px;padding:0}.c{border-collapse:collapse}#hv:hover{border-collapse:separate}</style>
+<div data-dt-node="80:1" style="width:600px;height:900px">
+<table class="c"><tr>${td("11")}${td("12")}</tr><tr><td data-dt-node="80:13" colspan="2">c <table class="c"><tr><td data-dt-node="80:15">n</td></tr></table></td></tr><tr><td>u</td>${td("14")}</tr></table>
+<table><tr>${td("21")}<td data-dt-node="5:5">14</td></tr></table>
+<table class="c" style="transform:rotate(180deg)"><tr>${td("51")}${td("52")}</tr></table>
+<table class="c" dir="rtl"><tr>${td("53")}${td("54")}</tr></table>
+<table class="c" style="transform:scale(.01);transform-origin:0 0"><tr>${td("55")}${td("56")}</tr></table>
+<table class="c" style="writing-mode:vertical-rl"><tr>${td("57")}${td("58")}</tr></table>
+<table class="c"><tr>${td("61", 'style="border-right:1px solid"')}${td("62", 'style="border-left-style:hidden"')}</tr></table>
+<table class="c"><tfoot><tr>${td("76")}<td>f</td></tr></tfoot><thead><tr>${td("71")}${td("72")}</tr></thead><tbody><tr>${td("73", 'rowspan="2"')}${td("74")}</tr><tr style="display:none"><td>x</td></tr><tr>${td("75")}</tr></tbody></table>
+<table class="c"><tr>${td("91", 'colspan="2"')}</tr><tr>${td("92")}</tr></table>
+<table class="c" id="hv"><tr>${td("95")}<td>next</td></tr></table>
+${g18Icons.map(([n, style, wrap]) => `<span style="display:inline-block;${wrap}"><svg data-dt-node="80:${n}" width="16" height="16" viewBox="0 0 16 16" style="${style}"><path d="M2 5L8 11L14 5" stroke="#000"/></svg></span>`).join("")}
 </div>`);
 const b18 = path.join(tmp, "run18", "Crew_Table__80_1");
 const r18 = await probe(["--expected", g18Exp, "--url", new URL(`file://${encodeURI(g18Html)}`).href, "--out", outOf(b18), "--project", ROOT]);
 const m18 = read(b18);
 if (r18.status !== 0) console.log(r18.stderr);
-const edgesOf = (id: string): string => JSON.stringify(styleOf(node(m18, id), "sharedEdges"));
-check("a collapsed table: each cell names the cells across its edges [top,right,bottom,left] and their width there; the outer edges are empty",
-  r18.status === 0 && edgesOf("80:11") === '[[],[{"dt":"80:12","width":1}],[{"dt":"80:13","width":1}],[]]' && edgesOf("80:12") === '[[],[],[{"dt":"80:13","width":1}],[{"dt":"80:11","width":1}]]');
-check("…a spanning cell lists every cell on the edge, an untagged one as null; the nested table's cell is not one of them",
-  edgesOf("80:13") === '[[{"dt":"80:11","width":1},{"dt":"80:12","width":1}],[],[{"dt":null,"width":1},{"dt":"80:14","width":1}],[]]');
-check("…a table with separate borders, and a cell whose design border is uniform, report none", edgesOf("80:21") === undefined && node(m18, "80:21") !== undefined && edgesOf("80:15") === undefined && node(m18, "80:15") !== undefined);
-const turnedOf = (id: string): unknown => { const a = styleOf(node(m18, id), "assetIdentity"); return isJsonObject(a) ? a.turned : "no identity"; };
-check("a rotated or flipped icon says so (transform, rotate, scale, on its wrapper, in 3D); an upright, moved or scaled one does not",
-  ["80:32", "80:33", "80:34", "80:35", "80:37"].every((id) => turnedOf(id) === true) && ["80:31", "80:36"].every((id) => turnedOf(id) === undefined));
-check("a word only on an element tagged as another layer → notMeasured naming that element", node(m18, "80:40") === undefined
-  && (m18?.notMeasured || []).some((n) => isJsonObject(n) && n.nodeId === "80:40" && typeof n.why === "string" && /only on an element tagged as another node \(data-dt-node="5:5"/.test(n.why)));
+/** a cell's sharedEdges as `top|right|bottom|left`, each `<id>:<line>` (a bare `-` for an untagged neighbour) */
+const edgesText = (v: unknown): string => (Array.isArray(v) ? v.map((side: unknown) => (Array.isArray(side) ? side.map((n: unknown) => (isJsonObject(n) ? `${typeof n.dt === "string" ? n.dt.slice(3) : "-"}:${String(n.line)}` : "?")).join(",") : "?")).join("|") : String(v));
+const edgesAre = (want: Record<string, string>): boolean => Object.entries(want).every(([n, w]) => { const g = edgesText(styleOf(node(m18, `80:${n}`), "sharedEdges")); if (g !== w) console.log(`    80:${n}: ${g} (want ${w})`); return g === w; });
+check("a collapsed table: each cell names the cell across each edge and the line there; the table's outer edges are empty", r18.status === 0 && edgesAre({ 11: "|12:1|13:1|", 12: "||13:1|11:1" }));
+check("…a spanning cell lists every cell on the edge, an untagged one too; the nested table's cell is not one of them", edgesAre({ 13: "11:1,12:1||-:1,14:1|" }));
+check("…separate borders share nothing; a cell whose design border is uniform reports none", edgesAre({ 21: "|||" }) && node(m18, "80:15") !== undefined && styleOf(node(m18, "80:15"), "sharedEdges") === undefined);
+check("…a turned table keeps each cell's own sides, a table scaled to nothing keeps its neighbours, a right-to-left one swaps left and right",
+  edgesAre({ 51: "|52:1||", 52: "|||51:1", 55: "|56:1||", 56: "|||55:1", 53: "|||54:1", 54: "|53:1||" }));
+check("…a vertical table names no neighbour (every side unknown)", edgesAre({ 57: "-:1|-:1|-:1|-:1" }));
+check("…`border-style: hidden` on one cell removes the line both share", edgesAre({ 61: "|62:0||", 62: "|||61:0" }));
+check("…header first and footer last whatever the source order, a rowspan, a row that is not shown", edgesAre({ 71: "|72:1|73:1|", 73: "71:1|74:1,75:1|76:1|", 74: "72:1||75:1|73:1", 75: "74:1||-:1|73:1", 76: "73:1|-:1||" }));
+check("…an edge partly beside an empty slot says so for that part", edgesAre({ 91: "||92:1,-:1|", 92: "91:1|||" }));
+const hov18 = node(m18, "80:95")?.states?.hover, hov18Styles: unknown = isJsonObject(hov18) ? hov18.styles : undefined;
+check("…a table that stops collapsing under the pointer: the hovered cell shares nothing, the resting one does", edgesAre({ 95: "|-:1||" }) && edgesText(isJsonObject(hov18Styles) ? hov18Styles.sharedEdges : undefined) === "|||");
+const turnedIcons = g18Icons.map(([n]) => n).filter((n) => { const a = styleOf(node(m18, `80:${n}`), "assetIdentity"); return isJsonObject(a) && a.turned === true; });
+check(`a turned or mirrored icon says so (transform, rotate, scale, on its wrapper, in 3D); one moved, scaled, turned back again or flipped in depth does not (got ${turnedIcons.join(" ")})`,
+  JSON.stringify(turnedIcons) === JSON.stringify(["32", "33", "34", "35", "37", "44", "45"]));
+check("a word only on an element tagged as another layer → notMeasured naming that element", node(m18, "80:80") === undefined
+  && (m18?.notMeasured || []).some((n) => isJsonObject(n) && n.nodeId === "80:80" && typeof n.why === "string" && /only on an element tagged as another node \(data-dt-node="5:5"/.test(n.why)));
 
 // ---- whose drawn state is hovered and who paints, text-transform, --browser-path
 // The expectation is written here (drawnStateFrom: the node whose state a spec inherits, as --expect writes it).

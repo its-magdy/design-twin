@@ -155,7 +155,7 @@ counts `verified`, `wrong` and `unverified`.
 
 - The expected file, an image fill's source file, or a re-export of the same drawing (Figma's noise): verified.
 - Another file of this export (its `assets/`, other screens' too): a high `asset identity` delta naming both files —
-  unless a CSS rotation or flip turns it (a down arrow drawn as the up arrow): then `unverifiable`, compare it by eye.
+  unless a CSS rotation or flip leaves it turned (a down arrow drawn as the up arrow): then `unverifiable`, compare it by eye.
 - Anything else is `unverifiable`, never passed and never failed, with its reason: a re-encoded or optimised image, an SVG
   rewritten by an optimiser, a `<use>` sprite, a CSS background or mask, an image whose bytes cannot be read back, a native
   or hand-written measurement. A placeholder image from elsewhere lands here too — read these rows.
@@ -180,9 +180,10 @@ width is compared against the design width as CSS draws it (Chromium floors a bo
 a ring's against the designed width; tolerance 0.5px either way, so a 1px design built with no stroke is a delta.
 
 **A collapsed table shares its lines.** With `border-collapse: collapse` two neighbouring cells draw one line, and both
-report it (`sharedEdges` names the cells across each side). Per-side border widths on such an edge are compared as that
-one line: designed on either cell, it is right for both. An outer edge, or a line neither cell has in the design, is a
-delta; a line beside a cell that is no node of the design is `unverifiable`.
+report it (`sharedEdges` names the cells across each side and the line drawn there). Per-side border widths on such an
+edge are compared as that one line: designed on either cell, it is right for both. An extra outer edge, a line neither
+cell has in the design, or a designed line that is not drawn is a delta; an undesigned line beside a cell that is no node
+of the design is `unverifiable`.
 
 ## Excluded by method; numbers are px
 
