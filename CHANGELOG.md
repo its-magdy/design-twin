@@ -14,8 +14,10 @@ list of merged PRs.
 ### Fixed
 
 - A pull no longer stops with `ENAMETOOLONG` when a layer, component, page or icon has a very long name. The name part
-  of the file or folder is shortened and ends in a short hash of the full name, and the node id stays whole. Names that fit
-  keep the file names they had. For long icon names, update the Figma plugin too.
+  of the file or folder is shortened and ends in a short hash of the full name, and the node id stays whole. Other
+  names keep their file names, except a few very long ones that only just fitted before (a screen or component file name
+  over about 180 characters): the next pull writes the shorter name and leaves the old file, which you can delete. For
+  long icon names, update the Figma plugin too.
 - `dtwin` refuses a flag that takes one value when it is given twice with different values, such as
   `--node 1:2 --node 3:4` or two `--client`s. It used to use the first and ignore the rest. `--page` is still
   repeatable.
