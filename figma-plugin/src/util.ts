@@ -40,7 +40,7 @@ export function setStrokes(n: MinimalStrokesMixin, paints: Paint[]): void {
 // files this plugin's own download path writes — esbuild inlines that module into the bundle (main.ts
 // already imports it), so re-export rather than keeping a byte-identical second copy that could
 // desynchronise asset paths from page/layer paths.
-export { fitName, safe } from "../../bridge/src/pages-layout.ts";
+export { fitName, MAX_ASSET_NAME, safe } from "../../bridge/src/pages-layout.ts";
 
 // The timestamp every emitted doc carries. One place to change the format for all of them.
 export const exportedAt = (): string => new Date().toISOString();

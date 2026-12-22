@@ -68,25 +68,37 @@ export function safe(id: unknown): string {
   return String(id).replace(/[^a-zA-Z0-9]/g, "_");
 }
 
-// The longest name built here from a layer, component or page name. A file name holds 255 bytes on every filesystem
-// this writes to (safe() output is ASCII, so characters are bytes), and a Figma name has no such limit: one long
-// layer name used to abort the whole pull with ENAMETOOLONG. The rest of the 255 is for what follows a stem:
-// `.assets.json`, verify's state and report tails, and atomic-write.ts's `.tmp-<pid>-<random>`.
-const MAX_NAME = 180;
+// A file name holds 255 bytes on every filesystem this writes to (sanitised names are ASCII, so characters are
+// bytes), and a Figma name has no such limit: one long layer name used to abort the whole pull with ENAMETOOLONG.
+// Each cap leaves room for what is added after the name, and no more, so a path that worked keeps its name:
+/** a stem: `.assets.json`, verify's variant and report tails, atomic-write.ts's `.tmp-<pid>-<random>` */
+const MAX_STEM = 180;
+/** a page directory: uniqueDir's `_<n>` */
+const MAX_PAGE_DIR = 245;
+/** an asset's base name: the content suffixes the plugin and the bridge add to a taken name, and the extension */
+export const MAX_ASSET_NAME = 230;
 
-/** An already sanitised name, cut to what a file name can hold. A name that fits is returned as it is. */
-export function fitName(name: string, reserved = 0): string {
-  return name.slice(0, Math.max(1, MAX_NAME - reserved));
+/**
+ * An already sanitised name, cut to `max`. A name that fits is returned as it is. A cut one ends in a hash of the
+ * WHOLE name: two long names alike up to the cut must stay two names, or one page's index, another file's screen or
+ * another icon's artwork is written over the first. Lower-case hex, so they differ on a case-insensitive disk too.
+ */
+export function fitName(name: string, max: number): string {
+  if (name.length <= max) return name;
+  let h = 0x811c9dc5; // FNV-1a, 32 bits: this module has no Node imports (it is inlined into the plugin)
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+  const hash = (h >>> 0).toString(16).padStart(8, "0");
+  return name.slice(0, Math.max(1, max - hash.length - 1)) + "_" + hash;
 }
 
-/** `<safe(name)>__<safe(id)>`. Only the name is ever cut: the id is what makes the stem unique, and it is read back. */
+/** `<safe(name)>__<safe(id)>`. Only the name is ever cut: the id is read back (nodeIdFromStem). */
 export function nodeStem(name: unknown, id: unknown): string {
   const tail = "__" + safe(id);
-  return fitName(safe(name), tail.length) + tail;
+  return fitName(safe(name), MAX_STEM - tail.length) + tail;
 }
 
 /** A page's directory name under pages/, before uniqueDir's `_2` for two pages that share one. */
-const pageDirName = (page: unknown): string => fitName(safe(page));
+const pageDirName = (page: unknown): string => fitName(safe(page), MAX_PAGE_DIR);
 
 // The inverse of safe() over a node id. safe() folds both of an id's separators to "_" — the ":" inside
 // each "<digits>:<digits>" pair and the ";" that chains an instance sublayer's path — so the inverse
@@ -399,7 +411,7 @@ export function screenPaths(screenDoc: ScreenPathsInput, sep: string): ScreenPat
   // so the file's stem and its row always name one node.
   const root = inner && inner.nodes ? inner.nodes[0] : undefined;
   const nodeId = screenDoc.nodeId || (inner && inner.nodeId) || (root && typeof root.id === "string" ? root.id : undefined);
-  const base = nodeId ? screenStem(screenDoc.screenName, nodeId) : fitName(safe(screenDoc.screenName || "screen"));
+  const base = nodeId ? screenStem(screenDoc.screenName, nodeId) : fitName(safe(screenDoc.screenName || "screen"), MAX_STEM);
   return {
     page: page || null,
     pageId: pageId || null,

@@ -1860,7 +1860,7 @@ void (async () => {
     rootIndex.layers.map((l) => l.name).sort().join("|") === "A|B|C" &&
     rootIndex.layers.every((l) => l.id && l.file) &&
     JSON.stringify(rootIndex.layers).indexOf("\"children\"") === -1);
-  ok("[page-dirs] a layer and two pages with 300-character names are written, each page in its own directory, names whole in the index", (() => {
+  ok("[page-dirs] a layer and two pages with 300-character names are written, each page in its own directory (a --node pull's too), names whole in the index", (() => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "figma-long-"));
     const long = "L".repeat(300);
     writePages(dir, { exportedAt: "t", index: [{ name: long, id: "1:1" }, { name: long, id: "2:2" }], layers: [
@@ -1869,8 +1869,11 @@ void (async () => {
     ] });
     const idx = readJson<PagesRootIndex>(dir, "pages", "index.json");
     const good = new Set(idx.pageDirs.map((p) => p.dir)).size === 2 && idx.layers?.length === 2 && idx.layers.every((l) => l.name === long && fs.existsSync(path.join(dir, l.file)));
+    // A later --node pull of the second page's frame must land in that page's directory, not beside the first page's index.
+    const again = screenPaths({ screenName: long, page: long + "B", pageId: "0:2", nodeId: "2:2" }, "/");
+    const same = again.screen === idx.layers?.[1]?.file && again.dir === idx.pageDirs[1]?.dir;
     fs.rmSync(dir, { recursive: true, force: true });
-    return good;
+    return good && same;
   })());
   ok("[page-dirs] pages/ exists even for a zero-layer run", (() => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), "figma-empty-"));

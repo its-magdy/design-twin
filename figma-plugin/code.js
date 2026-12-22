@@ -36,15 +36,21 @@
   function safe(id) {
     return String(id).replace(/[^a-zA-Z0-9]/g, "_");
   }
-  var MAX_NAME = 180;
-  function fitName(name, reserved = 0) {
-    return name.slice(0, Math.max(1, MAX_NAME - reserved));
+  var MAX_STEM = 180;
+  var MAX_PAGE_DIR = 245;
+  var MAX_ASSET_NAME = 230;
+  function fitName(name, max) {
+    if (name.length <= max) return name;
+    let h = 2166136261;
+    for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+    const hash = (h >>> 0).toString(16).padStart(8, "0");
+    return name.slice(0, Math.max(1, max - hash.length - 1)) + "_" + hash;
   }
   function nodeStem(name, id) {
     const tail = "__" + safe(id);
-    return fitName(safe(name), tail.length) + tail;
+    return fitName(safe(name), MAX_STEM - tail.length) + tail;
   }
-  var pageDirName = (page) => fitName(safe(page));
+  var pageDirName = (page) => fitName(safe(page), MAX_PAGE_DIR);
   function screenStem(name, id) {
     return nodeStem(name || "layer", id);
   }
@@ -4665,7 +4671,7 @@
     if (a.kind === "source") return safe(a.id);
     const last3 = String(a.name || "").split("/").pop() || "";
     const cleaned = assetSafe(last3.trim()).replace(/^[-_]+|[-_]+$/g, "");
-    return fitName(cleaned) || safe(a.id);
+    return fitName(cleaned, MAX_ASSET_NAME) || safe(a.id);
   }
   function register(a) {
     const fmt = safe(a.format);
