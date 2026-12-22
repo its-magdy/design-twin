@@ -9,11 +9,15 @@ list of merged PRs.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-22
+
 ### Fixed
 
 - A pull no longer stops with `ENAMETOOLONG` when a layer, component, page or icon has a very long name. The name part
-  of the file or folder is shortened and ends in a short hash of the full name, and the node id stays whole. Names that fit
-  keep the file names they had. For long icon names, update the Figma plugin too.
+  of the file or folder is shortened and ends in a short hash of the full name, and the node id stays whole. Other
+  names keep their file names, except a few very long ones that only just fitted before (a screen or component file name
+  over about 180 characters): the next pull writes the shorter name and leaves the old file, which you can delete. For
+  long icon names, update the Figma plugin too.
 - `dtwin` refuses a flag that takes one value when it is given twice with different values, such as
   `--node 1:2 --node 3:4` or two `--client`s. It used to use the first and ignore the rest. `--page` is still
   repeatable.
@@ -771,7 +775,8 @@ The first release on npm: `@design-twin/dtwin`, published from CI with provenanc
 - Verify: compares a built screen with the design, including per-side borders and inset rings (#114), form-control
   values (#85), focus and hover states (#115), and the cause of size differences (#117).
 
-[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/its-magdy/design-twin/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/its-magdy/design-twin/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/its-magdy/design-twin/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/its-magdy/design-twin/compare/v0.2.0...v0.2.1
