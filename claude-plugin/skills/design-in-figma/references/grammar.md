@@ -665,8 +665,8 @@ it as a frame of vectors, inside the frame (or the component) the node is in.
 - The markup is checked before anything runs, and refused (by path, with the reason) when it holds a script, an event
   handler (`on…`), `<foreignObject>`, a picture (`<image>`: a picture is an image fill), an animation, a DOCTYPE or an
   entity, a processing instruction other than the leading `<?xml …?>`, a link or `url()` to anything but an `#id` in the
-  drawing, a CSS `@import`, image function or escape, an element inside a `<style>`, a reference that draws itself (a
-  `<use>` of a group that holds it), or anything that is not well-formed XML (every value quoted).
+  drawing, a CSS `@import`, image function or escape, an element inside a `<style>`, a reference that draws itself, or
+  anything that is not well-formed XML (every value quoted).
 - `color` (a hex colour) recolours every solid fill and stroke of the drawing, each keeping its own opacity;
   `tokens.color` binds them all to a colour variable (with no `color`, the variable's value). Gradients, and any text
   the markup holds, keep their own. Without either, the markup's colours stay (counted as one raw value).

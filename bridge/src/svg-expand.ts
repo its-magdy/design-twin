@@ -7,7 +7,7 @@
 // that needs itself is a cycle: refused.
 //
 // Where the markup is ambiguous it counts high: an id given twice is its biggest holder, a CSS rule applies to every
-// element its last class, id or tag could match, `inherit` and `var()` take the parent's references. Gradients and filters
+// element its last compound selector (tag, id and classes) could match, `inherit` and `var()` take the parent's references. Gradients and filters
 // draw no elements, so naming one costs nothing.
 //
 // Pure, and in the plugin bundle: ES2019, no `??` or `?.` (see svg-spec.ts).
@@ -112,20 +112,25 @@ function readCss(css: string, on: { open: (prelude: string) => void; close: () =
   flush();
 }
 
-/** What each selector of a rule could match, by the one name it must have: `.class`, `#id`, a tag, or `*`. */
-function keysOf(prelude: string): Set<string> {
-  const keys = new Set<string>();
-  if (/[()[\]&@%"']/.test(prelude)) return keys.add("*");
+/** The most selector-to-element tests done to match compound selectors exactly; past it, a rule counts for every element
+ *  that has the first name of its selector. */
+const MAX_SELECTOR_TESTS = 200000;
+
+/** What an element must have for each selector of a rule to match it, as its last compound says: its tag, `.class`es and
+ *  `#id`, or `*`. (What stands before that, and a pseudo-class, can only narrow it: not read.) */
+function selectorsOf(prelude: string): string[][] {
+  const out: string[][] = [];
+  if (/[()[\]&@%"']/.test(prelude)) return [["*"]];
   for (const sel of prelude.split(",")) {
     const parts = sel.split(/[\s>+~]+/).filter((p) => p !== "");
     const last = parts[parts.length - 1] || "*";
-    const own = last.slice(last.lastIndexOf("|") + 1);
-    const named = /[.#][^.#:]+/.exec(own);
-    const tag = /^[^.#:]+/.exec(own);
-    const key = named ? named[0] : tag ? tag[0].toLowerCase() : "*";
-    keys.add(key === "from" || key === "to" ? "*" : key);
+    const own = (last.slice(last.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
+    const names: string[] = own.match(/[.#][^.#]+/g) || [];
+    const tag = /^[^.#]+/.exec(own);
+    if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase()); // (a keyframe is no tag)
+    out.push(names.length ? names : ["*"]);
   }
-  return keys;
+  return out;
 }
 
 /**
@@ -143,8 +148,8 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
   let marked = false; // a mid marker is used somewhere
   let sheetVertices = 0;
 
-  // The style sheets: each block's declarations, and by each name it could match (`keys`), the blocks.
-  const keys = new Map<string, { blocks: number[]; pass: number }>();
+  // The style sheets: each block's declarations, and by each selector (`keys`), the blocks.
+  const keys = new Map<string, { names: string[]; blocks: number[]; pass: number }>();
   const readSheet = (css: string): void => {
     const top = holders.length;
     holders.push(holder());
@@ -162,8 +167,10 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
     for (const [b, prelude] of made) {
       const h = holders[b];
       if (!h || (!h.refs.length && !h.pass)) continue;
-      keysOf(prelude).forEach((k) => {
-        const e = keys.get(k) || { blocks: [], pass: 0 };
+      selectorsOf(prelude).forEach((names) => {
+        const k = names.join(" ");
+        const e = keys.get(k) || { names, blocks: [], pass: 0 };
+        if (e.blocks[e.blocks.length - 1] === b) return;
         e.blocks.push(b);
         e.pass |= h.pass;
         keys.set(k, e);
@@ -183,7 +190,8 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
       if (prop === "d" || prop === "points") shape.push([prop, value]);
       else declare(h, prop, value);
     };
-    for (const [name, value] of e.attrs) {
+    for (const [written, value] of e.attrs) {
+      const name = written.toLowerCase();
       if (name === "id" || name === "xml:id") {
         const id = value.trim();
         const list = ids.get(id);
@@ -193,8 +201,8 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
         const target = value.trim().slice(1);
         if (locals[i] === "use" && !target.trim()) return "holds a `<" + e.name + ">` of the whole drawing (`#`), which draws itself without end (point it at the id of an element that does not hold it)";
         for (const id of idsOf(target)) links.add(id);
-      } else if (name.toLowerCase() === "style") readCss(value, { open: () => {}, close: () => {}, decl });
-      else if (name !== "class") decl(name.toLowerCase(), value);
+      } else if (name === "style") readCss(value, { open: () => {}, close: () => {}, decl });
+      else if (name !== "class") decl(name, value);
     }
   }
   for (const h of holders) if (h.refs.some((r) => r.slot === MID)) marked = true;
@@ -214,17 +222,45 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
   const keyBase = holders.length * STRIDE;
   const keyBlocks: number[][] = [];
   if (keys.size) {
-    const keyAt = new Map<string, { node: number; pass: number }>();
-    keys.forEach((k, name) => { keyAt.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass: k.pass }); keyBlocks.push(k.blocks); });
-    els.forEach((e, i) => {
+    interface Rule { node: number; pass: number; names: string[] }
+    const rulesBy = new Map<string, Rule[]>(); // by the first name each needs
+    keys.forEach((k) => {
+      const first = k.names[0] || "*";
+      const list = rulesBy.get(first) || [];
+      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names });
+      rulesBy.set(first, list);
+      keyBlocks.push(k.blocks);
+    });
+    const namesOf = els.map((e, i) => {
       const names = new Set<string>(["*", locals[i] || ""]);
-      for (const [name, value] of e.attrs) {
+      for (const [written, value] of e.attrs) {
+        const name = written.toLowerCase();
         if (name === "class") for (const c of value.split(/\s+/)) names.add("." + c);
         else if (name === "id" || name === "xml:id") names.add("#" + value.trim());
       }
-      const list = matches[i];
-      names.forEach((name) => { const k = keyAt.get(name); if (k && list) list.push(k); });
+      return names;
     });
+    const testsBy = new Map<string, number>();
+    rulesBy.forEach((list, name) => { testsBy.set(name, list.reduce((sum, r) => sum + r.names.length, 0)); });
+    let tests = 0;
+    for (const names of namesOf) names.forEach((name) => { tests += testsBy.get(name) || 0; });
+    if (tests <= MAX_SELECTOR_TESTS) {
+      namesOf.forEach((names, i) => names.forEach((name) => {
+        for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x))) (matches[i] || []).push(r);
+      }));
+    } else {
+      // Too many to tell apart: one node per first name, holding every block of its rules.
+      const merged = new Map<string, Rule>();
+      const blocksOf = keyBlocks.splice(0);
+      rulesBy.forEach((list, name) => {
+        const blocks = new Set<number>();
+        let pass = 0;
+        for (const r of list) { pass |= r.pass; for (const b of blocksOf[(r.node - keyBase) / STRIDE] || []) blocks.add(b); }
+        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name] });
+        keyBlocks.push(Array.from(blocks));
+      });
+      namesOf.forEach((names, i) => names.forEach((name) => { const r = merged.get(name); if (r) (matches[i] || []).push(r); }));
+    }
   }
 
   // Ids: node `idBase + 2k` is what a link to it draws, `+ 1` what a `url()` to it does (nothing for a gradient or filter).

@@ -2933,19 +2933,20 @@ function readCss(css, on) {
   buf += css.slice(from);
   flush();
 }
-function keysOf(prelude) {
-  const keys = /* @__PURE__ */ new Set();
-  if (/[()[\]&@%"']/.test(prelude)) return keys.add("*");
+var MAX_SELECTOR_TESTS = 2e5;
+function selectorsOf(prelude) {
+  const out = [];
+  if (/[()[\]&@%"']/.test(prelude)) return [["*"]];
   for (const sel of prelude.split(",")) {
     const parts = sel.split(/[\s>+~]+/).filter((p) => p !== "");
     const last = parts[parts.length - 1] || "*";
-    const own2 = last.slice(last.lastIndexOf("|") + 1);
-    const named = /[.#][^.#:]+/.exec(own2);
-    const tag = /^[^.#:]+/.exec(own2);
-    const key = named ? named[0] : tag ? tag[0].toLowerCase() : "*";
-    keys.add(key === "from" || key === "to" ? "*" : key);
+    const own2 = (last.slice(last.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
+    const names = own2.match(/[.#][^.#]+/g) || [];
+    const tag = /^[^.#]+/.exec(own2);
+    if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());
+    out.push(names.length ? names : ["*"]);
   }
-  return keys;
+  return out;
 }
 function expansionProblem(els, sheets, maxDrawn) {
   const n = els.length;
@@ -2980,8 +2981,10 @@ function expansionProblem(els, sheets, maxDrawn) {
     for (const [b, prelude] of made) {
       const h = holders[b];
       if (!h || !h.refs.length && !h.pass) continue;
-      keysOf(prelude).forEach((k) => {
-        const e = keys.get(k) || { blocks: [], pass: 0 };
+      selectorsOf(prelude).forEach((names) => {
+        const k = names.join(" ");
+        const e = keys.get(k) || { names, blocks: [], pass: 0 };
+        if (e.blocks[e.blocks.length - 1] === b) return;
         e.blocks.push(b);
         e.pass |= h.pass;
         keys.set(k, e);
@@ -2999,7 +3002,8 @@ function expansionProblem(els, sheets, maxDrawn) {
       if (prop === "d" || prop === "points") shape.push([prop, value]);
       else declare(h, prop, value);
     };
-    for (const [name, value] of e.attrs) {
+    for (const [written, value] of e.attrs) {
+      const name = written.toLowerCase();
       if (name === "id" || name === "xml:id") {
         const id = value.trim();
         const list = ids.get(id);
@@ -3010,10 +3014,10 @@ function expansionProblem(els, sheets, maxDrawn) {
         const target = value.trim().slice(1);
         if (locals[i] === "use" && !target.trim()) return "holds a `<" + e.name + ">` of the whole drawing (`#`), which draws itself without end (point it at the id of an element that does not hold it)";
         for (const id of idsOf(target)) links.add(id);
-      } else if (name.toLowerCase() === "style") readCss(value, { open: () => {
+      } else if (name === "style") readCss(value, { open: () => {
       }, close: () => {
       }, decl });
-      else if (name !== "class") decl(name.toLowerCase(), value);
+      else if (name !== "class") decl(name, value);
     }
   }
   for (const h of holders) if (h.refs.some((r) => r.slot === MID)) marked = true;
@@ -3031,23 +3035,53 @@ function expansionProblem(els, sheets, maxDrawn) {
   const keyBase = holders.length * STRIDE;
   const keyBlocks = [];
   if (keys.size) {
-    const keyAt = /* @__PURE__ */ new Map();
-    keys.forEach((k, name) => {
-      keyAt.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass: k.pass });
+    const rulesBy = /* @__PURE__ */ new Map();
+    keys.forEach((k) => {
+      const first = k.names[0] || "*";
+      const list = rulesBy.get(first) || [];
+      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names });
+      rulesBy.set(first, list);
       keyBlocks.push(k.blocks);
     });
-    els.forEach((e, i) => {
+    const namesOf = els.map((e, i) => {
       const names = /* @__PURE__ */ new Set(["*", locals[i] || ""]);
-      for (const [name, value] of e.attrs) {
+      for (const [written, value] of e.attrs) {
+        const name = written.toLowerCase();
         if (name === "class") for (const c of value.split(/\s+/)) names.add("." + c);
         else if (name === "id" || name === "xml:id") names.add("#" + value.trim());
       }
-      const list = matches[i];
-      names.forEach((name) => {
-        const k = keyAt.get(name);
-        if (k && list) list.push(k);
-      });
+      return names;
     });
+    const testsBy = /* @__PURE__ */ new Map();
+    rulesBy.forEach((list, name) => {
+      testsBy.set(name, list.reduce((sum, r) => sum + r.names.length, 0));
+    });
+    let tests = 0;
+    for (const names of namesOf) names.forEach((name) => {
+      tests += testsBy.get(name) || 0;
+    });
+    if (tests <= MAX_SELECTOR_TESTS) {
+      namesOf.forEach((names, i) => names.forEach((name) => {
+        for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x))) (matches[i] || []).push(r);
+      }));
+    } else {
+      const merged = /* @__PURE__ */ new Map();
+      const blocksOf = keyBlocks.splice(0);
+      rulesBy.forEach((list, name) => {
+        const blocks = /* @__PURE__ */ new Set();
+        let pass = 0;
+        for (const r of list) {
+          pass |= r.pass;
+          for (const b of blocksOf[(r.node - keyBase) / STRIDE] || []) blocks.add(b);
+        }
+        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name] });
+        keyBlocks.push(Array.from(blocks));
+      });
+      namesOf.forEach((names, i) => names.forEach((name) => {
+        const r = merged.get(name);
+        if (r) (matches[i] || []).push(r);
+      }));
+    }
   }
   const idBase = keyBase + keyBlocks.length * STRIDE;
   const idAt = /* @__PURE__ */ new Map();

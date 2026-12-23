@@ -156,6 +156,15 @@ export const cases: Case[] = [{
     take("a `<use>` of nothing, a link to its own group, a gradient on every shape", doc(use("none") + '<linearGradient id="g">' + "<stop/>".repeat(20) + '</linearGradient><g id="top" fill="url(#g)"><a href="#top"><path/></a>' + '<path fill="url(#g)" filter="url(#f)"/>'.repeat(2000) + '</g><filter id="f">' + "<feBlend/>".repeat(8) + "</filter>"));
     take("one clip on many layers, by attribute and by class", doc('<style>.a,.b{fill:none}.b{clip-path:url(#c)}</style><clipPath id="c"><path id="p"/></clipPath>' + '<g class="b" clip-path="url(#c)"><path class="a"/></g>'.repeat(2000)));
     take("a clip that is a copy of a shape", doc('<defs><rect id="r"/></defs><clipPath id="c"><use xlink:href="#r"/></clipPath><g clip-path="url(#c)"><use href="#r"/></g>'));
+    take("a rule that needs two classes is not the rule of an element with one", '<svg viewBox="0 0 20 20"><style>.tile.decorated,rect.tile#t,g.tile{fill:url(#p)}</style><defs><pattern id="p"><rect class="tile"/></pattern></defs><rect class="tile decorated"/></svg>');
+    refuse("…and is of one with both", '<svg><style>rect.tile.decorated:hover{fill:url(#p)}</style><pattern id="p"><rect class="decorated x tile"/></pattern></svg>', CYCLE);
+    refuse("ids and classes given in capitals", doc('<g ID="a"><style>.k{fill:url(#a)}</style><path CLASS="k"/></g>'), CYCLE);
+    // 14 classes on each of 3,000 elements, and thousands of rules of two and three of them: matched by first name alone.
+    const abc = "abcdefghijklmn".split("");
+    const rules = abc.flatMap((x) => abc.flatMap((y) => abc.map((z) => "." + x + "." + y + "." + z + "{fill:url(#p)}")));
+    const t1 = Date.now();
+    const crowded = svgProblem("<svg><style>" + rules.join("") + '</style><pattern id="p"><path class="a"/></pattern>' + ('<g class="' + abc.join(" ") + '"/>').repeat(3000) + "</svg>");
+    ok("[SVG-EXPAND] thousands of compound rules on thousands of elements: counted high, at once (" + String(crowded).slice(0, 60) + ")", crowded !== null && crowded.includes(CYCLE) && Date.now() - t1 < 1000);
     take("arrowheads on 1,000 edges", doc('<marker id="m"><path/></marker>' + '<path d="M0 0C1 1 2 2 3 3" marker-end="url(#m)"/>'.repeat(1000)));
     take("a pattern whose own shapes are plain, under a root filled with it", '<svg fill="url(#p)"><pattern id="p"><rect fill="#fff"/></pattern><path/></svg>');
   },
