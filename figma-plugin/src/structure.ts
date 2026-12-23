@@ -138,6 +138,16 @@ export function componentHolding(n: BaseNode | null): ComponentNode | null {
   }
   return null;
 }
+/** The main components among `layers`, a set standing for its variants. */
+export function mainsAmong(layers: readonly BaseNode[]): Array<ComponentNode | ComponentSetNode> {
+  const all = layers.filter((n): n is ComponentNode | ComponentSetNode => n.type === "COMPONENT" || n.type === "COMPONENT_SET");
+  return all.filter((n) => !n.parent || n.parent.type !== "COMPONENT_SET" || all.indexOf(n.parent) < 0);
+}
+/** The main component a removal of `node` changes, in the file as it is now: the one it is in, or one it takes (null:
+ *  none). A source edit: the batch waits for the designer (writes.ts asks again right before the deletes). */
+export function mainRemovedWith(node: BaseNode): ComponentNode | ComponentSetNode | null {
+  return componentHolding(node.parent) || mainsAmong(layersTaken(node))[0] || null;
+}
 /** The main components a move changes: the one the layer leaves and the one it joins (each once) — a layer moved
  *  into, out of or within a main component changes its instances, so it is a source edit (decision 24), as a patch of
  *  a layer in one is. */
@@ -364,7 +374,7 @@ export function layersDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTa
   return idsOfNodes(layerNodesDeletedWith(n, moves));
 }
 /** layersDeletedWith's layers themselves, `n` first. */
-function layerNodesDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>): BaseNode[] {
+export function layerNodesDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>): BaseNode[] {
   return takenNodes(n, moves, (x) => layersTaken(x));
 }
 function idsOfNodes(nodes: readonly BaseNode[]): Set<string> {

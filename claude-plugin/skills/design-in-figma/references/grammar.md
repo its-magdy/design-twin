@@ -22,7 +22,7 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 the file; `client` names the file when several are connected (a connId, fileKey or part of the file name).
 
 A write may wait for the designer's review in the plugin window: always while **Review each change first** is on (the
-default), and even with it off for a source edit (`setVariable`, `setStyle`, a `patch` of a main component), a `patchWhere`, a
+default), and even with it off for a source edit (`setVariable`, `setStyle`, any op that changes a main component or a layer inside one), a `patchWhere`, a
 `delete` that takes a layer this plugin session did not create, or when the layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
 at most 45 s; if they have not answered by then it returns `{pending: true, ticket, why, waited, note}`:
 
@@ -467,7 +467,8 @@ refused, naming the library when Figma says which.
   | effect | `effects`: `{type: "drop_shadow" \| "inner_shadow", color, offset: {x, y}, radius, spread?, behindNode?: true, tokens?}` (`behindNode` on a drop shadow only) or `{type: "layer_blur" \| "background_blur", radius, tokens?}`, replacing the list; `tokens` binds a shadow's `color`, `radius`, `spread`, `offsetX`, `offsetY` (a blur's `radius`) to a variable |
   | any | `name`, `description` |
 
-- A `patch` of a main component, or of a layer inside it, changes every instance.
+- A `patch` of a main component, or of a layer inside it, changes every instance. So do `setVariableMode`,
+  `clearVariableMode` and `setReactions` there, and a layer made, moved, deleted or swapped inside it.
 
 The dry run's `affects` (with a plugin connected) counts what follows: `nodes`, `instances`, `styles`, `variables`.
 
@@ -665,7 +666,8 @@ it as a frame of vectors, inside the frame (or the component) the node is in.
 - The markup is checked before anything runs, and refused (by path, with the reason) when it holds a script, an event
   handler (`on…`), `<foreignObject>`, a picture (`<image>`: a picture is an image fill), an animation, a DOCTYPE or an
   entity, a processing instruction other than the leading `<?xml …?>`, a link or `url()` to anything but an `#id` in the
-  drawing, a CSS `@import` or escape, or anything that is not well-formed XML (every value quoted).
+  drawing, a CSS `@import`, image function or escape, an element inside a `<style>`, a reference that draws itself, or
+  anything that is not well-formed XML (every value quoted).
 - `color` (a hex colour) recolours every solid fill and stroke of the drawing, each keeping its own opacity;
   `tokens.color` binds them all to a colour variable (with no `color`, the variable's value). Gradients, and any text
   the markup holds, keep their own. Without either, the markup's colours stay (counted as one raw value).
@@ -697,8 +699,9 @@ mode inside a spec (`variableModes`) is a `setVariableMode` op after the tree la
   trees.
 - `treeFile` at most 2 MB; `key` at most 200 characters.
 - An image file at most 8 MB and 4096 px a side (PNG, JPEG or GIF); a batch's images at most 32 MB together.
-- An SVG node's markup at most 262,144 characters and 5,000 elements (an `svgFile` at most 1 MB); a batch's markup at
-  most 2,097,152 characters together.
+- An SVG node's markup at most 262,144 characters, 5,000 elements as written and 5,000 drawn with every `<use>` expanded
+  (50,000 with its patterns, masks, clips and markers followed too; an `svgFile` at most 1 MB); a batch's markup at most 2,097,152
+  characters together.
 - A call holds 45 s for the designer; a waiting card is withdrawn 2 min after the last poll, 15 min at most; a
   rejection reason is cut at 500 characters.
 - Names resolve against the file as it was before the batch, except what the batch's create tables make (a component

@@ -224,10 +224,12 @@ screens.
     directory, by real path; UTF-8; ≤ 1 MB), drawn by Figma's own SVG import (`figma.createNodeFromSvg`) as a frame of
     vectors. The markup is untrusted input, checked whole before anything runs (`bridge/src/svg-spec.ts`, shared by the
     server and the plugin): one `<svg>` document of well-formed XML (a small tokenizer: every value quoted, every element
-    closed), at most 262,144 characters and 5,000 elements (2,097,152 characters a batch), with no script, event handler,
+    closed, a `<style>` holding text only; a bare `&` in drawn text is let through), at most 262,144 characters and 5,000 elements (2,097,152 characters a batch), the
+    elements counted as written and again with every `<use>` expanded, at most 50,000 with every pattern, mask, clip and
+    marker followed too (`bridge/src/svg-expand.ts`: a graph walk, nothing is expanded), no reference cycle, no script, event handler,
     `<foreignObject>`, `<image>` (a picture is an image paint), animation, DOCTYPE or entity, processing instruction
-    other than the leading `<?xml …?>`, link or `url()` to anything but an `#id` in the drawing (entities decoded first),
-    CSS `@import` or escape. The plugin never runs it: Figma's importer parses it. Its one `color` recolours every solid
+    other than the leading `<?xml …?>`, link or `url()` to anything but an `#id` of the same document (entities decoded first; an id nothing has is taken),
+    CSS `@import`, image function or escape, `xml:base`. The plugin never runs it: Figma's importer parses it. Its one `color` recolours every solid
     fill and stroke of its vectors (each keeping its opacity; a text the markup holds keeps its own, its font being the
     import's), bound to a colour variable by `tokens.color`; `box` (or a `fill` sizing)
     scales it, every layer set to SCALE first. It is a leaf, never the root (an icon component is a COMPONENT root
@@ -421,9 +423,13 @@ screens.
       off, after which the plugin changes nothing and the reply lists the preview as applied.
     - **When a write waits** (`bridge/src/review-policy.ts`, pure): "Review each change first" is ticked — on when
       never set, saved per user, set only from the window — or, whatever the box says, the batch edits a source
-      (setVariable, setStyle, a patch of a main component or a layer in one — a legacy `setFill` / `setText` of one,
-      or a `createFrame` / `createText` made inside one, too — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
-      has a value other than the one it holds: a change other layers follow), or it is a
+      (setVariable, setStyle, any op that changes a main component, a component set or a layer in one: a patch, a
+      `setVariableMode` / `clearVariableMode`, a `setReactions`, a legacy `setFill` / `setText`, a `createFrame` /
+      `createText` made inside one, a move into, out of or within one, a delete or a `replaceWithInstance` inside one, a
+      keyed re-send whose earlier result sits in one now, a component re-sent in place; a delete or a swap that takes a
+      component this session made — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
+      has a value other than the one it holds: a change other layers follow; each op's answer is its row's `source` in
+      `WRITE_OPS`, and an op whose layer cannot be read then waits), or it is a
       bulk change by rule (a `patchWhere` sets `bulkByRule`), or it deletes a layer this plugin session did not create
       (decision 24), or the existing layers changed since the
       designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a delete:
@@ -644,7 +650,10 @@ screens.
       (any layer below one, not a set's variants reordered): that changes its instances, so it is a source edit, as a
       patch of a layer in one is ("Main component 'Button': moves 'Icon' into 'Row' — 12 layers follow"). Put back, such
       a move returns the layer, but not overrides the instances had on it. A move between two main components counts
-      both components' instances, each once; a delete of a layer inside a main component is a source edit too.
+      both components' instances, each once; a delete of a layer inside a main component is a source edit too, and so is
+      a delete of a component this session made, used or not. A batch that did not wait asks this again right before its
+      deletes: a layer moved meanwhile so that a delete would change a main component refuses it, and the changes before
+      are put back.
       A batch that did not wait (its deletes took only the session's layers when it resolved) is checked again right
       before the deletes: a layer of the designer's put inside a node about to go while the batch ran refuses it, and
       the batch is put back. A move's checks that no op can change (the node, a locked or instance parent, a set, a

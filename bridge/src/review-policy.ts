@@ -6,7 +6,8 @@
 // A batch waits when
 //   - "Review each change first" is ticked in the plugin window (on by default: a box never set reads ON), or, whatever
 //     the box says,
-//   - it edits a source: a variable, a style, or a main component through `patch` — one change other layers follow;
+//   - it edits a source: a variable, a style, or a main component (or a layer in one), by any op (commands.ts WRITE_OPS
+//     `source`) — one change other layers follow;
 //   - it is a bulk change by rule (`patchWhere`, figma-plugin/src/rules.ts: `bulkByRule`);
 //   - it deletes a layer this plugin session did not create (`existingDeletes`, decision 24): the one change the batch's
 //     put-back cannot undo (only the designer's Cmd-Z in Figma brings it back);
@@ -26,7 +27,7 @@ export const REVIEW_LAYER_LIMIT = 25;
 export interface ReviewFacts {
   /** "Review each change first" as the designer left it (true when never set) */
   checkbox: boolean;
-  /** how many of its ops edit a source (setVariable, setStyle, a patch of a main component) */
+  /** how many of its ops edit a source (commands.ts WRITE_OPS `source`) */
   sourceEdits: number;
   /** the batch changes layers it picks by a rule (a patchWhere) */
   bulkByRule: boolean;

@@ -43,6 +43,7 @@ import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBa
 import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
 import { idLike } from "../../bridge/src/place-spec.ts";
+import { followersOf, mainComponentOf } from "./sources";
 
 /** A createTree op that updates the result its key names. */
 export interface KeyedUpdate {
@@ -347,10 +348,25 @@ export function changedBy(plan: Plan<SceneNode>, key: string): string[] {
   return out;
 }
 
+/** The main components a planned update changes a layer of, builds in or removes from, each once: the designer may have
+ *  put an earlier result inside one since, and its instances follow the update then (a source edit, as a patch is). */
+export function mainsChangedBy(plan: Plan<SceneNode>): Array<ComponentNode | ComponentSetNode> {
+  const at: Array<BaseNode | null> = [
+    ...plan.updates.map((u) => u.ref), ...plan.builds.map((b) => b.parent), ...plan.orders.map((o) => o.parent),
+    ...plan.removals.map((r) => (r.removed ? null : r.parent)),
+  ];
+  const out: Array<ComponentNode | ComponentSetNode> = [];
+  for (const n of at) {
+    const c = n ? mainComponentOf(n) : null;
+    if (c && out.indexOf(c) < 0) out.push(c);
+  }
+  return out;
+}
+
 /** The dry run's half for a keyed re-send (the `writeImpact` command): for each createTree whose key (or component
  *  name) the file has a result for, how many of the existing layers it would change — planned against the spec as sent,
- *  this session's own left out. Reads only. */
-export async function keyedImpact(ops: readonly WriteOp[], own: (id: string) => boolean): Promise<WriteImpactStep[]> {
+ *  this session's own left out, and the instances that follow when the result sits in a main component. Reads only. */
+export async function keyedImpact(ops: readonly WriteOp[], own: (id: string) => boolean, warn: (m: string) => void): Promise<WriteImpactStep[]> {
   const steps: WriteImpactStep[] = [];
   for (const [index, op] of ops.entries()) {
     if (op.op !== "createTree" || !isObj(op.tree)) continue;
@@ -369,8 +385,13 @@ export async function keyedImpact(ops: readonly WriteOp[], own: (id: string) => 
       const old = readOld(root, key);
       if (!old) continue;
       const ids = new Set<string>();
-      for (const id of changedBy(planUpdate(old, checked.expanded), key)) if (!own(id)) ids.add(id);
-      steps.push({ index, op: op.op, changedLayers: ids.size });
+      const plan = planUpdate(old, checked.expanded);
+      for (const id of changedBy(plan, key)) if (!own(id)) ids.add(id);
+      // A component spec's own instances are counted by its step (component-build.ts componentImpact).
+      const mains = comp ? [] : mainsChangedBy(plan);
+      const follows = new Set<string>();
+      for (const c of mains) for (const id of await followersOf({ component: c }, warn)) follows.add(id);
+      steps.push({ index, op: op.op, changedLayers: ids.size, ...(mains.length ? { affects: { instances: follows.size } } : {}) });
     } catch {
       // Not counted: the write itself reports what is wrong with it.
     }

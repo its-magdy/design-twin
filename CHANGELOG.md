@@ -11,6 +11,10 @@ list of merged PRs.
 
 ### Security
 
+- Every agent write that changes a main component, or a layer inside one or inside a component set, now waits for your
+  Apply, even with "Review each change first" clear, whichever operation makes the change. The card names the component
+  and how many layers follow, and a dry run reports the same. "Allow edits" is still required for any write. Update the
+  Figma plugin and the CLI together.
 - `dtwin token rotate` and `dtwin token forget` now take effect in what is already running. Plugins connected with the
   earlier token are disconnected, within about 2 seconds when the command cannot reach the bridge itself. An MCP server
   needs no restart: its next tool call uses the token that is saved now. `dtwin serve` stops, so start it again. After
@@ -37,6 +41,14 @@ list of merged PRs.
   as low instead of high. It stays listed. A bigger difference is rated as before.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
+
+### Security
+
+- The check an SVG drawing passes before Figma imports it is stricter:
+  - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
+    refused. What patterns, masks, clips and markers repeat is limited too.
+  - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
+    and entities XML does not define. The message says what to change.
 
 ## [0.3.1] - 2026-12-22
 

@@ -850,10 +850,13 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
   const steps = [...sources.steps, ...creates.steps, ...components, ...binds, ...rules, ...structure, ...swaps].sort((a, b) => a.index - b.index);
   // A keyed re-send: how many existing layers it changes (keyed.ts), for the review's count — on the op's step when it
   // has one (a component spec's), else a step of its own.
-  for (const k of await keyedImpact(ops, createdThisSession)) {
+  const unread: string[] = [];
+  for (const k of await keyedImpact(ops, createdThisSession, (m) => { unread.push(m); })) {
     const at = steps.filter((x) => x.index === k.index)[0];
-    if (at && k.changedLayers !== undefined) at.changedLayers = k.changedLayers;
-    else steps.push(k);
+    if (at) {
+      if (k.changedLayers !== undefined) at.changedLayers = k.changedLayers;
+      if (k.affects) at.affects = k.affects;
+    } else steps.push(k);
   }
   // A createTree's slots left at their default (tree-refs.ts slotImpact): on the op's step when it has one.
   for (const s of await slotImpact(ops)) {
@@ -862,6 +865,6 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     else if (!at) steps.push(s);
   }
   steps.sort((a, b) => a.index - b.index);
-  const warnings = [...(sources.warnings || []), ...(creates.warnings || []).filter((m) => !(sources.warnings || []).includes(m))];
+  const warnings = [...(sources.warnings || []), ...(creates.warnings || []), ...unread].filter((m, i, all) => all.indexOf(m) === i);
   return warnings.length ? { steps, warnings } : { steps };
 }

@@ -41,7 +41,7 @@ import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sd
 // typed per command from it, so a tool cannot read a reply field the plugin never sends.
 import { componentRootOf } from "./component-spec.ts";
 import { swapBatchError } from "./swap-spec.ts";
-import { EDITS_OFF_MESSAGE, SOURCE_OPS, WRITE_OP_NAMES, isPending, unreviewedMessage, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
+import { EDITS_OFF_MESSAGE, WRITE_OPS, WRITE_OP_NAMES, isPending, unreviewedMessage, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
 import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 // TIMEOUTS is the per-command budget table shared with the dtwin CLI. Every EXPORT tool needs a
 // budget well above server-core's 120s default (tuned for ping/getSelection, not for a walk of every
@@ -858,14 +858,14 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
   }
   const review = settings.review;
   const wait = review ? (() => {
-    // A source edit: a variable or style edit, a patch or a move the plugin counted followers for (a layer in a main
-    // component), a component re-sent in place, a create table that changes a variable or style the file has (the
+    // A source edit (WRITE_OPS `source`): a variable or style edit, any op the plugin counted followers for (a layer in a
+    // main component, a component re-sent in place, deleted or swapped away), a create table that changes a variable or style the file has (the
     // plugin says which; with no answer from it, any table might).
     const sourceEdits = steps.filter((s, i) => {
       const o = ops[i];
       if (!o) return false;
       if (o.op === "createVariables" || o.op === "createStyles") return s.invalid === undefined && (!!s.affects || !impact.reply);
-      return o.op === "setVariable" || o.op === "setStyle" || (!!s.affects && (o.op === "patch" || o.op === "setFill" || o.op === "setText" || o.op === "createFrame" || o.op === "createText" || o.op === "move" || o.op === "delete" || o.op === "createTree"));
+      return WRITE_OPS[o.op].source === "always" || !!s.affects;
     }).length;
     const ids = new Set<string>();
     let follows = 0;
@@ -934,13 +934,15 @@ async function readImpact(ops: WriteOp[], a: { client?: string | undefined } | u
   // So does a `bind: true` spec: only the file knows what its values bind to.
   // So does a keyed spec: only the file knows which of its layers a re-send changes (the review's count).
   // So does a rule: only the file knows what it matches.
-  // So does a move or a delete: only the file knows whether it may go, and what a delete takes (and whose it is).
-  // So does a legacy setFill / setText, or a createFrame / createText into a parent: only the file knows whether the layer
-  // is in a main component (a source edit, as the same change by patch is).
-  // So does a swap: only the file knows what its instance carries over and what is lost with the layer.
-  if (!ops.some((o) => SOURCE_OPS.indexOf(o.op) >= 0 || o.op === "patchWhere" || o.op === "move" || o.op === "delete" || o.op === "replaceWithInstance" || o.op === "setFill" || o.op === "setText" || ((o.op === "createFrame" || o.op === "createText") && !!o.parentId)
-    || (o.op === "createTree" && (componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string"))))) return { asked: false, reply: null, why: "" };
-  // Only a patch (or a move, a fill, a text) that changes a main component is a source edit: the plugin says which, so every patch asks.
+  // So does every other op that may be a source edit (WRITE_OPS `source`): only the file knows whether its layer is in a
+  // main component, whether a layer may go, and what a delete or a swap takes. A new layer on the page is in none.
+  const asks = (o: WriteOp): boolean => {
+    if (o.op === "patchWhere") return true;
+    if (o.op === "createTree") return componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string");
+    if (o.op === "createFrame" || o.op === "createText") return !!o.parentId;
+    return WRITE_OPS[o.op].source !== "never";
+  };
+  if (!ops.some(asks)) return { asked: false, reply: null, why: "" };
   try {
     const p = pluginPresence(await route.listClients(), a && a.client);
     if (p.kind !== "one") return { asked: true, reply: null, why: p.kind === "none" ? "no plugin is connected" : "several plugins are connected; name one with `client`" };
