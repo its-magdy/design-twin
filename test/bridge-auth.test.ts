@@ -105,7 +105,9 @@ console.log("the real bridge:");
   check("…having been given no MAC to test guesses against, and never registered", wrong.got.length === 1 && !wrong.got.join().includes("mac") && bridge.listClients().length === 2);
   const bad = bridge.authStats().lastBadToken;
   check("…and dtwin doctor says a plugin has a different token, claiming no fingerprint for it", bad?.proof === true && bad.fingerprint === null
-    && /different token \(expected [0-9a-f]{8}\)/.test(checkPlugin({ badToken: bad, expected: bridge.authStats().expected }).detail));
+    && /most likely it has a different token \(expected fingerprint [0-9a-f]{8}\)/.test(checkPlugin({ badToken: bad, expected: bridge.authStats().expected }).detail));
+
+  const failures = bridge.authStats().failures;
 
   // Replay: the plugin's half of a good exchange, sent again on a new socket.
   const replay = client(port, { onOpen: (send) => { for (const f of r.sent) send(JSON.parse(f) as unknown); } });
@@ -128,6 +130,7 @@ console.log("the real bridge:");
     await settled(x);
     check(`${what} is closed 4401, not registered`, x.code === 4401 && bridge.listClients().length === 2 && !x.got.join().includes("mac"));
   }
+  check("…and none of those counts as a plugin with another token (only the replayed proof did)", bridge.authStats().failures === failures + 1);
   // The bridge's own challenge answered with the bridge's role: only somebody with the token could make it, but it is not ours.
   const roles = client(port, { onOpen: (send) => send(r.auth.hello) });
   await until(() => roles.got.length === 1);

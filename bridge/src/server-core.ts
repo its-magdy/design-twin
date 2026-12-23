@@ -97,7 +97,7 @@ function rejectBadToken(presented: string, expected: string, proof = false): str
   const now = Date.now();
   if (now - lastAuthLog > AUTH_LOG_INTERVAL_MS) {
     lastAuthLog = now;
-    const detail = proof ? `its proof was made with a different token, expected ${tokenStore.fingerprint(expected)}` : presented
+    const detail = proof ? `its proof does not match — most likely it has a different token, expected ${tokenStore.fingerprint(expected)}` : presented
       ? `presented ${tokenStore.fingerprint(presented)}, expected ${tokenStore.fingerprint(expected)}`
       : "no token presented";
     console.error(
@@ -107,6 +107,15 @@ function rejectBadToken(presented: string, expected: string, proof = false): str
     );
   }
   return "bad or missing token";
+}
+
+// A connection whose frames are not the handshake: not the plugin (or one from a later version). Said, at the same pace,
+// but not recorded as a bad token — `dtwin doctor` reads that record as "a plugin is running with another token".
+function noteNotHandshake(): void {
+  const now = Date.now();
+  if (now - lastAuthLog <= AUTH_LOG_INTERVAL_MS) return;
+  lastAuthLog = now;
+  console.error("[bridge] closed a connection that did not follow the handshake — not the Design Twin plugin, or a newer one than this dtwin.");
 }
 
 /** The failed-handshake record (process-wide, like the counters above) and the fingerprint `token` is checked against. */
@@ -821,11 +830,12 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     }
     stopWaiting(ws);
     if (sent) {
-      const at = m?.type === "auth-proof" && Number.isSafeInteger(m.at) ? m.at as number : null;
+      const at = m?.type === "auth-proof" && typeof m.mac === "string" && HEX64.test(m.mac) && Number.isSafeInteger(m.at) ? m.at as number : null;
       const proof = (role: "plugin" | "bridge", when: number): string =>
         crypto.createHmac("sha256", authKey).update(proofText(role, server?.port ?? 0, sent.nc, sent.ns, when)).digest("hex");
       if (at === null || !macEqual(m?.mac, proof("plugin", at))) {
-        rejectBadToken("", token, true);
+        if (at === null) noteNotHandshake();
+        else rejectBadToken("", token, true);
         return refuse(ws, CLOSE_BAD_TOKEN, "bad token");
       }
       authFailures = 0; // the right token, as tokenMatches
@@ -838,7 +848,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
       noteLegacy("sent the bridge token itself", "0.5.0");
       return register(ws);
     }
-    if (presented === null) rejectBadToken("", token);
+    if (presented === null) noteNotHandshake();
     refuse(ws, CLOSE_BAD_TOKEN, "bad token");
   }
 

@@ -252,6 +252,29 @@ check("one that opens and never answers → dropped when the handshake's time is
   w.runTimers();
   return said && portOf(w.last()) === 8788;
 })());
+check("a port that takes the socket and stalls does not hold the walk up: every other port is dialled again within one walk, and the first to prove itself wins", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); const stalled = w.last(); challenge(stalled);
+  const waits: Array<number | undefined> = [];
+  const ports: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const n = w.sockets.length;
+    waits.push(w.timers.find((t) => t.fn && t.ms !== HANDSHAKE_MS)?.ms);
+    w.runTimers();
+    ports.push(w.sockets.length > n ? portOf(w.last()) : 0); // 0: its turn, and it is still being tried
+    if (w.sockets.length > n && i < 4) closeIt(w.last(), 1006);
+  }
+  openIt(w.last());
+  return waits.every((ms) => ms === PLUGIN_REDIAL_MS) && ports.join() === "8788,8789,0,8788,8789"
+    && w.el("pill").textContent === "connected" && stalled.readyState === 3 && !w.timers.some((t) => t.fn);
+})());
+check("…and a slow bridge that proves itself while another port is being dialled is taken, that dial dropped", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); const slow = w.last(); challenge(slow); w.runTimers();
+  const other = w.last();
+  say(slow, { type: "auth-ok", mac: bridgeMac(slow, "t") });
+  const taken = w.el("pill").textContent === "connected" && other !== slow && other.readyState === 3 && !w.timers.some((t) => t.fn);
+  say(slow, { id: "r-1", cmd: "ping", args: {} });
+  return taken && w.posted.some((p) => p.type === "bridge" && p.id === "r-1");
+})());
 check("a dial that never opens is dropped the same way, and blames nobody", (() => {
   const w = boot(); w.msg({ type: "token", token: "t" }); w.expire(); w.runTimers();
   return portOf(w.last()) === 8788 && w.el("pill").textContent === "connecting…";

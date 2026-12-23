@@ -212,10 +212,10 @@
     var cancelSent = false;  // we asked to stop; don't let progress frames overwrite "Cancelling…"
     // The bridge protocol's plugin half (figma-plugin/src/relay.ts, bundled in above by build.ts): it turns
     // main-thread messages into socket frames and socket frames into main-thread messages. This window only
-    // hands it the socket and the main thread. A frame is dropped unless the socket is open and `proved`: what the relay
-    // sends is this file's name and design, and only a bridge that has shown it holds the token may have it.
+    // hands it the socket and the main thread. A frame is dropped unless there is an open `ws`, which is only ever a bridge
+    // that has shown it holds the token: what the relay sends is this file's name and design.
     var relay = DesignTwinRelay.createRelay({
-      toSocket: function (frame) { if (ws && proved && ws.readyState === 1) ws.send(JSON.stringify(frame)); },
+      toSocket: function (frame) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(frame)); },
       toMain: function (msg) { parent.postMessage({ pluginMessage: msg }, "*"); }
     });
 
@@ -626,7 +626,7 @@
         // The main thread answered "who am I" — relay.ts has sent it to the bridge as the `hello`.
         var idn = m.identity || {};
         // Only while that bridge is still there: whatever the window says about a lost or refused one must stay up.
-        if (idn.file && ws && proved && ws.readyState === 1) setBridge("on", "connected", "Connected to the bridge on this computer as " + JSON.stringify(idn.file) + ".");
+        if (idn.file && ws && ws.readyState === 1) setBridge("on", "connected", "Connected to the bridge on this computer as " + JSON.stringify(idn.file) + ".");
         return;
       }
     };
@@ -643,12 +643,13 @@
       if (p) { p.className = kind; p.textContent = pill; }
     }
     // The token is never sent, to anything: any program on this computer can be listening on a port dialled here. Each
-    // socket starts with a handshake (figma-plugin/src/bridge-auth.ts) in which both sides prove they hold it, and until
-    // the bridge has, `proved` is false: nothing it sends reaches the main thread and nothing of this file goes out.
-    var proved = false;
-    // From the dial to the proof. A listener that takes the socket and says nothing must not hold up the walk.
+    // socket starts with a handshake (figma-plugin/src/bridge-auth.ts) in which both sides prove they hold it. `ws` is only
+    // ever a socket whose bridge HAS: until then it is in `trying`, nothing it sends reaches the main thread and nothing
+    // of this file goes out on it.
+    var trying = {};          // port -> the function that drops the socket dialled there and not proved yet
+    // From the dial to the proof. A listener that takes the socket and says nothing is given up after this; the walk does
+    // not wait for it (connect).
     var HANDSHAKE_MS = 6000;
-    var handshakeTimer = null;
     var everOpened = false;   // has ANY bridge been connected since the token was last saved?
     var failsSinceOpen = 0;   // consecutive failed attempts; >= ports.length means "tried them all"
     // What answered and was no good, by port: "token" (wrong token), "old" (a dtwin from before the handshake), "foreign"
@@ -703,47 +704,58 @@
         setBridge("", "not running", "No bridge found on this computer (tried ports " + BRIDGE_PORTS.join(", ") + "). Start one — run a dtwin command such as  dtwin --serve  in a terminal, or open Claude Code in a project with the Design Twin MCP server enabled. This keeps retrying.");
       }
     }
-    function clearHandshake() {
-      proved = false;
-      if (handshakeTimer) { clearTimeout(handshakeTimer); handshakeTimer = null; }
+    function dropTrying() {
+      for (var i = 0; i < BRIDGE_PORTS.length; i++) if (trying[BRIDGE_PORTS[i]]) trying[BRIDGE_PORTS[i]]();
     }
     function dropSocket() {
-      clearHandshake();
+      dropTrying();
       if (!ws) return;
       var old = ws;
       ws = null;
       old.onopen = old.onclose = old.onerror = old.onmessage = null; // retire it silently
       try { old.close(); } catch (e) {}
     }
+    // One step of the walk: dial the next port, and be back in REDIAL_MS whatever becomes of it. A port that takes the
+    // socket and stalls (a busy bridge, another program) must not hold the others up: every port is dialled again within
+    // one walk, which is what the bridge's settle window counts on (timeouts.ts SETTLE_MS). The first bridge to prove
+    // itself is it, and the rest are dropped.
     function connect() {
       if (!bridgeToken) { setBridge("", "not set up", "Not set up. Paste the bridge token above and press Save."); return; }
-      if (ws && (ws.readyState === 0 || ws.readyState === 1)) return; // already CONNECTING/OPEN
+      if (ws) return;
+      // The handshake's random half. No source of it, no connection: a guessable one would let a recorded proof be used again.
+      var nonce = DesignTwinRelay.nonceHex(window.crypto);
+      if (!nonce) { setBridge("bad", "cannot connect", "This version of Figma gives the plugin no secure random numbers, so it cannot check that dtwin is yours. Update Figma. Exporting by hand still works."); return; }
+      scheduleReconnect();
       // Try each allowed port in turn rather than only 8787. A bridge that lost the race for 8787 to
       // some unrelated local process is otherwise invisible to the plugin, and the user has no way to
       // point it elsewhere — the manifest, not a setting, decides what we may dial.
       var port = BRIDGE_PORTS[portIdx % BRIDGE_PORTS.length];
       portIdx++;
-      // The handshake's random half. No source of it, no connection: a guessable one would let a recorded proof be used again.
-      var nonce = DesignTwinRelay.nonceHex(window.crypto);
-      if (!nonce) { setBridge("bad", "cannot connect", "This version of Figma gives the plugin no secure random numbers, so it cannot check that dtwin is yours. Update Figma. Exporting by hand still works."); return; }
+      if (!trying[port]) dial(port, nonce);
+    }
+    function dial(port, nonce) {
       var s, dialled = performance.now();
       try {
         s = new WebSocket("ws://localhost:" + port + "/"); // nothing secret here: Figma's console logs a failed dial's URL
-      } catch (e) { failsSinceOpen++; showOffline(); scheduleReconnect(); return; }
-      ws = s;
-      clearHandshake();
+      } catch (e) { failsSinceOpen++; showOffline(); return; }
       var auth = DesignTwinRelay.createBridgeAuth({
         token: bridgeToken, port: port, nonce: nonce,
         dialledAt: function () { return Math.floor(Date.now() - (performance.now() - dialled)); }
       });
       var opened = false;
       if (!everOpened && failsSinceOpen < BRIDGE_PORTS.length && !showRefused()) setBridge("", "connecting…", "Looking for the bridge on this computer…");
-      // Give this port up: `why` it was refused, if it was, then on to the next one.
-      function lost(why) {
-        clearHandshake();
-        ws = null;
+      var timer = setTimeout(function () { lost(opened ? "busy" : null); }, HANDSHAKE_MS);
+      function settle() { clearTimeout(timer); delete trying[port]; }
+      function drop() {
+        settle();
         s.onopen = s.onclose = s.onerror = s.onmessage = null;
         try { s.close(); } catch (e) {}
+      }
+      trying[port] = drop;
+      // This socket is over: `why` it was refused, if it was.
+      function lost(why) {
+        if (s === ws) ws = null;
+        drop();
         // Every bridge run is abandoned (relay.ts): nothing can collect its result here any more.
         relay.socketClosed();
         if (why) {
@@ -755,25 +767,21 @@
         showOffline();
         scheduleReconnect();
       }
-      handshakeTimer = setTimeout(function () { if (s === ws && !proved) lost(opened ? "busy" : null); }, HANDSHAKE_MS);
       s.onopen = function () {
-        if (s !== ws) return;
         opened = true;
         try { s.send(JSON.stringify(auth.hello)); } catch (e) {}
       };
-      s.onclose = function (ev) {
-        if (s !== ws) return;
-        lost(proved ? null : auth.refusal(ev ? ev.code : undefined));
-      };
+      s.onclose = function (ev) { lost(s === ws ? null : auth.refusal(ev ? ev.code : undefined)); };
       s.onerror = function () { try { s.close(); } catch (e) {} };
       s.onmessage = function (ev) {
-        if (s !== ws) return;
-        if (proved) { relay.fromSocket(ev.data); return; } // a command or a cancel, for the main thread (relay.ts)
+        if (s === ws) { relay.fromSocket(ev.data); return; } // a command or a cancel, for the main thread (relay.ts)
         var step = auth.receive(ev.data);
         if (step.kind === "foreign") { lost("foreign"); return; }
         if (step.kind === "send") { try { s.send(JSON.stringify(step.frame)); } catch (e) {} return; }
-        clearHandshake();
-        proved = true;
+        settle();
+        dropTrying();
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        ws = s;
         // Stick to whatever answered: the next reconnect should retry the LIVE bridge's port first,
         // not resume walking the ladder past it.
         portIdx = BRIDGE_PORTS.indexOf(port);
