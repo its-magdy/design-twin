@@ -946,4 +946,36 @@ export const cases: Case[] = [{
     const rc = await c.reply;
     ok(`[GUARD] a layer Figma cannot read once the batch runs: not deleted, the batch put back (${String(rc.error)})`, !rc.ok && old.removed !== true && inside.removed !== true && t3.characters === "T");
   },
+}, {
+  name: "Apply: an instance in a frame about to go, swapped, given a mode or a note, or unable to say its overrides: every edit is seen (#285)",
+  async run() {
+    const edits: Record<string, (inst: FakeNode, w: World) => void> = {
+      "swapped for another component": (i) => { const other = { id: "other:1", type: "COMPONENT", name: "Other" }; i.getMainComponentAsync = async () => other; },
+      "given a variable mode": (i) => { i.explicitVariableModes = { "VariableCollectionId:7:1": "7:1" }; },
+      "given a note": (i) => { i.annotations = [{ label: "Check this" }]; },
+      "a layer of it given a mode": (i) => { const c = kids(i)[0]; if (c) c.explicitVariableModes = { "VariableCollectionId:7:1": "7:1" }; },
+      "a layer of it changed, its overrides unreadable": (i) => { const c = kids(i)[0]; if (c) c.opacity = 0.3; },
+      "a listed width set again": (i) => { const c = kids(i)[0]; if (c) c.width = 77; },
+    };
+    for (const [what, edit] of Object.entries(edits)) for (const when of ["while the card waits", "while a style is set"]) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "T", name: "T", handle: "t" }] } }, { op: "createTree", tree: { name: "Old", children: [{ component: "Badge", name: "Leading icon" }] } }]);
+      const inst = kids(named(w, "Old"))[0];
+      if (!inst || !seed.ok) throw new Error("no instance: " + String(seed.error));
+      const layer: FakeNode = { id: "I" + String(inst.id) + ";9:9", type: "RECTANGLE", name: "Shape", visible: true, opacity: 1, width: 10, height: 10, removed: false, parent: inst };
+      inst.children = [layer];
+      inst.overrides = what.startsWith("a listed") ? [{ id: String(layer.id), overriddenFields: ["width"] }] : [];
+      if (what.includes("unreadable")) Object.defineProperty(inst, "overrides", { configurable: true, get: () => { throw new Error("in get_overrides: Component set for node has existing errors"); } });
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card, from } = await carded(w, [{ op: "patch", nodeId: String(seed.applied[0]?.handles?.t), set: { styles: { text: "Body" } } }, { op: "delete", nodeId: String(seed.applied[1]?.id) }]);
+      let on = false;
+      if (when === "while the card waits") edit(inst, w);
+      else w.hooks.onStyle = async () => { if (!on) { on = true; edit(inst, w); } };
+      await press(w, card, "apply");
+      w.hooks.onStyle = undefined;
+      ok(`[COMPARE] ${what}, ${when}: not deleted, the card shown anew (${String(stateOf(w)?.note)})`, named(w, "Old").removed !== true && stateOf(w)?.state === "waiting" && w.posted.slice(from).filter((m) => m.type === "review").length === 2);
+      await press(w, card, "reject");
+      await reply;
+    }
+  },
 }];

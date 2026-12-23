@@ -14,7 +14,7 @@ import { mainComponentOf } from "./sources";
 import { comparableStyle } from "./creates";
 import { readText } from "./patch";
 import { runsMean } from "./text-merge";
-import { UNREADABLE, type Guarded, type Reading } from "./card-guard";
+import { swapped, UNREADABLE, type Guarded, type Reading } from "./card-guard";
 import { nodesBelow } from "./structure";
 import { removalsOf } from "./keyed";
 import { inDocument, nodeById } from "./node-lookup";
@@ -129,19 +129,44 @@ function place(x: SceneNode, root: BaseNode, sized = true): unknown {
 }
 
 /** The layers of `n` read one by one: all below it, but for an instance's own. Those are its main component's and follow
- *  it; what the designer made of them is what Figma lists as the instance's overrides. A slot in one holds layers of theirs. */
+ *  it; what the designer made of them is what Figma lists as the instance's overrides (null: it cannot say, so they are read).
+ *  A slot in one holds layers of theirs. */
+function overridesOf(x: InstanceNode): InstanceNode["overrides"] | null {
+  try { return x.overrides || []; } catch { return null; }
+}
 function ownLayers(n: BaseNode, out: BaseNode[] = [], within = false): BaseNode[] {
   const slot = n.type === "SLOT";
   if (!within || slot) out.push(n);
-  if ("children" in n) for (const c of n.children) ownLayers(c, out, (within && !slot) || n.type === "INSTANCE");
+  if ("children" in n) for (const c of n.children) ownLayers(c, out, (within && !slot) || (n.type === "INSTANCE" && overridesOf(n) !== null));
+  return out;
+}
+/** What a designer sets on an instance or a layer of it that `overrides` never lists (its NodeChangeProperty has no such
+ *  field). */
+const UNLISTED = ["explicitVariableModes", "annotations"] as const;
+/** The main component of `n` and of each instance below it, by the instance's id: a swap shows in nothing else for sure. It
+ *  can only be read with an await, so it is compared apart (card-guard.ts stillMains). */
+async function mainsBelow(n: BaseNode): Promise<Reading> {
+  const out: Record<string, string> = {};
+  await Promise.all(nodesBelow(n).map(async (x) => {
+    if (x.type !== "INSTANCE" || typeof x.getMainComponentAsync !== "function") return;
+    const id = x.id;
+    let main: ComponentNode | null = null;
+    try { main = await x.getMainComponentAsync(); } catch { main = null; }
+    out["main " + id] = main ? main.id : "none";
+  }));
   return out;
 }
 /** An instance as the designer has it: its place, and each field they changed on it or on a layer of it. */
 function instance(x: InstanceNode, root: BaseNode): unknown {
-  let changed: InstanceNode["overrides"] = [];
-  try { changed = x.overrides || []; } catch { /* a broken component set: none can be told */ }
+  const changed = overridesOf(x) || [];
   const below = new Map<string, BaseNode>();
-  if (changed.length) for (const c of nodesBelow(x)) below.set(c.id, c);
+  // What Figma lets them set without listing it, on any layer of it that has some.
+  const unlisted: unknown[] = [];
+  for (const c of nodesBelow(x)) {
+    below.set(c.id, c);
+    const set = UNLISTED.map((k) => { let v: unknown; try { v = getF(c, k); } catch { v = null; } return typeof v === "object" && v !== null && Object.keys(v).length ? [k, meaning(v)] : null; }).filter((v) => v !== null);
+    if (set.length) unlisted.push([c.id, set]);
+  }
   const said: unknown[] = [];
   let sized = false;
   for (const o of changed) {
@@ -149,13 +174,14 @@ function instance(x: InstanceNode, root: BaseNode): unknown {
     if (o.id === x.id && o.overriddenFields.some((f) => f === "width" || f === "height")) sized = true;
     said.push([o.id, o.overriddenFields.slice().sort().map((f) => {
       if (!at) return [f];
-      if (f === "styledTextSegments" || f === "text" || f === "characters") return [f, at.type === "TEXT" ? [at.characters, runsMean(readText(at), "font"), runsMean(readText(at), "fills")] : null];
+      if (at.type === "TEXT" && (f === "characters" || f === "text")) return [f, at.characters];
+      if (at.type === "TEXT" && f === "styledTextSegments") return [f, runsMean(readText(at), "font"), runsMean(readText(at), "fills")];
       let v: unknown;
       try { v = getF(at, f); } catch { v = null; }
-      return [f, f === "componentProperties" ? values(v) : f === "x" || f === "y" || f === "width" || f === "height" || f === "relativeTransform" ? null : meaning(v)];
+      return [f, f === "componentProperties" ? values(v) : f === "x" || f === "y" || f === "relativeTransform" || (at === x && (f === "width" || f === "height")) ? null : meaning(v)];
     })]);
   }
-  return [place(x, root, sized), said.sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1)), ["name", "visible", "opacity", "blendMode", "rotation", "locked", "constraints", "layoutPositioning", "layoutGrow", "layoutAlign", "layoutSizingHorizontal", "layoutSizingVertical"].map((k) => meaning(getF(x, k)))];
+  return [place(x, root, sized), unlisted, said.sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1)), ["name", "visible", "opacity", "blendMode", "rotation", "locked", "constraints", "layoutPositioning", "layoutGrow", "layoutAlign", "layoutSizingHorizontal", "layoutSizingVertical", "targetAspectRatio", "devStatus", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "isExposedInstance"].map((k) => { try { return meaning(getF(x, k)); } catch { return null; } })];
 }
 /** An instance's property values, by key. */
 const values = (p: unknown): unknown => (isObj(p) ? Object.keys(p).map((k) => { const v = p[k]; return [k, isObj(v) ? v.value : null]; }) : null);
@@ -203,7 +229,14 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     if (inDocument(n)) put(op, key, label(n), value, n, ids);
     else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
   };
-  const going = (op: number, n: BaseNode, key = n.id): void => layer(op, n, () => whole(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+  const mains: Array<Promise<void>> = [];
+  const going = (op: number, n: BaseNode, key = n.id): void => {
+    layer(op, n, () => whole(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+    const e = out.get(op + ":" + key);
+    if (!e || !inDocument(n)) return;
+    const read = (): Promise<Reading> => mainsBelow(n);
+    mains.push(read().then((m) => { out.set(e.key, { ...e, mains: m, readMains: read }); }));
+  };
   const read = async (i: number, op: WriteOp): Promise<void> => {
     const p = t.patches.get(i);
     if (p) layer(i, p.node, () => ({ main: main(p.node), ...under(p.node, { ...p.set }) }));
@@ -246,6 +279,7 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     // What cannot be read is said by the op itself (or the card waits for it, review-reads.ts): never an error here.
     try { await read(i, op); } catch { put(i, "unread", "", () => ({})); }
   }
+  await Promise.all(mains);
   return out;
 }
 
@@ -254,7 +288,7 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
 export function changedSince(then: FileValues, now: FileValues, skip: (op: number) => boolean = () => false): string[] | null {
   const out: string[] = [];
   const add = (e: Entry): void => { if (!skip(e.op) && out.indexOf(e.who) < 0) out.push(e.who); };
-  for (const [k, e] of now) { const was = then.get(k); if (!e.gone() && (!was || canonical(was.value) !== canonical(e.value))) add(e); }
+  for (const [k, e] of now) { const was = then.get(k); if (!e.gone() && (!was || canonical(was.value) !== canonical(e.value) || swapped(was.mains, e.mains).length)) add(e); }
   for (const [k, e] of then) if (!now.has(k)) add(e);
   return out.length ? out : null;
 }

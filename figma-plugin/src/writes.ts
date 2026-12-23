@@ -10,7 +10,7 @@ import { takeRunWarnings } from "./text-runs";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
-import { asLeft, guardWith, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, UNREADABLE } from "./card-guard";
+import { asLeft, guardWith, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
@@ -941,6 +941,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const op = list[i];
     if (!op || !t.update) continue;
     try { orphans.set(i, await orphanWarnings(removalsOf(t.update))); } catch (e) { return fail(i, op, e); }
+  }
+  // A swap of an instance in a layer about to go is read with an await: before the checks below, which make none.
+  try { await stillMains(); } catch (e) {
+    const at = list.findIndex((_o, i) => structure.deletes.has(i) || [trees.targets.get(i)].some((t) => !!t && !!t.update));
+    const op = list[Math.max(0, at)];
+    if (op) return fail(Math.max(0, at), op, e);
+    throw e;
   }
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails
   // must fail while the batch can still be put back whole.

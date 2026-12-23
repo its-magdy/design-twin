@@ -15,7 +15,9 @@
 export type Reading = Readonly<Record<string, string>>;
 /** One layer, variable or style an op overwrites (review-compare.ts Entry): `value` as the card has it, `now` to read it
  *  again, `gone` once it is out of the document. One the op removes has `ids`, every layer below it. */
-export interface Guarded { key: string; op: number; who: string; on: object | null; value: Reading; now(): Reading; gone(): boolean; ids?: () => ReadonlySet<string> }
+export interface Guarded { key: string; op: number; who: string; on: object | null; value: Reading; now(): Reading; gone(): boolean; ids?: () => ReadonlySet<string>;
+  /** …and the main component of each instance in it, read again by `readMains` (it takes an await) */
+  mains?: Reading; readMains?: () => Promise<Reading> }
 
 /** A value the card showed was changed before the write got to it. */
 export class ShownChanged extends Error {
@@ -142,6 +144,18 @@ export function backFrom(on: object, moved: readonly string[] = []): void {
 }
 /** Right before op `op` removes its layers: each still holds what the card showed below it. */
 export function stillGoing(op: number): void { checkAll((held || []).filter((e) => e.op === op && !!e.ids)); }
+/** The instances of `then` still there in `now` that have another main component. */
+export function swapped(then: Reading | undefined, now: Reading | undefined): string[] {
+  return then && now ? Object.keys(then).filter((k) => now[k] !== undefined && now[k] !== then[k]) : [];
+}
+/** Before the batch removes any layer: no instance in one was swapped since the card. Awaits, so stillGoing follows it. */
+export async function stillMains(): Promise<void> {
+  for (const e of (held || []).filter((x) => !!x.ids && !!x.readMains)) {
+    const now = e.gone() || !e.readMains ? {} : await e.readMains();
+    const fields = swapped(e.mains, now).map((k) => e.key + "\n" + k).filter((k) => !loose.has(k));
+    if (fields.length) throw new ShownChanged(e.who + " changed while the write was being applied", fields);
+  }
+}
 /** A layer was moved: what is around what is looked up again. */
 export function layersMoved(): void { near = null; }
 /** Everything the op `op` overwrites that it changes in the turn it starts (a mode, a move, a variable, a flow). */

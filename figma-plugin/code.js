@@ -10840,6 +10840,16 @@
   function stillGoing(op) {
     checkAll((held || []).filter((e) => e.op === op && !!e.ids));
   }
+  function swapped(then, now) {
+    return then && now ? Object.keys(then).filter((k) => now[k] !== void 0 && now[k] !== then[k]) : [];
+  }
+  async function stillMains() {
+    for (const e of (held || []).filter((x) => !!x.ids && !!x.readMains)) {
+      const now = e.gone() || !e.readMains ? {} : await e.readMains();
+      const fields2 = swapped(e.mains, now).map((k) => e.key + "\n" + k).filter((k) => !loose.has(k));
+      if (fields2.length) throw new ShownChanged(e.who + " changed while the write was being applied", fields2);
+    }
+  }
   function layersMoved() {
     near2 = null;
   }
@@ -19181,20 +19191,52 @@
     }
     return out;
   }
+  function overridesOf(x) {
+    try {
+      return x.overrides || [];
+    } catch {
+      return null;
+    }
+  }
   function ownLayers(n, out = [], within4 = false) {
     const slot = n.type === "SLOT";
     if (!within4 || slot) out.push(n);
-    if ("children" in n) for (const c of n.children) ownLayers(c, out, within4 && !slot || n.type === "INSTANCE");
+    if ("children" in n) for (const c of n.children) ownLayers(c, out, within4 && !slot || n.type === "INSTANCE" && overridesOf(n) !== null);
+    return out;
+  }
+  var UNLISTED = ["explicitVariableModes", "annotations"];
+  async function mainsBelow(n) {
+    const out = {};
+    await Promise.all(nodesBelow(n).map(async (x) => {
+      if (x.type !== "INSTANCE" || typeof x.getMainComponentAsync !== "function") return;
+      const id = x.id;
+      let main = null;
+      try {
+        main = await x.getMainComponentAsync();
+      } catch {
+        main = null;
+      }
+      out["main " + id] = main ? main.id : "none";
+    }));
     return out;
   }
   function instance(x, root) {
-    let changed = [];
-    try {
-      changed = x.overrides || [];
-    } catch {
-    }
+    const changed = overridesOf(x) || [];
     const below2 = /* @__PURE__ */ new Map();
-    if (changed.length) for (const c of nodesBelow(x)) below2.set(c.id, c);
+    const unlisted = [];
+    for (const c of nodesBelow(x)) {
+      below2.set(c.id, c);
+      const set = UNLISTED.map((k) => {
+        let v;
+        try {
+          v = getF6(c, k);
+        } catch {
+          v = null;
+        }
+        return typeof v === "object" && v !== null && Object.keys(v).length ? [k, meaning(v)] : null;
+      }).filter((v) => v !== null);
+      if (set.length) unlisted.push([c.id, set]);
+    }
     const said2 = [];
     let sized = false;
     for (const o of changed) {
@@ -19202,17 +19244,24 @@
       if (o.id === x.id && o.overriddenFields.some((f) => f === "width" || f === "height")) sized = true;
       said2.push([o.id, o.overriddenFields.slice().sort().map((f) => {
         if (!at3) return [f];
-        if (f === "styledTextSegments" || f === "text" || f === "characters") return [f, at3.type === "TEXT" ? [at3.characters, runsMean(readText(at3), "font"), runsMean(readText(at3), "fills")] : null];
+        if (at3.type === "TEXT" && (f === "characters" || f === "text")) return [f, at3.characters];
+        if (at3.type === "TEXT" && f === "styledTextSegments") return [f, runsMean(readText(at3), "font"), runsMean(readText(at3), "fills")];
         let v;
         try {
           v = getF6(at3, f);
         } catch {
           v = null;
         }
-        return [f, f === "componentProperties" ? values(v) : f === "x" || f === "y" || f === "width" || f === "height" || f === "relativeTransform" ? null : meaning(v)];
+        return [f, f === "componentProperties" ? values(v) : f === "x" || f === "y" || f === "relativeTransform" || at3 === x && (f === "width" || f === "height") ? null : meaning(v)];
       })]);
     }
-    return [place2(x, root, sized), said2.sort((a, b) => canonical3(a) < canonical3(b) ? -1 : 1), ["name", "visible", "opacity", "blendMode", "rotation", "locked", "constraints", "layoutPositioning", "layoutGrow", "layoutAlign", "layoutSizingHorizontal", "layoutSizingVertical"].map((k) => meaning(getF6(x, k)))];
+    return [place2(x, root, sized), unlisted, said2.sort((a, b) => canonical3(a) < canonical3(b) ? -1 : 1), ["name", "visible", "opacity", "blendMode", "rotation", "locked", "constraints", "layoutPositioning", "layoutGrow", "layoutAlign", "layoutSizingHorizontal", "layoutSizingVertical", "targetAspectRatio", "devStatus", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "isExposedInstance"].map((k) => {
+      try {
+        return meaning(getF6(x, k));
+      } catch {
+        return null;
+      }
+    })];
   }
   var values = (p) => isObj15(p) ? Object.keys(p).map((k) => {
     const v = p[k];
@@ -19274,7 +19323,16 @@
       if (inDocument(n)) put2(op, key, label7(n), value, n, ids);
       else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
     };
-    const going = (op, n, key = n.id) => layer(op, n, () => whole2(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+    const mains = [];
+    const going = (op, n, key = n.id) => {
+      layer(op, n, () => whole2(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+      const e = out.get(op + ":" + key);
+      if (!e || !inDocument(n)) return;
+      const read2 = () => mainsBelow(n);
+      mains.push(read2().then((m) => {
+        out.set(e.key, { ...e, mains: m, readMains: read2 });
+      }));
+    };
     const read = async (i, op) => {
       const p = t.patches.get(i);
       if (p) layer(i, p.node, () => ({ main: main(p.node), ...under2(p.node, { ...p.set }) }));
@@ -19329,6 +19387,7 @@
         put2(i, "unread", "", () => ({}));
       }
     }
+    await Promise.all(mains);
     return out;
   }
   function changedSince(then, now, skip = () => false) {
@@ -19338,7 +19397,7 @@
     };
     for (const [k, e] of now) {
       const was = then.get(k);
-      if (!e.gone() && (!was || canonical3(was.value) !== canonical3(e.value))) add(e);
+      if (!e.gone() && (!was || canonical3(was.value) !== canonical3(e.value) || swapped(was.mains, e.mains).length)) add(e);
     }
     for (const [k, e] of then) if (!now.has(k)) add(e);
     return out.length ? out : null;
@@ -20443,7 +20502,7 @@
     const changes = out.changes;
     countPropertySteps(changes);
     const rows = list.map(() => void 0);
-    const swapped = /* @__PURE__ */ new Set();
+    const swapped2 = /* @__PURE__ */ new Set();
     const fail = async (i, op, e) => {
       guardWith(null);
       const revoked = e instanceof EditsRevoked;
@@ -20459,7 +20518,7 @@
       const r = {
         ok: false,
         // What stays: every change not put back (a patch stopped partway included), and the deletes already run.
-        applied: [...stays.map((c) => c.applied), ...rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped.has(j)))],
+        applied: [...stays.map((c) => c.applied), ...rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped2.has(j)))],
         failedAt: i,
         failedOp: op && op.op,
         error: errMsg(e) + [...failed, ...gone2.map(goneSentence)].map((s) => "; " + s).join("") + kept,
@@ -20584,6 +20643,14 @@
         return fail(i, op, e);
       }
     }
+    try {
+      await stillMains();
+    } catch (e) {
+      const at3 = list.findIndex((_o, i) => structure.deletes.has(i) || [trees.targets.get(i)].some((t) => !!t && !!t.update));
+      const op = list[Math.max(0, at3)];
+      if (op) return fail(Math.max(0, at3), op, e);
+      throw e;
+    }
     for (const [i, t] of structure.deletes) {
       const op = list[i];
       if (!op) continue;
@@ -20633,14 +20700,14 @@
         fileChanged();
         const made2 = op.op === "replaceWithInstance" ? rows[i] : void 0;
         if (made2) {
-          swapped.add(i);
+          swapped2.add(i);
           const at3 = changes.findIndex((c) => c.applied === made2);
           if (at3 >= 0) changes.splice(at3, 1);
         } else rows[i] = removed;
       } catch (e) {
         const r = await fail(i, op, e);
         if ("stale" in r || "own" in r) return r;
-        const gone2 = rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped.has(j))).length;
+        const gone2 = rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped2.has(j))).length;
         return gone2 ? { ...r, error: r.error + "; " + gone2 + " node(s) deleted before it cannot be brought back by the plugin (the designer's Cmd-Z in Figma takes back the whole batch, the deletes included)" } : r;
       }
     }
