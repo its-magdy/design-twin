@@ -827,14 +827,19 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // A batch that did not wait for the designer removed nothing other layers follow when it resolved (review-reads.ts). Asked
   // again now: an instance made of a component about to go (by an op of this batch, or by the designer while it ran), or a
   // layer about to go put into a main component, is a source edit nobody reviewed.
-  if (mode === "submit") for (const [i, t] of structure.deletes) {
-    const op = list[i];
-    if (!op || !inDocument(t.node)) continue;
-    try {
-      const { mains } = await orphanedMains(t.node, [...structure.deletes.values()].filter((d) => inDocument(d.node)), new Map(), () => { /* counts as used */ });
-      const main = mains[0] || (inDocument(t.node) ? componentHolding(t.node.parent) : null);
-      if (main) throw new Error("other layers follow the main component '" + main.name + "' now (an instance was made, or a layer moved into it, while the batch ran), so this needs the designer's review; no delete ran — send it again in a batch of its own (it will wait for their review)");
-    } catch (e) { return fail(i, op, e); }
+  // All are asked at once, and judged together once every answer is in: nothing awaits from here to the last removal, so no
+  // answer ages while another is read. (Figma lists a component's instances only asynchronously: one read is the least.)
+  if (mode === "submit" && structure.deletes.size) {
+    const going = [...structure.deletes].filter(([, t]) => inDocument(t.node));
+    const targets = going.map(([, t]) => t);
+    const asked = await Promise.all(going.map(([, t]) => orphanedMains(t.node, targets, new Map(), () => { /* counts as used */ }).then((o) => ({ main: o.mains[0] || null }), (error: unknown) => ({ error }))));
+    for (const [k, [i, t]] of going.entries()) {
+      const op = list[i], a = asked[k];
+      if (!op || !a) continue;
+      if ("error" in a) return fail(i, op, a.error);
+      const main = a.main || (inDocument(t.node) ? componentHolding(t.node.parent) : null);
+      if (main) return fail(i, op, new Error("other layers follow the main component '" + main.name + "' now (an instance was made, or a layer moved into it, while the batch ran), so this needs the designer's review; no delete ran — send it again in a batch of its own (it will wait for their review)"));
+    }
   }
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails
   // must fail while the batch can still be put back whole.

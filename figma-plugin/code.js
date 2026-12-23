@@ -13647,13 +13647,17 @@
     if (!components2.length) return { mains, follows };
     const gone = /* @__PURE__ */ new Set();
     for (const d of deletes) for (const id of layersDeletedWith(d.node, moves)) gone.add(id);
-    for (const c of components2) {
-      let used = false;
+    const answers = await Promise.all(components2.map(async (c) => {
       const found = /* @__PURE__ */ new Set();
+      let unread = false;
       await instancesOf(c, (m) => {
-        used = true;
+        unread = true;
         warn(m);
       }, found);
+      return { c, found, unread };
+    }));
+    for (const { c, found, unread } of answers) {
+      let used = unread;
       for (const id of found) {
         const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;
         if (top !== void 0 && gone.has(top)) continue;
@@ -18193,16 +18197,17 @@
         return fail(i, op, e);
       }
     }
-    if (mode === "submit") for (const [i, t] of structure.deletes) {
-      const op = list[i];
-      if (!op || !inDocument(t.node)) continue;
-      try {
-        const { mains } = await orphanedMains(t.node, [...structure.deletes.values()].filter((d) => inDocument(d.node)), /* @__PURE__ */ new Map(), () => {
-        });
-        const main = mains[0] || (inDocument(t.node) ? componentHolding(t.node.parent) : null);
-        if (main) throw new Error("other layers follow the main component '" + main.name + "' now (an instance was made, or a layer moved into it, while the batch ran), so this needs the designer's review; no delete ran \u2014 send it again in a batch of its own (it will wait for their review)");
-      } catch (e) {
-        return fail(i, op, e);
+    if (mode === "submit" && structure.deletes.size) {
+      const going = [...structure.deletes].filter(([, t]) => inDocument(t.node));
+      const targets = going.map(([, t]) => t);
+      const asked = await Promise.all(going.map(([, t]) => orphanedMains(t.node, targets, /* @__PURE__ */ new Map(), () => {
+      }).then((o) => ({ main: o.mains[0] || null }), (error) => ({ error }))));
+      for (const [k, [i, t]] of going.entries()) {
+        const op = list[i], a = asked[k];
+        if (!op || !a) continue;
+        if ("error" in a) return fail(i, op, a.error);
+        const main = a.main || (inDocument(t.node) ? componentHolding(t.node.parent) : null);
+        if (main) return fail(i, op, new Error("other layers follow the main component '" + main.name + "' now (an instance was made, or a layer moved into it, while the batch ran), so this needs the designer's review; no delete ran \u2014 send it again in a batch of its own (it will wait for their review)"));
       }
     }
     for (const [i, t] of structure.deletes) {

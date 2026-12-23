@@ -262,6 +262,15 @@ export const cases: Case[] = [{
     const again = await both(w, [{ op: "delete", nodeId: id(raced) }]);
     ok(`[FORCED-DELETE] …sent again on its own, it waits (${again.text})`, again.r.ok && FORCED.test(again.why) && /1 layer follows/.test(again.text));
 
+    // Two components go: one is placed while the other's instances are read, right before the deletes.
+    const first = await component("First"), second = await component("Second");
+    const readFirst = first.getInstancesAsync as () => Promise<unknown[]>, readSecond = second.getInstancesAsync as () => Promise<unknown[]>;
+    let reads = 0;
+    first.getInstancesAsync = async () => { await new Promise((r) => setTimeout(r, 0)); return readFirst(); };
+    second.getInstancesAsync = async () => { if (++reads === 2) w.instances(first, 1); return readSecond(); };
+    const two = await write(w, [{ op: "delete", nodeId: id(first) }, { op: "delete", nodeId: id(second) }]);
+    ok(`[FORCED-DELETE] placed while another delete is checked: refused, neither goes (${String(two.error)})`, reads === 2 && !two.ok && /'First' now/.test(String(two.error)) && two.applied.length === 0 && first.removed !== true && second.removed !== true);
+
     // Its instances cannot be read: taken as used.
     const unread = await component("Unread");
     unread.getInstancesAsync = async () => { throw new Error("in Figma: not now"); };

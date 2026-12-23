@@ -777,10 +777,15 @@ export async function orphanedMains(node: BaseNode, deletes: Iterable<DeleteTarg
   if (!components.length) return { mains, follows };
   const gone = new Set<string>();
   for (const d of deletes) for (const id of layersDeletedWith(d.node, moves)) gone.add(id);
-  for (const c of components) {
-    let used = false;
+  // Asked at once: no answer ages while another component's is read (writes.ts asks right before the deletes).
+  const answers = await Promise.all(components.map(async (c) => {
     const found = new Set<string>();
-    await instancesOf(c, (m) => { used = true; warn(m); }, found);
+    let unread = false;
+    await instancesOf(c, (m) => { unread = true; warn(m); }, found);
+    return { c, found, unread };
+  }));
+  for (const { c, found, unread } of answers) {
+    let used = unread;
     for (const id of found) {
       // An instance inside another ("I<outermost>;…") goes with the outermost one.
       const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;
