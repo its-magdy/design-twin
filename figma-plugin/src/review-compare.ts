@@ -99,7 +99,7 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<str
 
 /** Every field of a layer the designer can set and a delete would take, as a write names them, then the rest by name. */
 const ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 } as const;
-const REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"] as const;
+const REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "descriptionMarkdown", "documentationLinks", "constrainProportions", "handleMirroring", "variableWidthStrokeProperties", "complexStrokeProperties", "transformModifiers", "transform3d", "transformOrigin", "scene3d", "textPathStartData", "characters", "fontName", "fontSize", "openTypeFeatures"] as const;
 const grouped = (n: BaseNode): n is GroupNode | BooleanOperationNode | TransformGroupNode => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
 /** Where `x` is, and its size and outline, as far as they are its own. Figma moves and resizes layers when something around
  *  them changes, which is no edit of theirs: in an auto-layout flow the layout gives the place; outside one, a layer
@@ -128,8 +128,11 @@ function place(x: SceneNode, root: BaseNode, sized = true): unknown {
     // Its own size, unless it follows its frame's (a hugging or filling one: said by its mode).
     if (!follows && sized) { const w = watch(x); addSize(w, x); const a = w.was(size) as { size: number; bound: string | null; follows: boolean }; out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near(a.size)); }
   }
-  const paths = getF(x, "vectorPaths");
-  if (paths !== undefined) { const drawn = canonical(meaning(paths)); out.push(resized ? drawn.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : drawn); }
+  for (const k of ["vectorPaths", "vectorNetwork"]) {
+    let drawn: unknown;
+    try { drawn = getF(x, k); } catch { drawn = null; }
+    if (drawn !== undefined) { const text = canonical(meaning(drawn)); out.push(resized ? text.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : text); }
+  }
   return out;
 }
 
@@ -180,13 +183,18 @@ function instance(x: InstanceNode, root: BaseNode): unknown {
     said.push([o.id, o.overriddenFields.slice().sort().map((f) => {
       if (!at) return [f];
       if (at.type === "TEXT" && (f === "characters" || f === "text")) return [f, at.characters];
-      if (at.type === "TEXT" && f === "styledTextSegments") return [f, runsMean(readText(at), "font"), runsMean(readText(at), "fills")];
+      if (at.type === "TEXT" && f === "styledTextSegments") return [f, runsMean(readText(at), "font"), runsMean(readText(at), "fills"), runsMean(readText(at), "lists")];
       let v: unknown;
       try { v = getF(at, f); } catch { v = null; }
       return [f, f === "componentProperties" ? values(v) : f === "x" || f === "y" || f === "relativeTransform" || (at === x && (f === "width" || f === "height")) ? null : meaning(v)];
     })]);
   }
   return [place(x, root, sized), unlisted, said.sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1)), ["name", "visible", "opacity", "blendMode", "rotation", "locked", "constraints", "layoutPositioning", "layoutGrow", "layoutAlign", "layoutSizingHorizontal", "layoutSizingVertical", "targetAspectRatio", "devStatus", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "isExposedInstance"].map((k) => { try { return meaning(getF(x, k)); } catch { return null; } })];
+}
+/** A component's property definitions but its variants' (those are their names). */
+function definitions(c: ComponentNode | ComponentSetNode): unknown {
+  const defs = c.componentPropertyDefinitions;
+  return Object.keys(defs).map((k) => { const d = defs[k]; return d && d.type !== "VARIANT" ? [k, d.type, d.defaultValue, d.preferredValues || null] : null; }).filter((d) => d !== null);
 }
 /** An instance's property values, by key. */
 const values = (p: unknown): unknown => (isObj(p) ? Object.keys(p).map((k) => { const v = p[k]; return [k, isObj(v) ? v.value : null]; }) : null);
@@ -210,6 +218,8 @@ function whole(n: BaseNode): Record<string, unknown> {
     }
     // Its own field: an op of the batch that builds in it changes this and nothing else (keyed.ts).
     if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
+    // A component's own properties, wired to a layer or not (a variant has none: Figma throws).
+    if (x.type === "COMPONENT" || x.type === "COMPONENT_SET") { try { all["definitions " + x.id] = definitions(x); } catch { /* a variant */ } }
     out.push(under(x, ALL), place(x, n), getF(x, "layoutSizingHorizontal"), getF(x, "layoutSizingVertical"));
     for (const k of REST) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }
   }
@@ -236,7 +246,13 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
   };
   /** Where a layer is, for one that moves or goes: put somewhere else since, or into a main component, the card no longer
    *  says what the op does. */
-  const where = (n: SceneNode): Record<string, unknown> => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: place(n, figma.root) });
+  const where = (n: SceneNode): Record<string, unknown> => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: spot(n) });
+  /** A group has no place but its layers': where they are drawn from, unless a layout gives it. */
+  const spot = (n: SceneNode): unknown => {
+    if (!grouped(n)) return place(n, figma.root);
+    for (let g: BaseNode | null = n; g && grouped(g); g = g.parent) if (inFlow(g)) return "flow";
+    return [Math.round(n.x * 10) / 10, Math.round(n.y * 10) / 10];
+  };
   const mains: Array<Promise<void>> = [];
   const going = (op: number, n: BaseNode, key = n.id): void => {
     layer(op, n, () => ({ ...(n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n)), ...whole(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
@@ -259,7 +275,10 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     const proto = t.protos.get(i);
     if (proto) layer(i, proto.node, () => (proto.kind === "reactions" ? { main: main(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) }));
     const move = t.moves.get(i);
-    if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null, order: move.node.parent === move.parent && "children" in move.parent ? move.parent.children.map((c) => c.id) : null }));
+    if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
+    // A place among others is said by its number: what is there has to be what the card was made from. (On the frame it goes
+    // into, so what an earlier op adds there is the batch's.)
+    if (move && inDocument(move.parent) && (move.index !== undefined || move.node.parent === move.parent)) layer(i, move.parent, () => ({ order: move.parent.children.map((c) => c.id) }), "into " + move.parent.id);
     const v = t.variables.get(i);
     if (v) put(i, v.variable.id, "'" + v.variable.name + "'", () => ({ values: v.modes.map((m) => v.variable.valuesByMode[m.modeId]) }), v.variable);
     const st = t.styles.get(i);
@@ -271,6 +290,8 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     if (gone) going(i, gone.node);
     const tree = t.trees.get(i);
     const u = tree ? tree.update : undefined;
+    // A new frame grows the section it lands in, and the ones around that.
+    if (tree && !u && tree.dest.section) for (let sec: BaseNode | null = tree.dest.section.node; sec && sec.type === "SECTION"; sec = sec.parent) { const held = sec; layer(i, held, () => ({ size: [Math.round(held.width * 100) / 100, Math.round(held.height * 100) / 100] }), "section " + held.id); }
     if (u) {
       layer(i, u.root, () => ({ root: u.root.id, main: main(u.root) }), "result");
       for (const x of u.plan.updates) {
@@ -282,10 +303,7 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
       // changes, and a set's size, which new variants grow.
       if (u.component) {
         const owner = u.component.defs.owner;
-        layer(i, owner, () => {
-          const defs = owner.componentPropertyDefinitions;
-          return { definitions: Object.keys(defs).map((k) => { const d = defs[k]; return d && d.type !== "VARIANT" ? [k, d.type, d.defaultValue, d.preferredValues || null] : null; }).filter((d) => d !== null), ...(owner.type === "COMPONENT_SET" && u.plan.builds.length ? under(owner, { box: true }) : {}) };
-        }, "defs");
+        layer(i, owner, () => ({ definitions: definitions(owner), ...(owner.type === "COMPONENT_SET" && u.plan.builds.length ? under(owner, { box: true }) : {}) }), "defs");
         for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ wiring: getF(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
       }
       for (const n of removalsOf(u)) going(i, n, "gone " + n.id);

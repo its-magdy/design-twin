@@ -10724,7 +10724,7 @@
   var UNREADABLE = "?";
   function nameOf(e, field2, now) {
     if (e.card.has(field2) || !e.ids) return e.key + "\n" + field2;
-    let id = field2.replace(/^(order|props) /, "");
+    let id = field2.replace(/^(order|props|definitions) /, "");
     for (let n = 0; n < 100 && !e.card.has(id); n++) {
       const parent = /^\["([^"]*)"/.exec(now[id] || "");
       if (!parent || parent[1] === void 0) return e.key + "\n+";
@@ -13500,8 +13500,10 @@
       for (const g of placed.grows) {
         const s = g.holder.node;
         if (!s || s.type !== "SECTION") continue;
+        stillAsShown(s);
         grown.push({ s, w: s.width, h: s.height, toW: g.width, toH: g.height });
         s.resizeWithoutConstraints(g.width, g.height);
+        asLeft(s);
       }
     } catch (e) {
       try {
@@ -19169,7 +19171,7 @@
     return out;
   }
   var ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 };
-  var REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"];
+  var REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "descriptionMarkdown", "documentationLinks", "constrainProportions", "handleMirroring", "variableWidthStrokeProperties", "complexStrokeProperties", "transformModifiers", "transform3d", "transformOrigin", "scene3d", "textPathStartData", "characters", "fontName", "fontSize", "openTypeFeatures"];
   var grouped = (n) => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
   function place2(x, root, sized = true) {
     if (grouped(x)) return "group";
@@ -19199,10 +19201,17 @@
         out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near6(a.size));
       }
     }
-    const paths = getF6(x, "vectorPaths");
-    if (paths !== void 0) {
-      const drawn = canonical3(meaning(paths));
-      out.push(resized ? drawn.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : drawn);
+    for (const k of ["vectorPaths", "vectorNetwork"]) {
+      let drawn;
+      try {
+        drawn = getF6(x, k);
+      } catch {
+        drawn = null;
+      }
+      if (drawn !== void 0) {
+        const text = canonical3(meaning(drawn));
+        out.push(resized ? text.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : text);
+      }
     }
     return out;
   }
@@ -19260,7 +19269,7 @@
       said2.push([o.id, o.overriddenFields.slice().sort().map((f) => {
         if (!at3) return [f];
         if (at3.type === "TEXT" && (f === "characters" || f === "text")) return [f, at3.characters];
-        if (at3.type === "TEXT" && f === "styledTextSegments") return [f, runsMean(readText(at3), "font"), runsMean(readText(at3), "fills")];
+        if (at3.type === "TEXT" && f === "styledTextSegments") return [f, runsMean(readText(at3), "font"), runsMean(readText(at3), "fills"), runsMean(readText(at3), "lists")];
         let v;
         try {
           v = getF6(at3, f);
@@ -19277,6 +19286,13 @@
         return null;
       }
     })];
+  }
+  function definitions(c) {
+    const defs = c.componentPropertyDefinitions;
+    return Object.keys(defs).map((k) => {
+      const d = defs[k];
+      return d && d.type !== "VARIANT" ? [k, d.type, d.defaultValue, d.preferredValues || null] : null;
+    }).filter((d) => d !== null);
   }
   var values = (p) => isObj15(p) ? Object.keys(p).map((k) => {
     const v = p[k];
@@ -19300,6 +19316,12 @@
         continue;
       }
       if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
+      if (x.type === "COMPONENT" || x.type === "COMPONENT_SET") {
+        try {
+          all["definitions " + x.id] = definitions(x);
+        } catch {
+        }
+      }
       out.push(under2(x, ALL), place2(x, n), getF6(x, "layoutSizingHorizontal"), getF6(x, "layoutSizingVertical"));
       for (const k of REST) {
         let v;
@@ -19338,7 +19360,12 @@
       if (inDocument(n)) put2(op, key, label7(n), value, n, ids);
       else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
     };
-    const where = (n) => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: place2(n, figma.root) });
+    const where = (n) => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: spot(n) });
+    const spot = (n) => {
+      if (!grouped(n)) return place2(n, figma.root);
+      for (let g = n; g && grouped(g); g = g.parent) if (inFlow(g)) return "flow";
+      return [Math.round(n.x * 10) / 10, Math.round(n.y * 10) / 10];
+    };
     const mains = [];
     const going = (op, n, key = n.id) => {
       layer(op, n, () => ({ ...n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n), ...whole2(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
@@ -19363,7 +19390,8 @@
       const proto = t.protos.get(i);
       if (proto) layer(i, proto.node, () => proto.kind === "reactions" ? { main: main(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) });
       const move = t.moves.get(i);
-      if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null, order: move.node.parent === move.parent && "children" in move.parent ? move.parent.children.map((c) => c.id) : null }));
+      if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
+      if (move && inDocument(move.parent) && (move.index !== void 0 || move.node.parent === move.parent)) layer(i, move.parent, () => ({ order: move.parent.children.map((c) => c.id) }), "into " + move.parent.id);
       const v = t.variables.get(i);
       if (v) put2(i, v.variable.id, "'" + v.variable.name + "'", () => ({ values: v.modes.map((m) => v.variable.valuesByMode[m.modeId]) }), v.variable);
       const st = t.styles.get(i);
@@ -19381,6 +19409,10 @@
       if (gone) going(i, gone.node);
       const tree = t.trees.get(i);
       const u = tree ? tree.update : void 0;
+      if (tree && !u && tree.dest.section) for (let sec = tree.dest.section.node; sec && sec.type === "SECTION"; sec = sec.parent) {
+        const held2 = sec;
+        layer(i, held2, () => ({ size: [Math.round(held2.width * 100) / 100, Math.round(held2.height * 100) / 100] }), "section " + held2.id);
+      }
       if (u) {
         layer(i, u.root, () => ({ root: u.root.id, main: main(u.root) }), "result");
         for (const x of u.plan.updates) {
@@ -19390,13 +19422,7 @@
         }
         if (u.component) {
           const owner = u.component.defs.owner;
-          layer(i, owner, () => {
-            const defs = owner.componentPropertyDefinitions;
-            return { definitions: Object.keys(defs).map((k) => {
-              const d = defs[k];
-              return d && d.type !== "VARIANT" ? [k, d.type, d.defaultValue, d.preferredValues || null] : null;
-            }).filter((d) => d !== null), ...owner.type === "COMPONENT_SET" && u.plan.builds.length ? under2(owner, { box: true }) : {} };
-          }, "defs");
+          layer(i, owner, () => ({ definitions: definitions(owner), ...owner.type === "COMPONENT_SET" && u.plan.builds.length ? under2(owner, { box: true }) : {} }), "defs");
           for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ wiring: getF6(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
         }
         for (const n of removalsOf(u)) going(i, n, "gone " + n.id);

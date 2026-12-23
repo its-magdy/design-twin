@@ -41,6 +41,7 @@ import { builtSize, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import { idLike, MAX_NEW_PAGES, MAX_NEW_SECTIONS, nodeIdLike, SECTION_PAD } from "../../bridge/src/place-spec.ts";
+import { asLeft, stillAsShown } from "./card-guard";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
 import { inDocument, nodeById, noNode } from "./node-lookup";
 
@@ -598,8 +599,10 @@ export function land(root: SceneNode, dest: Dest, spec: Pick<TreeNodeSpec, "x" |
     for (const g of placed.grows) {
       const s = g.holder.node;
       if (!s || s.type !== "SECTION") continue;
+      stillAsShown(s);
       grown.push({ s, w: s.width, h: s.height, toW: g.width, toH: g.height });
       s.resizeWithoutConstraints(g.width, g.height);
+      asLeft(s);
     }
   } catch (e) {
     try { undo(); } catch { /* the growth that was made is what Figma refused */ }

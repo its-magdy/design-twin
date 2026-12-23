@@ -33,7 +33,7 @@ export const UNREADABLE = "?";
  *  its main gained) has another id each run: it is named by the layer it is new in. */
 function nameOf(e: Held, field: string, now: Reading): string {
   if (e.card.has(field) || !e.ids) return e.key + "\n" + field;
-  let id = field.replace(/^(order|props) /, "");
+  let id = field.replace(/^(order|props|definitions) /, "");
   for (let n = 0; n < 100 && !e.card.has(id); n++) {
     const parent = /^\["([^"]*)"/.exec(now[id] || ""); // review-compare.ts whole: a layer's parent first
     if (!parent || parent[1] === undefined) return e.key + "\n+";

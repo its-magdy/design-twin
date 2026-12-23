@@ -3,6 +3,8 @@
 // they gave a text whose font it changes, and the siblings of a child it drops; Apply compares the file with the card
 // again, and shows the card anew when a value changed. The designer's edits here are made straight on the fake's nodes,
 // as someone in Figma would, while the card or the preview is up.
+import fs from "node:fs";
+import path from "node:path";
 import type { WriteOp, WriteResult } from "../../bridge/src/commands.ts";
 import { lineText } from "../../bridge/src/review-card.ts";
 import { ok } from "../assert.ts";
@@ -1041,6 +1043,37 @@ export const cases: Case[] = [{
         const c = named(w, "Pill");
         return { ops: [component("Proposed")], edit: () => { call(c, "addComponentProperty", "Mine", "BOOLEAN", true); }, kept: () => Object.keys(defs(c)).some((k) => k.startsWith("Mine")) };
       },
+      "an unused property's default changed on a component to be deleted": async (w) => {
+        await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Pill", props: { On: { type: "BOOLEAN", default: true } }, children: [{ name: "L", propRefs: { visible: "On" } }] } }]);
+        const c = named(w, "Pill"), key = Object.keys(defs(c))[0] ?? "";
+        named(w, "L").componentPropertyReferences = null;
+        return { ops: [{ op: "delete", nodeId: String(c.id) }], edit: () => { call(c, "editComponentProperty", key, { defaultValue: false }); }, kept: () => c.removed !== true };
+      },
+      "a group to be deleted dragged along the canvas": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "Old", x: 10, y: 10, children: [{ name: "In", x: 5, y: 5 }] } }]);
+        const old = named(w, "Old"), inside = named(w, "In");
+        delete old.layoutMode;
+        old.type = "GROUP";
+        Object.defineProperty(inside, "x", { configurable: true, enumerable: true, get: () => Number(old.x) + 5 });
+        return { ops: [{ op: "delete", nodeId: String(old.id) }], edit: () => { old.x = 250; }, kept: () => old.removed !== true };
+      },
+      "a list made of an instance's overridden text, its frame to be deleted": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "Old", children: [{ name: "Inst", children: [{ text: "One two", name: "T" }] }] } }]);
+        const inst = named(w, "Inst"), t = named(w, "T");
+        inst.type = "INSTANCE";
+        inst.overrides = [{ id: String(t.id), overriddenFields: ["styledTextSegments"] }];
+        return { ops: [{ op: "delete", nodeId: String(named(w, "Old").id) }], edit: () => { call(t, "setRangeListOptions", 0, 7, { type: "UNORDERED" }); }, kept: () => t.removed !== true };
+      },
+      "the layers a move is numbered among put in another order": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "S", children: [{ name: "X" }] } }, { op: "createTree", tree: { name: "Dest", layout: { display: "flex" }, children: [{ name: "C" }, { name: "D" }] } }]);
+        const dest = named(w, "Dest"), x = named(w, "X");
+        return { ops: [{ op: "move", nodeId: String(x.id), parentId: String(dest.id), index: 1 }], edit: () => { call(dest, "insertChild", 0, named(w, "D")); }, kept: () => kids(dest).map((n) => n.name).join() === "D,C" };
+      },
+      "the section a new frame grows resized": async (w) => {
+        const s = w.flows?.payments;
+        if (!s) throw new Error("no section");
+        return { ops: [{ op: "createTree", page: "Flows", section: "Payments", tree: { name: "Big", x: 25, y: 25, box: { w: 1200, h: 1200 } } }], edit: () => { call(s, "resizeWithoutConstraints", 580, 580); }, kept: () => s.width === 580 && s.height === 580 };
+      },
       "a layer to be moved put somewhere else first": async (w) => {
         await send(w, [{ op: "createTree", tree: { name: "S", children: [{ name: "X", x: 5, y: 5 }] } }, { op: "createTree", tree: { name: "Dest" } }]);
         const x = named(w, "X");
@@ -1048,7 +1081,7 @@ export const cases: Case[] = [{
       },
     };
     for (const [what, make] of Object.entries(cases)) for (const edited of [true, false]) {
-      const w = await reviewed({ rich: true });
+      const w = await reviewed({ rich: true, flows: true });
       const c = await make(w);
       await w.send({ type: "set-review-writes", on: true });
       const { reply, card, from } = await carded(w, c.ops);
@@ -1061,5 +1094,24 @@ export const cases: Case[] = [{
       await press(w, card, "reject");
       await reply;
     }
+  },
+}, {
+  name: "Every field Figma lets anyone set on a layer is read before one is deleted (#285)",
+  async run() {
+    const file = ["../../node_modules/@figma/plugin-typings/plugin-api.d.ts", "../../figma-plugin/node_modules/@figma/plugin-typings/plugin-api.d.ts"].map((p) => path.join(import.meta.dirname, p)).find((p) => fs.existsSync(p));
+    if (!file) throw new Error("no plugin typings");
+    const text = fs.readFileSync(file, "utf8").replace(/\/\*[^]*?\*\//g, "");
+    const all = new Map([...text.matchAll(/interface (\w+)([^{]*)\{([^]*?)\n\}/g)].map((m) => [String(m[1]), { from: String(m[2]), body: String(m[3]) }] as const));
+    // The kinds of layer a design file has (FigJam's and Slides' are not this plugin's: manifest editorType).
+    const kinds = ["FrameNode", "GroupNode", "SectionNode", "ComponentNode", "ComponentSetNode", "InstanceNode", "TextNode", "TextPathNode", "RectangleNode", "EllipseNode", "PolygonNode", "StarNode", "LineNode", "VectorNode", "BooleanOperationNode", "TransformGroupNode", "SliceNode", "SlotNode"];
+    const seen = new Set<string>();
+    const walk = (n: string): void => { const i = all.get(n); if (!i || seen.has(n)) return; seen.add(n); for (const m of i.from.matchAll(/\b[A-Z]\w+/g)) walk(m[0]); };
+    kinds.forEach(walk);
+    const src = ["review-compare", "text-merge", "kept", "patch"].map((f) => fs.readFileSync(path.join(import.meta.dirname, `../../figma-plugin/src/${f}.ts`), "utf8").replace(/\/\/.*|\/\*[^]*?\*\//g, "")).join("\n");
+    // Not the designer's to set, or said another way: a deprecated name, a swap (stillMains), what the panel shows open.
+    const skip = new Set(["mainComponent", "scaleFactor", "expanded", "inferredAutoLayout", "resolvedVariableModes", "backgrounds", "backgroundStyleId"]);
+    const missing = new Set<string>();
+    for (const n of seen) for (const m of String(all.get(n)?.body).matchAll(/^ {2}(\w+)\??: /gm)) if (!skip.has(String(m[1])) && !new RegExp(`\\b${String(m[1])}\\b`).test(src)) missing.add(String(m[1]));
+    ok(`[COMPARE] ${seen.size} kinds and mixins read from the typings; not compared: ${[...missing].join(", ") || "none"}`, seen.size > 40 && missing.size === 0);
   },
 }];
