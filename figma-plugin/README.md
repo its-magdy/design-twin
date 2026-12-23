@@ -34,7 +34,7 @@ src/
   patch.ts       patch: an existing node's fields, by id
   structure.ts   move / delete of any layer, within limits; a delete of one this session did not create waits for review
                  (session.ts keeps the list of what it created)
-  sources.ts     setVariable / setStyle and a patch of a main component, and the dry run's writeImpact count
+  sources.ts     setVariable / setStyle and changes to a main component, and the dry run's writeImpact count
   variable-modes.ts  setVariableMode / clearVariableMode on a node
   reactions.ts   setReactions / setFlowStart / clearFlowStart: a layer's prototype interactions, a page's flow starts
   edits.ts       the "Allow edits" opt-in: off by default, saved per user in clientStorage

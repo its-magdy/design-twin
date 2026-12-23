@@ -5,13 +5,13 @@
 //
 // Selecting, zooming and switching page change no document state, so Show me adds no undo step: the selection, the
 // viewport and the current page are not part of Figma's undo history.
-import type { WriteOp } from "../../bridge/src/commands.ts";
+import { WRITE_OPS, type WriteOp } from "../../bridge/src/commands.ts";
 import type { OpRead } from "../../bridge/src/review-card.ts";
 import { countLayers } from "../../bridge/src/review-policy.ts";
-import { followersOf, followersOfMany, mainComponentOf, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
+import { followersOf, followersOfMany, mainComponentOf, orphanedMains, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
 import type { TreeTarget } from "./tree";
 import { Canvas, landing, pageHolding } from "./places";
-import { changedBy } from "./keyed";
+import { changedBy, mainsChangedBy } from "./keyed";
 import type { PatchTarget } from "./patch";
 import type { RuleTarget } from "./rules";
 import type { ModeTarget } from "./variable-modes";
@@ -162,6 +162,28 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
       read.follows = followed.size;
     };
     const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, warn)); };
+    // Whether the op's source question (WRITE_OPS `source`) was answered: a read that fails before it makes the batch wait.
+    let answered = WRITE_OPS[op.op].source === "never";
+    /** The main components the op changes: named on the card, their followers counted, the batch made to wait. */
+    const followMains = async (mains: ReadonlyArray<ComponentNode | ComponentSetNode>): Promise<void> => {
+      answered = true;
+      if (!mains.length) return;
+      source = true;
+      read.component = mains.map((c) => c.name).join("' and '");
+      for (const c of mains) await follow({ component: c });
+    };
+    /** `n` changes: a main component, or a layer in one (or in a set), is a source edit. Asked before the values it holds
+     *  are read, so one that cannot be read never hides it. */
+    const followMainOf = async (n: BaseNode): Promise<void> => { const c = mainComponentOf(n); await followMains(c ? [c] : []); };
+    /** `node` goes (a delete, or the layer a swap replaces): the main component it is in, and any it takes whose
+     *  instances stay. */
+    const followRemoved = async (node: BaseNode): Promise<void> => {
+      const holding = componentHolding(node.parent);
+      const o = await orphanedMains(node, t.deletes.values(), t.moves, warn);
+      if (o.mains.length) add(o.follows);
+      await followMains(holding ? [holding] : []);
+      if (o.mains.length) read.component = [...(holding ? [holding] : []), ...o.mains].map((c) => c.name).join("' and '");
+    };
     try {
       switch (op.op) {
         case "patch": {
@@ -169,13 +191,12 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           if (!p) break;
           read.name = p.node.name;
           ids.push(p.node.id);
+          await followMainOf(p.node);
           const set = p.set as Record<string, unknown>;
           const old: Record<string, unknown> = {};
           for (const k of Object.keys(set)) { const v = oldOf(p.node, k, set[k]); if (v !== undefined) old[k] = v; }
           read.old = old;
           await patched(i, p.node, set);
-          const main = mainComponentOf(p.node);
-          if (main) { read.component = main.name; await follow({ component: main }); }
           break;
         }
         // Every layer the rule matches (Show me selects them, up to SHOW_CAP); the old value of each field, shared by all
@@ -212,22 +233,19 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           if (!n || n.type === "PAGE" || n.type === "DOCUMENT") break;
           read.name = n.name;
           ids.push(n.id);
+          await followMainOf(n);
           if (op.op === "setText" && n.type === "TEXT") read.old = { text: n.characters };
           if (op.op === "setFill" && "fills" in n) {
             const paints = paintsOf((n as SceneNode & MinimalFillsMixin).fills);
             const first = Array.isArray(paints) ? paints[0] as { color?: string } | undefined : undefined;
             read.old = { fill: first && first.color ? first.color : Array.isArray(paints) && !paints.length ? "none" : "mixed" };
           }
-          // A layer of a main component (or the component itself): its instances change too, a source edit as the same
-          // change sent as a patch is.
-          const main = mainComponentOf(n);
-          if (main) { read.component = main.name; await follow({ component: main }); }
           break;
         }
         case "setVariableMode":
         case "clearVariableMode": {
           const m = t.modes.get(i);
-          if (m) { read.name = m.node.name; ids.push(m.node.id); }
+          if (m) { read.name = m.node.name; ids.push(m.node.id); await followMainOf(m.node); }
           break;
         }
         // The layer (or frame) it changes, what it has now, and the destinations by the names the file has.
@@ -238,7 +256,8 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           if (!p) break;
           read.name = p.node.name;
           ids.push(p.node.id);
-          if (p.kind === "reactions") { read.old = { prototype: p.node.reactions.length }; read.destinations = p.destNames.slice(); }
+          // An instance has its main component's interactions; a flow is its page's, which no instance reads.
+          if (p.kind === "reactions") { await followMainOf(p.node); read.old = { prototype: p.node.reactions.length }; read.destinations = p.destNames.slice(); }
           else read.old = { flow: p.was };
           break;
         }
@@ -276,7 +295,9 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             ids.push(root.id);
             for (const id of changed) if (id !== root.id) ids.push(id);
             counted = changed;
+            answered = true;
             if (tt.update.component && (root.type === "COMPONENT" || root.type === "COMPONENT_SET")) await follow({ component: root });
+            else await followMains(mainsChangedBy(tt.update.plan));
             // Where it is after the update, so a later op is placed beside it: the x/y and size its plan sets on the root
             // (keyed.ts sets them as planned; a set that only gains variants is counted at its size now).
             const u = tt.update.plan.updates.filter((x) => x.ref === root)[0];
@@ -290,6 +311,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             }
             break;
           }
+          answered = true; // a new tree lands on a page or in a section: in no main component
           // Where it lands (places.ts): a page or section still to make is said as new, and has no spot to pan to.
           // A copy as the root is measured by its source (its size and turn), as the write measures the copy.
           const copied = tt.clones.get(tt.spec);
@@ -305,9 +327,10 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             read.parent = p.name; ids.push(p.id);
             // Made inside a main component: a layer its instances gain too, a source edit (as a move into one is). Only
             // the followers are counted (the parent itself does not change).
-            const main = mainComponentOf(p);
-            if (main) { read.component = main.name; counted = []; await follow({ component: main }); }
+            if (mainComponentOf(p)) counted = [];
+            await followMainOf(p);
           }
+          answered = true;
           // A frame lands at 0,0 in its parent, its size given or Figma's 100 (writes.ts). A text's size is its font's:
           // known only once built, so it is not counted.
           const into = op.parentId ? p : figma.currentPage;
@@ -323,9 +346,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           if (m) {
             read.name = m.node.name; read.parent = m.parent.name; ids.push(m.node.id);
             // A layer moved into, out of or within a main component changes its instances: a source edit (decision 24).
-            const mains = movedComponents(m);
-            if (mains.length) read.component = mains.map((c) => c.name).join("' and '");
-            for (const c of mains) await follow({ component: c });
+            await followMains(movedComponents(m));
             if (treeAfter(i)) {
               await loaded(m.node);
               await loaded(m.parent);
@@ -346,9 +367,8 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             read.inside = taken.length - 1;
             const theirs = taken.filter((id) => !createdThisSession(id)).length;
             if (theirs) read.existing = theirs;
-            // A layer deleted from inside a main component changes its instances: a source edit, as a patch there is.
-            const main = componentHolding(d.node.parent);
-            if (main) { read.component = main.name; await follow({ component: main }); }
+            // Deleted from inside a main component, or a main component whose instances stay: a source edit, as a patch is.
+            await followRemoved(d.node);
           }
           break;
         }
@@ -360,6 +380,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             read.name = sw.node.name;
             read.swap = sw.plan;
             for (const n of layersTaken(sw.node)) ids.push(n.id);
+            await followRemoved(sw.node);
           }
           break;
         }
@@ -384,6 +405,8 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
       }
     } catch (e) {
       warn("what op " + i + " changes could not all be read (" + errMsg(e) + ")");
+      // Whether other layers follow it is not known: it waits, never the other way round.
+      if (!answered) source = true;
     }
     ops.push({ read, ids, source, ...(spot ? { spot } : {}), ...(counted ? { counted } : {}) });
   }

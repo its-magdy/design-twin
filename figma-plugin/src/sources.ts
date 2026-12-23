@@ -33,7 +33,8 @@ import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs
 import { boundOpacityAgain, errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { nodeById } from "./node-lookup";
-import { componentHolding, movedComponents } from "./structure";
+import { changesBefore } from "./patch";
+import { componentHolding, layerNodesDeletedWith, layersDeletedWith, movedComponents, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 
 /** A setVariable whose variable, modes and values resolved. */
 export interface VariableTarget {
@@ -172,7 +173,14 @@ function componentOf(node: BaseNode): ComponentNode | ComponentSetNode | null {
   }
   return null;
 }
-/** Why a patch of `node` would change a library's component (refused), or null. */
+/** The layer an op that sets a layer's values changes, or the parent a legacy create puts its new layer in, by id
+ *  (undefined: another kind of op, or a new layer on the page). In a main component, a source edit. */
+function layerChanged(op: WriteOp): string | undefined {
+  if (op.op === "createFrame" || op.op === "createText") return op.parentId || undefined;
+  return LAYER_OPS.indexOf(op.op) >= 0 ? op.nodeId || undefined : undefined;
+}
+const LAYER_OPS: ReadonlyArray<WriteOp["op"]> = ["patch", "setVariableMode", "clearVariableMode", "setReactions", "setFill", "setText"];
+/** Why a change to `node` would change a library's component (refused), or null. */
 export function libraryComponentProblem(node: BaseNode): string | null {
   const c = componentOf(node);
   if (!c || !c.remote) return null;
@@ -315,7 +323,9 @@ export async function resolveSourceOps(ops: readonly WriteOp[], lookups: Lookups
 
   for (const [index, op] of ops.entries()) {
     const bad = (message: string): void => { problems.push({ index, op: op.op, message }); };
-    if (op.op === "patch" && op.nodeId) {
+    // A change to a layer of a library's component is refused here, as the dry run says (writeImpact); it cannot be changed
+    // in this file. (A legacy setFill / setText fails as it runs: Figma refuses it.)
+    if ((op.op === "patch" || op.op === "setVariableMode" || op.op === "clearVariableMode" || op.op === "setReactions") && op.nodeId) {
       let nd: BaseNode | null = null;
       try { nd = await nodeById(op.nodeId); } catch { nd = null; }
       const lib = nd ? libraryComponentProblem(nd) : null;
@@ -755,7 +765,36 @@ export async function followersOfMany(sources: readonly FollowedSource[], warn: 
   return out;
 }
 
-/** The main component (or set) a node is, or is inside, or null: a patch of it is a source edit. */
+/** The main components the removal of `node` takes away from instances that stay: one this session made (no other may
+ *  go, structure.ts) that an instance outside the batch's `deletes` still uses, a set standing for its variants. A source
+ *  edit: those instances lose their main component. One whose instances cannot be read counts as used. `follows`: the
+ *  instances that stay. */
+export async function orphanedMains(node: BaseNode, deletes: Iterable<DeleteTarget>, moves: ReadonlyMap<number, MoveTarget>, warn: (m: string) => void): Promise<{ mains: Array<ComponentNode | ComponentSetNode>; follows: Set<string> }> {
+  const mains: Array<ComponentNode | ComponentSetNode> = [];
+  const follows = new Set<string>();
+  const taken = layerNodesDeletedWith(node, moves);
+  const components = taken.filter((n): n is ComponentNode => n.type === "COMPONENT");
+  if (!components.length) return { mains, follows };
+  const gone = new Set<string>();
+  for (const d of deletes) for (const id of layersDeletedWith(d.node, moves)) gone.add(id);
+  for (const c of components) {
+    let used = false;
+    const found = new Set<string>();
+    await instancesOf(c, (m) => { used = true; warn(m); }, found);
+    for (const id of found) {
+      // An instance inside another ("I<outermost>;…") goes with the outermost one.
+      const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;
+      if (top !== undefined && gone.has(top)) continue;
+      used = true;
+      follows.add(id);
+    }
+    const set = c.parent && c.parent.type === "COMPONENT_SET" && taken.indexOf(c.parent) >= 0 ? c.parent : c;
+    if (used && mains.indexOf(set) < 0) mains.push(set);
+  }
+  return { mains, follows };
+}
+
+/** The main component (or set) a node is, or is inside, or null: a change of it is a source edit. */
 export function mainComponentOf(node: BaseNode): ComponentNode | ComponentSetNode | null {
   return componentOf(node);
 }
@@ -770,30 +809,54 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
   // Each count reads the aliases the batch's earlier variable edits leave (an edit that makes B alias A carries A's
   // later change to B's layers); bindings other ops add or remove are not projected.
   const graph: AliasGraph = new Map();
+  // What the batch removes (its deletes, and the layers its swaps replace), as its moves leave the file: read once.
+  let removed: Promise<{ deletes: Map<number, DeleteTarget>; moves: ReadonlyMap<number, MoveTarget> }> | null = null;
+  const removals = (): Promise<{ deletes: Map<number, DeleteTarget>; moves: ReadonlyMap<number, MoveTarget> }> => {
+    if (!removed) removed = (async () => {
+      const { deletes, moves } = await resolveStructureOps(ops, (i) => changesBefore(ops, i));
+      for (const [i, o] of ops.entries()) {
+        const n = o.op === "replaceWithInstance" && o.nodeId ? await nodeById(o.nodeId) : null;
+        if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") deletes.set(i, { node: n });
+      }
+      return { deletes, moves };
+    })();
+    return removed;
+  };
   for (const [index, op] of ops.entries()) {
     try {
-      // A patch (or a legacy setFill / setText) of a main component or a layer in one, and a legacy createFrame /
-      // createText made inside one: its instances change too.
-      if (op.op === "patch" || op.op === "setFill" || op.op === "setText" || ((op.op === "createFrame" || op.op === "createText") && op.parentId)) {
+      // A patch, a variable mode, prototype interactions (or a legacy setFill / setText) of a main component or a layer in
+      // one, and a legacy createFrame / createText made inside one: its instances change too.
+      const at = layerChanged(op);
+      if (at !== undefined) {
         let nd: BaseNode | null = null;
-        const at = op.op === "createFrame" || op.op === "createText" ? op.parentId : op.nodeId;
-        try { nd = at ? await nodeById(at) : null; } catch { nd = null; }
+        try { nd = await nodeById(at); } catch { nd = null; }
         const c = nd ? componentOf(nd) : null;
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)
         const lib = libraryComponentProblem(nd);
         steps.push(lib ? { index, op: op.op, problem: lib } : { index, op: op.op, affects: { instances: await instancesOf(c, warn) } });
         continue;
       }
-      // A move into, out of or within a main component, or a delete inside one, changes its instances (structure.ts
-      // movedComponents, componentHolding): a source edit. Both components of a move count, each instance once.
-      if (op.op === "move" || op.op === "delete") {
+      // A move into, out of or within a main component, or a delete or a swap inside one, changes its instances
+      // (structure.ts movedComponents, componentHolding): a source edit. Both components of a move count, each instance
+      // once. So is a delete or a swap that takes a main component whose instances stay (orphanedMains).
+      if (op.op === "move" || op.op === "delete" || op.op === "replaceWithInstance") {
         let nd: BaseNode | null = null, pd: BaseNode | null = null;
         try { nd = op.nodeId ? await nodeById(op.nodeId) : null; pd = op.op === "move" && op.parentId ? await nodeById(op.parentId) : null; } catch { nd = null; }
         if (!nd || nd.type === "PAGE" || nd.type === "DOCUMENT") continue;
         const mains = op.op === "move" ? (pd ? movedComponents({ node: nd, parent: pd }) : []) : [componentHolding(nd.parent)].filter((c): c is ComponentNode => c !== null);
-        if (!mains.length) continue;
         const keep = new Set<string>();
         for (const c of mains) await instancesOf(c, warn, keep);
+        let orphaned = 0;
+        if (op.op !== "move") {
+          const { deletes, moves } = await removals();
+          const target = deletes.get(index);
+          if (target) {
+            const o = await orphanedMains(target.node, deletes.values(), moves, warn);
+            orphaned = o.mains.length;
+            for (const id of o.follows) keep.add(id);
+          }
+        }
+        if (!mains.length && !orphaned) continue;
         steps.push({ index, op: op.op, affects: { instances: keep.size } });
         continue;
       }

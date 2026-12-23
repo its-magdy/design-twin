@@ -364,7 +364,7 @@ export function layersDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTa
   return idsOfNodes(layerNodesDeletedWith(n, moves));
 }
 /** layersDeletedWith's layers themselves, `n` first. */
-function layerNodesDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>): BaseNode[] {
+export function layerNodesDeletedWith(n: BaseNode, moves: ReadonlyMap<number, MoveTarget>): BaseNode[] {
   return takenNodes(n, moves, (x) => layersTaken(x));
 }
 function idsOfNodes(nodes: readonly BaseNode[]): Set<string> {

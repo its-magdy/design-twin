@@ -1386,8 +1386,9 @@ and the batch is put back as far as it can be.
 
   The style's fonts (now and after) must load (when its font is bound to a variable an earlier op of the batch changes,
   they are checked when the edit applies). The reply is `{id}`.
-- A `patch` of a main component (or of a layer inside one) is a source edit too: every instance follows. A layer
-  inside a library component is refused.
+- A change to a main component (or to a layer inside one or inside a component set) is a source edit too, whichever op
+  makes it: a `patch`, a variable mode, prototype interactions, a layer made, moved, deleted or swapped inside it.
+  Every instance follows. A layer inside a library component is refused.
 
 With a plugin connected, the dry run asks it what each source edit carries to (`writeImpact`, a read that needs no
 "Allow edits"): `affects.nodes` counts the layers that use the variable or style (directly, through an alias, or
@@ -1610,7 +1611,8 @@ the designer clears it; saved per user like Allow edits, and only the window can
 resolves against the file then waits on a card in the window instead of running. Even with the box clear, a batch
 **always** waits when it:
 
-- edits a source — `setVariable`, `setStyle`, or a `patch` of a main component (or a layer inside one): other layers follow it;
+- edits a source — `setVariable`, `setStyle`, or any change to a main component or a layer inside one (a `patch`, a
+  variable mode, prototype interactions, a layer made, moved, deleted or swapped inside it): other layers follow it;
 - is a bulk change by rule (`patchWhere`); on Apply its matches are counted again, and the batch is refused when they
   are not the ones the card showed;
 - deletes a layer this plugin session did not create (with everything inside it): only the designer's Undo in Figma

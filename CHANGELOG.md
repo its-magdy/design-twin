@@ -9,6 +9,13 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Security
+
+- Every agent write that changes a main component, or a layer inside one or inside a component set, now waits for your
+  Apply, even with "Review each change first" clear, whichever operation makes the change. The card names the component
+  and how many layers follow, and a dry run reports the same. "Allow edits" is still required for any write. Update the
+  Figma plugin and the CLI together.
+
 ### Fixed
 
 - The verify step raises fewer false alarms:
