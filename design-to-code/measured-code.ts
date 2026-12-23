@@ -4,21 +4,28 @@
 // the run status's `code`). --compare then checks them against the code on disk (report-freshness.ts bindCode).
 //
 // Which files: the ones a plan's verification depends on (content-hash.ts planCodeFiles), for every plan --compare could
-// use — the plans of the expectation's frame, the plan the expectation recorded, and the one the caller names.
+// use — the plans of the expectation's frames, the plan the expectation recorded, and the one the caller names.
 import path from "node:path";
 import { fileHashes, planCodeFiles } from "./content-hash.ts";
 import { isPlanFile, plansFound, readPlan } from "./node-artefacts.ts";
 import { recordedPlanFile } from "./plan-binding.ts";
+import { projectOfSet } from "./verify-sets.ts";
 import type { MeasuredCode, VerifyExpectation } from "./types.ts";
 
 /** Content hashes of files, by project-relative path (null: not on disk). */
 export type CodeHashes = Record<string, string | null>;
 
-/** The code files of the plans that describe `exp`'s frame, hashed under the project `root`; null when no plan does (there
- *  is no list of files to hash). `named`: a plan file the caller was given (absolute, or relative to `root`) — a file that
- *  is no plan is passed over. */
-export function frameCode(root: string, exp: Partial<Pick<VerifyExpectation, "frame" | "planInteractions" | "planPlaceholders">>, named?: string): CodeHashes | null {
-  const plans = plansFound(root, exp.frame?.nodeId).hits.map((h) => h.plan);
+/** A code state taken before a measurement: the project root its paths are relative to, and the hashes. */
+export interface CodeBefore { root: string; files: CodeHashes }
+
+type Frames = Partial<Pick<VerifyExpectation, "frame" | "frames" | "planInteractions" | "planPlaceholders">>;
+
+/** The code files of the plans that describe `exp`'s frames (every frame of a flow), hashed under the project `root`; null
+ *  when no plan does (there is no list of files to hash). `named`: a plan file the caller was given (absolute, or relative
+ *  to `root`) — a file that is no plan is passed over. */
+export function frameCode(root: string, exp: Frames, named?: string): CodeHashes | null {
+  const ids = new Set([exp.frame, ...(exp.frames ?? [])].flatMap((f) => (f?.nodeId ? [f.nodeId] : [])));
+  const plans = [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
   for (const file of [recordedPlanFile(exp), named]) {
     if (file === undefined) continue;
     const p = readPlan(path.resolve(root, file));
@@ -27,11 +34,20 @@ export function frameCode(root: string, exp: Partial<Pick<VerifyExpectation, "fr
   return plans.length ? fileHashes([...new Set(plans.flatMap((p) => planCodeFiles(p, root)))], root) : null;
 }
 
+/** frameCode for a measurement about to start, under the root --compare will use. That is --compare's cwd, the project root:
+ *  this command's own cwd, unless no plan is found or none of its files exists there and the project `expFile`
+ *  belongs to has them (a probe run from the web app's folder). */
+export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBefore | null {
+  const cwd = process.cwd();
+  const found = [...new Set([cwd, projectOfSet(expFile, cwd)])].flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files }] : []; });
+  return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
+}
+
 /** The record of a measurement: the files hashed before it, hashed again now, and the ones that changed in between. The
  *  list is the one from before — a file the plan gained meanwhile was never seen before the measurement, so it stays
  *  unrecorded. */
-export function measuredCode(root: string, before: CodeHashes): MeasuredCode {
-  const files = fileHashes(Object.keys(before), root);
-  const changed = Object.keys(before).filter((f) => before[f] !== files[f]);
+export function measuredCode(before: CodeBefore): MeasuredCode {
+  const names = Object.keys(before.files), files = fileHashes(names, before.root);
+  const changed = names.filter((f) => before.files[f] !== files[f]);
   return { files, ...(changed.length ? { changed } : {}) };
 }

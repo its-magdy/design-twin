@@ -77,7 +77,7 @@ import { StepError, closeCapped, contextOptions, endBrowser, openSession, record
 import type { VisualCapture, VisualPrep } from "./probe-visual.ts";
 import { systemGit } from "./report-freshness.ts";
 import type { Git } from "./report-freshness.ts";
-import { frameCode, measuredCode } from "./measured-code.ts";
+import { codeBefore, measuredCode } from "./measured-code.ts";
 import { joinRun, liveStatusFile } from "./verify-run.ts";
 import { writeFileAtomic } from "../bridge/src/atomic-write.ts";
 import type { StatusWrite } from "./verify-run.ts";
@@ -85,7 +85,7 @@ import type { Expectation } from "./verify-shared.ts";
 import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind, pwFirstLine } from "./pw-errors.ts";
 import { exitFlushed, runCli } from "./proc.ts";
-import { openVerifySet, projectOfSet, setFile } from "./verify-sets.ts";
+import { openVerifySet, setFile } from "./verify-sets.ts";
 import { SCREEN_LOOK_CAP_MS, ScreenGate, settleMiss } from "./screen-gate.ts";
 import type { ScreenJudgement, ScreenMiss } from "./screen-gate.ts";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolveAxe, resolvePlaywright } from "./probe-browser.ts";
@@ -1316,8 +1316,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
   if (gate) console.error(gate.startNote);
 
   // the screen's code, hashed before the browser starts and again once it has closed: --compare holds these numbers to it
-  const codeRoot = f.expected ? projectOfSet(f.expected, process.cwd()) : project;
-  const codeBefore = expectation ? frameCode(codeRoot, expectation, f.steps !== undefined ? path.resolve(f.steps) : undefined) : null;
+  const before = expectation && f.expected ? codeBefore(f.expected, expectation, f.steps !== undefined ? path.resolve(f.steps) : undefined) : null;
 
   // one bound over launch → measure → close. Past it the browser is closed (at most 10 s more) and nothing is written.
   const held: { browser?: Browser; timedOut?: boolean } = {};
@@ -1507,7 +1506,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
   let visual: MeasuredVisual = { version: 1, ran: false, why: prep.ok ? "not captured" : prep.why };
   let diffPng: Buffer | null = null;
   if (prep.ok) ({ visual, diffPng } = finishVisual({ expectation, prep, capture: visualCap, diffPath: diffPath.split(path.sep).join("/"), captureMs }));
-  const code = codeBefore ? measuredCode(codeRoot, codeBefore) : undefined;
+  const code = before ? measuredCode(before) : undefined;
   if (code?.changed) notes.push(`the code changed while the screen was being measured: ${code.changed.join(", ")} — the page may show either version; --compare will ask for another measurement`);
   const allNotes = [...notes, ...r.notes, ...(driveNote !== null ? [driveNote] : [])];
   // The measured file but its visual part (which says whether the diff image got written), built before the status

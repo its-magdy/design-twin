@@ -1451,13 +1451,14 @@ ${usage}`;
 var STATUS_SCHEMA = "designtwin/verify-status@2";
 var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "measuring", "measured", "driving", "done", "failed", "blocked"];
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
+var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files);
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
 function isVerifyStatusV2(x) {
-  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeHashes(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
+  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeBefore(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
 }
 isVerifyStatusV2.expected = "a verify status @2 {schema, screen, runId, rev, phase, detail, at, by}";
 var liveStatusFile = (base) => path7.join(runCacheDir(path7.dirname(base)), setFile(path7.basename(base), "status"));
@@ -1473,7 +1474,7 @@ function readStatusFile(file) {
       ...isFailureCount(probeFailures) ? { probeFailures } : {},
       ...isReplacedRun(replaced) ? { replaced } : {},
       ...isMeasuredCode(code) ? { code } : {},
-      ...isCodeHashes(codeBefore) ? { codeBefore } : {}
+      ...isCodeBefore(codeBefore) ? { codeBefore } : {}
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
@@ -3249,7 +3250,6 @@ function staleText(rel, r) {
   }
 }
 function bindCode(measured, plan, hash) {
-  if (!measured) return [{ kind: "code-unrecorded", plan: plan.file }];
   const out = [];
   const was = measured.files, dropped = Object.keys(was).filter((f) => !Object.hasOwn(plan.now, f));
   const now = { ...plan.now, ...hash(dropped) };
@@ -3273,13 +3273,13 @@ function reportFreshness(root, o = {}) {
   }
   return {
     stamp(p, measured) {
-      if (!p.plan.files) return { reasons: [] };
-      const now = codeNow(p.plan);
-      const code = (files) => ({ plan: p.file, files, gitHead: git.head(root) });
-      if (measured.staticOnly) return { code: code(now), reasons: [] };
-      const reasons = bindCode(measured.code, { file: p.file, now }, (files) => fileHashes(files, root, o.cached));
-      const was = measured.code?.files;
-      return was ? { code: code(Object.fromEntries(Object.keys(now).flatMap((f) => Object.hasOwn(was, f) ? [[f, was[f] ?? null]] : []))), reasons } : { reasons };
+      const now = p ? codeNow(p.plan) : {};
+      const code = (files) => p?.plan.files ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {};
+      if (measured.staticOnly) return { ...code(now), reasons: [] };
+      if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
+      const was = measured.code.files;
+      const names = [.../* @__PURE__ */ new Set([...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
+      return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now }, (files) => fileHashes(files, root, o.cached)) };
     },
     judge(rel, inputs, now) {
       const out = [];
@@ -3296,7 +3296,8 @@ function reportFreshness(root, o = {}) {
       const measured = inputs.code ? inputs.code.files : null;
       if (!measured) out.push({ kind: "no-code" });
       else {
-        const h = codeNow(now.plan);
+        const own = codeNow(now.plan);
+        const h = { ...own, ...fileHashes(Object.keys(measured).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
         const differ = Object.keys(h).filter((f) => measured[f] !== h[f]).map((f) => measured[f] === void 0 ? `${f} (not recorded)` : f);
         if (differ.length) out.push({ kind: "code-changed", files: differ });
       }

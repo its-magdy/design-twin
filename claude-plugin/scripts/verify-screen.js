@@ -1222,13 +1222,14 @@ var STATUS_SCHEMA = "designtwin/verify-status@2";
 var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "measuring", "measured", "driving", "done", "failed", "blocked"];
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var MEASURED_PHASES = ["measured", "done"];
+var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files);
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
 function isVerifyStatusV2(x) {
-  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeHashes(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
+  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeBefore(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
 }
 isVerifyStatusV2.expected = "a verify status @2 {schema, screen, runId, rev, phase, detail, at, by}";
 var liveStatusFile = (base) => path7.join(runCacheDir(path7.dirname(base)), setFile(path7.basename(base), "status"));
@@ -1237,14 +1238,14 @@ function readStatusFile(file) {
   if (!("doc" in r)) return null;
   if (isVerifyStatusV2(r.doc)) return r.doc;
   if (isJsonObject(r.doc) && (r.doc.ownRun !== void 0 || r.doc.code !== void 0 || r.doc.codeBefore !== void 0 || r.doc.probeFailures !== void 0 || r.doc.replaced !== void 0)) {
-    const { ownRun, probeFailures, replaced, code, codeBefore, ...rest } = r.doc;
+    const { ownRun, probeFailures, replaced, code, codeBefore: codeBefore2, ...rest } = r.doc;
     const kept = {
       ...rest,
       ...isOwnRunStamp(ownRun) ? { ownRun } : {},
       ...isFailureCount(probeFailures) ? { probeFailures } : {},
       ...isReplacedRun(replaced) ? { replaced } : {},
       ...isMeasuredCode(code) ? { code } : {},
-      ...isCodeHashes(codeBefore) ? { codeBefore } : {}
+      ...isCodeBefore(codeBefore2) ? { codeBefore: codeBefore2 } : {}
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
@@ -2930,7 +2931,7 @@ function measuredText(r, subject = "its run") {
 function codeText(r) {
   switch (r.kind) {
     case "code-unrecorded":
-      return `the measured file does not record which code it measured (an older probe, or no plan listed the screen's files then) \u2014 re-measure; if the reason stays, name the plan when measuring: the probe's --steps ${r.plan}, or --plan ${r.plan} on --status for a file written by hand`;
+      return `the measured file does not record which code it measured (an older probe, no plan listing the screen's files then, or a hand-written file with no \`--status --phase measuring\` before its first capture) \u2014 re-measure; if the reason stays, name the plan when measuring: the probe's --steps ${r.plan}, or --plan ${r.plan} on --status for a file written by hand`;
     case "code-differs":
       return `the code changed since it was measured: ${listed(r.files)} \u2014 re-measure (comparing the same measured file again cannot verify it)`;
     case "code-moved":
@@ -2938,7 +2939,6 @@ function codeText(r) {
   }
 }
 function bindCode(measured, plan, hash) {
-  if (!measured) return [{ kind: "code-unrecorded", plan: plan.file }];
   const out = [];
   const was = measured.files, dropped = Object.keys(was).filter((f) => !Object.hasOwn(plan.now, f));
   const now = { ...plan.now, ...hash(dropped) };
@@ -2962,13 +2962,13 @@ function reportFreshness(root, o = {}) {
   }
   return {
     stamp(p, measured) {
-      if (!p.plan.files) return { reasons: [] };
-      const now = codeNow(p.plan);
-      const code = (files) => ({ plan: p.file, files, gitHead: git.head(root) });
-      if (measured.staticOnly) return { code: code(now), reasons: [] };
-      const reasons = bindCode(measured.code, { file: p.file, now }, (files) => fileHashes(files, root, o.cached));
-      const was = measured.code?.files;
-      return was ? { code: code(Object.fromEntries(Object.keys(now).flatMap((f) => Object.hasOwn(was, f) ? [[f, was[f] ?? null]] : []))), reasons } : { reasons };
+      const now = p ? codeNow(p.plan) : {};
+      const code = (files) => p?.plan.files ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {};
+      if (measured.staticOnly) return { ...code(now), reasons: [] };
+      if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
+      const was = measured.code.files;
+      const names = [.../* @__PURE__ */ new Set([...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
+      return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now }, (files) => fileHashes(files, root, o.cached)) };
     },
     judge(rel, inputs, now) {
       const out = [];
@@ -2985,7 +2985,8 @@ function reportFreshness(root, o = {}) {
       const measured = inputs.code ? inputs.code.files : null;
       if (!measured) out.push({ kind: "no-code" });
       else {
-        const h = codeNow(now.plan);
+        const own = codeNow(now.plan);
+        const h = { ...own, ...fileHashes(Object.keys(measured).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
         const differ = Object.keys(h).filter((f) => measured[f] !== h[f]).map((f) => measured[f] === void 0 ? `${f} (not recorded)` : f);
         if (differ.length) out.push({ kind: "code-changed", files: differ });
       }
@@ -3204,7 +3205,8 @@ var idlessNote = (idless) => idless.length ? ` (${idless.join(", ")} name${idles
 
 // design-to-code/measured-code.ts
 function frameCode(root, exp, named) {
-  const plans = plansFound(root, exp.frame?.nodeId).hits.map((h) => h.plan);
+  const ids = new Set([exp.frame, ...exp.frames ?? []].flatMap((f) => f?.nodeId ? [f.nodeId] : []));
+  const plans = [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
   for (const file of [recordedPlanFile(exp), named]) {
     if (file === void 0) continue;
     const p = readPlan(path15.resolve(root, file));
@@ -3212,9 +3214,17 @@ function frameCode(root, exp, named) {
   }
   return plans.length ? fileHashes([...new Set(plans.flatMap((p) => planCodeFiles(p, root)))], root) : null;
 }
-function measuredCode(root, before) {
-  const files = fileHashes(Object.keys(before), root);
-  const changed = Object.keys(before).filter((f) => before[f] !== files[f]);
+function codeBefore(expFile, exp, named) {
+  const cwd = process.cwd();
+  const found = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])].flatMap((root) => {
+    const files = frameCode(root, exp, named);
+    return files ? [{ root, files }] : [];
+  });
+  return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
+}
+function measuredCode(before) {
+  const names = Object.keys(before.files), files = fileHashes(names, before.root);
+  const changed = names.filter((f) => before.files[f] !== files[f]);
   return { files, ...changed.length ? { changed } : {} };
 }
 
@@ -3821,7 +3831,7 @@ function writeStatus(base, p, hooks = {}) {
       return v !== void 0 ? { [k]: v } : {};
     };
     const code = w.code ?? (same && (w.measuredSha256 === void 0 || w.measuredSha256 === same.measuredSha256) ? same.code : void 0);
-    const codeBefore = same?.codeBefore ?? w.codeBefore;
+    const codeBefore2 = same?.codeBefore ?? w.codeBefore;
     const published = w.published !== void 0 || same && same.published ? [.../* @__PURE__ */ new Set([...same && same.published || [], ...w.published || []])].sort() : void 0;
     const failures = w.probeFailed !== void 0 ? (same?.probeFailures ?? 0) + 1 : same?.probeFailures;
     const phase = w.probeFailed !== void 0 && failures !== void 0 && failures >= PROBE_ATTEMPTS ? "failed" : w.phase;
@@ -3841,7 +3851,7 @@ function writeStatus(base, p, hooks = {}) {
       ...pick("measuredSha256"),
       ...pick("evidenceSha256"),
       ...code !== void 0 ? { code } : {},
-      ...codeBefore !== void 0 ? { codeBefore } : {},
+      ...codeBefore2 !== void 0 ? { codeBefore: codeBefore2 } : {},
       ...published !== void 0 ? { published } : {},
       ...ownRun !== void 0 ? { ownRun } : {},
       ...failures !== void 0 ? { probeFailures: failures } : {},
@@ -3855,7 +3865,7 @@ function writeStatus(base, p, hooks = {}) {
   }
 }
 function publishStatus(base, doc) {
-  const { ownRun: _private, ...durable } = doc;
+  const { ownRun: _private, codeBefore: _local, ...durable } = doc;
   writeFileAtomic(statusFile(base), JSON.stringify(durable, null, 2) + "\n");
 }
 function replacedNote(doc) {
@@ -4073,30 +4083,24 @@ function checkMeasured(base, measFile, runId, sameRun, prev) {
   if (!("doc" in r)) return { refused: `${measFile} ${r.error} \u2014 re-run the probe` };
   if (!isJsonObject(r.doc)) return { refused: `${measFile} is not a JSON object \u2014 re-run the probe` };
   const why = bindMeasured({ expectationSha256: exp, measured: r.doc, measuredSha256: meas, run: { runId, measuredSha256: sameRun?.measuredSha256 } })[0];
-  if (why === void 0) return { expectationSha256: exp, measuredSha256: meas };
+  if (why === void 0) return { expectationSha256: exp, measuredSha256: meas, doc: r.doc };
   const next = why.kind === "no-expectation" || why.kind === "other-expectation" ? "re-run the probe" : `${why.kind === "other-measured" ? "measured again outside this run? " : ""}re-run the probe with --run ${runId}`;
   return { refused: `${measFile}: ${measuredText(why)} \u2014 ${next}` };
 }
 var measuredByHand = (m) => m.probe === void 0 && m.runId === void 0;
-var projectOf = (base) => projectOfSet(base, process.cwd());
 function codeOfSet(base, plan) {
-  const r = readJson(setFile(base, "expected"), isVerifyExpectation);
-  return "doc" in r ? frameCode(projectOf(base), r.doc, plan !== void 0 ? path18.resolve(plan) : void 0) : null;
+  const file = setFile(base, "expected"), r = readJson(file, isVerifyExpectation);
+  return "doc" in r ? codeBefore(file, r.doc, plan !== void 0 ? path18.resolve(plan) : void 0) : null;
 }
-function codeOfHandMeasured(base, measFile, sha, before, plan) {
-  const m = readJson(measFile, anyJson);
-  if (!("doc" in m) || !isJsonObject(m.doc) || !measuredByHand(m.doc) || isMeasuredCode(m.doc.code)) return void 0;
+function codeOfHandMeasured(base, measured, sha, before) {
+  if (!measuredByHand(measured) || isMeasuredCode(measured.code)) return void 0;
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const st = readStatusFile(file);
     if (st !== null && st !== "v1" && st.measuredSha256 === sha) return st.code;
   }
   const rep = readJson(setFile(base, "report"), isVerifyReport);
-  if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) {
-    const files = reportInputs(rep.doc).code?.files;
-    return files ? { files } : void 0;
-  }
-  const now = before ?? codeOfSet(base, plan);
-  return now ? measuredCode(projectOf(base), now) : void 0;
+  if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) return void 0;
+  return before ? measuredCode(before) : void 0;
 }
 var RUN_ID = /^[\w.:-]+$/;
 function statusMain(screen, f, usage) {
@@ -4181,8 +4185,10 @@ function statusRun(screen, f, usage) {
     }
     shas.expectationSha256 = checked.expectationSha256;
     shas.measuredSha256 = checked.measuredSha256;
-    const code = codeOfHandMeasured(base, measFile, checked.measuredSha256, sameRun?.codeBefore, f.plan);
+    const code = codeOfHandMeasured(base, checked.doc, checked.measuredSha256, sameRun?.codeBefore);
     if (code) shas.code = code;
+    if (!code && measuredByHand(checked.doc) && checked.doc.code === void 0 && checked.doc.mode !== "static-only")
+      console.error("note  which code this file measured is not recorded \u2014 --compare will ask for another measurement when a plan lists the screen's code: in a new run, send --phase measuring before the first capture");
     if (code?.changed) console.error(`note  the code changed while the screen was being measured: ${code.changed.join(", ")} \u2014 --compare will ask for another measurement`);
   }
   let prep;
@@ -4437,9 +4443,9 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   if (flags.recordPlan && !planHit) return refuse(`--record-plan: no plan in design/plan/ describes this frame${idlessNote(chosen.idless)} (run from the project root) \u2014 pass --plan <plan.json>`);
   const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode2 = measured.code ?? (measuredByHand(measured) ? st?.code : void 0);
-  const stamped = planHit ? reportFreshness(root).stamp(planHit, { code: measuredCode2, staticOnly: measured.mode === "static-only" }) : void 0;
+  const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode2, staticOnly: measured.mode === "static-only" });
   let code;
-  if (planHit && stamped && (stamped.code || stamped.reasons.length)) {
+  if (planHit?.plan.files) {
     code = stamped.code;
     const skipped = planCodeSkippedNote(planHit.plan, root);
     if (skipped) {
@@ -4483,7 +4489,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
     measuredSha256: measuredSha,
     artifactCheck,
     ...ifDefined("code", code),
-    ...stamped?.reasons.length ? { codeReasons: stamped.reasons } : {},
+    ...stamped.reasons.length ? { codeReasons: stamped.reasons } : {},
     ...ifDefined("against", against),
     plan
   };

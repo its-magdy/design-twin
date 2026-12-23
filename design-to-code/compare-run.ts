@@ -178,9 +178,9 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   // status that recorded this very file did — and git HEAD (the waivers/descopes hash is the plan binding's, in compare)
   const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode = measured.code ?? (measuredByHand(measured) ? st?.code : undefined);
-  const stamped = planHit ? reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only" }) : undefined;
+  const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only" });
   let code: CodeInputs | undefined;
-  if (planHit && stamped && (stamped.code || stamped.reasons.length)) {
+  if (planHit?.plan.files) {
     code = stamped.code;
     // what the code hashes leave out, beside them in the report's input notes
     const skipped = planCodeSkippedNote(planHit.plan, root);
@@ -225,7 +225,7 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
     ...(visualDiff ? { visualDiff } : {}), ...(inputNotes.length ? { inputNotes } : {}),
     ...(evidence ? { interactions: evidence.list } : {}), ...(evidence && evidence.components.length ? { components: evidence.components } : {}),
     ...(evidence && evidence.inferred !== undefined ? { inferred: evidence.inferred } : {}),
-    expectationSha256: sha(at(expFile)), measuredSha256: measuredSha, artifactCheck, ...ifDefined("code", code), ...(stamped?.reasons.length ? { codeReasons: stamped.reasons } : {}), ...ifDefined("against", against), plan,
+    expectationSha256: sha(at(expFile)), measuredSha256: measuredSha, artifactCheck, ...ifDefined("code", code), ...(stamped.reasons.length ? { codeReasons: stamped.reasons } : {}), ...ifDefined("against", against), plan,
   };
   return { ok: true, expectation, measured, options, set: { name: setName, outBase, statusBase }, recordInto: flags.recordPlan ? planHit : null, notes };
 }

@@ -9,7 +9,7 @@ import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { fileHashes, planCodeFiles, planHash } from "../design-to-code/content-hash.ts";
 import { isPlan, isVerifyReport } from "../design-to-code/doc-guards.ts";
-import { frameCode } from "../design-to-code/measured-code.ts";
+import { codeBefore, frameCode } from "../design-to-code/measured-code.ts";
 import { planStatus } from "../design-to-code/plan-status.ts";
 import type { VerifyMeasured, VerifyReport } from "../design-to-code/types.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
@@ -130,6 +130,36 @@ console.log("files added or removed since, an older measured file, code that mov
   p.done();
 }
 
+console.log("code the plan stops naming, and plans in other places:");
+{
+  const p = project();
+  p.measure();
+  p.setPlan({ anchors: {} });
+  check("a mapped module dropped from the plan, unchanged: pass, verified", p.compare().verdict === "pass" && p.status().status === "verified");
+  p.put("src/shell/Bar.tsx", "export const Bar = 2;\n");
+  check(`…edited after that compare: unverified without another one (got ${p.status().reasons.join()})`, p.status().status === "unverified" && /src\/shell\/Bar\.tsx/.test(p.status().reasons.join()));
+  p.setPlan({ files: undefined });
+  check("a plan with mapped modules and no files[]: the edit is still an integrity reason", integrity(p.compare()).includes("src/shell/Bar.tsx"));
+  p.rm(PLAN);
+  check("the plan gone: so it is", integrity(p.compare()).includes("src/shell/Bar.tsx"));
+  p.done();
+}
+{
+  const p = project();
+  p.put("src/Panel.tsx", "export const Panel = 1;\n");
+  p.put("design/plan/Panel__2_1.json", { nodeId: "2:1", files: ["src/Panel.tsx"] });
+  const two = frameCode(p.root, { frame: { nodeId: "1:1" }, frames: [{ nodeId: "1:1" }, { nodeId: "2:1" }] });
+  check("an expectation of two frames: the files of both frames' plans are hashed", Object.keys(two ?? {}).join() === "src/A.tsx,src/shell/Bar.tsx,src/Panel.tsx");
+  // the workspace root holds the plan, the app the expectation: the root is where the plan's files are
+  const app = path.join(p.root, "apps/garden"), appExp = path.join(app, EXP);
+  p.put(path.join("apps/garden", EXP), fs.readFileSync(path.join(p.root, EXP), "utf8"));
+  const from = (cwd: string, file: string): string | undefined => { const was = process.cwd(); process.chdir(cwd); try { return codeBefore(file, { frame: { nodeId: "1:1" } })?.root; } finally { process.chdir(was); } };
+  const same = (a: string | undefined, b: string): boolean => a !== undefined && fs.realpathSync(a) === fs.realpathSync(b);
+  check("the plan in the workspace root, the expectation in an app: hashed under the root the command runs in, as --compare does", same(from(p.root, appExp), p.root));
+  check("run from the app's folder on the workspace's expectation: hashed under the workspace root", same(from(app, path.join(p.root, EXP)), p.root));
+  p.done();
+}
+
 console.log("a measured file written by hand (a native stack): the run's status records the code");
 {
   const p = project();
@@ -155,7 +185,7 @@ console.log("a measured file written by hand (a native stack): the run's status 
   fs.rmSync(path.join(p.root, `design/verify/${S}.status.json`));
   const r3 = p.openRun();
   p.st("measured", r3);
-  check("…nor with only the report left to say what was measured", integrity(p.compare()).startsWith("the code changed since it was measured: src/A.tsx"));
+  check("…nor with only the report left: what was measured is not known", integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
   p.st("done", r3);
 
   const r4 = p.openRun();
@@ -166,6 +196,14 @@ console.log("a measured file written by hand (a native stack): the run's status 
   measuredBy(r5);
   p.st("done", r5);
   check("measured again in a new run: pass, verified", p.compare().verdict === "pass" && p.status().status === "verified");
+
+  // captured, edited, and only then reported: nothing says which code the capture shows
+  const late = p.openRun();
+  p.measure({});
+  p.put("src/A.tsx", "export const A = 4;\n");
+  const lateDone = p.st("done", late);
+  check(`no \`measuring\` before the capture: no hashes are made up at \`done\` — a note, and incomplete (got ${integrity(p.compare())})`,
+    lateDone.status === 0 && /which code this file measured is not recorded/.test(lateDone.stderr) && integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
 
   // a plan the frame's node does not lead to
   p.rm(PLAN);

@@ -151,18 +151,17 @@ export type CodeReason =
 /** The one wording of each — a --compare integrity reason. Every one is answered by measuring again. */
 export function codeText(r: CodeReason): string {
   switch (r.kind) {
-    case "code-unrecorded": return `the measured file does not record which code it measured (an older probe, or no plan listed the screen's files then) — re-measure; ` +
+    case "code-unrecorded": return `the measured file does not record which code it measured (an older probe, no plan listing the screen's files then, or a hand-written file with no \`--status --phase measuring\` before its first capture) — re-measure; ` +
       `if the reason stays, name the plan when measuring: the probe's --steps ${r.plan}, or --plan ${r.plan} on --status for a file written by hand`;
     case "code-differs": return `the code changed since it was measured: ${listed(r.files)} — re-measure (comparing the same measured file again cannot verify it)`;
     case "code-moved": return `the code changed while the screen was being measured: ${listed(r.files)} — the page may show either version; re-measure once the edits are done`;
   }
 }
-/** The code a measurement recorded (undefined: none) against the code of the plan --compare uses, as it is now. A file is
+/** The code a measurement recorded against the code of the plan --compare uses, as it is now. A file is
  *  different when its content is, when it is gone or new, and when the plan gained it since; one the plan dropped since is
  *  still code the page was measured with. Content only: an edit taken back is no change. [] = the measured code is this
  *  code. */
-function bindCode(measured: MeasuredCode | undefined, plan: { file: string; now: Record<string, string | null> }, hash: (files: string[]) => Record<string, string | null>): CodeReason[] {
-  if (!measured) return [{ kind: "code-unrecorded", plan: plan.file }];
+function bindCode(measured: MeasuredCode, plan: { now: Record<string, string | null> }, hash: (files: string[]) => Record<string, string | null>): CodeReason[] {
   const out: CodeReason[] = [];
   const was = measured.files, dropped = Object.keys(was).filter((f) => !Object.hasOwn(plan.now, f));
   const now = { ...plan.now, ...hash(dropped) };
@@ -177,11 +176,11 @@ function bindCode(measured: MeasuredCode | undefined, plan: { file: string; now:
 export type CachedBytes = (rel: string) => Uint8Array | undefined;
 
 export interface ReportFreshness {
-  /** what --compare records about the code of the plan it used — the hashes the MEASUREMENT recorded of its files, never
-   *  the ones on disk now, and git HEAD — with why the two are not the same code (`reasons`, bindCode). Nothing when the plan
-   *  lists no files[]; no `code` when the measurement recorded none. A static-only file measured no page: it can never pass, and
+  /** what --compare records about the code of the plan it used — the hashes the MEASUREMENT recorded (a file the plan
+   *  dropped since included), never the ones on disk now, and git HEAD — with why the two are not the same code (`reasons`,
+   *  bindCode: checked with no plan, or no files[], too). No `code` without a plan's files[], or when the measurement recorded none. A static-only file measured no page: it can never pass, and
    *  the code recorded is the code on disk. (The plan's waivers/descopes hash is owner-decisions.ts's, beside it.) */
-  stamp(plan: { file: string; plan: Plan }, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean }): { code?: CodeInputs; reasons: CodeReason[] };
+  stamp(plan: { file: string; plan: Plan } | null, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean }): { code?: CodeInputs; reasons: CodeReason[] };
   /** why report `rel` (project-relative; its expectation is `<set>.expected.json` beside it) no longer holds for this plan
    *  and export, in order — [] = fresh */
   judge(rel: string, inputs: ReportInputs, now: { plan: Plan; exportDoc: unknown }): StaleReason[];
@@ -202,13 +201,14 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
 
   return {
     stamp(p, measured) {
-      if (!p.plan.files) return { reasons: [] };
-      const now = codeNow(p.plan);
-      const code = (files: Record<string, string | null>): CodeInputs => ({ plan: p.file, files, gitHead: git.head(root) });
-      if (measured.staticOnly) return { code: code(now), reasons: [] };
-      const reasons = bindCode(measured.code, { file: p.file, now }, (files) => fileHashes(files, root, o.cached));
-      const was = measured.code?.files;
-      return was ? { code: code(Object.fromEntries(Object.keys(now).flatMap((f) => (Object.hasOwn(was, f) ? [[f, was[f] ?? null]] : [])))), reasons } : { reasons };
+      const now = p ? codeNow(p.plan) : {};
+      const code = (files: Record<string, string | null>): { code?: CodeInputs } => (p?.plan.files ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {});
+      if (measured.staticOnly) return { ...code(now), reasons: [] };
+      if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
+      const was = measured.code.files;
+      // the plan's files first, in its order; one never recorded gets no made-up hash
+      const names = [...new Set([...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
+      return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now }, (files) => fileHashes(files, root, o.cached)) };
     },
     judge(rel, inputs, now) {
       const out: StaleReason[] = [];
@@ -225,7 +225,9 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
       const measured = inputs.code ? inputs.code.files : null;
       if (!measured) out.push({ kind: "no-code" });
       else {
-        const h = codeNow(now.plan);
+        // the plan's files, and those the screen was measured with that the plan dropped since
+        const own = codeNow(now.plan);
+        const h = { ...own, ...fileHashes(Object.keys(measured).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
         // a mapped module an older report never hashed reads "(not recorded)" — measuring again records it
         const differ = Object.keys(h).filter((f) => measured[f] !== h[f]).map((f) => (measured[f] === undefined ? `${f} (not recorded)` : f));
         if (differ.length) out.push({ kind: "code-changed", files: differ });

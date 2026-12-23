@@ -6697,13 +6697,14 @@ var RunCacheUnwritable = class extends Error {
 var STATUS_SCHEMA = "designtwin/verify-status@2";
 var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "measuring", "measured", "driving", "done", "failed", "blocked"];
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
+var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files);
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
 function isVerifyStatusV2(x) {
-  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeHashes(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
+  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeBefore(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
 }
 isVerifyStatusV2.expected = "a verify status @2 {schema, screen, runId, rev, phase, detail, at, by}";
 var liveStatusFile = (base) => path8.join(runCacheDir(path8.dirname(base)), setFile(path8.basename(base), "status"));
@@ -6712,14 +6713,14 @@ function readStatusFile(file) {
   if (!("doc" in r)) return null;
   if (isVerifyStatusV2(r.doc)) return r.doc;
   if (isJsonObject(r.doc) && (r.doc.ownRun !== void 0 || r.doc.code !== void 0 || r.doc.codeBefore !== void 0 || r.doc.probeFailures !== void 0 || r.doc.replaced !== void 0)) {
-    const { ownRun, probeFailures, replaced, code, codeBefore, ...rest } = r.doc;
+    const { ownRun, probeFailures, replaced, code, codeBefore: codeBefore2, ...rest } = r.doc;
     const kept = {
       ...rest,
       ...isOwnRunStamp(ownRun) ? { ownRun } : {},
       ...isFailureCount(probeFailures) ? { probeFailures } : {},
       ...isReplacedRun(replaced) ? { replaced } : {},
       ...isMeasuredCode(code) ? { code } : {},
-      ...isCodeHashes(codeBefore) ? { codeBefore } : {}
+      ...isCodeBefore(codeBefore2) ? { codeBefore: codeBefore2 } : {}
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
@@ -7354,7 +7355,8 @@ function recordedPlanFile(exp) {
 
 // design-to-code/measured-code.ts
 function frameCode(root, exp, named) {
-  const plans = plansFound(root, exp.frame?.nodeId).hits.map((h) => h.plan);
+  const ids = new Set([exp.frame, ...exp.frames ?? []].flatMap((f) => f?.nodeId ? [f.nodeId] : []));
+  const plans = [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
   for (const file of [recordedPlanFile(exp), named]) {
     if (file === void 0) continue;
     const p = readPlan(path13.resolve(root, file));
@@ -7362,9 +7364,17 @@ function frameCode(root, exp, named) {
   }
   return plans.length ? fileHashes([...new Set(plans.flatMap((p) => planCodeFiles(p, root)))], root) : null;
 }
-function measuredCode(root, before) {
-  const files = fileHashes(Object.keys(before), root);
-  const changed = Object.keys(before).filter((f) => before[f] !== files[f]);
+function codeBefore(expFile, exp, named) {
+  const cwd = process.cwd();
+  const found = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])].flatMap((root) => {
+    const files = frameCode(root, exp, named);
+    return files ? [{ root, files }] : [];
+  });
+  return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
+}
+function measuredCode(before) {
+  const names = Object.keys(before.files), files = fileHashes(names, before.root);
+  const changed = names.filter((f) => before.files[f] !== files[f]);
   return { files, ...changed.length ? { changed } : {} };
 }
 
@@ -7575,7 +7585,7 @@ function writeStatus(base, p, hooks = {}) {
       return v !== void 0 ? { [k]: v } : {};
     };
     const code = w.code ?? (same && (w.measuredSha256 === void 0 || w.measuredSha256 === same.measuredSha256) ? same.code : void 0);
-    const codeBefore = same?.codeBefore ?? w.codeBefore;
+    const codeBefore2 = same?.codeBefore ?? w.codeBefore;
     const published = w.published !== void 0 || same && same.published ? [.../* @__PURE__ */ new Set([...same && same.published || [], ...w.published || []])].sort() : void 0;
     const failures = w.probeFailed !== void 0 ? (same?.probeFailures ?? 0) + 1 : same?.probeFailures;
     const phase = w.probeFailed !== void 0 && failures !== void 0 && failures >= PROBE_ATTEMPTS ? "failed" : w.phase;
@@ -7595,7 +7605,7 @@ function writeStatus(base, p, hooks = {}) {
       ...pick("measuredSha256"),
       ...pick("evidenceSha256"),
       ...code !== void 0 ? { code } : {},
-      ...codeBefore !== void 0 ? { codeBefore } : {},
+      ...codeBefore2 !== void 0 ? { codeBefore: codeBefore2 } : {},
       ...published !== void 0 ? { published } : {},
       ...ownRun !== void 0 ? { ownRun } : {},
       ...failures !== void 0 ? { probeFailures: failures } : {},
@@ -7609,7 +7619,7 @@ function writeStatus(base, p, hooks = {}) {
   }
 }
 function publishStatus(base, doc) {
-  const { ownRun: _private, ...durable } = doc;
+  const { ownRun: _private, codeBefore: _local, ...durable } = doc;
   writeFileAtomic(statusFile(base), JSON.stringify(durable, null, 2) + "\n");
 }
 function replacedNote(doc) {
@@ -9162,8 +9172,7 @@ ${USAGE}`);
   if (participant?.own) console.error(`run    ${participant.runId} \u2014 this probe's own (no --run): it ends it, done with the files or failed on an exit 3/4`);
   if (participant?.measuringRecorded) console.error(`status ${shellArg(liveStatusFile(statusBase))}`);
   if (gate) console.error(gate.startNote);
-  const codeRoot = f.expected ? projectOfSet(f.expected, process.cwd()) : project;
-  const codeBefore = expectation ? frameCode(codeRoot, expectation, f.steps !== void 0 ? path17.resolve(f.steps) : void 0) : null;
+  const before = expectation && f.expected ? codeBefore(f.expected, expectation, f.steps !== void 0 ? path17.resolve(f.steps) : void 0) : null;
   const held = {};
   let timer;
   const runDeadline = Date.now() + maxTime;
@@ -9354,7 +9363,7 @@ ${USAGE}`);
   let visual = { version: 1, ran: false, why: prep.ok ? "not captured" : prep.why };
   let diffPng = null;
   if (prep.ok) ({ visual, diffPng } = finishVisual({ expectation, prep, capture: visualCap, diffPath: diffPath.split(path17.sep).join("/"), captureMs }));
-  const code = codeBefore ? measuredCode(codeRoot, codeBefore) : void 0;
+  const code = before ? measuredCode(before) : void 0;
   if (code?.changed) notes.push(`the code changed while the screen was being measured: ${code.changed.join(", ")} \u2014 the page may show either version; --compare will ask for another measurement`);
   const allNotes = [...notes, ...r.notes, ...driveNote !== null ? [driveNote] : []];
   const measuredBase = {

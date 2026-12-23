@@ -162,11 +162,12 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   const two = p.gather(mRel);
   check(`[plans] two plans of the node → refused naming both (got ${two.ok ? "ok" : two.message})`,
     !two.ok && two.message.startsWith(`error  node 1:1 has 2 plans (design/plan/Crates_bins.json, design/plan/${S}.json) — one node, one plan: keep one, or pass --plan`));
-  measureNow("src/A.tsx", "src/B.tsx", "src/shell/Sidebar.tsx");
+  measureNow("src/B.tsx");
   const flag = ran(gatherCompareRun(p.expFile, path.join(p.root, mRel), { plan: "design/plan/Crates_bins.json" }, p.root));
   check(`[plans] --plan wins over them: its code hashes, and a note names the other (got ${codeOf(flag)})`,
     codeOf(flag) === "design/plan/Crates_bins.json src/B.tsx" && !!flag && flag.notes.includes(`using design/plan/Crates_bins.json (--plan); design/plan/ also describes node 1:1 in design/plan/${S}.json`));
   fs.rmSync(path.join(p.root, "design/plan/Crates_bins.json"));
+  measureNow("src/A.tsx", "src/shell/Sidebar.tsx");
   const one = ran(p.gather(mRel));
   const skipped = (one?.options.inputNotes ?? []).filter((n) => n.startsWith(`design/plan/${S}.json: mapModule path(s) not hashed with this plan's code: @/components/Shell, @acme/ui — `));
   const files = one?.options.code?.files ?? {};
