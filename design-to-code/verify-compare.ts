@@ -1215,10 +1215,11 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     const right = ids.includes(got.id);
     if (!right && other === undefined) { unverified(`the rendered content${src} matches no exported file — re-encoded, optimised or from elsewhere: check it by eye`); return; }
     // Turned by CSS, the content cannot tell what the picture looks like. The right file: the export already holds the
-    // design's own rotation or flip (serialize.ts bakeTransform), so a second turn draws an up arrow pointing down (or
-    // changes nothing: a symmetric drawing). Another file: a down arrow turned half way round IS the up arrow.
+    // node's own rotation or flip (serialize.ts bakeTransform), so another turn draws an up arrow pointing down — unless
+    // the drawing is symmetric, or it is an image fill's source file, which holds none. Another file: a down arrow turned
+    // half way round IS the up arrow.
     if (got.turned === true) {
-      unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, and the exported file already has the design's own rotation: check by eye that it points the right way`
+      unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, so it may not look as designed: check it by eye against the design`
         : `draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
       return;
     }

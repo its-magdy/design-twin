@@ -154,9 +154,9 @@ drawing (shape geometry, stroke width, transforms and any embedded image — not
 counts `verified`, `wrong` and `unverified`.
 
 - The expected file, an image fill's source file, or a re-export of the same drawing (Figma's noise): verified —
-  unless a CSS rotation or flip leaves it turned: then `unverifiable`, compare it by eye. The exported file already has
-  the design's own rotation, so an extra turn usually draws it the wrong way round (an up arrow pointing down); a
-  drawing that looks the same turned is fine.
+  unless a CSS rotation or flip leaves it turned: then `unverifiable`, compare it by eye with the design. An icon's file
+  already has the layer's own rotation, so an extra turn usually draws it the wrong way round (an up arrow pointing
+  down). It can also be right: a drawing that looks the same turned, or an image fill's source file.
 - Another file of this export (its `assets/`, other screens' too): a high `asset identity` delta naming both files —
   unless a CSS rotation or flip leaves it turned (a down arrow drawn as the up arrow): then `unverifiable`, compare it by eye.
 - Anything else is `unverifiable`, never passed and never failed, with its reason: a re-encoded or optimised image, an SVG

@@ -571,9 +571,9 @@ function measureElements(input) {
         });
       });
     };
-    const turned = (e) => {
+    const turned = (root) => {
       const mul = (a, b) => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => [0, 1, 2].reduce((s, k) => s + (a[r * 3 + k] ?? 0) * (b[k * 3 + c] ?? 0), 0)));
-      const own = (s) => {
+      const own = (s, drawn2 = false) => {
         let m = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         const rot = s.getPropertyValue("rotate").trim(), ang = /(-?[\d.]+(?:e-?\d+)?)deg/.exec(rot);
         if (ang) {
@@ -591,22 +591,35 @@ function measureElements(input) {
           m = mul(m, [a, 0, 0, 0, b, 0, 0, 0, c]);
         }
         const tf = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
-        if (tf) {
+        if (tf && !drawn2) {
           const v = (tf[2] ?? "").split(",").map(Number), g = (n) => v[n] ?? 0;
           m = mul(m, tf[1] ? [g(0), g(4), g(8), g(1), g(5), g(9), g(2), g(6), g(10)] : [g(0), g(2), 0, g(1), g(3), 0, 0, 0, 1]);
         }
         return m;
       };
-      let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-      for (let p = e; p; p = dt.parent(p)) {
-        const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
-        if (p !== e && /^(inline|contents|table-column|table-column-group)$/.test(display)) continue;
-        if (p !== e && s.getPropertyValue("transform-style").trim() !== "preserve-3d") all = all.map((v, i) => i > 5 ? 0 : v);
-        all = mul(own(s), all);
-      }
-      const [xx = 1, xy = 0, , yx = 0, yy = 1] = all;
-      const size = Math.max(Math.abs(xx), Math.abs(xy), Math.abs(yx), Math.abs(yy));
-      return size > 1e-6 && (xx < -size * 1e-3 || yy < -size * 1e-3 || Math.abs(xy) > size * 1e-3 || Math.abs(yx) > size * 1e-3);
+      const isTurn = ([xx = 1, xy = 0, , yx = 0, yy = 1]) => {
+        const size = Math.max(Math.abs(xx), Math.abs(xy), Math.abs(yx), Math.abs(yy));
+        return size > 1e-6 && (xx < -size * 1e-3 || yy < -size * 1e-3 || Math.abs(xy) > size * 1e-3 || Math.abs(yx) > size * 1e-3);
+      };
+      const inSvg = (p) => {
+        const o = p.closest("svg, foreignObject");
+        return o !== null && (o === p || o.tagName.toLowerCase() === "svg");
+      };
+      const drawn = (p) => p !== root && p.hasAttribute("transform") && root.contains(p);
+      const seen = (e) => {
+        let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        for (let p = e; p; p = dt.parent(p)) {
+          const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
+          if (p !== e && (display === "inline" ? !inSvg(p) : /^(contents|table-column|table-column-group)$/.test(display))) continue;
+          if (p !== e && s.getPropertyValue("transform-style").trim() !== "preserve-3d") all = all.map((v, i) => i > 5 ? 0 : v);
+          all = mul(own(s, drawn(p)), all);
+        }
+        return isTurn(all);
+      };
+      if (root.tagName.toLowerCase() !== "svg") return seen(root);
+      const parts = Array.from(root.querySelectorAll(`g, svg, image, ${SHAPES2}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
+      if (!parts.some((p) => isTurn(own(getComputedStyle(p), drawn(p))))) return seen(root);
+      return parts.some((p) => p.matches(`image, ${SHAPES2}`) && p.checkVisibility() && seen(p));
     };
     const assetOf = () => {
       const of = (e) => {

@@ -674,11 +674,13 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     };
     // Is the picture on screen turned or mirrored? Every `rotate`, `scale` and `transform` from the element up the flat tree,
     // multiplied, seen from the front: two half turns are upright again, a flip in depth (`scale: 1 1 -1`) changes nothing.
-    // Boxes CSS does not transform (a plain inline element, `display: contents`, a table column) are passed over.
-    const turned = (e: PageElement): boolean => {
+    // Boxes CSS does not transform (a plain inline element, `display: contents`, a table column) are passed over. An inline
+    // <svg> can also be turned from inside, by CSS on a <g> or a shape; a `transform` ATTRIBUTE there is part of the drawing
+    // (its identity holds it), not a turn.
+    const turned = (root: PageElement): boolean => {
       type M3 = number[]; // 3×3, row by row
       const mul = (a: M3, b: M3): M3 => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => [0, 1, 2].reduce((s, k) => s + (a[r * 3 + k] ?? 0) * (b[k * 3 + c] ?? 0), 0)));
-      const own = (s: PageStyle): M3 => {
+      const own = (s: PageStyle, drawn = false): M3 => {
         let m: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         const rot = s.getPropertyValue("rotate").trim(), ang = /(-?[\d.]+(?:e-?\d+)?)deg/.exec(rot);
         if (ang) {
@@ -691,24 +693,35 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         const sc = s.getPropertyValue("scale").trim();
         if (sc && sc !== "none") { const [a = 1, b = a, c = 1] = sc.split(/\s+/).map((v) => (v.endsWith("%") ? parseFloat(v) / 100 : Number(v))); m = mul(m, [a, 0, 0, 0, b, 0, 0, 0, c]); }
         const tf = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
-        if (tf) {
+        if (tf && !drawn) {
           const v = (tf[2] ?? "").split(",").map(Number), g = (n: number): number => v[n] ?? 0;
           m = mul(m, tf[1] ? [g(0), g(4), g(8), g(1), g(5), g(9), g(2), g(6), g(10)] : [g(0), g(2), 0, g(1), g(3), 0, 0, 0, 1]);
         }
         return m;
       };
-      let all: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-      for (let p: PageElement | null = e; p; p = dt.parent(p)) {
-        const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
-        // (the element itself is an <img> or <svg>: replaced, so transformed even when inline)
-        if (p !== e && /^(inline|contents|table-column|table-column-group)$/.test(display)) continue;
-        // what is inside is flattened into this element's plane, unless it keeps depth (transform-style: preserve-3d)
-        if (p !== e && s.getPropertyValue("transform-style").trim() !== "preserve-3d") all = all.map((v, i) => (i > 5 ? 0 : v));
-        all = mul(own(s), all);
-      }
-      const [xx = 1, xy = 0, , yx = 0, yy = 1] = all;
-      const size = Math.max(Math.abs(xx), Math.abs(xy), Math.abs(yx), Math.abs(yy));
-      return size > 0.000001 && (xx < -size * 0.001 || yy < -size * 0.001 || Math.abs(xy) > size * 0.001 || Math.abs(yx) > size * 0.001);
+      const isTurn = ([xx = 1, xy = 0, , yx = 0, yy = 1]: M3): boolean => {
+        const size = Math.max(Math.abs(xx), Math.abs(xy), Math.abs(yx), Math.abs(yy));
+        return size > 0.000001 && (xx < -size * 0.001 || yy < -size * 0.001 || Math.abs(xy) > size * 0.001 || Math.abs(yx) > size * 0.001);
+      };
+      /** in SVG, not HTML (inside a <foreignObject>): transformed although its display is `inline` */
+      const inSvg = (p: PageElement): boolean => { const o = p.closest("svg, foreignObject"); return o !== null && (o === p || o.tagName.toLowerCase() === "svg"); };
+      const drawn = (p: PageElement): boolean => p !== root && p.hasAttribute("transform") && root.contains(p);
+      const seen = (e: PageElement): boolean => {
+        let all: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        for (let p: PageElement | null = e; p; p = dt.parent(p)) {
+          const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
+          // (the element itself is an <img> or <svg>: replaced, so transformed even when inline)
+          if (p !== e && (display === "inline" ? !inSvg(p) : /^(contents|table-column|table-column-group)$/.test(display))) continue;
+          // what is inside is flattened into this element's plane, unless it keeps depth (transform-style: preserve-3d)
+          if (p !== e && s.getPropertyValue("transform-style").trim() !== "preserve-3d") all = all.map((v, i) => (i > 5 ? 0 : v));
+          all = mul(own(s, drawn(p)), all);
+        }
+        return isTurn(all);
+      };
+      if (root.tagName.toLowerCase() !== "svg") return seen(root);
+      const parts = Array.from(root.querySelectorAll(`g, svg, image, ${SHAPES}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
+      if (!parts.some((p) => isTurn(own(getComputedStyle(p), drawn(p))))) return seen(root);
+      return parts.some((p) => p.matches(`image, ${SHAPES}`) && p.checkVisibility() && seen(p));
     };
     // what draws an exported asset's node: the raw source, which the probe turns into an identity outside the page
     const assetOf = (): PValue => {

@@ -6651,7 +6651,7 @@ var COMPARE = {
       return;
     }
     if (got.turned === true) {
-      unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, and the exported file already has the design's own rotation: check by eye that it points the right way` : `draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
+      unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, so it may not look as designed: check it by eye against the design` : `draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
       return;
     }
     cx.fieldsChecked++;
