@@ -270,7 +270,6 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
     const names = propNames(propEntries.map(([k]) => k));
     propEntries.forEach(([k, cp], i) => {
       const name = names.get(k) || k;
-      if (name === k && k.indexOf("#") !== -1) r.longPropKeys.add(k); // a sublayer's propRefs names it the same way
       props[name] = cp.value;
       const bv = bound[i];
       if (bv && bv.value) propTokens[name] = bv.value;
@@ -426,10 +425,11 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
       if (Math.abs(skewDeg) > 0.01) out.skew = round(skewDeg);
     }
   }
-  // `box` is the upright box AROUND the layer, so a turned or skewed one loses its own width and height there.
-  if ((out.rotation || out.skew) && "width" in node && typeof node.width === "number" && typeof node.height === "number") {
+  // `box` is the upright box AROUND the layer, so one that is turned or skewed, itself or by a layer above it, loses its own
+  // width and height there.
+  if (out.box && "width" in node && typeof node.width === "number" && typeof node.height === "number") {
     const size = { w: round(node.width), h: round(node.height) };
-    if (!out.box || size.w !== out.box.w || size.h !== out.box.h) out.ownSize = size;
+    if (Math.abs(size.w - out.box.w) > 0.02 || Math.abs(size.h - out.box.h) > 0.02) out.ownSize = size;
   }
   // The 3D transform (Figma beta): each only when it differs from Figma's default (transform3d.ts).
   const transformOrigin = transformOriginOf(node);

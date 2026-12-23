@@ -3776,6 +3776,7 @@ var STROKE_RULES = {
   align: oneOf("inside", "outside", "center"),
   paints: refuse("only solid stroke `colors` can be written yet"),
   // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
+  order: refuse("it is read-only (how a mixed stroke stacks)"),
   variableWidth: (v) => isObj4(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
   dash: NOT_YET,
   cap: NOT_YET,

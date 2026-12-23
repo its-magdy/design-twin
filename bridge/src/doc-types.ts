@@ -177,6 +177,8 @@ export interface Strokes {
   colors?: string[];
   /** every NON-solid stroke paint, in full */
   paints?: Paint[];
+  /** only with both `colors` and `paints`: the whole stack, bottom first, each entry the next of `colors` or of `paints` */
+  order?: Array<"color" | "paint">;
   weight?: number;
   /** per-side weights when strokeWeight is mixed */
   weights?: { top?: number; right?: number; bottom?: number; left?: number };
@@ -567,8 +569,8 @@ export interface IrNode extends Partial<TextFields> {
   y?: number;
   box?: Box;
   renderBox?: RenderBox;
-  /** a rotated or skewed layer's own width and height, before the turn (`box` is the upright box around it); absent when
-   *  they equal `box`'s */
+  /** the own width and height of a layer that is turned or skewed, itself or by one above it (`box` is the upright box around
+   *  the result); absent when they equal `box`'s */
   ownSize?: { w: number; h: number };
   layout?: LayoutSpec;
   layoutGrids?: LayoutGridSpec[];

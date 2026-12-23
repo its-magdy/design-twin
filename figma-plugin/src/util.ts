@@ -64,13 +64,13 @@ export const propName = (k: string): string => {
 };
 
 /** The name each component property is emitted under, by its Figma key: the display name, except that two properties of
- *  one name would overwrite each other. Then one keeps the name (the variant axis, whose key has no "#id", else the first)
- *  and every other its whole key, which says both. */
+ *  one name would overwrite each other. Then one keeps the name (the variant axis, whose key has no "#id", else the lowest
+ *  key, whatever order Figma lists them in) and every other its whole key, which says both. */
 export function propNames(keys: ReadonlyArray<string>): Map<string, string> {
   const owner = new Map<string, string>();
-  for (const k of keys) {
+  for (const k of keys.slice().sort()) { // "Label" sorts before "Label#1:0"
     const name = propName(k);
-    if (!owner.has(name) || k === name) owner.set(name, k);
+    if (!owner.has(name)) owner.set(name, k);
   }
   return new Map(keys.map((k): [string, string] => { const name = propName(k); return [k, owner.get(name) === k ? name : k]; }));
 }

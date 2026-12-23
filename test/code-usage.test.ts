@@ -58,6 +58,10 @@ check("a value of the wrong type is warned about", codes(codeUsageOf(entry({ pro
   check("two map keys with one base name are not translated", Object.keys(r.usage?.props ?? { x: 1 }).length === 0 && codes(r).join() === "ambiguous-prop");
 }
 {
+  const r = codeUsageOf(entry({ props: { State: { kind: "string", codeProp: "state" }, "State#4:0": { kind: "string", codeProp: "caption" } } }), { variant: { State: "On" }, props: { State: "On", "State#4:0": "Ready" } });
+  check("two properties of one name, each mapped by its whole key, are both translated", r.usage?.props.state === "On" && r.usage.props.caption === "Ready" && codes(r).length === 0);
+}
+{
   const p: MapEntry["props"] = { A: { kind: "instance", slot: "icon" }, B: { kind: "instance", slot: "icon" } };
   const r = codeUsageOf(entry({ props: p }), { props: { A: "1:1", B: "2:2" } });
   check("two swaps with different components for one slot: neither is picked", r.usage?.slots.icon === undefined && codes(r).join() === "conflicting-code-prop");

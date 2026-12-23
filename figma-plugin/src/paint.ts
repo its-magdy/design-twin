@@ -243,6 +243,7 @@ export async function simplifyStrokes(node: SceneNode): Promise<IrStrokes | unde
   if (others.length) {
     const paints = await simplifyFills(others);
     if (paints) out.paints = paints;
+    if (solids.length) out.order = vis.map((s) => (s.type === "SOLID" ? "color" : "paint"));
   }
   if (strokeWeight && strokeWeight !== figma.mixed) {
     out.weight = round(strokeWeight);

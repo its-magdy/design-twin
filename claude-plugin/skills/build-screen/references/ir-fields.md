@@ -253,7 +253,7 @@ Read these before writing ANY script against an export JSON (field names guessed
     `default`, `default.color`, `default.stops.N.color`). Context for the asset, not something to
     re-implement.
 - **Node `opacity`** (whole subtree, < 1 only) is different from paint alpha/`opacity` — don't merge them.
-- **`strokes`** — `colors[]` (solid hex), `paints[]` (non-solid stroke paints, same shape as fills),
+- **`strokes`** — `colors[]` (solid hex), `paints[]` (non-solid stroke paints, same shape as fills), `order[]` (with both: the stack bottom first, `color`/`paint`),
   `weight` or per-side `weights{top,right,bottom,left}` (a one-sided stroke = divider/underline),
   **`align`** `inside` | `outside` | `center` (inside ≈ a border within the box; outside/center extend
   past it and don't take layout space unless the stack draws them that way), `dash[]`, `cap`, `join`,
@@ -278,7 +278,8 @@ Read these before writing ANY script against an export JSON (field names guessed
     `radius`, `clipToShape`.
 - **`blendMode`** (node) / paint `blend` → the stack's blend mode (lowercased CSS names).
 - **`mask:true`** + **`maskType`** (`vector` clip | `luminance`; alpha default).
-- **`ownSize`** `{w, h}` — a rotated or skewed layer's own size, before the turn: build it at this size, then turn it.
+- **`ownSize`** `{w, h}` — the own size of a layer that is turned or skewed, itself or by a layer above it: build it at this size,
+  then turn it (or let the turned parent do so).
   `box` is the upright box around the result. Absent on an upright layer and on an `asset` leaf (the file is drawn turned).
 - **`rotation`** — **DEGREES**, −180..180, Figma positive = **counter-clockwise** (clockwise-positive
   stacks negate it).

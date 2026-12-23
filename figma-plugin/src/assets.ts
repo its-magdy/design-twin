@@ -260,7 +260,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
   // must NOT be flattened — doing so silently drops its text/buttons/nested layout and their tokens.
   // The image itself is already carried in the node's `fills`, so keep the structure and recurse;
   // only rasterize when there are no children to lose. (Mirrors the `iconLike` no-text guard below.)
-  const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false) && !(kids && kids.length > 0);
+  const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false && f.opacity !== 0) && !(kids && kids.length > 0);
   // exportAsync flattens the WHOLE subtree into one SVG, so only treat a container as an icon/asset
   // when it's genuinely graphic: name matches AND it's icon-sized AND has no text descendant.
   // `findOne` (PluginAPI.findOne on ChildrenMixin) is real and typed on every ICON_CONTAINER_TYPES

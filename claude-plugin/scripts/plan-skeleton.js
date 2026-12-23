@@ -305,7 +305,10 @@ var baseProp = (p) => String(p).split("#")[0] ?? "";
 var SHARED_PAGE = /shared|style ?guide|foundation|core|global|design.?system|librar|banner|badge/i;
 function signature(inst, cand) {
   const props = {};
-  for (const [k, v] of Object.entries(cand.props || {})) props[baseProp(k)] = v;
+  for (const [k, v] of Object.entries(cand.props || {})) {
+    props[k] = v;
+    if (props[baseProp(k)]?.type !== "VARIANT") props[baseProp(k)] = v;
+  }
   const reasons = [];
   let score = 40, verified = true;
   reasons.push("name matches catalog entry verbatim");
@@ -340,10 +343,10 @@ function signature(inst, cand) {
     verified = false;
     reasons.push(`instance sets no variant but the catalog entry is a ${cand.type}`);
   }
-  const own = Object.keys(inst.props || {}).filter((k) => !variant || !(baseProp(k) in variant));
+  const own = Object.keys(inst.props || {}).filter((k) => !variant || !(k in variant));
   if (own.length) {
     const typed = own.filter((k) => {
-      const d = props[baseProp(k)], v = inst.props[k];
+      const d = props[k] ?? props[baseProp(k)], v = inst.props[k];
       if (!d) return false;
       if (typeof v === "boolean") return d.type === "BOOLEAN";
       return d.type === "TEXT" || d.type === "INSTANCE_SWAP" || d.type === "VARIANT";
@@ -2429,16 +2432,30 @@ function codeUsageOf(entry, instance) {
   const name = entry.figma.name;
   const mapIdx = propsByBase(entry.props);
   const instIdx = propsByBase({ ...instance.variant || {}, ...instance.props || {} });
-  for (const c of [...mapIdx.collisions, ...instIdx.collisions]) warn({ code: "ambiguous-prop", prop: c.base, message: `'${name}' has two props with base name '${c.base}' ('${c.first}', '${c.second}'): not translated` });
+  const given = { ...instance.variant || {}, ...instance.props || {} };
+  const exact = (base) => {
+    const keys = Object.keys(given).filter((k) => propBase(k) === base);
+    return keys.length > 0 && keys.every((k) => entry.props !== void 0 && Object.hasOwn(entry.props, k)) ? keys : null;
+  };
+  for (const c of [...mapIdx.collisions, ...instIdx.collisions]) if (!exact(c.base)) warn({ code: "ambiguous-prop", prop: c.base, message: `'${name}' has two props with base name '${c.base}' ('${c.first}', '${c.second}'): not translated` });
   const target = resolveTarget(entry, instIdx, warn);
   const assigned = /* @__PURE__ */ new Map(), assignedSlots = /* @__PURE__ */ new Map();
   const assign = (to, key, figma, value) => {
     to.set(key, [...to.get(key) ?? [], { figma, value }]);
   };
   const mismatch = (p, kind, value) => warn({ code: "prop-value-mismatch", prop: p, message: `'${name}'.${p} is mapped as ${kind} but this instance's value is ${JSON.stringify(value)}: not translated` });
+  const rows = [];
   for (const [base, inst] of Object.entries(instIdx.props)) {
-    if (mapIdx.ambiguous.has(base) || instIdx.ambiguous.has(base)) continue;
-    const mapped = mapIdx.props[base];
+    if (!mapIdx.ambiguous.has(base) && !instIdx.ambiguous.has(base)) {
+      rows.push({ base, inst, mapped: mapIdx.props[base] });
+      continue;
+    }
+    for (const k of exact(base) || []) {
+      const value = given[k], p = entry.props?.[k];
+      if (value !== void 0 && p !== void 0) rows.push({ base: k, inst: { value }, mapped: { value: p } });
+    }
+  }
+  for (const { base, inst, mapped } of rows) {
     if (!mapped) {
       warn({ code: "uncovered-prop", prop: base, message: `'${name}': Figma prop '${base}' is not mapped: its value ${JSON.stringify(inst.value)} is not translated` });
       continue;

@@ -236,9 +236,9 @@
   };
   function propNames(keys) {
     const owner = /* @__PURE__ */ new Map();
-    for (const k of keys) {
+    for (const k of keys.slice().sort()) {
       const name = propName(k);
-      if (!owner.has(name) || k === name) owner.set(name, k);
+      if (!owner.has(name)) owner.set(name, k);
     }
     return new Map(keys.map((k) => {
       const name = propName(k);
@@ -589,9 +589,9 @@
       this.imageSizes = /* @__PURE__ */ new Map();
       this.varName = memoName((id) => figma.variables.getVariableByIdAsync(id), (id) => this.warn("variable metadata unavailable for '" + id + "' \u2014 token names unavailable; raw alias IDs retained where supported"));
       this.styleName = memoName((id) => figma.getStyleByIdAsync(id));
-      /** Component properties emitted under their whole key, since another has their display name (serialize.ts): the layer
-       *  such a property drives says that key too (instance-refs.ts), read after the instance above it. */
-      this.longPropKeys = /* @__PURE__ */ new Set();
+      /** The names an instance's or component's properties are emitted under (util.ts propNames), by its id: what the layers in
+       *  it that a property drives say in `propRefs` (instance-refs.ts). */
+      this.propNamesOf = /* @__PURE__ */ new Map();
       /** Prototype destinations. */
       this.nodeName = memoName((id) => figma.getNodeByIdAsync(id));
       /** Variable collections, read to turn a node's pinned variable-mode ids into human names (theming). A file has a
@@ -2497,6 +2497,7 @@
     align: oneOf("inside", "outside", "center"),
     paints: refuse("only solid stroke `colors` can be written yet"),
     // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
+    order: refuse("it is read-only (how a mixed stroke stacks)"),
     variableWidth: (v) => isObj4(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
     dash: NOT_YET,
     cap: NOT_YET,
@@ -4829,12 +4830,26 @@
     for (const key of ["fills", "strokes"]) {
       const paints3 = key === "fills" ? "fills" in node ? node.fills : void 0 : "strokes" in node ? node.strokes : void 0;
       if (out[key] === void 0 || !isList(paints3) || paints3.every((p) => p.visible !== false)) continue;
-      const names = (await Promise.all(paints3.filter((p) => p.visible !== false).map((p) => resolveVar(p.type === "SOLID" && p.boundVariables ? p.boundVariables.color : void 0)))).filter((x) => !!x);
+      const shown4 = await paintTokens(paints3.filter((p) => p.visible !== false));
+      const hidden2 = await paintTokens(paints3.filter((p) => p.visible === false));
+      const had = out[key];
+      const names = (Array.isArray(had) ? had : [had]).filter((n) => typeof n === "string" && (shown4.has(n) || !hidden2.has(n)));
       const [first2, ...rest] = names;
       if (first2 === void 0) delete out[key];
       else out[key] = rest.length ? names : first2;
     }
+    if ("strokeWeight" in node && node.strokeWeight === 0) delete out.strokes;
     return nonEmpty(out);
+  }
+  async function paintTokens(paints3) {
+    const bound = [];
+    for (const p of paints3) {
+      if (p.type === "SOLID" && p.boundVariables) bound.push(p.boundVariables.color);
+      if ("gradientStops" in p && isList(p.gradientStops)) {
+        for (const s of p.gradientStops) if (s.boundVariables) bound.push(s.boundVariables.color);
+      }
+    }
+    return new Set((await Promise.all(bound.map(resolveVar))).filter((x) => !!x));
   }
   async function styleName(id) {
     if (!id || id === figma.mixed) return void 0;
@@ -4863,12 +4878,13 @@
     });
     return nonEmpty(out);
   }
-  async function resolveModeMap(raw, skipSingleMode) {
+  async function resolveModeMap(raw, skipSingleMode, effective) {
     if (!raw || !Object.keys(raw).length) return void 0;
     const out = {};
     const read = await Promise.all(Object.entries(raw).map(async ([collectionId, modeId]) => ({ collectionId, modeId, c: await run().collection(collectionId) })));
     const named2 = /* @__PURE__ */ new Map();
-    for (const { c } of read) if (c && Array.isArray(c.modes) && !(skipSingleMode && c.modes.length <= 1)) named2.set(c.name, (named2.get(c.name) || 0) + 1);
+    const others = await Promise.all(Object.keys(effective || {}).filter((id) => !(id in raw)).map((id) => run().collection(id)));
+    for (const c of read.map((x) => x.c).concat(others)) if (c && Array.isArray(c.modes)) named2.set(c.name, (named2.get(c.name) || 0) + 1);
     for (const { collectionId, modeId, c } of read) {
       if (!c || !Array.isArray(c.modes)) {
         out[collectionId] = modeId;
@@ -4881,7 +4897,8 @@
     return nonEmpty(out);
   }
   function variableModes(node) {
-    return resolveModeMap(node.explicitVariableModes, false);
+    const pins = node.explicitVariableModes;
+    return resolveModeMap(pins, false, pins && Object.keys(pins).length ? readOr(() => node.resolvedVariableModes, void 0) : void 0);
   }
   function resolvedModes(node) {
     return resolveModeMap(node.resolvedVariableModes, true);
@@ -5347,7 +5364,7 @@
     const rawFills = "fills" in node ? node.fills : void 0;
     const fills = Array.isArray(rawFills) ? rawFills : null;
     const kids2 = "children" in node && Array.isArray(node.children) ? node.children : null;
-    const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false) && !(kids2 && kids2.length > 0);
+    const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false && f.opacity !== 0) && !(kids2 && kids2.length > 0);
     let iconLike = false;
     if (ICON_CONTAINER_TYPES.has(node.type) && node.name && /icon|logo|illustration|avatar/i.test(node.name) && "width" in node && "findOne" in node && Math.max(node.width, node.height) <= 96) {
       try {
@@ -5642,6 +5659,7 @@
     if (others.length) {
       const paints3 = await simplifyFills(others);
       if (paints3) out.paints = paints3;
+      if (solids.length) out.order = vis.map((s) => s.type === "SOLID" ? "color" : "paint");
     }
     if (strokeWeight && strokeWeight !== figma.mixed) {
       out.weight = round(strokeWeight);
@@ -6286,9 +6304,22 @@
     const out = {};
     for (const k of PROP_REF_KEYS) {
       const ref2 = refs2[k];
-      if (ref2) out[k] = run().longPropKeys.has(ref2) ? ref2 : propName(ref2);
+      if (ref2) out[k] = ownerNames(node).get(ref2) || propName(ref2);
     }
     return nonEmpty(out);
+  }
+  function ownerNames(node) {
+    let up = readOr(() => node.parent, null);
+    while (up && up.type !== "INSTANCE" && up.type !== "COMPONENT" && up.type !== "COMPONENT_SET") up = up.parent;
+    if (!up) return /* @__PURE__ */ new Map();
+    const owner = up.type === "COMPONENT" && up.parent && up.parent.type === "COMPONENT_SET" ? up.parent : up;
+    const memo = run().propNamesOf;
+    let names = memo.get(owner.id);
+    if (!names) {
+      names = propNames(readOr(() => Object.keys((owner.type === "INSTANCE" ? owner.componentProperties : owner.type === "COMPONENT" || owner.type === "COMPONENT_SET" ? owner.componentPropertyDefinitions : null) || {}), []));
+      memo.set(owner.id, names);
+    }
+    return names;
   }
   function instanceOverrides(node) {
     if (node.type !== "INSTANCE") return void 0;
@@ -6752,7 +6783,6 @@
       const names = propNames(propEntries.map(([k]) => k));
       propEntries.forEach(([k, cp], i) => {
         const name = names.get(k) || k;
-        if (name === k && k.indexOf("#") !== -1) r.longPropKeys.add(k);
         props[name] = cp.value;
         const bv = bound[i];
         if (bv && bv.value) propTokens[name] = bv.value;
@@ -6854,9 +6884,9 @@
         if (Math.abs(skewDeg) > 0.01) out.skew = round(skewDeg);
       }
     }
-    if ((out.rotation || out.skew) && "width" in node && typeof node.width === "number" && typeof node.height === "number") {
+    if (out.box && "width" in node && typeof node.width === "number" && typeof node.height === "number") {
       const size2 = { w: round(node.width), h: round(node.height) };
-      if (!out.box || size2.w !== out.box.w || size2.h !== out.box.h) out.ownSize = size2;
+      if (Math.abs(size2.w - out.box.w) > 0.02 || Math.abs(size2.h - out.box.h) > 0.02) out.ownSize = size2;
     }
     const transformOrigin = transformOriginOf(node);
     if (transformOrigin) out.transformOrigin = transformOrigin;

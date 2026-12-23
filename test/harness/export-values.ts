@@ -34,6 +34,8 @@ export const cases: Case[] = [{
     ok("ownSize is the layer's, box the upright one around it", JSON.stringify(turned.ownSize) === '{"w":100,"h":50}' && turned.box?.w === 50);
     const straight = await api.serialize(frame("ev:4", { absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 50 } }), 0, false);
     ok("an upright layer has none", straight.ownSize === undefined);
+    const inside = await api.serialize(frame("ev:31", { absoluteBoundingBox: box }), 0, false);
+    ok("one turned by the layer above it has it too", JSON.stringify(inside.ownSize) === '{"w":100,"h":50}' && inside.rotation === undefined);
   },
 }, {
   name: "[VALUES] two collections with one name keep both modes",
@@ -45,6 +47,10 @@ export const cases: Case[] = [{
     const n = must((await api.collectNode("ev:5", { css: false })).screen.nodes[0], "the node");
     ok(`both are there, each with its key; another collection keeps its plain name (${JSON.stringify(n.resolvedModes)})`,
       JSON.stringify(n.resolvedModes) === '{"Theme (keyA)":"Light","Theme (keyB)":"Dark","Semantic":"Dark"}' && JSON.stringify(n.variableModes) === '{"Theme (keyA)":"Light","Theme (keyB)":"Dark"}');
+    // one of the two pinned below: named as the root names it, so the bridge can lay it over
+    scene.nodes["ev:30"] = frame("ev:30", { explicitVariableModes: { ev_a: "ev_ab" }, resolvedVariableModes: { ev_a: "ev_ab", ev_b: "ev_ba" } });
+    const pin = must((await api.collectNode("ev:30", { css: false })).screen.nodes[0], "the pinned node");
+    ok("a pin on one of them says which", JSON.stringify(pin.variableModes) === '{"Theme (keyA)":"Dark"}');
   },
 }, {
   name: "[VALUES] component properties with one display name keep both values, and say which drives a layer",
@@ -53,9 +59,17 @@ export const cases: Case[] = [{
     const label = (id: string, ref: string): FakeNode => ({ ...text(id, [seg("x", [solid(0, 0, 0)])]), componentPropertyReferences: { characters: ref } });
     const inst: FakeNode = { ...frame("ev:6", { children: [label("ev:7", "Label#1:0"), label("ev:8", "Label#2:0")] }), type: "INSTANCE", getMainComponentAsync: async () => null,
       componentProperties: { "Label#1:0": { type: "TEXT", value: "Title" }, "Label#2:0": { type: "TEXT", value: "Caption" }, "Icon#3:0": { type: "BOOLEAN", value: true } } };
-    const n = await api.serialize(inst, 0, false);
+    // as in Figma, a layer knows the one it is in
+    const placed = (n: FakeNode): FakeNode => { for (const c of (n.children as FakeNode[] | undefined) ?? []) c.parent = n; return n; };
+    const n = await api.serialize(placed(inst), 0, false);
     ok(`props (${JSON.stringify(n.props)})`, JSON.stringify(n.props) === '{"Label":"Title","Label#2:0":"Caption","Icon":true}');
     ok("propRefs names them the same way", n.children?.map((c) => c.propRefs?.characters).join() === "Label,Label#2:0");
+    // another component, whose one property has the key the first one's second had: its own names, not the first one's
+    const other: FakeNode = { ...inst, id: "ev:32", children: [label("ev:33", "Label#2:0")], componentProperties: { "Label#2:0": { type: "TEXT", value: "Only" } } };
+    const o = await api.serialize(placed(other), 0, false);
+    ok("a later instance is named by its own properties", o.props?.Label === "Only" && o.children?.[0]?.propRefs?.characters === "Label");
+    const swapped = await api.serialize({ ...inst, id: "ev:34", children: [], componentProperties: { "Label#2:0": { type: "TEXT", value: "Caption" }, "Label#1:0": { type: "TEXT", value: "Title" } } }, 0, false);
+    ok("the order Figma lists them in changes nothing", swapped.props?.Label === "Title" && swapped.props["Label#2:0"] === "Caption");
     // the variant axis is the one with no id: it keeps the name wherever it stands
     const mixed = await api.serialize({ ...inst, id: "ev:9", children: [], componentProperties: { "State#4:0": { type: "TEXT", value: "a" }, State: { type: "VARIANT", value: "On" } } }, 0, false);
     ok("a variant axis keeps the plain name", mixed.props?.State === "On" && mixed.props["State#4:0"] === "a");
@@ -109,7 +123,7 @@ export const cases: Case[] = [{
   async run() {
     const { api } = world();
     const s = await api.serialize(frame("ev:19", { strokes: [solid(1, 0, 0), gradient], strokeWeight: 1.3333333730697632, dashPattern: [2.0000001, 4] }), 0, false);
-    ok(`a mixed stroke lists its solid in colors and the rest in paints (${JSON.stringify(s.strokes)})`, s.strokes?.colors?.join() === "#ff0000" && s.strokes.paints?.map((p) => p.type).join() === "gradient");
+    ok(`a mixed stroke lists its solid in colors and the rest in paints (${JSON.stringify(s.strokes)})`, s.strokes?.colors?.join() === "#ff0000" && s.strokes.paints?.map((p) => p.type).join() === "gradient" && s.strokes.order?.join() === "color,paint");
     ok("weight and dash are rounded", s.strokes?.weight === 1.33 && s.strokes.dash?.join() === "2,4");
     const none = await api.serialize(frame("ev:20", { strokes: [solid(1, 0, 0)], strokeWeight: 0 }), 0, false);
     ok("a stroke of no width is no stroke", none.strokes === undefined);
@@ -126,6 +140,9 @@ export const cases: Case[] = [{
     ok(`not a hidden one (${JSON.stringify(n.tokens)})`, n.tokens?.fills === "blue/600");
     const off = await api.serialize(frame("ev:23", { fills: [bound("v_primary", false)], boundVariables: { fills: [alias("v_primary")] } }), 0, false);
     ok("…and none when every paint is hidden", off.tokens === undefined);
+    const stops: FakeNode = { ...gradient, gradientStops: [{ position: 0, color: { r: 1, g: 0, b: 0, a: 1 }, boundVariables: { color: alias("v_blue600") } }] };
+    const grad = await api.serialize(frame("ev:35", { fills: [bound("v_primary", false), stops], ...both }), 0, false);
+    ok("a visible gradient's stop keeps its name", grad.tokens?.fills === "blue/600");
     const all = await api.serialize(frame("ev:24", { fills: [bound("v_primary", true), bound("v_blue600", true)], ...both }), 0, false);
     ok("with nothing hidden it is as before", JSON.stringify(all.tokens?.fills) === '["color/primary","blue/600"]');
   },
