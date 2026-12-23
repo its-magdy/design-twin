@@ -56,7 +56,15 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<str
   const fills = (): void => { if (n.type === "TEXT") out.fills = runsMean(readText(n), "fills"); else if ("fills" in n) out.fills = styled(n, "fills", "fillStyleId"); };
   const strokes = (): void => { if ("strokes" in n) out.strokes = styled(n, "strokes", "strokeStyleId"); add(STROKES); };
   const effects = (): void => { if ("effects" in n) out.effects = styled(n, "effects", "effectStyleId"); };
-  const font = (): void => { if (n.type === "TEXT") out.font = runsMean(readText(n), "font"); };
+  // (With what a text style sets on the node as a whole.)
+  const font = (): void => { if (n.type === "TEXT") out.font = [runsMean(readText(n), "font"), n.leadingTrim, n.hangingPunctuation, n.hangingList]; };
+  const size = (): void => {
+    const w = watch(n);
+    addSize(w, n);
+    out.size = (["width", "height"] as const).map((a) => { const x = w.was(a) as { size: number; sizing: unknown; bound: string | null; follows: boolean }; return x.follows ? [x.sizing] : [x.sizing, x.bound !== null ? x.bound : Math.round(x.size * 1000) / 1000]; });
+    // A text's box says how it follows the words too.
+    if (n.type === "TEXT") add(["textAutoResize"]);
+  };
   for (const k of Object.keys(set)) {
     if (set[k] === undefined) continue;
     const known = FIELDS[k];
@@ -65,16 +73,13 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<str
       if (n.type !== "TEXT") continue;
       out.characters = n.characters;
       // New words take the first character's formatting: a text of several formattings loses them.
-      if (k === "runs" || readText(n).runs.length > 1) { font(); fills(); }
+      if (k === "runs" || readText(n).runs.length > 1) { font(); fills(); out.lists = runsMean(readText(n), "lists"); }
     } else if (k === "font") { font(); if (n.type === "TEXT") add(["textAlignHorizontal", "textAlignVertical"]); }
     else if (k === "fills") fills();
     else if (k === "strokes") strokes();
     else if (k === "effects") effects();
-    else if (k === "box" || k === "widthMode" || k === "heightMode") {
-      const w = watch(n);
-      addSize(w, n);
-      out.size = (["width", "height"] as const).map((a) => { const x = w.was(a) as { size: number; sizing: unknown; bound: string | null; follows: boolean }; return x.follows ? [x.sizing] : [x.sizing, x.bound !== null ? x.bound : Math.round(x.size * 1000) / 1000]; });
-    } else if (k === "props" && n.type === "INSTANCE" && isObj(set.props)) {
+    else if (k === "box" || k === "widthMode" || k === "heightMode") size();
+    else if (k === "props" && n.type === "INSTANCE" && isObj(set.props)) {
       // Figma throws on them when the component set has errors: the op says so when it runs, and the rest still counts.
       let now: ComponentProperties;
       try { now = n.componentProperties; } catch { out.props = "unreadable"; continue; }
@@ -86,7 +91,7 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<str
       if (s.stroke !== undefined) strokes();
       if (s.effect !== undefined) effects();
     } else if (k === "tokens" && isObj(set.tokens)) {
-      for (const f of Object.keys(set.tokens)) if (f === "fills") fills(); else if (f === "strokes") strokes(); else add([f]);
+      for (const f of Object.keys(set.tokens)) if (f === "fills") fills(); else if (f === "strokes") strokes(); else if (f === "width" || f === "height") size(); else add([f]);
     }
   }
   return out;
@@ -192,7 +197,7 @@ function whole(n: BaseNode): Record<string, unknown> {
   const all: Record<string, unknown> = {};
   for (const x of ownLayers(n)) {
     // (Its parent first: card-guard.ts nameOf reads it.)
-    const out: unknown[] = [x.parent && x !== n ? x.parent.id : null];
+    const out: unknown[] = [x.parent && x !== n ? x.parent.id : null, x.type];
     all[x.id] = out;
     if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
     if (x.type === "INSTANCE") {
@@ -229,9 +234,12 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     if (inDocument(n)) put(op, key, label(n), value, n, ids);
     else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
   };
+  /** Where a layer is, for one that moves or goes: put somewhere else since, or into a main component, the card no longer
+   *  says what the op does. */
+  const where = (n: SceneNode): Record<string, unknown> => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: place(n, figma.root) });
   const mains: Array<Promise<void>> = [];
   const going = (op: number, n: BaseNode, key = n.id): void => {
-    layer(op, n, () => whole(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+    layer(op, n, () => ({ ...(n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n)), ...whole(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
     const e = out.get(op + ":" + key);
     if (!e || !inDocument(n)) return;
     const read = (): Promise<Reading> => mainsBelow(n);
@@ -251,7 +259,7 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     const proto = t.protos.get(i);
     if (proto) layer(i, proto.node, () => (proto.kind === "reactions" ? { main: main(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) }));
     const move = t.moves.get(i);
-    if (move) layer(i, move.node, () => ({ parent: move.node.parent ? move.node.parent.id : null, main: main(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
+    if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null, order: move.node.parent === move.parent && "children" in move.parent ? move.parent.children.map((c) => c.id) : null }));
     const v = t.variables.get(i);
     if (v) put(i, v.variable.id, "'" + v.variable.name + "'", () => ({ values: v.modes.map((m) => v.variable.valuesByMode[m.modeId]) }), v.variable);
     const st = t.styles.get(i);
@@ -269,6 +277,16 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
         const direct: Record<string, unknown> = {};
         for (const e of x.extras) direct[e] = true;
         layer(i, x.ref, () => under(x.ref, { ...(x.set || {}), ...direct, ...(x.font ? { font: true } : {}) }));
+      }
+      // A component: its property definitions, brought to the spec whole (its variants' are their names), the wiring this
+      // changes, and a set's size, which new variants grow.
+      if (u.component) {
+        const owner = u.component.defs.owner;
+        layer(i, owner, () => {
+          const defs = owner.componentPropertyDefinitions;
+          return { definitions: Object.keys(defs).map((k) => { const d = defs[k]; return d && d.type !== "VARIANT" ? [k, d.type, d.defaultValue, d.preferredValues || null] : null; }).filter((d) => d !== null), ...(owner.type === "COMPONENT_SET" && u.plan.builds.length ? under(owner, { box: true }) : {}) };
+        }, "defs");
+        for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ wiring: getF(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
       }
       for (const n of removalsOf(u)) going(i, n, "gone " + n.id);
       for (const o of u.plan.orders) layer(i, o.parent, () => ({ order: "children" in o.parent ? o.parent.children.map((c) => c.id) : [] }), "order " + o.parent.id);

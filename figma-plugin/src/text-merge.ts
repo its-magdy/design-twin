@@ -20,6 +20,8 @@ const DECORATION = ["textDecoration", "textDecorationStyle", "textDecorationOffs
 const FILL: Group = { key: "fills", label: "colour", fields: ["fills", "fillStyleId"] };
 const LIST: Group = { key: "list", label: "list settings", fields: ["listOptions", "indentation"] };
 const WRAP: Group = { key: "wrap", label: "text wrapping", fields: ["textWrapStyle"] };
+/** A text's lists, nesting and wrapping, as one. */
+const LISTS: Group = { key: "lists", label: "", fields: [...LIST.fields, ...WRAP.fields] };
 /** A text style sets the font, the decoration and the link together, so with one they are one part. */
 const STYLED: readonly Group[] = [{ key: "font", label: "font", fields: [...FONT, ...DECORATION, "hyperlink"] }, FILL, LIST, WRAP];
 const PLAIN: readonly Group[] = [{ key: "font", label: "font", fields: FONT }, { key: "decoration", label: "decoration", fields: DECORATION }, { key: "link", label: "link", fields: ["hyperlink"] }, FILL, LIST, WRAP];
@@ -50,8 +52,8 @@ function view(g: Group, r: Run): string {
 
 /** What a text's runs mean under its font fields or its colour, run by run, as one comparable value: with their places and
  *  words only when there are several (one run is the whole text, however long). */
-export function runsMean(t: TextNow, what: "font" | "fills"): string {
-  const g = what === "fills" ? FILL : STYLED[0] as Group;
+export function runsMean(t: TextNow, what: "font" | "fills" | "lists"): string {
+  const g = what === "fills" ? FILL : what === "lists" ? LISTS : STYLED[0] as Group;
   const out: Array<[number, string]> = [];
   for (const r of t.runs) { const v = view(g, r), last = out[out.length - 1]; if (last && last[1] === v) last[0] = r.end; else out.push([r.end, v]); }
   return out.length > 1 ? canonical([t.chars, out]) : canonical(out.map((x) => x[1]));

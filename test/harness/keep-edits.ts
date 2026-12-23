@@ -1004,4 +1004,62 @@ export const cases: Case[] = [{
       ok(`[GUARD] 60 such frames: ${runs} runs (${String(r.error)})`, r.ok && runs === 2 && kids(named(w, "K")).length === 1);
     }
   },
+}, {
+  name: "Apply: whatever a write overwrites or removes is compared: where a layer is, lists, a component's properties and wiring (#285)",
+  async run() {
+    type Setup = { ops: WriteOp[]; edit: () => void; kept: () => boolean };
+    const component = (label: string, more: Spec = {}): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", props: { Label: { type: "TEXT", default: label }, ...more }, children: [{ name: "L", text: label, propRefs: { characters: "Label" } }] } });
+    const defs = (n: FakeNode): Record<string, { type: string; defaultValue: unknown }> => n.componentPropertyDefinitions as Record<string, { type: string; defaultValue: unknown }>;
+    const cases: Record<string, (w: World) => Promise<Setup>> = {
+      "a frame to be deleted moved into a main component": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "Old" } }, { op: "createTree", tree: { type: "COMPONENT", name: "Tile", children: [{ name: "A" }] } }]);
+        const old = named(w, "Old");
+        return { ops: [{ op: "delete", nodeId: String(old.id) }], edit: () => { call(named(w, "Tile"), "appendChild", old); }, kept: () => old.removed !== true };
+      },
+      "a frame to be deleted dragged along the canvas": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "Old" } }]);
+        const old = named(w, "Old");
+        return { ops: [{ op: "delete", nodeId: String(old.id) }], edit: () => { old.x = Number(old.x) + 240; }, kept: () => old.removed !== true };
+      },
+      "a list made of a text whose runs are set": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "One two", name: "T" }] } }]);
+        const t = named(w, "T");
+        return { ops: [{ op: "patch", nodeId: String(t.id), set: { runs: [{ text: "One two" }] } }], edit: () => { call(t, "setRangeListOptions", 0, 7, { type: "UNORDERED" }); }, kept: () => JSON.stringify(t.listOptions).includes("UNORDERED") };
+      },
+      "a list made of a text in a frame to be deleted": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "Old", children: [{ text: "One two", name: "T" }] } }]);
+        const t = named(w, "T");
+        return { ops: [{ op: "delete", nodeId: String(named(w, "Old").id) }], edit: () => { call(t, "setRangeListOptions", 0, 7, { type: "UNORDERED" }); }, kept: () => t.removed !== true };
+      },
+      "a property's default changed on a component sent again": async (w) => {
+        await send(w, [component("Initial")]);
+        const c = named(w, "Pill"), key = Object.keys(defs(c))[0] ?? "";
+        return { ops: [component("Proposed")], edit: () => { call(c, "editComponentProperty", key, { defaultValue: "Designer" }); }, kept: () => defs(c)[key]?.defaultValue === "Designer" };
+      },
+      "a property added by hand to a component sent again": async (w) => {
+        await send(w, [component("Initial")]);
+        const c = named(w, "Pill");
+        return { ops: [component("Proposed")], edit: () => { call(c, "addComponentProperty", "Mine", "BOOLEAN", true); }, kept: () => Object.keys(defs(c)).some((k) => k.startsWith("Mine")) };
+      },
+      "a layer to be moved put somewhere else first": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "S", children: [{ name: "X", x: 5, y: 5 }] } }, { op: "createTree", tree: { name: "Dest" } }]);
+        const x = named(w, "X");
+        return { ops: [{ op: "move", nodeId: String(x.id), parentId: String(named(w, "Dest").id) }], edit: () => { x.x = 90; }, kept: () => x.x === 90 && isObj(x.parent) && x.parent.name === "S" };
+      },
+    };
+    for (const [what, make] of Object.entries(cases)) for (const edited of [true, false]) {
+      const w = await reviewed({ rich: true });
+      const c = await make(w);
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card, from } = await carded(w, c.ops);
+      if (edited) c.edit();
+      await press(w, card, "apply");
+      const cards = w.posted.slice(from).filter((m) => m.type === "review").length;
+      if (!edited) { const r = await reply; ok(`[COMPARE] ${what}: with no edit it applies at once (${String(r.error)})`, r.ok && cards === 1); continue; }
+      ok(`[COMPARE] ${what}: kept, the card shown anew (${String(stateOf(w)?.note)})`, c.kept() && cards === 2 && stateOf(w)?.state === "waiting");
+      if (what.includes("main component")) { const l = [...w.posted].reverse().find((m) => m.type === "review")?.lines?.[0]; ok(`[COMPARE] …and it says a main component changes (${l ? lineText({ ...l, ops: [] }) : "none"})`, !!l && /[Mm]ain component 'Tile'/.test(lineText({ ...l, ops: [] }))); }
+      await press(w, card, "reject");
+      await reply;
+    }
+  },
 }];

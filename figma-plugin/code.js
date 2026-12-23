@@ -10877,6 +10877,7 @@
   var FILL2 = { key: "fills", label: "colour", fields: ["fills", "fillStyleId"] };
   var LIST = { key: "list", label: "list settings", fields: ["listOptions", "indentation"] };
   var WRAP = { key: "wrap", label: "text wrapping", fields: ["textWrapStyle"] };
+  var LISTS = { key: "lists", label: "", fields: [...LIST.fields, ...WRAP.fields] };
   var STYLED = [{ key: "font", label: "font", fields: [...FONT, ...DECORATION2, "hyperlink"] }, FILL2, LIST, WRAP];
   var PLAIN = [{ key: "font", label: "font", fields: FONT }, { key: "decoration", label: "decoration", fields: DECORATION2 }, { key: "link", label: "link", fields: ["hyperlink"] }, FILL2, LIST, WRAP];
   var DECIDES = { fontSize: "fontSize", letterSpacing: "letterSpacing", lineHeight: "lineHeight", paragraphSpacing: "paragraphSpacing", paragraphIndent: "paragraphIndent" };
@@ -10903,7 +10904,7 @@
     return canonical3(out);
   }
   function runsMean(t, what) {
-    const g = what === "fills" ? FILL2 : STYLED[0];
+    const g = what === "fills" ? FILL2 : what === "lists" ? LISTS : STYLED[0];
     const out = [];
     for (const r of t.runs) {
       const v = view(g, r), last3 = out[out.length - 1];
@@ -16150,7 +16151,9 @@
             root.layoutSizingVertical = sizing2.v;
           }
         } });
+        stillAsShown(root);
         arrangeVariants(root, t.spec, built.filter((n) => n.type === "COMPONENT" && n.parent === root));
+        asLeft(root);
       }
       stillAsShown(root);
       const synced = syncComponent(u.component.defs, unwired, made2.pairs, consent2, changes);
@@ -19107,7 +19110,16 @@
       if ("effects" in n) out.effects = styled(n, "effects", "effectStyleId");
     };
     const font = () => {
-      if (n.type === "TEXT") out.font = runsMean(readText(n), "font");
+      if (n.type === "TEXT") out.font = [runsMean(readText(n), "font"), n.leadingTrim, n.hangingPunctuation, n.hangingList];
+    };
+    const size2 = () => {
+      const w = watch(n);
+      addSize(w, n);
+      out.size = ["width", "height"].map((a) => {
+        const x = w.was(a);
+        return x.follows ? [x.sizing] : [x.sizing, x.bound !== null ? x.bound : Math.round(x.size * 1e3) / 1e3];
+      });
+      if (n.type === "TEXT") add(["textAutoResize"]);
     };
     for (const k of Object.keys(set)) {
       if (set[k] === void 0) continue;
@@ -19119,6 +19131,7 @@
         if (k === "runs" || readText(n).runs.length > 1) {
           font();
           fills();
+          out.lists = runsMean(readText(n), "lists");
         }
       } else if (k === "font") {
         font();
@@ -19126,14 +19139,8 @@
       } else if (k === "fills") fills();
       else if (k === "strokes") strokes();
       else if (k === "effects") effects();
-      else if (k === "box" || k === "widthMode" || k === "heightMode") {
-        const w = watch(n);
-        addSize(w, n);
-        out.size = ["width", "height"].map((a) => {
-          const x = w.was(a);
-          return x.follows ? [x.sizing] : [x.sizing, x.bound !== null ? x.bound : Math.round(x.size * 1e3) / 1e3];
-        });
-      } else if (k === "props" && n.type === "INSTANCE" && isObj15(set.props)) {
+      else if (k === "box" || k === "widthMode" || k === "heightMode") size2();
+      else if (k === "props" && n.type === "INSTANCE" && isObj15(set.props)) {
         let now;
         try {
           now = n.componentProperties;
@@ -19155,6 +19162,7 @@
       } else if (k === "tokens" && isObj15(set.tokens)) {
         for (const f of Object.keys(set.tokens)) if (f === "fills") fills();
         else if (f === "strokes") strokes();
+        else if (f === "width" || f === "height") size2();
         else add([f]);
       }
     }
@@ -19277,7 +19285,7 @@
   function whole2(n) {
     const all = {};
     for (const x of ownLayers(n)) {
-      const out = [x.parent && x !== n ? x.parent.id : null];
+      const out = [x.parent && x !== n ? x.parent.id : null, x.type];
       all[x.id] = out;
       if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
       if (x.type === "INSTANCE") {
@@ -19330,9 +19338,10 @@
       if (inDocument(n)) put2(op, key, label7(n), value, n, ids);
       else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
     };
+    const where = (n) => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: place2(n, figma.root) });
     const mains = [];
     const going = (op, n, key = n.id) => {
-      layer(op, n, () => whole2(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+      layer(op, n, () => ({ ...n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n), ...whole2(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
       const e = out.get(op + ":" + key);
       if (!e || !inDocument(n)) return;
       const read2 = () => mainsBelow(n);
@@ -19354,7 +19363,7 @@
       const proto = t.protos.get(i);
       if (proto) layer(i, proto.node, () => proto.kind === "reactions" ? { main: main(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) });
       const move = t.moves.get(i);
-      if (move) layer(i, move.node, () => ({ parent: move.node.parent ? move.node.parent.id : null, main: main(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
+      if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null, order: move.node.parent === move.parent && "children" in move.parent ? move.parent.children.map((c) => c.id) : null }));
       const v = t.variables.get(i);
       if (v) put2(i, v.variable.id, "'" + v.variable.name + "'", () => ({ values: v.modes.map((m) => v.variable.valuesByMode[m.modeId]) }), v.variable);
       const st = t.styles.get(i);
@@ -19378,6 +19387,17 @@
           const direct = {};
           for (const e of x.extras) direct[e] = true;
           layer(i, x.ref, () => under2(x.ref, { ...x.set || {}, ...direct, ...x.font ? { font: true } : {} }));
+        }
+        if (u.component) {
+          const owner = u.component.defs.owner;
+          layer(i, owner, () => {
+            const defs = owner.componentPropertyDefinitions;
+            return { definitions: Object.keys(defs).map((k) => {
+              const d = defs[k];
+              return d && d.type !== "VARIANT" ? [k, d.type, d.defaultValue, d.preferredValues || null] : null;
+            }).filter((d) => d !== null), ...owner.type === "COMPONENT_SET" && u.plan.builds.length ? under2(owner, { box: true }) : {} };
+          }, "defs");
+          for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ wiring: getF6(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
         }
         for (const n of removalsOf(u)) going(i, n, "gone " + n.id);
         for (const o of u.plan.orders) layer(i, o.parent, () => ({ order: "children" in o.parent ? o.parent.children.map((c) => c.id) : [] }), "order " + o.parent.id);

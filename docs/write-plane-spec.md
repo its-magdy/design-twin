@@ -459,7 +459,8 @@ screens.
       the spec as sent). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
       and the batch is refused when their token is not the one the card was built from.
     - **At Apply, compared again** (#285, `figma-plugin/src/review-compare.ts`). What the batch would overwrite or remove is
-      read as the card goes up (only the fields each op sets, whole: not the card's shortened words), and again in the
+      read as the card goes up (only the fields each op sets, whole: not the card's shortened words; for a layer that
+      moves or goes, where it is too; for a component, its property definitions), and again in the
       approved run, after it resolved and once more after images and imports, before the first layer changes. Each op then
       checks its own layers in the same turn as its first change to them (`card-guard.ts`), since the designer can type
       while a font loads; what the batch's earlier ops did to a layer is expected. Other by then, nothing runs (or what

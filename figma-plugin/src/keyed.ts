@@ -772,7 +772,9 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
         if (root.width !== size.w || root.height !== size.h) root.resize(size.w, size.h);
         if (sizing) { root.layoutSizingHorizontal = sizing.h; root.layoutSizingVertical = sizing.v; }
       } });
+      stillAsShown(root);
       arrangeVariants(root, t.spec, built.filter((n): n is ComponentNode => n.type === "COMPONENT" && n.parent === root));
+      asLeft(root);
     }
     // A definition's new default is every wired layer's, those about to go included.
     stillAsShown(root);
