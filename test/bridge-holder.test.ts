@@ -108,9 +108,9 @@ function daemonSide({ live = false, assert = null, serveMs = 0, serveFails = nul
   return { side, served, keyedOn, connects: () => connects, setLive(v: boolean) { live = v; } };
 }
 
-function holder(lifetime: Lifetime, b: ReturnType<typeof bridges>, d: ReturnType<typeof daemonSide>, settings: BridgeSettings = SETTINGS) {
+function holder(lifetime: Lifetime, b: ReturnType<typeof bridges>, d: ReturnType<typeof daemonSide>, settings: BridgeSettings = SETTINGS, tokenRecheckMs = 60000) {
   const logs: string[] = [];
-  const h = bridgeHolder(lifetime, { settings, createBridge: b.factory, daemon: (s) => { d.keyedOn.push(s); return d.side; }, log: (m) => logs.push(m) });
+  const h = bridgeHolder(lifetime, { settings, createBridge: b.factory, daemon: (s) => { d.keyedOn.push(s); return d.side; }, log: (m) => logs.push(m), tokenRecheckMs });
   let why: string | null = null;
   void h.released.then((w) => { why = w; });
   return { h, logs, released: () => why };
@@ -323,13 +323,179 @@ console.log("\nsession:");
   await settled();
   await h.upstream();
   const rebind = b.given[1];
-  check("…and a rebind is given it as saved: never minted again or written over the rotated file",
-    b.given.length === 2 && rebind?.token.ok === true && rebind.token.resolved.token === "minted" &&
+  check("…and a rebind is given the ROTATED token, never the one this process started with, and leaves the file alone",
+    b.given.length === 2 && rebind?.token.ok === true && rebind.token.resolved.token === "rotated" &&
     fs.readFileSync(path.join(configDir, "bridge-token"), "utf8").trim() === "rotated");
   check("…and the token is printed once, on the commit that minted it — not again on the rebind",
     logs.filter((l) => l.includes("minted")).length === 1 && logs.some((l) => /saved to .*won't be asked to paste it again/.test(l)));
   h.release();
   fs.rmSync(path.join(configDir, "bridge-token"), { force: true });
+}
+
+// ---- the saved token rotated or forgotten while the session runs. `saved` is the file `dtwin token rotate` replaces
+// and `dtwin token forget` deletes; fromFile() is what a process that started with a saved token has.
+const saved = path.join(configDir, "bridge-token");
+const save = (t: string): void => fs.writeFileSync(saved, t + "\n");
+const forget = (): void => fs.rmSync(saved, { force: true });
+const savedNow = (): string | null => { try { return fs.readFileSync(saved, "utf8").trim(); } catch { return null; } };
+const fromFile = (token: string): BridgeSettings => { save(token); return { ...SETTINGS, token: { ok: true, resolved: { token, source: "file", path: saved, created: false } } }; };
+const tokenOf = (s: BridgeSettings | undefined): string | null => (s?.token.ok ? s.token.resolved.token : null);
+const waitFor = async (cond: () => boolean): Promise<boolean> => { for (let i = 0; i < 400 && !cond(); i++) await sleep(5); return cond(); };
+
+for (const published of [true, false]) {
+  // Own bridge, rotated. Unpublished: the rotating command has no socket to stop it through.
+  const how = published ? "shared" : "not shared";
+  const b = bridges();
+  const d = daemonSide(published ? {} : { serveFails: "the socket is held" });
+  const { h, logs, released } = holder("session", b, d, fromFile("old"), 10);
+  await h.upstream();
+  await settled();
+  await sleep(40);
+  check(`own bridge (${how}), the saved token unchanged → kept`, b.made.length === 1 && b.made[0]?.closes === 0);
+  save("new");
+  check(`own bridge (${how}), rotated with no call made → it is closed, and every plugin on it with it; the session lives on`,
+    await waitFor(() => b.made[0]?.closes === 1) && h.held().kind === "none" && released() === null &&
+    d.served.every((s) => s.shutdowns === 1) && logs.some((l) => l.includes("replaced or deleted")));
+  await h.upstream();
+  check("…and the next call binds with the new token", b.given.length === 2 && tokenOf(b.given[1]) === "new" && savedNow() === "new");
+  h.release();
+  forget();
+}
+{
+  const b = bridges();
+  const { h } = holder("session", b, daemonSide(), fromFile("old"));
+  await h.upstream();
+  await settled();
+  save("new");
+  const up = await h.upstream();
+  check("own bridge, rotated just before a call → that call already runs on a new bridge with the new token",
+    up.kind === "own" && b.made[0]?.closes === 1 && b.made.length === 2 && tokenOf(b.given[1]) === "new" && b.made[1]?.closes === 0);
+  h.release();
+  forget();
+}
+{
+  // Forgotten: no old token, no mint, no file written — an error that says what to do, until a token is saved again.
+  const b = bridges();
+  const { h, released } = holder("session", b, daemonSide(), fromFile("old"), 10);
+  await h.upstream();
+  await settled();
+  forget();
+  check("own bridge, forgotten → it is closed", await waitFor(() => b.made[0]?.closes === 1));
+  const err = await errOf(h.upstream());
+  const err2 = await errOf(h.upstream());
+  check("…the next calls are refused, naming `dtwin token rotate`; nothing is bound, minted or saved, and the session lives on",
+    err !== null && /was deleted/.test(err) && err.includes("dtwin token rotate") && err2 === err && b.made.length === 1 && savedNow() === null && released() === null);
+  save("new");
+  await h.upstream();
+  check("…and once a token is saved again, the next call binds with it", b.made.length === 2 && tokenOf(b.given[1]) === "new");
+  h.release();
+  forget();
+}
+{
+  // Through another process's daemon, then that daemon goes (what a rotation does to it).
+  const b = bridges();
+  const d = daemonSide({ live: true });
+  const { h } = holder("session", b, d, fromFile("old"));
+  await h.upstream();
+  save("new");
+  const via = await h.upstream();
+  check("shared daemon, rotated → the daemon is looked up under the new token",
+    via.kind === "daemon" && tokenOf(d.keyedOn[0]) === "old" && tokenOf(d.keyedOn[d.keyedOn.length - 1]) === "new");
+  d.setLive(false);
+  await h.upstream();
+  check("…and when it has gone, the session takes the bridge over with the new token", b.made.length === 1 && tokenOf(b.given[0]) === "new");
+  h.release();
+  forget();
+}
+{
+  const b = bridges();
+  const d = daemonSide({ live: true });
+  const { h } = holder("session", b, d, fromFile("old"));
+  await h.upstream();
+  forget();
+  d.setLive(false);
+  const err = await errOf(h.upstream());
+  check("shared daemon, forgotten and gone → refused: no lookup or bind under the old token, nothing minted",
+    err !== null && /was deleted/.test(err) && b.made.length === 0 && tokenOf(d.keyedOn[d.keyedOn.length - 1]) === null && savedNow() === null);
+  h.release();
+}
+{
+  // Rotated while the lookup was under way: looked up again, then bound, both under the new token.
+  const b = bridges();
+  const d = daemonSide();
+  const connect = d.side.connect.bind(d.side);
+  let first = true;
+  d.side.connect = () => { if (first) { first = false; save("new"); } return connect(); };
+  const { h } = holder("session", b, d, fromFile("old"));
+  await h.upstream();
+  check("rotated during the daemon lookup → looked up again and bound under the new token",
+    d.connects() === 2 && tokenOf(b.given[0]) === "new");
+  h.release();
+  forget();
+}
+{
+  // Started with nothing saved, through a daemon; someone else then saves a token. The first bind uses it.
+  const b = bridges();
+  const d = daemonSide({ live: true });
+  const { h, logs } = holder("session", b, d, { ...SETTINGS, token: { ok: true, resolved: { token: "minted", source: "ephemeral", path: null, created: false } } });
+  await h.upstream();
+  save("theirs");
+  d.setLive(false);
+  await h.upstream();
+  check("started with no saved token, one saved since → the first bind uses it and never writes a minted one over it",
+    tokenOf(b.given[0]) === "theirs" && savedNow() === "theirs" && !logs.some((l) => l.includes("minted")));
+  h.release();
+  forget();
+}
+{
+  // FIGMA_BRIDGE_TOKEN: the saved file says nothing about it.
+  const b = bridges();
+  const { h } = holder("session", b, daemonSide(), SETTINGS, 10);
+  save("old");
+  await h.upstream();
+  await settled();
+  save("new");
+  await sleep(40);
+  await h.upstream();
+  forget();
+  await sleep(40);
+  await h.upstream();
+  check("a token from FIGMA_BRIDGE_TOKEN: rotating or forgetting the saved one changes nothing", b.made.length === 1 && b.made[0]?.closes === 0 && tokenOf(b.given[0]) === "t");
+  h.release();
+}
+{
+  // The client has gone and others are still served: a rotation ends that too.
+  const b = bridges();
+  const d = daemonSide();
+  const { h, released } = holder("session", b, d, fromFile("old"), 10);
+  await h.upstream();
+  await settled();
+  const s = d.served[0];
+  if (s) s.activity = { frames: 1, inFlight: 0, idleForMs: 0 };
+  h.clientLeft("stdin closed");
+  save("new");
+  check("serving others after its client left, rotated → closed and released", await waitFor(() => released() !== null) && b.made[0]?.closes === 1);
+  forget();
+}
+{
+  const b = bridges();
+  const d = daemonSide();
+  const { h, released } = holder("serve", b, d, fromFile("old"), 10);
+  await h.upstream();
+  save("new");
+  check("`dtwin serve`, rotated without being stopped → it shuts down, saying how to start it again",
+    await waitFor(() => released() !== null) && b.made[0]?.closes === 1 && d.served[0]?.shutdowns === 1 && released()?.includes("dtwin serve") === true);
+  forget();
+}
+{
+  const b = bridges();
+  const { h } = holder("one-shot", b, daemonSide(), fromFile("old"), 10);
+  await h.upstream();
+  save("new");
+  await sleep(40);
+  check("a one-shot command under way when the token is rotated finishes on its own bridge", b.made[0]?.closes === 0);
+  h.release();
+  forget();
 }
 
 {

@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { check, report } from "./assert.ts";
 import { bunSync } from "./children.ts";
 import {
-  commitToken, daemonAddressOf, daemonTokenOf, humanMs, idleMsFromEnv, readSettings, tokenOverridden, tokenSetting,
+  commitToken, daemonAddressOf, daemonTokenOf, humanMs, idleMsFromEnv, readSettings, refreshToken, SavedTokenError, tokenOverridden, tokenRevoked, tokenSetting,
 } from "../bridge/src/settings.ts";
 import { fingerprint } from "../bridge/src/token-store.ts";
 import { pipeName } from "../bridge/src/daemon-auth.ts";
@@ -118,6 +118,43 @@ console.log("\ncommitting the token on first use:");
   const badCommit = bad.ok ? commitToken(bad.settings) : null;
   check("a resolution that failed commits nothing: no file, no notice, the failure kept for the bridge to report",
     badCommit !== null && !badCommit.minted && badCommit.notice.length === 0 && !badCommit.settings.token.ok && !fs.existsSync(saved));
+}
+
+console.log("\nthe saved token read again:");
+{
+  const file = path.join(dir, "bridge-token");
+  const read = () => { const r = readSettings({ env: {} }); if (!r.ok) throw new Error("readSettings"); return r.settings; };
+  const token = (s: ReturnType<typeof read>) => (s.token.ok ? s.token.resolved.token : null);
+  const none = read();
+  check("nothing saved, still nothing → the same settings, and nothing written", refreshToken(none) === none && !fs.existsSync(file));
+  fs.writeFileSync(file, "one\n");
+  check("nothing saved then, a token since → that token, as the saved file's", token(refreshToken(none)) === "one" && daemonTokenOf(refreshToken(none).token) === "one");
+  const one = read();
+  check("unchanged → the same settings object, not revoked", refreshToken(one) === one && !tokenRevoked(one));
+  fs.writeFileSync(file, "two\n");
+  check("rotated → the new token; the old one is revoked", token(refreshToken(one)) === "two" && tokenRevoked(one));
+  fs.rmSync(file);
+  const gone = refreshToken(one);
+  check("deleted → a failure (no token, no daemon key), revoked, and nothing minted",
+    !gone.token.ok && gone.token.error instanceof SavedTokenError && gone.token.error.reason === "deleted" && daemonTokenOf(gone.token) === null && tokenRevoked(one) && !fs.existsSync(file));
+  check("…still deleted → the same settings", refreshToken(gone) === gone);
+  fs.mkdirSync(file); // there, but not readable as a file
+  const unread = refreshToken(one);
+  check("there but unreadable → a failure too (a bind is refused), but no proof of a rotation: a live bridge is kept",
+    !unread.token.ok && unread.token.error instanceof SavedTokenError && unread.token.error.reason === "unreadable" && !tokenRevoked(one));
+  fs.rmdirSync(file);
+  fs.writeFileSync(file, "three\n");
+  check("saved again after a deletion → that token", token(refreshToken(gone)) === "three");
+  const other = path.join(dir, "other-token");
+  fs.writeFileSync(other, "mine\n");
+  const viaFile = readSettings({ env: {}, tokenFile: other });
+  process.env.FIGMA_BRIDGE_TOKEN = "env-tok";
+  const viaEnv = readSettings({ env: {} });
+  delete process.env.FIGMA_BRIDGE_TOKEN;
+  const bad = readSettings({ env: {}, tokenFile: path.join(dir, "nope") });
+  check("FIGMA_BRIDGE_TOKEN, a token file and one that failed to resolve stay as given",
+    [viaFile, viaEnv, bad].every((r) => r.ok && refreshToken(r.settings) === r.settings && !tokenRevoked(r.settings)));
+  fs.rmSync(file);
 }
 
 console.log("\nlimits:");

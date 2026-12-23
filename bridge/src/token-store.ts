@@ -107,6 +107,22 @@ export function readFrom(file: string): string | null {
   }
 }
 
+/** The saved token file as it is right now: its token, "none" (missing or empty), or that it is there but could not be
+ *  read. readFrom() folds the last two together, which is right for picking a source at start; a running bridge
+ *  asking whether ITS token is still the saved one (settings.ts refreshToken) must tell them apart. */
+export type SavedToken = { kind: "token"; token: string } | { kind: "none" } | { kind: "unreadable"; error: unknown };
+
+export function readSaved(file: string = tokenPath()): SavedToken {
+  try {
+    const token = fs.readFileSync(file, "utf8").trim();
+    return token ? { kind: "token", token } : { kind: "none" };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // ENOTDIR: a parent of the file is not a directory, so there is no such file either.
+    return code === "ENOENT" || code === "ENOTDIR" ? { kind: "none" } : { kind: "unreadable", error };
+  }
+}
+
 // Is the file readable by anyone but the owner? POSIX only: on Windows the mode bits are not
 // meaningful (%APPDATA% is already per-user by ACL), so reporting on them would be a warning the
 // user cannot act on.

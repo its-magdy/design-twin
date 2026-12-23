@@ -801,7 +801,7 @@ async function forgetToken(settings: BridgeSettings): Promise<void> {
   await stopDaemonForTokenChange(settings);
   const file = tokenStore.tokenPath();
   const removed = tokenStore.remove(file);
-  console.error("[dtwin] " + (removed ? `deleted ${file}. The next bridge start mints and saves a new token.` : `nothing to delete — no token saved at ${file}.`));
+  console.error("[dtwin] " + (removed ? `deleted ${file}. The next bridge start mints and saves a new token; an MCP server that is already running needs one saved first (\`dtwin token rotate\`).` : `nothing to delete — no token saved at ${file}.`));
 }
 
 // ---- daemon lifecycle commands. Each owns the whole invocation.

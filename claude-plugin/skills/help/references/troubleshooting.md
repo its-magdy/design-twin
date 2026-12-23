@@ -94,7 +94,10 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   the bridge's. Run `dtwin --token-status` (says which source is winning — a saved token *shadowed* by
   a `FIGMA_BRIDGE_TOKEN` export is the usual surprise), then `dtwin --show-token` and re-paste + Save.
   The bridge also logs the mismatch itself, with both fingerprints. Most common cause: someone ran
-  `--rotate-token` and the plugin still has the old one cached in `clientStorage`.
+  `--rotate-token` and the plugin still has the old one cached in `clientStorage`. A running MCP server
+  takes the new token on its next tool call; only one started with `FIGMA_BRIDGE_TOKEN` or a token file needs a restart.
+- **"the saved bridge token was deleted"** → someone ran `dtwin --forget-token` while the MCP server was running. Run
+  `dtwin --rotate-token` to save a new one, paste it into the plugin + Save, and retry. No restart needed.
 - **Changed the port?** The plugin tries `8787`, then `8788`, then `8789` in turn (manifest +
   `ui.html`) — those are the only three it can dial, so `FIGMA_BRIDGE_PORT` must be one of them.
   Usually easier to just free `8787` than to move the server.
