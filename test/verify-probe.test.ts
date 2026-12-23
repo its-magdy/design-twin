@@ -185,6 +185,23 @@ block("null is not measured", () => {
     const rr = compare(pe, measured([probeNode("5:2", { placeholderText: null, placeholderColor: "rgb(160, 160, 160)", tag: "input" })]));
     return !rr.deltas.some((d) => d.field === "placeholder text") && rr.fieldsNotMeasured.some((f) => f.field === "placeholder text");
   });
+  t("placeholderColor: null on a control that never shows one (a date input) is unverifiable, not a delta and not a gap; its text is still compared", () => {
+    const pe = buildExpectation([{ doc: screenExport([{ type: "FRAME", id: "5:1", name: "Start", box: { x: 0, y: 0, w: 400, h: 60 },
+      children: [text("5:2", "Placeholder", "Select date", { ...FONT, color: "#767680" })] }], { screen: "Start" }), label: "Start" }]);
+    const why = 'an <input type="date"> never shows a placeholder';
+    const none = { placeholderText: "Select dat", placeholderColor: null, placeholderSource: "none", tag: "input" };
+    const run = (extra: Parameters<typeof probeNode>[2], styles: Record<string, unknown> = none, e = pe) => compare(e, measured([probeNode("5:2", styles, extra)]));
+    const on = (r: ReturnType<typeof run>, k: "deltas" | "fieldsNotMeasured") => r[k].some((x) => x.field === "placeholder colour");
+    const date = run({ unmeasured: { placeholderColor: why } }), other = run({ unmeasured: { placeholderColor: "no placeholder attribute" } }, { ...none, placeholderSource: undefined });
+    // drawn focused: the focused control's own answer counts (a date input that turns into a text one, and the reverse)
+    const fe = { ...pe, nodes: pe.nodes.map((s) => (s.nodeId === "5:2" ? { ...s, drawnState: "focus" as const } : s)) };
+    const textish = { ...none, placeholderColor: "rgb(255, 0, 0)", placeholderSource: undefined };
+    const toText = run({ unmeasured: { placeholderColor: why }, states: { focus: { styles: { placeholderText: "Select date", placeholderColor: "rgb(255, 0, 0)", tag: "input" } } } }, none, fe);
+    const toDate = run({ states: { focus: { styles: { ...none, placeholderSource: "none" as const }, unmeasured: { placeholderColor: why } } } }, textish, fe);
+    if (!on(toText, "deltas") || on(toDate, "deltas") || on(toDate, "fieldsNotMeasured") || !toDate.unverifiable.some((x) => x.field === "placeholder colour" && x.why.startsWith(why))) return false;
+    return !on(date, "deltas") && !on(date, "fieldsNotMeasured") && date.unverifiable.some((u) => u.field === "placeholder colour" && u.why.startsWith(why) && /by eye/.test(u.why))
+      && date.probe.unknownKeys.length === 0 && date.deltas.some((d) => d.field === "placeholder text") && on(other, "fieldsNotMeasured");
+  });
 });
 
 // ---- measured.notMeasured[].why replaces the generic reason

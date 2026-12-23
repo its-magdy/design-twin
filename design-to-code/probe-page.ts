@@ -757,7 +757,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         case "fill": { const f = fill(); if (f.source) res.fillSource = f.source; put(k, f.v, f.why); break; }
         case "placeholderColor":
           if (!item.isPlaceholder) put(k, null, "not an input placeholder");
-          else if (!el.hasAttribute("placeholder")) put(k, null, `the matched <${tag}> has no placeholder attribute`);
+          // (these inputs have no ::placeholder: its computed colour is the input's own, the colour of a filled-in value)
+          else if (tag === "input" && !/^(text|search|url|tel|email|password|number)$/.test(el.type ?? "text")) {
+            styles.placeholderSource = "none";
+            put(k, null, `an <input type="${el.type ?? ""}"> never shows a placeholder: the hint on screen is the browser's own text or another element's`);
+          } else if (!el.hasAttribute("placeholder")) put(k, null, `the matched <${tag}> has no placeholder attribute`);
           else put(k, rgba(getComputedStyle(el, "::placeholder").getPropertyValue("color")), "no computed ::placeholder colour");
           break;
         case "placeholderText":

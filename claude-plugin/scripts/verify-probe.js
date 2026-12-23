@@ -679,7 +679,10 @@ function measureElements(input) {
         }
         case "placeholderColor":
           if (!item.isPlaceholder) put(k, null, "not an input placeholder");
-          else if (!el.hasAttribute("placeholder")) put(k, null, `the matched <${tag}> has no placeholder attribute`);
+          else if (tag === "input" && !/^(text|search|url|tel|email|password|number)$/.test(el.type ?? "text")) {
+            styles.placeholderSource = "none";
+            put(k, null, `an <input type="${el.type ?? ""}"> never shows a placeholder: the hint on screen is the browser's own text or another element's`);
+          } else if (!el.hasAttribute("placeholder")) put(k, null, `the matched <${tag}> has no placeholder attribute`);
           else put(k, rgba(getComputedStyle(el, "::placeholder").getPropertyValue("color")), "no computed ::placeholder colour");
           break;
         case "placeholderText":
@@ -1876,6 +1879,7 @@ function shapeNode(spec, match, raw, keys) {
     styles.strokeFrom = from;
     if (from !== "border" && (align === "inside" || align === "outside" || align === "center")) styles.strokeAlign = align;
   }
+  if (raw.styles.placeholderSource === "none") styles.placeholderSource = "none";
   const pb = raw.styles.paintedBy;
   if (isPaintedBy(pb)) styles.paintedBy = pb;
   const tt = raw.styles.textTransform;

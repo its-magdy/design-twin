@@ -863,6 +863,8 @@ export interface MeasuredStyles {
   text?: string | null;
   placeholderText?: string | null;
   placeholderColor?: string | null;
+  /** "none": the control never shows a ::placeholder (an <input type="date">), so its placeholderColor is null and unverifiable */
+  placeholderSource?: "none";
   /** computed `text-transform` (inherited) of a TEXT item — optional, not a required style key */
   textTransform?: string | null;
   /** when the element's own background is transparent, the ancestor (or same-box child) that paints it */

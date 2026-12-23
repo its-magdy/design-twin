@@ -406,6 +406,7 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
     if (from !== "border" && (align === "inside" || align === "outside" || align === "center")) styles.strokeAlign = align;
   }
   // optional keys — only when the page read them
+  if (raw.styles.placeholderSource === "none") styles.placeholderSource = "none";
   const pb = raw.styles.paintedBy;
   if (isPaintedBy(pb)) styles.paintedBy = pb;
   const tt = raw.styles.textTransform;

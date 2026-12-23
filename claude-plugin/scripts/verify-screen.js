@@ -5548,6 +5548,8 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   // a TEXT's computed text-transform; who paints a transparent element (optional keys)
   "textTransform",
   "paintedBy",
+  // the control never shows a ::placeholder (an optional key)
+  "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges",
   // free text, never read for a judgement — tolerated on either level
@@ -6465,6 +6467,16 @@ function checkProperties(cx, n) {
         field: s.label,
         expected: want,
         why: `drawn by an <${PIXEL_TAGS.has(n.tagLc) ? n.tagLc : "img"}>: its paint is pixels, not a CSS property \u2014 the SVG's own fill cannot be read from the element's computed style`
+      });
+      continue;
+    }
+    if (p.key === "placeholderColor" && n.got.placeholderSource === "none" && n.got.placeholderColor === null) {
+      cx.unverifiable.push({
+        nodeId: n.spec.nodeId,
+        name: n.spec.name,
+        field: s.label,
+        expected: want,
+        why: `${n.um.placeholderColor ?? "this control never shows a placeholder"} \u2014 check the hint's colour by eye`
       });
       continue;
     }
