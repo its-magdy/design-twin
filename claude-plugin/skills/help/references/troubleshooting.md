@@ -70,7 +70,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
     `dtwin --stop` and reopen Claude Code, so nothing old holds the port.
   - `not dtwin` (red) — another program answered on 8787-8789 and could not prove it holds the token. Nothing was
     sent to it. Stop it, or start dtwin on another of the three ports (`FIGMA_BRIDGE_PORT`).
-  - `not answering` — something took the connection but did not finish it in time (a busy dtwin, or another program
+  - `not answering` — something took the connection but did not finish it (a busy dtwin, or another program
     on the port); the plugin keeps retrying. If it stays, `dtwin doctor` says who holds the port.
 - **"The plugin is connected but sent nothing for '<cmd>'"** (stall message) → the plugin socket is up but
   the file's plugin is busy: an earlier export is still running in that file (the plugin runs one at a

@@ -475,7 +475,8 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   plugin runs no command and sends nothing about the file; until the plugin has, the bridge does not list the
   socket and sends it no MAC (a web page can dial the bridge, and must not get one to test guesses against).
   A proof cannot be passed on: the port must be the one the bridge listens on, the bridge holds that port on
-  `127.0.0.1` **and** `[::1]` (or does not start), and it refuses a socket dialled before it was listening.
+  `127.0.0.1` **and** `[::1]` (or does not start), and it refuses a socket dialled before it was listening
+  (to within 2 ms, the rounding of two clock readings).
   The plugin's HMAC is plain JS (`crypto.subtle` needs a secure context, which its iframe may not be); its
   nonce is `crypto.getRandomValues` or it does not connect. A wrong proof closes the socket with 4401, and one
   that has not finished within 5 seconds is closed with 4408. At most 8 sockets wait at once and a new one

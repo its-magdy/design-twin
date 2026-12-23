@@ -222,7 +222,7 @@ console.log("not the bridge:");
   const { bridge, port } = newBridge();
   const early = client(port, { at: () => Date.now() - 60_000 });
   await settled(early);
-  check("a dial time from before the bridge is refused 4409 with no MAC, and the plugin blames nobody", early.code === 4409 && early.got.length === 1 && early.auth.refusal(early.code) === "busy" && bridge.listClients().length === 0);
+  check("a dial time from before the bridge is refused 4409 with no MAC, and the plugin blames nobody", early.code === 4409 && early.got.length === 1 && early.auth.refusal(early.code) === null && bridge.listClients().length === 0);
   bridge.close();
   const n = 40;
   let ok = 0;

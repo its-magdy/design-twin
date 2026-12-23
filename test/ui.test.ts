@@ -278,15 +278,16 @@ check("a dial that never opens is given up the same way, and blames nobody", (()
   for (let i = 0; i < 3; i++) w.runTimers();
   return first.readyState === 3 && portOf(w.last()) === 8787 && w.el("pill").textContent === "connecting…";
 })());
-check("a bridge that gives up on the handshake (1013, 4408, 4409) → 'not answering', no accusation, still said once the other ports are tried", [1013, 4408, 4409].every((code) => {
-  const w = boot(); w.msg({ type: "token", token: "t" }); challenge(w.last()); closeIt(w.last(), code);
+check("a socket that opened and closed before the proof, whatever the code → 'not answering', no accusation, still said once the other ports are tried", [1000, 1001, 1006, 1013, 4408, 4409].every((code) => [rawOpen, challenge].every((stage) => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); stage(w.last()); closeIt(w.last(), code);
   for (let i = 0; i < 2; i++) { w.runTimers(); closeIt(w.last(), 1006); }
   return w.el("pill").textContent === "not answering" && w.el("bridge").className === "" && w.el("connect").open === false;
-}));
-check("a bridge that goes away mid-handshake (1001, 1006) is no bridge: redial", [1001, 1006].every((code) => {
-  const w = boot(); w.msg({ type: "token", token: "t" }); challenge(w.last()); closeIt(w.last(), code); w.runTimers();
-  return w.el("pill").textContent === "connecting…" && portOf(w.last()) === 8788;
-}));
+})));
+check("…and once nothing takes the socket there any more, 'not running'", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); challenge(w.last()); closeIt(w.last(), 1006);
+  for (let i = 0; i < 3; i++) { w.runTimers(); closeIt(w.last(), 1006); }
+  return w.el("pill").textContent === "not running";
+})());
 check("each socket gets a nonce of its own", (() => {
   const w = boot(); w.msg({ type: "token", token: "t" });
   for (let i = 0; i < 4; i++) { rawOpen(w.last()); closeIt(w.last(), 1006); w.runTimers(); }

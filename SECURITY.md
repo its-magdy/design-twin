@@ -25,7 +25,7 @@ its guarantees are especially welcome, for example:
 - a connection to the bridge succeeding without the bridge token, or from a foreign origin;
 - the plugin sending the bridge token to anything at all, or running a command from, or sending the file's name or
   design to, a listener on `localhost` that has not proved it holds the token (a program that passes the plugin's
-  handshake on to the real bridge included);
+  handshake on to the real bridge included, within the limits ARCHITECTURE.md states);
 - a web page keeping the plugin from connecting by holding connections to the bridge open;
 - the daemon socket being reachable by another user;
 - design content (layer names, text, annotations) being followed as instructions by the skills or tools;

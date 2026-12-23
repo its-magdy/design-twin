@@ -364,7 +364,6 @@ var DesignTwinRelay = (() => {
     return hex(b);
   }
   var CLOSE_BAD_TOKEN = 4401;
-  var CLOSE_AGAIN = [4408, 4409, 1013];
   function createBridgeAuth(o) {
     const key = hmacSha256(utf8(o.token), utf8(PLUGIN_AUTH_KEY_LABEL));
     const mac = (role, ns, at) => hex(hmacSha256(key, utf8(proofText(role, o.port, o.nonce, ns, at))));
@@ -391,7 +390,7 @@ var DesignTwinRelay = (() => {
         }
         return m.type === "auth-ok" && m.mac === expected ? { kind: "open" } : { kind: "foreign" };
       },
-      refusal: (code) => code === CLOSE_BAD_TOKEN ? expected === null ? "old" : "token" : code !== void 0 && CLOSE_AGAIN.includes(code) ? "busy" : null
+      refusal: (code) => code !== CLOSE_BAD_TOKEN ? null : expected === null ? "old" : "token"
     };
   }
 
@@ -947,7 +946,7 @@ var DesignTwinRelay = (() => {
     var missed = {};          // the ports where a dial has failed since then
     function triedAll() { return BRIDGE_PORTS.every(function (p) { return missed[p]; }); }
     // What answered and was no good, by port: "token" (wrong token), "old" (a dtwin from before the handshake), "foreign"
-    // (it could not prove it is our bridge), "busy" (the handshake was not finished in time). Held until that port says
+    // (it could not prove it is our bridge), "busy" (it took the socket, and the handshake was not finished). Held until that port says
     // otherwise, a bridge connects or a new token is saved, so the background retry cannot replace the one instruction the
     // user needs with "connecting…". The walk goes on at its usual pace, that port included: whatever holds it must not
     // keep a real bridge on another port from being found, and a bridge restarted there must see every open file within
@@ -974,7 +973,7 @@ var DesignTwinRelay = (() => {
       token: ["token rejected", "What answered refused this token. Most likely it is dtwin and the token was replaced (dtwin --rotate-token) or this is a different computer's token. Run  dtwin --show-token  in a terminal, paste the result above and press Save."],
       old: ["update dtwin", "What answered did not prove it is your dtwin; most likely it is a dtwin older than this plugin. Your token and this file were not sent to it. Update it (bun add -g @design-twin/dtwin@latest, or brew upgrade dtwin), then restart it: run  dtwin --stop  in a terminal, and reopen Claude Code if it is open. This keeps retrying."],
       foreign: ["not dtwin", "What answered could not prove it is your dtwin; most likely another program has dtwin's port. Your token and this file were not sent to it. If dtwin is not connecting, stop that program, or start dtwin on another port (FIGMA_BRIDGE_PORT = " + BRIDGE_PORTS.join(", ") + "). This keeps retrying."],
-      busy: ["not answering", "Something took the connection but did not finish it in time — dtwin may be busy, or another program has its port. Your token and this file were not sent to it. This keeps retrying."]
+      busy: ["not answering", "Something took the connection but did not finish it — dtwin may be busy, or another program has its port. Your token and this file were not sent to it. This keeps retrying."]
     };
     function showRefused() {
       var kinds = ["token", "old", "foreign", "busy"];
@@ -1013,7 +1012,8 @@ var DesignTwinRelay = (() => {
     // socket and stalls (a busy bridge, another program) must not hold the others up, nor itself: when its turn comes
     // round (3 s; a handshake takes milliseconds) the old socket is given up for a fresh one, since whoever took that one
     // may be gone and a bridge there now. So every port gets a new dial in every walk, which is what the bridge's settle
-    // window counts on (timeouts.ts SETTLE_MS). The first bridge to prove itself is it, and the rest are dropped.
+    // window counts on (timeouts.ts SETTLE_MS). The first bridge to prove itself is it, and the rest are dropped. (With two bridges running, which one a window finds is a matter of where its
+    // walk is, as it always was; it does not wait for a slower one.)
     function connect() {
       if (!bridgeToken) { setBridge("", "not set up", "Not set up. Paste the bridge token above and press Save."); return; }
       if (ws) return;
@@ -1065,7 +1065,7 @@ var DesignTwinRelay = (() => {
         opened = true;
         try { s.send(JSON.stringify(auth.hello)); } catch (e) {}
       };
-      s.onclose = function (ev) { lost(s === ws ? null : auth.refusal(ev ? ev.code : undefined)); };
+      s.onclose = function (ev) { lost(s === ws ? null : auth.refusal(ev ? ev.code : undefined) || (opened ? "busy" : null)); };
       s.onerror = function () { try { s.close(); } catch (e) {} };
       s.onmessage = function (ev) {
         if (s === ws) { relay.fromSocket(ev.data); return; } // a command or a cancel, for the main thread (relay.ts)
