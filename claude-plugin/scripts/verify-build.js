@@ -3254,11 +3254,12 @@ function bindCode(measured, plan, hash) {
   const out = [];
   const was = measured.files, dropped = Object.keys(was).filter((f) => !Object.hasOwn(plan.now, f));
   const now = { ...plan.now, ...hash(dropped) };
-  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was, f) || was[f] !== now[f]).map((f) => !Object.hasOwn(was, f) ? `${f} (not recorded when measured)` : now[f] === null ? `${f} (missing)` : f);
+  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was, f) || was[f] !== now[f] || now[f] === null && plan.listed.has(f)).map((f) => now[f] === null ? `${f} (missing)` : !Object.hasOwn(was, f) ? `${f} (not recorded when measured)` : f);
   if (differ.length) out.push({ kind: "code-differs", files: differ });
   if (measured.changed?.length) out.push({ kind: "code-moved", files: measured.changed });
   return out;
 }
+var listedFiles = (plan) => new Set(Array.isArray(plan?.files) ? plan.files.map(String) : []);
 function reportFreshness(root, o = {}) {
   const git = o.git ?? systemGit;
   const codeNow = (plan) => fileHashes(planCodeFiles(plan, root), root, o.cached);
@@ -3276,12 +3277,12 @@ function reportFreshness(root, o = {}) {
     stamp(p, measured) {
       const own = p ? codeNow(p.plan) : {};
       const now = Object.assign({}, ...(measured.otherPlans ?? []).map(codeNow), own);
-      const code = (files) => p?.plan.files ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {};
+      const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {};
       if (measured.staticOnly) return { ...code(own), reasons: [] };
       if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
       const was = measured.code.files;
       const names = [.../* @__PURE__ */ new Set([...Object.keys(own), ...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
-      return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now }, (files) => fileHashes(files, root, o.cached)) };
+      return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now, listed: new Set([p?.plan, ...measured.otherPlans ?? []].flatMap((x) => [...listedFiles(x)])) }, (files) => fileHashes(files, root, o.cached)) };
     },
     judge(rel, inputs, now) {
       const out = [];
@@ -3295,12 +3296,13 @@ function reportFreshness(root, o = {}) {
       if (nowSha === null) return [{ kind: "no-export" }];
       if (inputs.exportContentSha256 !== nowSha) out.push({ kind: "export-changed", was: inputs.exportContentSha256, now: nowSha });
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
-      const measured = inputs.code ? inputs.code.files : null;
+      const listed3 = listedFiles(now.plan);
+      const measured = inputs.code && listed3.size ? inputs.code.files : null;
       if (!measured) out.push({ kind: "no-code" });
       else {
         const own = codeNow(now.plan);
         const h = { ...own, ...fileHashes(Object.keys(measured).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
-        const differ = Object.keys(h).filter((f) => measured[f] !== h[f]).map((f) => measured[f] === void 0 ? `${f} (not recorded)` : f);
+        const differ = Object.keys(h).filter((f) => measured[f] !== h[f] || h[f] === null && listed3.has(f)).map((f) => measured[f] === void 0 ? `${f} (not recorded)` : h[f] === null ? `${f} (missing)` : f);
         if (differ.length) out.push({ kind: "code-changed", files: differ });
       }
       if (waiversChanged(inputs.waiversSha256, now.plan)) out.push({ kind: "waivers-changed" });

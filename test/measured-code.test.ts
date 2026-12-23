@@ -190,6 +190,21 @@ console.log("code the plan stops naming, and plans in other places:");
   p.done();
 }
 
+{
+  const p = project();
+  p.setPlan({ files: ["src/A.tsx", "src/Gone.tsx"] });
+  p.measure();
+  const gone = p.compare();
+  check(`a listed file that was never on disk: incomplete, named missing, saying what to do (got ${gone.verdict} / ${p.status().status}: ${integrity(gone)})`,
+    gone.verdict === "incomplete" && /src\/Gone\.tsx \(missing\).*correct its path in the plan's files\[\]/.test(integrity(gone)) && p.status().status === "unverified");
+  p.setPlan({ files: [], anchors: {} });
+  p.measure();
+  const bare = p.compare();
+  check(`a plan that lists no code at all: nothing ties the report to code, never verified (got ${bare.verdict} / ${p.status().status}: ${p.status().reasons.join()})`,
+    p.status().status === "unverified" && /does not record which code it measured/.test(p.status().reasons.join()));
+  p.done();
+}
+
 console.log("a measured file written by hand (a native stack): the run's status records the code");
 {
   const p = project();

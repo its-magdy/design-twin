@@ -181,7 +181,7 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   const measuredCode = measured.code ?? (measuredByHand(measured) ? st?.code : undefined);
   const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only", otherPlans: otherFramePlans(root, expectation) });
   let code: CodeInputs | undefined;
-  if (planHit?.plan.files) {
+  if (planHit?.plan.files?.length) {
     code = stamped.code;
     // what the code hashes leave out, beside them in the report's input notes
     const skipped = planCodeSkippedNote(planHit.plan, root);
