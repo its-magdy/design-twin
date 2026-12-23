@@ -118,11 +118,11 @@ export function cancelBridgeRuns(): number {
 async function bracket<T>(fn: () => Promise<T>, run: RunInfo): Promise<T> {
   const ctx = openRun(run);
   postRunBegin(run);
-  let abandoned = false;
+  let threw: "abandoned" | "failed" | undefined;
   try {
     return await fn();
   } catch (e) {
-    abandoned = isAbandonment(e);
+    threw = isAbandonment(e) ? "abandoned" : "failed";
     throw e;
   } finally {
     // The run's context goes the moment it settles, its asset payloads (tens of MB of base64 PNG/SVG) with it: a
@@ -132,9 +132,9 @@ async function bracket<T>(fn: () => Promise<T>, run: RunInfo): Promise<T> {
     // the component-catalog and library walks — is restored by their own `finally` blocks, which a thrown
     // cancellation runs exactly like any other error.)
     closeRun(ctx);
-    // `abandoned` tells the window this run died because its bridge caller went away — the only way it
-    // can learn that, since a bridge run's error goes to the socket, not to the window.
-    postRunEnd(abandoned);
+    // `threw` tells the window whether this run completed, failed, or died because its bridge caller went away — the
+    // only way it can learn that, since a bridge run's result and error go to the socket, not to the window.
+    postRunEnd(threw);
   }
 }
 

@@ -36,7 +36,8 @@ export const TOLERANCE = {
 
 // Colours compare exactly after normalisation. There is no "close enough" colour: the live run's
 // chip was #03d5ab where the export said #007d6c, which any perceptual threshold loose enough to
-// call a rendering artifact would also have let through.
+// call a rendering artifact would also have let through. A colour at most one 8-bit step away is still a difference,
+// only a low one (oneStepColour).
 export function normColor(v: unknown): string | null {
   if (v == null) return null;
   const s = String(v).trim().toLowerCase();
@@ -46,6 +47,14 @@ export function normColor(v: unknown): string | null {
   if (c === null) return s;
   if (c.a === 0) return "transparent"; // rgba(0,0,0,0) is "no background", whatever the channels say
   return colorKey(formatHex(c)) ?? s;
+}
+
+/** Two normalised colours (normColor) that differ by at most one step out of 255 in every channel, alpha included: what
+ *  rounding a colour to 8 bits can do, and too small to see. Never a colour against "transparent": something is drawn or not. */
+export function oneStepColour(a: unknown, b: unknown): boolean {
+  const HEX8 = /^#[0-9a-f]{8}$/;
+  if (typeof a !== "string" || typeof b !== "string" || a === b || !HEX8.test(a) || !HEX8.test(b)) return false;
+  return [1, 3, 5, 7].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 1);
 }
 
 // Figma names weights ("SemiBold"); CSS uses numbers. Compare on the number, because that is what a

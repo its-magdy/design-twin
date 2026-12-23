@@ -114,10 +114,15 @@ export const cases: Case[] = [{
     const runE2 = { source: "bridge" as const, label: "exportFull", requestId: "req-E2" };
     const rE2 = await settle(api.serializeRun(() => api.collectFull({ allPages: true, css: false }), runE2));
     // pre-change: fails on acks().length — the id-cancel also went down the button branch, so TWO acks were posted.
-    ok("[ABANDON] the button path is unchanged: exactly one ack {accepted:true,label}, CANCELLED_MESSAGE, bare run-end — even after a bridge id-cancel",
+    ok("[ABANDON] the button path is unchanged: exactly one ack {accepted:true,label}, CANCELLED_MESSAGE, a run-end that says failed — even after a bridge id-cancel",
       rE2.err?.message === "export cancelled by the designer in Figma" &&
       acks().map((m) => JSON.stringify(m)).join("|") === '{"type":"cancel-ack","accepted":true,"label":"exportFull"}' &&
-      JSON.stringify(posted.filter((m) => m.type === "run-end")) === '[{"type":"run-end"}]');
+      JSON.stringify(posted.filter((m) => m.type === "run-end")) === '[{"type":"run-end","failed":true}]');
+    // (f) a bridge run that throws anything else says so too: its error goes to the socket, never to the window.
+    posted.length = 0;
+    await settle(api.serializeRun(async () => { throw new Error("boom"); }, { source: "bridge", label: "exportNode" }));
+    ok("[ABANDON] a bridge run that throws posts a run-end that says failed, never the bare one of a finished run",
+      JSON.stringify(posted.filter((m) => m.type === "run-end")) === '[{"type":"run-end","failed":true}]');
     posted.length = 0;
     await handler({ type: "cancel", scope: "bridge" });
     await handler({ type: "cancel" });

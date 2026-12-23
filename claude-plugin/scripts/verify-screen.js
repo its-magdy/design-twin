@@ -2142,6 +2142,11 @@ function normColor(v) {
   if (c.a === 0) return "transparent";
   return colorKey(formatHex(c)) ?? s;
 }
+function oneStepColour(a, b) {
+  const HEX8 = /^#[0-9a-f]{8}$/;
+  if (typeof a !== "string" || typeof b !== "string" || a === b || !HEX8.test(a) || !HEX8.test(b)) return false;
+  return [1, 3, 5, 7].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 1);
+}
 var WEIGHTS = {
   thin: 100,
   extralight: 200,
@@ -5633,6 +5638,7 @@ function drawnStroke(want, ring) {
   const w = ring ? want : cssBorderWidth(want);
   return w === want ? { want } : { want: w, note: `the design's ${want}px stroke draws as a ${w}px CSS border (computed border widths are whole px, at least 1)` };
 }
+var ONE_STEP_NOTE = "at most 1 step out of 255 apart in each channel \u2014 too small to see (rounding, or a typed-in value beside the design's token): check the build uses the design's own colour or token";
 var STROKE_LAYOUT_NOTE = "stroke drawn without layout space \u2014 the design's stroke takes layout space (strokesInLayout); use a real border with box-sizing: border-box, not a box-shadow ring";
 var isPaintedBy = (x) => isJsonObject(x) && typeof x.backgroundColor === "string" && (x.via === "ancestor" || x.via === "child") && typeof x.tag === "string" && typeof x.depth === "number" && (x.dt === void 0 || typeof x.dt === "string");
 function applyFigmaCase(t, c) {
@@ -6559,14 +6565,15 @@ var COMPARE = {
     }
     const over = axis ? spec.nominalOverflow?.[axis] : void 0;
     const overNote = over ? `the design's content overflows its fixed box; ${s.spec}:${over.nominal} with visible overflow reproduces it (the design shows ${over.content}px)` : void 0;
-    cx.push(spec, s.label, p.high ? "high" : "medium", bad, {
+    const oneStep = p.colour === true && oneStepColour(bad.want, bad.got);
+    cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit),
       ...ifDefined("token", tokenFor(spec, s.spec)),
       ...measuredIn !== "rest" ? { measuredIn } : {},
       ...matchedByOf(n),
       ...s.spec === "borderRadius" && spec.borderRadius !== want ? { note: `design radius ${spec.borderRadius} on a ${spec.width}\xD7${spec.height} box draws ${String(want)}` } : {},
       ...over ? { cause: "nominal-overflow" } : {},
-      ...ifDefined("note", [strokeNote, paintNote, layoutNote, s.spec === "lineHeight" ? cx.lineBoxWhyOf.get(spec.nodeId) : void 0, overNote].filter((x) => x !== void 0).join("; ") || void 0)
+      ...ifDefined("note", [oneStep ? ONE_STEP_NOTE : void 0, strokeNote, paintNote, layoutNote, s.spec === "lineHeight" ? cx.lineBoxWhyOf.get(spec.nodeId) : void 0, overNote].filter((x) => x !== void 0).join("; ") || void 0)
     });
   },
   /** a fixed-width TEXT's box in a parent that hugs its width (spec.boxWidth): the box sizes the parent, so the width of the

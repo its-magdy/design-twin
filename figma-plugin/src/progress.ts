@@ -98,11 +98,11 @@ export function postRunBegin(info: RunInfo): void {
   post({ type: "run-begin", source: info.source, label: info.label, ...ifDefined("requestId", info.requestId) });
 }
 
-/** A run has ended — success, failure or cancellation alike. `abandoned` is true only when the run actually THREW
- *  the abandonment error: a flag that landed too late to reach a safe point changed nothing, and the window must
- *  not claim otherwise. */
-export function postRunEnd(abandoned?: boolean): void {
-  post(abandoned ? { type: "run-end", abandoned: true } : { type: "run-end" });
+/** A run has ended. `threw` says how, when it did not complete: "abandoned" only when the run actually THREW the
+ *  abandonment error (a flag that landed too late to reach a safe point changed nothing, and the window must not claim
+ *  otherwise), "failed" for any other error, the designer's Cancel included. */
+export function postRunEnd(threw?: "abandoned" | "failed"): void {
+  post(threw === "abandoned" ? { type: "run-end", abandoned: true } : threw === "failed" ? { type: "run-end", failed: true } : { type: "run-end" });
 }
 
 /** Tell the window (and through it the bridge) that a bridge run is waiting behind another run.

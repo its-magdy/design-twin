@@ -723,8 +723,8 @@
   function postRunBegin(info) {
     post({ type: "run-begin", source: info.source, label: info.label, ...ifDefined("requestId", info.requestId) });
   }
-  function postRunEnd(abandoned) {
-    post(abandoned ? { type: "run-end", abandoned: true } : { type: "run-end" });
+  function postRunEnd(threw) {
+    post(threw === "abandoned" ? { type: "run-end", abandoned: true } : threw === "failed" ? { type: "run-end", failed: true } : { type: "run-end" });
   }
   function postQueued(run2) {
     if (run2.source !== "bridge") return;
@@ -835,15 +835,15 @@
   async function bracket(fn, run2) {
     const ctx = openRun(run2);
     postRunBegin(run2);
-    let abandoned = false;
+    let threw;
     try {
       return await fn();
     } catch (e) {
-      abandoned = isAbandonment(e);
+      threw = isAbandonment(e) ? "abandoned" : "failed";
       throw e;
     } finally {
       closeRun(ctx);
-      postRunEnd(abandoned);
+      postRunEnd(threw);
     }
   }
   async function loadAllPages(consequence, sink) {
