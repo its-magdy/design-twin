@@ -829,7 +829,12 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
       const at = layerChanged(op);
       if (at !== undefined) {
         let nd: BaseNode | null = null;
-        try { nd = await nodeById(at); } catch { nd = null; }
+        try { nd = await nodeById(at); } catch (e) {
+          // Whether other layers follow it is not known: said as a source edit, as the write itself then waits.
+          warn("the layer ops[" + index + "] changes could not be read (" + errMsg(e) + "), so what follows it is not counted");
+          steps.push({ index, op: op.op, affects: { instances: 0 } });
+          continue;
+        }
         const c = nd ? componentOf(nd) : null;
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)
         const lib = libraryComponentProblem(nd);

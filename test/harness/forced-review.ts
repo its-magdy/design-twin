@@ -246,6 +246,22 @@ export const cases: Case[] = [{
     const together = await both(w, [{ op: "delete", nodeId: id(pair) }, { op: "delete", nodeId: holder }]);
     ok(`[FORCED-DELETE] deleted with its only instance: no card (${JSON.stringify(together)})`, inst.ok && together.r.ok && !together.up && together.dry === undefined);
 
+    // An instance made of it after the batch was found to need no review: by an op of the batch, or by the designer.
+    const late = await component("Late");
+    const own = await both(w, [{ op: "createTree", tree: { name: "Uses late", children: [{ component: id(late) }] } }, { op: "delete", nodeId: id(late) }]);
+    ok(`[FORCED-DELETE] the batch itself makes an instance of it: refused, put back, never deleted unseen (${String(own.r.error)})`,
+      !own.r.ok && !own.up && /'Late' now/.test(String(own.r.error)) && own.r.applied.length === 0 && late.removed !== true && !w.alive().some((n) => n.name === "Uses late"));
+    const raced = await component("Raced");
+    const text = await write(w, [{ op: "createTree", tree: { name: "T", children: [{ text: "Hi", handle: "t" }] } }]);
+    const real = raced.getInstancesAsync as () => Promise<unknown[]>;
+    let asks = 0;
+    raced.getInstancesAsync = async () => { const found = await real(); if (asks++ === 0) w.instances(raced, 1); return found; };
+    const race = await write(w, [{ op: "setText", nodeId: text.applied[0]?.handles?.t ?? "?", text: "Bye" }, { op: "delete", nodeId: id(raced) }]);
+    raced.getInstancesAsync = real;
+    ok(`[FORCED-DELETE] the designer places one while it runs: refused, the text put back (${String(race.error)})`, !race.ok && /'Raced' now/.test(String(race.error)) && (race.restored ?? []).length === 1 && raced.removed !== true);
+    const again = await both(w, [{ op: "delete", nodeId: id(raced) }]);
+    ok(`[FORCED-DELETE] …sent again on its own, it waits (${again.text})`, again.r.ok && FORCED.test(again.why) && /1 layer follows/.test(again.text));
+
     // Its instances cannot be read: taken as used.
     const unread = await component("Unread");
     unread.getInstancesAsync = async () => { throw new Error("in Figma: not now"); };
@@ -275,7 +291,11 @@ export const cases: Case[] = [{
     w.figma.getNodeByIdAsync = async (i: string) => { if (first) { first = false; throw new Error("not now"); } return real(i); };
     const from = cards(w).length;
     const r = await write(w, [{ op: "setFill", nodeId: id(w.n.row), color: "#00ff00" }]);
+    first = true;
+    w.figma.getNodeByIdAsync = async (i: string) => { if (first) { first = false; throw new Error("not now"); } return real(i); };
+    const dry = await impact(w, [{ op: "setFill", nodeId: id(w.n.row), color: "#00ff00" }]);
     w.figma.getNodeByIdAsync = real;
+    ok(`[FORCED] …and the dry run says a source edit too (${JSON.stringify(dry)})`, dry[0]?.affects !== undefined);
     ok(`[FORCED] the review's read fails: the batch waits, never the other way round (${String(cards(w)[from]?.why)})`, r.ok && FORCED.test(String(cards(w)[from]?.why)));
 
     // A value it holds cannot be read (the card's "from"): the component is named all the same.

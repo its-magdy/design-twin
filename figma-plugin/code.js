@@ -13695,8 +13695,10 @@
           let nd = null;
           try {
             nd = await nodeById(at3);
-          } catch {
-            nd = null;
+          } catch (e) {
+            warn("the layer ops[" + index + "] changes could not be read (" + errMsg(e) + "), so what follows it is not counted");
+            steps2.push({ index, op: op.op, affects: { instances: 0 } });
+            continue;
           }
           const c = nd ? componentOf(nd) : null;
           if (!nd || !c) continue;
@@ -18187,6 +18189,18 @@
       if (!op || !t.update) continue;
       try {
         orphans.set(i, await orphanWarnings(removalsOf(t.update)));
+      } catch (e) {
+        return fail(i, op, e);
+      }
+    }
+    if (mode === "submit") for (const [i, t] of structure.deletes) {
+      const op = list[i];
+      if (!op || !inDocument(t.node)) continue;
+      try {
+        const { mains } = await orphanedMains(t.node, [...structure.deletes.values()].filter((d) => inDocument(d.node)), /* @__PURE__ */ new Map(), () => {
+        });
+        const main = mains[0] || (inDocument(t.node) ? componentHolding(t.node.parent) : null);
+        if (main) throw new Error("other layers follow the main component '" + main.name + "' now (an instance was made, or a layer moved into it, while the batch ran), so this needs the designer's review; no delete ran \u2014 send it again in a batch of its own (it will wait for their review)");
       } catch (e) {
         return fail(i, op, e);
       }

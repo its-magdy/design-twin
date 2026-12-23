@@ -22,11 +22,11 @@ import { countPropertySteps, fileChanged, orphanWarnings, propertyUndoSteps, rem
 import { applyPatch, changesBefore, keepText, resolvePatchOps, type PatchTarget } from "./patch";
 import { markCreated } from "./session";
 import { resolveRuleOps, type RuleTarget, type ShownRule } from "./rules";
-import { applyStyle, applyVariable, resolveSourceOps, type StyleTarget, type VariableTarget } from "./sources";
+import { applyStyle, applyVariable, orphanedMains, resolveSourceOps, type StyleTarget, type VariableTarget } from "./sources";
 import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps } from "./creates";
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
-import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
+import { applyDelete, applyMove, checkDelete, componentHolding, checkDeleteLimit, existingDeleteCount, idsDeletedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
@@ -823,6 +823,18 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const op = list[i];
     if (!op || !t.update) continue;
     try { orphans.set(i, await orphanWarnings(removalsOf(t.update))); } catch (e) { return fail(i, op, e); }
+  }
+  // A batch that did not wait for the designer removed nothing other layers follow when it resolved (review-reads.ts). Asked
+  // again now: an instance made of a component about to go (by an op of this batch, or by the designer while it ran), or a
+  // layer about to go put into a main component, is a source edit nobody reviewed.
+  if (mode === "submit") for (const [i, t] of structure.deletes) {
+    const op = list[i];
+    if (!op || !inDocument(t.node)) continue;
+    try {
+      const { mains } = await orphanedMains(t.node, [...structure.deletes.values()].filter((d) => inDocument(d.node)), new Map(), () => { /* counts as used */ });
+      const main = mains[0] || (inDocument(t.node) ? componentHolding(t.node.parent) : null);
+      if (main) throw new Error("other layers follow the main component '" + main.name + "' now (an instance was made, or a layer moved into it, while the batch ran), so this needs the designer's review; no delete ran — send it again in a batch of its own (it will wait for their review)");
+    } catch (e) { return fail(i, op, e); }
   }
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails
   // must fail while the batch can still be put back whole.

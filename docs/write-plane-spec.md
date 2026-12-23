@@ -650,6 +650,8 @@ screens.
       a move returns the layer, but not overrides the instances had on it. A move between two main components counts
       both components' instances, each once; a delete of a layer inside a main component is a source edit too, and so is
       a delete of a component this session made while instances the batch does not delete use it.
+      A batch that did not wait asks this again right before its deletes: an instance made meanwhile refuses it, and
+      the changes before are put back.
       A batch that did not wait (its deletes took only the session's layers when it resolved) is checked again right
       before the deletes: a layer of the designer's put inside a node about to go while the batch ran refuses it, and
       the batch is put back. A move's checks that no op can change (the node, a locked or instance parent, a set, a
