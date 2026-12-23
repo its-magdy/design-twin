@@ -1245,7 +1245,7 @@ var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var MEASURED_PHASES = ["measured", "done"];
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
-var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.written) && Object.values(x.written).every((t) => typeof t === "number") && optStr2(x.measuredSha256);
+var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.written) && Object.values(x.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
@@ -3236,7 +3236,7 @@ var idlessNote = (idless) => idless.length ? ` (${idless.join(", ")} name${idles
 function lastWrites(root, files) {
   const out = {};
   for (const f of files) try {
-    out[f] = fs15.statSync(path15.join(root, f)).mtimeMs;
+    out[f] = fs15.statSync(path15.join(root, f)).ctimeMs;
   } catch {
   }
   return out;
@@ -3257,7 +3257,8 @@ function frameCode(root, exp, named) {
 function codeBefore(expFile, exp, named) {
   const cwd = process.cwd();
   const planDir = named === void 0 ? "" : path15.dirname(named);
-  const roots = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd), ...planDir.endsWith(path15.sep + path15.normalize(PLAN_DIR)) ? [path15.resolve(planDir, "..", "..")] : []])];
+  const own = planDir.endsWith(path15.sep + path15.normalize(PLAN_DIR)) ? [path15.resolve(planDir, "..", "..")] : [];
+  const roots = [.../* @__PURE__ */ new Set([...own, cwd, projectOfSet(expFile, cwd)])];
   const pick = (among) => {
     const found = among.flatMap((root) => {
       const files = frameCode(root, exp, named);
@@ -4146,7 +4147,7 @@ function codeOfHandMeasured(base, measured, sha, before, foreign) {
   }
   const rep = readJson(setFile(base, "report"), isVerifyReport);
   if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) return void 0;
-  return before && !foreign && before.measuredSha256 !== sha ? measuredCode(before) : void 0;
+  return before && !foreign && !before.captures?.includes(sha) ? measuredCode(before) : void 0;
 }
 var RUN_ID = /^[\w.:-]+$/;
 function statusMain(screen, f, usage) {
@@ -4219,8 +4220,8 @@ function statusRun(screen, f, usage) {
   const shas = {};
   if (phase === "measuring") {
     const before = codeOfSet(base, f.plan);
-    const there = sha256File(setFile(base, "measured"));
-    if (before) shas.codeBefore = { ...before, ...there !== null ? { measuredSha256: there } : {} };
+    const captures = [base, path18.join(stageDirOf(base, runId), S)].flatMap((b) => sha256File(setFile(b, "measured")) ?? []);
+    if (before) shas.codeBefore = { ...before, ...captures.length ? { captures } : {} };
   }
   if (phase === "done" || phase === "measured") {
     const staged = phase === "done" ? f.publish !== void 0 ? setFile(path18.join(f.publish, S), "measured") : null : setFile(path18.join(stageDirOf(base, runId), S), "measured");

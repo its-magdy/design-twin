@@ -713,7 +713,7 @@ function codeOfHandMeasured(base: string, measured: JsonObject, sha: string, bef
   }
   const rep = readJson(setFile(base, "report"), isVerifyReport);
   if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) return undefined;
-  return before && !foreign && before.measuredSha256 !== sha ? measuredCode(before) : undefined;
+  return before && !foreign && !before.captures?.includes(sha) ? measuredCode(before) : undefined;
 }
 
 const RUN_ID = /^[\w.:-]+$/;
@@ -787,8 +787,8 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
   const shas: Pick<StatusWrite, "expectationSha256" | "measuredSha256" | "evidenceSha256" | "code" | "codeBefore"> = {};
   if (phase === "measuring") {
     const before = codeOfSet(base, f.plan);
-    const there = sha256File(setFile(base, "measured"));
-    if (before) shas.codeBefore = { ...before, ...(there !== null ? { measuredSha256: there } : {}) };
+    const captures = [base, path.join(stageDirOf(base, runId), S)].flatMap((b) => sha256File(setFile(b, "measured")) ?? []);
+    if (before) shas.codeBefore = { ...before, ...(captures.length ? { captures } : {}) };
   }
   if (phase === "done" || phase === "measured") {
     // done (and measured — the recovery the probe prints when its own write was refused) names the exact files

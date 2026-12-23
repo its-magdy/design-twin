@@ -169,6 +169,8 @@ console.log("code the plan stops naming, and plans in other places:");
   p.put("apps/garden/src/A.tsx", "export const A = 'the app\'s own';\n");
   check("…with a workspace plan named and a file of the same path in the app: still the workspace root", same(from(app, path.join(p.root, EXP), "8:8", path.join(p.root, "scratch/flow.json")), p.root));
   check("…and with the expectation in the app too, the plan's own project", same(from(app, appExp, "8:8", path.join(p.root, PLAN)), p.root));
+  p.put("apps/garden/design/plan/Bed__7_7.json", { nodeId: "7:7", files: ["src/A.tsx"] });
+  check("…run from the workspace root with an app's own plan named: the app, though the workspace has a file of that path", same(from(p.root, appExp, "7:7", path.join(app, "design/plan/Bed__7_7.json")), app));
   p.put("scratch/flow.json", { nodeId: "9:9", files: ["src/New.tsx"] });
   p.put("apps/garden/src/New.tsx", "export const New = 1;\n");
   check("…and when none of the plan's files exists yet: never the app's copy", same(from(app, path.join(p.root, EXP), "8:8", path.join(p.root, "scratch/flow.json")), p.root));
@@ -179,11 +181,12 @@ console.log("code the plan stops naming, and plans in other places:");
   const p = project();
   const before = must(codeBefore(path.join(p.root, EXP), { frame: { nodeId: "1:1" } }), "the code before");
   check("nothing written while measuring: no file changed", measuredCode(before).changed === undefined);
-  const abs = path.join(p.root, "src/A.tsx"), text = fs.readFileSync(abs, "utf8"), later = new Date(Date.now() + 5000);
+  const abs = path.join(p.root, "src/A.tsx"), text = fs.readFileSync(abs, "utf8"), was = fs.statSync(abs);
+  Bun.sleepSync(30); // past a coarse file clock's tick
   fs.writeFileSync(abs, "export const A = 9;\n");
   fs.writeFileSync(abs, text);
-  fs.utimesSync(abs, later, later); // (a coarse file clock could give both writes the first one's time)
-  check("edited and put back while measuring: changed — the page may have shown the edit", measuredCode(before).changed?.join() === "src/A.tsx");
+  fs.utimesSync(abs, was.atime, was.mtime);
+  check("edited and put back while measuring, its modification time too: changed — the page may have shown the edit", measuredCode(before).changed?.join() === "src/A.tsx");
   p.done();
 }
 
@@ -251,6 +254,14 @@ console.log("a measured file written by hand (a native stack): the run's status 
   p.st("measuring", lying);
   p.st("done", lying);
   check("a capture already there when the run sent `measuring`: incomplete", integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
+  const early = p.openRun();
+  const earlyStage = /^stage {2}(.+)$/m.exec(p.st("starting", early).stderr)?.[1] ?? "";
+  p.measure({});
+  fs.renameSync(path.join(p.root, MEAS), path.join(earlyStage, S + ".measured.json"));
+  p.put("src/A.tsx", "export const A = 8;\n");
+  p.st("measuring", early);
+  p.st("done", early, "--publish", earlyStage);
+  check("…or already in the run's own stage: incomplete", integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
   const staged = p.openRun();
   const stage = /^stage {2}(.+)$/m.exec(p.st("measuring", staged).stderr)?.[1] ?? "";
   p.measure({});

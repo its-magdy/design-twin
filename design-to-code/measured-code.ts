@@ -17,14 +17,15 @@ import type { MeasuredCode, Plan, VerifyExpectation } from "./types.ts";
 /** Content hashes of files, by project-relative path (null: not on disk). */
 export type CodeHashes = Record<string, string | null>;
 
-/** A code state taken before a measurement: the project root its paths are relative to, the hashes, and when each file was
- *  last written — so one edited and put back while the page was measured is seen too (the page may have shown the edit).
- *  `measuredSha256`: the measured file already there then (a run's `measuring`) — this measurement's is another one. */
-export interface CodeBefore { root: string; files: CodeHashes; written: Record<string, number>; measuredSha256?: string }
-/** Each file's last write (ms); one not on disk is left out. Only ever compared within one measurement: never freshness. */
+/** A code state taken before a measurement: the project root its paths are relative to, the hashes, and when each file last
+ *  changed — so one edited and put back while the page was measured is seen too (the page may have shown the edit).
+ *  `captures`: the sha256 of each measured file already there then (a run's `measuring`) — this measurement's is another. */
+export interface CodeBefore { root: string; files: CodeHashes; written: Record<string, number>; captures?: string[] }
+/** Each file's change time (ctime, ms: putting the old modification time back moves it too); one not on disk is left out.
+ *  Only ever compared within one measurement: never freshness. */
 function lastWrites(root: string, files: readonly string[]): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const f of files) try { out[f] = fs.statSync(path.join(root, f)).mtimeMs; } catch { /* not on disk */ }
+  for (const f of files) try { out[f] = fs.statSync(path.join(root, f)).ctimeMs; } catch { /* not on disk */ }
   return out;
 }
 
@@ -51,12 +52,13 @@ export function frameCode(root: string, exp: Frames, named?: string): CodeHashes
 
 /** frameCode for a measurement about to start, under the root --compare will use. That is --compare's cwd, the project root:
  *  this command's own cwd, unless no plan is found or none of its files exists there and the project `expFile` belongs to
- *  has them (a probe run from the web app's folder). A `named` plan (absolute) is its project's: only a root it sits in is
- *  used, whatever file of the same path another one holds. */
+ *  has them (a probe run from the web app's folder). A `named` plan (absolute) is its project's: the project whose
+ *  design/plan holds it, else a root it sits in, whatever file of the same path another one holds. */
 export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBefore | null {
   const cwd = process.cwd();
   const planDir = named === undefined ? "" : path.dirname(named);
-  const roots = [...new Set([cwd, projectOfSet(expFile, cwd), ...(planDir.endsWith(path.sep + path.normalize(PLAN_DIR)) ? [path.resolve(planDir, "..", "..")] : [])])];
+  const own = planDir.endsWith(path.sep + path.normalize(PLAN_DIR)) ? [path.resolve(planDir, "..", "..")] : [];
+  const roots = [...new Set([...own, cwd, projectOfSet(expFile, cwd)])];
   const pick = (among: string[]): CodeBefore | null => {
     const found = among.flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files, written: lastWrites(root, Object.keys(files)) }] : []; });
     return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
