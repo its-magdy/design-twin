@@ -32,14 +32,16 @@ import type { AppliedWrite, WriteImpactStep, WriteOp } from "../../bridge/src/co
 import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type Plan } from "../../bridge/src/tree-diff.ts";
-import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
+import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { ID_DATA, keyBuilt, ownership, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
-import { applyPatch, resolvePatchNode, type PatchTarget } from "./patch";
+import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
+import { carriedFrom, carryOver, type Carried } from "./hand-edits";
+import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, existingComponent, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { addField, addSize, boundId, fieldTo, keptSentence, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
+import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
 import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
@@ -55,6 +57,8 @@ export interface KeyedUpdate {
   plan: Plan<SceneNode>;
   /** the resolved patch of each update that has one, by its index in `plan.updates` */
   patches: Map<number, PatchTarget>;
+  /** what each text built anew takes over from the one it replaces, by its index in `plan.builds` (hand-edits.ts) */
+  carried: Map<number, Carried>;
   /** nodes the new spec drops that are left in place: stamped by a build that recorded no node ids (keyed-store.ts) */
   notRemoved?: SceneNode[];
 }
@@ -242,6 +246,20 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     if (!old) { bad(what + ": the spec stored on its result " + label(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again")); continue; }
     const plan = planUpdate(old, t.spec);
     const before = problems.length;
+    // A child that could be either of two layers, one of them changed by hand: going on could put that edit on the wrong
+    // one, or drop it. Refused, with the way to say which is which.
+    for (const u of plan.unsure) {
+      bad(u.path + (u.refs.length > 1 ? " could be any of " + u.refs.slice(0, 3).map(label).join(", ") + (u.refs.length > 3 ? " and " + (u.refs.length - 3) + " more" : "") : " shares only its place with " + u.refs.map(label).join("")) +
+        ", and the designer changed " + (u.refs.length > 1 ? "one of them" : "it") + " by hand, so the update could put their edit on the wrong layer; send the spec sent last time again with a `handle` on each of these layers (it changes nothing), then send this one with the same handles");
+    }
+    const carried = new Map<number, Carried>();
+    for (const [i, b] of plan.builds.entries()) {
+      const from = b.replaces;
+      if (!from || from.type !== "TEXT" || nodeKind(b.spec) !== "TEXT" || !b.was) continue;
+      const c = carriedFrom(from, b.was, b.spec);
+      if (c && "problem" in c) bad(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; put the words it has now in the spec, then send it again");
+      else if (c) carried.set(i, c);
+    }
     // A node stamped by a build that recorded no node ids cannot be told from a copy the designer made of it (a copy
     // carries the stamp): it is never removed. Dropped from the spec, it stays where it is and the reply says so
     // (`notRemoved`); built anew, the op is refused rather than leave the old one beside the new.
@@ -285,6 +303,17 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
         }
       }
     }
+    // A text whose font is set in place: the fonts it has now, as setting one of its fields needs them (the new one is
+    // loaded with the spec's).
+    for (const u of plan.updates) {
+      if (!u.font || u.ref.type !== "TEXT" || goneFrom(u.ref, bad, "node", u.path + ": ")) continue;
+      const fonts = await fontsToKeep(u.ref);
+      for (const f of fonts) {
+        const m = await loadFont(f);
+        if (goneFrom(u.ref, bad, "node", u.path + ": ")) break;
+        if (m) bad(u.path + " (" + label(u.ref) + "): it uses the " + m + ", so it cannot be changed");
+      }
+    }
     const patches = new Map<number, PatchTarget>();
     for (const [i, u] of plan.updates.entries()) {
       if (!u.set) continue;
@@ -300,7 +329,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }
-    if (problems.length === before) t.update = { key, root, plan, patches, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
+    if (problems.length === before) t.update = { key, root, plan, patches, carried, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
   }
   return { problems };
 }
@@ -509,6 +538,57 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
   w.settle();
 }
 
+const ALIGN_H = { left: "LEFT", center: "CENTER", right: "RIGHT", justified: "JUSTIFIED" } as const;
+/**
+ * Set what differs between two of a spec's fonts on a kept text (tree-diff.ts `font`), and nothing else of it: the words,
+ * the colour and any formatting the designer gave it by hand stay, unless it is the very field that changes. A field the
+ * new font leaves out goes back to a new text's. The text's own fonts were loaded with the batch (resolveKeyed), and the
+ * new one's (resolveTreeOps).
+ */
+async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () => void, changes: Change[]): Promise<void> {
+  const still = (): void => stillInDocument(n);
+  const kept = await keepText(n, still);
+  still();
+  consent();
+  const w = watch(n);
+  for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (k in n) addField(w, n, k, "alignment");
+  // Its box follows the text.
+  addSize(w, n);
+  const back = restoring(n, kept);
+  changes.push({
+    applied: { id: n.id }, kind: "updated node", what: "the font of " + label(n), on: n,
+    async restore(allowed, ours, pass = newRestorePass()) {
+      w.decide(pass);
+      const text = await back(allowed, ours, pass);
+      stillToRestore(n);
+      for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (w.has(k) && !w.kept(k) && n[k] !== fieldTo(w, k)) Reflect.set(n, k, fieldTo(w, k));
+      const size = sizeTo(w, n);
+      if (n.width !== size.width || n.height !== size.height) {
+        const auto = n.textAutoResize; // a resize fixes the box
+        n.resize(size.width, size.height);
+        if (n.textAutoResize !== auto) n.textAutoResize = auto;
+      }
+      const parts = w.finish(pass);
+      return joined([...(text ? [text] : []), ...(parts.length ? [keptSentence(label(n), parts)] : [])]);
+    },
+  });
+  const differs = (k: keyof TreeFont): boolean => JSON.stringify(from[k]) !== JSON.stringify(to[k]);
+  if (differs("family") || differs("weight") || differs("variationSettings")) {
+    const { family, weight } = fontOf(to);
+    const vs = to.variationSettings;
+    n.fontName = vs && Object.keys(vs).length ? { family, style: weight, variationSettings: vs } : { family, style: weight };
+  }
+  if (differs("size")) n.fontSize = to.size !== undefined ? to.size : 12;
+  if (differs("lineHeight")) n.lineHeight = to.lineHeight ? LINE_HEIGHT(to.lineHeight) : { unit: "AUTO" };
+  if (differs("letterSpacing")) n.letterSpacing = to.letterSpacing ? LETTER_SPACING(to.letterSpacing) : { unit: "PERCENT", value: 0 };
+  if (differs("case")) n.textCase = to.case ? TEXT_CASE(to.case) : "ORIGINAL";
+  if (differs("decoration")) n.textDecoration = to.decoration ? DECORATION(to.decoration) : "NONE";
+  if (differs("align")) n.textAlignHorizontal = ALIGN_H[to.align || "left"];
+  if (differs("valign")) n.textAlignVertical = to.valign === "center" ? "CENTER" : to.valign === "bottom" ? "BOTTOM" : "TOP";
+  kept.settle();
+  w.settle();
+}
+
 /** Whether `n` is one of `parent`'s children now. A removed node is no one's (and Figma throws on reading any field of
  *  it but `id`, `removed` and `type`, its `parent` included: so `removed` is read first). */
 const childOf = (n: SceneNode, parent: BaseNode): boolean => !n.removed && n.parent === parent;
@@ -608,13 +688,16 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     // and the patch's paints and effects must go back over the old clip (patch.ts clipWas).
     if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); }
+    // The font before the patch: a text style the patch sets replaces it.
+    if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
     if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); }
     changed.push({ id: up.ref.id, ...(up.spec.handle !== undefined ? { handle: up.spec.handle } : {}), fields: up.fields });
   }
   const made = newMade(t.refs, t.clones);
   const built: SceneNode[] = [];
-  for (const b of plan.builds) {
+  for (const w of plan.byPlace) if (inDocument(w.ref)) t.landed.push(w.path + ": " + label(w.ref) + " was taken for this child by its place alone (they share no words), and keeps what the designer changed on it by hand that the spec does not set; if it is another layer, give it a `handle`");
+  for (const [i, b] of plan.builds.entries()) {
     consent();
     const from = madeFrom(made);
     const n = await buildSubtree(b.spec, b.parent as FrameNode | ComponentNode | ComponentSetNode, made, consent, changes);
@@ -624,6 +707,16 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     const owns = [n, ...mine];
     changes.push({ applied: { id: n.id }, kind: "created node", what: "the new node " + label(n), on: n, made: true, owns, restore(_allowed, ours) { takeBack(owns, ours); } });
     stampAll(made, key, from.pairs);
+    // What the designer had changed by hand on the text this one replaces, and the new spec does not change, goes with it.
+    const c = u.carried.get(i);
+    const old = b.replaces;
+    if (c && old && old.type === "TEXT" && n.type === "TEXT") {
+      const still = (): void => { stillInDocument(old); stillInDocument(n); consent(); };
+      still();
+      await carryOver(old, n, c, still);
+      const kept = [...(c.words !== undefined ? ["the words " + quoted(c.words)] : []), ...(c.colour ? ["the colour"] : []), ...(c.name !== undefined ? ["the name"] : [])];
+      t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ") with " + (kept.length > 1 ? kept.slice(0, -1).join(", ") + " and " + kept[kept.length - 1] : kept.join("")) + " the designer had given it by hand");
+    }
     built.push(n);
   }
   // The builds were the op's last awaits (a reorder never awaits, nor does its put-back): every node it holds is checked once

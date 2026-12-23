@@ -167,4 +167,95 @@ export const cases: Case[] = [{
     ok(`[KEEP] the variable's green and the description stay; the size goes back (${JSON.stringify(now)}, ${String(st.description)}, ${String(st.fontSize)})`, isObj(now) && now.g === 1 && st.description === "mine" && st.fontSize === 12);
     ok(`[KEEP] …both named (${String(r.error)})`, /the variable 'brand' keeps its value, changed since/.test(r.error ?? "") && /the style 'Note' keeps its description, changed since/.test(r.error ?? ""));
   },
+}, {
+  name: "Keyed re-send: a font-size change keeps the words, the colour and the bold word the designer gave the text (#285)",
+  async run() {
+    const w = await reviewed({ rich: true });
+    const spec = (size: number, more: Spec = {}): Spec => ({ key: "k", name: "S", layout: { display: "flex", flexDirection: "column" }, children: [{ text: "Pay nwo", font: { size, ...more } }, { text: "Other", font: { size: 12 } }] });
+    const first = await send(w, [{ op: "createTree", tree: spec(14) }]);
+    const t = kids(named(w, "S"))[0];
+    if (!first.ok || !t) throw new Error("not built: " + String(first.error));
+    t.characters = "Pay now";
+    t.fills = solid("#ff0000");
+    await w.figma.loadFontAsync?.({ family: "Inter", style: "Bold" });
+    call(t, "setRangeFontName", 4, 7, { family: "Inter", style: "Bold" });
+    const fonts = (): string => (call(t, "getStyledTextSegments", ["fontName"]) as Array<{ characters: string; fontName: { style: string } }>).map((x) => x.characters + ":" + x.fontName.style).join("|");
+    const r = await send(w, [{ op: "createTree", tree: spec(20) }]);
+    ok(`[KEEP-RESEND] the same text at the new size, its words and colour the designer's (${String(t.characters)}, ${hex(t)}, ${String(t.fontSize)}, ${fonts()}; ${String(r.error)})`,
+      r.ok && kids(named(w, "S"))[0] === t && t.removed === false && t.characters === "Pay now" && hex(t) === "#ff0000" && t.fontSize === 20 && fonts() === "Pay :Regular|now:Bold");
+    ok(`[KEEP-RESEND] …the reply lists it as changed, not built anew (${JSON.stringify(r.applied[0])})`, JSON.stringify(r.applied[0]?.changed) === JSON.stringify([{ id: t.id, fields: ["font"] }]) && r.applied[0]?.created === undefined && r.applied[0]?.removed === undefined);
+    // Every other font field, there and back.
+    const full = { family: "Inter", weight: "Semi Bold", lineHeight: { unit: "px", value: 30 }, letterSpacing: { unit: "px", value: 1 }, case: "upper", decoration: "underline", align: "center", valign: "bottom" };
+    const all = await send(w, [{ op: "createTree", tree: spec(20, full) }]);
+    const read = (): string => JSON.stringify([t.fontName, t.lineHeight, t.letterSpacing, t.textCase, t.textDecoration, t.textAlignHorizontal, t.textAlignVertical, t.characters, hex(t)]);
+    ok(`[KEEP-RESEND] every font field is set in place (${read()}; ${String(all.error)})`, all.ok && read() === JSON.stringify([{ family: "Inter", style: "Semi Bold" }, { unit: "PIXELS", value: 30 }, { unit: "PIXELS", value: 1 }, "UPPER", "UNDERLINE", "CENTER", "BOTTOM", "Pay now", "#ff0000"]));
+    await send(w, [{ op: "createTree", tree: spec(20) }]);
+    ok(`[KEEP-RESEND] …and back to a new text's when the spec drops them (${read()})`, read() === JSON.stringify([{ family: "Inter", style: "Regular" }, { unit: "AUTO" }, { unit: "PERCENT", value: 0 }, "ORIGINAL", "NONE", "LEFT", "TOP", "Pay now", "#ff0000"]));
+    // A later op fails: the font goes back, the designer's words with it untouched.
+    const failed = await send(w, [{ op: "createTree", tree: spec(40) }, { op: "setFill", nodeId: "gone:1", color: "#fff" }]);
+    ok(`[KEEP-RESEND] a batch that fails puts the size back (${String(t.fontSize)}; ${String(failed.error)})`, !failed.ok && t.fontSize === 20 && t.characters === "Pay now" && !/keeps/.test(failed.error ?? ""));
+  },
+}, {
+  name: "Keyed re-send: a text that has to be built anew takes the designer's words and colour with it, and the reply says so (#285)",
+  async run() {
+    const w = await reviewed({ rich: true });
+    const spec = (more: Spec): Spec => ({ key: "k", name: "S", children: [{ text: "Pay nwo", name: "Total", handle: "t", box: { w: 100, h: 20 }, ...more }] });
+    await send(w, [{ op: "createTree", tree: spec({}) }]);
+    const t = named(w, "Total");
+    t.characters = "Pay now";
+    t.fills = solid("#ff0000");
+    const r = await send(w, [{ op: "createTree", tree: spec({ truncate: true, autoResize: "truncate" }) }]);
+    const n = named(w, "Total");
+    ok(`[KEEP-RESEND] truncation added: a new text with the old one's words and colour (${String(n.characters)}, ${hex(n)}; ${String(r.error)})`, r.ok && n !== t && n.characters === "Pay now" && hex(n) === "#ff0000");
+    ok(`[KEEP-RESEND] …said (${JSON.stringify(r.warnings)})`, (r.warnings ?? []).some((x) => /'Total' \(n:\d+\) was built anew \(`truncate` changed\) with the words “Pay now” and the colour the designer had given it by hand/.test(x)));
+    const again = await send(w, [{ op: "createTree", tree: spec({ truncate: true, autoResize: "truncate" }) }]);
+    ok("[KEEP-RESEND] …and still theirs at the next re-send", again.ok && again.applied[0]?.unchanged === true && n.characters === "Pay now");
+    const runs = await send(w, [{ op: "createTree", tree: spec({ text: undefined, runs: [{ text: "Pay " }, { text: "nwo", font: { weight: "Bold" } }] }) }]);
+    ok(`[KEEP-RESEND] runs over the old words: refused, naming the words now, nothing changed (${String(runs.error)})`, !runs.ok && /changed by hand to “Pay now”/.test(runs.error ?? "") && named(w, "Total") === n && n.characters === "Pay now");
+    const newWords = await send(w, [{ op: "createTree", tree: spec({ text: "Total due", truncate: true, autoResize: "truncate", maxLines: 2 }) }]);
+    ok(`[KEEP-RESEND] a spec that changes the words itself: its words, the designer's colour (${String(named(w, "Total").characters)})`, newWords.ok && named(w, "Total").characters === "Total due" && hex(named(w, "Total")) === "#ff0000");
+  },
+}, {
+  name: "Keyed re-send: a child dropped leaves its same-named and unnamed siblings as they are, the designer's edits on the right ones (#285)",
+  async run() {
+    const w = await reviewed();
+    const row = (title: string, size: number): Spec => ({ name: "Row", layout: { display: "flex" }, children: [{ text: title, font: { size } }] });
+    const spec = (rows: Spec[]): Spec => ({ key: "k", name: "List", layout: { display: "flex", flexDirection: "column" }, children: rows });
+    await send(w, [{ op: "createTree", tree: spec([row("Coffee", 12), row("Tea", 14), row("Cocoa", 16)]) }]);
+    const list = named(w, "List");
+    const [coffee, tea, cocoa] = kids(list);
+    const teaText = kids(tea)[0];
+    if (!teaText) throw new Error("no text");
+    teaText.characters = "Green tea";
+    teaText.fills = solid("#ff0000");
+    const r = await send(w, [{ op: "createTree", tree: spec([row("Tea", 14), row("Cocoa", 16)]) }]);
+    ok(`[KEEP-RESEND] the first row dropped: the others are the same layers, untouched (${JSON.stringify(r.applied[0])}; ${String(r.error)})`,
+      r.ok && coffee?.removed === true && kids(list)[0] === tea && kids(list)[1] === cocoa && kids(tea)[0] === teaText && r.applied[0]?.removed === 2 && r.applied[0]?.changed === undefined && r.applied[0]?.created === undefined);
+    ok(`[KEEP-RESEND] …the designer's words and colour still on theirs (${String(teaText.characters)}, ${String(kids(cocoa)[0]?.characters)})`, teaText.characters === "Green tea" && hex(teaText) === "#ff0000" && kids(cocoa)[0]?.characters === "Cocoa" && hex(kids(cocoa)[0]) === "#000000");
+  },
+}, {
+  name: "Keyed re-send: unnamed texts that could be either of two, one changed by hand: refused, saying how to tell them apart (#285)",
+  async run() {
+    const w = await reviewed();
+    const spec = (texts: Spec[]): Spec => ({ key: "k", name: "Form", children: texts });
+    await send(w, [{ op: "createTree", tree: spec([{ text: "Email" }, { text: "Phone" }]) }]);
+    const form = named(w, "Form");
+    const [email, phone] = kids(form);
+    if (!email || !phone) throw new Error("not built");
+    phone.fills = solid("#ff0000");
+    const r = await send(w, [{ op: "createTree", tree: spec([{ text: "Address" }]) }]);
+    ok(`[KEEP-RESEND] refused, both named, nothing changed (${String(r.error)})`,
+      !r.ok && /tree\.children\[0\] could be any of '[^']*' \(n:\d+\), '[^']*' \(n:\d+\), and the designer changed one of them by hand/.test(r.error ?? "") && /with a `handle` on each/.test(r.error ?? "") && kids(form).length === 2 && phone.characters === "Phone");
+    const step = await send(w, [{ op: "createTree", tree: spec([{ text: "Email", handle: "email" }, { text: "Phone", handle: "phone" }]) }]);
+    const then = await send(w, [{ op: "createTree", tree: spec([{ text: "Address", handle: "email" }]) }]);
+    ok(`[KEEP-RESEND] the two steps it names: handles first (nothing changes), then the update lands on the one meant (${JSON.stringify(step.applied[0])}; ${String(then.error)})`,
+      step.ok && step.applied[0]?.changed === undefined && then.ok && kids(form)[0] === email && email.characters === "Address" && hex(email) === "#000000" && phone.removed === true);
+    // A lone text with other words is the same one: its colour stays, and the reply says why.
+    const w2 = await reviewed();
+    await send(w2, [{ op: "createTree", tree: spec([{ text: "Hello" }]) }]);
+    const hello = kids(named(w2, "Form"))[0];
+    if (hello) hello.fills = solid("#ff0000");
+    const one = await send(w2, [{ op: "createTree", tree: spec([{ text: "Goodbye" }]) }]);
+    ok(`[KEEP-RESEND] a lone text rewritten: in place, its colour kept, and said (${JSON.stringify(one.warnings)})`, one.ok && hello?.characters === "Goodbye" && hex(hello) === "#ff0000" && (one.warnings ?? []).some((x) => /was taken for this child by its place alone/.test(x)));
+  },
 }];

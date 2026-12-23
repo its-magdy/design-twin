@@ -2098,7 +2098,7 @@ export const cases: Case[] = [{
       failed.ok === false && failed.failedAt === 1 && title?.characters === textBefore && byName(card(), "D") === undefined && byName(card(), "C") === cNode && byName(card(), "C")?.removed === false);
     ok("[KEYED] …and the stored spec: the fixed spec is still unchanged", (await send(fixed)).applied[0]?.unchanged === true);
 
-    // What cannot change in place is built anew: a text's font. Its new id comes back by its handle.
+    // A text's font changes in place: the same node, the same id.
     const r4 = await send(spec((s) => {
       s.layout = { display: "flex", flexDirection: "column", gap: 24 };
       const [t, c, b] = s.children;
@@ -2106,10 +2106,9 @@ export const cases: Case[] = [{
       if (c) c.children = [{ text: "A", name: "A" }, { text: "C", name: "C", handle: "c" }];
       if (b) b.props = { Label: "Stop" };
     }));
-    const title2 = byName(root, "Title");
-    ok("[KEYED] a font change builds the text anew in its place and removes the old one",
-      r4.ok === true && title2 !== undefined && title2 !== title && title?.removed === true && kids(root).indexOf(title2) === 0 && num(title2, "fontSize") === 32 &&
-      JSON.stringify(r4.applied[0]) === JSON.stringify({ id: root?.id, key: "settings", created: { frames: 0, texts: 1 }, removed: 1, handles: { title: title2.id } }));
+    ok("[KEYED] a font change is set on the text it has, and the reply says so",
+      r4.ok === true && byName(root, "Title") === title && title?.removed === false && num(title, "fontSize") === 32 &&
+      JSON.stringify(r4.applied[0]) === JSON.stringify({ id: root?.id, key: "settings", changed: [{ id: title?.id, handle: "title", fields: ["font"] }] }));
 
     // A layer the designer added inside the result stays, in its place, through a reorder.
     const mine = w.figma.createFrame?.();

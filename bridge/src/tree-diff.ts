@@ -4,16 +4,19 @@
 // The plugin stores, on every node a keyed spec built, that node's own spec fields as applied (figma-plugin/src/keyed.ts).
 // When the same key comes back, the earlier spec is read off those nodes (an OldNode tree whose `ref` is the file's node)
 // and planned against the new one here: a node whose fields changed is updated in place — through a `patch` (patch-spec.ts)
-// for the fields a patch sets, directly for a few one-property fields (EXTRA_FIELDS) — so its id stays; a child the new spec
-// adds is built; one it dropped is removed; a node that changed kind or component, or a field no patch can put back
-// (a text's font, an instance's dropped property), is built anew beside the old one, which is then removed.
+// for the fields a patch sets, directly for a few one-property fields (EXTRA_FIELDS) and a text's font (`font`) — so its id
+// stays; a child the new spec adds is built; one it dropped is removed; a node that changed kind or component, or a field
+// nothing sets in place (a text's runs, an instance's dropped property), is built anew beside the old one, which is then
+// removed.
 //
 // Only the fields that DIFFER from the spec sent last time are touched, so whatever the designer changed by hand in
 // the meantime stays unless the new spec changes that field too. A field the new spec drops goes back to what a fresh
 // build leaves it at (no fills on a frame, opacity 1, no auto-layout, …).
 //
-// Children are matched by `handle`, then by a name that is unique among the old and the new children, then in order; a
-// set's variants by `handle`, exact name, then in order whatever their names (a variant's name is its values: match).
+// Children are matched by `handle`, by a name that is unique among the old and the new children, by an identical spec, then
+// by what they have in common, in order (tree-match.ts); a match that could put the designer's own edit on another layer
+// is listed (`unsure`). A set's variants by `handle`, exact name, then in order whatever their names (a variant's name is
+// its values: matchVariants).
 // A copy of an existing node (`clone`) is kept while its spec is the same, and made again when anything in it changes.
 //
 // A component root's property definitions (`props`) and every layer's `propRefs` are not fields a patch sets: they are
@@ -23,12 +26,19 @@
 // Pure and dependency-free (bar pure siblings): the plugin bundle imports it, so it must type-check under
 // figma-plugin/tsconfig.json (ES2019 lib, no Node types).
 import type { PatchLayout, PatchSet, PatchStrokes, PatchTokens } from "./patch-spec.ts";
-import { nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type NodeKind, type TreeNodeSpec } from "./tree-spec.ts";
+import { nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type NodeKind, type TreeFont, type TreeNodeSpec } from "./tree-spec.ts";
+import { matchChildren } from "./tree-match.ts";
 import { svgDigest } from "./svg-spec.ts";
 
 /** A node of the earlier result: its own spec fields as last applied (no `children`), the file's node, its children
  *  (the ones the same key built, in the file's order). */
-export interface OldNode<T> { ref: T; spec: TreeNodeSpec; children: Array<OldNode<T>> }
+export interface OldNode<T> {
+  ref: T;
+  spec: TreeNodeSpec;
+  children: Array<OldNode<T>>;
+  /** the designer changed it by hand since (its words, its colour, …): it no longer is what `spec` made */
+  edited?: boolean;
+}
 
 /** The fields a re-send sets on the node itself, one Figma property each (no patch sets them). */
 export const EXTRA_FIELDS = ["x", "y", "absolute", "grow", "alignSelf", "clip", "sizeLimits", "strokesInLayout"] as const;
@@ -45,6 +55,8 @@ export interface NodeUpdate<T> {
   set: PatchSet | null;
   /** the fields set on the node directly, read from `spec` */
   extras: ExtraField[];
+  /** a text's font to set in place, from the one it was built with: only what differs between them */
+  font?: { from: TreeFont; to: TreeFont };
   /** where it is in the new spec ("tree.children[1]") */
   path: string;
 }
@@ -56,6 +68,10 @@ export interface NodeBuild<T> {
   spec: TreeNodeSpec;
   /** the old node it takes the place of (removed once the batch has landed), or null for a new child */
   replaces: T | null;
+  /** the own spec `replaces` was last built or updated from */
+  was?: TreeNodeSpec;
+  /** why it is built anew ("`runs` changed") */
+  why?: string;
   path: string;
 }
 /** The order a kept frame's spec children end in: a kept node, or the node `builds[build]` made. */
@@ -74,6 +90,11 @@ export interface Plan<T> {
   handles: Array<{ handle: string; ref: T }>;
   /** every kept node (the root first), with its new spec and the own spec it was last built or updated from */
   kept: Array<{ ref: T; spec: TreeNodeSpec; old: TreeNodeSpec }>;
+  /** new children that could each be more than one old one, of which the designer changed one by hand (tree-match.ts):
+   *  going on could put their edit on another layer */
+  unsure: Array<{ path: string; refs: T[] }>;
+  /** kept nodes changed by hand that share only their place with the new spec's child */
+  byPlace: Array<{ path: string; ref: T }>;
 }
 
 /** An instance's property values (a component root's `props` are definitions, which no patch sets). */
@@ -177,8 +198,10 @@ function rebuildReason(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed
     if (changed.indexOf("name") >= 0 && b.name === undefined) return "its name was dropped";
   }
   if (kind === "TEXT") {
-    // Mixed formatting (runs, a uniform link or list) is not a field a patch puts back as it was: built anew.
-    for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
+    // Mixed formatting (runs, a uniform link or list) is not a field a patch puts back as it was: built anew. A plain
+    // text's font is set in place; under runs it is what each run leaves out, so they are built with it.
+    if (changed.indexOf("font") >= 0 && (Array.isArray(a.runs) || Array.isArray(b.runs))) return "the font of a text with runs changed";
+    for (const f of ["runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
     if (styleOf(a, "text") !== undefined && styleOf(b, "text") === undefined) return "its text style was dropped";
     // A text with runs: a patch of its whole style or paints would wipe the runs' own formatting (a text style or a paint
     // set on the node is every character's), so it is built anew with them.
@@ -257,7 +280,9 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
   // A paint style (`styles.fill`, `styles.stroke`) goes on over the paints, so it is set again whenever they are: a new
   // style, or one dropped, sets the paints too (raw paints detach a style).
   const bFill = styleOf(b, "fill");
-  if (kind !== "INSTANCE" && (has("fills") || !same(at.fills, bt.fills) || bFill !== styleOf(a, "fill"))) {
+  // A text's `font.color` is its fill when nothing else says one.
+  const fontColor = (s: TreeNodeSpec): string | undefined => (kind === "TEXT" && !s.fills && !(s.tokens && s.tokens.fills !== undefined) && s.font ? s.font.color : undefined);
+  if (kind !== "INSTANCE" && (has("fills") || !same(at.fills, bt.fills) || bFill !== styleOf(a, "fill") || fontColor(a) !== fontColor(b))) {
     if (b.fills) set.fills = b.fills;
     else if (bt.fills !== undefined) tokens.fills = bt.fills;
     else set.fills = kind === "TEXT" ? [{ type: "solid", color: b.font && b.font.color !== undefined ? b.font.color : "#000000" }] : [];
@@ -325,6 +350,15 @@ function translate(kind: NodeKind, a: TreeNodeSpec, b: TreeNodeSpec, changed: re
   return { set, extras, fields };
 }
 
+/** What of a text's font changes in place, or null when nothing does: its colour is its fill (translate), and a text style
+ *  sets everything but the alignment. */
+function fontChange(a: TreeNodeSpec, b: TreeNodeSpec): { from: TreeFont; to: TreeFont } | null {
+  const own = (s: TreeNodeSpec): TreeFont => (without(s.font, styleOf(b, "text") !== undefined
+    ? ["color", "weightValue", "fontStyle", "size", "family", "weight", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"] : ["color", "weightValue", "fontStyle"]) || {});
+  const from = own(a), to = own(b);
+  return same(from, to) ? null : { from, to };
+}
+
 /** A frame's auto-layout as a patch sets it whole: every field the new spec leaves out goes back to a new frame's. */
 function layoutOf(b: TreeNodeSpec): PatchLayout {
   const l = b.layout;
@@ -349,13 +383,11 @@ function layoutOf(b: TreeNodeSpec): PatchLayout {
   return out;
 }
 
-/** Pair the new children with the old: by handle, then by a name unique on both sides, then in order. An old child with
- *  a handle pairs only by it (a new spec that gives a node a handle pairs it with an old one that had none).
- *  `variants`: the children are a set's variants, whose name is their values, so a changed value (or a column added,
- *  renamed or dropped) renames them: by handle, then by exact name, then every variant left on both sides in order
- *  (the old ones in the file's order, the new ones in row order) whatever their names. A variant kept is renamed in
- *  place, so its id stays and its instances follow; only old variants left over (rows dropped) are removed. */
-function match<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly TreeNodeSpec[], variants: boolean): Array<OldNode<T> | null> {
+/** Pair a component set's variants, whose name is their values, so a changed value (or a column added, renamed or dropped)
+ *  renames them: by handle, then by exact name, then every variant left on both sides in order (the old ones in the file's
+ *  order, the new ones in row order) whatever their names. A variant kept is renamed in place, so its id stays and its
+ *  instances follow; only old variants left over (rows dropped) are removed. */
+function matchVariants<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly TreeNodeSpec[]): Array<OldNode<T> | null> {
   const out: Array<OldNode<T> | null> = news.map(() => null);
   const used = new Set<number>();
   news.forEach((n, i) => {
@@ -363,46 +395,25 @@ function match<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly TreeNodeSpec[]
     const j = olds.findIndex((o, k) => !used.has(k) && o.spec.handle === n.handle);
     if (j >= 0) { out[i] = olds[j] || null; used.add(j); }
   });
-  if (variants) {
-    news.forEach((n, i) => {
-      if (out[i] || n.name === undefined) return;
-      const j = olds.findIndex((o, k) => !used.has(k) && o.spec.name === n.name);
-      if (j >= 0) { out[i] = olds[j] || null; used.add(j); }
-    });
-    let k = 0;
-    for (let i = 0; i < news.length; i++) {
-      if (out[i]) continue;
-      while (k < olds.length && used.has(k)) k++;
-      const o = olds[k];
-      if (!o) break;
-      out[i] = o; used.add(k); k++;
-    }
-    return out;
-  }
-  const count = <X>(list: readonly X[], name: string | undefined, of: (x: X) => string | undefined): number => list.filter((x) => of(x) === name).length;
   news.forEach((n, i) => {
     if (out[i] || n.name === undefined) return;
-    if (count(news, n.name, (x) => x.name) !== 1 || count(olds, n.name, (o) => o.spec.name) !== 1) return;
-    const j = olds.findIndex((o, k) => !used.has(k) && o.spec.name === n.name && o.spec.handle === undefined);
+    const j = olds.findIndex((o, k) => !used.has(k) && o.spec.name === n.name);
     if (j >= 0) { out[i] = olds[j] || null; used.add(j); }
   });
-  // In order: two nodes that both have names pair only when the names are the same (a different name is a different
-  // node; give a node a handle to rename it in place).
-  let next = 0;
-  news.forEach((n, i) => {
-    if (out[i]) return;
-    while (next < olds.length && (used.has(next) || (olds[next] && (olds[next] as OldNode<T>).spec.handle !== undefined))) next++;
-    const o = olds[next];
-    if (!o) return;
-    if (n.name !== undefined && o.spec.name !== undefined && n.name !== o.spec.name) return;
-    out[i] = o; used.add(next); next++;
-  });
+  let k = 0;
+  for (let i = 0; i < news.length; i++) {
+    if (out[i]) continue;
+    while (k < olds.length && used.has(k)) k++;
+    const o = olds[k];
+    if (!o) break;
+    out[i] = o; used.add(k); k++;
+  }
   return out;
 }
 
 /** Plan the update of the result `old` (the root of the earlier spec) to the new spec `spec`. */
 export function planUpdate<T>(old: OldNode<T>, spec: TreeNodeSpec): Plan<T> {
-  const plan: Plan<T> = { updates: [], builds: [], removals: [], orders: [], stamps: [], handles: [], kept: [] };
+  const plan: Plan<T> = { updates: [], builds: [], removals: [], orders: [], stamps: [], handles: [], kept: [], unsure: [], byPlace: [] };
   visit(old, spec, "tree", plan, null);
   return plan;
 }
@@ -431,14 +442,21 @@ function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<
   }
   if (changed.length) {
     const t = translate(kind, old.spec, spec, changed);
-    if (t.fields.length) plan.updates.push({ ref: old.ref, spec, fields: t.fields, set: Object.keys(t.set).length ? t.set : null, extras: t.extras, path });
+    const font = kind === "TEXT" && changed.indexOf("font") >= 0 ? fontChange(old.spec, spec) : null;
+    if (font) t.fields.push("font");
+    if (t.fields.length) plan.updates.push({ ref: old.ref, spec, fields: t.fields, set: Object.keys(t.set).length ? t.set : null, extras: t.extras, ...(font ? { font } : {}), path });
   }
   if (!same(old.spec, ownSpec(spec))) plan.stamps.push({ ref: old.ref, spec: ownSpec(spec) });
   if (spec.handle !== undefined && spec.handle !== old.spec.handle) plan.handles.push({ handle: spec.handle, ref: old.ref });
   if (kind !== "FRAME") return;
   const news = spec.children || [];
-  // A set's variants (the root's children) pair by handle, name, then order whatever their names: see match.
-  const pairs = match(old.children, news, path === "tree" && spec.type === "COMPONENT_SET");
+  // A set's variants (the root's children) pair by handle, name, then order whatever their names: see matchVariants.
+  const found = path === "tree" && spec.type === "COMPONENT_SET" ? null : matchChildren(old.children, news, (s) => compared(s, nodeKind(s) || "FRAME"), canonical);
+  const pairs = found ? found.pairs : matchVariants(old.children, news);
+  if (found) {
+    for (const u of found.unsure) plan.unsure.push({ path: path + ".children[" + u.child + "]", refs: u.olds.map((o) => o.ref) });
+    for (const j of found.byPlace) { const o = pairs[j]; if (o) plan.byPlace.push({ path: path + ".children[" + j + "]", ref: o.ref }); }
+  }
   const order: Array<{ ref: T } | { build: number }> = [];
   let built = false;
   news.forEach((n, i) => {
@@ -447,7 +465,7 @@ function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<
     const why = o ? replaceReason(o, n) : null;
     if (o && why === null) { visit(o, n, at, plan, { old: old.spec, now: spec }); order.push({ ref: o.ref }); return; }
     order.push({ build: plan.builds.length });
-    plan.builds.push({ parent: old.ref, spec: n, replaces: o ? o.ref : null, path: at });
+    plan.builds.push({ parent: old.ref, spec: n, replaces: o ? o.ref : null, ...(o && why !== null ? { was: o.spec, why } : {}), path: at });
     built = true;
   });
   const kept = new Set(pairs.filter((p): p is OldNode<T> => p !== null).map((p) => p.ref));

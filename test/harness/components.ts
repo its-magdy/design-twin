@@ -272,8 +272,8 @@ export const cases: Case[] = [
       const ids = kids(set).map((k) => k.id);
       const r = await write(w, [button(spec)]);
       const row = rowOf(r);
-      ok("[COMPONENTS] the reply: built (a Hint per variant, and sm's Label anew: its font edit is gone), the renamed variant, the new property's key, the dropped one", r.ok && isObj(row.props) && typeof row.props.Hint === "string" && same(row.propsRemoved, ["Show icon"]) && row.removed === 1 && same(row.created, { frames: 0, texts: 4 }) &&
-        Array.isArray(row.changed) && same((row.changed as Array<{ id: string; fields: string[] }>).map((c) => c.fields), [["name"]]));
+      ok("[COMPONENTS] the reply: built (a Hint per variant), the renamed variant and its Label (its font edit gone, set in place), the new property's key, the dropped one", r.ok && isObj(row.props) && typeof row.props.Hint === "string" && same(row.propsRemoved, ["Show icon"]) && row.removed === undefined && same(row.created, { frames: 0, texts: 3 }) &&
+        Array.isArray(row.changed) && same((row.changed as Array<{ id: string; fields: string[] }>).map((c) => c.fields), [["name"], ["font"]]));
       ok("[COMPONENTS] one property added and one deleted last of all: two Undos", r.undoSteps === 2 && String(r.undoNote).includes("takes 2 Undos"));
       ok("[COMPONENTS] the set holds md/default, md/hover and lg/default: sm/default, its value changed, renamed in place (same ids)", same(kids(set).map((k) => k.name), ["Size=md, State=default", "Size=md, State=hover", "Size=lg, State=default"]) && same(kids(set).map((k) => k.id), ids));
       const defs = defsOf(set);
