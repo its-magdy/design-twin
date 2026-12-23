@@ -150,13 +150,23 @@ console.log("code the plan stops naming, and plans in other places:");
   p.put("design/plan/Panel__2_1.json", { nodeId: "2:1", files: ["src/Panel.tsx"] });
   const two = frameCode(p.root, { frame: { nodeId: "1:1" }, frames: [{ nodeId: "1:1" }, { nodeId: "2:1" }] });
   check("an expectation of two frames: the files of both frames' plans are hashed", Object.keys(two ?? {}).join() === "src/A.tsx,src/shell/Bar.tsx,src/Panel.tsx");
+  const flow = buildExpectation([{ doc: exportDoc, label: "Garden Plots" }], null);
+  p.put(EXP, { ...flow, frames: [{ ...flow.frame }, { nodeId: "2:1" }] });
+  p.measure({ code: { files: two ?? {} } });
+  check(`…compared unchanged: pass (got ${integrity(p.compare())})`, p.compare().verdict === "pass");
+  p.put("src/Extra.tsx", "export const Extra = 1;\n");
+  p.put("design/plan/Panel__2_1.json", { nodeId: "2:1", files: ["src/Panel.tsx", "src/Extra.tsx"] });
+  check("…a file the second frame's plan gained since: incomplete, named", integrity(p.compare()).includes("src/Extra.tsx (not recorded when measured)"));
   // the workspace root holds the plan, the app the expectation: the root is where the plan's files are
   const app = path.join(p.root, "apps/garden"), appExp = path.join(app, EXP);
   p.put(path.join("apps/garden", EXP), fs.readFileSync(path.join(p.root, EXP), "utf8"));
-  const from = (cwd: string, file: string): string | undefined => { const was = process.cwd(); process.chdir(cwd); try { return codeBefore(file, { frame: { nodeId: "1:1" } })?.root; } finally { process.chdir(was); } };
+  const from = (cwd: string, file: string, node = "1:1", named?: string): string | undefined => { const was = process.cwd(); process.chdir(cwd); try { return codeBefore(file, { frame: { nodeId: node } }, named)?.root; } finally { process.chdir(was); } };
   const same = (a: string | undefined, b: string): boolean => a !== undefined && fs.realpathSync(a) === fs.realpathSync(b);
   check("the plan in the workspace root, the expectation in an app: hashed under the root the command runs in, as --compare does", same(from(p.root, appExp), p.root));
   check("run from the app's folder on the workspace's expectation: hashed under the workspace root", same(from(app, path.join(p.root, EXP)), p.root));
+  p.put("scratch/flow.json", { nodeId: "9:9", files: ["src/A.tsx"] });
+  p.put("apps/garden/src/A.tsx", "export const A = 'the app\'s own';\n");
+  check("…with a workspace plan named and a file of the same path in the app: still the workspace root", same(from(app, path.join(p.root, EXP), "8:8", path.join(p.root, "scratch/flow.json")), p.root));
   p.done();
 }
 

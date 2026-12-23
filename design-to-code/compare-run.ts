@@ -19,6 +19,7 @@ import { anyJson, readJson } from "../bridge/src/read-json.ts";
 import { loadDocFile } from "./catalog-input.ts";
 import { planCodeSkippedNote } from "./content-hash.ts";
 import { isInteractionEvidenceList, isMeasuredComponentList, isPlan, isVerifyExpectation, isVerifyMeasured, isVerifyReport, readableMeasured } from "./doc-guards.ts";
+import { otherFramePlans } from "./measured-code.ts";
 import { idlessNote, plansFound } from "./node-artefacts.ts";
 import { choosePlan, resolvePlan } from "./plan-binding.ts";
 import type { ChosenPlan } from "./plan-binding.ts";
@@ -178,7 +179,7 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   // status that recorded this very file did — and git HEAD (the waivers/descopes hash is the plan binding's, in compare)
   const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode = measured.code ?? (measuredByHand(measured) ? st?.code : undefined);
-  const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only" });
+  const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only", otherPlans: otherFramePlans(root, expectation) });
   let code: CodeInputs | undefined;
   if (planHit?.plan.files) {
     code = stamped.code;

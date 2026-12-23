@@ -10,7 +10,7 @@ import { fileHashes, planCodeFiles } from "./content-hash.ts";
 import { isPlanFile, plansFound, readPlan } from "./node-artefacts.ts";
 import { recordedPlanFile } from "./plan-binding.ts";
 import { projectOfSet } from "./verify-sets.ts";
-import type { MeasuredCode, VerifyExpectation } from "./types.ts";
+import type { MeasuredCode, Plan, VerifyExpectation } from "./types.ts";
 
 /** Content hashes of files, by project-relative path (null: not on disk). */
 export type CodeHashes = Record<string, string | null>;
@@ -20,12 +20,17 @@ export interface CodeBefore { root: string; files: CodeHashes }
 
 type Frames = Partial<Pick<VerifyExpectation, "frame" | "frames" | "planInteractions" | "planPlaceholders">>;
 
+/** The plans of the frames of `exp` other than its first (a flow measured as one page), found by node id. */
+export function otherFramePlans(root: string, exp: Frames): Plan[] {
+  const ids = new Set((exp.frames ?? []).flatMap((f) => (f.nodeId && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : [])));
+  return [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
+}
+
 /** The code files of the plans that describe `exp`'s frames (every frame of a flow), hashed under the project `root`; null
  *  when no plan does (there is no list of files to hash). `named`: a plan file the caller was given (absolute, or relative
  *  to `root`) — a file that is no plan is passed over. */
 export function frameCode(root: string, exp: Frames, named?: string): CodeHashes | null {
-  const ids = new Set([exp.frame, ...(exp.frames ?? [])].flatMap((f) => (f?.nodeId ? [f.nodeId] : [])));
-  const plans = [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
+  const plans = [...plansFound(root, exp.frame?.nodeId).hits.map((h) => h.plan), ...otherFramePlans(root, exp)];
   for (const file of [recordedPlanFile(exp), named]) {
     if (file === undefined) continue;
     const p = readPlan(path.resolve(root, file));
@@ -36,10 +41,13 @@ export function frameCode(root: string, exp: Frames, named?: string): CodeHashes
 
 /** frameCode for a measurement about to start, under the root --compare will use. That is --compare's cwd, the project root:
  *  this command's own cwd, unless no plan is found or none of its files exists there and the project `expFile`
- *  belongs to has them (a probe run from the web app's folder). */
+ *  belongs to has them (a probe run from the web app's folder). A root the `named` plan (absolute) sits in goes first: the app may
+ *  hold a file of the same path. */
 export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBefore | null {
   const cwd = process.cwd();
-  const found = [...new Set([cwd, projectOfSet(expFile, cwd)])].flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files }] : []; });
+  const holds = (root: string): boolean => named === undefined || !path.relative(root, named).startsWith("..");
+  const roots = [...new Set([cwd, projectOfSet(expFile, cwd)])];
+  const found = [...roots.filter(holds), ...roots.filter((r) => !holds(r))].flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files }] : []; });
   return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
 }
 

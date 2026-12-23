@@ -3273,12 +3273,13 @@ function reportFreshness(root, o = {}) {
   }
   return {
     stamp(p, measured) {
-      const now = p ? codeNow(p.plan) : {};
+      const own = p ? codeNow(p.plan) : {};
+      const now = Object.assign({}, ...(measured.otherPlans ?? []).map(codeNow), own);
       const code = (files) => p?.plan.files ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {};
-      if (measured.staticOnly) return { ...code(now), reasons: [] };
+      if (measured.staticOnly) return { ...code(own), reasons: [] };
       if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
       const was = measured.code.files;
-      const names = [.../* @__PURE__ */ new Set([...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
+      const names = [.../* @__PURE__ */ new Set([...Object.keys(own), ...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
       return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now }, (files) => fileHashes(files, root, o.cached)) };
     },
     judge(rel, inputs, now) {

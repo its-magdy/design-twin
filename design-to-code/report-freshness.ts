@@ -178,9 +178,10 @@ export type CachedBytes = (rel: string) => Uint8Array | undefined;
 export interface ReportFreshness {
   /** what --compare records about the code of the plan it used — the hashes the MEASUREMENT recorded (a file the plan
    *  dropped since included), never the ones on disk now, and git HEAD — with why the two are not the same code (`reasons`,
-   *  bindCode: checked with no plan, or no files[], too). No `code` without a plan's files[], or when the measurement recorded none. A static-only file measured no page: it can never pass, and
+   *  bindCode: checked with no plan, or no files[], too). No `code` without a plan's files[], or when the measurement recorded none.
+   *  `otherPlans`: the plans of a flow's other frames, their files checked too. A static-only file measured no page: it can never pass, and
    *  the code recorded is the code on disk. (The plan's waivers/descopes hash is owner-decisions.ts's, beside it.) */
-  stamp(plan: { file: string; plan: Plan } | null, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean }): { code?: CodeInputs; reasons: CodeReason[] };
+  stamp(plan: { file: string; plan: Plan } | null, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean; otherPlans?: Plan[] }): { code?: CodeInputs; reasons: CodeReason[] };
   /** why report `rel` (project-relative; its expectation is `<set>.expected.json` beside it) no longer holds for this plan
    *  and export, in order — [] = fresh */
   judge(rel: string, inputs: ReportInputs, now: { plan: Plan; exportDoc: unknown }): StaleReason[];
@@ -201,13 +202,14 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
 
   return {
     stamp(p, measured) {
-      const now = p ? codeNow(p.plan) : {};
+      const own = p ? codeNow(p.plan) : {};
+      const now = Object.assign({}, ...(measured.otherPlans ?? []).map(codeNow), own) as Record<string, string | null>;
       const code = (files: Record<string, string | null>): { code?: CodeInputs } => (p?.plan.files ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {});
-      if (measured.staticOnly) return { ...code(now), reasons: [] };
+      if (measured.staticOnly) return { ...code(own), reasons: [] };
       if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
       const was = measured.code.files;
       // the plan's files first, in its order; one never recorded gets no made-up hash
-      const names = [...new Set([...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
+      const names = [...new Set([...Object.keys(own), ...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
       return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now }, (files) => fileHashes(files, root, o.cached)) };
     },
     judge(rel, inputs, now) {

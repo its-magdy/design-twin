@@ -2962,12 +2962,13 @@ function reportFreshness(root, o = {}) {
   }
   return {
     stamp(p, measured) {
-      const now = p ? codeNow(p.plan) : {};
+      const own = p ? codeNow(p.plan) : {};
+      const now = Object.assign({}, ...(measured.otherPlans ?? []).map(codeNow), own);
       const code = (files) => p?.plan.files ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {};
-      if (measured.staticOnly) return { ...code(now), reasons: [] };
+      if (measured.staticOnly) return { ...code(own), reasons: [] };
       if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
       const was = measured.code.files;
-      const names = [.../* @__PURE__ */ new Set([...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
+      const names = [.../* @__PURE__ */ new Set([...Object.keys(own), ...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
       return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now }, (files) => fileHashes(files, root, o.cached)) };
     },
     judge(rel, inputs, now) {
@@ -3204,9 +3205,12 @@ function plansFound(root, nodeId) {
 var idlessNote = (idless) => idless.length ? ` (${idless.join(", ")} name${idless.length === 1 ? "s" : ""} no node \u2014 add "nodeId")` : "";
 
 // design-to-code/measured-code.ts
+function otherFramePlans(root, exp) {
+  const ids = new Set((exp.frames ?? []).flatMap((f) => f.nodeId && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : []));
+  return [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
+}
 function frameCode(root, exp, named) {
-  const ids = new Set([exp.frame, ...exp.frames ?? []].flatMap((f) => f?.nodeId ? [f.nodeId] : []));
-  const plans = [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
+  const plans = [...plansFound(root, exp.frame?.nodeId).hits.map((h) => h.plan), ...otherFramePlans(root, exp)];
   for (const file of [recordedPlanFile(exp), named]) {
     if (file === void 0) continue;
     const p = readPlan(path15.resolve(root, file));
@@ -3216,7 +3220,9 @@ function frameCode(root, exp, named) {
 }
 function codeBefore(expFile, exp, named) {
   const cwd = process.cwd();
-  const found = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])].flatMap((root) => {
+  const holds = (root) => named === void 0 || !path15.relative(root, named).startsWith("..");
+  const roots = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])];
+  const found = [...roots.filter(holds), ...roots.filter((r) => !holds(r))].flatMap((root) => {
     const files = frameCode(root, exp, named);
     return files ? [{ root, files }] : [];
   });
@@ -4443,7 +4449,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   if (flags.recordPlan && !planHit) return refuse(`--record-plan: no plan in design/plan/ describes this frame${idlessNote(chosen.idless)} (run from the project root) \u2014 pass --plan <plan.json>`);
   const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode2 = measured.code ?? (measuredByHand(measured) ? st?.code : void 0);
-  const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode2, staticOnly: measured.mode === "static-only" });
+  const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode2, staticOnly: measured.mode === "static-only", otherPlans: otherFramePlans(root, expectation) });
   let code;
   if (planHit?.plan.files) {
     code = stamped.code;

@@ -7354,9 +7354,12 @@ function recordedPlanFile(exp) {
 }
 
 // design-to-code/measured-code.ts
+function otherFramePlans(root, exp) {
+  const ids = new Set((exp.frames ?? []).flatMap((f) => f.nodeId && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : []));
+  return [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
+}
 function frameCode(root, exp, named) {
-  const ids = new Set([exp.frame, ...exp.frames ?? []].flatMap((f) => f?.nodeId ? [f.nodeId] : []));
-  const plans = [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
+  const plans = [...plansFound(root, exp.frame?.nodeId).hits.map((h) => h.plan), ...otherFramePlans(root, exp)];
   for (const file of [recordedPlanFile(exp), named]) {
     if (file === void 0) continue;
     const p = readPlan(path13.resolve(root, file));
@@ -7366,7 +7369,9 @@ function frameCode(root, exp, named) {
 }
 function codeBefore(expFile, exp, named) {
   const cwd = process.cwd();
-  const found = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])].flatMap((root) => {
+  const holds = (root) => named === void 0 || !path13.relative(root, named).startsWith("..");
+  const roots = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])];
+  const found = [...roots.filter(holds), ...roots.filter((r) => !holds(r))].flatMap((root) => {
     const files = frameCode(root, exp, named);
     return files ? [{ root, files }] : [];
   });
