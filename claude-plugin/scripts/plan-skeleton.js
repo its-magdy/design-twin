@@ -2408,8 +2408,12 @@ var isPlaceholderModule = (module) => !module || /^TODO/.test(module);
 function resolveTarget(entry, instance, given, warn) {
   const values = instance.props;
   const holds = (entry.variantOverrides || []).filter((o) => {
-    const when = Object.entries(propsByBase(o.when).props);
-    return when.length > 0 && when.every(([base, w]) => Object.hasOwn(given, w.orig) ? String(given[w.orig]) === w.value : !instance.ambiguous.has(base) && values[base] !== void 0 && String(values[base].value) === w.value);
+    const when = Object.entries(o.when);
+    return when.length > 0 && when.every(([key, want]) => {
+      if (Object.hasOwn(given, key)) return String(given[key]) === want;
+      const base = propBase(key);
+      return !instance.ambiguous.has(base) && values[base] !== void 0 && String(values[base].value) === want;
+    });
   });
   const distinct = new Map(holds.map((o) => [`${o.code.module}\0${o.code.export}`, o.code]));
   if (distinct.size > 1) {

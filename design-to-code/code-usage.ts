@@ -18,9 +18,14 @@ export interface CodeUsageResult { usage: CodeUsage | null; warnings: CodeUsageW
 function resolveTarget(entry: MapEntry, instance: PropsByBase<CodeUsageValue>, given: Readonly<Record<string, CodeUsageValue>>, warn: (w: CodeUsageWarning) => void): Pick<CodeUsage, "module" | "export" | "targets"> | null {
   const values = instance.props;
   const holds = (entry.variantOverrides || []).filter((o) => {
-    const when = Object.entries(propsByBase(o.when).props);
-    // the property of that very key first (a variant axis beside a text property of its name), then the only one of that name
-    return when.length > 0 && when.every(([base, w]) => Object.hasOwn(given, w.orig) ? String(given[w.orig]) === w.value : !instance.ambiguous.has(base) && values[base] !== undefined && String(values[base].value) === w.value);
+    // every condition, by the property of that very key first (a variant axis beside a text property of its name), then by
+    // the only one of that name
+    const when = Object.entries(o.when);
+    return when.length > 0 && when.every(([key, want]) => {
+      if (Object.hasOwn(given, key)) return String(given[key]) === want;
+      const base = propBase(key);
+      return !instance.ambiguous.has(base) && values[base] !== undefined && String(values[base].value) === want;
+    });
   });
   const distinct = new Map(holds.map((o) => [`${o.code.module}\0${o.code.export}`, o.code]));
   if (distinct.size > 1) {

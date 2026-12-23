@@ -67,6 +67,9 @@ check("a value of the wrong type is warned about", codes(codeUsageOf(entry({ pro
   const small: MapEntry["variantOverrides"] = [{ when: { Size: "Small" }, code: { module: "@/small", export: "SmallChip" } }];
   const r = codeUsageOf(entry({ variantOverrides: small, props: { Size: { kind: "string", codeProp: "size" }, "Size#2:0": { kind: "boolean", codeProp: "sized" } } }), { props: { Size: "Small", "Size#2:0": true } });
   check("an override on a variant axis holds beside another property of its name", r.usage?.module === "@/small");
+  const both = (when: Record<string, string>) => codeUsageOf(entry({ variantOverrides: [{ when, code: { module: "@/ready", export: "Ready" } }] }), { props: { Status: "Off", "Status#2:0": "Ready" } }).usage?.module;
+  check("an override with a condition on each holds only when both do, in any order",
+    both({ Status: "On", "Status#2:0": "Ready" }) === "@/ui/Button" && both({ "Status#2:0": "Ready", Status: "On" }) === "@/ui/Button" && both({ Status: "Off", "Status#2:0": "Ready" }) === "@/ready");
 }
 {
   const p: MapEntry["props"] = { A: { kind: "instance", slot: "icon" }, B: { kind: "instance", slot: "icon" } };
