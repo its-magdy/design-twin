@@ -299,7 +299,7 @@ const LIMITS = [
   "A rotation applied with the CSS `rotate` property reads `transform: none` (Tailwind v4 `rotate-180`) — read `rotate` too before calling a rotation missing.",
   "An icon drawn by an <img> (or <canvas>, <object>) has no readable fill: the SVG inside is a separate document, so its fill is listed under `unverifiable` — compare the asset file instead.",
   "Asset identity is by content: a rendered file that matches the node's exported asset is verified and one that matches ANOTHER exported asset is a delta. Anything else is listed under `unverifiable`, never passed and never failed: " +
-    "a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched. An SVG's colour is not part of its identity.",
+    "a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched, and an exported file (the right one too) turned by a CSS rotation or flip must be looked at. An SVG's colour is not part of its identity.",
   "Numbers are read as px: a number or a px string (\"20px\"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; " +
     "so is a value CSS cannot produce (a negative gap, padding or size).",
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
@@ -1212,11 +1212,19 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     const src = typeof got.src === "string" ? ` (${got.src})` : "";
     if (typeof got.id !== "string") { unverified(typeof got.why === "string" ? `${got.why}${src}` : "the measured value names no identity"); return; }
     const other = cx.expectation.assetIds?.[got.id];
-    if (!ids.includes(got.id) && other === undefined) { unverified(`the rendered content${src} matches no exported file — re-encoded, optimised or from elsewhere: check it by eye`); return; }
+    const right = ids.includes(got.id);
+    if (!right && other === undefined) { unverified(`the rendered content${src} matches no exported file — re-encoded, optimised or from elsewhere: check it by eye`); return; }
+    // Turned by CSS, the content cannot tell what the picture looks like. The right file: the export already holds the
+    // node's own rotation or flip (serialize.ts bakeTransform), so another turn draws an up arrow pointing down — unless
+    // the drawing is symmetric, or it is an image fill's source file, which holds none. Another file: a down arrow turned
+    // half way round IS the up arrow.
+    if (got.turned === true) {
+      unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, so it may not look as designed: check it by eye against the design`
+        : `draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
+      return;
+    }
     cx.fieldsChecked++;
-    if (ids.includes(got.id) || other === undefined) { cx.assetsVerified++; return; }
-    // another file, but turned by CSS: a down arrow rotated half way round IS the up arrow — its content cannot tell
-    if (got.turned === true) { cx.fieldsChecked--; unverified(`draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`); return; }
+    if (right || other === undefined) { cx.assetsVerified++; return; }
     cx.assetsWrong++;
     cx.push(spec, s.label, "high", { want: files[0] ?? null, got: other, delta: null }, { ...(src ? { note: `rendered from${src}` } : {}), ...matchedByOf(n) });
   },

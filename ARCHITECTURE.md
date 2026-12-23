@@ -467,6 +467,10 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   requires a **shared token**, generated on first use and persisted per-user (`bridge/src/token-store.ts`:
   `~/.config/design-twin/bridge-token` / `%APPDATA%`, mode `0600`; `--token-file` and
   `FIGMA_BRIDGE_TOKEN` override it). Pasted into the plugin once and kept in `clientStorage`.
+  A process that outlives a `dtwin token rotate` / `forget` follows the saved file (`bridge/src/bridge-holder.ts`): it
+  is read again before every bind and every MCP-session daemon lookup, and a held bridge whose token is no longer the
+  saved one is closed with its plugins, within 2 s even if the command could not reach it. With no saved token left,
+  a running MCP server refuses its calls: it neither reuses the old token nor mints one.
   Any program on the machine can be listening on a port the plugin dials, so the plugin never sends it.
   Each socket starts with a **mutual proof** (`bridge/src/plugin-frames.ts`; the plugin's side is
   `figma-plugin/src/bridge-auth.ts`): `auth-hello` with the plugin's nonce, `auth-challenge` with the

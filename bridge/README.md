@@ -106,6 +106,12 @@ dtwin --forget-token    # delete it; the next bridge start mints a new one
 dtwin --token-file <p>  # read the token from <p> for this run instead of the stored one
 ```
 
+Rotating or forgetting the saved token applies to what is already running, too. Plugins connected with the old token are
+disconnected, and `dtwin serve` stops (start it again). A running MCP server needs no restart: its next tool call uses
+the new token. After `--forget-token` its tool calls fail until a token is saved again (`dtwin --rotate-token` saves and
+prints one); it does not mint one itself. A server started with `FIGMA_BRIDGE_TOKEN` or a token file keeps that token
+until it is restarted.
+
 **Where it is stored**
 
 | OS | Path |

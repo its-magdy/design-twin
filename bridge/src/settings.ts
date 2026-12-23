@@ -10,6 +10,9 @@
 //                A resolution that FAILS (an unreadable --token-file) is kept as that failure, not thrown: commands
 //                that never open a bridge (--token-status) still run, which is exactly when you want to diagnose
 //                it; the bridge or daemon that needs the token reports it.
+//                The one setting a long-lived process reads AGAIN: the saved file can be replaced or deleted
+//                (`dtwin token rotate` / `forget`) while it runs, so the holder asks refreshToken before it binds or
+//                looks for a daemon. A token from FIGMA_BRIDGE_TOKEN or a token file stays as given at the start.
 //   maxPayload   FIGMA_BRIDGE_MAX_PAYLOAD_MB — the per-frame cap (maxPayloadFromEnv).
 //   idleMs       FIGMA_DAEMON_IDLE_MIN — how long a shared bridge stays up with nothing using it (idleMsFromEnv).
 //   ephemeralPort  DT_TEST_EPHEMERAL_PORT=1 — the TEST SEAM: bind an ephemeral port instead of `port` (server-core).
@@ -22,6 +25,7 @@ import type { ResolvedToken } from "./token-store.ts";
 import { parsePortEnv, portProblem } from "./ports.ts";
 import os from "node:os";
 import { daemonAddress } from "./daemon.ts";
+import { errMsg } from "./errmsg.ts";
 import type { DaemonAddress } from "./daemon.ts";
 
 /** The effective token, or why none could be resolved. */
@@ -95,6 +99,46 @@ export function commitToken(s: BridgeSettings): TokenCommit {
   if (!s.token.ok) return { settings: s, minted: false, saveFailed: false, notice: [] };
   const c = tokenStore.commit(s.token.resolved);
   return { settings: { ...s, token: { ok: true, resolved: c.resolved } }, minted: c.minted, saveFailed: c.saveFailed, notice: c.notice };
+}
+
+/** The saved token a running process relied on is no longer there to use: deleted, or its file cannot be read. */
+export class SavedTokenError extends Error {
+  readonly reason: "deleted" | "unreadable";
+  constructor(reason: "deleted" | "unreadable", file: string, cause?: unknown) {
+    super(reason === "deleted"
+      ? `the saved bridge token was deleted (${file}), so nothing can connect. Run \`dtwin token rotate\` to save a new one and paste it into the plugin's "Bridge token" field, then try again.`
+      : `the saved bridge token could not be read (${file}: ${errMsg(cause)}). Make the file readable by you, then try again.`);
+    this.name = "SavedTokenError";
+    this.reason = reason;
+  }
+}
+
+/** The settings with the saved token as it is NOW — the same object when nothing changed. Reads only: it never mints,
+ *  and never answers a token that is no longer the saved one.
+ *    - FIGMA_BRIDGE_TOKEN or a token file (and one that failed to resolve): as given, not looked at again;
+ *    - the saved file: its token now, or a SavedTokenError when it was deleted or cannot be read;
+ *    - nothing saved when these settings were read (a token minted for this run): the saved token once there is one. */
+export function refreshToken(s: BridgeSettings): BridgeSettings {
+  const t = s.token;
+  const wasSaved = t.ok ? t.resolved.source === "file" : t.error instanceof SavedTokenError;
+  if (!wasSaved && !(t.ok && t.resolved.source === "ephemeral")) return s;
+  const file = tokenStore.tokenPath();
+  const now = tokenStore.readSaved(file);
+  if (now.kind === "token") {
+    if (wasSaved && t.ok && t.resolved.token === now.token) return s;
+    return { ...s, token: { ok: true, resolved: { token: now.token, source: "file", path: file, created: false } } };
+  }
+  if (!wasSaved) return s;
+  const reason = now.kind === "none" ? "deleted" : "unreadable";
+  if (!t.ok && t.error instanceof SavedTokenError && t.error.reason === reason) return s;
+  return { ...s, token: { ok: false, error: new SavedTokenError(reason, file, now.kind === "unreadable" ? now.error : undefined) } };
+}
+
+/** Is `s`'s token known to be no longer the saved one (replaced or deleted)? A file that cannot be read right now says
+ *  neither, so it is not a reason to drop a live connection; the next bind still refuses to go on without it. */
+export function tokenRevoked(s: BridgeSettings): boolean {
+  const now = refreshToken(s);
+  return now !== s && !(now.token.ok === false && now.token.error instanceof SavedTokenError && now.token.error.reason === "unreadable");
 }
 
 /** The token a daemon's pipe is named from and its handshake keys on: the effective one — except a token nothing
