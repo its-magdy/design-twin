@@ -744,7 +744,7 @@ async function listPagesTree(opts?: ListPagesArgs): Promise<ListPagesResult> {
         continue;
       }
       const frames = children.filter((nd) => TOP_LEVEL_TYPES.has(nd.type)).map(summarize);
-      const left = children.filter((nd) => !TOP_LEVEL_TYPES.has(nd.type) && nd.visible !== false);
+      const left = children.filter((nd) => !TOP_LEVEL_TYPES.has(nd.type) && readOr(() => nd.visible !== false, true));
       if (left.length) sink("page '" + page.name + "': " + left.length + " top-level layer(s) not listed, of a type a page pull does not export (" + Array.from(new Set(left.map((nd) => nd.type))).join(", ") + ")");
       // Same `title`/`distinctTexts` as listChildren's, per page — only colliding frames are walked, so a
       // page without twins stays O(top-level frames) — under listing-wide budgets for titles AND distinctTexts

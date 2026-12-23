@@ -126,6 +126,11 @@ export const cases: Case[] = [{
     ok(`a mixed stroke lists its solid in colors and the rest in paints (${JSON.stringify(s.strokes)})`, s.strokes?.colors?.join() === "#ff0000" && s.strokes.paints?.map((p) => p.type).join() === "gradient" && s.strokes.order?.join() === "color,paint");
     ok("weight and dash are rounded", s.strokes?.weight === 1.33 && s.strokes.dash?.join() === "2,4");
     const none = await api.serialize(frame("ev:20", { strokes: [solid(1, 0, 0)], strokeWeight: 0 }), 0, false);
+    // no stroke at all, and a weight Figma will not give: nothing asks for it
+    const odd = frame("ev:36", { strokes: [] });
+    Object.defineProperty(odd, "strokeWeight", { enumerable: true, get() { throw new Error("weight"); } });
+    const w = await api.serialize(odd, 0, false);
+    ok("a weight nothing needs is not read for the tokens", w.unreadable === undefined && w.type === "FRAME");
     ok("a stroke of no width is no stroke", none.strokes === undefined);
     const lay = await api.serialize(frame("ev:21", { layoutMode: "HORIZONTAL", itemSpacing: 7.999999523162842, paddingTop: 3.3333332538604736, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 }), 0, false);
     ok("gap and padding are rounded", lay.layout?.gap === 8 && lay.layout.padding?.join() === "3.33,0,0,0");

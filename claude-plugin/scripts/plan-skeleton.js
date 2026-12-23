@@ -346,7 +346,7 @@ function signature(inst, cand) {
   const own = Object.keys(inst.props || {}).filter((k) => !variant || !(k in variant));
   if (own.length) {
     const typed = own.filter((k) => {
-      const d = props[k] ?? props[baseProp(k)], v = inst.props[k];
+      const base = baseProp(k), d = props[k] ?? (k !== base && Object.hasOwn(inst.props, base) ? void 0 : props[base]), v = inst.props[k];
       if (!d) return false;
       if (typeof v === "boolean") return d.type === "BOOLEAN";
       return d.type === "TEXT" || d.type === "INSTANCE_SWAP" || d.type === "VARIANT";
@@ -2405,11 +2405,11 @@ function propsByBase(raw) {
 
 // design-to-code/code-usage.ts
 var isPlaceholderModule = (module) => !module || /^TODO/.test(module);
-function resolveTarget(entry, instance, warn) {
+function resolveTarget(entry, instance, given, warn) {
   const values = instance.props;
   const holds = (entry.variantOverrides || []).filter((o) => {
     const when = Object.entries(propsByBase(o.when).props);
-    return when.length > 0 && when.every(([base, w]) => !instance.ambiguous.has(base) && values[base] !== void 0 && String(values[base].value) === w.value);
+    return when.length > 0 && when.every(([base, w]) => Object.hasOwn(given, w.orig) ? String(given[w.orig]) === w.value : !instance.ambiguous.has(base) && values[base] !== void 0 && String(values[base].value) === w.value);
   });
   const distinct = new Map(holds.map((o) => [`${o.code.module}\0${o.code.export}`, o.code]));
   if (distinct.size > 1) {
@@ -2438,7 +2438,7 @@ function codeUsageOf(entry, instance) {
     return keys.length > 0 && keys.every((k) => entry.props !== void 0 && Object.hasOwn(entry.props, k)) ? keys : null;
   };
   for (const c of [...mapIdx.collisions, ...instIdx.collisions]) if (!exact(c.base)) warn({ code: "ambiguous-prop", prop: c.base, message: `'${name}' has two props with base name '${c.base}' ('${c.first}', '${c.second}'): not translated` });
-  const target = resolveTarget(entry, instIdx, warn);
+  const target = resolveTarget(entry, instIdx, given, warn);
   const assigned = /* @__PURE__ */ new Map(), assignedSlots = /* @__PURE__ */ new Map();
   const assign = (to, key, figma, value) => {
     to.set(key, [...to.get(key) ?? [], { figma, value }]);

@@ -15,11 +15,12 @@ export interface CodeUsageResult { usage: CodeUsage | null; warnings: CodeUsageW
 
 // The module and export this instance renders: a variantOverride whose whole `when` holds, else the entry's own.
 // Overrides that hold and name different targets are a tie this module does not break.
-function resolveTarget(entry: MapEntry, instance: PropsByBase<CodeUsageValue>, warn: (w: CodeUsageWarning) => void): Pick<CodeUsage, "module" | "export" | "targets"> | null {
+function resolveTarget(entry: MapEntry, instance: PropsByBase<CodeUsageValue>, given: Readonly<Record<string, CodeUsageValue>>, warn: (w: CodeUsageWarning) => void): Pick<CodeUsage, "module" | "export" | "targets"> | null {
   const values = instance.props;
   const holds = (entry.variantOverrides || []).filter((o) => {
     const when = Object.entries(propsByBase(o.when).props);
-    return when.length > 0 && when.every(([base, w]) => !instance.ambiguous.has(base) && values[base] !== undefined && String(values[base].value) === w.value);
+    // the property of that very key first (a variant axis beside a text property of its name), then the only one of that name
+    return when.length > 0 && when.every(([base, w]) => Object.hasOwn(given, w.orig) ? String(given[w.orig]) === w.value : !instance.ambiguous.has(base) && values[base] !== undefined && String(values[base].value) === w.value);
   });
   const distinct = new Map(holds.map((o) => [`${o.code.module}\0${o.code.export}`, o.code]));
   if (distinct.size > 1) {
@@ -50,7 +51,7 @@ function codeUsageOf(entry: MapEntry, instance: InstanceProps): CodeUsageResult 
   };
   for (const c of [...mapIdx.collisions, ...instIdx.collisions]) if (!exact(c.base)) warn({ code: "ambiguous-prop", prop: c.base, message: `'${name}' has two props with base name '${c.base}' ('${c.first}', '${c.second}'): not translated` });
 
-  const target = resolveTarget(entry, instIdx, warn);
+  const target = resolveTarget(entry, instIdx, given, warn);
   type Assigned = Map<string, Array<{ figma: string; value: CodeUsageValue }>>;
   const assigned: Assigned = new Map(), assignedSlots: Assigned = new Map();
   const assign = (to: Assigned, key: string, figma: string, value: CodeUsageValue): void => { to.set(key, [...(to.get(key) ?? []), { figma, value }]); };

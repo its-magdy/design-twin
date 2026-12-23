@@ -103,7 +103,8 @@ function signature(inst: MatchInstance, cand: CatalogComponent): Signature {
   const own = Object.keys(inst.props || {}).filter((k) => !variant || !(k in variant));
   if (own.length) {
     const typed = own.filter((k) => {
-      const d = props[k] ?? props[baseProp(k)], v = inst.props[k];
+      // a property beside another of its name (`Status#2:0` beside the axis `Status`) is only itself: the axis is no stand-in
+      const base = baseProp(k), d = props[k] ?? (k !== base && Object.hasOwn(inst.props, base) ? undefined : props[base]), v = inst.props[k];
       if (!d) return false;
       if (typeof v === "boolean") return d.type === "BOOLEAN";
       return d.type === "TEXT" || d.type === "INSTANCE_SWAP" || d.type === "VARIANT";

@@ -64,7 +64,7 @@ export async function boundTokens(node: SceneNode): Promise<TokenMap | undefined
     if (first === undefined) delete out[key];
     else out[key] = rest.length ? names : first;
   }
-  if ("strokeWeight" in node && node.strokeWeight === 0) delete out.strokes; // paint.ts writes no stroke at no width
+  if (out.strokes !== undefined && readOr(() => "strokeWeight" in node && node.strokeWeight === 0, false)) delete out.strokes; // paint.ts writes no stroke at no width
   return nonEmpty(out);
 }
 
