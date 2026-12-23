@@ -466,6 +466,27 @@ function loadSplitFile(file, what, guard, payloadKey, wantFile, hint) {
   return { error: `${what}: '${file}' is not ${guard.expected || "the expected kind of document"}` };
 }
 
+// bridge/src/unreadable.ts
+function unreadableIn(roots) {
+  const out = { layers: [], props: [] };
+  const visit = (n, under) => {
+    if (!n || typeof n !== "object") return;
+    const hidden = under || !!n.hidden;
+    if (n.unreadable !== void 0) out.layers.push({ id: n.id, name: n.name, why: n.unreadable, hidden });
+    if (n.propsUnreadable) out.props.push({ id: n.id, name: n.name, hidden });
+    if (Array.isArray(n.tableCells)) {
+      const lost = n.tableCells.reduce((all, row) => all.concat(row.map((c) => c.unreadable).filter((w) => w !== void 0)), []);
+      if (lost[0] !== void 0) out.layers.push({ id: n.id, name: n.name, why: lost[0], hidden, cells: lost.length });
+    }
+    if (Array.isArray(n.children)) for (const c of n.children) visit(c, hidden);
+  };
+  for (const r of roots) visit(r, false);
+  return out;
+}
+function namedLayers(list, max = 5) {
+  return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
+}
+
 // bridge/src/design-system-layout.ts
 var DIR = "design-system";
 var TOKENS = "tokens.json";
@@ -620,10 +641,24 @@ function formatNoise(n, parent) {
   return out;
 }
 var hasNoise = (e) => formatNoise(e.node, e.parent) !== e.node;
+var cellLost = (n) => (n.tableCells || []).some((row) => row.some((c) => c.unreadable !== void 0));
+function readCells(a, b) {
+  if (!cellLost(a) && !cellLost(b)) return [a, b];
+  const at = (c) => `${c.row},${c.col}`;
+  const lost = new Set([a, b].flatMap((n) => (n.tableCells || []).flat().filter((c) => c.unreadable !== void 0).map(at)));
+  const keep = (n) => {
+    const grid = [];
+    for (const c of (n.tableCells || []).flat()) if (!lost.has(at(c))) (grid[c.row] ??= [])[c.col] = c;
+    return { ...n, tableCells: grid };
+  };
+  return [keep(a), keep(b)];
+}
 function nodeFields(old, neu, raw = false) {
-  const before = raw ? old.node : formatNoise(old.node, old.parent), after = raw ? neu.node : formatNoise(neu.node, neu.parent);
+  const [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
   const fields = [];
+  const noProps = before.propsUnreadable || after.propsUnreadable;
   for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (noProps && (key === "props" || key === "propTokens" || key === "propsUnreadable")) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
   }
@@ -650,19 +685,28 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     }
     return null;
   };
-  for (const [id, e] of B) if (!A.has(id)) {
+  const lostIn = (idx, has) => [...idx.values()].filter((e) => has(e.node)).map((e) => ({ id: String(e.node.id), name: e.node.name }));
+  const stub = (n) => n.unreadable !== void 0;
+  const stubsNew = lostIn(B, stub), stubsOld = lostIn(A, stub), noPropsAny = [...new Map([...lostIn(A, (n) => !!n.propsUnreadable), ...lostIn(B, (n) => !!n.propsUnreadable)].map((l) => [l.id, l])).values()];
+  const cellsAny = [...new Map([...lostIn(A, cellLost), ...lostIn(B, cellLost)].map((l) => [l.id, l])).values()];
+  const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
+  const underStub = (idx, e) => {
+    for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
+    return false;
+  };
+  for (const [id, e] of B) if (!A.has(id) && !underStub(B, e)) {
     const sw = underSwap(B, e);
     if (sw) sw.came++;
     else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
   }
-  for (const [id, e] of A) if (!B.has(id)) {
+  for (const [id, e] of A) if (!B.has(id) && !underStub(A, e)) {
     const sw = underSwap(A, e);
     if (sw) sw.gone++;
     else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
   }
   for (const [id, b] of B) {
     const a = A.get(id);
-    if (!a) continue;
+    if (!a || stubIds.has(id)) continue;
     const fields = nodeFields(a, b);
     if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
     if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
@@ -682,6 +726,10 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   const warnings = [];
   const trunc = truncatedOf(manifestOf(newDoc));
   if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
+  if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) \u2014 ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);
+  if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
+  if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
+  if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
 }
@@ -782,6 +830,11 @@ function variantDiff(detail, component = null) {
     if (!list.includes(value)) list.push(value);
   }
   const realDefault = /* @__PURE__ */ new Map();
+  for (const v of withTree) {
+    const lost = unreadableIn([v.node]);
+    if (lost.layers.length) warnings.push(`${v.name}: Figma could not read ${lost.layers.length} layer(s) (${namedLayers(lost.layers)}) \u2014 how they differ is unknown and not listed`);
+    if (lost.props.length) warnings.push(`${v.name}: Figma could not read the component properties of ${lost.props.length} instance(s) (${namedLayers(lost.props)}) \u2014 a difference in them is not listed`);
+  }
   const defTree = rekey(defNode, realDefault, warnings, def.name);
   const byProperty = /* @__PURE__ */ Object.create(null);
   const variants = [];

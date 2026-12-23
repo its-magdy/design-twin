@@ -37,6 +37,8 @@ export interface RunStats {
   /** Nodes kept as hidden: `visible:false` themselves or anywhere under a hidden ancestor. */
   hiddenNodes: number;
   truncated: number;
+  /** Nodes (and table cells) Figma threw on: a stub marked `unreadable` is in the tree instead (serialize.ts stubOf). */
+  unreadable: number;
 }
 
 /** What a collector says about its reply when it claims the run. */
@@ -109,7 +111,7 @@ export class Run {
   private delivery: Required<Delivery> = { sourceBytes: true };
   private claimed = false;
   readonly stats: RunStats = { nodes: 0, assetsFailed: 0, assetsSkipped: 0, assetsSkippedInvisible: 0, assetsGeometry: 0,
-    assetsHidden: 0, hiddenNodes: 0, truncated: 0 };
+    assetsHidden: 0, hiddenNodes: 0, truncated: 0, unreadable: 0 };
   /** Per-run diagnostics so the agent knows what was and wasn't captured (never silent truncation). */
   private readonly warnings: string[] = [];
   private readonly grouped = new Map<string, { count: number; examples: string[] }>();
@@ -261,8 +263,8 @@ const SKIP_ASSETS_NOTE = (n: number): string =>
 /**
  * A run's manifest — a pure function of the run, so repeat calls are identical by construction and two runs can
  * never share one. The documented shape (ARCHITECTURE.md / TESTING.md) is {nodes, skipped, truncated, assetsFailed,
- * warnings} plus every RunStats counter. `skipped` is DERIVED, not counted: depth truncation is the only thing that
- * drops a node, so a second counter incremented at the same single site could only ever drift.
+ * warnings} plus every RunStats counter. `skipped` is DERIVED, not counted: what the tree is missing is what the depth
+ * limit cut plus what could not be read, so a counter of its own could only ever drift.
  */
 export function manifestOf(r: Run): Manifest {
   // The --no-assets note belongs to every doc that carries a manifest: putting it at one call site (as it first
@@ -275,7 +277,7 @@ export function manifestOf(r: Run): Manifest {
   // build-screen's six hint tiers with nothing to say so. `reads` names exactly what was asked for,
   // so an absent field is an answerable question rather than an ambiguous one.
   const reads = (Object.keys(r.reads) as ReadOptName[]).filter((k) => r.reads[k]);
-  return { ...r.stats, skipped: r.stats.truncated, reads, warnings: note ? all.concat(note) : all };
+  return { ...r.stats, skipped: r.stats.truncated + r.stats.unreadable, reads, warnings: note ? all.concat(note) : all };
 }
 
 // ---------------------------------------------------------------- the run in progress

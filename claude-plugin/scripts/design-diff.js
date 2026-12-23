@@ -43,6 +43,11 @@ function ifDefined(key, v) {
   return o;
 }
 
+// bridge/src/unreadable.ts
+function namedLayers(list, max = 5) {
+  return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
+}
+
 // bridge/src/design-system-layout.ts
 var DIR = "design-system";
 var COMPONENTS_DIR = "components";
@@ -524,10 +529,24 @@ function formatNoise(n, parent) {
   return out;
 }
 var hasNoise = (e) => formatNoise(e.node, e.parent) !== e.node;
+var cellLost = (n) => (n.tableCells || []).some((row) => row.some((c) => c.unreadable !== void 0));
+function readCells(a, b) {
+  if (!cellLost(a) && !cellLost(b)) return [a, b];
+  const at = (c) => `${c.row},${c.col}`;
+  const lost = new Set([a, b].flatMap((n) => (n.tableCells || []).flat().filter((c) => c.unreadable !== void 0).map(at)));
+  const keep = (n) => {
+    const grid = [];
+    for (const c of (n.tableCells || []).flat()) if (!lost.has(at(c))) (grid[c.row] ??= [])[c.col] = c;
+    return { ...n, tableCells: grid };
+  };
+  return [keep(a), keep(b)];
+}
 function nodeFields(old, neu, raw = false) {
-  const before = raw ? old.node : formatNoise(old.node, old.parent), after = raw ? neu.node : formatNoise(neu.node, neu.parent);
+  const [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
   const fields = [];
+  const noProps = before.propsUnreadable || after.propsUnreadable;
   for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (noProps && (key === "props" || key === "propTokens" || key === "propsUnreadable")) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
   }
@@ -554,19 +573,28 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     }
     return null;
   };
-  for (const [id, e] of B) if (!A.has(id)) {
+  const lostIn = (idx, has) => [...idx.values()].filter((e) => has(e.node)).map((e) => ({ id: String(e.node.id), name: e.node.name }));
+  const stub = (n) => n.unreadable !== void 0;
+  const stubsNew = lostIn(B, stub), stubsOld = lostIn(A, stub), noPropsAny = [...new Map([...lostIn(A, (n) => !!n.propsUnreadable), ...lostIn(B, (n) => !!n.propsUnreadable)].map((l) => [l.id, l])).values()];
+  const cellsAny = [...new Map([...lostIn(A, cellLost), ...lostIn(B, cellLost)].map((l) => [l.id, l])).values()];
+  const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
+  const underStub = (idx, e) => {
+    for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
+    return false;
+  };
+  for (const [id, e] of B) if (!A.has(id) && !underStub(B, e)) {
     const sw = underSwap(B, e);
     if (sw) sw.came++;
     else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
   }
-  for (const [id, e] of A) if (!B.has(id)) {
+  for (const [id, e] of A) if (!B.has(id) && !underStub(A, e)) {
     const sw = underSwap(A, e);
     if (sw) sw.gone++;
     else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
   }
   for (const [id, b] of B) {
     const a = A.get(id);
-    if (!a) continue;
+    if (!a || stubIds.has(id)) continue;
     const fields = nodeFields(a, b);
     if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
     if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
@@ -586,6 +614,10 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   const warnings = [];
   const trunc = truncatedOf(manifestOf(newDoc));
   if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
+  if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) \u2014 ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);
+  if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
+  if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
+  if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
 }
@@ -855,6 +887,7 @@ var paintToken = (p) => {
 };
 function paintOver(base, n) {
   if (n.type === "TEXT") return base;
+  if (n.unreadable !== void 0) return { ...base, complex: true, token: null };
   const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
   const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
@@ -890,12 +923,12 @@ function overlaps(a, b) {
   if (!a || !b || typeof a.x !== "number" || typeof a.y !== "number" || typeof b.x !== "number" || typeof b.y !== "number") return true;
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
-var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && Array.isArray(n.fills) && n.fills.length > 0;
+var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && (n.unreadable !== void 0 || Array.isArray(n.fills) && n.fills.length > 0);
 function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];
   const stacks = !parent.layout || parent.layout.mode === "absolute";
-  if (!stacks && !child.absolute) return [];
+  if (!stacks && !child.absolute) return kids.slice(0, i).filter((s) => s && s.unreadable !== void 0 && paintsSurface(s));
   return kids.slice(0, i).filter((s) => s && typeof s === "object" && paintsSurface(s) && overlaps(s.box, child.box));
 }
 function memo(fn) {

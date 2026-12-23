@@ -132,7 +132,9 @@ writes the real path here, not there).
    reconnect window, which is the difference between a normal few-second pull and one that appears to
    hang for minutes. Details and troubleshooting live in `/designtwin:extract`. Read the new export's
    `manifest` — a truncated re-pull shows up as false "removed" nodes (the diff warns when it sees one;
-   re-pull a narrower scope rather than acting on those removals).
+   re-pull a narrower scope rather than acting on those removals). A layer Figma could not read (`manifest.unreadable`) is
+   not listed as changed or removed: the diff's warning names it, and it stays unknown until it is fixed in Figma and
+   pulled again.
 
    **A narrower re-pull is diffed against the same scope, not the whole old screen.** `dtwin pull --node
    <subtree id>` writes its own file (`pages/<Page>/<Layer>__<subtree id>.json`) with no snapshot of its
@@ -179,7 +181,7 @@ writes the real path here, not there).
    A project with no `variables.json`, `design-system/` or `libraries/` has nothing for the second
    command (it exits 2 saying so): skip it.
    **Read any `Warning:` at the top of a report (or of a file's section) first** — it says when the baseline was not what you
-   assumed (snapshot taken after the re-pull, only one export to compare, a truncated re-pull), and
+   assumed (snapshot taken after the re-pull, only one export to compare, a truncated or partly unreadable re-pull), and
    a change list built on the wrong baseline is worse than none.
    A warning (or report line) that nodes "differ only by the exporter's format" after a plugin update is
    not a design change: the older plugin wrote grid-child fields off a grid and `layout` on leaf nodes; those

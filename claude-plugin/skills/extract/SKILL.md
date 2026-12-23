@@ -207,13 +207,19 @@ obviously about failure:
 | key | what a non-zero value means |
 |---|---|
 | `nodes` | how much tree you got |
-| `truncated`, `skipped` | the export did not finish the tree — treat as a failed pull |
+| `truncated` | the export did not finish the tree — treat as a failed pull (`skipped` = `truncated` + `unreadable`) |
+| `unreadable` | that many layers (or table cells) Figma could not read: each is a stub marked `unreadable`, also counted in `skipped`. The rest of the export is good. The warnings name them: ask the user to fix them in Figma, then pull again. Nothing about a stub may be guessed. |
 | `assetsFailed` | a render failed and nothing replaced it |
 | `warnings` | read every line |
 | `assetsHidden` | hidden graphics not exported (`assetSkipped:"hidden"`). Normal, not a failure; the pull prints an info line, and the bridge reuses a visible twin's file where one matches. |
 | `hiddenNodes` | nodes hidden themselves or under a hidden ancestor, kept in the tree (only the first carry `hidden:true`). Informational. |
 | `assetsGeometry` | that many VISIBLE nodes took the **fallback** path: the render failed and their vector paths were inlined instead (any fallback warns and names them). `assetsFailed` stays 0, so the three obvious fields say "clean" while some of the nodes took a degraded route. Expect to hand-check those nodes. |
 | `assetsSkippedInvisible` | vector nodes with nothing visible to render. Normal, and not a failure. |
+
+A warning that component properties could not be read (`propsUnreadable` on the instance) means its component set has
+errors in Figma, usually two variants with the same property values. The instance is exported without `props`; the
+designer fixes the set, then pull again. A `--node` pull of a layer Figma cannot read at all fails and names it, and
+leaves the files on disk as they were.
 
 Before scripting against these files (a walker, a count, a check), read **`design/export/SCHEMA.md`** —
 the scripting quick keys (`text` not `characters`, `box.w` not `width`, `hidden` on ancestors, `scroll`,

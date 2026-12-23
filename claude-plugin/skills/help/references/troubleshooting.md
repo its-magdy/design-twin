@@ -170,10 +170,13 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
 
 ## Audit, scripts and the verify probe
 
-- **Audit verdict is "Blocked"** → only four things block: a truncated export, failed assets, a missing
+- **Audit verdict is "Blocked"** → only five things block: a truncated export, a layer Figma could not read, failed assets, a missing
   font, or a token-name collision that a visible layer on this screen binds. Re-export a narrower scope /
   install the font / ask the designer to rename the clashing token; a frame not marked ready for dev is a
   warning to confirm with the designer, and everything else is a warning with a stated default and doesn't stop the build.
+- **"layer(s) could not be read by Figma" or "component properties Figma could not read"** → the pull finished without
+  those layers' content, or without those instances' `props`, and names them. For the properties, open the component set
+  in Figma: it has errors, usually two variants with the same values. Fix it, then pull again.
 - **Audit says a state is "not found" but the designer drew it** → states are detected by layer NAME
   (Loading/Skeleton/Empty/Error/Offline…) in the exported layers only. Export the page that holds it, or
   rename the frame. Library components' states show as "sampled" — pull the library with

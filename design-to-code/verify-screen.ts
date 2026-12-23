@@ -51,6 +51,7 @@ import { isJsonObject, isPassingVerdict } from "./types.ts";
 import { isScreenDoc, screenRoots } from "./export-shape.ts";
 import type { JsonValue, Plan, ScreenDoc } from "./types.ts";
 import { errMsg } from "../bridge/src/errmsg.ts";
+import { namedLayers } from "../bridge/src/unreadable.ts";
 import { runCli } from "./proc.ts";
 import { EXPORT_DIR, VERIFY_DIR } from "../bridge/src/project-layout.ts";
 import { idlessNote, nodeArtefacts, plansFound } from "./node-artefacts.ts";
@@ -326,6 +327,8 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
     ...(assetRows.length ? { assets: { rows: assetRows, others: assetsDir, read: readReference } } : {}), ...(flags.capture ? { capture: true } : {}) };
   const exp = buildExpectation(docs, Object.keys(expOpts).length ? expOpts : null);
   if (exp.nodes.some((n) => n.asset) && manifests.includes(null)) console.error("note  no <Screen>.assets.json beside a screen export — the identity of its assets is not checked; re-pull the screen with its assets");
+  const stubs = exp.nodes.filter((n) => n.unreadable !== undefined);
+  if (stubs.length) console.error(`warn  the export is PARTIAL: Figma could not read ${stubs.length} layer(s) (${namedLayers(stubs.map((n) => ({ id: n.nodeId, name: n.name })))}) — the verdict stays incomplete until they are fixed in Figma and pulled again`);
   const pi = exp.planInteractions;
   if (pi) {
     console.error(`${pi.plan}: ${pi.merged} plan interaction(s) merged${pi.dropped.length ? `, ${pi.dropped.length} dropped` : ""} (plan interactions sha256 ${pi.sha256.slice(0, 12)}…)`);

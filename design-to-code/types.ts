@@ -149,12 +149,12 @@ export interface ComponentProposal {
 export type Severity = "blocker" | "warning" | "info";
 /** the ONLY codes that may be emitted as a blocker (audit.ts `add` / cross-check.ts `push` accept
  *  "blocker" with these codes only — a compile error otherwise). audit.ts BLOCKER_CODES lists them at runtime. */
-export type BlockerCode = "export-truncated" | "assets-failed" | "missing-font" | "token-name-collision";
+export type BlockerCode = "export-truncated" | "export-unreadable" | "assets-failed" | "missing-font" | "token-name-collision";
 export interface SeverityCounts { blockers: number; warnings: number; info: number }
 
 export type AuditPlatform = "web" | "ios" | "android" | "react-native" | "flutter";
 export type AuditFindingCode =
-  | "export-truncated" | "assets-failed" | "not-ready-for-dev" | "detached-instance" | "missing-font" | "no-auto-layout"
+  | "export-truncated" | "export-unreadable" | "props-unreadable" | "assets-failed" | "not-ready-for-dev" | "detached-instance" | "missing-font" | "no-auto-layout"
   | "self-inconsistent-geometry" | "fake-status-bar" | "fake-home-indicator" | "diamond-gradient" | "image-scale-mode"
   | "stroke-align" | "fixed-size-text" | "contrast-manual" | "low-contrast" | "negative-spacing" | "off-grid-spacing"
   | "corner-smoothing" | "shadow-spread" | "background-blur" | "progressive-blur" | "exotic-effect" | "blend-mode"
@@ -210,7 +210,7 @@ export interface FindingExtras {
   category?: AuditCategory;
   /** near-duplicate-colors (the hexes, as the export spells them) */
   colors?: string[];
-  /** default-copy-in-instance / non-text-contrast / undesigned-open-state: every node the finding covers (nodeId = the first) */
+  /** default-copy-in-instance / non-text-contrast / undesigned-open-state / props-unreadable: every node the finding covers (nodeId = the first) */
   nodeIds?: string[];
   /** default-copy-in-instance: the copy the not-overridden instances show, and the copies the others show */
   copies?: { default: string; overridden: string[] };
@@ -449,6 +449,8 @@ export type PlanComponentMatch =
   | { by: "ambiguous"; candidates: MatchCandidate[] };
 export type CodeUsageValue = string | number | boolean;
 export type CodeUsageWarningCode = "unmapped-variant-value" | "uncovered-prop" | "ambiguous-prop" | "prop-value-mismatch" | "conflicting-code-prop" | "no-slot-name" | "no-code-target" | "ambiguous-variant-override"
+  // the instance's props could not be read (IrNode.propsUnreadable): nothing about them is translated
+  | "props-unreadable"
   // the write direction (code-usage.ts figmaUsageOf): a code value two Figma options map to; an instance prop (a slot) not written
   | "ambiguous-variant-value" | "slot-not-written";
 export interface CodeUsageWarning { code: CodeUsageWarningCode; message: string; prop?: string }
@@ -480,6 +482,8 @@ export interface PlanComponentRow {
   /** present on a mapped row: the translated usage, or null when no code target could be named (see codeUsageWarnings) */
   codeUsage?: CodeUsage | null;
   codeUsageWarnings?: CodeUsageWarning[];
+  /** Figma could not read the instance's properties: `props` is unknown, not empty, and `codeUsage` is null */
+  propsUnreadable?: true;
   /** a person's answer: the module that renders it (`null`/absent: not decided, or new) */
   mapModule?: string | null;
   verdict?: PlanComponentVerdict | null;
@@ -680,6 +684,9 @@ export type DrawnState = "hover" | "pressed" | "focus";
 /** One expectation row: ONLY values the export states (a field the export does not define is absent). */
 export interface VerifySpec {
   nodeId: string;
+  /** Figma's error on a layer the export could not read: what it should look like is unknown, so --compare lists it as not
+   *  measured whatever the build draws, and the verdict stays incomplete until the layer is fixed and pulled again */
+  unreadable?: string;
   /** the node draws paint this method does not compare (visible effects, a gradient/image fill) — never foldable */
   decorated?: true;
   name: string;

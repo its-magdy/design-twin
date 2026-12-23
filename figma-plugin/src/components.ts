@@ -205,6 +205,7 @@ async function collectComponentCatalog(hygiene: string[], asLibrary?: boolean): 
       const node = await serializeVariant(n);
       if (node) entry.node = node;
     } catch (e) {
+      checkCancelled();
       run().warn("component '" + n.name + "': visuals unreadable (" + errMsg(e) + ") — node tree omitted");
     }
   }
@@ -223,6 +224,7 @@ async function collectComponentCatalog(hygiene: string[], asLibrary?: boolean): 
           if (node) o.node = node;
           out.push(o);
         } catch (e) {
+          checkCancelled();
           run().warn("component '" + v.name + "': variant visuals unreadable (" + errMsg(e) + ") — omitted");
         }
       }
