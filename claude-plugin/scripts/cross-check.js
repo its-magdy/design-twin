@@ -1692,6 +1692,14 @@ function isDisabledLayer(layer) {
   return false;
 }
 
+// bridge/src/mode-names.ts
+var sharedCollectionName = (name, key) => name + " (" + key + ")";
+function modeFor(modes, name, key) {
+  if (!modes) return void 0;
+  const own = key === void 0 ? void 0 : modes[sharedCollectionName(name, key)];
+  return own !== void 0 ? own : modes[name];
+}
+
 // design-to-code/variable-resolve.ts
 function extensionOverrides(v) {
   const out = [];
@@ -1705,7 +1713,7 @@ function extensionOverrides(v) {
 }
 function extensionValue(v, req) {
   for (const e of v.extensions || []) {
-    const want = req.byCollection?.[e.collection];
+    const want = modeFor(req.byCollection, e.collection, e.collectionKey);
     if (want === void 0) continue;
     const values = e.values || {};
     const lower = want.toLowerCase();
@@ -1764,7 +1772,7 @@ function variableResolver(input) {
   }
   function modeOf(v, req = {}) {
     const modes = definedModes(v);
-    const fromFrame = v.collection === void 0 ? void 0 : req.byCollection?.[v.collection];
+    const fromFrame = v.collection === void 0 ? void 0 : modeFor(req.byCollection, v.collection, v.collectionKey);
     for (const want of [fromFrame, req.mode]) {
       if (want === void 0) continue;
       if (modes.includes(want)) return want;
@@ -2449,7 +2457,7 @@ function singleModeExport(cc, screenColls) {
     multiModeColls.push(c);
   }
   for (const c of multiModeColls) {
-    const seen = resolvedModes.get(c.name);
+    const seen = (c.key === void 0 ? void 0 : resolvedModes.get(sharedCollectionName(c.name, c.key))) ?? resolvedModes.get(c.name);
     if (!seen || !seen.size) continue;
     const only = seen.size === 1 ? [...seen][0] : void 0;
     if (only !== void 0 && c.modes.length > 1) {
@@ -2603,9 +2611,9 @@ function mixedModeBindings(screens, variables, tokens, push) {
           const v = defs.get(name);
           if (!v || v.type !== "COLOR") continue;
           const c = collOf(v);
-          const mode = c ? rm[c.name] : void 0;
+          const mode = c ? modeFor(rm, c.name, c.key) : void 0;
           if (!c || c.modes.length < 2 || mode === void 0) continue;
-          const u = getOrInit(use, c.name, () => ({ coll: c, mode, count: 0, tokens: [], nodes: [], samples: [] }));
+          const u = getOrInit(use, c.key ?? c.name, () => ({ coll: c, mode, count: 0, tokens: [], nodes: [], samples: [] }));
           u.count++;
           if (!u.tokens.includes(name) && u.tokens.length < 20) u.tokens.push(name);
           if (!u.nodes.includes(n.id) && u.nodes.length < 8) u.nodes.push(n.id);

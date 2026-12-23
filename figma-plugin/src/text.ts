@@ -1,9 +1,10 @@
 // TEXT / TEXT_PATH serialization: node-level typographic props + either one `font` or `runs[]`
 // for mixed text. Reads defensively so TEXT_PATH (which shares most of the surface) degrades safely.
 import type { LengthSpec, FontSpec, TextRun, TextFields } from "../../bridge/src/doc-types.ts";
-import { round, lower, solidFromFills } from "./util";
+import { round, lower, solidFromFills, isList } from "./util";
 import { run } from "./run";
 import { styleName, resolveBoundMap } from "./variables";
+import { simplifyFills } from "./paint";
 
 // A Figma length ({value, unit}) -> the emitted descriptor. The PERCENT -> "percent"/"px" mapping is
 // what downstream codegen keys off, so it's defined once and the three readers below only differ in
@@ -233,6 +234,13 @@ export async function serializeText(node: TextNode | TextPathNode | TextSublayer
         if (ts) r.textStyle = ts;
         if (fs) r.fillStyle = fs;
         if (bv) r.tokens = bv; // per-run variable bindings (color/size/etc.)
+        // `font.color` is one solid. A run painted any other way (a gradient, an image, several paints) says so whole: the
+        // node's own `fills` is figma.mixed here, so this is the only place they are.
+        const paints = isList(s.fills) ? s.fills.filter((p) => p.visible !== false) : [];
+        if (paints.length > 1 || paints.some((p) => p.type !== "SOLID")) {
+          const fills = await simplifyFills(paints);
+          if (fills) r.fills = fills;
+        }
         // Same mapping as the node-level `font.textWrap`: lowercased, AUTO (the default) omitted.
         if (wrapMixed && typeof s.textWrapStyle === "string" && s.textWrapStyle !== "AUTO") r.textWrap = lower(s.textWrapStyle);
         // Same mapping as the node-level font.paragraphSpacing/paragraphIndent: 0 (the default) omitted.

@@ -1,0 +1,164 @@
+// [VALUES] values the export must not lose or mislabel (#278), one case per kind of loss.
+import { ok } from "../assert.ts";
+import { must } from "../fixtures.ts";
+import { MIXED, type FakeCollection, type FakeNode } from "../fake-figma.ts";
+import { settle, type Case } from "./helpers.ts";
+import { world } from "./scene.ts";
+
+const png = async (): Promise<Uint8Array> => new Uint8Array([137, 80, 78, 71]);
+const solid = (r: number, g: number, b: number, more: FakeNode = {}): FakeNode => ({ type: "SOLID", visible: true, color: { r, g, b }, opacity: 1, ...more });
+const gradient: FakeNode = { type: "GRADIENT_LINEAR", visible: true, gradientStops: [{ position: 0, color: { r: 1, g: 0, b: 0, a: 1 } }, { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }] };
+const frame = (id: string, more: FakeNode = {}): FakeNode => ({ type: "FRAME", name: "F" + id, id, visible: true, width: 100, height: 50, layoutMode: "NONE", exportAsync: png, children: [], ...more });
+const seg = (characters: string, fills: FakeNode[]): FakeNode => ({ characters, fills, fontName: { family: "Inter", style: "Regular" }, fontSize: 12, listOptions: { type: "NONE" }, boundVariables: {} });
+const text = (id: string, segs: FakeNode[]): FakeNode => ({ type: "TEXT", name: "T", id, visible: true, characters: segs.map((s) => String(s.characters)).join(""), width: 50, fontSize: 12,
+  fontName: { family: "Inter", style: "Regular" }, fills: segs.length > 1 ? MIXED : must(segs[0], "a segment").fills, getStyledTextSegments: () => segs });
+const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
+
+export const cases: Case[] = [{
+  name: "[VALUES] text paints: a gradient on part of a text, and the colour that shows",
+  async run() {
+    const { api } = world();
+    const t = await api.serialize(text("ev:1", [seg("plain ", [solid(0, 0, 0)]), seg("rainbow", [gradient]), seg(" two", [solid(1, 0, 0), solid(0, 1, 0)])]), 0, false);
+    ok("a run painted with a gradient carries it", t.runs?.[1]?.fills?.[0]?.type === "gradient" && t.runs[1].font.color === undefined);
+    ok("a run in one colour says it once, in font.color", t.runs?.[0]?.fills === undefined && t.runs?.[0]?.font.color === "#000000");
+    ok("a run with two colours gives the top one as its colour, and both as its fills", t.runs?.[2]?.font.color === "#00ff00" && t.runs[2].fills?.length === 2);
+    const one = await api.serialize(text("ev:2", [seg("x", [solid(1, 0, 0), solid(0, 0, 1), solid(0, 1, 0, { visible: false }), solid(1, 1, 1, { opacity: 0 })])]), 0, false);
+    ok(`font.color is the top paint that shows, not a hidden or 0% one (${one.font?.color})`, one.font?.color === "#0000ff");
+  },
+}, {
+  name: "[VALUES] a turned layer keeps its own width and height",
+  async run() {
+    const { api } = world();
+    const box = { x: 0, y: 0, width: 50, height: 100 };
+    const turned = await api.serialize(frame("ev:3", { rotation: 90, absoluteBoundingBox: box }), 0, false);
+    ok("ownSize is the layer's, box the upright one around it", JSON.stringify(turned.ownSize) === '{"w":100,"h":50}' && turned.box?.w === 50);
+    const straight = await api.serialize(frame("ev:4", { absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 50 } }), 0, false);
+    ok("an upright layer has none", straight.ownSize === undefined);
+  },
+}, {
+  name: "[VALUES] two collections with one name keep both modes",
+  async run() {
+    const coll = (id: string, key: string, a: string, b: string): FakeCollection => ({ id, key, name: "Theme", modes: [{ modeId: id + "a", name: a }, { modeId: id + "b", name: b }], defaultModeId: id + "a" });
+    const { api, scene } = world();
+    Object.assign(scene.collections, { ev_a: coll("ev_a", "keyA", "Light", "Dark"), ev_b: coll("ev_b", "keyB", "Light", "Dark") });
+    scene.nodes["ev:5"] = frame("ev:5", { explicitVariableModes: { ev_a: "ev_aa", ev_b: "ev_bb" }, resolvedVariableModes: { ev_a: "ev_aa", ev_b: "ev_bb", c_sem: "m_dark" } });
+    const n = must((await api.collectNode("ev:5", { css: false })).screen.nodes[0], "the node");
+    ok(`both are there, each with its key; another collection keeps its plain name (${JSON.stringify(n.resolvedModes)})`,
+      JSON.stringify(n.resolvedModes) === '{"Theme (keyA)":"Light","Theme (keyB)":"Dark","Semantic":"Dark"}' && JSON.stringify(n.variableModes) === '{"Theme (keyA)":"Light","Theme (keyB)":"Dark"}');
+  },
+}, {
+  name: "[VALUES] component properties with one display name keep both values, and say which drives a layer",
+  async run() {
+    const { api } = world();
+    const label = (id: string, ref: string): FakeNode => ({ ...text(id, [seg("x", [solid(0, 0, 0)])]), componentPropertyReferences: { characters: ref } });
+    const inst: FakeNode = { ...frame("ev:6", { children: [label("ev:7", "Label#1:0"), label("ev:8", "Label#2:0")] }), type: "INSTANCE", getMainComponentAsync: async () => null,
+      componentProperties: { "Label#1:0": { type: "TEXT", value: "Title" }, "Label#2:0": { type: "TEXT", value: "Caption" }, "Icon#3:0": { type: "BOOLEAN", value: true } } };
+    const n = await api.serialize(inst, 0, false);
+    ok(`props (${JSON.stringify(n.props)})`, JSON.stringify(n.props) === '{"Label":"Title","Label#2:0":"Caption","Icon":true}');
+    ok("propRefs names them the same way", n.children?.map((c) => c.propRefs?.characters).join() === "Label,Label#2:0");
+    // the variant axis is the one with no id: it keeps the name wherever it stands
+    const mixed = await api.serialize({ ...inst, id: "ev:9", children: [], componentProperties: { "State#4:0": { type: "TEXT", value: "a" }, State: { type: "VARIANT", value: "On" } } }, 0, false);
+    ok("a variant axis keeps the plain name", mixed.props?.State === "On" && mixed.props["State#4:0"] === "a");
+  },
+}, {
+  name: "[VALUES] prototype conditions name their variables",
+  async run() {
+    const { api } = world();
+    const cond = { type: "EXPRESSION", resolvedType: "BOOLEAN", value: { expressionFunction: "AND", expressionArguments: [
+      { type: "EXPRESSION", value: { expressionFunction: "EQUALS", expressionArguments: [{ type: "VARIABLE_ALIAS", value: alias("v_allscope") }, { type: "FLOAT", value: 4 }] } }, { type: "BOOLEAN", value: true }] } };
+    const n = await api.serialize(frame("ev:10", { reactions: [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "CONDITIONAL", conditionalBlocks: [{ condition: cond, actions: [] }] }] }] }), 0, false);
+    const got = JSON.stringify(n.reactions?.[0]?.actions?.[0]?.conditionalBlocks?.[0]?.condition);
+    ok(`to any depth (${got})`, got === '{"expressionFunction":"AND","expressionArguments":[{"expressionFunction":"EQUALS","expressionArguments":[{"token":"misc/bad"},4]},true]}');
+  },
+}, {
+  name: "[VALUES] a page id given as a node is refused by name; list names what it leaves out",
+  async run() {
+    const { api, scene, figma } = world();
+    const page = { type: "PAGE", id: "p:ev", name: "Screens", selection: [], loadAsync: async () => {}, findAllWithCriteria: () => [],
+      children: [frame("ev:11"), { type: "TEXT_PATH", name: "Curve", id: "ev:12", visible: true }, { type: "TRANSFORM_GROUP", name: "Repeat", id: "ev:13", visible: true, children: [] }, { type: "SLICE", name: "Cut", id: "ev:14", visible: true }] };
+    scene.nodes["p:ev"] = page;
+    const r = await settle(api.collectNode("p:ev", { css: false }));
+    ok(`the error names the page and what to run (${r.err?.message})`, !!r.err && ["'Screens' (p:ev) is a page", "--page p:ev"].every((s) => r.err?.message.includes(s)));
+    figma.root.children = [page];
+    const list = await api.listPages();
+    ok("text on a curve and a repeat group are listed", list.pages[0]?.frames?.map((f) => f.type).join() === "FRAME,TEXT_PATH,TRANSFORM_GROUP");
+    ok("…and a type it leaves out is said", list.manifest.warnings.some((w) => w.includes("1 top-level layer(s) not listed") && w.includes("SLICE")));
+  },
+}, {
+  name: "[VALUES] a cancel during a screenshot is not answered with the picture",
+  async run() {
+    const { api, scene, figma } = world();
+    const handler = must(figma.ui.onmessage, "figma.ui.onmessage");
+    scene.nodes["ev:15"] = frame("ev:15", { exportAsync: async () => { await handler({ type: "cancel" }); return png(); } });
+    const r = await settle(api.serializeRun(() => api.collectScreenshot("ev:15"), { source: "ui", label: "ev" }));
+    ok("it fails as cancelled", r.v === null && r.err?.message === "export cancelled by the designer in Figma");
+  },
+}, {
+  name: "[VALUES] an icon at 0% opacity is a hidden graphic, not a failed asset",
+  async run() {
+    const refuse = async (): Promise<never> => { throw new Error("Failed to export node. This node may not have any visible layers."); };
+    const vec = (id: string, more: FakeNode): FakeNode => ({ type: "VECTOR", name: "Glyph", id, visible: true, width: 16, height: 16, fills: [solid(0, 0, 0)], exportAsync: refuse, ...more });
+    const { api } = world({ selection: [frame("ev:16", { children: [vec("ev:17", { opacity: 0 }), vec("ev:18", { fills: [solid(0, 0, 0, { opacity: 0 })] })] })] });
+    const { screen } = await api.collectSelection({ css: false });
+    const kids = must(screen.nodes[0]?.children, "the children");
+    ok("no failure is counted", screen.manifest.assetsFailed === 0 && !screen.manifest.warnings.some((w) => /export failed/.test(w)));
+    ok("the faded one is marked, so a visible twin's file can stand in; one with only 0% paints draws nothing", kids[0]?.assetSkipped === "hidden" && kids[0].opacity === 0 && kids[1]?.assetSkipped === undefined && screen.manifest.assetsSkippedInvisible === 1);
+  },
+}, {
+  name: "[VALUES] strokes: solids once, none at no width, numbers rounded",
+  async run() {
+    const { api } = world();
+    const s = await api.serialize(frame("ev:19", { strokes: [solid(1, 0, 0), gradient], strokeWeight: 1.3333333730697632, dashPattern: [2.0000001, 4] }), 0, false);
+    ok(`a mixed stroke lists its solid in colors and the rest in paints (${JSON.stringify(s.strokes)})`, s.strokes?.colors?.join() === "#ff0000" && s.strokes.paints?.map((p) => p.type).join() === "gradient");
+    ok("weight and dash are rounded", s.strokes?.weight === 1.33 && s.strokes.dash?.join() === "2,4");
+    const none = await api.serialize(frame("ev:20", { strokes: [solid(1, 0, 0)], strokeWeight: 0 }), 0, false);
+    ok("a stroke of no width is no stroke", none.strokes === undefined);
+    const lay = await api.serialize(frame("ev:21", { layoutMode: "HORIZONTAL", itemSpacing: 7.999999523162842, paddingTop: 3.3333332538604736, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 }), 0, false);
+    ok("gap and padding are rounded", lay.layout?.gap === 8 && lay.layout.padding?.join() === "3.33,0,0,0");
+  },
+}, {
+  name: "[VALUES] tokens.fills names the paints that show",
+  async run() {
+    const { api } = world();
+    const bound = (id: string, visible: boolean): FakeNode => solid(0, 0, 0, { visible, boundVariables: { color: alias(id) } });
+    const both = { boundVariables: { fills: [alias("v_primary"), alias("v_blue600")] } };
+    const n = await api.serialize(frame("ev:22", { fills: [bound("v_primary", false), bound("v_blue600", true)], ...both }), 0, false);
+    ok(`not a hidden one (${JSON.stringify(n.tokens)})`, n.tokens?.fills === "blue/600");
+    const off = await api.serialize(frame("ev:23", { fills: [bound("v_primary", false)], boundVariables: { fills: [alias("v_primary")] } }), 0, false);
+    ok("…and none when every paint is hidden", off.tokens === undefined);
+    const all = await api.serialize(frame("ev:24", { fills: [bound("v_primary", true), bound("v_blue600", true)], ...both }), 0, false);
+    ok("with nothing hidden it is as before", JSON.stringify(all.tokens?.fills) === '["color/primary","blue/600"]');
+  },
+}, {
+  name: "[VALUES] a path's winding rule survives the geometry fallback",
+  async run() {
+    const ring: FakeNode = { type: "VECTOR", name: "Ring", id: "ev:25", visible: true, width: 10, height: 10, fills: [solid(0, 0, 0)], exportAsync: async () => { throw new Error("no"); },
+      fillGeometry: [{ data: "M0 0h10v10H0z M2 2h6v6H2z", windingRule: "EVENODD" }, { data: "M1 1h1", windingRule: "NONZERO" }] };
+    const { screen } = await world({ selection: [frame("ev:26", { children: [ring] })] }).api.collectSelection({ css: false });
+    const g = screen.nodes[0]?.children?.[0]?.geometry;
+    ok("one rule per path, when one is not the default", g?.fillRules?.join() === "evenodd,nonzero" && g.fills?.length === 2);
+  },
+}, {
+  name: "[VALUES] --motion says the frame's timeline once",
+  async run() {
+    const { api, scene } = world();
+    const tl = { timelines: [{ id: "tl", duration: 2 }], manualKeyframeTracks: {}, animations: {}, animationStyles: [] };
+    const leaf = frame("ev:28", tl), root = frame("ev:27", { ...tl, children: [leaf] });
+    leaf.parent = root;
+    Object.assign(scene.nodes, { "ev:27": root, "ev:28": leaf });
+    const n = must((await api.collectNode("ev:27", { motion: true, css: false })).screen.nodes[0], "the root");
+    ok("on the frame, not on every layer in it", n.motion?.timelines?.[0]?.duration === 2 && n.children?.[0]?.motion === undefined);
+    const alone = must((await api.collectNode("ev:28", { motion: true, css: false })).screen.nodes[0], "the leaf");
+    ok("a layer pulled alone still has it", alone.motion?.timelines?.[0]?.id === "tl");
+  },
+}, {
+  name: "[VALUES] a library slot keeps its rules",
+  async run() {
+    const main: FakeNode = { type: "COMPONENT", id: "lib:1", name: "Card", key: "evlib", remote: true, parent: null, componentPropertyDefinitions: { "Body#9:0": { type: "SLOT", preferredValues: [{ type: "COMPONENT", key: "k1" }], slotSettings: { minChildren: 1, maxChildren: null, allowPreferredValuesOnly: true } } } };
+    const inst: FakeNode = { type: "INSTANCE", id: "ev:29", name: "Card", visible: true, getMainComponentAsync: async () => main };
+    const { api, figma } = world();
+    figma.root.children = [{ id: "p:lib", name: "P", children: [inst], loadAsync: async () => {}, findAllWithCriteria: ({ types }: { types: string[] }) => (types.includes("INSTANCE") ? [inst] : []) }];
+    const body = (await api.collectLibraryComponents()).find((c) => c.key === "evlib")?.props?.Body;
+    ok("preferredValues and slotSettings", body?.preferredValues?.[0]?.key === "k1" && JSON.stringify(body.slotSettings) === '{"minChildren":1,"allowPreferredValuesOnly":true}');
+  },
+}];

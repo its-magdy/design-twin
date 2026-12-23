@@ -6,7 +6,8 @@ import type {
   EffectStyle as IrEffectStyle, GridStyle as IrGridStyle, AnimationStyle as IrAnimationStyle,
 } from "../../bridge/src/doc-types.ts";
 import { ifDefined } from "../../bridge/src/json-util.ts";
-import { propName, propType, errMsg, nonEmpty, putNonEmpty, exportedAt, isList } from "./util";
+import { propNames, errMsg, nonEmpty, exportedAt, isList } from "./util";
+import { propDefOf } from "./prop-defs";
 import { loadAllPages } from "./state";
 import { run } from "./run";
 import { checkCancelled, enterPage } from "./progress";
@@ -125,40 +126,15 @@ async function collectComponentCatalog(hygiene: string[], asLibrary?: boolean): 
             // instead of awaiting inside the page->component->property loop: awaited in place, a
             // design-system file paid one serialized round trip per property definition in the file.
             const defEntries = Object.entries(defs);
+            const names = propNames(defEntries.map(([k]) => k));
             const boundPerKey = await Promise.all(defEntries.map(([, d]) => resolveBoundMap(d.boundVariables)));
             for (const [i, [k, d]] of defEntries.entries()) {
-              // Keep the REAL #uid key + type + default (needed to address TEXT/BOOL/SWAP/SLOT props).
-              const p: ComponentPropDef = { key: k, type: propType(d.type) };
-              if (d.type === "VARIANT") { if (d.variantOptions !== undefined) p.options = d.variantOptions; variantCombos *= (d.variantOptions ? d.variantOptions.length : 1); }
-              if (d.defaultValue !== undefined) p.default = d.defaultValue;
-              // INSTANCE_SWAP and SLOT: the curated set of components allowed -> a typed enum.
-              // plugin-api.d.ts 1.139.0 L9594 (editComponentProperty): "`preferredValues` is only supported
-              // for `'INSTANCE_SWAP'` and `'SLOT'` properties" — a SLOT's `allowPreferredValuesOnly` (below)
-              // is meaningless without this list.
-              if ((d.type === "INSTANCE_SWAP" || d.type === "SLOT") && Array.isArray(d.preferredValues) && d.preferredValues.length) {
-                p.preferredValues = d.preferredValues.map((v) => ({ type: v.type, key: v.key }));
-              }
-              if (d.description) p.description = d.description;
-              // SLOT rules. plugin-api.d.ts 1.139.0 L11018, ComponentPropertyDefinitions entry:
-              // `slotSettings?: SlotSettings`, and L9596 (editComponentProperty): "`slotSettings` is only
-              // supported for `'SLOT'` properties". SlotSettings (L10993-10999) = { stretchChildOnInsert?,
-              // displayEmptyByDefault?, minChildren?: number | null, maxChildren?: number | null,
-              // allowPreferredValuesOnly? } — every member optional and no defaults documented, so each is
-              // carried as set; a null min/max (no limit) is omitted, and an all-empty object is dropped.
-              if (d.type === "SLOT" && d.slotSettings) {
-                const ss = d.slotSettings;
-                const slot: NonNullable<ComponentPropDef["slotSettings"]> = {};
-                if (typeof ss.stretchChildOnInsert === "boolean") slot.stretchChildOnInsert = ss.stretchChildOnInsert;
-                if (typeof ss.displayEmptyByDefault === "boolean") slot.displayEmptyByDefault = ss.displayEmptyByDefault;
-                if (typeof ss.minChildren === "number") slot.minChildren = ss.minChildren;
-                if (typeof ss.maxChildren === "number") slot.maxChildren = ss.maxChildren;
-                if (typeof ss.allowPreferredValuesOnly === "boolean") slot.allowPreferredValuesOnly = ss.allowPreferredValuesOnly;
-                putNonEmpty(p, "slotSettings", slot);
-              }
+              const p = propDefOf(k, d);
+              if (d.type === "VARIANT") variantCombos *= d.variantOptions ? d.variantOptions.length : 1;
               // A BOOLEAN/TEXT prop whose DEFAULT is driven by a variable at the definition level.
               const dbv = boundPerKey[i];
               if (dbv) p.tokens = dbv;
-              props[propName(k)] = p;
+              props[names.get(k) || k] = p;
             }
             if (variantCombos > 30) hygiene.push("variant explosion: '" + n.name + "' has " + variantCombos + " combinations (>30 — consider boolean/instance-swap props)");
           }

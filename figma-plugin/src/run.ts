@@ -128,6 +128,9 @@ export class Run {
   readonly varName = memoName((id) => figma.variables.getVariableByIdAsync(id), (id) =>
     this.warn("variable metadata unavailable for '" + id + "' — token names unavailable; raw alias IDs retained where supported"));
   readonly styleName = memoName((id) => figma.getStyleByIdAsync(id));
+  /** Component properties emitted under their whole key, since another has their display name (serialize.ts): the layer
+   *  such a property drives says that key too (instance-refs.ts), read after the instance above it. */
+  readonly longPropKeys = new Set<string>();
   /** Prototype destinations. */
   readonly nodeName = memoName((id) => figma.getNodeByIdAsync(id));
   /** Variable collections, read to turn a node's pinned variable-mode ids into human names (theming). A file has a

@@ -633,6 +633,11 @@ async function collectNodeTree(rawId: string, opts?: CollectOpts): Promise<Scree
   const nodeId = toNodeId(rawId);
   if (!nodeId) throw new Error(NO_NODE_ID);
   const node = await findNodeById(nodeId, r.warn);
+  if (node.type === "PAGE" || node.type === "DOCUMENT") {
+    throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer — " + (node.type === "PAGE"
+      ? "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id of a frame on it (`dtwin list children " + nodeId + "`)"
+      : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
+  }
   r.useReads(autoCss(opts, node)); // single-node export → auto-enable the CSS oracle when the tree is small
   // Deliberately NOT brought into view: no page switch, no selection, no scroll. Every read by id is a
   // CLI/MCP request (the plugin window has no by-id read), often an agent's between two of its own writes —
@@ -641,7 +646,7 @@ async function collectNodeTree(rawId: string, opts?: CollectOpts): Promise<Scree
   // below needs the node's page to be current: findNodeById loads it, and screenResult reads measurements
   // from the node's own page.
   const page = readOr(() => pageOf(node), null); // before the walk: a layer removed during it has no readable parent
-  const tree = await rootTree(r, node as SceneNode);
+  const tree = await rootTree(r, node);
   if (!tree) throw new Error("Node " + nodeId + " is hidden or not exportable.");
   if (tree.unreadable !== undefined) throw unreadableRoot([tree]);
   return screenResult(r, tree.name, tree.name, [tree], { page, nodeId });
@@ -665,6 +670,7 @@ async function collectScreenshotOf(rawId: string, opts?: { scale?: number }): Pr
   if (!nodeId) throw new Error(NO_NODE_ID);
   const node = await findNodeById(nodeId, r.warn);
   const reference = await collectReference(node as SceneNode, opts);
+  checkCancelled(); // a cancel during the render: nobody is waiting for the picture any more
   if (!reference) {
     throw new Error("Node " + nodeId + " could not be rendered (hidden, zero-size, or the export failed — see warnings).");
   }
@@ -681,7 +687,7 @@ async function collectScreenshotOf(rawId: string, opts?: { scale?: number }): Pr
 // of 15 strings is pure waste when the membership test is the whole point of the list.
 const TOP_LEVEL_TYPES = new Set([
   "FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE", "GROUP", "SECTION",
-  "TEXT", "RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "LINE", "VECTOR", "BOOLEAN_OPERATION", "TABLE",
+  "TEXT", "RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "LINE", "VECTOR", "BOOLEAN_OPERATION", "TABLE", "TEXT_PATH", "TRANSFORM_GROUP",
 ]);
 
 // ---------------------------------------------------------------- cheap structural index
@@ -738,6 +744,8 @@ async function listPagesTree(opts?: ListPagesArgs): Promise<ListPagesResult> {
         continue;
       }
       const frames = children.filter((nd) => TOP_LEVEL_TYPES.has(nd.type)).map(summarize);
+      const left = children.filter((nd) => !TOP_LEVEL_TYPES.has(nd.type) && nd.visible !== false);
+      if (left.length) sink("page '" + page.name + "': " + left.length + " top-level layer(s) not listed, of a type a page pull does not export (" + Array.from(new Set(left.map((nd) => nd.type))).join(", ") + ")");
       // Same `title`/`distinctTexts` as listChildren's, per page — only colliding frames are walked, so a
       // page without twins stays O(top-level frames) — under listing-wide budgets for titles AND distinctTexts
       // (20000 fresh node reads each, not per page: a many-page file cannot multiply them).

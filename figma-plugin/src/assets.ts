@@ -1,7 +1,7 @@
 // Rendering nodes to assets: vector/icon -> SVG, image-fill -> PNG, whole-frame reference PNG,
 // and Dev-Mode resource links.
 import type { Geometry, DevResource as IrDevResource, AssetFormat, AssetKind } from "../../bridge/src/doc-types.ts";
-import { fitName, MAX_ASSET_NAME, safe, toBase64, errMsg, round, normalizeSvgText } from "./util";
+import { fitName, MAX_ASSET_NAME, safe, toBase64, errMsg, round, normalizeSvgText, lower } from "./util";
 import { type Asset, run } from "./run";
 import { checkCancelled, progress } from "./progress";
 
@@ -207,9 +207,10 @@ function paints(v: unknown): ReadonlyArray<Paint> | null {
 // `fills` is passed in rather than re-read: collectAsset already paid for that getter (see the note
 // there — every read crosses the sandbox bridge and materializes fresh paint wrappers).
 function hasVisiblePaint(node: SceneNode, fills: ReadonlyArray<Paint> | null): boolean {
-  if (fills && fills.some((p) => p.visible !== false)) return true;
+  const shows = (p: Paint): boolean => p.visible !== false && p.opacity !== 0;
+  if (fills && fills.some(shows)) return true;
   const s = paints("strokes" in node ? node.strokes : undefined);
-  return !!s && s.some((p) => p.visible !== false);
+  return !!s && s.some(shows);
 }
 function hasArea(node: SceneNode): boolean {
   if (!("width" in node) || typeof node.width !== "number" || typeof node.height !== "number") return true; // unknown -> don't skip
@@ -234,6 +235,9 @@ function geometryOf(node: SceneNode): Geometry | undefined {
   if (!fills.length && !strokes.length) return undefined;
   const out: Geometry = {};
   if (fills.length) out.fills = fills;
+  // A path's holes depend on its winding rule: one per path, only when some path has another than SVG's default.
+  const rules = ("fillGeometry" in node && node.fillGeometry ? node.fillGeometry : []).filter((p) => p && typeof p.data === "string" && !!p.data).map((p) => lower(p.windingRule || "NONZERO"));
+  if (rules.some((w) => w !== "nonzero")) out.fillRules = rules;
   if (strokes.length) out.strokes = strokes;
   if ("width" in node && typeof node.width === "number") { out.w = round(node.width); out.h = round(node.height); }
   return out;
@@ -305,7 +309,8 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
   // The nothing-to-paint pre-check (below) runs FIRST, hidden or not: a layer with no area or no
   // visible paint draws nothing either way, so it stays `assetsSkippedInvisible` with no marker (a
   // zero-area container still recurses) — never a "hidden graphic" the bridge could hand a twin's file.
-  if (hidden && (isVector || iconLike || hasImage)) {
+  // A graphic at 0% opacity (one that fades in on hover, say) is the same: Figma returns no SVG for it, which is no failure.
+  if ((hidden || ("opacity" in node && node.opacity === 0)) && (isVector || iconLike || hasImage)) {
     if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
       stats.assetsSkippedInvisible++;
       return undefined;

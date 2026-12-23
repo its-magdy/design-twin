@@ -63,6 +63,18 @@ export const propName = (k: string): string => {
   return hash === -1 ? k : k.slice(0, hash);
 };
 
+/** The name each component property is emitted under, by its Figma key: the display name, except that two properties of
+ *  one name would overwrite each other. Then one keeps the name (the variant axis, whose key has no "#id", else the first)
+ *  and every other its whole key, which says both. */
+export function propNames(keys: ReadonlyArray<string>): Map<string, string> {
+  const owner = new Map<string, string>();
+  for (const k of keys) {
+    const name = propName(k);
+    if (!owner.has(name) || k === name) owner.set(name, k);
+  }
+  return new Map(keys.map((k): [string, string] => { const name = propName(k); return [k, owner.get(name) === k ? name : k]; }));
+}
+
 // Figma's ComponentPropertyType, emitted verbatim. doc-types' ComponentPropType lists the same five
 // members (SLOT included — kinds.ts maps it to "instance"); this is the one place the two unions are
 // held equal, so a new Figma member fails here rather than in design-to-code.
@@ -164,11 +176,14 @@ export function rgbaToHex(c: { r: number; g: number; b: number; a?: number }): s
 // spread so the `a` key comes only from opacity, as when it was `a: p.opacity`.
 export const solidHex = (p: { color: RGB; opacity?: number }): string => rgbaToHex({ r: p.color.r, g: p.color.g, b: p.color.b, ...ifDefined("a", p.opacity) });
 
-// First visible SOLID paint of an array -> hex (used for text run colors).
+// The visible SOLID paint on top -> hex (used for text run colors). Figma lists paints bottom first, so the LAST one is
+// what shows; one at 0% paints nothing and counts only when there is no other.
 export function solidFromFills(fills: ReadonlyArray<Paint> | PluginAPI["mixed"] | null | undefined): string | undefined {
   if (!fills || fills === figma.mixed || !Array.isArray(fills)) return undefined;
-  const s = (fills as ReadonlyArray<Paint>).find((f) => f.visible !== false && f.type === "SOLID");
-  return s ? solidHex(s as SolidPaint) : undefined;
+  const solids = (fills as ReadonlyArray<Paint>).filter((f): f is SolidPaint => f.visible !== false && f.type === "SOLID");
+  const shown = solids.filter((f) => f.opacity !== 0);
+  const s = shown[shown.length - 1] || solids[solids.length - 1];
+  return s ? solidHex(s) : undefined;
 }
 
 // The plugin main thread has no btoa/Buffer, so encode bytes to base64 by hand.

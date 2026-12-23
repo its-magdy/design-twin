@@ -228,6 +228,9 @@ export async function simplifyStrokes(node: SceneNode): Promise<IrStrokes | unde
   if (!("strokes" in node) || !isList(node.strokes)) return undefined;
   const vis = node.strokes.filter((s) => s.visible !== false);
   if (!vis.length) return undefined;
+  const strokeNode = node as GeometryMixin & ComplexStrokesMixin & SceneNode;
+  const strokeWeight = strokeNode.strokeWeight;
+  if (strokeWeight === 0) return undefined; // a paint with no width draws nothing: a colour alone would read as a border
   const out: IrStrokes = {};
   // `colors` holds COLORS. It must not fall back to the paint's type name for anything non-solid: a
   // gradient border would emit the string "gradient_linear" in a field consumers read as a hex — pushing
@@ -236,26 +239,25 @@ export async function simplifyStrokes(node: SceneNode): Promise<IrStrokes | unde
   // information, so the type-name fallback carried nothing the record didn't already have.
   const solids = vis.filter((s) => s.type === "SOLID");
   if (solids.length) out.colors = solids.map(solidHex);
-  if (vis.some((s) => s.type !== "SOLID")) {
-    const paints = await simplifyFills(vis);
+  const others = vis.filter((s) => s.type !== "SOLID"); // the solids are in `colors`: never listed twice
+  if (others.length) {
+    const paints = await simplifyFills(others);
     if (paints) out.paints = paints;
   }
-  const strokeNode = node as GeometryMixin & ComplexStrokesMixin & SceneNode;
-  const strokeWeight = strokeNode.strokeWeight;
   if (strokeWeight && strokeWeight !== figma.mixed) {
-    out.weight = strokeWeight;
+    out.weight = round(strokeWeight);
   } else if (strokeWeight === figma.mixed) {
     // Per-side weights (dividers/underlines set only one side) — the mixed fallback.
     const sides: NonNullable<IrStrokes["weights"]> = {};
     SIDE_WEIGHTS.forEach(([k, s]) => {
       const v = numProp(node, k);
-      if (v != null) sides[s] = v;
+      if (v != null) sides[s] = round(v);
     });
     putNonEmpty(out, "weights", sides);
   }
   const n = strokeNode;
   if (n.strokeAlign) out.align = lower(n.strokeAlign);
-  if (n.dashPattern && n.dashPattern.length) out.dash = [...n.dashPattern];
+  if (n.dashPattern && n.dashPattern.length) out.dash = n.dashPattern.map((d) => round(d));
   // Line ends/corners — matter for dividers, dashed lines, arrows/connectors.
   if ("strokeCap" in node && n.strokeCap && n.strokeCap !== figma.mixed && n.strokeCap !== "NONE") out.cap = String(n.strokeCap).toLowerCase();
   if ("strokeJoin" in node && n.strokeJoin && n.strokeJoin !== figma.mixed && n.strokeJoin !== "MITER") out.join = String(n.strokeJoin).toLowerCase();

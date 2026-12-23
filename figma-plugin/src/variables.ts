@@ -4,9 +4,10 @@ import type {
   TokenMap, StyleRefs, ModeMap, Variable as IrVariable, VariableCollection as IrVariableCollection, VariableValue as IrVariableValue,
   VariableAlias as IrVariableAlias, VariableComposedColor as IrVariableComposedColor, VariableExtension as IrVariableExtension,
 } from "../../bridge/src/doc-types.ts";
-import { anyProp, rgbaToHex, nonEmpty, putNonEmpty } from "./util";
+import { anyProp, isList, rgbaToHex, nonEmpty, putNonEmpty } from "./util";
 import { run } from "./run";
 import { isUnknownArray, ifDefined } from "../../bridge/src/json-util.ts";
+import { sharedCollectionName } from "../../bridge/src/mode-names.ts";
 
 // The one VARIABLE_ALIAS test. Takes `unknown` because it is fed from several untyped-at-runtime
 // places (bound-variable maps, valuesByMode entries, nested per-property binding objects).
@@ -49,7 +50,18 @@ export async function resolveBoundMap(bound: BoundVariableMap | null | undefined
 
 // node.boundVariables -> { property: tokenName }
 export async function boundTokens(node: SceneNode): Promise<TokenMap | undefined> {
-  return resolveBoundMap(node.boundVariables);
+  const out: TokenMap = (await resolveBoundMap(node.boundVariables)) || {};
+  // The node's own lists name a variable per paint, hidden ones too: with a hidden paint among them, the names are read
+  // off the paints that show.
+  for (const key of ["fills", "strokes"] as const) {
+    const paints: ReadonlyArray<Paint> | PluginAPI["mixed"] | undefined = key === "fills" ? ("fills" in node ? node.fills : undefined) : "strokes" in node ? node.strokes : undefined;
+    if (out[key] === undefined || !isList(paints) || paints.every((p) => p.visible !== false)) continue;
+    const names = (await Promise.all(paints.filter((p) => p.visible !== false).map((p) => resolveVar(p.type === "SOLID" && p.boundVariables ? p.boundVariables.color : undefined)))).filter((x): x is string => !!x);
+    const [first, ...rest] = names;
+    if (first === undefined) delete out[key];
+    else out[key] = rest.length ? names : first;
+  }
+  return nonEmpty(out);
 }
 
 // Per-node Figma STYLE references (fill/text/effect styles) — the pre-Variables way design
@@ -92,15 +104,18 @@ export async function nodeStyles(node: SceneNode): Promise<StyleRefs | undefined
 async function resolveModeMap(raw: { [collectionId: string]: string } | undefined, skipSingleMode: boolean): Promise<ModeMap | undefined> {
   if (!raw || !Object.keys(raw).length) return undefined;
   const out: ModeMap = {};
-  for (const [collectionId, modeId] of Object.entries(raw)) {
-    const c = await run().collection(collectionId);
+  const read = await Promise.all(Object.entries(raw).map(async ([collectionId, modeId]) => ({ collectionId, modeId, c: await run().collection(collectionId) })));
+  // Two collections may have one name (a file's own and a library's): each is then said with its key, never one over the other.
+  const named = new Map<string, number>();
+  for (const { c } of read) if (c && Array.isArray(c.modes) && !(skipSingleMode && c.modes.length <= 1)) named.set(c.name, (named.get(c.name) || 0) + 1);
+  for (const { collectionId, modeId, c } of read) {
     if (!c || !Array.isArray(c.modes)) {
       out[collectionId] = modeId; // collection unreadable (remote) — keep raw ids over dropping the pin
       continue;
     }
     if (skipSingleMode && c.modes.length <= 1) continue; // no theme choice in a single-mode collection
     const m = c.modes.find((x) => x.modeId === modeId);
-    out[c.name] = m ? m.name : modeId;
+    out[(named.get(c.name) || 0) > 1 ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
   }
   return nonEmpty(out);
 }

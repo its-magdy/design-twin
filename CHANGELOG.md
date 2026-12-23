@@ -24,6 +24,20 @@ list of merged PRs.
 
 ### Fixed
 
+- The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
+  - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
+    one at the bottom.
+  - A rotated or skewed layer has its own width and height in `ownSize`.
+  - Two variable collections, or two component properties, with one name no longer overwrite each other. The mode is
+    written as `Name (key)`, the second property under its whole Figma key.
+  - Prototype conditions name their variables, and `tokens.fills` leaves out hidden paints.
+  - Library slot properties keep `preferredValues` and `slotSettings`, and inlined paths keep their fill rule.
+  - A stroke lists each solid once, and a stroke of width 0 is left out. Gaps, padding, stroke widths and dashes are
+    rounded.
+  - An icon at 0% opacity counts as a hidden graphic, not as a failed asset that blocks the audit.
+  - `--motion` writes the frame's timeline once, not on every layer.
+- `--node` with a page's id says it is a page and what to run instead. `dtwin list` includes text on a path and repeat
+  groups, and says which other top-level layers it leaves out. A cancel during a screenshot no longer returns the picture.
 - One layer Figma cannot read no longer stops the whole pull. Before, an instance of a component set with errors (two
   variants with the same values, say) failed the pull with a message that named no layer.
   - That instance is now exported without its `props`, marked `propsUnreadable`, and a warning gives its name and id.

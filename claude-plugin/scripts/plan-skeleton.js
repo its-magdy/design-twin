@@ -2079,6 +2079,14 @@ isCodeConnectMap.expected = "a valid component map (the map-validate script list
 // design-to-code/plan-skeleton.ts
 import { parseArgs as parseArgs2 } from "node:util";
 
+// bridge/src/mode-names.ts
+var sharedCollectionName = (name, key) => name + " (" + key + ")";
+function modeFor(modes, name, key) {
+  if (!modes) return void 0;
+  const own = key === void 0 ? void 0 : modes[sharedCollectionName(name, key)];
+  return own !== void 0 ? own : modes[name];
+}
+
 // design-to-code/variable-resolve.ts
 function extensionOverrides(v) {
   const out = [];
@@ -2092,7 +2100,7 @@ function extensionOverrides(v) {
 }
 function extensionValue(v, req) {
   for (const e of v.extensions || []) {
-    const want = req.byCollection?.[e.collection];
+    const want = modeFor(req.byCollection, e.collection, e.collectionKey);
     if (want === void 0) continue;
     const values = e.values || {};
     const lower = want.toLowerCase();
@@ -2151,7 +2159,7 @@ function variableResolver(input) {
   }
   function modeOf(v, req = {}) {
     const modes = definedModes(v);
-    const fromFrame = v.collection === void 0 ? void 0 : req.byCollection?.[v.collection];
+    const fromFrame = v.collection === void 0 ? void 0 : modeFor(req.byCollection, v.collection, v.collectionKey);
     for (const want of [fromFrame, req.mode]) {
       if (want === void 0) continue;
       if (modes.includes(want)) return want;

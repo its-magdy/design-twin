@@ -38,13 +38,14 @@
 // into ONE colour: each half resolved by the same rules, the opacity applied by color.ts composeAlpha.
 import type { Variable, VariableCollection, VariableExtension, VariableValue } from "./types.ts";
 import { isAlias, isComposed, NUMERIC_TEXT } from "./doc-guards.ts";
+import { modeFor } from "../bridge/src/mode-names.ts";
 import { parseHex, formatHex, composeAlpha, type Rgba } from "./color.ts";
 
 /** What a resolver reads: a token catalog (tokens.json, variables.json, a .vars.json slice) or any list of variables. */
 export interface VariableSource { variables?: readonly Variable[] | undefined; collections?: readonly VariableCollection[] | undefined }
 /** Which mode to read each variable in (see the mode rule above). */
 export interface ModeRequest {
-  /** the mode per collection name — a frame's resolvedModes */
+  /** the mode per collection — a frame's resolvedModes, read by mode-names.ts modeFor */
   byCollection?: Readonly<Record<string, string>>;
   /** one mode name for every collection (one with no entry in byCollection) */
   mode?: string | undefined;
@@ -103,7 +104,7 @@ function extensionRow(v: Variable, e: VariableExtension): Variable {
 // The extension the request names a mode for, and that mode's value (exact, else differing only in case).
 function extensionValue(v: Variable, req: ModeRequest): { mode: string; raw: VariableValue } | undefined {
   for (const e of v.extensions || []) {
-    const want = req.byCollection?.[e.collection];
+    const want = modeFor(req.byCollection, e.collection, e.collectionKey);
     if (want === undefined) continue;
     const values = e.values || {};
     const lower = want.toLowerCase();
@@ -184,7 +185,7 @@ function variableResolver(input: VariableSource | null | undefined | ReadonlyArr
 
   function modeOf(v: Variable, req: ModeRequest = {}): string | undefined {
     const modes = definedModes(v);
-    const fromFrame = v.collection === undefined ? undefined : req.byCollection?.[v.collection];
+    const fromFrame = v.collection === undefined ? undefined : modeFor(req.byCollection, v.collection, v.collectionKey);
     for (const want of [fromFrame, req.mode]) {
       if (want === undefined) continue;
       if (modes.includes(want)) return want;

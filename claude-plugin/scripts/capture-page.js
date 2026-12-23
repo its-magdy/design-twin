@@ -3705,6 +3705,7 @@ var RUN_RULES = {
   indent,
   textStyle: nonEmpty,
   // a reference (`ref`, defined below)
+  fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
   fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
   tokens: (v) => {
     if (!isObj4(v)) return "must be an object {fills: colour variable}";
@@ -4005,6 +4006,7 @@ var NODE_RULES = {
   fixedChildren: NOT_YET,
   strokesInLayout: trueOnly,
   radiusFull: refuse("set `radius` to the size it should render at"),
+  ownSize: refuse("it is a turned layer's own size, and `rotation` cannot be written yet; give `box` for an upright one"),
   rotation: NOT_YET,
   flipped: NOT_YET,
   skew: NOT_YET,

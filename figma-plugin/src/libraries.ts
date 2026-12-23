@@ -20,7 +20,8 @@
 //     "unknown-library" and never guessed at; a user-maintained registry (see readRegistry) is the
 //     only honest way to attribute them.
 import type { CatalogComponent, ComponentPropDef } from "../../bridge/src/doc-types.ts";
-import { propName, propType, errMsg, nonEmpty, exportedAt } from "./util";
+import { propNames, propType, errMsg, nonEmpty, exportedAt } from "./util";
+import { propDefOf } from "./prop-defs";
 import { loadAllPages } from "./state";
 import { run } from "./run";
 import { ifDefined } from "../../bridge/src/json-util.ts";
@@ -126,16 +127,8 @@ function tryDefinitions(main: ComponentNode): Record<string, ComponentPropDef> |
     const defs = main.componentPropertyDefinitions;
     if (!defs || !Object.keys(defs).length) return undefined;
     const props: Record<string, ComponentPropDef> = {};
-    for (const [k, d] of Object.entries(defs)) {
-      const p: ComponentPropDef = { key: k, type: propType(d.type) };
-      if (d.type === "VARIANT" && Array.isArray(d.variantOptions)) p.options = d.variantOptions;
-      if (d.defaultValue !== undefined) p.default = d.defaultValue;
-      if (d.type === "INSTANCE_SWAP" && Array.isArray(d.preferredValues) && d.preferredValues.length) {
-        p.preferredValues = d.preferredValues.map((v) => ({ type: v.type, key: v.key }));
-      }
-      if (d.description) p.description = d.description;
-      props[propName(k)] = p;
-    }
+    const names = propNames(Object.keys(defs));
+    for (const [k, d] of Object.entries(defs)) props[names.get(k) || k] = propDefOf(k, d);
     return nonEmpty(props);
   } catch (e) {
     return undefined;
@@ -153,10 +146,11 @@ function aggregateFromInstances(instances: InstanceNode[]): Record<string, Compo
     let cp: ComponentProperties | undefined;
     try { cp = inst.componentProperties; } catch (e) { continue; }
     if (!cp) continue;
+    const names = propNames(Object.keys(cp));
     for (const k of Object.keys(cp)) {
       const v = cp[k];
       if (!v) continue;
-      const name = propName(k);
+      const name = names.get(k) || k;
       const p = props[name] || (props[name] = { key: k, type: propType(v.type), observed: [] });
       // Values are primitives (string/boolean) for VARIANT/TEXT/BOOLEAN and a component key for
       // INSTANCE_SWAP — all safely comparable with indexOf. Uniqued so an option list of 3 does not

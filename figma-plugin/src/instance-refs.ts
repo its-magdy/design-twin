@@ -44,7 +44,7 @@ export function componentPropRefs(node: SceneNode): IrNode["propRefs"] {
   const out: NonNullable<IrNode["propRefs"]> = {};
   for (const k of PROP_REF_KEYS) {
     const ref = refs[k];
-    if (ref) out[k] = propName(ref);
+    if (ref) out[k] = run().longPropKeys.has(ref) ? ref : propName(ref);
   }
   return nonEmpty(out);
 }
