@@ -611,15 +611,15 @@ function measureElements(input) {
         for (let p = e; p; p = dt.parent(p)) {
           const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
           if (p !== e && (display === "inline" ? !inSvg(p) : /^(contents|table-column|table-column-group)$/.test(display))) continue;
-          if (p !== e && s.getPropertyValue("transform-style").trim() !== "preserve-3d") all = all.map((v, i) => i > 5 ? 0 : v);
+          if (p !== e && (inSvg(p) || s.getPropertyValue("transform-style").trim() !== "preserve-3d")) all = all.map((v, i) => i > 5 ? 0 : v);
           all = mul(own(s, drawn(p)), all);
         }
         return isTurn(all);
       };
       if (root.tagName.toLowerCase() !== "svg") return seen(root);
-      const parts = Array.from(root.querySelectorAll(`g, svg, image, ${SHAPES2}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
+      const parts = Array.from(root.querySelectorAll(`g, a, svg, foreignObject, image, ${SHAPES2}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
       if (!parts.some((p) => isTurn(own(getComputedStyle(p), drawn(p))))) return seen(root);
-      return parts.some((p) => p.matches(`image, ${SHAPES2}`) && p.checkVisibility() && seen(p));
+      return parts.some((p) => p.matches(`image, ${SHAPES2}`) && p.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && seen(p));
     };
     const assetOf = () => {
       const of = (e) => {

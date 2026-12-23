@@ -712,16 +712,16 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
           // (the element itself is an <img> or <svg>: replaced, so transformed even when inline)
           if (p !== e && (display === "inline" ? !inSvg(p) : /^(contents|table-column|table-column-group)$/.test(display))) continue;
-          // what is inside is flattened into this element's plane, unless it keeps depth (transform-style: preserve-3d)
-          if (p !== e && s.getPropertyValue("transform-style").trim() !== "preserve-3d") all = all.map((v, i) => (i > 5 ? 0 : v));
+          // what is inside is flattened into this element's plane, unless it keeps depth (transform-style: preserve-3d — never in SVG)
+          if (p !== e && (inSvg(p) || s.getPropertyValue("transform-style").trim() !== "preserve-3d")) all = all.map((v, i) => (i > 5 ? 0 : v));
           all = mul(own(s, drawn(p)), all);
         }
         return isTurn(all);
       };
       if (root.tagName.toLowerCase() !== "svg") return seen(root);
-      const parts = Array.from(root.querySelectorAll(`g, svg, image, ${SHAPES}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
+      const parts = Array.from(root.querySelectorAll(`g, a, svg, foreignObject, image, ${SHAPES}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
       if (!parts.some((p) => isTurn(own(getComputedStyle(p), drawn(p))))) return seen(root);
-      return parts.some((p) => p.matches(`image, ${SHAPES}`) && p.checkVisibility() && seen(p));
+      return parts.some((p) => p.matches(`image, ${SHAPES}`) && p.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && seen(p));
     };
     // what draws an exported asset's node: the raw source, which the probe turns into an identity outside the page
     const assetOf = (): PValue => {

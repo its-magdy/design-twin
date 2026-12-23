@@ -546,10 +546,12 @@ const g18Icons: Array<[string, string, string]> = [["31", "", ""], ["32", "trans
   ["36", "transform:translateY(2px) scale(1.5)", ""], ["37", "transform:rotate3d(0,0,1,90deg) translateZ(1px)", ""], ["38", "rotate:180deg", "rotate:180deg"], ["39", "transform:rotate(180deg)", "rotate:180deg"], ["40", "scale:1 1 -1", ""],
   ["41", "rotate:360deg", ""], ["42", "rotate:x 180deg", "scale:1 -1"], ["43", "scale:-1", "transform:rotate(180deg)"], ["44", "rotate:y 180deg", ""], ["45", "rotate:30deg", "transform:rotate(30deg)"],
   ["46", "", "display:inline;rotate:180deg"], ["47", "rotate:y 90deg", "transform-style:preserve-3d;rotate:y 90deg"], ["48", "rotate:x 60deg", "rotate:x 60deg"]];
-// from inside the <svg>: 81 the drawing's own attributes, 82 a clip path's shape, 84 a shape not shown → upright; 83 CSS on a <g> → turned
+// from inside the <svg>: 81 the drawing's own attributes, 82 a clip path's shape, 84–86 a part not shown, 88 flat again (SVG keeps no depth) → upright; 83, 87 CSS on a <g> or a link → turned
 const g18Inner: Array<[string, string]> = [["81", '<g transform="rotate(180 8 8)"><path transform="scale(-1 1)" d="M2 5L8 11L14 5"/></g>'],
   ["82", '<defs><clipPath id="k"><rect style="transform:rotate(90deg)" width="16" height="16"/></clipPath></defs><path d="M2 5L8 11L14 5"/>'],
-  ["83", '<g style="transform:rotate(180deg)"><path d="M2 5L8 11L14 5"/></g>'], ["84", '<path d="M2 5L8 11L14 5"/><path style="display:none;rotate:90deg" d="M2 5L8 11L14 5"/>']];
+  ["83", '<g style="transform:rotate(180deg)"><path d="M2 5L8 11L14 5"/></g>'], ["84", '<path d="M2 5L8 11L14 5"/><path style="display:none;rotate:90deg" d="M2 5L8 11L14 5"/>'],
+  ["85", '<path d="M2 5L8 11L14 5"/><path style="visibility:hidden;rotate:180deg" d="M2 5L8 11L14 5"/>'], ["86", '<path d="M2 5L8 11L14 5"/><g style="opacity:0"><path style="rotate:180deg" d="M2 5L8 11L14 5"/></g>'],
+  ["87", '<a href="#x" style="rotate:180deg"><path d="M2 5L8 11L14 5"/></a>'], ["88", '<g style="transform-style:preserve-3d;rotate:y 120deg"><path style="rotate:y 120deg" d="M2 5L8 11L14 5"/></g>']];
 const g18Nodes: VerifySpec[] = [
   { nodeId: "80:1", name: "Crew Table", type: "FRAME" },
   ...g18Cells.map((n): VerifySpec => ({ nodeId: `80:${n}`, name: `Cell ${n}`, type: "FRAME", borderWidths: [1, 0, 0, 1], borderColor: "#46464fff", ...(n === "95" ? { drawnState: "hover" as const } : {}) })),
@@ -611,7 +613,7 @@ const hov18 = node(m18, "80:95")?.states?.hover, hov18Styles: unknown = isJsonOb
 check("…a table that stops collapsing under the pointer: the hovered cell shares nothing, the resting one does", edgesAre({ 95: "|-:1||" }) && edgesText(isJsonObject(hov18Styles) ? hov18Styles.sharedEdges : undefined) === "|||");
 const turnedIcons = [...g18Icons, ...g18Inner].map(([n]) => n).filter((n) => { const a = styleOf(node(m18, `80:${n}`), "assetIdentity"); return isJsonObject(a) && a.turned === true; });
 check(`a turned or mirrored icon says so (transform, rotate, scale, on its wrapper, on a group inside it, in 3D); one moved, scaled, turned back again, flipped in depth or drawn with a transform attribute does not (got ${turnedIcons.join(" ")})`,
-  JSON.stringify(turnedIcons) === JSON.stringify(["32", "33", "34", "35", "37", "44", "45", "47", "83"]));
+  JSON.stringify(turnedIcons) === JSON.stringify(["32", "33", "34", "35", "37", "44", "45", "47", "83", "87"]));
 check("a word only on an element tagged as another layer → notMeasured naming that element", node(m18, "80:80") === undefined
   && (m18?.notMeasured || []).some((n) => isJsonObject(n) && n.nodeId === "80:80" && typeof n.why === "string" && /only on an element tagged as another node \(data-dt-node="5:5"/.test(n.why)));
 
