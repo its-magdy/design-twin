@@ -557,7 +557,7 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
 - The designer reviews the agent's writes (`figma-plugin/src/review.ts`, spec decision 18), on top of Allow edits.
   A batch waits on a card in the window when **Review each change first** is ticked (on when never set, saved like
   Allow edits, set only from the window), or — whatever the box says — when it edits a source (a variable, a style, a
-  main component), is a bulk change by rule (`patchWhere`, recounted on Apply), deletes a layer this session did not
+  main component or a layer inside one, by any op: `WRITE_OPS` `source`), is a bulk change by rule (`patchWhere`, recounted on Apply), deletes a layer this session did not
   create (spec decision 24), or takes the existing layers changed since the last approval over 25
   (`bridge/src/review-policy.ts`, pure; layers this session created do not count). It waits once the batch has
   resolved and before anything touches the file. The card lists the batch in plain words with old → new values
@@ -587,7 +587,7 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   are set on the copy alone, inside the tree being built, so a failure removes it with the tree. Row tables and
   fragments (`bridge/src/tree-expand.ts`) never reach the plugin as such: every reader of a spec expands them first
   and checks, previews and builds the plain tree that results.
-- A source edit reaches further than one node: `setVariable`, `setStyle` and a `patch` of a main component change what
+- A source edit reaches further than one node: `setVariable`, `setStyle` and any change to a main component change what
   every layer using them shows (`figma-plugin/src/sources.ts`). Only this file's own sources can be changed: a
   variable, style or component that lives in another library file is refused, naming the library when Figma says
   which. The dry run asks the plugin what each would carry to (the `writeImpact` command, a scene read that needs no

@@ -32,10 +32,13 @@ its guarantees are especially welcome, for example:
 - a write to the Figma file through any path other than the MCP server's opt-in `figma_write`, or any write applied
   while the plugin's **Allow edits** checkbox is off, or one that waited for the designer's review (**Review
   each change first**, or a forced wait) without their Apply or Keep;
+- a write that changes a main component (or a layer inside one or a component set), a variable or a style that other
+  layers follow, applied without the designer's Apply or Keep, whichever op makes the change and whatever **Review each
+  change first** says;
 - the plugin running anything a write sent as code (every write is a row of a fixed, typed op table);
 - a `delete` that takes a layer the plugin session did not create without the designer's Apply (other than a keyed
   re-send removing nodes of its own earlier result), a `move` or `delete` of a page, a locked layer or a layer inside
-  an instance, a `delete` of a main component the session did not create, or a source edit (`setVariable`, `setStyle`, a `patch` of a main component) changing a
+  an instance, a `delete` of a main component the session did not create, or a source edit (`setVariable`, `setStyle`, a change to a main component or a layer inside one) changing a
   variable, style or component that lives in another library file (a `createVariables` / `createStyles` table matches
   only this file's own collections and styles by name, and makes a local one beside a library's);
 - a `treeFile` spec, or a `seedTokens` token file (a symbolic link leading out of it included), read from outside

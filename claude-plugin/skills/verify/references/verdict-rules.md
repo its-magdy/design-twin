@@ -192,7 +192,8 @@ changed, vertical writing, overlapping spans, a collapsed row, generated content
 ## Excluded by method; numbers are px
 
 **Excluded by method** (`notComparable`, `unverifiable`) and the report's `limits` say what this method cannot see
-(`::placeholder` colour unless reported, `::before`/`::after`, a `rotate` that reads `transform: none`, the fill of
+(`::placeholder` colour unless reported, and never on an `<input type="date">` or another type that does not show its
+placeholder; `::before`/`::after`, a `rotate` that reads `transform: none`, the fill of
 an icon drawn by an `<img>`). Say them; they are not passes.
 
 **Numbers are px.** A number or a `"20px"` string is compared as 20 (`letter-spacing: normal` is 0, and so is

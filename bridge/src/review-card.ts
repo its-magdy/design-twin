@@ -26,8 +26,7 @@ import { swapPlanText, type SwapPlan } from "./swap-spec.ts";
 export interface OpRead {
   /** the layer, variable or style it changes, by name */
   name?: string;
-  /** a patch of a layer inside a main component, a move into, out of or within one, a component re-send: the
-   *  component's name */
+  /** the main component the op changes (it is one, or its layer is inside one, or it goes with a delete), by name */
   component?: string;
   /** the value each field it sets holds now, in the spec's own vocabulary (a colour as "#rrggbb", fills as the spec's
    *  paints, an opacity as 0–1); a setVariable's by mode name */
@@ -133,6 +132,10 @@ const named = (kind: string, r: OpRead | undefined): string => (r && r.name ? ki
 const followTail = (r: OpRead | undefined): string | undefined =>
   r && typeof r.follows === "number" ? (r.follows === 1 ? "1 layer follows" : r.follows ? r.follows + " layers follow" : "nothing uses it yet") : undefined;
 
+/** The start of a source edit's line on a layer in a main component: "Main component 'Card', layer 'Title'". */
+const mainHead = (r: OpRead, kind = "layer"): string =>
+  "Main component '" + String(r.component) + "'" + (r.name && r.name !== r.component ? ", " + kind + " '" + r.name + "'" : "");
+
 /** A createFrame / createText's tail: where it goes, and inside a main component what follows it (a source edit). */
 const createdTail = (r: OpRead | undefined): string =>
   (r && r.parent ? "inside '" + r.parent + "'" : "on the current page") + (r && r.component !== undefined ? " (main component '" + r.component + "'; " + String(followTail(r)) + ")" : "");
@@ -165,7 +168,7 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         // A layer inside a main component is a source edit: its own line, with what follows it.
         if (r && r.component !== undefined) {
           const tail = followTail(r);
-          lines.push({ head: "Main component '" + r.component + "'" + (r.name && r.name !== r.component ? ", layer '" + r.name + "'" : ""), rows: fieldRows(set, fields, [r]), ...(tail ? { tail } : {}), ops: [i] });
+          lines.push({ head: mainHead(r), rows: fieldRows(set, fields, [r]), ...(tail ? { tail } : {}), ops: [i] });
           return;
         }
         group("patch " + JSON.stringify(o.set), i, (g) => {
@@ -195,7 +198,7 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         if (r && r.component !== undefined) {
           const tail = followTail(r);
           const from = oldText("fill", [r]);
-          lines.push({ head: "Main component '" + r.component + "'" + (r.name && r.name !== r.component ? ", layer '" + r.name + "'" : ""), rows: [{ field: "fill", to: String(o.color), ...(from !== undefined ? { from } : {}) }], ...(tail ? { tail } : {}), ops: [i] });
+          lines.push({ head: mainHead(r), rows: [{ field: "fill", to: String(o.color), ...(from !== undefined ? { from } : {}) }], ...(tail ? { tail } : {}), ops: [i] });
           return;
         }
         group("fill " + String(o.color), i, (g) => {
@@ -208,7 +211,7 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         if (r && r.component !== undefined) {
           const tail = followTail(r);
           const from = oldText("text", [r]);
-          lines.push({ head: "Main component '" + r.component + "'" + (r.name && r.name !== r.component ? ", text '" + r.name + "'" : ""), rows: [{ field: "text", to: valueText("text", o.text || ""), ...(from !== undefined ? { from } : {}) }], ...(tail ? { tail } : {}), ops: [i] });
+          lines.push({ head: mainHead(r, "text"), rows: [{ field: "text", to: valueText("text", o.text || ""), ...(from !== undefined ? { from } : {}) }], ...(tail ? { tail } : {}), ops: [i] });
           return;
         }
         group("text " + JSON.stringify(o.text), i, (g) => {
@@ -220,22 +223,38 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
       case "setVariableMode":
       case "clearVariableMode": {
         const to = o.op === "clearVariableMode" ? "inherited" : "'" + String(o.mode) + "'";
+        const row: CardRow = { field: "'" + String(o.collection) + "' mode", to };
+        // In a main component: a source edit, on a line of its own with what follows it (as a patch's).
+        if (r && r.component !== undefined) {
+          const tail = followTail(r);
+          lines.push({ head: mainHead(r), rows: [row], ...(tail ? { tail } : {}), ops: [i] });
+          return;
+        }
         group("mode " + String(o.collection) + " " + to, i, (g) => {
           g.head = g.ops.length === 1 ? named("Layer", g.reads[0]) : plural(g.ops.length, "layer");
-          g.rows = [{ field: "'" + String(o.collection) + "' mode", to }];
+          g.rows = [row];
         });
         return;
       }
       case "setReactions": {
         const list = isReactionList(o.reactions) ? o.reactions : [];
-        group("reactions " + JSON.stringify(o.reactions), i, (g) => {
-          g.head = g.ops.length === 1 ? named("Layer", g.reads[0]) : plural(g.ops.length, "layer");
+        const rowOf = (reads: ReadonlyArray<OpRead | undefined>): CardRow => {
           // How many it had (the plugin reads the count; the old interactions themselves are in the file to see).
           const had = new Set<string>();
-          for (const x of g.reads) { const n = x && x.old ? x.old.prototype : undefined; had.add(typeof n === "number" ? (n ? plural(n, "interaction") : "none") : "?"); }
+          for (const x of reads) { const n = x && x.old ? x.old.prototype : undefined; had.add(typeof n === "number" ? (n ? plural(n, "interaction") : "none") : "?"); }
           const from = had.has("?") ? undefined : had.size === 1 ? [...had][0] : "mixed";
-          const first = g.reads[0];
-          g.rows = [{ field: "prototype", to: cut(reactionsText(list, first && first.destinations ? first.destinations : []), 160), ...(from !== undefined ? { from } : {}) }];
+          const first = reads[0];
+          return { field: "prototype", to: cut(reactionsText(list, first && first.destinations ? first.destinations : []), 160), ...(from !== undefined ? { from } : {}) };
+        };
+        // In a main component: a source edit, on a line of its own with what follows it (as a patch's).
+        if (r && r.component !== undefined) {
+          const tail = followTail(r);
+          lines.push({ head: mainHead(r), rows: [rowOf([r])], ...(tail ? { tail } : {}), ops: [i] });
+          return;
+        }
+        group("reactions " + JSON.stringify(o.reactions), i, (g) => {
+          g.head = g.ops.length === 1 ? named("Layer", g.reads[0]) : plural(g.ops.length, "layer");
+          g.rows = [rowOf(g.reads)];
         });
         return;
       }
@@ -270,8 +289,10 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         const { summary } = checkTree(o.tree);
         if (r && r.updates !== undefined) {
           const comp = componentRootOf(o.tree);
-          const tail = comp ? followTail(r) : undefined;
-          lines.push({ head: (comp ? "Updates component '" : "Updates '") + r.updates + "' in place", rows: [], ...(tail ? { tail } : {}), ops: [i] });
+          // An earlier result that sits in a main component now: a source edit, as a patch of it is.
+          const inMain = !comp && r.component !== undefined;
+          const tail = comp || inMain ? followTail(r) : undefined;
+          lines.push({ head: (comp ? "Updates component '" : inMain ? "Main component '" + String(r.component) + "': updates '" : "Updates '") + r.updates + "' in place", rows: [], ...(tail ? { tail } : {}), ops: [i] });
           return;
         }
         const c = summary.component;
@@ -315,8 +336,10 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         const p = r && r.swap;
         const comp = p ? p.component + (p.variant ? " (" + p.variant + ")" : "") : String(o.component);
         const theirs = p && p.existing ? " (" + (p.existing === 1 ? "an existing layer" : plural(p.existing, "existing layer")) + ")" : "";
-        lines.push({ head: "Replaces " + (r && r.name ? "'" + r.name + "'" : "a layer") + theirs + " with an instance of '" + comp + "'", rows: [],
-          tail: (p ? swapPlanText(p) + "; " : "") + "the layer cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
+        // Inside a main component (or taking one with it): its instances change too (a source edit), said first.
+        const follows = r && r.component !== undefined ? followTail(r) : undefined;
+        lines.push({ head: (r && r.component !== undefined ? "Main component '" + r.component + "': replaces " : "Replaces ") + (r && r.name ? "'" + r.name + "'" : "a layer") + theirs + " with an instance of '" + comp + "'", rows: [],
+          tail: (follows ? follows + "; " : "") + (p ? swapPlanText(p) + "; " : "") + "the layer cannot be put back from here; only Undo in Figma brings it back", ops: [i] });
         return;
       }
       case "createVariables": {

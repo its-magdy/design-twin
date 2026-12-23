@@ -26,7 +26,7 @@ import { applyStyle, applyVariable, resolveSourceOps, type StyleTarget, type Var
 import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps } from "./creates";
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
-import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
+import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
@@ -837,6 +837,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const at = firstDeleteIndex(structure.deletes);
     const op = at === undefined ? undefined : list[at];
     if (at !== undefined && op) return fail(at, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran — send the batch again (it will wait for their review)"));
+  }
+  // …nor a main component, nor a layer of one: a source edit always waits (review-reads.ts), so one that a delete takes now
+  // was moved there while the batch ran. Nothing awaits from here to the last removal.
+  if (mode === "submit") for (const [i, t] of structure.deletes) {
+    const op = list[i];
+    const main = mainRemovedWith(t.node);
+    if (op && main) return fail(i, op, new Error("the delete would now change the main component '" + main.name + "' (a layer was moved while the batch ran), so it needs the designer's review; no delete ran — send the batch again (it will wait for their review)"));
   }
   // …and the deletes whole: the layers the session did not create they take, counted once the other ops have landed.
   const firstDelete = [...structure.deletes.keys()][0];

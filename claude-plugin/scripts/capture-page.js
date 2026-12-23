@@ -1552,7 +1552,10 @@ function measureElements(input) {
         }
         case "placeholderColor":
           if (!item.isPlaceholder) put2(k, null, "not an input placeholder");
-          else if (!el.hasAttribute("placeholder")) put2(k, null, `the matched <${tag}> has no placeholder attribute`);
+          else if (tag === "input" && !/^(text|search|url|tel|email|password|number)$/.test(el.type ?? "text")) {
+            styles.placeholderSource = "none";
+            put2(k, null, `an <input type="${el.type ?? ""}"> never shows a placeholder: the hint on screen is the browser's own text or another element's`);
+          } else if (!el.hasAttribute("placeholder")) put2(k, null, `the matched <${tag}> has no placeholder attribute`);
           else put2(k, rgba(getComputedStyle(el, "::placeholder").getPropertyValue("color")), "no computed ::placeholder colour");
           break;
         case "placeholderText":

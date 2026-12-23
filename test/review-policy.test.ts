@@ -70,6 +70,19 @@ const compResend = cardLines([{ op: "createTree", tree: { type: "COMPONENT", nam
 check(`a component re-sent: headed by its name (got ${firstLine(compResend)})`, firstLine(compResend) === "Updates component 'Button' in place — 2 layers follow");
 const main = cardLines([patch("5:1", { radius: 8 })], [{ name: "Base", component: "Button", old: { radius: 4 }, follows: 12 }]);
 check("a patch inside a main component is its own line, with the instances that follow", firstLine(main) === "Main component 'Button', layer 'Base': radius 4 → 8 — 12 layers follow");
+// Every other op on a layer in a main component: its own line, the component and the layer named, what follows it said.
+const inCard = { name: "Title", component: "Card", follows: 12 };
+const modeOp: WriteOp = { op: "setVariableMode", nodeId: "5:1", collection: "Theme", mode: "Dark" };
+check("a variable mode in a main component", firstLine(cardLines([modeOp], [inCard])) === "Main component 'Card', layer 'Title': 'Theme' mode → 'Dark' — 12 layers follow");
+check("…on the component itself, cleared", firstLine(cardLines([{ op: "clearVariableMode", nodeId: "5:1", collection: "Theme" }], [{ ...inCard, name: "Card" }])) === "Main component 'Card': 'Theme' mode → inherited — 12 layers follow");
+check("…never grouped with the same mode on ordinary layers", cardLines([modeOp, modeOp, modeOp], [{ name: "A" }, inCard, { name: "B" }]).map(lineText).join("|") === "2 layers: 'Theme' mode → 'Dark'|Main component 'Card', layer 'Title': 'Theme' mode → 'Dark' — 12 layers follow");
+const backOp: WriteOp = { op: "setReactions", nodeId: "5:1", reactions: [{ trigger: "on_click", actions: [{ type: "back" }] }] };
+const backLine = firstLine(cardLines([backOp], [{ ...inCard, old: { prototype: 2 } }]));
+check(`prototype interactions in a main component (got ${backLine})`, /^Main component 'Card', layer 'Title': prototype 2 interactions → .+ — 12 layers follow$/.test(backLine));
+const swapLine = firstLine(cardLines([{ op: "replaceWithInstance", nodeId: "5:1", component: "Icon" }], [inCard]));
+check(`a swap inside a main component (got ${swapLine})`, /^Main component 'Card': replaces 'Title' with an instance of 'Icon' — 12 layers follow; /.test(swapLine));
+const keyedLine = firstLine(cardLines([{ op: "createTree", tree: { key: "t", name: "Title" } }], [{ ...inCard, updates: "Title" }]));
+check(`a keyed re-send whose result sits in a main component (got ${keyedLine})`, keyedLine === "Main component 'Card': updates 'Title' in place — 12 layers follow");
 const tree: WriteOp = { op: "createTree", tree: { name: "Settings card", layout: { display: "flex", flexDirection: "column", width: 320 }, heightMode: "hug", children: [{ text: "Hi" }] } };
 const created = cardLines([tree], [{ lands: "right of the existing frames" }]);
 check("a new frame: its name, its size (a width only: height hugs content), what is inside, where it lands",

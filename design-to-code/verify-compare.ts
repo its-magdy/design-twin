@@ -51,6 +51,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "strokeFrom", "strokeAlign",
   // a TEXT's computed text-transform; who paints a transparent element (optional keys)
   "textTransform", "paintedBy",
+  // the control never shows a ::placeholder (an optional key)
+  "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges",
   // free text, never read for a judgement — tolerated on either level
@@ -1035,6 +1037,13 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
     if (p.pixels && (PIXEL_TAGS.has(n.tagLc) || n.m.fillSource === "img")) {
       cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: s.label, expected: want,
         why: `drawn by an <${PIXEL_TAGS.has(n.tagLc) ? n.tagLc : "img"}>: its paint is pixels, not a CSS property — the SVG's own fill cannot be read from the element's computed style` });
+      continue;
+    }
+    // A control that never shows a ::placeholder (an <input type="date">): the colour of the hint on screen is not readable here.
+    // (its null, in the state measured: a date input that turns into a text one on focus shows a placeholder there)
+    if (p.key === "placeholderColor" && n.got.placeholderSource === "none" && n.got.placeholderColor === null) {
+      cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: s.label, expected: want,
+        why: `${n.um.placeholderColor ?? "this control never shows a placeholder"} — check the hint's colour by eye` });
       continue;
     }
     const a: At = { cx, n, p, s, r: readShape(n, s) };
