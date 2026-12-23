@@ -724,4 +724,69 @@ export const cases: Case[] = [{
     await press(c.w, card, "reject");
     await reply;
   },
+}, {
+  name: "Apply: a group shifted by the layout, a wired layer's new default, an instance of a main the batch changes: no edit (#285)",
+  async run() {
+    const once = async (w: World, ops: WriteOp[], what: string): Promise<void> => {
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card, from } = await carded(w, ops);
+      await press(w, card, "apply");
+      const cards = w.posted.slice(from).filter((m) => m.type === "review").length;
+      if (cards > 1) await press(w, card, "reject");
+      const r = await reply;
+      ok(`[GUARD] ${what}: applied at the first press (${String(r.error)})`, r.ok && cards === 1);
+    };
+    for (const type of ["GROUP", "BOOLEAN_OPERATION"]) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "Row", layout: { display: "flex" }, children: [{ text: "One", name: "T", handle: "t" }, { name: "Old", handle: "o", children: [{ name: "In", box: { w: 10, h: 10 }, x: 5, y: 5 }] }] } }]);
+      const old = named(w, "Old"), inside = named(w, "In"), t = named(w, "T");
+      delete old.layoutMode;
+      old.type = type;
+      Object.defineProperty(old, "x", { configurable: true, enumerable: true, get: () => 10 * String(t.characters).length });
+      Object.defineProperty(inside, "x", { configurable: true, enumerable: true, get: () => Number(old.x) + 5 }); // in the row, as Figma gives it
+      const h = seed.applied[0]?.handles ?? {};
+      await once(w, [{ op: "patch", nodeId: String(h.t), set: { text: "Longer words" } }, { op: "delete", nodeId: String(h.o) }], `a ${type} the words before it push along, deleted`);
+    }
+    const w = await reviewed();
+    const comp = (rows: string[], label: string): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT_SET", name: "Pill", columns: ["Size"], props: { Label: { type: "TEXT", default: label } }, variant: { children: [{ name: "L", text: label, propRefs: { characters: "Label" } }] }, rows: rows.map((x) => [x]) } });
+    const made = await send(w, [comp(["md", "sm", "lg"], "Go")]);
+    if (!made.ok) throw new Error(made.error);
+    await once(w, [comp(["md", "sm"], "New")], "a component re-sent with a variant fewer and another default");
+    const w2 = await reviewed();
+    const seed = await send(w2, [{ op: "createTree", tree: { name: "Holder", handle: "h", children: [{ component: "Badge" }] } }]);
+    const inst = kids(named(w2, "Holder"))[0];
+    const main = w2.scene.nodes["6:9"] ?? Object.values(w2.scene.nodes).find((n) => n.type === "COMPONENT" && n.name === "Badge");
+    if (!inst || !main || !seed.ok) throw new Error("no instance or main: " + String(seed.error));
+    Object.defineProperty(inst, "opacity", { configurable: true, enumerable: true, get: () => main.opacity ?? 1 });
+    main.opacity = 1;
+    await once(w2, [{ op: "patch", nodeId: String(main.id), set: { opacity: 0.5 } }, { op: "delete", nodeId: String(seed.applied[0]?.handles?.h) }], "a main component patched, a frame holding its instance deleted");
+  },
+}, {
+  name: "Apply: something Figma moves that the check does not know is put back and run again, the designer's edits still seen (#285)",
+  async run() {
+    for (const edit of [false, true]) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "One", name: "T", handle: "t" }, { text: "B", name: "B", handle: "b" }, { name: "Odd", handle: "o" }] } }]);
+      const h = seed.applied[0]?.handles ?? {};
+      const t = named(w, "T"), b = named(w, "B"), odd = named(w, "Odd");
+      // Its opacity follows T's words: nothing Figma does, so nothing the check could know.
+      Object.defineProperty(odd, "opacity", { configurable: true, enumerable: true, get: () => (t.characters === "Two" ? 0.5 : 1) });
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card, from } = await carded(w, [{ op: "patch", nodeId: String(h.t), set: { text: "Two" } }, { op: "patch", nodeId: String(h.b), set: { styles: { text: "Body" }, text: "C" } }, { op: "delete", nodeId: String(h.o) }]);
+      let n = 0;
+      // On the second run: the designer writes in B while its style is set.
+      w.hooks.onStyle = async () => { if (++n === 2 && edit) b.characters = "Mine"; };
+      await press(w, card, "apply");
+      w.hooks.onStyle = undefined;
+      const cards = w.posted.slice(from).filter((m) => m.type === "review").length;
+      if (!edit) {
+        const r = await reply;
+        ok(`[GUARD] a move the check does not know: the batch runs again and lands at one press (${n} runs; ${String(r.error)})`, r.ok && cards === 1 && n === 2 && t.characters === "Two" && odd.removed === true && w.notified.filter((x) => /applied 3 edits/.test(x)).length === 1);
+      } else {
+        ok(`[GUARD] …an edit made during that second run is still seen (${String(b.characters)}, ${String(stateOf(w)?.note)})`, cards === 2 && b.characters === "Mine" && t.characters === "One" && odd.removed !== true && stateOf(w)?.state === "waiting");
+        await press(w, card, "reject");
+        await reply;
+      }
+    }
+  },
 }];

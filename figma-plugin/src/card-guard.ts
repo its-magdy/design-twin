@@ -15,11 +15,15 @@
 export type Reading = Readonly<Record<string, string>>;
 /** One layer, variable or style an op overwrites (review-compare.ts Entry): `value` as the card has it, `now` to read it
  *  again, `gone` once it is out of the document. One the op removes has `ids`, every layer below it. */
-export interface Guarded { op: number; who: string; on: object | null; value: Reading; now(): Reading; gone(): boolean; ids?: () => ReadonlySet<string> }
+export interface Guarded { key: string; op: number; who: string; on: object | null; value: Reading; now(): Reading; gone(): boolean; ids?: () => ReadonlySet<string> }
 
 /** A value the card showed was changed before the write got to it. */
-export class ShownChanged extends Error {}
-const changed = (who: string): ShownChanged => new ShownChanged(who + " changed while the write was being applied");
+export class ShownChanged extends Error {
+  /** the entry that read other than expected (Guarded.key; "" for a layer's order) */
+  readonly key: string;
+  constructor(message: string, key = "") { super(message); this.key = key; }
+}
+const changed = (e: Guarded): ShownChanged => new ShownChanged(e.who + " changed while the write was being applied", e.key);
 
 let held: Guarded[] | null = null;
 let current = -1;
@@ -46,8 +50,15 @@ function chain(o: object): string[] {
   while (typeof n === "object" && n !== null && Reflect.get(n, "removed") !== true) { out.push(idOf(n)); n = Reflect.get(n, "parent"); }
   return out;
 }
-/** A variable or a style: a change of one moves what the layers and styles that use it read, without a word on them. */
-const isSource = (o: object): boolean => !("parent" in o);
+/** A variable or a style, or a layer of a main component: a change of one moves what the layers that use it (its instances,
+ *  wherever they are) read, without a word on them. */
+const isNode = (o: object): boolean => "parent" in o;
+function isSource(o: object): boolean {
+  let n: unknown = o;
+  if (!isNode(o)) return true;
+  while (typeof n === "object" && n !== null && Reflect.get(n, "removed") !== true) { const t: unknown = Reflect.get(n, "type"); if (t === "COMPONENT" || t === "COMPONENT_SET") return true; n = Reflect.get(n, "parent"); }
+  return false;
+}
 
 /** Every entry still to be written that a change of `on` can move (its own of the running op included). */
 function around(on: object): Guarded[] {
@@ -59,7 +70,7 @@ function around(on: object): Guarded[] {
     const put = (id: string, e: Guarded): void => { let s = (near as Map<string, Set<Guarded>>).get(id); if (!s) { s = new Set(); (near as Map<string, Set<Guarded>>).set(id, s); } s.add(e); };
     for (const e of held) {
       if (!e.on || e.gone()) continue;
-      for (const id of isSource(e.on) ? [idOf(e.on)] : chain(e.on)) put(id, e);
+      for (const id of !isNode(e.on) ? [idOf(e.on)] : chain(e.on)) put(id, e);
       if (e.ids) for (const id of e.ids()) put(id, e);
     }
   }
@@ -72,8 +83,8 @@ function around(on: object): Guarded[] {
 function check(e: Guarded, moved: readonly string[] = []): void {
   if (e.gone()) return; // the op refuses it as missing
   const now = e.now();
-  for (const k of Object.keys(now)) if (now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === undefined && moved.indexOf("+") >= 0)) throw changed(e.who);
-  for (const k of Object.keys(e.value)) if (now[k] === undefined && moved.indexOf(k) < 0) throw changed(e.who);
+  for (const k of Object.keys(now)) if (now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === undefined && moved.indexOf("+") >= 0)) throw changed(e);
+  for (const k of Object.keys(e.value)) if (now[k] === undefined && moved.indexOf(k) < 0) throw changed(e);
 }
 const expectNow = (e: Guarded): void => { if (!e.gone()) e.value = e.now(); };
 
@@ -88,7 +99,11 @@ export function stillAsShown(on: object): void { for (const e of around(on)) che
 export function asLeft(on: object): void { for (const e of around(on)) expectNow(e); }
 /** Back from an await that itself sets the fields `moved` of `on` (none: a font load): whatever else changed since
  *  asLeft is the designer's. */
-export function backFrom(on: object, moved: readonly string[] = []): void { for (const e of around(on)) { check(e, moved); expectNow(e); } }
+export function backFrom(on: object, moved: readonly string[] = []): void {
+  // A layer that goes is read layer by layer: the await's own fields are then under `on`'s id.
+  const fields = moved.length ? moved.concat(idOf(on)) : moved;
+  for (const e of around(on)) { check(e, fields); expectNow(e); }
+}
 /** Right before op `op` removes its layers: each still holds what the card showed below it. */
 export function stillGoing(op: number): void { for (const e of held || []) if (e.op === op && e.ids) check(e); }
 /** A layer was moved: what is around what is looked up again. */

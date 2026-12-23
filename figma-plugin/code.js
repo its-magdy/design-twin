@@ -10714,8 +10714,12 @@
 
   // src/card-guard.ts
   var ShownChanged = class extends Error {
+    constructor(message, key = "") {
+      super(message);
+      this.key = key;
+    }
   };
-  var changed = (who) => new ShownChanged(who + " changed while the write was being applied");
+  var changed = (e) => new ShownChanged(e.who + " changed while the write was being applied", e.key);
   var held = null;
   var current3 = -1;
   var near2 = null;
@@ -10742,7 +10746,17 @@
     }
     return out;
   }
-  var isSource = (o) => !("parent" in o);
+  var isNode = (o) => "parent" in o;
+  function isSource(o) {
+    let n = o;
+    if (!isNode(o)) return true;
+    while (typeof n === "object" && n !== null && Reflect.get(n, "removed") !== true) {
+      const t = Reflect.get(n, "type");
+      if (t === "COMPONENT" || t === "COMPONENT_SET") return true;
+      n = Reflect.get(n, "parent");
+    }
+    return false;
+  }
   function around(on) {
     if (!held) return [];
     const open = (e) => e.op >= current3 || !!e.ids;
@@ -10759,7 +10773,7 @@
       };
       for (const e of held) {
         if (!e.on || e.gone()) continue;
-        for (const id of isSource(e.on) ? [idOf(e.on)] : chain(e.on)) put2(id, e);
+        for (const id of !isNode(e.on) ? [idOf(e.on)] : chain(e.on)) put2(id, e);
         if (e.ids) for (const id of e.ids()) put2(id, e);
       }
     }
@@ -10770,8 +10784,8 @@
   function check(e, moved = []) {
     if (e.gone()) return;
     const now = e.now();
-    for (const k of Object.keys(now)) if (now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === void 0 && moved.indexOf("+") >= 0)) throw changed(e.who);
-    for (const k of Object.keys(e.value)) if (now[k] === void 0 && moved.indexOf(k) < 0) throw changed(e.who);
+    for (const k of Object.keys(now)) if (now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === void 0 && moved.indexOf("+") >= 0)) throw changed(e);
+    for (const k of Object.keys(e.value)) if (now[k] === void 0 && moved.indexOf(k) < 0) throw changed(e);
   }
   var expectNow = (e) => {
     if (!e.gone()) e.value = e.now();
@@ -10789,8 +10803,9 @@
     for (const e of around(on)) expectNow(e);
   }
   function backFrom(on, moved = []) {
+    const fields2 = moved.length ? moved.concat(idOf(on)) : moved;
     for (const e of around(on)) {
-      check(e, moved);
+      check(e, fields2);
       expectNow(e);
     }
   }
@@ -16091,7 +16106,9 @@
         } });
         arrangeVariants(root, t.spec, built.filter((n) => n.type === "COMPONENT" && n.parent === root));
       }
+      stillAsShown(root);
       const synced = syncComponent(u.component.defs, unwired, made2.pairs, consent2, changes);
+      asLeft(root);
       props = synced.props;
       rewired = synced.rewired;
     }
@@ -19099,18 +19116,25 @@
   }
   var ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 };
   var REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"];
-  function place2(x, top) {
-    if (x.type === "GROUP") return "group";
+  var grouped = (n) => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
+  function place2(x, root) {
+    if (grouped(x)) return "group";
+    const top = x === root;
     const out = [];
+    let group = null;
     let frame = x.parent;
-    while (frame && frame.type === "GROUP") frame = frame.parent;
+    while (frame && grouped(frame) && !(group && group === root)) {
+      group = frame;
+      frame = frame.parent;
+    }
+    const from = group && (group === root || inFlow(group)) ? group : null;
     const flows = inFlow(x);
     const held2 = getF6(x, "constraints");
     const near6 = (v) => Math.round(v * 10) / 10;
     let resized = false;
     for (const [at3, size2, side2, sizing2] of [["x", "width", "horizontal", "layoutSizingHorizontal"], ["y", "height", "vertical", "layoutSizingVertical"]]) {
-      const by = !flows && isObj15(held2) && frame && size2 in frame ? held2[side2] : "MIN";
-      const all = Number(frame ? getF6(frame, size2) : 0), v = x[at3], own4 = x[size2];
+      const by = !flows && !from && isObj15(held2) && frame && size2 in frame ? held2[side2] : "MIN";
+      const all = Number(frame ? getF6(frame, size2) : 0), v = x[at3] - (from ? from[at3] : 0), own4 = x[size2];
       const follows = by === "STRETCH" || by === "SCALE";
       if (follows || getF6(x, sizing2) === "FILL" || getF6(x, sizing2) === "HUG") resized = true;
       if (!top && !flows) out.push(by === "MAX" ? ["end", near6(all - v)] : by === "CENTER" ? ["mid", near6(v - all / 2)] : by === "STRETCH" ? [near6(v), near6(all - v - own4)] : by === "SCALE" && all ? [Math.round(v / all * 1e4), Math.round(own4 / all * 1e4)] : near6(v));
@@ -19135,7 +19159,7 @@
       all[x.id] = out;
       if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
       if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
-      out.push(under2(x, ALL), place2(x, x === n), getF6(x, "layoutSizingHorizontal"), getF6(x, "layoutSizingVertical"));
+      out.push(under2(x, ALL), place2(x, n), getF6(x, "layoutSizingHorizontal"), getF6(x, "layoutSizingVertical"));
       for (const k of REST) {
         let v;
         try {
@@ -19169,7 +19193,7 @@
         for (const k of Object.keys(v)) r[k] = canonical3(v[k]);
         return r;
       };
-      out.set(op + ":" + id, { op, who, on, value: now(), now, gone: () => layerGone(on), ...ids ? { ids } : {} });
+      out.set(op + ":" + id, { key: op + ":" + id, op, who, on, value: now(), now, gone: () => layerGone(on), ...ids ? { ids } : {} });
     };
     const main = (n) => {
       const c = mainComponentOf(n);
@@ -19177,7 +19201,7 @@
     };
     const layer = (op, n, value, key = n.id, ids) => {
       if (inDocument(n)) put2(op, key, label7(n), value, n, ids);
-      else out.set(op + ":" + key, { op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
+      else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
     };
     const going = (op, n, key = n.id) => layer(op, n, () => whole2(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
     const read = async (i, op) => {
@@ -20154,14 +20178,26 @@
     say(landed ? "Design Twin could not finish an edit request: " + errMsg(e) + " \u2014 some of it may be in the file." : "Design Twin could not run an edit request \u2014 nothing changed: " + errMsg(e), 0, false);
   }
   async function gatedWrites(list, images, mode, out, expect, approved) {
-    try {
-      return await batchWrites(list, images, mode, out, expect, approved);
-    } finally {
-      setBatchPlan(null);
-      setBatchImages(null);
-      guardWith(null);
+    const tolerate = /* @__PURE__ */ new Set();
+    for (; ; ) {
+      let r;
+      try {
+        r = await batchWrites(list, images, mode, out, tolerate.size ? { ...expect, tolerate } : expect, approved);
+      } finally {
+        setBatchPlan(null);
+        setBatchImages(null);
+        guardWith(null);
+      }
+      if (!("own" in r)) return r;
+      if (tolerate.size >= MAX_TOLERATED) tolerate.add(ALL_ENTRIES);
+      else tolerate.add(r.own);
+      out.prior = landedOf(out);
+      out.landed = { imported: 0, images: 0 };
+      out.changes = [];
     }
   }
+  var MAX_TOLERATED = 5;
+  var ALL_ENTRIES = "*";
   async function batchWrites(list, images, mode, out, expect, approved) {
     const applied = [];
     const waiting = mode === "submit" && list.length ? waitingTicket() : null;
@@ -20280,7 +20316,8 @@
       if (!expect.values) return null;
       const values = await fileValues(list, targets);
       const changed2 = changedSince(expect.values, values, skip);
-      if (!changed2 && !skip) guardWith(values.values());
+      const off = expect.tolerate;
+      if (!changed2 && !skip) guardWith(off && off.has(ALL_ENTRIES) ? null : [...values.values()].filter((v) => !off || !off.has(v.key)));
       return changed2 ? { changed: changed2, values, view: (await readCard()).view } : null;
     };
     if (mode === "submit" && list.length) {
@@ -20345,6 +20382,7 @@
         const again = await staleCard();
         guardWith(null);
         if (again) return { stale: { ...again, notes: failed } };
+        if (!failed.length && !gone2.length && e.key) return { own: e.key };
       }
       const kept = !revoked && off && stays.length ? "; 'Allow edits' was turned off before the batch could put back its " + countChanges(stays) + ", so they stay applied" : "";
       const r = {
@@ -20530,7 +20568,7 @@
         } else rows[i] = removed;
       } catch (e) {
         const r = await fail(i, op, e);
-        if ("stale" in r) return r;
+        if ("stale" in r || "own" in r) return r;
         const gone2 = rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped.has(j))).length;
         return gone2 ? { ...r, error: r.error + "; " + gone2 + " node(s) deleted before it cannot be brought back by the plugin (the designer's Cmd-Z in Figma takes back the whole batch, the deletes included)" } : r;
       }
@@ -20539,7 +20577,7 @@
     const goneRows = [];
     const lostWith = async (i, op, e) => {
       const r = await fail(i, op, e);
-      if ("stale" in r) return r;
+      if ("stale" in r || "own" in r) return r;
       const deleted = rows.filter((a) => a !== void 0 && a.deleted === true).length;
       const lost = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
       return lost.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost.join(", ") } : r;

@@ -95,22 +95,28 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<str
 /** Every field of a layer the designer can set and a delete would take, as a write names them, then the rest by name. */
 const ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 } as const;
 const REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"] as const;
+const grouped = (n: BaseNode): n is GroupNode | BooleanOperationNode | TransformGroupNode => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
 /** Where `x` is, and its size and outline, as far as they are its own. Figma moves and resizes layers when something around
  *  them changes, which is no edit of theirs: in an auto-layout flow the layout gives the place; outside one, a layer
  *  constrained to the right, the centre or both sides follows its frame's size, so it is read against that. A group has no
- *  place or size but its layers'. `top`: the layer that goes itself, whose place is the layout's around it. */
-function place(x: SceneNode, top: boolean): unknown {
-  if (x.type === "GROUP") return "group";
+ *  place or size but its layers'. `root`: the layer that goes itself, whose place is the layout's around it. */
+function place(x: SceneNode, root: BaseNode): unknown {
+  if (grouped(x)) return "group";
+  const top = x === root;
   const out: unknown[] = [];
+  // Figma gives the place of a layer in a group (or a boolean operation) in the frame around the group. The outermost of
+  // them moves with the layout, or is the layer that goes: then it is read from there.
+  let group: SceneNode | null = null;
   let frame: BaseNode | null = x.parent;
-  while (frame && frame.type === "GROUP") frame = frame.parent;
+  while (frame && grouped(frame) && !(group && group === root)) { group = frame; frame = frame.parent; }
+  const from = group && (group === root || inFlow(group)) ? group : null;
   const flows = inFlow(x);
   const held = getF(x, "constraints");
   const near = (v: number): number => Math.round(v * 10) / 10;
   let resized = false;
   for (const [at, size, side, sizing] of [["x", "width", "horizontal", "layoutSizingHorizontal"], ["y", "height", "vertical", "layoutSizingVertical"]] as const) {
-    const by = !flows && isObj(held) && frame && size in frame ? held[side] : "MIN";
-    const all = Number(frame ? getF(frame, size) : 0), v = x[at], own = x[size];
+    const by = !flows && !from && isObj(held) && frame && size in frame ? held[side] : "MIN";
+    const all = Number(frame ? getF(frame, size) : 0), v = x[at] - (from ? from[at] : 0), own = x[size];
     const follows = by === "STRETCH" || by === "SCALE";
     if (follows || getF(x, sizing) === "FILL" || getF(x, sizing) === "HUG") resized = true;
     if (!top && !flows) out.push(by === "MAX" ? ["end", near(all - v)] : by === "CENTER" ? ["mid", near(v - all / 2)] : by === "STRETCH" ? [near(v), near(all - v - own)] : by === "SCALE" && all ? [Math.round((v / all) * 10000), Math.round((own / all) * 10000)] : near(v));
@@ -132,7 +138,7 @@ function whole(n: BaseNode): Record<string, unknown> {
     // Its own field: an op of the batch that builds in it changes this and nothing else (keyed.ts).
     if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
     if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
-    out.push(under(x, ALL), place(x, x === n), getF(x, "layoutSizingHorizontal"), getF(x, "layoutSizingVertical"));
+    out.push(under(x, ALL), place(x, n), getF(x, "layoutSizingHorizontal"), getF(x, "layoutSizingVertical"));
     for (const k of REST) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }
     // An instance's values and swaps (a set's own definitions are read with its variants).
     // Figma throws on them when its component set has errors: the rest of it still counts.
@@ -153,14 +159,14 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
   const out = new Map<string, Entry>();
   const put = (op: number, id: string, who: string, value: () => Readonly<Record<string, unknown>>, on: object | null = null, ids?: () => ReadonlySet<string>): void => {
     const now = (): Reading => { const v = value(), r: Record<string, string> = {}; for (const k of Object.keys(v)) r[k] = canonical(v[k]); return r; };
-    out.set(op + ":" + id, { op, who, on, value: now(), now, gone: () => layerGone(on), ...(ids ? { ids } : {}) });
+    out.set(op + ":" + id, { key: op + ":" + id, op, who, on, value: now(), now, gone: () => layerGone(on), ...(ids ? { ids } : {}) });
   };
   /** The main component a layer is in is part of what the card says: moved into one since, other layers follow it. */
   const main = (n: BaseNode): string | null => { const c = mainComponentOf(n); return c ? c.id : null; };
   /** A layer held from before that has gone since is the op's to refuse as missing, not a value that changed. */
   const layer = (op: number, n: BaseNode, value: () => Readonly<Record<string, unknown>>, key = n.id, ids?: () => ReadonlySet<string>): void => {
     if (inDocument(n)) put(op, key, label(n), value, n, ids);
-    else out.set(op + ":" + key, { op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
+    else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
   };
   const going = (op: number, n: BaseNode, key = n.id): void => layer(op, n, () => whole(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
   const read = async (i: number, op: WriteOp): Promise<void> => {

@@ -774,7 +774,10 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
       } });
       arrangeVariants(root, t.spec, built.filter((n): n is ComponentNode => n.type === "COMPONENT" && n.parent === root));
     }
+    // A definition's new default is every wired layer's, those about to go included.
+    stillAsShown(root);
     const synced = syncComponent(u.component.defs, unwired, made.pairs, consent, changes);
+    asLeft(root);
     props = synced.props;
     rewired = synced.rewired;
   }

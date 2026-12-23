@@ -462,10 +462,13 @@ screens.
       read as the card goes up (only the fields each op sets, whole: not the card's shortened words), and again in the
       approved run, after it resolved and once more after images and imports, before the first layer changes. Each op then
       checks its own layers in the same turn as its first change to them (`card-guard.ts`), since the designer can type
-      while a font loads; what the batch's earlier ops did to a layer is expected. Other by then, nothing runs (or what ran
-      is put back): the card is made anew under the same ticket, with the file's values and a note naming what
-      changed, and waits again. So does Preview on canvas. A target that is gone is refused as missing, as before. A layer
-      that joined a main component meanwhile counts as changed, so the designer always sees that a write is a source edit.
+      while a font loads; what the batch's earlier ops did to a layer is expected. Other by then, nothing runs (or what
+      ran is put back): the card is made anew under the same ticket, with the file's values and a note naming what
+      changed, and waits again. So does Preview on canvas. What Figma itself moves as the batch runs (a layout, a
+      constraint, an instance following its main) is no edit: when a check trips and the file, put back, is just what the
+      card shows, the batch runs again without that one check. A target that is gone is refused as missing, as before. A
+      layer that joined a main component meanwhile counts as changed, so the designer always sees that a write is a source
+      edit.
     - **How the agent waits — a ticket the plugin owns.** MCP clients built on the TypeScript SDK time a tool call out
       at 60 s by default, so one call holds at most 45 s from when it arrived (the MCP server sends what is left of it
       after reading files; `REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for
