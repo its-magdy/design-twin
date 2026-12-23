@@ -63,7 +63,9 @@ export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBe
     const found = among.flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files, written: lastWrites(root, Object.keys(files)) }] : []; });
     return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
   };
-  const holding = named === undefined ? [] : roots.filter((root) => !path.relative(root, named).startsWith(".."));
+  // (a plan on another Windows drive: its relative path is absolute)
+  const inside = (rel: string): boolean => !rel.startsWith("..") && !path.isAbsolute(rel);
+  const holding = named === undefined ? [] : roots.filter((root) => inside(path.relative(root, named)));
   return pick(holding) ?? pick(roots);
 }
 

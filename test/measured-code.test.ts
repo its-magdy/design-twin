@@ -14,7 +14,7 @@ import { planStatus } from "../design-to-code/plan-status.ts";
 import type { VerifyMeasured, VerifyReport } from "../design-to-code/types.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { main as verifyScreenMain } from "../design-to-code/verify-screen.ts";
-import { readStatus } from "../design-to-code/verify-run.ts";
+import { readStatus, stageDirOf } from "../design-to-code/verify-run.ts";
 import { check, report } from "./assert.ts";
 import { cliRunner } from "./cli-runner.ts";
 import { must, readFixture, screenExport } from "./fixtures.ts";
@@ -270,7 +270,9 @@ console.log("a measured file written by hand (a native stack): the run's status 
   p.st("done", lying);
   check("a capture already there when the run sent `measuring`: incomplete", integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
   const early = p.openRun();
-  const earlyStage = /^stage {2}(.+)$/m.exec(p.st("starting", early).stderr)?.[1] ?? "";
+  const stageOf = (run: string): string => stageDirOf(path.join(p.root, "design/verify", S), run); // (the printed path is shell-quoted)
+  const earlyStage = stageOf(early);
+  p.st("starting", early);
   p.measure({});
   fs.renameSync(path.join(p.root, MEAS), path.join(earlyStage, S + ".measured.json"));
   p.put("src/A.tsx", "export const A = 8;\n");
@@ -278,7 +280,8 @@ console.log("a measured file written by hand (a native stack): the run's status 
   p.st("done", early, "--publish", earlyStage);
   check("…or already in the run's own stage: incomplete", integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
   const staged = p.openRun();
-  const stage = /^stage {2}(.+)$/m.exec(p.st("measuring", staged).stderr)?.[1] ?? "";
+  const stage = stageOf(staged);
+  p.st("measuring", staged);
   p.measure({});
   fs.renameSync(path.join(p.root, MEAS), path.join(stage, S + ".measured.json"));
   p.st("done", staged, "--publish", stage);

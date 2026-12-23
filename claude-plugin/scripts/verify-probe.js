@@ -7388,7 +7388,8 @@ function codeBefore(expFile, exp, named) {
     });
     return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
   };
-  const holding = named === void 0 ? [] : roots.filter((root) => !path13.relative(root, named).startsWith(".."));
+  const inside = (rel) => !rel.startsWith("..") && !path13.isAbsolute(rel);
+  const holding = named === void 0 ? [] : roots.filter((root) => inside(path13.relative(root, named)));
   return pick(holding) ?? pick(roots);
 }
 function measuredCode(before) {
