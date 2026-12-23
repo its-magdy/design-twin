@@ -12,6 +12,7 @@ line needs explaining, before telling the user why a node or interaction landed 
 - Tag coverage, shared shells and foreign tags
 - How a node was matched caps its severity
 - `match (size)`: the element may not be the node
+- Colours
 - Text width
 - Values a layer cannot show
 - Opacity, table rows, strokes
@@ -110,6 +111,14 @@ be measurements of the wrong element. Check which element carries the id. If the
 waiver on `match (size)` accepts the element and lifts ONLY the size cap — its other deltas count again at their own
 severity, unless a match-confidence cap (`position`, `tag-alias`, `text-ordinal`, a hand-written value) also
 applies: that one stays until the element is tagged.
+
+## Colours
+
+Colours are compared exactly, as 8-bit red, green, blue and alpha. A colour at most 1 step out of 255 away in every
+channel (`#121319` built as `#121318`) is a low delta: it stays listed, with the design's token when it has one, but does
+not block a pass. The difference cannot be seen, but the build may have typed the value in instead of using the token,
+which would then not follow a theme change: check it. 2 steps in any one channel, or a colour where the other side is
+transparent, keeps the usual severity (high; medium for a border colour).
 
 ## Text width
 

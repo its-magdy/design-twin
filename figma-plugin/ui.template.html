@@ -264,6 +264,11 @@
     // that line back at run-end, rather than leave "Applying edits…" up once nothing is applying.
     var WRITE_LINE = "Applying edits requested over the bridge…";
     var beforeWrite = null;
+    // The last line the current run itself wrote. At run-end the window only replaces that line: anything said since by
+    // something else (a download batch, a review card) stays.
+    var runLine = null;
+    var CANCELLING_LINE = "Cancelling — the export stops at its next safe point…";
+    function setRunLine(text) { runLine = text; setStatus(text); }
     function runBegin(info) {
       var s = $("status");
       beforeWrite = info.source === "bridge" && info.label === "write" && s ? { text: s.textContent, err: s.className === "err" } : null;
@@ -273,7 +278,7 @@
       var p = $("progress"); if (p) p.hidden = false;
       setProgress(null);
       setBusy(true);
-      setStatus(info.source !== "bridge" ? "Exporting…"
+      setRunLine(info.source !== "bridge" ? "Exporting…"
         : info.label === "write" ? WRITE_LINE
         : "Export in progress — requested over the bridge (" + info.label + ")…");
     }
@@ -490,17 +495,28 @@
       }
       if (m.type === "run-end") {
         var wasCancelled = cancelSent;
+        // an export the bridge asked for (a write says what it did itself; a UI run's `files` or `error` message follows)
+        var pull = running && running.source === "bridge" && running.label !== "write" ? running : null;
+        var st = $("status");
+        var ownLine = !!st && st.textContent === runLine;
         runEnd();
         // Bridge-triggered runs never produce a `files`/`error` message here, so this is the ONLY
-        // place a designer learns their cancel took effect on one.
-        if (wasCancelled) setStatus("Export cancelled — nothing was delivered.", true);
+        // place a designer learns how one ended. A pull goes by what the run itself says ended it, never by the click: one
+        // that came too late stopped nothing (or stopped the run after it).
+        if (pull ? m.cancelled : wasCancelled) setStatus("Export cancelled — nothing was delivered.", true);
         // `abandoned` is set only when the run died because the BRIDGE gave up on the request that
         // asked for it (its caller timed out, stalled out, or disconnected) — no one here clicked
-        // anything, so the button's sentence would be a lie. The designer's own cancel wins if both.
+        // anything, so the button's sentence would be a lie.
         else if (m.abandoned) setStatus("Export cancelled — the caller went away.", true);
         // A write that said nothing (its line is still the run's own): the line from before it comes back.
         else if (beforeWrite && $("status") && $("status").textContent === WRITE_LINE) setStatus(beforeWrite.text, beforeWrite.err);
+        // A pull's "Exporting…" (or "Cancelling…") line must not outlive it.
+        else if (pull && (ownLine || wasCancelled)) {
+          if (m.failed) setStatus("Export failed — the app that asked for it has the reason. [bridge: " + pull.label + "]", true);
+          else setStatus("Export finished. [bridge: " + pull.label + "]");
+        }
         beforeWrite = null;
+        runLine = null;
         return;
       }
       if (m.type === "progress") {
@@ -522,13 +538,18 @@
         if (m.phase === "design-system") line = "Building the design system" + (pg ? " — page " + pg.index + " of " + pg.of + ", " + pg.name : "") + detail + "…";
         else if (pg) line = "Exporting page " + pg.index + " of " + pg.of + " — " + pg.name + detail + "…";
         else line = "Exporting" + detail + "…";
-        setStatus(line + who);
+        setRunLine(line + who);
         return;
       }
       if (m.type === "cancel-ack") {
         // Refused (nothing was running) — say so and put the window back, rather than leaving a
-        // "Cancelling…" that will never resolve.
-        if (!m.accepted) { cancelSent = false; runEnd(); setStatus("Nothing to cancel — the export had already finished."); }
+        // "Cancelling…" that will never resolve. A run-end that came first has said how the run ended: that stays.
+        if (!m.accepted) {
+          var cs = $("status");
+          cancelSent = false;
+          runEnd();
+          if (cs && cs.textContent === CANCELLING_LINE) setStatus("Nothing to cancel — the export had already finished.");
+        }
         return;
       }
       if (m.type === "error") {
@@ -752,7 +773,7 @@
           cb.textContent = "Cancelling…";
           // Honest about the latency: the walk only aborts at its safe points (each node, between
           // pages and top-level frames, at each asset export), so the last exportAsync still finishes.
-          setStatus("Cancelling — the export stops at its next safe point…");
+          setStatus(CANCELLING_LINE);
           parent.postMessage({ pluginMessage: { type: "cancel" } }, "*");
         };
         var st = $("save-token"); if (st) st.onclick = function () {

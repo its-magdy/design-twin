@@ -37,6 +37,10 @@ list of merged PRs.
   pointing down). It is listed as unverifiable, to check by eye.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
+- The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)
+  as low instead of high. It stays listed. A bigger difference is rated as before.
+- The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
+  or that it failed.
 
 ### Security
 
