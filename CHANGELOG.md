@@ -11,10 +11,12 @@ list of merged PRs.
 
 ### Security
 
-- `dtwin token rotate` and `dtwin token forget` now take full effect while an MCP server or `dtwin serve` is running,
-  with no restart. A running MCP server accepts only the token that is saved now, and plugins connected with an earlier
-  one are disconnected. After `forget`, its tool calls say to run `dtwin token rotate`; it never goes back to the
-  deleted token or makes a new one by itself. A token set with `FIGMA_BRIDGE_TOKEN` or a token file works as before.
+- `dtwin token rotate` and `dtwin token forget` now take effect in what is already running. Plugins connected with the
+  earlier token are disconnected, within about 2 seconds when the command cannot reach the bridge itself. An MCP server
+  needs no restart: its next tool call uses the token that is saved now. `dtwin serve` stops, so start it again. After
+  `forget`, an MCP server's tool calls say to run `dtwin token rotate`; it never goes back to the deleted token or makes
+  a new one by itself. A token set with `FIGMA_BRIDGE_TOKEN` or a token file works as before.
+- A first run never writes its new token over one that another process saved at the same moment; it uses that one.
 
 ### Fixed
 

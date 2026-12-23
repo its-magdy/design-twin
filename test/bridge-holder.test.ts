@@ -416,7 +416,7 @@ for (const published of [true, false]) {
   d.setLive(false);
   const err = await errOf(h.upstream());
   check("shared daemon, forgotten and gone → refused: no lookup or bind under the old token, nothing minted",
-    err !== null && /was deleted/.test(err) && b.made.length === 0 && tokenOf(d.keyedOn[d.keyedOn.length - 1]) === null && savedNow() === null);
+    err !== null && /was deleted/.test(err) && b.made.length === 0 && d.connects() === 1 && savedNow() === null);
   h.release();
 }
 {
@@ -430,6 +430,57 @@ for (const published of [true, false]) {
   await h.upstream();
   check("rotated during the daemon lookup → looked up again and bound under the new token",
     d.connects() === 2 && tokenOf(b.given[0]) === "new");
+  h.release();
+  forget();
+}
+{
+  // Forgotten while the daemon still answers (on POSIX its address does not depend on the token).
+  const b = bridges();
+  const d = daemonSide({ live: true });
+  const { h } = holder("session", b, d, fromFile("old"));
+  await h.upstream();
+  forget();
+  const err = await errOf(h.upstream());
+  check("shared daemon, forgotten but still up → refused without asking it", err !== null && /was deleted/.test(err) && d.connects() === 1 && b.made.length === 0);
+  h.release();
+}
+{
+  // Rotated while a lookup that finds a daemon was under way: that answer is for the old token's daemon.
+  const b = bridges();
+  const d = daemonSide({ live: true });
+  const connect = d.side.connect.bind(d.side);
+  let first = true;
+  d.side.connect = () => { if (first) { first = false; save("new"); } return connect(); };
+  const { h } = holder("session", b, d, fromFile("old"));
+  const up = await h.upstream();
+  check("rotated during a lookup that finds a daemon → looked up again under the new token",
+    up.kind === "daemon" && d.connects() === 2 && tokenOf(d.keyedOn[d.keyedOn.length - 1]) === "new");
+  h.release();
+  forget();
+}
+for (const change of ["rotated", "forgotten"] as const) {
+  // The token changes while the bridge is binding: two calls share the resolution, and neither gets the stale bridge.
+  const b = bridges({ bindMs: 30 });
+  const { h } = holder("session", b, daemonSide(), fromFile("old"));
+  const calls = Promise.all([errOf(h.upstream()), errOf(h.upstream())]);
+  await sleep(10);
+  if (change === "rotated") save("new"); else forget();
+  const errs = await calls;
+  if (change === "rotated") check("rotated while the bridge was binding → that bridge is closed and one is bound with the new token",
+    errs.every((e) => e === null) && b.made.length === 2 && b.made[0]?.closes === 1 && b.made[1]?.closes === 0 && tokenOf(b.given[1]) === "new");
+  else check("forgotten while the bridge was binding → that bridge is closed and the calls are refused",
+    errs.every((e) => e !== null && /was deleted/.test(e)) && b.made.length === 1 && b.made[0]?.closes === 1 && savedNow() === null);
+  h.release();
+  forget();
+}
+{
+  const b = bridges();
+  const d = daemonSide({ serveMs: 30 });
+  const { h, released } = holder("session", b, d, fromFile("old"));
+  await h.upstream();
+  save("new");
+  check("rotated while the socket was binding → closed as soon as it is up, the socket with it",
+    await waitFor(() => d.served[0]?.shutdowns === 1) && b.made[0]?.closes === 1 && h.held().kind === "none" && released() === null);
   h.release();
   forget();
 }

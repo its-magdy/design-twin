@@ -11,7 +11,7 @@ import { bunSync } from "./children.ts";
 import {
   commitToken, daemonAddressOf, daemonTokenOf, humanMs, idleMsFromEnv, readSettings, refreshToken, SavedTokenError, tokenOverridden, tokenRevoked, tokenSetting,
 } from "../bridge/src/settings.ts";
-import { fingerprint } from "../bridge/src/token-store.ts";
+import { commit, fingerprint, writeFirst } from "../bridge/src/token-store.ts";
 import { pipeName } from "../bridge/src/daemon-auth.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-settings-"));
@@ -86,6 +86,18 @@ console.log("\ncommitting the token on first use:");
   const loose = next.ok ? commitToken(next.settings) : null;
   check("a saved token readable by other users gets the chmod warning",
     process.platform === "win32" || (loose !== null && loose.notice.some((l) => /readable by other users — chmod 600/.test(l))));
+  fs.rmSync(saved);
+
+  // Another process saved one between this run's resolution and its commit.
+  fs.writeFileSync(saved, "theirs\n");
+  const late = commit({ token: "mine", source: "ephemeral", path: null, created: false });
+  check("a token saved by another process first → the commit takes it, writes nothing over it and prints no secret",
+    !late.minted && !late.saveFailed && late.resolved.token === "theirs" && late.resolved.source === "file" &&
+    fs.readFileSync(saved, "utf8") === "theirs\n" && !late.notice.some((l) => /mine|theirs/.test(l)));
+  fs.writeFileSync(saved, "");
+  check("an empty file is no token: the first save fills it, owner-only, and leaves no temporary file",
+    writeFirst("mine") === "mine" && fs.readFileSync(saved, "utf8") === "mine\n" &&
+    (process.platform === "win32" || (fs.statSync(saved).mode & 0o777) === 0o600) && !fs.readdirSync(dir).some((f) => f.includes(".tmp-")));
   fs.rmSync(saved);
 
   // An unwritable config dir (no HOME, a read-only FS): the place a directory should be is a file.

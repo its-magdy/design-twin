@@ -32,7 +32,7 @@ import { daemonUpstream, ownUpstream, servedBridge } from "./route.ts";
 import type { HeldBridge, Upstream } from "./route.ts";
 import type { DaemonBridge, DaemonConnection, DaemonStatusView, ServeHandle } from "./daemon.ts";
 import * as daemon from "./daemon.ts";
-import { commitToken, daemonAddressOf, humanMs, refreshToken, tokenRevoked } from "./settings.ts";
+import { commitToken, daemonAddressOf, humanMs, refreshToken, SavedTokenError, tokenRevoked } from "./settings.ts";
 import type { BridgeSettings } from "./settings.ts";
 import type { Bridge, BridgeOptions } from "./server-core.ts";
 import { errMsg } from "./errmsg.ts";
@@ -241,18 +241,24 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
 
   async function resolveSession(): Promise<Upstream> {
     if (own) return own.up;
-    // The daemon is looked up under the saved token as it is now (it names the pipe on Windows), and again if that
-    // changed during the lookup.
-    adoptSaved();
-    do {
-      const via = await viaDaemonOr();
-      if (via) return via;
-    } while (adoptSaved());
     let b: OwnBridge;
-    try {
-      b = await bind(true);
-    } catch (e) {
-      throw gone && errMsg(e) === RELEASED ? new Error("the MCP client went away before the bridge was up") : e;
+    // Around again whenever the saved token changed under a step: neither a daemon found nor a bridge bound with the
+    // earlier one is used.
+    for (;;) {
+      // The daemon is looked up under the saved token as it is now (it names the pipe on Windows). With none left to
+      // use there is no lookup either: on POSIX the socket answers whatever the token, and may be an old one's.
+      adoptSaved();
+      if (!settings.token.ok && settings.token.error instanceof SavedTokenError) throw settings.token.error;
+      const via = await viaDaemonOr();
+      if (adoptSaved()) continue;
+      if (via) return via;
+      try {
+        b = await bind(true);
+      } catch (e) {
+        throw gone && errMsg(e) === RELEASED ? new Error("the MCP client went away before the bridge was up") : e;
+      }
+      if (!tokenRevoked(settings)) break;
+      b.close();
     }
     const mine = hold(b);
     publish(b, mine.close, 0, false).then(
@@ -260,6 +266,8 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
         // Gone (or this bridge stopped) while the socket was binding: take it down again at once.
         if (own !== mine || done) { h.shutdown(); return; }
         served = h;
+        // A rotation while it was binding found no socket to stop this bridge through.
+        dropIfRevoked();
       },
       (e) => log("not sharing the bridge with other sessions: " + errMsg(e)),
     );

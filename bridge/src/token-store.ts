@@ -23,9 +23,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { writeFileAtomic } from "./atomic-write.ts";
+import { tmpSuffix, writeFileAtomic } from "./atomic-write.ts";
 import { sha256Hex } from "./hash.ts";
-import { errMsg } from "./errmsg.ts";
+import { errCode, errMsg } from "./errmsg.ts";
 
 /** Where the token in play came from. "ephemeral" = minted for this run only, never stored. */
 export type TokenSource = "token-file" | "env" | "file" | "ephemeral";
@@ -117,7 +117,7 @@ export function readSaved(file: string = tokenPath()): SavedToken {
     const token = fs.readFileSync(file, "utf8").trim();
     return token ? { kind: "token", token } : { kind: "none" };
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errCode(error);
     // ENOTDIR: a parent of the file is not a directory, so there is no such file either.
     return code === "ENOENT" || code === "ENOTDIR" ? { kind: "none" } : { kind: "unreadable", error };
   }
@@ -146,6 +146,32 @@ export function write(token: string, file: string = tokenPath()): string {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileAtomic(file, token + "\n", { mode: 0o600 });
   return file;
+}
+
+/** Save a freshly minted token only when none is saved: answers the token the file holds afterwards, `token` or the one
+ *  another process saved first (two first runs at once, a `dtwin token rotate` in between). The whole file is linked
+ *  into place, which fails when the name is taken, so there is no moment between a check and the write. Throws when it
+ *  cannot be saved, a saved file that is there but unreadable included. */
+export function writeFirst(token: string, file: string = tokenPath()): string {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = file + tmpSuffix();
+  try {
+    fs.writeFileSync(tmp, token + "\n", { flag: "wx", mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    try {
+      fs.linkSync(tmp, file);
+      return token;
+    } catch {
+      // Taken, or a filesystem without hard links: what is there decides. An empty file is no token.
+      const now = readSaved(file);
+      if (now.kind === "token") return now.token;
+      if (now.kind === "unreadable") throw now.error;
+      write(token, file);
+      return token;
+    }
+  } finally {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
+  }
 }
 
 export function remove(file: string = tokenPath()): boolean {
@@ -190,8 +216,8 @@ export function resolve({ tokenFile = null, persist = true }: ResolveOptions = {
   const token = generate();
   if (!persist) return { token, source: "ephemeral", path: null, created: false };
   try {
-    write(token, file);
-    return { token, source: "file", path: file, created: true };
+    const saved = writeFirst(token, file);
+    return { token: saved, source: "file", path: file, created: saved === token };
   } catch (e) {
     // Read-only filesystem, no HOME, a locked-down container. Falling back to a per-run token keeps
     // the bridge USABLE instead of failing to start over a convenience feature —
@@ -222,12 +248,14 @@ export interface CommittedToken {
 // It expects an UNSAVED resolution (resolve() with persist:false, as settings.ts does) or its own output: a token resolve()
 // minted with persist:true and failed to save carries persistError already, and is taken as reported — its paste line
 // is resolve()'s caller's to print.
+// A token saved by another process in the meantime is taken instead of the minted one, never written over.
 export function commit(t: ResolvedToken, file: string = tokenPath()): CommittedToken {
   const fp = fingerprint(t.token);
   if (t.source === "ephemeral" && t.persistError === undefined) {
     const paste = "auth token (paste into the plugin's \"Bridge token\" field): " + t.token;
     try {
-      write(t.token, file);
+      const saved = writeFirst(t.token, file);
+      if (saved !== t.token) return commit({ token: saved, source: "file", path: file, created: false }, file);
       return {
         resolved: { ...t, source: "file", path: file, created: true }, minted: true, saveFailed: false,
         notice: [paste, `saved to ${file} — you won't be asked to paste it again.`, "see it later with `dtwin --show-token`; replace it with `dtwin --rotate-token`."],
