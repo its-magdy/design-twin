@@ -54,6 +54,16 @@ export const cases: Case[] = [{
     scene.nodes["ev:37"] = frame("ev:37", { explicitVariableModes: { ev_a: "ev_ab" }, resolvedVariableModes: { ev_a: "ev_ab" } });
     const lone = must((await api.collectNode("ev:37", { css: false })).screen.nodes[0], "the lone pin");
     ok("…also when Figma does not list the other as in effect there", JSON.stringify(lone.variableModes) === '{"Theme (keyA)":"Dark"}' && JSON.stringify(lone.resolvedModes) === '{"Theme (keyA)":"Dark"}');
+    // a library's collection and the file's own: only the root lists both, and one's own `remote` cannot be read
+    const lib = { ...coll("ev_c", "keyC", "Light", "Dark"), name: "Brand", remote: true }, own = { ...coll("ev_d", "keyD", "Light", "Dark"), name: "Brand" };
+    Object.defineProperty(own, "remote", { enumerable: true, get() { throw new Error("remote"); } });
+    Object.assign(scene.collections, { ev_d: own });
+    Object.assign(scene.remote.collections, { ev_c: lib });
+    const kid = frame("ev:39", { explicitVariableModes: { ev_d: "ev_db" }, resolvedVariableModes: {} });
+    scene.nodes["ev:38"] = frame("ev:38", { resolvedVariableModes: { ev_c: "ev_ca", ev_d: "ev_da" }, children: [kid] });
+    const top = must((await api.collectNode("ev:38", { css: false })).screen.nodes[0], "the root");
+    ok(`…and so for a library's twin that only the root shows (${JSON.stringify(top.children?.[0]?.variableModes)})`,
+      JSON.stringify(top.resolvedModes) === '{"Brand (keyC)":"Light","Brand (keyD)":"Light"}' && JSON.stringify(top.children?.[0]?.variableModes) === '{"Brand (keyD)":"Dark"}');
     ok("a pin on one of them says which", JSON.stringify(pin.variableModes) === '{"Theme (keyA)":"Dark"}');
   },
 }, {
@@ -131,6 +141,12 @@ export const cases: Case[] = [{
     ok("an icon frame keeps its layers, with their outlines", kids[0]?.children?.[0]?.geometry?.fills?.[0] === "M0 0h9v9z" && kids[0].opacity === 0);
     ok("…and so does a lone vector", kids[1]?.geometry?.fills?.length === 1);
     ok("a vector with only 0% paints draws nothing", kids[3]?.asset === undefined && kids[3]?.geometry === undefined);
+    const odd = vec("ev:46", { opacity: 0 });
+    Object.defineProperty(odd, "fillGeometry", { enumerable: true, get() { throw new Error("geometry"); } });
+    const photo = { ...vec("ev:47", { opacity: 0, fills: [{ type: "IMAGE", visible: true, imageHash: "h", scaleMode: "FILL" }] }), type: "RECTANGLE", exportAsync: async () => new Uint8Array(0) };
+    const rest = (await world({ selection: [frame("ev:48", { children: [odd, photo] })] }).api.collectSelection({ css: false })).screen;
+    ok("one with no outlines to read is kept and warned, an empty picture of one is no failure", rest.nodes[0]?.children?.every((c) => c.unreadable === undefined) === true
+      && rest.manifest.assetsFailed === 0 && rest.manifest.warnings.some((w) => /no outlines to stand in/.test(w) && w.includes("Glyph (ev:46)")));
     const broken = frame("ev:44", { children: [frame("ev:45", { name: "icon", width: 16, height: 16, findOne: () => null, exportAsync: refuse })] });
     ok("one that should show and does not render is still a failure", (await world({ selection: [broken] }).api.collectSelection({ css: false })).screen.manifest.assetsFailed === 1);
   },

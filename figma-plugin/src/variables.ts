@@ -126,8 +126,9 @@ async function resolveModeMap(raw: { [collectionId: string]: string } | undefine
   const named = new Map<string, number>();
   const others = await Promise.all(Object.keys(effective || {}).filter((id) => !(id in raw)).map((id) => run().collection(id)));
   for (const c of read.map((x) => x.c).concat(others)) if (c && Array.isArray(c.modes)) named.set(c.name, (named.get(c.name) || 0) + 1);
-  const local = await run().localCollectionNames();
-  const shared = (c: VariableCollection): boolean => (named.get(c.name) || 0) > 1 || (local.get(c.name) || 0) > (c.remote ? 0 : 1);
+  const local = await run().localCollectionNames(), known = run().sharedModeNames;
+  named.forEach((n, name) => { if (n > 1) known.add(name); });
+  const shared = (c: VariableCollection): boolean => known.has(c.name) || (local.get(c.name) || 0) > (readOr(() => c.remote, false) ? 0 : 1);
   for (const { collectionId, modeId, c } of read) {
     if (!c || !Array.isArray(c.modes)) {
       out[collectionId] = modeId; // collection unreadable (remote) — keep raw ids over dropping the pin
@@ -147,6 +148,12 @@ export function variableModes(node: SceneNode): Promise<ModeMap | undefined> {
   const pins = node.explicitVariableModes;
   // read only where something is pinned, and guarded: the names it settles are no reason to lose the node
   return resolveModeMap(pins, false, pins && Object.keys(pins).length ? readOr(() => node.resolvedVariableModes, undefined) : undefined);
+}
+
+/** Before a root's walk: note which collection names two of its effective collections share, so a pin on one of them deep
+ *  below is named as the root's `resolvedModes` name it. The modes themselves are read after the walk. */
+export async function noteModeNames(node: SceneNode): Promise<void> {
+  try { await resolveModeMap(node.resolvedVariableModes, true); } catch (e) { /* the read after the walk says so */ }
 }
 
 // The EFFECTIVE variable mode per collection at this node, resolving pins inherited from ANY

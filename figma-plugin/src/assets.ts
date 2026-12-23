@@ -359,7 +359,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     // VECTOR leaves only: an icon CONTAINER's fillGeometry is its OWN background rectangle
     // (GeometryMixin sits on the frame mixins), never its children's paths — so a failed container
     // recovered as a filled `M0 0 L16 0 …` square. That is a real failure, counted and warned below.
-    const geo = isVector ? geometryOf(node) : undefined;
+    const geo = isVector ? readOr(() => geometryOf(node), undefined) : undefined;
     if (geo) {
       stats.assetsGeometry++;
       return { geometry: geo };
@@ -368,6 +368,8 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     // container's own layers are serialized next, each with its outlines (seen live), so the paths are all kept.
     if (fadedOut(node)) {
       stats.assetsSkippedInvisible++;
+      // A vector with no outlines either has nothing left to be drawn from once it fades in: said, though nothing shows now.
+      if (isVector) r.warnKind("at 0% opacity, so Figma gave no file for it, and it has no outlines to stand in", node.name + " (" + node.id + ")");
       return undefined;
     }
     stats.assetsFailed++;
@@ -380,6 +382,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
       // so overhanging content isn't clipped out of the raster. (Verified: developers.figma.com ExportSettings.)
       const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true });
       if (!bytes || !bytes.length) {
+        if (fadedOut(node)) { stats.assetsSkippedInvisible++; return undefined; } // as for a throw below
         stats.assetsFailed++;
         r.warnKind("image asset export empty", node.name + " (" + node.id + ")");
         return undefined;

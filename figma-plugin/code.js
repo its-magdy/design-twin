@@ -603,6 +603,9 @@
         }
       });
       this.collection = this.collections.obj;
+      /** The collection names seen to be two collections' in this run (variables.ts resolveModeMap; the walk's root first, so
+       *  what its effective modes show holds for every layer below). */
+      this.sharedModeNames = /* @__PURE__ */ new Set();
       /** Every collection id this run looked up — how dumpVariables finds a library EXTENDED collection a frame pins. */
       this.collectionIds = () => this.collections.ids();
       /** Who asked this run to stop, if anyone: the designer's Cancel button, or the bridge giving up on the request
@@ -4899,8 +4902,11 @@
     const named2 = /* @__PURE__ */ new Map();
     const others = await Promise.all(Object.keys(effective || {}).filter((id) => !(id in raw)).map((id) => run().collection(id)));
     for (const c of read.map((x) => x.c).concat(others)) if (c && Array.isArray(c.modes)) named2.set(c.name, (named2.get(c.name) || 0) + 1);
-    const local = await run().localCollectionNames();
-    const shared = (c) => (named2.get(c.name) || 0) > 1 || (local.get(c.name) || 0) > (c.remote ? 0 : 1);
+    const local = await run().localCollectionNames(), known = run().sharedModeNames;
+    named2.forEach((n, name) => {
+      if (n > 1) known.add(name);
+    });
+    const shared = (c) => known.has(c.name) || (local.get(c.name) || 0) > (readOr(() => c.remote, false) ? 0 : 1);
     for (const { collectionId, modeId, c } of read) {
       if (!c || !Array.isArray(c.modes)) {
         out[collectionId] = modeId;
@@ -4915,6 +4921,12 @@
   function variableModes(node) {
     const pins = node.explicitVariableModes;
     return resolveModeMap(pins, false, pins && Object.keys(pins).length ? readOr(() => node.resolvedVariableModes, void 0) : void 0);
+  }
+  async function noteModeNames(node) {
+    try {
+      await resolveModeMap(node.resolvedVariableModes, true);
+    } catch (e) {
+    }
   }
   function resolvedModes(node) {
     return resolveModeMap(node.resolvedVariableModes, true);
@@ -5433,13 +5445,14 @@
       if (svg && svg.indexOf("<svg") !== -1) {
         return { path: register({ id: node.id, name: node.name, format: "svg", text: svg }) };
       }
-      const geo = isVector ? geometryOf(node) : void 0;
+      const geo = isVector ? readOr(() => geometryOf(node), void 0) : void 0;
       if (geo) {
         stats.assetsGeometry++;
         return { geometry: geo };
       }
       if (fadedOut(node)) {
         stats.assetsSkippedInvisible++;
+        if (isVector) r.warnKind("at 0% opacity, so Figma gave no file for it, and it has no outlines to stand in", node.name + " (" + node.id + ")");
         return void 0;
       }
       stats.assetsFailed++;
@@ -5450,6 +5463,10 @@
       if (hasImage && "exportAsync" in node) {
         const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true });
         if (!bytes || !bytes.length) {
+          if (fadedOut(node)) {
+            stats.assetsSkippedInvisible++;
+            return void 0;
+          }
           stats.assetsFailed++;
           r.warnKind("image asset export empty", node.name + " (" + node.id + ")");
           return void 0;
@@ -7672,6 +7689,7 @@
 
   // src/collect.ts
   async function serializeWithRefs(node, underHidden) {
+    await noteModeNames(node);
     const tree = await serialize(node, 0, void 0, underHidden);
     if (!tree) return { tree: null };
     const [ref2, dev, modes] = await Promise.all([

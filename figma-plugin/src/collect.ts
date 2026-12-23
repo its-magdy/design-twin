@@ -26,7 +26,7 @@ import { MARKED_KINDS, serialize } from "./serialize";
 import { collectReference, devResources, referenceScale } from "./assets";
 import { simplifyFills } from "./paint";
 import { type BuiltDesignSystem, buildDesignSystem } from "./components";
-import { type VariablesDump, dumpVariables, resolvedModes } from "./variables";
+import { type VariablesDump, dumpVariables, noteModeNames, resolvedModes } from "./variables";
 
 // ---------------------------------------------------------------- what the collectors return
 // The envelopes around the documented docs (doc-types.ts): subtypes of the per-command replies in
@@ -82,6 +82,7 @@ export interface CollectOpts extends Partial<Record<ReadOptName, boolean>> {
 // `underHidden`: the root sits under a hidden ancestor (hiddenAncestor below) — page-walk roots are a
 // page's own children, so only the node/selection collectors ever pass it.
 async function serializeWithRefs(node: SceneNode, underHidden?: boolean): Promise<{ tree: IrNode | null; ref?: string; dev?: IrDevResource[] }> {
+  await noteModeNames(node);
   const tree = await serialize(node, 0, undefined, underHidden);
   if (!tree) return { tree: null };
   // A root that is only a stub still gets its picture when Figma can render it: the one thing left to look at.

@@ -147,6 +147,9 @@ export class Run {
         }
       });
   readonly collection = this.collections.obj;
+  /** The collection names seen to be two collections' in this run (variables.ts resolveModeMap; the walk's root first, so
+   *  what its effective modes show holds for every layer below). */
+  readonly sharedModeNames = new Set<string>();
   /** How many of the file's own collections have each name, read once per run: what makes a mode's plain name ambiguous
    *  (variables.ts resolveModeMap) must be the same answer on every node. Empty when they cannot be listed. */
   localCollectionNames(): Promise<Map<string, number>> {
