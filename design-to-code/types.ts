@@ -1101,9 +1101,9 @@ export interface ProbeFrame { nodeId: string; selector: string; via: "tag" | "si
 export interface ProbeNavigation { events: Array<{ type: string; url: string; at: number }>; afterInitialLoad: number; reruns: number }
 /** measured.notMeasured[] from the shipped probe: a spec it could not match, and why. */
 export interface ProbeNotMeasured { nodeId: string; why: string }
-/** The code a measurement read, by content, as one project folder has it (measured-code.ts): each file's hash once the page
- *  was measured, and the files that changed meanwhile (the page may show either version). A measurement records one entry
- *  per folder a --compare of it could run in, and each compares only its own: the same path in another is another file. */
+/** The code a measurement read, by content (measured-code.ts): each file's hash once the page was measured, and the files
+ *  that changed meanwhile (the page may show either version). It is one project folder's: the same path in another is
+ *  another file. */
 export interface MeasuredCode {
   /** the project folder the paths are of, relative to the expectation's (usually `../..`) */
   root: string;
@@ -1118,8 +1118,8 @@ export interface MeasuredCode {
 export const isCodeHashes = (x: unknown): x is MeasuredCode["files"] => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
 const isNames = (x: unknown): x is string[] => Array.isArray(x) && x.every((f) => typeof f === "string");
 /** A recorded code state (measured.code, a run status's code). */
-export const isMeasuredCode = (x: unknown): x is MeasuredCode[] => Array.isArray(x) && x.every((c: unknown) => isJsonObject(c) && typeof c.root === "string" && isCodeHashes(c.files)
-  && isJsonObject(c.plans) && Object.values(c.plans).every(isNames) && isNames(c.others) && (c.changed === undefined || isNames(c.changed)));
+export const isMeasuredCode = (x: unknown): x is MeasuredCode => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files)
+  && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isNames(x.others) && (x.changed === undefined || isNames(x.changed));
 /** <Screen>.measured.json — the probe's output, read as-is. */
 export interface VerifyMeasured {
   measuredAt?: string;
@@ -1150,7 +1150,7 @@ export interface VerifyMeasured {
   /** the build the probe was served */
   build?: BuildIdentity;
   /** the code of the screen's plan while it was measured (absent: no plan described the frame, or an older probe) */
-  code?: MeasuredCode[];
+  code?: MeasuredCode;
   /** data-dt-node values on visible elements that are no expected/hidden/instance/frame id ({id, elements}: first 50, sorted) */
   tagsNotInExpectation?: { count: number; ids: Array<{ id: string; elements: number }> };
   /** the steps replayed before measuring */

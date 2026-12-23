@@ -1667,7 +1667,7 @@ function getOrInit(m, k, init) {
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
 var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
 var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
-var isMeasuredCode = (x) => Array.isArray(x) && x.every((c) => isJsonObject(c) && typeof c.root === "string" && isCodeHashes(c.files) && isJsonObject(c.plans) && Object.values(c.plans).every(isNames) && isNames(c.others) && (c.changed === void 0 || isNames(c.changed)));
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isNames(x.others) && (x.changed === void 0 || isNames(x.changed));
 function isJsonObject(x) {
   return typeof x === "object" && x !== null && !Array.isArray(x);
 }
@@ -2319,7 +2319,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
-  ["code", isMeasuredCode, "the measured code [{root, plans, others, files: {path: hash}, changed?: [path]}] \u2014 read as no code recorded"],
+  ["code", isMeasuredCode, "the measured code {root, plans, others, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -6700,7 +6700,7 @@ var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
-var isCodeBefore = (x) => isJsonObject(x) && Array.isArray(x.at) && x.at.every((c) => isMeasuredCode([c]) && isJsonObject(c) && typeof c.from === "string" && isJsonObject(c.written) && Object.values(c.written).every((t) => typeof t === "number")) && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
+var isCodeBefore = (x) => isJsonObject(x) && isJsonObject(x.at) && isMeasuredCode(x.at) && typeof x.at.from === "string" && isJsonObject(x.at.written) && Object.values(x.at.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
@@ -7360,21 +7360,18 @@ function frameCode(root, exp, named) {
   return { plans, others, files: fileHashes([.../* @__PURE__ */ new Set([...Object.values(plans).flat(), ...others])], root) };
 }
 function codeBefore(expFile, exp, named) {
-  const cwd = process.cwd(), planDir = named === void 0 ? "" : path13.dirname(named);
-  const roots = new Map([cwd, projectOfSet(expFile, cwd), ...planDir.endsWith(path13.sep + path13.normalize(PLAN_DIR)) ? [path13.resolve(planDir, "..", "..")] : []].map((r) => [rootFrom(expFile, r), r]));
-  return [...roots].flatMap(([from, root]) => {
+  const cwd = process.cwd();
+  for (const root of /* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])) {
     const c = frameCode(root, exp, named);
-    return c ? [{ root, from, ...c, written: lastWrites(root, Object.keys(c.files)) }] : [];
-  });
+    if (c) return { root, from: rootFrom(expFile, root), ...c, written: lastWrites(root, Object.keys(c.files)) };
+  }
+  return null;
 }
 function measuredCode(before) {
-  return before.map((b) => {
-    const names = Object.keys(b.files), files = fileHashes(names, b.root), written = lastWrites(b.root, names);
-    const changed = names.filter((f) => b.files[f] !== files[f] || b.written[f] !== written[f]);
-    return { root: b.from, plans: b.plans, others: b.others, files, ...changed.length ? { changed } : {} };
-  });
+  const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
+  const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
+  return { root: before.from, plans: before.plans, others: before.others, files, ...changed.length ? { changed } : {} };
 }
-var changedWhileMeasured = (code) => [...new Set(code.flatMap((c) => c.changed ?? []))];
 
 // design-to-code/report-freshness.ts
 var OBJECT_ID_LINE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\s*$/;
@@ -9193,7 +9190,7 @@ ${USAGE}`);
   if (participant?.own) console.error(`run    ${participant.runId} \u2014 this probe's own (no --run): it ends it, done with the files or failed on an exit 3/4`);
   if (participant?.measuringRecorded) console.error(`status ${shellArg(liveStatusFile(statusBase))}`);
   if (gate) console.error(gate.startNote);
-  const before = expectation && f.expected ? codeBefore(f.expected, expectation, f.steps !== void 0 ? path17.resolve(f.steps) : void 0) : [];
+  const before = expectation && f.expected ? codeBefore(f.expected, expectation, f.steps !== void 0 ? path17.resolve(f.steps) : void 0) : null;
   const held = {};
   let timer;
   const runDeadline = Date.now() + maxTime;
@@ -9384,8 +9381,8 @@ ${USAGE}`);
   let visual = { version: 1, ran: false, why: prep.ok ? "not captured" : prep.why };
   let diffPng = null;
   if (prep.ok) ({ visual, diffPng } = finishVisual({ expectation, prep, capture: visualCap, diffPath: diffPath.split(path17.sep).join("/"), captureMs }));
-  const code = measuredCode(before), changed = changedWhileMeasured(code);
-  if (changed.length) notes.push(`the code changed while the screen was being measured: ${changed.join(", ")} \u2014 the page may show either version; --compare will ask for another measurement`);
+  const code = before ? measuredCode(before) : void 0;
+  if (code?.changed) notes.push(`the code changed while the screen was being measured: ${code.changed.join(", ")} \u2014 the page may show either version; --compare asks for another measurement when the plan it uses lists it`);
   const allNotes = [...notes, ...r.notes, ...driveNote !== null ? [driveNote] : []];
   const measuredBase = {
     measuredAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -9405,7 +9402,7 @@ ${USAGE}`);
     ...run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {},
     runId: participant.runId,
     build: { ...run.build, ...gitState(project) },
-    ...code.length ? { code } : {},
+    ...code ? { code } : {},
     ...stepsSource !== null ? { reach: { steps, sha256: stepsSha256(steps), source: stepsSource, url: r.url } } : {},
     page: r.page,
     ...driven ? { interactions: driven } : {},
@@ -9443,7 +9440,7 @@ ${USAGE}`);
   const pg = r.page;
   console.error(`page  scrollWidth ${pg.scrollWidth} at clientWidth ${pg.clientWidth} (overflow-x ${pg.overflowX})${pg.scrollWidth > pg.clientWidth + 1 ? pg.scrollable ? ` \u2014 scrolls sideways (widest: ${pg.offenders.slice(0, 3).map((o) => o.dt ? `data-dt-node="${o.dt}"` : o.path).join(", ") || "?"})` : " \u2014 overflows but clipped" : ""}`);
   for (const ev of driven || []) console.error(`drive ${ev.nodeId} ${ev.trigger ?? ""} \u2192 ${ev.ok === true ? "ok" : "ok:null"} \xB7 ${ev.detail ?? ""}`);
-  console.error(code[0] ? `code  ${Object.keys(code[0].files).length} file(s) of the screen's plan recorded` : "code  no plan describes this frame \u2014 the measured file does not record which code it measured");
+  console.error(code ? `code  ${Object.keys(code.files).length} file(s) of the screen's plan recorded` : "code  no plan describes this frame \u2014 the measured file does not record which code it measured");
   console.error(behaviourLine(behaviour));
   console.error(visualLine(visual));
   for (const n of allNotes) console.error(`note  ${n}`);

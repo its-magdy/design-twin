@@ -219,7 +219,7 @@ const MEASURED_EXTRAS: ReadonlyArray<readonly [key: string, ok: (x: unknown) => 
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) — the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} — read as build: unknown"],
-  ["code", isMeasuredCode, "the measured code [{root, plans, others, files: {path: hash}, changed?: [path]}] — read as no code recorded"],
+  ["code", isMeasuredCode, "the measured code {root, plans, others, files: {path: hash}, changed?: [path]} — read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block

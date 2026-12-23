@@ -7,7 +7,6 @@
 // use — the plans of the expectation's frames, the plan the expectation recorded, and the one the caller names.
 import fs from "node:fs";
 import path from "node:path";
-import { PLAN_DIR } from "../bridge/src/project-layout.ts";
 import { fileHashes, planCodeFiles } from "./content-hash.ts";
 import { isPlanFile, plansFound, readPlan } from "./node-artefacts.ts";
 import { recordedPlanFile } from "./plan-binding.ts";
@@ -18,7 +17,7 @@ import type { MeasuredCode, Plan, VerifyExpectation } from "./types.ts";
 /** Content hashes of files, by project-relative path (null: not on disk). */
 export type CodeHashes = Record<string, string | null>;
 
-/** A code state taken before a measurement: one MeasuredCode's folder (`root`, and `from` as it is recorded), plans and
+/** A code state taken before a measurement: its project folder (`root`, and `from` as it is recorded), plans and
  *  hashes, and when each file last changed — so one edited and put back while the page was measured is seen too (the page
  *  may have shown the edit). */
 export interface CodeBefore { root: string; from: string; plans: Record<string, string[]>; others: string[]; files: CodeHashes; written: Record<string, number> }
@@ -60,24 +59,24 @@ export function frameCode(root: string, exp: Frames, named?: string): Pick<CodeB
   return { plans, others, files: fileHashes([...new Set([...Object.values(plans).flat(), ...others])], root) };
 }
 
-/** frameCode for a measurement about to start, for each folder a --compare of it could run in: this command's own, the
- *  project the expectation belongs to, and the one whose design/plan holds the `named` plan (absolute). Which one it is is
- *  never guessed: --compare reads the entry of its own. Empty: no plan in any of them. */
-export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBefore[] {
-  const cwd = process.cwd(), planDir = named === undefined ? "" : path.dirname(named);
-  const roots = new Map([cwd, projectOfSet(expFile, cwd), ...(planDir.endsWith(path.sep + path.normalize(PLAN_DIR)) ? [path.resolve(planDir, "..", "..")] : [])].map((r) => [rootFrom(expFile, r), r]));
-  return [...roots].flatMap(([from, root]) => { const c = frameCode(root, exp, named); return c ? [{ root, from, ...c, written: lastWrites(root, Object.keys(c.files)) }] : []; });
+/** frameCode for a measurement about to start. Its project folder is the one this command runs in, as --compare's is: which
+ *  folder's page is on the screen is not something the tool can see, so the two are run in the same one and --compare
+ *  refuses any other. Only when this folder has no plan of the screen is it the project the expectation belongs to. `named`:
+ *  absolute. null: no plan in either. */
+export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBefore | null {
+  const cwd = process.cwd();
+  for (const root of new Set([cwd, projectOfSet(expFile, cwd)])) {
+    const c = frameCode(root, exp, named);
+    if (c) return { root, from: rootFrom(expFile, root), ...c, written: lastWrites(root, Object.keys(c.files)) };
+  }
+  return null;
 }
 
 /** The record of a measurement: the files hashed before it, hashed again now, and the ones that changed (or were written)
  *  in between. The list is the one from before — a file the plan gained meanwhile was never seen before the measurement,
  *  so it stays unrecorded. */
-export function measuredCode(before: readonly CodeBefore[]): MeasuredCode[] {
-  return before.map((b) => {
-    const names = Object.keys(b.files), files = fileHashes(names, b.root), written = lastWrites(b.root, names);
-    const changed = names.filter((f) => b.files[f] !== files[f] || b.written[f] !== written[f]);
-    return { root: b.from, plans: b.plans, others: b.others, files, ...(changed.length ? { changed } : {}) };
-  });
+export function measuredCode(before: CodeBefore): MeasuredCode {
+  const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
+  const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
+  return { root: before.from, plans: before.plans, others: before.others, files, ...(changed.length ? { changed } : {}) };
 }
-/** Every file a measurement saw change, in any of its folders. */
-export const changedWhileMeasured = (code: readonly MeasuredCode[]): string[] => [...new Set(code.flatMap((c) => c.changed ?? []))];

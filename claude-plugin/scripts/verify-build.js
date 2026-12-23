@@ -233,7 +233,7 @@ function visibility(roots) {
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
 var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
 var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
-var isMeasuredCode = (x) => Array.isArray(x) && x.every((c) => isJsonObject(c) && typeof c.root === "string" && isCodeHashes(c.files) && isJsonObject(c.plans) && Object.values(c.plans).every(isNames) && isNames(c.others) && (c.changed === void 0 || isNames(c.changed)));
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isNames(x.others) && (x.changed === void 0 || isNames(x.changed));
 var PASSING_VERDICTS = ["pass", "pass-with-deviations"];
 function isPassingVerdict(v) {
   return typeof v === "string" && PASSING_VERDICTS.includes(v);
@@ -534,7 +534,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
-  ["code", isMeasuredCode, "the measured code [{root, plans, others, files: {path: hash}, changed?: [path]}] \u2014 read as no code recorded"],
+  ["code", isMeasuredCode, "the measured code {root, plans, others, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -1455,7 +1455,7 @@ var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
-var isCodeBefore = (x) => isJsonObject(x) && Array.isArray(x.at) && x.at.every((c) => isMeasuredCode([c]) && isJsonObject(c) && typeof c.from === "string" && isJsonObject(c.written) && Object.values(c.written).every((t) => typeof t === "number")) && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
+var isCodeBefore = (x) => isJsonObject(x) && isJsonObject(x.at) && isMeasuredCode(x.at) && typeof x.at.from === "string" && isJsonObject(x.at.written) && Object.values(x.at.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
@@ -3309,14 +3309,14 @@ function reportFreshness(root, o = {}) {
       const { now, listed: listed3, others } = codeOf2(p?.plan ?? null, frames);
       const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, root: rootFrom(m.report, root), ...frames.length ? { frames } : {}, files, gitHead: git.head(root) } } : {};
       if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
-      if (!m.code?.length) {
-        const plan = p?.file ?? others[0]?.file;
-        return { reasons: plan !== void 0 && Object.keys(now).length ? [{ kind: "code-unrecorded", plan }] : [] };
-      }
-      const here = rootFrom(m.expectation, root), was = m.code.find((c) => c.root === here);
+      const was = m.code;
       if (!was) {
-        const project = (c) => path15.relative(canonical2(root), path15.resolve(canonical2(path15.dirname(m.expectation)), c.root)).split(path15.sep).join("/");
-        return { reasons: [{ kind: "code-elsewhere", project: m.code.map(project).join(", ") }] };
+        const plan = [...p ? [p] : [], ...others].find((x) => planCodeFiles(x.plan, root).length)?.file;
+        return { reasons: plan !== void 0 ? [{ kind: "code-unrecorded", plan }] : [] };
+      }
+      if (was.root !== rootFrom(m.expectation, root)) {
+        const project = path15.relative(canonical2(root), path15.resolve(canonical2(path15.dirname(m.expectation)), was.root));
+        return { reasons: [{ kind: "code-elsewhere", project: project.split(path15.sep).join("/") }] };
       }
       const then = p ? was.plans[planKey(root, p.file)] : void 0;
       const scope = then ? [...then, ...was.others] : Object.keys(was.files);

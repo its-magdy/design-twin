@@ -160,13 +160,13 @@ export function codeText(r: CodeReason): string {
   switch (r.kind) {
     case "code-unrecorded": return `the measured file does not record which code it measured (an older probe, no plan listing the screen's files then, or a hand-written file with no \`--status --phase measuring\` before its first capture) — re-measure; ` +
       `if the reason stays, name the plan when measuring: the probe's --steps ${r.plan}, or --plan ${r.plan} on --status for a file written by hand`;
-    case "code-elsewhere": return `the code was measured in another project folder (${r.project}, seen from the one this --compare runs in) — the same path there is another file: run --compare from that folder, or re-measure from this one`;
+    case "code-elsewhere": return `the code was measured in another project folder (${r.project}, seen from the one this --compare runs in) — the same path there is another file, so both run in one folder: run --compare from that one, or re-measure from this one`;
     case "code-differs": return `the code changed since it was measured: ${listed(r.files)} — re-measure (comparing the same measured file again cannot verify it)${missingAdvice(r.files)}` +
       (r.files.some((f) => f.endsWith(" (not recorded when measured)")) ? "; a file not recorded: the plan gained it since, or the measurement was not given this plan (the probe's --steps, --plan on --status)" : "");
     case "code-moved": return `the code changed while the screen was being measured: ${listed(r.files)} — the page may show either version; re-measure once the edits are done`;
   }
 }
-/** The code a measurement recorded (`was`: the entry of this project folder) against the code of the plan --compare uses and
+/** The code a measurement recorded (`was`) against the code of the plan --compare uses and
  *  of the flow's other frames, as it is now (`now`). A file is different when its content is, when it is gone or new, and
  *  when a plan gained it since; one of `scope` (what those plans listed when it was measured) that is in no plan now is
  *  still code the page was measured with. A file `listed` in files[] that is not on disk is one too, whatever the
@@ -195,10 +195,10 @@ export interface ReportFreshness {
   /** what --compare records about the code of the plan it used — the hashes the MEASUREMENT recorded (a file the plan
    *  dropped since included), never the ones on disk now, and git HEAD — with why the two are not the same code (`reasons`,
    *  bindCode: checked with no plan, or no files[], too). No `code` without a plan's files[], or when the measurement
-   *  recorded none for this folder. A static-only file measured no page: it can never pass, and the code recorded is the code
+   *  recorded none, or another folder's. A static-only file measured no page: it can never pass, and the code recorded is the code
    *  on disk. `frames`: the flow's other frames; `expectation` / `report`: the paths of the measurement's and of the report
    *  being written. (The plan's waivers/descopes hash is owner-decisions.ts's, beside it.) */
-  stamp(plan: PlanRef | null, measured: { code?: MeasuredCode[] | undefined; staticOnly?: boolean; frames?: string[]; expectation: string; report: string }): { code?: CodeInputs; reasons: CodeReason[] };
+  stamp(plan: PlanRef | null, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean; frames?: string[]; expectation: string; report: string }): { code?: CodeInputs; reasons: CodeReason[] };
   /** why report `rel` (project-relative; its expectation is `<set>.expected.json` beside it) no longer holds for this plan
    *  and export, in order — [] = fresh */
   judge(rel: string, inputs: ReportInputs, now: { plan: Plan; exportDoc: unknown }): StaleReason[];
@@ -232,14 +232,15 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
       const code = (files: CodeHashes): { code?: CodeInputs } => (p && listedFiles(p.plan).size
         ? { code: { plan: p.file, root: rootFrom(m.report, root), ...(frames.length ? { frames } : {}), files, gitHead: git.head(root) } } : {});
       if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
-      if (!m.code?.length) {
-        const plan = p?.file ?? others[0]?.file;
-        return { reasons: plan !== undefined && Object.keys(now).length ? [{ kind: "code-unrecorded", plan }] : [] };
-      }
-      const here = rootFrom(m.expectation, root), was = m.code.find((c) => c.root === here);
+      const was = m.code;
       if (!was) {
-        const project = (c: MeasuredCode): string => path.relative(canonical(root), path.resolve(canonical(path.dirname(m.expectation)), c.root)).split(path.sep).join("/");
-        return { reasons: [{ kind: "code-elsewhere", project: m.code.map(project).join(", ") }] };
+        // (the plan to name: one that lists code)
+        const plan = [...(p ? [p] : []), ...others].find((x) => planCodeFiles(x.plan, root).length)?.file;
+        return { reasons: plan !== undefined ? [{ kind: "code-unrecorded", plan }] : [] };
+      }
+      if (was.root !== rootFrom(m.expectation, root)) {
+        const project = path.relative(canonical(root), path.resolve(canonical(path.dirname(m.expectation)), was.root));
+        return { reasons: [{ kind: "code-elsewhere", project: project.split(path.sep).join("/") }] };
       }
       // the files the plan used listed then; one the measurement did not know (renamed since, or no plan now): all of them
       const then = p ? was.plans[planKey(root, p.file)] : undefined;

@@ -40,7 +40,7 @@ import crypto from "node:crypto";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bindMeasured, measuredText } from "./report-freshness.ts";
-import { changedWhileMeasured, codeBefore, measuredCode } from "./measured-code.ts";
+import { codeBefore, measuredCode } from "./measured-code.ts";
 import type { CodeBefore } from "./measured-code.ts";
 import { isVerifyExpectation, isVerifyReport } from "./doc-guards.ts";
 import type { JsonObject, MeasuredCode } from "./types.ts";
@@ -128,7 +128,7 @@ export interface StatusWrite {
   measuredSha256?: string;
   evidenceSha256?: string;
   /** the code of the file measuredSha256 names, and its hashes at `measuring` (VerifyStatusV2) */
-  code?: MeasuredCode[];
+  code?: MeasuredCode;
   codeBefore?: NonNullable<VerifyStatusV2["codeBefore"]>;
   /** the sha256 of a measured file this write publishes from a folder other than the run's stage: added to
    *  codeBefore.captures, whatever the phase */
@@ -698,10 +698,10 @@ function checkMeasured(base: string, measFile: string, runId: string, sameRun: V
 /** A measured file no probe wrote: it carries neither the shipped probe's identity nor a run. Its code is the run status's
  *  to record; a probe's file without `code` is an older probe's, and nothing recorded now says what that one measured. */
 export const measuredByHand = (m: { probe?: unknown; runId?: unknown }): boolean => m.probe === undefined && m.runId === undefined;
-/** The code hashes of `base`'s frames now; empty when no plan describes them (or there is no expectation yet). */
-function codeOfSet(base: string, plan: string | undefined): CodeBefore[] {
+/** The code hashes of `base`'s frames now; null when no plan describes them (or there is no expectation yet). */
+function codeOfSet(base: string, plan: string | undefined): CodeBefore | null {
   const file = setFile(base, "expected"), r = readJson(file, isVerifyExpectation);
-  return "doc" in r ? codeBefore(file, r.doc, plan !== undefined ? path.resolve(plan) : undefined) : [];
+  return "doc" in r ? codeBefore(file, r.doc, plan !== undefined ? path.resolve(plan) : undefined) : null;
 }
 /** The code to record with a measured file written by hand (sha `sha`), or undefined: it records its own, a probe wrote it,
  *  or what it measured is not known — the run has no `measuring` hashes (`before`: taken before the first capture; the
@@ -709,7 +709,7 @@ function codeOfSet(base: string, plan: string | undefined): CodeBefore[] {
  *  `measuring`, or is published (now or earlier in the run) from a folder other than the run's stage (`foreign`: its sha). The same file recorded before by a status of the set keeps what was
  *  recorded then, and one already compared with no such status left records nothing: recording an old measurement again
  *  never makes it one of the code on disk now. */
-function codeOfHandMeasured(base: string, measured: JsonObject, sha: string, before: VerifyStatusV2["codeBefore"], foreign: string | undefined): MeasuredCode[] | undefined {
+function codeOfHandMeasured(base: string, measured: JsonObject, sha: string, before: VerifyStatusV2["codeBefore"], foreign: string | undefined): MeasuredCode | undefined {
   if (!measuredByHand(measured) || isMeasuredCode(measured.code)) return undefined;
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const st = readStatusFile(file);
@@ -794,7 +794,7 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
   if (phase === "measuring") {
     const before = codeOfSet(base, f.plan);
     const captures = [base, path.join(stageDirOf(base, runId), S)].flatMap((b) => sha256File(setFile(b, "measured")) ?? []);
-    if (before.length) shas.codeBefore = { at: before, ...(captures.length ? { captures } : {}) };
+    if (before) shas.codeBefore = { at: before, ...(captures.length ? { captures } : {}) };
   }
   if (phase === "done" || phase === "measured") {
     // done (and measured — the recovery the probe prints when its own write was refused) names the exact files
@@ -811,8 +811,7 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
     if (code) shas.code = code;
     if (!code && measuredByHand(checked.doc) && checked.doc.code === undefined && checked.doc.mode !== "static-only")
       console.error("note  which code this file measured is not recorded — --compare will ask for another measurement when a plan lists the screen's code: in a new run, send --phase measuring before the first capture");
-    const changed = changedWhileMeasured(code ?? []);
-    if (changed.length) console.error(`note  the code changed while the screen was being measured: ${changed.join(", ")} — --compare will ask for another measurement`);
+    if (code?.changed) console.error(`note  the code changed while the screen was being measured: ${code.changed.join(", ")} — --compare asks for another measurement when the plan it uses lists it`);
   }
   let prep: PreparedPublish | undefined;
   if (f.publish !== undefined) {

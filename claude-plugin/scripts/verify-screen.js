@@ -358,7 +358,7 @@ function canonical(v) {
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
 var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
 var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
-var isMeasuredCode = (x) => Array.isArray(x) && x.every((c) => isJsonObject(c) && typeof c.root === "string" && isCodeHashes(c.files) && isJsonObject(c.plans) && Object.values(c.plans).every(isNames) && isNames(c.others) && (c.changed === void 0 || isNames(c.changed)));
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isNames(x.others) && (x.changed === void 0 || isNames(x.changed));
 var PASSING_VERDICTS = ["pass", "pass-with-deviations"];
 function isPassingVerdict(v) {
   return typeof v === "string" && PASSING_VERDICTS.includes(v);
@@ -478,7 +478,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
-  ["code", isMeasuredCode, "the measured code [{root, plans, others, files: {path: hash}, changed?: [path]}] \u2014 read as no code recorded"],
+  ["code", isMeasuredCode, "the measured code {root, plans, others, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -1246,7 +1246,7 @@ var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var MEASURED_PHASES = ["measured", "done"];
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
-var isCodeBefore = (x) => isJsonObject(x) && Array.isArray(x.at) && x.at.every((c) => isMeasuredCode([c]) && isJsonObject(c) && typeof c.from === "string" && isJsonObject(c.written) && Object.values(c.written).every((t) => typeof t === "number")) && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
+var isCodeBefore = (x) => isJsonObject(x) && isJsonObject(x.at) && isMeasuredCode(x.at) && typeof x.at.from === "string" && isJsonObject(x.at.written) && Object.values(x.at.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
@@ -3091,21 +3091,18 @@ function frameCode(root, exp, named) {
   return { plans, others, files: fileHashes([.../* @__PURE__ */ new Set([...Object.values(plans).flat(), ...others])], root) };
 }
 function codeBefore(expFile, exp, named) {
-  const cwd = process.cwd(), planDir = named === void 0 ? "" : path14.dirname(named);
-  const roots = new Map([cwd, projectOfSet(expFile, cwd), ...planDir.endsWith(path14.sep + path14.normalize(PLAN_DIR)) ? [path14.resolve(planDir, "..", "..")] : []].map((r) => [rootFrom(expFile, r), r]));
-  return [...roots].flatMap(([from, root]) => {
+  const cwd = process.cwd();
+  for (const root of /* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])) {
     const c = frameCode(root, exp, named);
-    return c ? [{ root, from, ...c, written: lastWrites(root, Object.keys(c.files)) }] : [];
-  });
+    if (c) return { root, from: rootFrom(expFile, root), ...c, written: lastWrites(root, Object.keys(c.files)) };
+  }
+  return null;
 }
 function measuredCode(before) {
-  return before.map((b) => {
-    const names = Object.keys(b.files), files = fileHashes(names, b.root), written = lastWrites(b.root, names);
-    const changed = names.filter((f) => b.files[f] !== files[f] || b.written[f] !== written[f]);
-    return { root: b.from, plans: b.plans, others: b.others, files, ...changed.length ? { changed } : {} };
-  });
+  const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
+  const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
+  return { root: before.from, plans: before.plans, others: before.others, files, ...changed.length ? { changed } : {} };
 }
-var changedWhileMeasured = (code) => [...new Set(code.flatMap((c) => c.changed ?? []))];
 
 // design-to-code/report-freshness.ts
 var OBJECT_ID_LINE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\s*$/;
@@ -3203,7 +3200,7 @@ function codeText(r) {
     case "code-unrecorded":
       return `the measured file does not record which code it measured (an older probe, no plan listing the screen's files then, or a hand-written file with no \`--status --phase measuring\` before its first capture) \u2014 re-measure; if the reason stays, name the plan when measuring: the probe's --steps ${r.plan}, or --plan ${r.plan} on --status for a file written by hand`;
     case "code-elsewhere":
-      return `the code was measured in another project folder (${r.project}, seen from the one this --compare runs in) \u2014 the same path there is another file: run --compare from that folder, or re-measure from this one`;
+      return `the code was measured in another project folder (${r.project}, seen from the one this --compare runs in) \u2014 the same path there is another file, so both run in one folder: run --compare from that one, or re-measure from this one`;
     case "code-differs":
       return `the code changed since it was measured: ${listed(r.files)} \u2014 re-measure (comparing the same measured file again cannot verify it)${missingAdvice(r.files)}` + (r.files.some((f) => f.endsWith(" (not recorded when measured)")) ? "; a file not recorded: the plan gained it since, or the measurement was not given this plan (the probe's --steps, --plan on --status)" : "");
     case "code-moved":
@@ -3245,14 +3242,14 @@ function reportFreshness(root, o = {}) {
       const { now, listed: listed4, others } = codeOf(p?.plan ?? null, frames);
       const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, root: rootFrom(m.report, root), ...frames.length ? { frames } : {}, files, gitHead: git.head(root) } } : {};
       if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
-      if (!m.code?.length) {
-        const plan = p?.file ?? others[0]?.file;
-        return { reasons: plan !== void 0 && Object.keys(now).length ? [{ kind: "code-unrecorded", plan }] : [] };
-      }
-      const here = rootFrom(m.expectation, root), was = m.code.find((c) => c.root === here);
+      const was = m.code;
       if (!was) {
-        const project = (c) => path15.relative(canonical2(root), path15.resolve(canonical2(path15.dirname(m.expectation)), c.root)).split(path15.sep).join("/");
-        return { reasons: [{ kind: "code-elsewhere", project: m.code.map(project).join(", ") }] };
+        const plan = [...p ? [p] : [], ...others].find((x) => planCodeFiles(x.plan, root).length)?.file;
+        return { reasons: plan !== void 0 ? [{ kind: "code-unrecorded", plan }] : [] };
+      }
+      if (was.root !== rootFrom(m.expectation, root)) {
+        const project = path15.relative(canonical2(root), path15.resolve(canonical2(path15.dirname(m.expectation)), was.root));
+        return { reasons: [{ kind: "code-elsewhere", project: project.split(path15.sep).join("/") }] };
       }
       const then = p ? was.plans[planKey(root, p.file)] : void 0;
       const scope = then ? [...then, ...was.others] : Object.keys(was.files);
@@ -4169,7 +4166,7 @@ function checkMeasured(base, measFile, runId, sameRun, prev) {
 var measuredByHand = (m) => m.probe === void 0 && m.runId === void 0;
 function codeOfSet(base, plan) {
   const file = setFile(base, "expected"), r = readJson(file, isVerifyExpectation);
-  return "doc" in r ? codeBefore(file, r.doc, plan !== void 0 ? path18.resolve(plan) : void 0) : [];
+  return "doc" in r ? codeBefore(file, r.doc, plan !== void 0 ? path18.resolve(plan) : void 0) : null;
 }
 function codeOfHandMeasured(base, measured, sha, before, foreign) {
   if (!measuredByHand(measured) || isMeasuredCode(measured.code)) return void 0;
@@ -4255,7 +4252,7 @@ function statusRun(screen, f, usage) {
   if (phase === "measuring") {
     const before = codeOfSet(base, f.plan);
     const captures = [base, path18.join(stageDirOf(base, runId), S)].flatMap((b) => sha256File(setFile(b, "measured")) ?? []);
-    if (before.length) shas.codeBefore = { at: before, ...captures.length ? { captures } : {} };
+    if (before) shas.codeBefore = { at: before, ...captures.length ? { captures } : {} };
   }
   if (phase === "done" || phase === "measured") {
     const staged = phase === "done" ? f.publish !== void 0 ? setFile(path18.join(f.publish, S), "measured") : null : setFile(path18.join(stageDirOf(base, runId), S), "measured");
@@ -4271,8 +4268,7 @@ function statusRun(screen, f, usage) {
     if (code) shas.code = code;
     if (!code && measuredByHand(checked.doc) && checked.doc.code === void 0 && checked.doc.mode !== "static-only")
       console.error("note  which code this file measured is not recorded \u2014 --compare will ask for another measurement when a plan lists the screen's code: in a new run, send --phase measuring before the first capture");
-    const changed = changedWhileMeasured(code ?? []);
-    if (changed.length) console.error(`note  the code changed while the screen was being measured: ${changed.join(", ")} \u2014 --compare will ask for another measurement`);
+    if (code?.changed) console.error(`note  the code changed while the screen was being measured: ${code.changed.join(", ")} \u2014 --compare asks for another measurement when the plan it uses lists it`);
   }
   let prep;
   if (f.publish !== void 0) {

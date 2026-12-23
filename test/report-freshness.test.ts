@@ -28,7 +28,7 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 const HEAD_A = "a".repeat(40), HEAD_B = "b".repeat(40);
 /** the code of `plan` as a measurement taken now records it */
 const at = (root: string): { expectation: string; report: string } => ({ expectation: path.join(root, "design/verify/x.expected.json"), report: path.join(root, "design/verify/x.report.json") });
-const codeNow = (root: string, plan: Plan): { code: MeasuredCode[]; expectation: string; report: string } => ({ ...at(root), code: codeOfFiles(root, planCodeFiles(plan, root)) });
+const codeNow = (root: string, plan: Plan): { code: MeasuredCode; expectation: string; report: string } => ({ ...at(root), code: codeOfFiles(root, planCodeFiles(plan, root)) });
 const fakeGit = (head: string | null): Git => ({ head: () => head, dirty: () => (head === null ? null : false) });
 const kinds = (rs: ReadonlyArray<{ kind: string }>): string[] => rs.map((r) => r.kind);
 
@@ -50,7 +50,7 @@ console.log("stamp — what --compare records about the code and the plan's waiv
   // the measured code against the code on disk (#280): the report carries the hashes of what was MEASURED
   const at1 = codeNow(p.root, plan);
   const PLAN = "design/plan/A__1_1.json";
-  const reasons = (measured: { code?: MeasuredCode[]; staticOnly?: boolean }, pl: Plan = plan): CodeReason[] => fr.stamp({ file: PLAN, plan: pl }, { ...at(p.root), ...measured }).reasons;
+  const reasons = (measured: { code?: MeasuredCode; staticOnly?: boolean }, pl: Plan = plan): CodeReason[] => fr.stamp({ file: PLAN, plan: pl }, { ...at(p.root), ...measured }).reasons;
   const files = (rs: CodeReason[]): string[] => rs.flatMap((r) => ("files" in r ? r.files : []));
   check("[measured code] the code on disk is the code measured: no reason", s.reasons.length === 0);
   p.put("src/A.tsx", "export const A = 2;\n");
@@ -70,14 +70,14 @@ console.log("stamp — what --compare records about the code and the plan's waiv
   const planned: Plan = { ...plan, files: ["src/A.tsx", "src/B.tsx"] }, before = codeNow(p.root, planned);
   p.put("src/B.tsx", "export const B = 1;\n");
   check("[measured code] a listed file written only after measuring: code-differs", same(files(reasons(before, planned)), ["src/B.tsx"]));
-  check("[measured code] changed while measuring, whatever is on disk now: code-moved", same(kinds(reasons({ code: at1.code.map((c) => ({ ...c, changed: ["src/A.tsx"] })) })), ["code-moved"]));
+  check("[measured code] changed while measuring, whatever is on disk now: code-moved", same(kinds(reasons({ code: { ...at1.code, changed: ["src/A.tsx"] } })), ["code-moved"]));
   const none = fr.stamp({ file: PLAN, plan }, { ...at(p.root) });
   check("[measured code] none recorded (an older probe): code-unrecorded, and the report records no code", same(kinds(none.reasons), ["code-unrecorded"]) && none.code === undefined);
   const stat = fr.stamp({ file: PLAN, plan }, { staticOnly: true, ...at(p.root) });
   check("[measured code] a static-only file measured no page: no reason, the code on disk recorded", stat.reasons.length === 0 && stat.code !== undefined);
   check("[measured code] every reason says to re-measure, none to re-run --compare",
     ([{ kind: "code-unrecorded", plan: PLAN }, { kind: "code-differs", files: ["a"] }, { kind: "code-moved", files: ["a"] }] satisfies CodeReason[]).every((r) => /re-measure/.test(codeText(r)) && !/re-run --compare/.test(codeText(r))));
-  check("[measured code] measured in another project folder: code-elsewhere alone, and the report records no code", same(fr.stamp({ file: PLAN, plan }, { ...at1, code: at1.code.map((c) => ({ ...c, root: "../../apps/garden" })) }), { reasons: [{ kind: "code-elsewhere", project: "apps/garden" }] }));
+  check("[measured code] measured in another project folder: code-elsewhere alone, and the report records no code", same(fr.stamp({ file: PLAN, plan }, { ...at1, code: { ...at1.code, root: "../../apps/garden" } }), { reasons: [{ kind: "code-elsewhere", project: "apps/garden" }] }));
   p.done();
 }
 

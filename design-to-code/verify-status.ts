@@ -41,9 +41,9 @@ export interface VerifyStatusV2 {
   evidenceSha256?: string;
   /** the code a measured file written by hand was measured with (measured-code.ts) — of the file measuredSha256 names. The
    *  probe's files carry their own (measured.code) */
-  code?: MeasuredCode[];
+  code?: MeasuredCode;
   /** the hashes of that code at the run's first `measuring`, under `root` (never in the published copy: a local path): what `code` is checked against once the file is recorded */
-  codeBefore?: { at: CodeBefore[]; /** the sha256 of each measured file that is not this run's: there already then, or published from another folder */ captures?: string[] };
+  codeBefore?: { at: CodeBefore; /** the sha256 of each measured file that is not this run's: there already then, or published from another folder */ captures?: string[] };
   /** file names --publish copied into the verify directory */
   published?: string[];
   /** a probe's own run (started without --run): the process that started it and when — so a run its probe left open
@@ -65,8 +65,8 @@ export interface OwnRunStamp extends ProcessStamp { startedAt: string; deadline:
 
 export const isPhase = (x: unknown): x is StatusPhase => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 const optStr = (x: unknown): boolean => x === undefined || typeof x === "string";
-const isCodeBefore = (x: unknown): x is NonNullable<VerifyStatusV2["codeBefore"]> => isJsonObject(x) && Array.isArray(x.at)
-  && x.at.every((c: unknown) => isMeasuredCode([c]) && isJsonObject(c) && typeof c.from === "string" && isJsonObject(c.written) && Object.values(c.written).every((t) => typeof t === "number"))
+const isCodeBefore = (x: unknown): x is NonNullable<VerifyStatusV2["codeBefore"]> => isJsonObject(x) && isJsonObject(x.at) && isMeasuredCode(x.at)
+  && typeof x.at.from === "string" && isJsonObject(x.at.written) && Object.values(x.at.written).every((t) => typeof t === "number")
   && (x.captures === undefined || (Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string")));
 const isOwnRunStamp = (x: unknown): x is OwnRunStamp => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr(x.ns) && typeof x.startedAt === "string"
   && typeof x.deadline === "string";
