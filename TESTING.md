@@ -213,7 +213,8 @@ bun test/bridge-route.test.ts  # expect: all checks pass, exit 0 — the route e
 bun test/bridge-holder.test.ts # expect: all checks pass, exit 0 — who holds the bridge (bridge-holder.ts) for each lifetime
                                  # (one-shot, serve, MCP session), in-process over a fake bridge factory and a fake daemon side:
                                  # one bind for concurrent calls, a daemon preferred, a held port as an error, when a session
-                                 # whose client left may exit, release exactly once
+                                 # whose client left may exit, release exactly once, a rotated or
+                                 # forgotten token (the held bridge closed, the next bind under the saved one or refused)
 bun test/settings.test.ts      # expect: all checks pass, exit 0 — settings.ts: port, token precedence (--token-file, env,
                                  # saved, minted) as values never exits, limits; server-core loads with no side effects
 bun test/read-plan.test.ts     # expect: all checks pass, exit 0 — the read plan (read-plan.ts): each read scope's command,

@@ -22,7 +22,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { ChildProcess } from "node:child_process";
-import { startMcp } from "./children.ts";
+import { dtwin, startMcp } from "./children.ts";
 import { fakePlugin as dialPlugin, HANG, type FakePlugin } from "./fake-plugin.ts";
 import { ok, report } from "./assert.ts";
 import * as daemon from "../bridge/src/daemon.ts";
@@ -335,6 +335,46 @@ void (async () => {
         other.destroy();
         pl.close();
       } else ok("server came up", false);
+    });
+    // The saved token rotated, then forgotten, by the real CLI under a running server: only the saved token of the moment
+    // is let in, a plugin let in with an earlier one is disconnected, and forgetting never brings one back.
+    await section("token rotate / forget under a running server", async () => {
+      const cfg = path.join(BASE, "cfg"), home = path.join(BASE, "rot-home"), tmp = path.join(BASE, "r");
+      for (const d of [cfg, home, tmp]) fs.mkdirSync(d);
+      const file = path.join(cfg, "bridge-token");
+      fs.writeFileSync(file, "first-" + path.basename(BASE) + "\n", { mode: 0o600 });
+      const first = read(file).trim();
+      const set = { DESIGNTWIN_CONFIG_DIR: cfg, FIGMA_BRIDGE_TOKEN: "" };
+      const s = startServer({ env: set, tmp });
+      const cliEnv = { ...process.env, ...set, HOME: home, USERPROFILE: home, APPDATA: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp };
+      const lastPort = () => Number([...s.err().matchAll(/DT_TEST_EPHEMERAL_PORT: 8789 -> (\d+)/g)].at(-1)?.[1] ?? 0);
+      const dial = async (token: string) => {
+        const f = dialPlugin(lastPort(), { token, hello: { instanceId: "fig-r", file: "Sample File", page: "Page A" }, on: { ping: () => ({ pong: true, page: "Page A", file: "Sample File" }) } });
+        let closed: number | null = null;
+        f.ws.on("close", (code: number) => { closed = code; });
+        f.ws.on("error", () => { /* the close says it */ });
+        await f.opened.catch(() => { /* the close says it */ });
+        return { f, closed: () => closed };
+      };
+      const listed = async () => (await s.call("figma_list_clients", {}))?.text.includes("Sample File") === true;
+      if (await up(s) && await initialize(s)) {
+        const a = await dial(first);
+        ok("the saved token connects a plugin", await until(() => /identified/.test(s.err()), 5000) && a.closed() === null && await listed());
+        const rot = await dtwin(["token", "rotate"], { cwd: s.cwd, env: cliEnv, timeoutMs: 30_000 });
+        const second = read(file).trim();
+        ok("`dtwin token rotate` → the plugin let in with the old token is disconnected", rot.status === 0 && second !== first && await until(() => a.closed() !== null, 8000));
+        await s.call("figma_list_clients", {}); // the next tool call takes the bridge again
+        const old = await dial(first), now = await dial(second);
+        ok("…the next tool call's bridge refuses the old token (4401) and lets the new one in",
+          await until(() => old.closed() === 4401, 5000) && await listed() && now.closed() === null);
+        const fgt = await dtwin(["token", "forget"], { cwd: s.cwd, env: cliEnv, timeoutMs: 30_000 });
+        ok("`dtwin token forget` → that plugin is disconnected too", fgt.status === 0 && await until(() => now.closed() !== null, 8000));
+        const r = await s.call("figma_list_clients", {});
+        ok(`…the next tool call is an error naming \`dtwin token rotate\`, no token is minted, and the server stays up (got ${r ? r.text.slice(0, 120) : "no answer"})`,
+          !!r && r.isError && r.text.includes("dtwin token rotate") && !fs.existsSync(file) && s.exit() === null);
+        for (const p of [a, old, now]) { try { p.f.terminate(); } catch { /* gone */ } }
+      } else ok("server came up", false);
+      s.p.stdin?.end();
     });
     await section("empty outDir with FIGMA_EXPORT_DIR outside the project", async () => {
       // `outDir: ""` is not a named outDir: with FIGMA_EXPORT_DIR outside the project, an inline-sized
