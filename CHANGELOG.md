@@ -21,6 +21,11 @@ list of merged PRs.
   `forget`, an MCP server's tool calls say to run `dtwin token rotate`; it never goes back to the deleted token or makes
   a new one by itself. A token set with `FIGMA_BRIDGE_TOKEN` or a token file works as before.
 - A first run that finds a token another process has saved in the meantime uses it, instead of replacing it.
+- The check an SVG drawing passes before Figma imports it is stricter:
+  - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
+    refused. What patterns, masks, clips and markers repeat is limited too.
+  - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
+      and entities XML does not define. The message says what to change.
 
 ### Fixed
 
@@ -50,14 +55,6 @@ list of merged PRs.
   as low instead of high. It stays listed. A bigger difference is rated as before.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
-
-### Security
-
-- The check an SVG drawing passes before Figma imports it is stricter:
-  - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
-    refused. What patterns, masks, clips and markers repeat is limited too.
-  - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
-    and entities XML does not define. The message says what to change.
 
 ## [0.3.1] - 2026-12-22
 
@@ -838,3 +835,5 @@ The first release on npm: `@design-twin/dtwin`, published from CI with provenanc
 [0.1.2]: https://github.com/its-magdy/design-twin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/its-magdy/design-twin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/its-magdy/design-twin/releases/tag/v0.1.0
+
+- The check an SVG drawing passes before Figma 
