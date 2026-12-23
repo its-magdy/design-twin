@@ -11,6 +11,10 @@ list of merged PRs.
 
 ### Security
 
+- Every agent write that changes a main component, or a layer inside one or inside a component set, now waits for your
+  Apply, even with "Review each change first" clear, whichever operation makes the change. The card names the component
+  and how many layers follow, and a dry run reports the same. "Allow edits" is still required for any write. Update the
+  Figma plugin and the CLI together.
 - `dtwin token rotate` and `dtwin token forget` now take effect in what is already running. Plugins connected with the
   earlier token are disconnected, within about 2 seconds when the command cannot reach the bridge itself. An MCP server
   needs no restart: its next tool call uses the token that is saved now. `dtwin serve` stops, so start it again. After

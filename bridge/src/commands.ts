@@ -195,6 +195,14 @@ interface WriteOpRow {
   /** The new value the preview shows, by preview key, and the op field it is read from. `newMode: INHERITED` is
    *  the value itself: the op puts the node back on the mode it inherits. */
   shows: { newFill?: WriteStrField; newText?: WriteStrField; collection?: WriteStrField; newMode?: WriteStrField | typeof INHERITED };
+  /** Can the op change a main component, variable or style that other layers follow (a source edit)? One that does always
+   *  waits for the designer's Apply (review-policy.ts).
+   *    always: its target is one;
+   *    file:   when what it changes is a main component or inside one, or a variable or style the file has: only the file
+   *            knows, so the plugin decides it for the review (review-reads.ts) and for the dry run (writeImpact);
+   *    never:  it cannot, for the reason given beside its row.
+   *  test/harness/forced-review.ts runs every op against its answer. */
+  source: "always" | "file" | "never";
 }
 /** What an op does to the file, as the dry run counts it. */
 export type WriteEffect = "creates" | "overwrites" | "moves" | "deletes";
@@ -202,36 +210,35 @@ export type WriteEffect = "creates" | "overwrites" | "moves" | "deletes";
 export const INHERITED = "inherited";
 // A Record keyed by the union, like COMMAND_SET: an op added to WRITE_OP_NAMES without a row fails to compile.
 export const WRITE_OPS: { readonly [K in WriteOpName]: WriteOpRow } = {
-  createFrame: { effect: "creates", required: [], shows: {} },
-  createText: { effect: "creates", required: ["text"], shows: { newText: "text" } },
-  setFill: { effect: "overwrites", required: ["nodeId", "color"], shows: { newFill: "color" } },
-  setText: { effect: "overwrites", required: ["nodeId", "text"], shows: { newText: "text" } },
-  setVariableMode: { effect: "overwrites", required: ["nodeId", "collection", "mode"], shows: { collection: "collection", newMode: "mode" } },
-  clearVariableMode: { effect: "overwrites", required: ["nodeId", "collection"], shows: { collection: "collection", newMode: INHERITED } },
+  createFrame: { effect: "creates", required: [], shows: {}, source: "file" },
+  createText: { effect: "creates", required: ["text"], shows: { newText: "text" }, source: "file" },
+  setFill: { effect: "overwrites", required: ["nodeId", "color"], shows: { newFill: "color" }, source: "file" },
+  setText: { effect: "overwrites", required: ["nodeId", "text"], shows: { newText: "text" }, source: "file" },
+  setVariableMode: { effect: "overwrites", required: ["nodeId", "collection", "mode"], shows: { collection: "collection", newMode: "mode" }, source: "file" },
+  clearVariableMode: { effect: "overwrites", required: ["nodeId", "collection"], shows: { collection: "collection", newMode: INHERITED }, source: "file" },
   // Prototype (reaction-spec.ts): a layer's interactions, replaced whole; a frame a flow starts from (`name`: the flow's).
-  setReactions: { effect: "overwrites", required: ["nodeId", "reactions"], shows: {} },
-  setFlowStart: { effect: "overwrites", required: ["nodeId", "name"], shows: {} },
-  clearFlowStart: { effect: "overwrites", required: ["nodeId"], shows: {} },
-  createTree: { effect: "creates", required: ["tree"], shows: {} },
-  patch: { effect: "overwrites", required: ["nodeId", "set"], shows: {} },
+  setReactions: { effect: "overwrites", required: ["nodeId", "reactions"], shows: {}, source: "file" },
+  // A flow is an entry in its page's list, which no instance reads: never a source edit.
+  setFlowStart: { effect: "overwrites", required: ["nodeId", "name"], shows: {}, source: "never" },
+  clearFlowStart: { effect: "overwrites", required: ["nodeId"], shows: {}, source: "never" },
+  createTree: { effect: "creates", required: ["tree"], shows: {}, source: "file" },
+  patch: { effect: "overwrites", required: ["nodeId", "set"], shows: {}, source: "file" },
   // A bulk patch by rule (rule-spec.ts): the same `set` on every layer the rule matches within its scope.
-  patchWhere: { effect: "overwrites", required: ["where", "set"], shows: {} },
-  move: { effect: "moves", required: ["nodeId", "parentId"], shows: {} },
-  delete: { effect: "deletes", required: ["nodeId"], shows: {} },
+  // It never matches a layer in a main component or a set (rules.ts), and always waits as a bulk change.
+  patchWhere: { effect: "overwrites", required: ["where", "set"], shows: {}, source: "never" },
+  move: { effect: "moves", required: ["nodeId", "parentId"], shows: {}, source: "file" },
+  delete: { effect: "deletes", required: ["nodeId"], shows: {}, source: "file" },
   // Source edits (source-spec.ts): one change that every user of the variable or style follows.
-  setVariable: { effect: "overwrites", required: ["variable"], shows: {} },
-  setStyle: { effect: "overwrites", required: ["style", "set"], shows: {} },
+  setVariable: { effect: "overwrites", required: ["variable"], shows: {}, source: "always" },
+  setStyle: { effect: "overwrites", required: ["style", "set"], shows: {}, source: "always" },
   // A design system from nothing (create-spec.ts): a table of variables or styles. A name the file has is updated in
   // place, so the dry run asks the plugin which rows it would create and which it would update (writeImpact `plan`).
-  createVariables: { effect: "creates", required: ["collection", "variables"], shows: {} },
-  createStyles: { effect: "creates", required: ["styles"], shows: {} },
+  createVariables: { effect: "creates", required: ["collection", "variables"], shows: {}, source: "file" },
+  createStyles: { effect: "creates", required: ["styles"], shows: {}, source: "file" },
   // A candidate occurrence swapped for an instance of its component (swap-spec.ts): the instance is made where the layer
   // is, and the layer removed — counted as what cannot be put back from here, as a delete is.
-  replaceWithInstance: { effect: "deletes", required: ["nodeId", "component"], shows: {} },
+  replaceWithInstance: { effect: "deletes", required: ["nodeId", "component"], shows: {}, source: "file" },
 };
-/** The ops whose dry run asks the plugin (the `writeImpact` command): the source edits (a variable, a style, a main
- *  component through `patch`), for how much follows, and the create tables, for what they would create or update. */
-export const SOURCE_OPS: readonly WriteOpName[] = ["setVariable", "setStyle", "patch", "createVariables", "createStyles"];
 /** The ops that run before the rest of a batch (they must come first in it): what they make, the ops after can name. */
 export const CREATE_OPS: readonly WriteOpName[] = ["createVariables", "createStyles"];
 
@@ -258,7 +265,7 @@ export interface WritePreviewStep {
   warnings?: string[];
   /** patch / setStyle: one row per field it sets, with the value it gets */
   fields?: Array<PatchRow | { field: StyleField; to: string }>;
-  /** a source edit (setVariable, setStyle, a patch inside a main component), when a plugin answered the dry run: what
+  /** a source edit (WRITE_OPS `source`), when a plugin answered the dry run: what
    *  follows the change (writeImpact). Absent when no plugin was reachable or the op changes no source. */
   affects?: WriteImpactCounts;
   /** a source edit the file refuses as it is now (a library-owned variable, style or component, a name that matches
@@ -822,7 +829,7 @@ export interface SlotsLeft {
   unread?: number;
 }
 /** One op of a writeImpact reply: a source edit's counts, or why the file refuses it. Only the source edits of the
- *  batch get a step (a patch only when it changes a main component or a layer inside one, or is refused for one). */
+ *  batch get `affects` (a layer op only when it changes a main component or a layer inside one). */
 export interface WriteImpactStep {
   index: number;
   op: WriteOpName;

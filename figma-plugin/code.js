@@ -3859,32 +3859,34 @@
   var WRITE_OP_NAMES = ["createFrame", "createText", "setFill", "setText", "setVariableMode", "clearVariableMode", "setReactions", "setFlowStart", "clearFlowStart", "createTree", "patch", "patchWhere", "move", "delete", "setVariable", "setStyle", "createVariables", "createStyles", "replaceWithInstance"];
   var INHERITED = "inherited";
   var WRITE_OPS = {
-    createFrame: { effect: "creates", required: [], shows: {} },
-    createText: { effect: "creates", required: ["text"], shows: { newText: "text" } },
-    setFill: { effect: "overwrites", required: ["nodeId", "color"], shows: { newFill: "color" } },
-    setText: { effect: "overwrites", required: ["nodeId", "text"], shows: { newText: "text" } },
-    setVariableMode: { effect: "overwrites", required: ["nodeId", "collection", "mode"], shows: { collection: "collection", newMode: "mode" } },
-    clearVariableMode: { effect: "overwrites", required: ["nodeId", "collection"], shows: { collection: "collection", newMode: INHERITED } },
+    createFrame: { effect: "creates", required: [], shows: {}, source: "file" },
+    createText: { effect: "creates", required: ["text"], shows: { newText: "text" }, source: "file" },
+    setFill: { effect: "overwrites", required: ["nodeId", "color"], shows: { newFill: "color" }, source: "file" },
+    setText: { effect: "overwrites", required: ["nodeId", "text"], shows: { newText: "text" }, source: "file" },
+    setVariableMode: { effect: "overwrites", required: ["nodeId", "collection", "mode"], shows: { collection: "collection", newMode: "mode" }, source: "file" },
+    clearVariableMode: { effect: "overwrites", required: ["nodeId", "collection"], shows: { collection: "collection", newMode: INHERITED }, source: "file" },
     // Prototype (reaction-spec.ts): a layer's interactions, replaced whole; a frame a flow starts from (`name`: the flow's).
-    setReactions: { effect: "overwrites", required: ["nodeId", "reactions"], shows: {} },
-    setFlowStart: { effect: "overwrites", required: ["nodeId", "name"], shows: {} },
-    clearFlowStart: { effect: "overwrites", required: ["nodeId"], shows: {} },
-    createTree: { effect: "creates", required: ["tree"], shows: {} },
-    patch: { effect: "overwrites", required: ["nodeId", "set"], shows: {} },
+    setReactions: { effect: "overwrites", required: ["nodeId", "reactions"], shows: {}, source: "file" },
+    // A flow is an entry in its page's list, which no instance reads: never a source edit.
+    setFlowStart: { effect: "overwrites", required: ["nodeId", "name"], shows: {}, source: "never" },
+    clearFlowStart: { effect: "overwrites", required: ["nodeId"], shows: {}, source: "never" },
+    createTree: { effect: "creates", required: ["tree"], shows: {}, source: "file" },
+    patch: { effect: "overwrites", required: ["nodeId", "set"], shows: {}, source: "file" },
     // A bulk patch by rule (rule-spec.ts): the same `set` on every layer the rule matches within its scope.
-    patchWhere: { effect: "overwrites", required: ["where", "set"], shows: {} },
-    move: { effect: "moves", required: ["nodeId", "parentId"], shows: {} },
-    delete: { effect: "deletes", required: ["nodeId"], shows: {} },
+    // It never matches a layer in a main component or a set (rules.ts), and always waits as a bulk change.
+    patchWhere: { effect: "overwrites", required: ["where", "set"], shows: {}, source: "never" },
+    move: { effect: "moves", required: ["nodeId", "parentId"], shows: {}, source: "file" },
+    delete: { effect: "deletes", required: ["nodeId"], shows: {}, source: "file" },
     // Source edits (source-spec.ts): one change that every user of the variable or style follows.
-    setVariable: { effect: "overwrites", required: ["variable"], shows: {} },
-    setStyle: { effect: "overwrites", required: ["style", "set"], shows: {} },
+    setVariable: { effect: "overwrites", required: ["variable"], shows: {}, source: "always" },
+    setStyle: { effect: "overwrites", required: ["style", "set"], shows: {}, source: "always" },
     // A design system from nothing (create-spec.ts): a table of variables or styles. A name the file has is updated in
     // place, so the dry run asks the plugin which rows it would create and which it would update (writeImpact `plan`).
-    createVariables: { effect: "creates", required: ["collection", "variables"], shows: {} },
-    createStyles: { effect: "creates", required: ["styles"], shows: {} },
+    createVariables: { effect: "creates", required: ["collection", "variables"], shows: {}, source: "file" },
+    createStyles: { effect: "creates", required: ["styles"], shows: {}, source: "file" },
     // A candidate occurrence swapped for an instance of its component (swap-spec.ts): the instance is made where the layer
     // is, and the layer removed — counted as what cannot be put back from here, as a delete is.
-    replaceWithInstance: { effect: "deletes", required: ["nodeId", "component"], shows: {} }
+    replaceWithInstance: { effect: "deletes", required: ["nodeId", "component"], shows: {}, source: "file" }
   };
   var CREATE_OPS = ["createVariables", "createStyles"];
   function missingWriteFields(op, fields2) {
@@ -7631,6 +7633,7 @@
   }
   var named = (kind, r) => r && r.name ? kind + " '" + r.name + "'" : "A " + kind.toLowerCase();
   var followTail = (r) => r && typeof r.follows === "number" ? r.follows === 1 ? "1 layer follows" : r.follows ? r.follows + " layers follow" : "nothing uses it yet" : void 0;
+  var mainHead = (r, kind = "layer") => "Main component '" + String(r.component) + "'" + (r.name && r.name !== r.component ? ", " + kind + " '" + r.name + "'" : "");
   var createdTail = (r) => (r && r.parent ? "inside '" + r.parent + "'" : "on the current page") + (r && r.component !== void 0 ? " (main component '" + r.component + "'; " + String(followTail(r)) + ")" : "");
   var createTail = (r) => r && r.updates !== void 0 ? "changes " + r.updates + " in place" + (followTail(r) ? "; " + String(followTail(r)) : "") : "new names are created, names the file has are updated";
   function cardLines(ops, reads = []) {
@@ -7660,7 +7663,7 @@
           const fields2 = Object.keys(set).filter((k) => checked.indexOf(k) >= 0);
           if (r && r.component !== void 0) {
             const tail = followTail(r);
-            lines.push({ head: "Main component '" + r.component + "'" + (r.name && r.name !== r.component ? ", layer '" + r.name + "'" : ""), rows: fieldRows(set, fields2, [r]), ...tail ? { tail } : {}, ops: [i] });
+            lines.push({ head: mainHead(r), rows: fieldRows(set, fields2, [r]), ...tail ? { tail } : {}, ops: [i] });
             return;
           }
           group("patch " + JSON.stringify(o.set), i, (g) => {
@@ -7691,7 +7694,7 @@
           if (r && r.component !== void 0) {
             const tail = followTail(r);
             const from = oldText("fill", [r]);
-            lines.push({ head: "Main component '" + r.component + "'" + (r.name && r.name !== r.component ? ", layer '" + r.name + "'" : ""), rows: [{ field: "fill", to: String(o.color), ...from !== void 0 ? { from } : {} }], ...tail ? { tail } : {}, ops: [i] });
+            lines.push({ head: mainHead(r), rows: [{ field: "fill", to: String(o.color), ...from !== void 0 ? { from } : {} }], ...tail ? { tail } : {}, ops: [i] });
             return;
           }
           group("fill " + String(o.color), i, (g) => {
@@ -7704,7 +7707,7 @@
           if (r && r.component !== void 0) {
             const tail = followTail(r);
             const from = oldText("text", [r]);
-            lines.push({ head: "Main component '" + r.component + "'" + (r.name && r.name !== r.component ? ", text '" + r.name + "'" : ""), rows: [{ field: "text", to: valueText("text", o.text || ""), ...from !== void 0 ? { from } : {} }], ...tail ? { tail } : {}, ops: [i] });
+            lines.push({ head: mainHead(r, "text"), rows: [{ field: "text", to: valueText("text", o.text || ""), ...from !== void 0 ? { from } : {} }], ...tail ? { tail } : {}, ops: [i] });
             return;
           }
           group("text " + JSON.stringify(o.text), i, (g) => {
@@ -7716,24 +7719,38 @@
         case "setVariableMode":
         case "clearVariableMode": {
           const to = o.op === "clearVariableMode" ? "inherited" : "'" + String(o.mode) + "'";
+          const row = { field: "'" + String(o.collection) + "' mode", to };
+          if (r && r.component !== void 0) {
+            const tail = followTail(r);
+            lines.push({ head: mainHead(r), rows: [row], ...tail ? { tail } : {}, ops: [i] });
+            return;
+          }
           group("mode " + String(o.collection) + " " + to, i, (g) => {
             g.head = g.ops.length === 1 ? named("Layer", g.reads[0]) : plural2(g.ops.length, "layer");
-            g.rows = [{ field: "'" + String(o.collection) + "' mode", to }];
+            g.rows = [row];
           });
           return;
         }
         case "setReactions": {
           const list = isReactionList(o.reactions) ? o.reactions : [];
-          group("reactions " + JSON.stringify(o.reactions), i, (g) => {
-            g.head = g.ops.length === 1 ? named("Layer", g.reads[0]) : plural2(g.ops.length, "layer");
+          const rowOf = (reads2) => {
             const had = /* @__PURE__ */ new Set();
-            for (const x of g.reads) {
+            for (const x of reads2) {
               const n = x && x.old ? x.old.prototype : void 0;
               had.add(typeof n === "number" ? n ? plural2(n, "interaction") : "none" : "?");
             }
             const from = had.has("?") ? void 0 : had.size === 1 ? [...had][0] : "mixed";
-            const first2 = g.reads[0];
-            g.rows = [{ field: "prototype", to: cut(reactionsText(list, first2 && first2.destinations ? first2.destinations : []), 160), ...from !== void 0 ? { from } : {} }];
+            const first2 = reads2[0];
+            return { field: "prototype", to: cut(reactionsText(list, first2 && first2.destinations ? first2.destinations : []), 160), ...from !== void 0 ? { from } : {} };
+          };
+          if (r && r.component !== void 0) {
+            const tail = followTail(r);
+            lines.push({ head: mainHead(r), rows: [rowOf([r])], ...tail ? { tail } : {}, ops: [i] });
+            return;
+          }
+          group("reactions " + JSON.stringify(o.reactions), i, (g) => {
+            g.head = g.ops.length === 1 ? named("Layer", g.reads[0]) : plural2(g.ops.length, "layer");
+            g.rows = [rowOf(g.reads)];
           });
           return;
         }
@@ -7767,8 +7784,9 @@
           const { summary } = checkTree(o.tree);
           if (r && r.updates !== void 0) {
             const comp = componentRootOf(o.tree);
-            const tail = comp ? followTail(r) : void 0;
-            lines.push({ head: (comp ? "Updates component '" : "Updates '") + r.updates + "' in place", rows: [], ...tail ? { tail } : {}, ops: [i] });
+            const inMain = !comp && r.component !== void 0;
+            const tail = comp || inMain ? followTail(r) : void 0;
+            lines.push({ head: (comp ? "Updates component '" : inMain ? "Main component '" + String(r.component) + "': updates '" : "Updates '") + r.updates + "' in place", rows: [], ...tail ? { tail } : {}, ops: [i] });
             return;
           }
           const c = summary.component;
@@ -7809,10 +7827,11 @@
           const p = r && r.swap;
           const comp = p ? p.component + (p.variant ? " (" + p.variant + ")" : "") : String(o.component);
           const theirs = p && p.existing ? " (" + (p.existing === 1 ? "an existing layer" : plural2(p.existing, "existing layer")) + ")" : "";
+          const follows = r && r.component !== void 0 ? followTail(r) : void 0;
           lines.push({
-            head: "Replaces " + (r && r.name ? "'" + r.name + "'" : "a layer") + theirs + " with an instance of '" + comp + "'",
+            head: (r && r.component !== void 0 ? "Main component '" + r.component + "': replaces " : "Replaces ") + (r && r.name ? "'" + r.name + "'" : "a layer") + theirs + " with an instance of '" + comp + "'",
             rows: [],
-            tail: (p ? swapPlanText(p) + "; " : "") + "the layer cannot be put back from here; only Undo in Figma brings it back",
+            tail: (follows ? follows + "; " : "") + (p ? swapPlanText(p) + "; " : "") + "the layer cannot be put back from here; only Undo in Figma brings it back",
             ops: [i]
           });
           return;
@@ -12622,6 +12641,13 @@
     }
     return null;
   }
+  function mainsAmong(layers) {
+    const all = layers.filter((n) => n.type === "COMPONENT" || n.type === "COMPONENT_SET");
+    return all.filter((n) => !n.parent || n.parent.type !== "COMPONENT_SET" || all.indexOf(n.parent) < 0);
+  }
+  function mainRemovedWith(node) {
+    return componentHolding(node.parent) || mainsAmong(layersTaken(node))[0] || null;
+  }
   function movedComponents(t) {
     const out = [];
     for (const c of [componentHolding(t.node.parent), componentHolding(t.parent)]) if (c && out.indexOf(c) < 0) out.push(c);
@@ -12987,6 +13013,11 @@
     }
     return null;
   }
+  function layerChanged(op) {
+    if (op.op === "createFrame" || op.op === "createText") return op.parentId || void 0;
+    return LAYER_OPS.indexOf(op.op) >= 0 ? op.nodeId || void 0 : void 0;
+  }
+  var LAYER_OPS = ["patch", "setVariableMode", "clearVariableMode", "setReactions", "setFill", "setText"];
   function libraryComponentProblem(node) {
     const c = componentOf(node);
     if (!c || !c.remote) return null;
@@ -13127,7 +13158,7 @@
       const bad = (message) => {
         problems.push({ index, op: op.op, message });
       };
-      if (op.op === "patch" && op.nodeId) {
+      if ((op.op === "patch" || op.op === "setVariableMode" || op.op === "clearVariableMode" || op.op === "setReactions") && op.nodeId) {
         let nd = null;
         try {
           nd = await nodeById(op.nodeId);
@@ -13615,6 +13646,20 @@
     if (vars.length) await variablesImpact(vars, sourceLookups(), /* @__PURE__ */ new Map(), warn, keeps);
     return out;
   }
+  async function mainsTaken(node, deletes, moves, warn) {
+    const mains = mainsAmong(layerNodesDeletedWith(node, moves));
+    const follows = /* @__PURE__ */ new Set();
+    if (!mains.length) return { mains, follows };
+    const gone = /* @__PURE__ */ new Set();
+    for (const d of deletes) for (const id of layersDeletedWith(d.node, moves)) gone.add(id);
+    const found = /* @__PURE__ */ new Set();
+    for (const c of mains) await instancesOf(c, warn, found);
+    for (const id of found) {
+      const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;
+      if (top === void 0 || !gone.has(top)) follows.add(id);
+    }
+    return { mains, follows };
+  }
   function mainComponentOf(node) {
     return componentOf(node);
   }
@@ -13626,15 +13671,29 @@
     const lookups = sourceLookups();
     const steps2 = [];
     const graph = /* @__PURE__ */ new Map();
+    let removed = null;
+    const removals = () => {
+      if (!removed) removed = (async () => {
+        const { deletes, moves } = await resolveStructureOps(ops, (i) => changesBefore(ops, i));
+        for (const [i, o] of ops.entries()) {
+          const n = o.op === "replaceWithInstance" && o.nodeId ? await nodeById(o.nodeId) : null;
+          if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") deletes.set(i, { node: n });
+        }
+        return { deletes, moves };
+      })();
+      return removed;
+    };
     for (const [index, op] of ops.entries()) {
       try {
-        if (op.op === "patch" || op.op === "setFill" || op.op === "setText" || (op.op === "createFrame" || op.op === "createText") && op.parentId) {
+        const at3 = layerChanged(op);
+        if (at3 !== void 0) {
           let nd = null;
-          const at3 = op.op === "createFrame" || op.op === "createText" ? op.parentId : op.nodeId;
           try {
-            nd = at3 ? await nodeById(at3) : null;
-          } catch {
-            nd = null;
+            nd = await nodeById(at3);
+          } catch (e) {
+            warn("the layer ops[" + index + "] changes could not be read (" + errMsg(e) + "), so what follows it is not counted");
+            steps2.push({ index, op: op.op, affects: { instances: 0 } });
+            continue;
           }
           const c = nd ? componentOf(nd) : null;
           if (!nd || !c) continue;
@@ -13642,7 +13701,7 @@
           steps2.push(lib ? { index, op: op.op, problem: lib } : { index, op: op.op, affects: { instances: await instancesOf(c, warn) } });
           continue;
         }
-        if (op.op === "move" || op.op === "delete") {
+        if (op.op === "move" || op.op === "delete" || op.op === "replaceWithInstance") {
           let nd = null, pd = null;
           try {
             nd = op.nodeId ? await nodeById(op.nodeId) : null;
@@ -13651,10 +13710,21 @@
             nd = null;
           }
           if (!nd || nd.type === "PAGE" || nd.type === "DOCUMENT") continue;
+          if (op.op === "replaceWithInstance" && nd.type !== "FRAME" && nd.type !== "GROUP") continue;
           const mains = op.op === "move" ? pd ? movedComponents({ node: nd, parent: pd }) : [] : [componentHolding(nd.parent)].filter((c) => c !== null);
-          if (!mains.length) continue;
           const keep2 = /* @__PURE__ */ new Set();
           for (const c of mains) await instancesOf(c, warn, keep2);
+          let taken = 0;
+          if (op.op !== "move") {
+            const { deletes, moves } = await removals();
+            const target = deletes.get(index);
+            if (target) {
+              const o = await mainsTaken(target.node, deletes.values(), moves, warn);
+              taken = o.mains.length;
+              for (const id of o.follows) keep2.add(id);
+            }
+          }
+          if (!mains.length && !taken) continue;
           steps2.push({ index, op: op.op, affects: { instances: keep2.size } });
           continue;
         }
@@ -13931,7 +14001,21 @@
     for (const b of plan.builds) if (b.replaces) gone(b.replaces);
     return out;
   }
-  async function keyedImpact(ops, own4) {
+  function mainsChangedBy(plan) {
+    const at3 = [
+      ...plan.updates.map((u) => u.ref),
+      ...plan.builds.map((b) => b.parent),
+      ...plan.orders.map((o) => o.parent),
+      ...plan.removals.map((r) => r.removed ? null : r.parent)
+    ];
+    const out = [];
+    for (const n of at3) {
+      const c = n ? mainComponentOf(n) : null;
+      if (c && out.indexOf(c) < 0) out.push(c);
+    }
+    return out;
+  }
+  async function keyedImpact(ops, own4, warn) {
     const steps2 = [];
     for (const [index, op] of ops.entries()) {
       if (op.op !== "createTree" || !isObj12(op.tree)) continue;
@@ -13950,8 +14034,12 @@
         const old = readOld(root, key);
         if (!old) continue;
         const ids = /* @__PURE__ */ new Set();
-        for (const id of changedBy(planUpdate(old, checked.expanded), key)) if (!own4(id)) ids.add(id);
-        steps2.push({ index, op: op.op, changedLayers: ids.size });
+        const plan = planUpdate(old, checked.expanded);
+        for (const id of changedBy(plan, key)) if (!own4(id)) ids.add(id);
+        const mains = comp ? [] : mainsChangedBy(plan);
+        const follows = /* @__PURE__ */ new Set();
+        for (const c of mains) for (const id of await followersOf({ component: c }, warn)) follows.add(id);
+        steps2.push({ index, op: op.op, changedLayers: ids.size, ...mains.length ? { affects: { instances: follows.size } } : {} });
       } catch {
       }
     }
@@ -15853,10 +15941,15 @@
     }
     const swaps = ops.some((o) => o.op === "replaceWithInstance") ? await swapImpact(ops) : [];
     const steps2 = [...sources.steps, ...creates.steps, ...components2, ...binds, ...rules, ...structure, ...swaps].sort((a, b) => a.index - b.index);
-    for (const k of await keyedImpact(ops, createdThisSession)) {
+    const unread = [];
+    for (const k of await keyedImpact(ops, createdThisSession, (m) => {
+      unread.push(m);
+    })) {
       const at3 = steps2.filter((x) => x.index === k.index)[0];
-      if (at3 && k.changedLayers !== void 0) at3.changedLayers = k.changedLayers;
-      else steps2.push(k);
+      if (at3) {
+        if (k.changedLayers !== void 0) at3.changedLayers = k.changedLayers;
+        if (k.affects) at3.affects = k.affects;
+      } else steps2.push(k);
     }
     for (const s of await slotImpact(ops)) {
       const at3 = steps2.filter((x) => x.index === s.index)[0];
@@ -15864,7 +15957,7 @@
       else if (!at3) steps2.push(s);
     }
     steps2.sort((a, b) => a.index - b.index);
-    const warnings = [...sources.warnings || [], ...(creates.warnings || []).filter((m) => !(sources.warnings || []).includes(m))];
+    const warnings = [...sources.warnings || [], ...creates.warnings || [], ...unread].filter((m, i, all) => all.indexOf(m) === i);
     return warnings.length ? { steps: steps2, warnings } : { steps: steps2 };
   }
 
@@ -15978,6 +16071,27 @@
         source = true;
         add(await followersOf(from, warn));
       };
+      let answered = WRITE_OPS[op.op].source === "never";
+      const followMains = async (mains) => {
+        answered = true;
+        if (!mains.length) return;
+        source = true;
+        read.component = mains.map((c) => c.name).join("' and '");
+        for (const c of mains) await follow({ component: c });
+      };
+      const followMainOf = async (n) => {
+        const c = mainComponentOf(n);
+        await followMains(c ? [c] : []);
+      };
+      const followRemoved = async (node) => {
+        const holding2 = componentHolding(node.parent);
+        await followMains(holding2 ? [holding2] : []);
+        answered = false;
+        const o = await mainsTaken(node, t.deletes.values(), t.moves, warn);
+        answered = true;
+        if (o.mains.length) add(o.follows);
+        if (o.mains.length) read.component = [...holding2 ? [holding2] : [], ...o.mains].map((c) => c.name).join("' and '");
+      };
       try {
         switch (op.op) {
           case "patch": {
@@ -15985,6 +16099,7 @@
             if (!p) break;
             read.name = p.node.name;
             ids.push(p.node.id);
+            await followMainOf(p.node);
             const set = p.set;
             const old = {};
             for (const k of Object.keys(set)) {
@@ -15993,11 +16108,6 @@
             }
             read.old = old;
             await patched(i, p.node, set);
-            const main = mainComponentOf(p.node);
-            if (main) {
-              read.component = main.name;
-              await follow({ component: main });
-            }
             break;
           }
           // Every layer the rule matches (Show me selects them, up to SHOW_CAP); the old value of each field, shared by all
@@ -16044,16 +16154,12 @@
             if (!n || n.type === "PAGE" || n.type === "DOCUMENT") break;
             read.name = n.name;
             ids.push(n.id);
+            await followMainOf(n);
             if (op.op === "setText" && n.type === "TEXT") read.old = { text: n.characters };
             if (op.op === "setFill" && "fills" in n) {
               const paints3 = paintsOf2(n.fills);
               const first2 = Array.isArray(paints3) ? paints3[0] : void 0;
               read.old = { fill: first2 && first2.color ? first2.color : Array.isArray(paints3) && !paints3.length ? "none" : "mixed" };
-            }
-            const main = mainComponentOf(n);
-            if (main) {
-              read.component = main.name;
-              await follow({ component: main });
             }
             break;
           }
@@ -16063,6 +16169,7 @@
             if (m) {
               read.name = m.node.name;
               ids.push(m.node.id);
+              await followMainOf(m.node);
             }
             break;
           }
@@ -16075,6 +16182,7 @@
             read.name = p.node.name;
             ids.push(p.node.id);
             if (p.kind === "reactions") {
+              await followMainOf(p.node);
               read.old = { prototype: p.node.reactions.length };
               read.destinations = p.destNames.slice();
             } else read.old = { flow: p.was };
@@ -16116,7 +16224,9 @@
               ids.push(root.id);
               for (const id of changed2) if (id !== root.id) ids.push(id);
               counted = changed2;
+              answered = true;
               if (tt.update.component && (root.type === "COMPONENT" || root.type === "COMPONENT_SET")) await follow({ component: root });
+              else await followMains(mainsChangedBy(tt.update.plan));
               const u = tt.update.plan.updates.filter((x) => x.ref === root)[0];
               if (u && treeAfter(i)) {
                 const box = u.set && u.set.box;
@@ -16133,6 +16243,7 @@
               }
               break;
             }
+            answered = true;
             const copied = tt.clones.get(tt.spec);
             const l = landing(canvas, tt.dest, tt.spec, copied ? copied.source : null);
             read.lands = l.lands;
@@ -16145,13 +16256,10 @@
             if (p && p.type !== "PAGE" && p.type !== "DOCUMENT") {
               read.parent = p.name;
               ids.push(p.id);
-              const main = mainComponentOf(p);
-              if (main) {
-                read.component = main.name;
-                counted = [];
-                await follow({ component: main });
-              }
+              if (mainComponentOf(p)) counted = [];
+              await followMainOf(p);
             }
+            answered = true;
             const into = op.parentId ? p : figma.currentPage;
             if (op.op === "createFrame" && into && treeAfter(i)) {
               await loaded3(into);
@@ -16166,9 +16274,7 @@
               read.name = m.node.name;
               read.parent = m.parent.name;
               ids.push(m.node.id);
-              const mains = movedComponents(m);
-              if (mains.length) read.component = mains.map((c) => c.name).join("' and '");
-              for (const c of mains) await follow({ component: c });
+              await followMains(movedComponents(m));
               if (treeAfter(i)) {
                 await loaded3(m.node);
                 await loaded3(m.parent);
@@ -16188,11 +16294,7 @@
               read.inside = taken.length - 1;
               const theirs = taken.filter((id) => !createdThisSession(id)).length;
               if (theirs) read.existing = theirs;
-              const main = componentHolding(d.node.parent);
-              if (main) {
-                read.component = main.name;
-                await follow({ component: main });
-              }
+              await followRemoved(d.node);
             }
             break;
           }
@@ -16204,6 +16306,7 @@
               read.name = sw.node.name;
               read.swap = sw.plan;
               for (const n of layersTaken(sw.node)) ids.push(n.id);
+              await followRemoved(sw.node);
             }
             break;
           }
@@ -16227,6 +16330,7 @@
         }
       } catch (e) {
         warn("what op " + i + " changes could not all be read (" + errMsg(e) + ")");
+        if (!answered) source = true;
       }
       ops.push({ read, ids, source, ...spot ? { spot } : {}, ...counted ? { counted } : {} });
     }
@@ -18100,6 +18204,11 @@
       const at3 = firstDeleteIndex(structure.deletes);
       const op = at3 === void 0 ? void 0 : list[at3];
       if (at3 !== void 0 && op) return fail(at3, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
+    }
+    if (mode === "submit") for (const [i, t] of structure.deletes) {
+      const op = list[i];
+      const main = mainRemovedWith(t.node);
+      if (op && main) return fail(i, op, new Error("the delete would now change the main component '" + main.name + "' (a layer was moved while the batch ran), so it needs the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
     }
     const firstDelete = [...structure.deletes.keys()][0];
     const firstDeleteOp = firstDelete === void 0 ? void 0 : list[firstDelete];

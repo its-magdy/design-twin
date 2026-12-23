@@ -118,9 +118,11 @@ export const cases: Case[] = [{
     ok(`[ANNOUNCE] an op that failed and put itself back: refused, nothing changed, and why (got ${JSON.stringify(w.notified.slice(t))} for ${JSON.stringify(failed)})`,
       !failed.ok && failed.applied.length === 0 && !failed.restored && /cornerRadius/.test(String(failed.error)) && saidOnce(w, t, p, HEAD + String(failed.error)) && !w.alive().some((n) => n.name === "Trapped"));
 
-    // An op whose node read fails as it runs (nothing landed): the same.
+    // An op whose node read fails as it runs (nothing landed): the same. The review's own read, before it, succeeds (one
+    // that fails makes the batch wait: test/harness/forced-review.ts).
     const realGet = w.figma.getNodeByIdAsync;
-    w.figma.getNodeByIdAsync = async () => { throw new Error("the file went away"); };
+    let reads = 0;
+    w.figma.getNodeByIdAsync = async (id: string) => { if (reads++ < 1) return realGet(id); throw new Error("the file went away"); };
     t = w.notified.length;
     p = w.posted.length;
     const lostPosted = await bridgeWrite(w, "h4", [{ op: "setText", nodeId: "1:2", text: "x" }]);
