@@ -16,6 +16,7 @@
 //   - the manifest's truncation counts and warnings are in the header at every level.
 //
 // Pure: no filesystem, no clock, no bridge. Dependency-free but for the IR types.
+import { unreadableIn } from "./unreadable.ts";
 import type { IrNode, LayoutSpec, Paint, ScreenExport, Strokes, FontSpec, TextRun } from "./doc-types.ts";
 
 export type OutlineLevel = "full" | "layout" | "sections";
@@ -65,7 +66,7 @@ const NODE_FIELDS: Record<keyof IrNode, Shown> = {
   // opt-in reads
   css: "never", pluginData: "never", sharedData: "never", motion: "never",
   // assets
-  asset: "full", assetSkipped: "layout", assetFrom: "full", sourceTransform: "full", geometry: "never", fallback: "full", tableCells: "never",
+  asset: "full", assetSkipped: "layout", unreadable: "layout", propsUnreadable: "layout", assetFrom: "full", sourceTransform: "full", geometry: "never", fallback: "full", tableCells: "never",
   reference: "full", devResources: "never",
   // text
   text: "layout", runs: "full", font: "full", textTokens: "full", href: "full", linkNode: "full", list: "full", indent: "full",
@@ -289,7 +290,7 @@ function header(src: OutlineSource, level: OutlineLevel, opts: OutlineOptions, c
   ];
   if (root?.reference) out.push("Reference image: " + root.reference);
   if (m) {
-    const counted = ([["truncated", m.truncated], ["assetsFailed", m.assetsFailed], ["assetsGeometry", m.assetsGeometry], ["assetsSkipped", m.assetsSkipped],
+    const counted = ([["truncated", m.truncated], ["unreadable", m.unreadable ?? 0], ["assetsFailed", m.assetsFailed], ["assetsGeometry", m.assetsGeometry], ["assetsSkipped", m.assetsSkipped],
       ["assetsSkippedInvisible", m.assetsSkippedInvisible], ["assetsHidden", m.assetsHidden ?? 0], ["hiddenNodes", m.hiddenNodes ?? 0]] as const).filter(([, n]) => n > 0);
     if (counted.length) out.push("Truncation and failures: " + counted.map(([k, n]) => `${k}=${n}`).join(" ") + (m.truncated > 0 ? " (subtrees past the depth limit are cut in the JSON too)" : ""));
     const budget = capWarnings ? Math.floor(opts.limit / 4) : Infinity;
@@ -344,7 +345,8 @@ function sectionsLevel(src: OutlineSource, opts: OutlineOptions): string | null 
   const reserve = 60; // room for the "not listed" line
   for (const n of sections) {
     const t = firstText(n);
-    const line = `#${n.id} [${n.type}] ${JSON.stringify(n.name)} ${sizeOf(n)} nodes=${countNodes(n)}` + (t ? ` text=${JSON.stringify(t.slice(0, LAYOUT_TEXT_CHARS))}` : "");
+    const lost = unreadableIn([n]).layers.length;
+    const line = `#${n.id} [${n.type}] ${JSON.stringify(n.name)} ${sizeOf(n)} nodes=${countNodes(n)}` + (lost ? ` unreadable=${lost}` : "") + (t ? ` text=${JSON.stringify(t.slice(0, LAYOUT_TEXT_CHARS))}` : "");
     if (used + line.length + 1 + reserve > opts.limit) break;
     rows.push(line);
     used += line.length + 1;

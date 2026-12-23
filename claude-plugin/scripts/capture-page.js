@@ -2862,6 +2862,470 @@ function inlineImageProblem(p) {
   return null;
 }
 
+// bridge/src/svg-expand.ts
+var MAX_SVG_REFERENCED = 5e4;
+var CAP = 1e9;
+var FILL = 1;
+var STROKE = 2;
+var START = 3;
+var END = 4;
+var MID = 5;
+var OTHER = 6;
+var CLIP = 7;
+var MASK = 8;
+var OWN = 9;
+var STRIDE = 10;
+var ALL_SLOTS = 1022;
+var adds = (slot) => slot === OTHER || slot === OWN;
+var HIDDEN = /* @__PURE__ */ new Set(["defs", "symbol", "clipPath", "mask", "pattern", "marker", "linearGradient", "radialGradient", "filter"]);
+var FREE = /* @__PURE__ */ new Set(["lineargradient", "radialgradient", "filter"]);
+var NOT_PAINTED = /* @__PURE__ */ new Set(["svg", "g", "defs", "symbol", "clippath", "mask", "pattern", "marker", "lineargradient", "radialgradient", "filter", "stop", "style", "title", "desc", "metadata", "a", "switch"]);
+var holder = () => ({ refs: [], pass: 0, set: 0 });
+var localOf = (name) => name.slice(name.lastIndexOf(":") + 1).toLowerCase();
+function slotOf(prop) {
+  if (prop === "fill") return FILL;
+  if (prop === "stroke") return STROKE;
+  if (prop === "marker-start") return START;
+  if (prop === "marker-end") return END;
+  if (prop === "marker" || prop === "marker-mid") return MID;
+  if (prop === "clip-path") return CLIP;
+  if (/^(-webkit-)?mask(-image)?$/.test(prop)) return MASK;
+  if (/^(filter|-webkit-clip-path|(-webkit-)?mask-.*)$/.test(prop)) return OWN;
+  return OTHER;
+}
+function idsOf(ref2) {
+  const id = ref2.trim();
+  if (id.indexOf("%") < 0) return [id];
+  try {
+    return [id, decodeURIComponent(id).trim()];
+  } catch {
+    return [id];
+  }
+}
+function urlIds(value) {
+  const out = [];
+  const re = /url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))/gi;
+  let m;
+  while ((m = re.exec(value)) !== null) {
+    const t = (m[1] || m[2] || m[3] || "").replace(/^[\s"']+/, "").trim();
+    if (t.charAt(0) === "#") out.push(...idsOf(t.slice(1)));
+  }
+  return out;
+}
+function vertices(prop, value) {
+  const nums = (s) => (s.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || []).length;
+  if (prop === "points") return Math.ceil(nums(value) / 2);
+  const per = { h: 1, v: 1, m: 2, l: 2, t: 2, q: 4, s: 4, c: 6, a: 5 };
+  let n = 0;
+  const re = /([mlhvcsqtaz])([^mlhvcsqtaz]*)/gi;
+  let m;
+  while ((m = re.exec(value)) !== null) n += Math.max(1, Math.ceil(nums(m[2] || "") / (per[(m[1] || "").toLowerCase()] || 1)));
+  return n;
+}
+var PASSES = /\b(?:inherit|unset|revert|revert-layer)\b|var\s*\(/i;
+var PAINT = /^(?:none|currentcolor|transparent|black|white|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|url\(\s*(?:"#[^"]+"|'#[^']+'|#[^"'()\s]+)\s*\))$/i;
+function declare(h, prop, value, sure) {
+  const slot = slotOf(prop);
+  if (PASSES.test(value)) h.pass |= prop === "all" ? ALL_SLOTS : 1 << slot;
+  else if (sure && (slot === FILL || slot === STROKE) && ASCII.test(value) && PAINT.test(value.replace(/!\s*important\s*$/i, "").trim())) h.set |= 1 << slot;
+  if (/url/i.test(value)) for (const id of urlIds(value)) h.refs.push({ slot, id });
+}
+var CSS_SPACE = /[ \t\r\n\f]+/;
+var ASCII = /^[\x00-\x7f]*$/;
+var balanced = (s) => {
+  let depth = 0;
+  for (let k = 0; k < s.length; k++) {
+    const c = s.charAt(k);
+    if (c === "(") depth++;
+    else if (c === ")") {
+      if (--depth < 0) return false;
+    } else if (c === "[" || c === "]") return false;
+  }
+  return depth === 0;
+};
+function readCss(css, inline, on) {
+  let formed = true;
+  let sure = true;
+  let depth = 0;
+  const re = /\/\*[^]*?(?:\*\/|$)|"[^"\n]*(?:["\n]|$)|'[^'\n]*(?:['\n]|$)|url\(\s*[^"')\s][^)]*\)?|[{};]/gi;
+  let buf = "";
+  let from = 0;
+  const flush = () => {
+    const colon = buf.indexOf(":");
+    if (!balanced(buf)) formed = false;
+    if (colon > 0) on.decl(buf.slice(0, colon).trim().toLowerCase(), buf.slice(colon + 1), sure && ASCII.test(buf));
+    buf = "";
+    sure = true;
+  };
+  let m;
+  while ((m = re.exec(css)) !== null) {
+    const t = m[0];
+    buf += css.slice(from, m.index);
+    from = m.index + t.length;
+    if (t === "{") {
+      if (inline || !balanced(buf)) formed = false;
+      on.open(buf, sure);
+      buf = "";
+      sure = true;
+      depth++;
+    } else if (t === "}") {
+      if (--depth < 0) formed = false;
+      flush();
+      on.close();
+    } else if (t === ";") {
+      if (!inline && depth <= 0 && !/^\s*@charset/i.test(buf)) formed = false;
+      flush();
+    } else if (t.startsWith("/*")) {
+      if (sure && /^[ \t\r\n\f]*$/.test(buf)) buf = "";
+      else sure = false;
+    } else {
+      const last = t.charAt(t.length - 1);
+      if (/^url/i.test(t) ? last !== ")" : t.length < 2 || last !== t.charAt(0)) formed = false;
+      buf += t;
+    }
+  }
+  buf += css.slice(from);
+  if (!inline && (depth !== 0 || buf.trim() !== "")) formed = false;
+  flush();
+  return formed;
+}
+var MAX_SELECTOR_TESTS = 2e5;
+var MAX_ANCESTOR_TESTS = 5e5;
+var EXACT = /^(?:(?:[a-z]+|[a-z]*(?:[.#]-?[A-Za-z_][\w-]*)+)[ \t\r\n\f]+)?(?:[a-z]+|[a-z]*(?:[.#]-?[A-Za-z_][\w-]*)+)$/;
+function namesIn(compound) {
+  const own2 = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace(/^\*/, "");
+  const names = own2.match(/[.#][^.#]+/g) || [];
+  const tag = /^[^.#]+/.exec(own2);
+  if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());
+  return names;
+}
+function selectorsOf(prelude) {
+  const out = [];
+  if (/[()[\]&@%"']/.test(prelude)) return [{ names: ["*"], above: [], exact: false }];
+  const list = prelude.split(",").map((s) => s.replace(/^[ \t\r\n\f]+/, "").split(CSS_SPACE).filter((p) => p !== "").join(" "));
+  const exact = list.every((s) => s.length < 1e3 && EXACT.test(s));
+  for (const sel of list) {
+    const parts = sel.split("<!--").join(" ").split("-->").join(" ").trim().split(/([ >+~]+)/);
+    const names = namesIn(parts[parts.length - 1] || "");
+    const above = [];
+    for (let k = 0; k + 2 < parts.length; k += 2) {
+      if (/[+~]/.test(parts[k + 1] || "")) continue;
+      const of = namesIn(parts[k] || "");
+      if (of.length) above.push(of);
+    }
+    out.push({ names: names.length ? names : ["*"], above, exact });
+  }
+  return out;
+}
+function expansionProblem(els, sheets, maxDrawn) {
+  const n = els.length;
+  const locals = els.map((e) => localOf(e.name));
+  const kids = els.map(() => []);
+  const holders = els.map(holder);
+  const hrefs = els.map(() => /* @__PURE__ */ new Set());
+  const ids = /* @__PURE__ */ new Map();
+  let marked = false;
+  let sheetVertices = 0;
+  const keys = /* @__PURE__ */ new Map();
+  const readSheet = ({ css, plain }) => {
+    const top = holders.length;
+    holders.push(holder());
+    const open = [];
+    const made = [[top, "*"]];
+    const unsure = /* @__PURE__ */ new Set([top]);
+    const formed = readCss(css, false, {
+      open: (prelude, sure) => {
+        if (!sure || open.length) unsure.add(holders.length);
+        if (open.length) unsure.add(open[open.length - 1] || 0);
+        if (/^\s*@(?!media|supports|font-face|(?:-webkit-)?keyframes)/i.test(prelude)) plain = false;
+        open.push(holders.length);
+        made.push([holders.length, prelude]);
+        holders.push(holder());
+      },
+      close: () => {
+        open.pop();
+      },
+      decl: (prop, value, sure) => {
+        const h = holders[open.length ? open[open.length - 1] || 0 : top];
+        if (h) declare(h, prop, value, sure);
+        if (prop === "d") sheetVertices = Math.max(sheetVertices, vertices(prop, value));
+      }
+    });
+    for (const [b, prelude] of made) {
+      const h = holders[b];
+      if (!h) continue;
+      const set = plain && formed && !unsure.has(b) ? h.set : 0;
+      if (!h.refs.length && !h.pass && !set) continue;
+      selectorsOf(prelude).forEach(({ names, above, exact }) => {
+        const k = names.join(" ") + "|" + above.map((a) => a.join(" ")).join("|");
+        const e = keys.get(k) || { names, above, blocks: [], pass: 0, set: 0 };
+        if (e.blocks[e.blocks.length - 1] === b) return;
+        e.blocks.push(b);
+        e.pass |= h.pass;
+        if (exact) e.set |= set;
+        keys.set(k, e);
+      });
+    }
+  };
+  for (const css of sheets) readSheet(css);
+  let odd = false;
+  const shapeText = els.map(() => []);
+  for (let i = 0; i < n; i++) {
+    const e = els[i], h = holders[i], links = hrefs[i], shape = shapeText[i];
+    if (!e || !h || !links || !shape) continue;
+    const up = kids[e.parent];
+    if (up) up.push(i);
+    const decl = (prop, value, sure) => {
+      if (prop === "d" || prop === "points") shape.push([prop, value]);
+      else declare(h, prop, value, sure);
+    };
+    for (const [written, value] of e.attrs) {
+      const name = written.toLowerCase();
+      if (name === "id" || name === "xml:id") {
+        const id = value.trim();
+        if (written !== "id" || id !== value) odd = true;
+        const list = ids.get(id);
+        if (!list) ids.set(id, [i]);
+        else if (list[list.length - 1] !== i) list.push(i);
+      } else if (localOf(name) === "href") {
+        if (locals[i] === "a") continue;
+        const target = value.trim().slice(1);
+        if (locals[i] === "use" && !target.trim()) return "holds a `<" + e.name + ">` of the whole drawing (`#`), which draws itself without end (point it at the id of an element that does not hold it)";
+        for (const id of idsOf(target)) links.add(id);
+      } else if (name === "style") {
+        const before = h.set;
+        if (!readCss(value, true, { open: () => {
+        }, close: () => {
+        }, decl }) || written !== name) h.set = before;
+      } else if (name !== "class") decl(name, value, written === name);
+      else if (written !== name || !ASCII.test(value)) odd = true;
+    }
+  }
+  for (const h of holders) if (h.refs.some((r) => r.slot === MID)) marked = true;
+  let mostVertices = 1;
+  const vertexCount = els.map(() => 1);
+  if (marked) {
+    shapeText.forEach((list, i) => {
+      let v = Math.max(1, sheetVertices);
+      for (const [prop, value] of list) v = Math.max(v, vertices(prop, value));
+      vertexCount[i] = v + 1;
+      mostVertices = Math.max(mostVertices, v + 1);
+    });
+  }
+  const matches = els.map(() => []);
+  const keyBase = holders.length * STRIDE;
+  const keyBlocks = [];
+  if (keys.size) {
+    const rulesBy = /* @__PURE__ */ new Map();
+    keys.forEach((k) => {
+      const first = k.names[0] || "*";
+      const list = rulesBy.get(first) || [];
+      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, set: odd ? 0 : k.set, names: k.names, above: k.above });
+      rulesBy.set(first, list);
+      keyBlocks.push(k.blocks);
+    });
+    const namesOf = els.map((e, i) => {
+      const names = /* @__PURE__ */ new Set(["*", locals[i] || ""]);
+      for (const [written, value] of e.attrs) {
+        const name = written.toLowerCase();
+        if (name === "class") for (const c of value.split(CSS_SPACE)) names.add("." + c);
+        else if (name === "id" || name === "xml:id") names.add("#" + value).add("#" + value.trim());
+      }
+      return names;
+    });
+    const testsBy = /* @__PURE__ */ new Map();
+    rulesBy.forEach((list, name) => {
+      testsBy.set(name, list.reduce((sum, r) => sum + r.names.length, 0));
+    });
+    let tests = 0;
+    for (const names of namesOf) names.forEach((name) => {
+      tests += testsBy.get(name) || 0;
+    });
+    if (tests <= MAX_SELECTOR_TESTS) {
+      const under = /* @__PURE__ */ new Map();
+      let left = MAX_ANCESTOR_TESTS;
+      let guessed = false;
+      const hasAbove = (i, compound) => {
+        const k = compound.join(" ");
+        let has = under.get(k);
+        if (!has) {
+          left -= n * compound.length;
+          if (left < 0) {
+            guessed = true;
+            return true;
+          }
+          has = new Uint8Array(n);
+          for (let j = 1; j < n; j++) {
+            const p = (els[j] || { parent: 0 }).parent;
+            const names = namesOf[p];
+            if (has[p] || names && compound.every((x) => names.has(x))) has[j] = 1;
+          }
+          under.set(k, has);
+        }
+        return has[i] === 1;
+      };
+      namesOf.forEach((names, i) => names.forEach((name) => {
+        for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x)) && r.above.every((a) => hasAbove(i, a))) (matches[i] || []).push(r);
+      }));
+      if (guessed) for (const list of matches) for (let k = 0; k < list.length; k++) {
+        const r = list[k];
+        if (r) list[k] = { node: r.node, pass: r.pass, set: 0 };
+      }
+    } else {
+      const merged = /* @__PURE__ */ new Map();
+      const blocksOf = keyBlocks.splice(0);
+      rulesBy.forEach((list, name) => {
+        const blocks = /* @__PURE__ */ new Set();
+        let pass = 0;
+        for (const r of list) {
+          pass |= r.pass;
+          for (const b of blocksOf[(r.node - keyBase) / STRIDE] || []) blocks.add(b);
+        }
+        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, set: 0, names: [name], above: [] });
+        keyBlocks.push(Array.from(blocks));
+      });
+      namesOf.forEach((names, i) => names.forEach((name) => {
+        const r = merged.get(name);
+        if (r) (matches[i] || []).push(r);
+      }));
+    }
+  }
+  const idBase = keyBase + keyBlocks.length * STRIDE;
+  const idAt = /* @__PURE__ */ new Map();
+  const idNames = [];
+  const idHolders = [];
+  ids.forEach((list, name) => {
+    idAt.set(name, idBase + idNames.length * 2);
+    idNames.push(name);
+    idHolders.push(list);
+  });
+  const total = idBase + idNames.length * 2;
+  const cost = new Float64Array(total);
+  const drawn = new Float64Array(total);
+  const state = new Uint8Array(total);
+  const painted = (i) => {
+    const l = locals[i] || "";
+    return !NOT_PAINTED.has(l) && l.slice(0, 2) !== "fe";
+  };
+  const refNodes = (h, slot) => {
+    const out = /* @__PURE__ */ new Set();
+    if (h) {
+      for (const r of h.refs) if (r.slot === slot) {
+        const at2 = idAt.get(r.id);
+        if (at2 !== void 0) out.add(at2 + 1);
+      }
+    }
+    return Array.from(out);
+  };
+  const linkNodes = (i) => {
+    const out = [];
+    (hrefs[i] || /* @__PURE__ */ new Set()).forEach((id) => {
+      const at2 = idAt.get(id);
+      if (at2 !== void 0) out.push(at2);
+    });
+    return out;
+  };
+  const needs = (node) => {
+    if (node >= idBase) {
+      const k = node - idBase;
+      const list = idHolders[k >> 1] || [];
+      return (k & 1 ? list.filter((i2) => !FREE.has(locals[i2] || "")) : list).map((i2) => i2 * STRIDE);
+    }
+    const slot = node % STRIDE;
+    if (node >= keyBase) return (keyBlocks[(node - keyBase - slot) / STRIDE] || []).map((b) => b * STRIDE + slot);
+    const i = (node - slot) / STRIDE;
+    const h = holders[i];
+    if (slot) {
+      const out2 = refNodes(h, slot);
+      if (i >= n || !h) return out2;
+      let pass = h.pass, set = h.set;
+      for (const k of matches[i] || []) {
+        out2.push(k.node + slot);
+        pass |= k.pass;
+        set |= k.set;
+      }
+      const parent = (els[i] || { parent: -1 }).parent;
+      const bit = 1 << slot;
+      if (parent >= 0 && (pass & bit || slot <= OTHER && !(set & bit))) out2.push(parent * STRIDE + slot);
+      return out2;
+    }
+    const out = (kids[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + CLIP, node + MASK, node + OWN);
+    if (painted(i)) for (let s = FILL; s <= OTHER; s++) out.push(node + s);
+    return out;
+  };
+  const finish = (node, deps) => {
+    const at2 = (x) => cost[x] || 0;
+    let c = 0, d = 0;
+    if (node >= idBase) for (const x of deps) {
+      c = Math.max(c, at2(x));
+      d = Math.max(d, drawn[x] || 0);
+    }
+    else if (node >= n * STRIDE || node % STRIDE) {
+      const block = node >= n * STRIDE && node < keyBase;
+      const own2 = block ? deps.length : node < n * STRIDE ? refNodes(holders[(node - node % STRIDE) / STRIDE], node % STRIDE).length : 0;
+      let most = 0;
+      deps.forEach((x, k) => {
+        if (k < own2 || adds(node % STRIDE)) c += at2(x);
+        else most = Math.max(most, at2(x));
+      });
+      c = Math.max(c, most);
+    } else {
+      const i = node / STRIDE;
+      let links = 0;
+      for (const x of linkNodes(i)) {
+        links += at2(x);
+        if (locals[i] === "use") d += drawn[x] || 0;
+      }
+      d += 1;
+      for (const k of kids[i] || []) {
+        c += at2(k * STRIDE);
+        if (!HIDDEN.has((els[k] || { name: "" }).name.split(":").pop() || "")) d += drawn[k * STRIDE] || 0;
+      }
+      c += at2(node + CLIP) + at2(node + MASK) + at2(node + OWN);
+      if (!painted(i)) c += 1 + links;
+      else {
+        const paint2 = 1 + at2(node + FILL) + at2(node + STROKE) + at2(node + OTHER);
+        const ends = at2(node + START) + at2(node + END), mid = at2(node + MID);
+        c += locals[i] === "use" ? (1 + links) * (paint2 + ends + mid * mostVertices) : (1 + links + ends + mid * (vertexCount[i] || 1)) * paint2;
+      }
+    }
+    cost[node] = Math.min(c, CAP);
+    drawn[node] = Math.min(d, CAP);
+    state[node] = 2;
+  };
+  const stack = [{ node: 0, deps: needs(0), next: 0 }];
+  state[0] = 1;
+  while (stack.length) {
+    const top = stack[stack.length - 1];
+    if (!top) break;
+    const dep = top.deps[top.next++];
+    if (dep === void 0) {
+      finish(top.node, top.deps);
+      stack.pop();
+      continue;
+    }
+    if (state[dep] === 2) continue;
+    if (state[dep] === 1) {
+      let id = "";
+      for (let k = stack.length - 1; k >= 0; k--) {
+        const node = (stack[k] || top).node;
+        if (node >= idBase) {
+          id = idNames[node - idBase >> 1] || "";
+          break;
+        }
+        if (node === dep) break;
+      }
+      if (!id && dep >= idBase) id = idNames[dep - idBase >> 1] || "";
+      return "holds a reference cycle: `#" + (id.length > 40 ? id.slice(0, 40) + "\u2026" : id) + "` is drawn inside itself (point the `<use>`, link or `url(#\u2026)` at an element that does not hold it" + (keys.size ? "; if only a style rule makes it look so, put its paint on the elements themselves" : "") + ")";
+    }
+    state[dep] = 1;
+    stack.push({ node: dep, deps: needs(dep), next: 0 });
+  }
+  if ((drawn[0] || 0) > maxDrawn) return "draws more than " + maxDrawn + " elements once every `<use>` is expanded (use fewer copies, or split the drawing)";
+  if ((cost[0] || 0) > MAX_SVG_REFERENCED) return "draws more than " + MAX_SVG_REFERENCED + " elements once every reference is followed (its copies, patterns, masks, clips and markers repeat each other: use fewer, or flatten them)";
+  return null;
+}
+
 // bridge/src/svg-spec.ts
 var MAX_SVG_CHARS = 256 * 1024;
 var MAX_SVG_ELEMENTS = 5e3;
@@ -2884,7 +3348,10 @@ var REFUSED_ELEMENTS = {
   animatemotion: "an animation (Figma draws one still frame)",
   animatetransform: "an animation (Figma draws one still frame)",
   animatecolor: "an animation (Figma draws one still frame)",
-  discard: "an animation element"
+  discard: "an animation element",
+  link: "a link to another file",
+  meta: "a page's metadata (it can load another page)",
+  base: "a base address (it moves every link)"
 };
 function decodeEntities(s) {
   return s.replace(/&(#x[0-9a-f]+|#[0-9]+|lt|gt|amp|quot|apos);?/gi, (m, e) => {
@@ -2898,9 +3365,16 @@ function decodeEntities(s) {
     return isFinite(code) && code > 0 && code <= 1114111 ? String.fromCharCode(code > 65535 ? 65533 : code) : m;
   });
 }
+function entityProblem(raw) {
+  const re = /&([a-z][a-z0-9]*);/gi;
+  let m;
+  while ((m = re.exec(raw)) !== null) if (!/^(lt|gt|amp|quot|apos)$/i.test(m[1] || "")) return "an entity XML does not define (`" + (m[0].length > 40 ? m[0].slice(0, 40) + "\u2026" : m[0]) + "`; write the character itself)";
+  return null;
+}
 function cssProblem(css) {
   if (css.indexOf("\\") >= 0) return "a CSS escape (`\\`) in a style (it can hide a link)";
   if (/@import/i.test(css)) return "a CSS `@import` (it loads another file)";
+  if (/image-set\(|cross-fade\(|\b(image|src)\(\s*["']/i.test(css)) return "a CSS image function (it can load another file)";
   if (/expression\s*\(|-moz-binding|behavior\s*:/i.test(css)) return "a CSS expression or binding (code)";
   return null;
 }
@@ -2909,6 +3383,7 @@ function linkProblem(text) {
   let m;
   while ((m = re.exec(text)) !== null) {
     const target = m[2] || "";
+    if (/^#xpointer\(/i.test(target)) return "a `url(#xpointer\u2026)` (name the element by its id: `url(#id)`)";
     if (target.charAt(0) !== "#") return "a `url(" + (target.length > 40 ? target.slice(0, 40) + "\u2026" : target) + ")` outside the drawing (only `url(#id)` of an element in it)";
   }
   return null;
@@ -2917,11 +3392,17 @@ function attrProblem(name, value) {
   const colon = name.lastIndexOf(":");
   const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
   if (local.indexOf("on") === 0) return "an event handler (`" + name + "`)";
+  if (local === "base" && colon >= 0) return "`" + name + "` (it moves every link of the drawing to another address; remove it)";
+  if (local === "srcset") return "`" + name + "` (it loads another file)";
   if (local === "href" || local === "src") {
     const v = value.trim();
+    if (/^#\s*xpointer\s*\(/i.test(v)) return "`" + name + "` by xpointer (name the element by its id: `#id`)";
     if (v.charAt(0) !== "#") return "`" + name + "` to " + (/^data:/i.test(v) ? "a data: URI" : v.length > 40 ? "'" + v.slice(0, 40) + "\u2026'" : "'" + v + "'") + ", outside the drawing (only `#id` of an element in it)";
   }
   return cssProblem(value) || linkProblem(value);
+}
+function plainSheet(e) {
+  return e !== void 0 && e.name === "style" && e.attrs.every(([k, v]) => k === "xmlns" || k === "id" || k === "type" && (v === "text/css" || v === ""));
 }
 var isSpace = (c) => c === " " || c === "	" || c === "\n" || c === "\r";
 var NAME = /^[A-Za-z_][\w:.-]*/;
@@ -2941,7 +3422,10 @@ function parseSvg(svg) {
   const open = [];
   const root = /* @__PURE__ */ Object.create(null);
   let sawRoot = false;
-  let elements = 0;
+  const els = [];
+  const parents = [];
+  const sheets = [];
+  let foreign = false;
   let style = null;
   let textFrom = i;
   for (; ; ) {
@@ -2949,11 +3433,20 @@ function parseSvg(svg) {
     const text = s.slice(textFrom, lt < 0 ? s.length : lt);
     if (!open.length) {
       for (let k = 0; k < text.length; k++) if (!isSpace(text.charAt(k))) return bad(sawRoot ? "holds text after the root `</svg>`" : "does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
-    } else if (style !== null) style += decodeEntities(text);
+    } else if (style !== null) {
+      const p = entityProblem(text);
+      if (p !== null) return bad("holds " + p + " in a `<style>`");
+      style += decodeEntities(text);
+    }
     if (lt < 0) break;
     if (s.startsWith("<!--", lt)) {
       const end = s.indexOf("-->", lt + 4);
       if (end < 0) return bad("has a comment that is never closed");
+      if (style !== null) {
+        const hidden = s.slice(lt + 4, end);
+        const c = cssProblem(hidden) || linkProblem(hidden);
+        if (c !== null) return bad("holds " + c + " in a comment inside `<style>` (remove the comment)");
+      }
       i = textFrom = end + 3;
       continue;
     }
@@ -2972,10 +3465,12 @@ function parseSvg(svg) {
       if (end < 0) return bad("has a closing tag that is never closed");
       const name2 = s.slice(lt + 2, end).trim();
       const top = open.pop();
+      parents.pop();
       if (top !== name2) return bad("has `</" + name2 + ">` where " + (top === void 0 ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)");
-      if (style !== null && /(^|:)style$/i.test(name2)) {
+      if (style !== null) {
         const c = cssProblem(style) || linkProblem(style);
         if (c !== null) return bad("holds " + c);
+        sheets.push({ css: style, plain: plainSheet(els[els.length - 1]) });
         style = null;
       }
       i = textFrom = end + 1;
@@ -2986,11 +3481,15 @@ function parseSvg(svg) {
     const name = nm[0];
     if (sawRoot && !open.length) return bad("holds content after the root `</svg>`");
     if (!sawRoot && name !== "svg") return bad("does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
+    if (style !== null) return bad("holds `<" + name + ">` inside a `<style>` (a style holds CSS text only: move the element out, or write a `<` of the CSS as `&lt;`)");
     const colon = name.lastIndexOf(":");
     const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
-    if (++elements > MAX_SVG_ELEMENTS) return bad("has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)");
+    if (els.length >= MAX_SVG_ELEMENTS) return bad("has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)");
     const why = Object.prototype.hasOwnProperty.call(REFUSED_ELEMENTS, local) ? REFUSED_ELEMENTS[local] : void 0;
     if (why !== void 0) return bad("holds `<" + name + ">`: " + why);
+    const attrs = [];
+    const parent = parents[parents.length - 1];
+    els.push({ name, parent: parent === void 0 ? -1 : parent, attrs });
     const seen = /* @__PURE__ */ Object.create(null);
     let j = lt + 1 + name.length;
     let closed = false;
@@ -3028,7 +3527,9 @@ function parseSvg(svg) {
       if (seen[attr]) return bad("gives `" + attr + "` twice on `<" + name + ">`");
       seen[attr] = true;
       const value = decodeEntities(raw);
-      const p = attrProblem(attr, value);
+      attrs.push([attr, value]);
+      if (attr === "xmlns" && value !== "http://www.w3.org/2000/svg") foreign = true;
+      const p = entityProblem(raw) || attrProblem(attr, value);
       if (p !== null) return bad("holds " + p + " on `<" + name + ">`");
       if (!sawRoot) Object.defineProperty(root, attr, { value, enumerable: true, writable: true, configurable: true });
       j = endQ + 1;
@@ -3037,12 +3538,15 @@ function parseSvg(svg) {
     sawRoot = true;
     if (!selfClosed) {
       open.push(name);
+      parents.push(els.length - 1);
       if (local === "style") style = "";
     }
     i = textFrom = j;
   }
   if (!sawRoot) return bad("does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
   if (open.length) return bad("has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)");
+  const expanded = expansionProblem(els, foreign ? sheets.map(({ css }) => ({ css, plain: false })) : sheets, MAX_SVG_ELEMENTS);
+  if (expanded !== null) return bad(expanded);
   return { root };
 }
 function svgProblem(svg) {
@@ -3533,6 +4037,8 @@ var NODE_RULES = {
   asset: refuse('a vector drawing goes back as an SVG node, `{type: "SVG", svgFile: "<the asset\'s path>"}`; an image is a fill: `fills: [{type: "image", file}]` (a path on disk) or `{type: "image", hash}` (one already in the file)'),
   assetSkipped: refuse("it is read-only"),
   assetFrom: refuse("it is read-only"),
+  unreadable: refuse("Figma could not read this layer, so it is a stub, not a design; fix it in Figma and read it again"),
+  propsUnreadable: refuse("Figma could not read this instance's properties, so its `props` are missing; fix its component set in Figma and read it again"),
   sourceTransform: refuse("it is read-only"),
   geometry: NOT_YET,
   tableCells: NOT_YET,

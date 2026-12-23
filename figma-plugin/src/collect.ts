@@ -5,7 +5,7 @@ import type {
   IrNode, ScreenExport, Manifest, Measurement as IrMeasurement, DevResource as IrDevResource, Paint as IrPaint,
   PageSettings, PrototypeFlow, LayersDoc, LayersDocLayer, LayersDocIndexRow,
 } from "../../bridge/src/doc-types.ts";
-import { safe, errMsg, exportedAt, nonEmpty, isList, round } from "./util";
+import { safe, errMsg, exportedAt, nonEmpty, isList, readOr, round } from "./util";
 // Figma URLs carry `123-456`, the API wants `123:456`. bridge/src/node-id.ts is "the ONE place that knows
 // what a node id looks like and how it hides in a Figma URL" — esbuild inlines that dependency-free
 // module into the plugin bundle exactly as it does pages-layout.ts, so the plugin uses the SAME parser
@@ -19,10 +19,10 @@ import { ifDefined } from "../../bridge/src/json-util.ts";
 import { NO_NODE_ID, type ListPagesArgs, type NodeSummary } from "../../bridge/src/commands.ts";
 import { deriveTitle, firstText, collectTexts, PLACEHOLDER_TEXT, type TextWalkNode } from "../../bridge/src/pages-layout.ts";
 import { loadAllPages } from "./state";
-import { type Asset, type Run, claimRun, manifestOf } from "./run";
+import { type Asset, type Run, claimRun, manifestOf, run } from "./run";
 import { checkCancelled, enterPage, progress } from "./progress";
 import type { ReadOptName } from "../../bridge/src/read-opts.ts";
-import { serialize } from "./serialize";
+import { MARKED_KINDS, serialize } from "./serialize";
 import { collectReference, devResources, referenceScale } from "./assets";
 import { simplifyFills } from "./paint";
 import { type BuiltDesignSystem, buildDesignSystem } from "./components";
@@ -84,9 +84,23 @@ export interface CollectOpts extends Partial<Record<ReadOptName, boolean>> {
 async function serializeWithRefs(node: SceneNode, underHidden?: boolean): Promise<{ tree: IrNode | null; ref?: string; dev?: IrDevResource[] }> {
   const tree = await serialize(node, 0, undefined, underHidden);
   if (!tree) return { tree: null };
-  const [ref, dev, modes] = await Promise.all([collectReference(node), devResources(node), resolvedModes(node)]);
+  // A root that is only a stub still gets its picture when Figma can render it: the one thing left to look at.
+  const [ref, dev, modes] = await Promise.all([rootRead(tree, "reference image", () => collectReference(node)), rootRead(tree, "dev resources", () => devResources(node)),
+    tree.unreadable === undefined ? rootRead(tree, "effective variable modes (`resolvedModes`)", () => resolvedModes(node)) : undefined]);
+  checkCancelled(); // a cancel during the render above: with this the last root, nothing after it would ask
   if (modes) tree.resolvedModes = modes;
   return { tree, ...ifDefined("ref", ref || undefined), ...ifDefined("dev", dev || undefined) };
+}
+
+// One of a root's side reads: a failure is warned with the root's name and costs that read only, not the pull.
+async function rootRead<T>(tree: IrNode, what: string, read: () => Promise<T | undefined>): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (e) {
+    checkCancelled();
+    run().warnKind(what + " unavailable", tree.name + " (" + tree.id + "): " + errMsg(e));
+    return undefined;
+  }
 }
 
 // Is any ANCESTOR of this root hidden? Walked once per root, up to its page: a frame pulled by id out
@@ -104,10 +118,11 @@ function hiddenAncestor(node: BaseNode): boolean {
 // exports as usual, but none of its graphics is rendered (`assetSkipped:"hidden"`) and Figma may render
 // its reference blank — the root itself carries no flag for an ancestor, so the pull says so.
 async function rootTree(r: Run, node: SceneNode): Promise<IrNode | null> {
-  const self = "visible" in node && node.visible === false;
-  const underHidden = hiddenAncestor(node);
+  // Guarded: a layer Figma will not read is serialize()'s to report, as a stub, never a reason to fail here.
+  const self = readOr(() => "visible" in node && node.visible === false, false);
+  const underHidden = readOr(() => hiddenAncestor(node), false);
   if (self || underHidden) {
-    r.warn("'" + node.name + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") +
+    r.warn("'" + readOr(() => node.name, "(unnamed)") + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") +
       " — its graphics are not exported (assetSkipped:\"hidden\") and its reference image may be blank");
   }
   const { tree, ref, dev } = await serializeWithRefs(node, underHidden);
@@ -131,6 +146,7 @@ async function screenResult(r: Run, title: string, fileBase: string, nodes: IrNo
   // The variable dump runs first: a lookup that first fails there warns into the run, and the manifest is a
   // snapshot of the run's warnings — taken before the dump, it would miss them.
   const variables = await dumpVariables();
+  checkCancelled(); // the last point before the doc is delivered
   const screen: ScreenResult["screen"] = { exportedAt: exportedAt(), screen: title, nodes, manifest: manifestOf(r) };
   const page = origin && origin.page;
   if (page) { screen.page = page.name; screen.pageId = page.id; }
@@ -465,12 +481,16 @@ function resolvePages(wanted: ReadonlyArray<string>, all: ReadonlyArray<PageNode
 const CSS_AUTO_NODE_CAP = 60;
 // Counts only far enough to answer "is this subtree at or under the cap?" — the exact size of a big
 // tree is never wanted, and walking to find it is the cost this gate exists to avoid.
+// A subtree that cannot be counted is not small: the walk itself then meets the layer that throws, and keeps a stub for it.
 function subtreeIsSmall(node: BaseNode): boolean {
+  return readOr(() => countsUpTo(node, CSS_AUTO_NODE_CAP), false);
+}
+function countsUpTo(node: BaseNode, cap: number): boolean {
   let count = 0;
   const stack: BaseNode[] = [node];
   while (stack.length) {
     const n = stack.pop();
-    if (++count > CSS_AUTO_NODE_CAP) return false;
+    if (++count > cap) return false;
     if (n && "children" in n && isList<BaseNode>(n.children)) {
       for (const c of n.children) stack.push(c);
     }
@@ -570,6 +590,11 @@ export async function collectSelection(opts?: CollectOpts): Promise<ScreenResult
   return withAllInstanceChildren(() => collectSelectionTree(opts));
 }
 
+// A read whose every root is a stub has nothing to deliver. It fails naming the layers, so nobody has to bisect pulls.
+function unreadableRoot(nodes: ReadonlyArray<IrNode>): Error {
+  return new Error("Figma could not read " + nodes.map((n) => "'" + n.name + "' (" + n.id + "): " + n.unreadable).join("; ") + " — nothing was exported. Fix the layer in Figma, then pull again.");
+}
+
 async function collectSelectionTree(opts?: CollectOpts): Promise<ScreenResult> {
   const r = claimRun();
   const sel = figma.currentPage.selection;
@@ -583,9 +608,12 @@ async function collectSelectionTree(opts?: CollectOpts): Promise<ScreenResult> {
     const tree = await rootTree(r, nd);
     if (tree) nodes.push(tree);
   }
+  // Nothing of the selection could be read: a failed read, never an export (it would replace a good one on disk).
+  if (nodes.length && nodes.every((n) => n.unreadable !== undefined)) throw unreadableRoot(nodes);
+  const name = nodes[0] ? nodes[0].name : first.name; // off the tree: a layer removed during the walk throws on `name`
   // A selection is always on the current page by construction, so no walk is needed — but the id of
   // the FIRST selected node is what the file is named after, so that is the one recorded.
-  return screenResult(r, sel.length === 1 ? first.name : "selection", first.name, nodes, { page: figma.currentPage, nodeId: first.id });
+  return screenResult(r, sel.length === 1 ? name : "selection", name, nodes, { page: figma.currentPage, nodeId: first.id });
 }
 
 // Walk up to the owning PAGE node (a read by id files its screen, and reads its measurements, under it).
@@ -612,9 +640,11 @@ async function collectNodeTree(rawId: string, opts?: CollectOpts): Promise<Scree
   // closes as a step of its own, so the designer's next Cmd-Z only put the selection back (#194). Nothing
   // below needs the node's page to be current: findNodeById loads it, and screenResult reads measurements
   // from the node's own page.
+  const page = readOr(() => pageOf(node), null); // before the walk: a layer removed during it has no readable parent
   const tree = await rootTree(r, node as SceneNode);
   if (!tree) throw new Error("Node " + nodeId + " is hidden or not exportable.");
-  return screenResult(r, node.name, node.name, [tree], { page: pageOf(node), nodeId });
+  if (tree.unreadable !== undefined) throw unreadableRoot([tree]);
+  return screenResult(r, tree.name, tree.name, [tree], { page, nodeId });
 }
 
 // On-demand visual reference for ONE node — the cheap, single-node twin of the whole-frame reference
@@ -812,6 +842,11 @@ export async function collectDesignSystemOnly(opts?: CollectOpts): Promise<Desig
   return withAllInstanceChildren(() => collectDesignSystemTree(opts));
 }
 
+// A catalog's reply has no manifest, so what its variant walk could not read is said in hygiene, for the reason above.
+function noteUnreadable(r: Run, designSystem: BuiltDesignSystem): void {
+  designSystem.hygiene.push(...r.warningLines().filter((w) => MARKED_KINDS.some((k) => w.indexOf(k) === 0)));
+}
+
 async function collectDesignSystemTree(opts?: CollectOpts): Promise<DesignSystemResult> {
   const r = claimRun({ sourceBytes: false }); // the reply has no `assets`: an image fill keeps its size, its original bytes go unread
   r.useReads(opts);
@@ -820,6 +855,7 @@ async function collectDesignSystemTree(opts?: CollectOpts): Promise<DesignSystem
   // warned "unreadable" and skipped, components.ts), so it must not end here as a delivered doc with
   // every variant missing: the flag is still armed, and this throws it.
   checkCancelled();
+  noteUnreadable(r, designSystem);
   // Only on a file that really consumes library variables: on the file that DEFINES its tokens (no remote
   // variable) the line would call its own complete catalog partial.
   if ((designSystem.variables || []).some((v) => v && v.remote === true) || (designSystem.components || []).some((c) => c && c.remote === true)
@@ -853,6 +889,7 @@ async function collectLibraryTree(opts?: CollectOpts & { asLibrary?: string }): 
   const asLibrary = (opts && opts.asLibrary) || (figma.root && figma.root.name) || "library";
   const designSystem = await buildDesignSystem({ asLibrary });
   checkCancelled(); // the variant-walk backstop — see collectDesignSystemOnly
+  noteUnreadable(r, designSystem);
   // Replaces collectDesignSystemOnly's caveat, which is FALSE here: nothing is limited to what a walk
   // referenced, because nothing in this file is remote.
   designSystem.hygiene = [
@@ -944,8 +981,9 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
     }
     const frames: SceneNode[] = [];
     for (const nd of children) {
-      if (TOP_LEVEL_TYPES.has(nd.type)) frames.push(nd);
-      else if (nd.visible !== false) r.warn("top-level " + nd.type + " '" + nd.name + "' on page '" + page.name + "' not exported (unhandled top-level type)");
+      const type = readOr<string | null>(() => nd.type, null); // null: unreadable, so it goes to the walk, which keeps a stub for it
+      if (type === null || TOP_LEVEL_TYPES.has(type)) frames.push(nd);
+      else if (readOr(() => nd.visible !== false, true)) r.warn("top-level " + type + " '" + readOr(() => nd.name, "(unnamed)") + "' on page '" + page.name + "' not exported (unhandled top-level type)");
     }
     for (const f of frames) {
       // Second safe abort point: between TOP-LEVEL frames. One frame's serializeWithRefs is the unit
@@ -958,8 +996,9 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
         // uniqueness constraint on it — Figma really does allow two pages named "Screens" (resolveOne
         // above refuses an ambiguous name for exactly that reason). Anything keyed on the NAME merges
         // those two distinct pages into one; the id is the stable identity. Name stays for display.
-        layers.push({ name: f.name, id: f.id, page: page.name, pageId: page.id, tree, ...ifDefined("reference", ref), ...ifDefined("devResources", dev) });
-        index.push({ name: f.name, id: f.id, type: f.type, page: page.name, pageId: page.id,
+        // Named from the tree, not read off `f` again: a layer deleted during the walk throws on `name`.
+        layers.push({ name: tree.name, id: tree.id, page: page.name, pageId: page.id, tree, ...ifDefined("reference", ref), ...ifDefined("devResources", dev) });
+        index.push({ name: tree.name, id: tree.id, type: tree.type, page: page.name, pageId: page.id,
           nodes: countNodes(tree), bytes: JSON.stringify(tree).length });
       }
       // Throttled (no `force`): a page of 200 small frames would otherwise post 200 frames the UI

@@ -89,8 +89,8 @@ yours and is never touched. A browser-downloaded export has none.
 
 ## Read the manifest first
 
-Every export doc has a **`manifest`** (`nodes`/`skipped`/`truncated`/`assetsFailed`/`warnings`).
-**Read it before building** — if anything was truncated or an asset failed, tell the user rather than
+Every export doc has a **`manifest`** (`nodes`/`skipped`/`truncated`/`unreadable`/`assetsFailed`/`warnings`).
+**Read it before building** — if anything was truncated or unreadable, or an asset failed, tell the user rather than
 shipping a silently-incomplete screen.
 
 ## `design-system.json` + `design-system/`

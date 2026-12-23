@@ -71,6 +71,7 @@ import { nodeArtefacts } from "./node-artefacts.ts";
 import { overridesFileOf } from "./audit-gate.ts";
 import { OVERRIDE_CAP } from "../bridge/src/instance-overrides.ts";
 import { safe } from "../bridge/src/pages-layout.ts";
+import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 
 
 
@@ -425,6 +426,19 @@ function walkRoots(ac: AuditCtx): void {
     const m: Partial<Manifest> = root.manifest || {};
     if (m.truncated) add("blocker", "export-truncated", `export of '${root.label}' was truncated (${m.truncated} subtree(s) past the depth limit) — the tree is incomplete; re-export a narrower scope before building`, null, { label: root.label });
     if (m.assetsFailed) add("blocker", "assets-failed", `${m.assetsFailed} asset export(s) failed in '${root.label}' — those nodes have no file (look for \`geometry\` fallbacks)`, null, { label: root.label });
+    // From the tree, not the manifest: a page walk's layer files carry none. One blocker per layer, so a decision to build
+    // past one never covers the next; a hidden one is not built, and is only counted in the pull's own warnings.
+    const lost = unreadableIn([root.tree]);
+    for (const l of lost.layers) {
+      if (l.hidden) continue;
+      add("blocker", "export-unreadable", l.cells ? `${l.cells} cell(s) of table '${l.name}' could not be read by Figma (${l.why}) — what they hold is unknown; fix the table in Figma and pull again before building`
+        : `'${l.name}' could not be read by Figma (${l.why}) — its look and everything inside it are missing from the export; fix the layer in Figma and pull again before building`, { type: "", id: l.id, name: l.name }, { label: root.label });
+    }
+    const noProps = lost.props.filter((p) => !p.hidden), firstNoProps = noProps[0];
+    if (firstNoProps) {
+      add("warning", "props-unreadable", `${noProps.length} instance(s) in '${root.label}' have no \`props\` because Figma could not read them (their component set has errors): ${namedLayers(noProps)} — do not take the component's defaults; read the reference image, or fix the set in Figma and pull again`,
+        { type: "INSTANCE", id: firstNoProps.id, name: firstNoProps.name }, { label: root.label }, { nodeIds: noProps.map((p) => p.id) });
+    }
     if (root.tree.devStatus && root.tree.devStatus !== "ready_for_dev" && root.tree.devStatus !== "completed") {
       add("warning", "not-ready-for-dev", `'${root.label}' dev status is '${String(root.tree.devStatus)}' — confirm the design is final before building`, root.tree, { label: root.label, path: root.tree.name });
     }
@@ -482,6 +496,7 @@ function visit(ac: AuditCtx, node: IrNode, w: WalkContext, ctx: WalkCtx): void {
   }
 
   if (node.id) nodesById.set(node.id, node);
+  if (node.unreadable !== undefined) return; // a stub states nothing to check: walkRoots reports it
   // Component usage → state coverage later.
   if (node.mainComponent || node.component) {
     const mc: Partial<MainComponentRef> = node.mainComponent || {};
@@ -1410,9 +1425,9 @@ function toMarkdown(res: AuditReport): string {
 // Everything else with a sensible default is a warning — cross-file ones carry a `confirm` question.
 // What an overrides entry can name its finding by — every per-finding key a finding of one code can vary in.
 const OVERRIDE_KEYS = ["nodeId", "token", "component", "collection", "mode", "category", "state", "screen"] as const;
-const BLOCKER_CODES: readonly BlockerCode[] = ["export-truncated", "assets-failed", "missing-font", "token-name-collision"];
+const BLOCKER_CODES: readonly BlockerCode[] = ["export-truncated", "export-unreadable", "assets-failed", "missing-font", "token-name-collision"];
 // Compile-time: BLOCKER_CODES names every BlockerCode (a code missing here is a type error below).
-const _allBlockerCodes: Record<BlockerCode, true> = { "export-truncated": true, "assets-failed": true, "missing-font": true, "token-name-collision": true };
+const _allBlockerCodes: Record<BlockerCode, true> = { "export-truncated": true, "export-unreadable": true, "assets-failed": true, "missing-font": true, "token-name-collision": true };
 void _allBlockerCodes;
 
 export { audit, toMarkdown, contrastRatio, parseHex, deltaE, controlKind, TOUCH_MIN, BLOCKER_CODES };

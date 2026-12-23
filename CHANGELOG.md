@@ -38,6 +38,15 @@ list of merged PRs.
 
 ### Fixed
 
+- One layer Figma cannot read no longer stops the whole pull. Before, an instance of a component set with errors (two
+  variants with the same values, say) failed the pull with a message that named no layer.
+  - That instance is now exported without its `props`, marked `propsUnreadable`, and a warning gives its name and id.
+  - Any other layer Figma fails on stays in the tree as a stub marked `unreadable`, with a warning. A `--node` pull of
+    that layer alone still fails, now naming it, and leaves the files on disk as they were.
+  - A partial export does not pass as a complete one. The audit blocks on each such layer, the diff lists it as unknown
+    instead of removed, and the verify step stays incomplete until the layer is fixed and pulled again.
+
+  Update the Figma plugin and the CLI together.
 - The verify step raises fewer false alarms:
   - A layer with no tag of its own is no longer measured on an element tagged as another layer just because the words
     match (a redesigned table read against the old one's cells). It is listed as not measured, and the reason names
@@ -51,6 +60,18 @@ list of merged PRs.
   pointing down). It is listed as unverifiable, to check by eye.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
+- The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)
+  as low instead of high. It stays listed. A bigger difference is rated as before.
+- The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
+  or that it failed.
+
+### Security
+
+- The check an SVG drawing passes before Figma imports it is stricter:
+  - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
+    refused. What patterns, masks, clips and markers repeat is limited too.
+  - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
+    and entities XML does not define. The message says what to change.
 
 ## [0.3.1] - 2026-12-22
 

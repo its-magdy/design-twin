@@ -86,6 +86,8 @@ function loaderCases(): void {
   check("not an .svg file: refused, pointing at an image paint", err(load([tree({ svgFile: "icons/photo.png" })])).includes("is not an .svg file"));
   put("icons/bad.svg", '<svg><script>x</script></svg>');
   check("a file the markup check refuses: refused with the reason", err(load([tree({ svgFile: "icons/bad.svg" })])).includes("icons/bad.svg holds `<script>`"));
+  put("icons/loop.svg", '<svg><g id="a"><use href="#a"/></g></svg>');
+  check("a file that draws itself without end: refused with the reason", err(load([tree({ svgFile: "icons/loop.svg" })])).includes("icons/loop.svg holds a reference cycle"));
   put("icons/latin.svg", new Uint8Array([0x3c, 0x73, 0x76, 0x67, 0x3e, 0xff, 0x3c, 0x2f, 0x73, 0x76, 0x67, 0x3e]));
   check("not UTF-8: refused", err(load([tree({ svgFile: "icons/latin.svg" })])).includes("is not UTF-8 text"));
   put("icons/huge.svg", "<svg>" + " ".repeat(MAX_SVG_FILE_BYTES) + "</svg>");

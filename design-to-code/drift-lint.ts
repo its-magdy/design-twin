@@ -16,6 +16,7 @@ import { TYPE_TO_KIND } from "./kinds.ts"; // shared vocab — kept in sync with
 import { snapshotAge, STALE_MS } from "../bridge/src/export-verdict.ts"; // ONE definition of the freshness stamp and its threshold
 import { errMsg } from "../bridge/src/errmsg.ts"; // ONE thrown-value -> message coercion
 import { walkWithHidden } from "./visible-tree.ts";
+import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 import { loadDocFile, loadSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
 import { anyJson } from "../bridge/src/read-json.ts";
 import { isComponentsCatalog } from "./doc-guards.ts";
@@ -299,7 +300,7 @@ function screenCoverage(map: CodeConnectMap | null | undefined, catalog: Compone
 }
 
 /** One screen-coverage warning: the CLI prints `warn   [code] message`, the MCP tool returns it as is. */
-export interface CoverageWarning { code: "catalog-rekeyed" | "screen-coverage"; message: string }
+export interface CoverageWarning { code: "catalog-rekeyed" | "screen-coverage" | "screen-unreadable"; message: string }
 /** What screenCoverageReport is handed: the validated map, the NAMED catalog, the screen docs already read and
  *  guarded, the other catalogs, and the union of them all (the set's precedence order) to look instances up in. */
 interface ScreenCoverageInput {
@@ -318,6 +319,10 @@ function screenCoverageReport(input: ScreenCoverageInput): ScreenCoverageReport 
   const { map, catalogFile, catalog: named, screens, extraCatalogs, union } = input;
   const cov = screenCoverage(map, union, screens.map((r) => r.doc)); // "in the catalog" = in ANY catalog read
   const warnings: CoverageWarning[] = [];
+  for (const s of screens) {
+    const lost = unreadableIn(screenRoots(s.doc)).layers.filter((l) => l.cells === undefined);
+    if (lost.length) warnings.push({ code: "screen-unreadable", message: `${s.file}: Figma could not read ${lost.length} layer(s) (${namedLayers(lost)}) — the components in them are not counted; fix them in Figma and pull again` });
+  }
   if (!cov.distinct) return { coverage: cov, warnings };
   // 0% by key is also exactly what a DUPLICATED design-system file looks like — every key re-minted,
   // every name and prop signature intact. Tell the two cases apart before

@@ -37,6 +37,37 @@ const icon: NodeInput = { type: "VECTOR", id: "2:3", name: "Chevron", box: { w: 
 const pill: NodeInput = { type: "FRAME", id: "2:4", name: "Status Pill", box: { w: 64, h: 24 }, radius: 12, fills: [{ type: "solid", color: "#e8f5e9" }] };
 const exp = buildExpectation([doc([title, card, icon, pill])]);
 
+// ---------------------------------------------------------------- a colour one step off
+console.log("a colour at most 1 step out of 255 off is low, and still listed:");
+{
+  const bound: NodeInput = { type: "FRAME", id: "3:1", name: "Footer", box: { w: 100, h: 40 }, fills: [{ type: "solid", color: "#121319", tokens: { color: "Backgrounds/Main" } }], tokens: { fills: "Backgrounds/Main" },
+    strokes: { colors: ["#e0e0e0"], weight: 1 } };
+  const half: NodeInput = { type: "FRAME", id: "3:2", name: "Scrim", box: { w: 100, h: 40 }, fills: [{ type: "solid", color: "#00000080" }] };
+  const e = buildExpectation([doc([title, bound, half])]);
+  const one = (id: string, styles: Record<string, JsonValue>, field: RegExp, extra?: Partial<MeasuredNode>) => {
+    const r = compare(e, measured([{ nodeId: id, styles: loose(styles), ...extra }]));
+    return { r, d: deltaOn(r, id, field) };
+  };
+  safe("#121319 built as #121318 → one low delta with both values, the token and why", () => {
+    const { r, d } = one("3:1", { backgroundColor: "rgb(18, 19, 24)" }, /^background$/);
+    return d?.severity === "low" && d.expected === "#121319ff" && d.actual === "#121318ff" && d.token === "Backgrounds/Main" && /1 step out of 255/.test(d.note ?? "") && d.cappedFrom === undefined
+      && r.summary.high === 0 && r.summary.low === 1 && !/mismatch|low-confidence/.test(r.reason ?? "");
+  });
+  safe("1 step in every channel at once → low", () => one("3:1", { backgroundColor: "rgb(19, 18, 26)" }, /^background$/).d?.severity === "low");
+  safe("2 steps in one channel → high, with no such note", () => { const { d } = one("3:1", { backgroundColor: "rgb(18, 19, 27)" }, /^background$/); return d?.severity === "high" && d.note === undefined; });
+  safe("1 step of alpha → low; 2 steps → high", () => one("3:2", { backgroundColor: "#00000081" }, /^background$/).d?.severity === "low" && one("3:2", { backgroundColor: "#00000082" }, /^background$/).d?.severity === "high");
+  safe("a transparent build is never one step away", () => one("3:1", { backgroundColor: "rgba(18, 19, 25, 0)" }, /^background$/).d?.severity === "high");
+  safe("a fully transparent design (#00000000) against the faintest colour CSS can draw → high", () => {
+    const clear: NodeInput = { type: "FRAME", id: "3:3", name: "Clear", box: { w: 100, h: 40 }, fills: [{ type: "solid", color: "#00000000" }] };
+    const r = compare(buildExpectation([doc([title, clear])]), measured([{ nodeId: "3:3", styles: loose({ backgroundColor: "rgba(0, 0, 0, 0.004)" }) }]));
+    return deltaOn(r, "3:3", /^background$/)?.severity === "high";
+  });
+  safe("a text colour and a border colour: 1 step low; 2 steps high and medium, as before", () =>
+    one("2:1", { color: "rgb(29, 29, 30)" }, /^color$/).d?.severity === "low" && one("2:1", { color: "rgb(29, 29, 33)" }, /^color$/).d?.severity === "high"
+    && one("3:1", { borderColor: "rgb(224, 224, 225)" }, /^border-color$/).d?.severity === "low" && one("3:1", { borderColor: "rgb(224, 224, 226)" }, /^border-color$/).d?.severity === "medium");
+  safe("the same colour → no delta", () => one("3:1", { backgroundColor: "rgb(18, 19, 25)" }, /^background$/).d === undefined);
+}
+
 // ---------------------------------------------------------------- px strings are numbers
 console.log("a probe's px strings are the numbers they spell:");
 {

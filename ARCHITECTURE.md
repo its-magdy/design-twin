@@ -328,9 +328,12 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   (with `categoryId` and its `category` label, read once per run), export settings, `documentColorProfile`, per-page `layersDoc.pageSettings`
   (backgrounds), and index entries carry `nodes`/`bytes` so a consumer knows a layer file's size before
   opening it.
-- **Diagnostics:** every export doc carries a `manifest` (`nodes`/`skipped`/`truncated`/`assetsFailed`/
-  `warnings[]`), so truncation is never silent; warnings aggregate by kind (one line with up to 10 example
-  refs). The design system carries a `hygiene[]` list (ALL_SCOPES, semantic-holds-raw, broken alias,
+- **Diagnostics:** every export doc carries a `manifest` (`nodes`/`skipped`/`truncated`/`unreadable`/
+  `assetsFailed`/`warnings[]`), so truncation is never silent; warnings aggregate by kind (one line with up to 10 example
+  refs). A layer Figma throws on costs itself, not the pull: a stub marked `unreadable` (Figma's error) stays in the
+  tree, and an instance of a component set with errors keeps everything but its `props` (`propsUnreadable`). A cancel is
+  rethrown, never kept as a stub. Every reader of the tree asks `bridge/src/unreadable.ts`, so a partial export never
+  passes as a whole one: the audit blocks, a diff does not call the layer changed, and verify stays incomplete. The design system carries a `hygiene[]` list (ALL_SCOPES, semantic-holds-raw, broken alias,
   variant explosion above 30, unnamed/duplicate components).
 - **Deliberately not read:** `gradientHandlePositions` (REST-only), a `SET_STATE` action (does not exist),
   `variantGroupProperties` (deprecated for `componentPropertyDefinitions`), `prototypeDevice` (REST-only,
