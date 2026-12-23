@@ -855,7 +855,7 @@ console.log("freshness by content, never by clock:");
   const st = () => planStatus(root).status(readFixture(planFile, isPlan), { planFile });
   const x = vs(["--expect", `${E}/${JR}.json`]);
   // a measurement of the code as it is now (the probe records its hashes: measured.code)
-  const measure = () => fs.writeFileSync(path.join(root, "design/verify/m.json"), JSON.stringify({ measuredAt: "2026-09-23T00:00:00Z", renderer: "test", nodes: [], code: { files: hashFiles(["app/src/layout/Header.tsx"], root) } }));
+  const measure = () => fs.writeFileSync(path.join(root, "design/verify/m.json"), JSON.stringify({ measuredAt: "2026-09-23T00:00:00Z", renderer: "test", nodes: [], code: { root: "../..", files: hashFiles(["app/src/layout/Header.tsx"], root) } }));
   measure();
   vs(["--compare", `design/verify/${JR}.expected.json`, "design/verify/m.json"]);
   const repFile = path.join(root, "design/verify", JR + ".report.json");

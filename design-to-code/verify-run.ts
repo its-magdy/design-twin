@@ -130,6 +130,9 @@ export interface StatusWrite {
   /** the code of the file measuredSha256 names, and its hashes at `measuring` (VerifyStatusV2) */
   code?: MeasuredCode;
   codeBefore?: CodeBefore;
+  /** the sha256 of a measured file this write publishes from a folder other than the run's stage: added to
+   *  codeBefore.captures, whatever the phase */
+  foreignCapture?: string;
   published?: string[];
   /** a probe's own run: who started it (carried forward by that probe's own writes, and by a write that ends the run) */
   ownRun?: OwnRunStamp;
@@ -333,7 +336,8 @@ export function writeStatus(base: string, p: StatusWrite, hooks: StatusWriteHook
     // the code belongs to the measured file it was recorded with: another measured file in the run drops it; the run's FIRST
     // `measuring` hashes stay, so a later one never hides an edit
     const code = w.code ?? (same && (w.measuredSha256 === undefined || w.measuredSha256 === same.measuredSha256) ? same.code : undefined);
-    const codeBefore = same?.codeBefore ?? w.codeBefore;
+    const cb = same?.codeBefore ?? w.codeBefore;
+    const codeBefore = cb && w.foreignCapture !== undefined ? { ...cb, captures: [...new Set([...(cb.captures ?? []), w.foreignCapture])] } : cb;
     const published = w.published !== undefined || (same && same.published) ? [...new Set([...(same && same.published) || [], ...(w.published || [])])].sort() : undefined;
     // a probe's own run stays one only through that probe's own writes (an own writer), or a write that ends it: a writer that
     // continues the run (an orchestrator's --status without --run, a verifier's probe --run) adopts it — no later probe
@@ -702,10 +706,10 @@ function codeOfSet(base: string, plan: string | undefined): CodeBefore | null {
 /** The code to record with a measured file written by hand (sha `sha`), or undefined: it records its own, a probe wrote it,
  *  or what it measured is not known — the run has no `measuring` hashes (`before`: taken before the first capture; the
  *  code now may have been edited since the capture), or the file is not this run's: it was there when the run sent
- *  `measuring`, or is published from a folder other than the run's stage (`foreign`). The same file recorded before by a status of the set keeps what was
+ *  `measuring`, or is published (now or earlier in the run) from a folder other than the run's stage (`foreign`: its sha). The same file recorded before by a status of the set keeps what was
  *  recorded then, and one already compared with no such status left records nothing: recording an old measurement again
  *  never makes it one of the code on disk now. */
-function codeOfHandMeasured(base: string, measured: JsonObject, sha: string, before: CodeBefore | undefined, foreign: boolean): MeasuredCode | undefined {
+function codeOfHandMeasured(base: string, measured: JsonObject, sha: string, before: CodeBefore | undefined, foreign: string | undefined): MeasuredCode | undefined {
   if (!measuredByHand(measured) || isMeasuredCode(measured.code)) return undefined;
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const st = readStatusFile(file);
@@ -713,7 +717,7 @@ function codeOfHandMeasured(base: string, measured: JsonObject, sha: string, bef
   }
   const rep = readJson(setFile(base, "report"), isVerifyReport);
   if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) return undefined;
-  return before && !foreign && !before.captures?.includes(sha) ? measuredCode(before) : undefined;
+  return before && foreign !== sha && !before.captures?.includes(sha) ? measuredCode(before) : undefined;
 }
 
 const RUN_ID = /^[\w.:-]+$/;
@@ -784,7 +788,9 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
     fs.rmSync(probe, { force: true });
   });
 
-  const shas: Pick<StatusWrite, "expectationSha256" | "measuredSha256" | "evidenceSha256" | "code" | "codeBefore"> = {};
+  const shas: Pick<StatusWrite, "expectationSha256" | "measuredSha256" | "evidenceSha256" | "code" | "codeBefore" | "foreignCapture"> = {};
+  const foreign = f.publish !== undefined && canonical(f.publish) !== canonical(stageDirOf(base, runId)) ? sha256File(setFile(path.join(f.publish, S), "measured")) ?? undefined : undefined;
+  if (foreign !== undefined) shas.foreignCapture = foreign;
   if (phase === "measuring") {
     const before = codeOfSet(base, f.plan);
     const captures = [base, path.join(stageDirOf(base, runId), S)].flatMap((b) => sha256File(setFile(b, "measured")) ?? []);
@@ -801,8 +807,7 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
     if ("refused" in checked) { console.error(`refused  ${checked.refused}`); return 1; }
     shas.expectationSha256 = checked.expectationSha256;
     shas.measuredSha256 = checked.measuredSha256;
-    const code = codeOfHandMeasured(base, checked.doc, checked.measuredSha256, sameRun?.codeBefore,
-      measFile === staged && f.publish !== undefined && canonical(f.publish) !== canonical(stageDirOf(base, runId)));
+    const code = codeOfHandMeasured(base, checked.doc, checked.measuredSha256, sameRun?.codeBefore, foreign);
     if (code) shas.code = code;
     if (!code && measuredByHand(checked.doc) && checked.doc.code === undefined && checked.doc.mode !== "static-only")
       console.error("note  which code this file measured is not recorded — --compare will ask for another measurement when a plan lists the screen's code: in a new run, send --phase measuring before the first capture");

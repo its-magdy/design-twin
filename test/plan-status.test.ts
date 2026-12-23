@@ -14,7 +14,7 @@ import { waiversHash } from "../design-to-code/owner-decisions.ts";
 import { reportFreshness } from "../design-to-code/report-freshness.ts";
 import type { Git } from "../design-to-code/report-freshness.ts";
 /** the code of `plan` as a measurement taken now records it */
-const codeNow = (root: string, plan: Plan): { code: MeasuredCode } => ({ code: { files: fileHashes(planCodeFiles(plan, root), root) } });
+const codeNow = (root: string, plan: Plan): { code: MeasuredCode; expectation: string } => ({ expectation: path.join(root, "design/verify/x.expected.json"), code: { root: "../..", files: fileHashes(planCodeFiles(plan, root), root) } });
 import type { ExportHit } from "../design-to-code/verify-locate.ts";
 import type { MeasuredCode, Plan, PlanHookRecord } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";

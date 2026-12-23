@@ -1111,7 +1111,7 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   const expSha = crypto.createHash("sha256").update(fs.readFileSync(path.join(cwd, exp))).digest("hex");
   put("src/A.tsx", "export {}\n");
   put("src/B.tsx", "export {}\n");
-  const meas = put("design/verify/Bins__1_1.measured.json", measured([{ nodeId: "2:1", styles: { fontSize: 20, fontFamily: "Inter", text: "Bins" } }], { expectationSha256: expSha, code: { files: fileHashes(["src/A.tsx", "src/B.tsx"], cwd) } }));
+  const meas = put("design/verify/Bins__1_1.measured.json", measured([{ nodeId: "2:1", styles: { fontSize: 20, fontFamily: "Inter", text: "Bins" } }], { expectationSha256: expSha, code: { root: "../..", files: fileHashes(["src/A.tsx", "src/B.tsx"], cwd) } }));
   const report = path.join(cwd, "design/verify/Bins__1_1.report.json");
   // two plans of node 1:1: one by its nodeId, one by the id its name carries
   put("design/plan/Bins__1_1.json", { files: ["src/A.tsx"] });

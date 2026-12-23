@@ -145,7 +145,7 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   p.put("src/A.tsx", "export {}\n");
   p.put("src/B.tsx", "export {}\n");
   /** the measured file, taken with the code as it is on disk now (the probe's measured.code) */
-  const measureNow = (...files: string[]): string => p.put(mRel, measure({ code: { files: fileHashes(files, p.root) } }));
+  const measureNow = (...files: string[]): string => p.put(mRel, measure({ code: { root: "../..", files: fileHashes(files, p.root) } }));
   const codeOf = (r: CompareRun | null): string => { const c = r?.options.code; return c ? `${c.plan} ${Object.keys(c.files).join(",")}` : "none"; };
   // a plan whose nodeId names another node (its name carries the frame's id: nodeId wins), and a plan that names no node
   p.put(`design/plan/${S}.json`, { nodeId: "9:9", files: ["src/A.tsx"] });
@@ -198,7 +198,7 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   const p = project("design/verify", buildExpectation(docs, { plan: { file: "scratch/mine.json", plan: mine } }));
   const mRel = `design/verify/${S}.measured.json`;
   p.put("src/A.tsx", "export {}\n");
-  p.put(mRel, measure({ code: { files: fileHashes(["src/A.tsx"], p.root) } }));
+  p.put(mRel, measure({ code: { root: "../..", files: fileHashes(["src/A.tsx"], p.root) } }));
   p.put("scratch/mine.json", mine);
   p.put(`design/plan/${S}.json`, { files: ["src/A.tsx"] });
   p.put("design/plan/Crates_bins.json", { nodeId: "1:1", files: ["src/A.tsx"] });

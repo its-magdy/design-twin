@@ -36,8 +36,9 @@ module) before it opens the page and again after it closes it (`measured.code`);
 `--status` does it at `measuring` and at `measured` / `done`. `--compare` is `incomplete` when one of them has other
 content now (or is gone), when the plan gained a file since, when the code changed, or was edited and put back, while the screen was being measured, or
 when no hashes were recorded (an older probe, a plan written after measuring, or a hand-written file whose run never sent
-`measuring`, was there before it, or was published from a folder other than the run's stage). Every one is answered by measuring
-again: another `--compare` of the same measured file cannot pass, though it does once the edit is taken back. The
+`measuring`, was there before it, or was published from a folder other than the run's stage). So is one
+measured in another project folder than `--compare` runs in (an app inside a workspace): run both from the same one. Every
+one is answered by measuring again: another `--compare` of the same measured file cannot pass, though it does once the edit is taken back. The
 report's `inputs.code` is the code that was measured. Not seen: a preview or static build made before the last edit
 (rebuild first; `SAME BUILD SERVED` hints at it), and an edit the dev server had not served yet.
 

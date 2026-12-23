@@ -1666,7 +1666,7 @@ function getOrInit(m, k, init) {
 // design-to-code/types.ts
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
 var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
-var isMeasuredCode = (x) => isJsonObject(x) && isCodeHashes(x.files) && (x.changed === void 0 || Array.isArray(x.changed) && x.changed.every((f) => typeof f === "string"));
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && (x.changed === void 0 || Array.isArray(x.changed) && x.changed.every((f) => typeof f === "string"));
 function isJsonObject(x) {
   return typeof x === "object" && x !== null && !Array.isArray(x);
 }
@@ -2318,7 +2318,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
-  ["code", isMeasuredCode, "the measured code {files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
+  ["code", isMeasuredCode, "the measured code {root, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -6699,7 +6699,7 @@ var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
-var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.written) && Object.values(x.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
+var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && typeof x.from === "string" && isCodeHashes(x.files) && isJsonObject(x.written) && Object.values(x.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
@@ -7112,28 +7112,6 @@ function visualLine(v) {
   return `visual (informational \u2014 never the verdict) ${pctText(v.shiftTolerantPct)}% of pixels differ (${pctText(v.differingPct)}% before ${v.shiftPx}-px shift tolerance) \xB7 ${v.regionsTotal} hot region(s) \xB7 at the reference's ${scaleText(v.reference.scale)} (${v.reference.from}) \xB7 grid ${v.grid}${v.diff !== null ? ` \xB7 ${v.diff}` : ""}`;
 }
 
-// design-to-code/report-freshness.ts
-var OBJECT_ID_LINE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\s*$/;
-var systemGit = {
-  head(cwd) {
-    try {
-      const r = runSync("git", ["rev-parse", "HEAD"], { cwd, timeoutMs: 2e3, expect: OBJECT_ID_LINE });
-      const h = r.status === 0 && r.stdout.trim();
-      return h && OBJECT_ID_LINE.test(h) ? h : null;
-    } catch {
-      return null;
-    }
-  },
-  dirty(cwd) {
-    try {
-      const r = runSync("git", ["status", "--porcelain=v2", "--branch", "--", ".", ":(exclude)design"], { cwd, timeoutMs: 5e3, expect: /^# branch\.oid /m });
-      return r.status === 0 && !r.lost ? r.stdout.split("\n").some((l) => l !== "" && !l.startsWith("#")) : null;
-    } catch {
-      return null;
-    }
-  }
-};
-
 // design-to-code/measured-code.ts
 import fs12 from "node:fs";
 import path13 from "node:path";
@@ -7355,6 +7333,7 @@ function recordedPlanFile(exp) {
 }
 
 // design-to-code/measured-code.ts
+var rootFrom = (expFile, root) => path13.relative(canonical2(path13.dirname(expFile)), canonical2(root)).split(path13.sep).join("/") || ".";
 function lastWrites(root, files) {
   const out = {};
   for (const f of files) try {
@@ -7364,16 +7343,16 @@ function lastWrites(root, files) {
   return out;
 }
 function otherFramePlans(root, exp) {
-  const ids = new Set((exp.frames ?? []).flatMap((f) => f.nodeId && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : []));
+  const ids = new Set((exp.frames ?? []).flatMap((f) => typeof f?.nodeId === "string" && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : []));
   return [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
 }
 function frameCode(root, exp, named) {
-  const plans = [...plansFound(root, exp.frame?.nodeId).hits.map((h) => h.plan), ...otherFramePlans(root, exp)];
-  for (const file of [recordedPlanFile(exp), named]) {
-    if (file === void 0) continue;
-    const p = readPlan(path13.resolve(root, file));
-    if (isPlanFile(p)) plans.push(p.plan);
-  }
+  const read2 = (file) => {
+    const p = file === void 0 ? null : readPlan(path13.resolve(root, file));
+    return p && isPlanFile(p) ? [p.plan] : [];
+  };
+  const hits = plansFound(root, exp.frame?.nodeId).hits.map((h) => h.plan), given = read2(named);
+  const plans = [...hits.length > 1 && given.length ? [] : hits, ...read2(recordedPlanFile(exp)), ...given, ...otherFramePlans(root, exp)];
   return plans.length ? fileHashes([...new Set(plans.flatMap((p) => planCodeFiles(p, root)))], root) : null;
 }
 function codeBefore(expFile, exp, named) {
@@ -7384,7 +7363,7 @@ function codeBefore(expFile, exp, named) {
   const pick = (among) => {
     const found = among.flatMap((root) => {
       const files = frameCode(root, exp, named);
-      return files ? [{ root, files, written: lastWrites(root, Object.keys(files)) }] : [];
+      return files ? [{ root, from: rootFrom(expFile, root), files, written: lastWrites(root, Object.keys(files)) }] : [];
     });
     return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
   };
@@ -7395,8 +7374,30 @@ function codeBefore(expFile, exp, named) {
 function measuredCode(before) {
   const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
   const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
-  return { files, ...changed.length ? { changed } : {} };
+  return { root: before.from, files, ...changed.length ? { changed } : {} };
 }
+
+// design-to-code/report-freshness.ts
+var OBJECT_ID_LINE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\s*$/;
+var systemGit = {
+  head(cwd) {
+    try {
+      const r = runSync("git", ["rev-parse", "HEAD"], { cwd, timeoutMs: 2e3, expect: OBJECT_ID_LINE });
+      const h = r.status === 0 && r.stdout.trim();
+      return h && OBJECT_ID_LINE.test(h) ? h : null;
+    } catch {
+      return null;
+    }
+  },
+  dirty(cwd) {
+    try {
+      const r = runSync("git", ["status", "--porcelain=v2", "--branch", "--", ".", ":(exclude)design"], { cwd, timeoutMs: 5e3, expect: /^# branch\.oid /m });
+      return r.status === 0 && !r.lost ? r.stdout.split("\n").some((l) => l !== "" && !l.startsWith("#")) : null;
+    } catch {
+      return null;
+    }
+  }
+};
 
 // design-to-code/verify-run.ts
 import path15 from "node:path";
@@ -7605,7 +7606,8 @@ function writeStatus(base, p, hooks = {}) {
       return v !== void 0 ? { [k]: v } : {};
     };
     const code = w.code ?? (same && (w.measuredSha256 === void 0 || w.measuredSha256 === same.measuredSha256) ? same.code : void 0);
-    const codeBefore2 = same?.codeBefore ?? w.codeBefore;
+    const cb = same?.codeBefore ?? w.codeBefore;
+    const codeBefore2 = cb && w.foreignCapture !== void 0 ? { ...cb, captures: [.../* @__PURE__ */ new Set([...cb.captures ?? [], w.foreignCapture])] } : cb;
     const published = w.published !== void 0 || same && same.published ? [.../* @__PURE__ */ new Set([...same && same.published || [], ...w.published || []])].sort() : void 0;
     const failures = w.probeFailed !== void 0 ? (same?.probeFailures ?? 0) + 1 : same?.probeFailures;
     const phase = w.probeFailed !== void 0 && failures !== void 0 && failures >= PROBE_ATTEMPTS ? "failed" : w.phase;

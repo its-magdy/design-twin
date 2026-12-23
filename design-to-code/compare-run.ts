@@ -179,7 +179,7 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   // status that recorded this very file did — and git HEAD (the waivers/descopes hash is the plan binding's, in compare)
   const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode = measured.code ?? (measuredByHand(measured) ? st?.code : undefined);
-  const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only", otherPlans: otherFramePlans(root, expectation) });
+  const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only", otherPlans: otherFramePlans(root, expectation), expectation: at(expFile) });
   let code: CodeInputs | undefined;
   if (planHit?.plan.files?.length) {
     code = stamped.code;

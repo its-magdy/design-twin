@@ -1102,12 +1102,13 @@ export interface ProbeNavigation { events: Array<{ type: string; url: string; at
 /** measured.notMeasured[] from the shipped probe: a spec it could not match, and why. */
 export interface ProbeNotMeasured { nodeId: string; why: string }
 /** The code a measurement read, by content (measured-code.ts): each file's hash once the page was measured, and the
- *  files whose hash differed before it (the page may show either version). */
-export interface MeasuredCode { files: Record<string, string | null>; changed?: string[] }
+ *  files whose hash differed before it (the page may show either version). `root`: the project the paths are of, relative to the
+ *  expectation's folder (usually `../..`) — the same path in another project is another file. */
+export interface MeasuredCode { root: string; files: Record<string, string | null>; changed?: string[] }
 /** Hashes by project-relative path (null: not on disk). */
 export const isCodeHashes = (x: unknown): x is MeasuredCode["files"] => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
 /** A recorded code state (measured.code, a run status's code). */
-export const isMeasuredCode = (x: unknown): x is MeasuredCode => isJsonObject(x) && isCodeHashes(x.files)
+export const isMeasuredCode = (x: unknown): x is MeasuredCode => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files)
   && (x.changed === undefined || (Array.isArray(x.changed) && x.changed.every((f) => typeof f === "string")));
 /** <Screen>.measured.json — the probe's output, read as-is. */
 export interface VerifyMeasured {
