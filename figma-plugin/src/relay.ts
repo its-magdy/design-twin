@@ -6,7 +6,7 @@
 //   run-begin / progress     -> progress frames, for a BRIDGE run only, carrying its requestId
 //   a socket `cancel {id}`   -> a main-thread cancel of that request (an id-less one is dropped)
 //   a socket command frame   -> a main-thread `bridge` message
-//   the socket opened        -> ask the main thread who this file is (its answer becomes the `hello`)
+//   the bridge is proved     -> ask the main thread who this file is (its answer becomes the `hello`)
 //   the socket closed        -> cancel scope:bridge (every bridge run is abandoned)
 //
 // It is DOM-free and socket-free: the window (ui.html) owns the socket, the port walk and the reconnect, and hands
@@ -16,14 +16,16 @@
 import { ifDefined, isRecord } from "../../bridge/src/json-util.ts";
 import type { WhoamiReply } from "../../bridge/src/commands.ts";
 import type { HelloFrame, ProgressFrame, RelayedReplyFrame } from "../../bridge/src/plugin-frames.ts";
+// The handshake that runs before the relay does, in the same window bundle.
+export { createBridgeAuth, nonceHex } from "./bridge-auth.ts";
 import type { BridgeResultMsg, MainToUI, ProgressPost, UIToMain } from "./messages.ts";
 
 /** A frame the relay sends the bridge. */
 export type RelayFrame = HelloFrame | ProgressFrame | RelayedReplyFrame;
 
 export interface RelayPorts {
-  /** Put a frame on the socket. The window drops it when the socket is not open, as it always has: a frame for
-   *  a bridge that is gone has no one to read it. */
+  /** Put a frame on the socket. The window drops it unless the socket is open AND its bridge has proved it holds the
+   *  token (bridge-auth.ts): what the relay sends names this file and carries its design. */
   toSocket(frame: RelayFrame): void;
   /** Post a message to the main thread. */
   toMain(msg: UIToMain): void;
@@ -34,6 +36,7 @@ export interface Relay {
   fromMain(m: MainToUI): void;
   /** A frame's text as the socket delivered it. */
   fromSocket(data: unknown): void;
+  /** The bridge on this socket has proved it holds the token. */
   socketOpened(): void;
   socketClosed(): void;
 }

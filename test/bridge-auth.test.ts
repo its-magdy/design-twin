@@ -1,0 +1,287 @@
+// The mutual handshake between the plugin's window and the bridge (bridge/src/plugin-frames.ts THE HANDSHAKE): the
+// plugin's side (figma-plugin/src/bridge-auth.ts) against the real bridge (server-core.ts), and against everything that
+// is not one — an impostor, a relay, a recording. Every bridge here is on an ephemeral port, never 8787-8789. What the
+// window says and does about each outcome is test/ui.test.ts's.
+//   bun test/bridge-auth.test.ts
+import crypto from "node:crypto";
+import net from "node:net";
+import os from "node:os";
+import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { check, report } from "./assert.ts";
+import { settingsAt } from "./bridge-settings.ts";
+import { must } from "./fixtures.ts";
+import { fakePlugin } from "./fake-plugin.ts";
+import { WsClient, type RawData } from "./ws-client.ts";
+import { createBridgeAuth, hmacSha256, nonceHex, sha256, utf8 } from "../figma-plugin/src/bridge-auth.ts";
+import { PLUGIN_AUTH_KEY_LABEL, PLUGIN_AUTH_PROTO, proofText } from "../bridge/src/plugin-frames.ts";
+import type { PingReply } from "../bridge/src/commands.ts";
+
+const TOKEN = "handshake-test-token-0123456789";
+process.env.FIGMA_BRIDGE_TOKEN = TOKEN;
+const core = await import("../bridge/src/server-core.ts");
+const { checkPlugin } = await import("../bridge/src/doctor.ts");
+type Opts = NonNullable<Parameters<typeof core.createBridge>[1]>;
+
+const until = async (cond: () => boolean, capMs = 5000): Promise<boolean> => {
+  const end = Date.now() + capMs;
+  while (!cond()) { if (Date.now() >= end) return false; await sleep(5); }
+  return true;
+};
+const newBridge = (opts: Opts = {}) => {
+  const bridge = core.createBridge(settingsAt(0), { settleMs: 0, ...opts });
+  return { bridge, port: must(bridge.boundPort(), "bound port") };
+};
+const ping = (file: string) => ({ ping: (): PingReply => ({ pong: true, page: "P", file }) });
+const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+
+/** The plugin's side on a socket dialled at `dialPort`, saying it dialled `opts.port`. Records every frame both ways. */
+function client(dialPort: number, opts: { token?: string; port?: number; at?: () => number; onOpen?: (send: (f: unknown) => void) => void } = {}) {
+  const at = Date.now();
+  const auth = createBridgeAuth({ token: opts.token ?? TOKEN, port: opts.port ?? dialPort, nonce: must(nonceHex(crypto.webcrypto), "nonce"), dialledAt: opts.at ?? (() => at) });
+  const c = new WsClient(`ws://127.0.0.1:${dialPort}/`, { origin: "null" });
+  const r = { c, auth, sent: [] as string[], got: [] as string[], open: false, foreign: false, code: -1 };
+  const send = (f: unknown): void => { const t = JSON.stringify(f); r.sent.push(t); c.send(t); };
+  c.on("open", () => { if (opts.onOpen) opts.onOpen(send); else send(auth.hello); });
+  c.on("message", (raw: RawData) => {
+    r.got.push(String(raw));
+    if (r.open || opts.onOpen) return;
+    const step = auth.receive(String(raw));
+    if (step.kind === "send") send(step.frame);
+    else if (step.kind === "open") r.open = true;
+    else { r.foreign = true; c.close(); }
+  });
+  c.on("close", (code: number) => { r.code = code; });
+  c.on("error", () => { if (r.code === -1) r.code = 1006; });
+  return r;
+}
+const settled = (r: { open: boolean; code: number }) => until(() => r.open || r.code !== -1);
+
+console.log("the plugin's own SHA-256 and HMAC, against node:crypto:");
+{
+  const lengths = [...Array.from({ length: 200 }, (_, i) => i), 1000, 4096, 70000];
+  const bytes = (n: number) => new Uint8Array(crypto.randomBytes(n));
+  check("sha256 agrees at every length across the block and padding edges", lengths.every((n) => { const b = bytes(n); return hex(sha256(b)) === crypto.createHash("sha256").update(b).digest("hex"); }));
+  check("sha256 of FIPS 180-4's \"abc\"", hex(sha256(utf8("abc"))) === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  check("hmacSha256 agrees for keys shorter than, equal to and longer than a block", [0, 1, 31, 32, 63, 64, 65, 128, 500].every((k) => [0, 55, 64, 300].every((n) => {
+    const key = bytes(k), msg = bytes(n);
+    return hex(hmacSha256(key, msg)) === crypto.createHmac("sha256", key).update(msg).digest("hex");
+  })));
+  check("utf8 agrees with node, unpaired surrogates included", ["", "token", "clé", "ключ", "鍵", "🔑x", "\ud800", "a\udc00b", "\ud83d\ud83d\udd11"].every((s) => hex(utf8(s)) === Buffer.from(s, "utf8").toString("hex")));
+}
+check("nonceHex: 32 random bytes; null with no getRandomValues, or when it throws", (() => {
+  const a = nonceHex(crypto.webcrypto), b = nonceHex(crypto.webcrypto);
+  return a !== null && /^[0-9a-f]{64}$/.test(a) && a !== b && nonceHex(undefined) === null && nonceHex({}) === null && nonceHex({ getRandomValues: () => { throw new Error("no"); } }) === null;
+})());
+
+console.log("the frames, exactly (two builds must agree on them):");
+{
+  const auth = createBridgeAuth({ token: "a".repeat(48), port: 8787, nonce: "2".repeat(64), dialledAt: () => 1700000000000 });
+  const step = auth.receive(JSON.stringify({ type: "auth-challenge", proto: "dtwin-plugin/1", ns: "1".repeat(64) }));
+  const key = crypto.createHmac("sha256", "a".repeat(48)).update("dtwin-plugin-ws/v1").digest();
+  const mac = (role: string) => crypto.createHmac("sha256", key).update(`${role}\0${8787}\0${"2".repeat(64)}\0${"1".repeat(64)}\x001700000000000`).digest("hex");
+  check("auth-hello", JSON.stringify(auth.hello) === `{"type":"auth-hello","proto":"dtwin-plugin/1","nc":"${"2".repeat(64)}"}`);
+  check("auth-proof: HMAC over role, port, both nonces and the dial time, under a key of its own",
+    step.kind === "send" && JSON.stringify(step.frame) === `{"type":"auth-proof","at":1700000000000,"mac":"${mac("plugin")}"}`);
+  check("auth-ok: the bridge's role over the same", auth.receive(JSON.stringify({ type: "auth-ok", mac: mac("bridge") })).kind === "open");
+  check("the key label is not the daemon socket's", !PLUGIN_AUTH_KEY_LABEL.includes("daemon"));
+}
+
+console.log("the real bridge:");
+{
+  const { bridge, port } = newBridge();
+  const p = fakePlugin(port, { token: TOKEN, hello: { file: "Design" }, on: ping("Design") });
+  await p.opened;
+  check("the right token on both sides connects, and commands run", (await bridge.request("ping", {}, { timeoutMs: 5000 })).reply.file === "Design");
+  const r = client(port);
+  await settled(r);
+  check("…the token is in no frame either way, nor its key", r.open && ![...r.sent, ...r.got].some((f) => f.includes(TOKEN) || f.includes(hex(hmacSha256(utf8(TOKEN), utf8(PLUGIN_AUTH_KEY_LABEL))))));
+  check("…and the exchange is the four frames, then the bridge's own", [...r.sent, ...r.got].map((f) => (JSON.parse(f) as { type: string }).type).join() === "auth-hello,auth-proof,auth-challenge,auth-ok");
+  await until(() => bridge.listClients().length === 2);
+
+  const wrong = client(port, { token: "not-the-token" });
+  await settled(wrong);
+  check("a wrong token is closed 4401 after the challenge, which the plugin reads as 'wrong token'", wrong.code === 4401 && wrong.auth.refusal(wrong.code) === "token");
+  check("…having been given no MAC to test guesses against, and never registered", wrong.got.length === 1 && !wrong.got.join().includes("mac") && bridge.listClients().length === 2);
+  const bad = bridge.authStats().lastBadToken;
+  check("…and dtwin doctor says a plugin has a different token, claiming no fingerprint for it", bad?.proof === true && bad.fingerprint === null
+    && /different token \(expected [0-9a-f]{8}\)/.test(checkPlugin({ badToken: bad, expected: bridge.authStats().expected }).detail));
+
+  // Replay: the plugin's half of a good exchange, sent again on a new socket.
+  const replay = client(port, { onOpen: (send) => { for (const f of r.sent) send(JSON.parse(f) as unknown); } });
+  await settled(replay);
+  check("a recorded plugin half is refused on a new socket", replay.code === 4401 && replay.got.length === 1 && bridge.listClients().length === 2);
+  // …and the bridge's half, to a new plugin.
+  const fresh = createBridgeAuth({ token: TOKEN, port, nonce: must(nonceHex(crypto.webcrypto), "nonce"), dialledAt: Date.now });
+  check("a recorded bridge half is refused by a new plugin socket", fresh.receive(r.got[0]).kind === "send" && fresh.receive(r.got[1]).kind === "foreign");
+
+  for (const [what, frames] of [
+    ["a second auth-hello", [r.auth.hello, r.auth.hello]],
+    ["a proof with no hello before it", [JSON.parse(must(r.sent[1], "proof")) as unknown]],
+    ["a hello, then the token", [r.auth.hello, { type: "auth", token: TOKEN }]],
+    ["a hello, then a hello frame", [r.auth.hello, { type: "hello", file: "intruder" }]],
+    ["a hello of another protocol version", [{ ...r.auth.hello, proto: "dtwin-plugin/2" }]],
+    ["a short nonce", [{ ...r.auth.hello, nc: "ab" }]],
+    ["a proof with no time in it", [r.auth.hello, { type: "auth-proof", mac: "0".repeat(64) }]],
+  ] as Array<[string, unknown[]]>) {
+    const x = client(port, { onOpen: (send) => { for (const f of frames) send(f); } });
+    await settled(x);
+    check(`${what} is closed 4401, not registered`, x.code === 4401 && bridge.listClients().length === 2 && !x.got.join().includes("mac"));
+  }
+  // The bridge's own challenge answered with the bridge's role: only somebody with the token could make it, but it is not ours.
+  const roles = client(port, { onOpen: (send) => send(r.auth.hello) });
+  await until(() => roles.got.length === 1);
+  const ns = (JSON.parse(must(roles.got[0], "challenge")) as { ns: string }).ns;
+  const now = Date.now();
+  const key = crypto.createHmac("sha256", TOKEN).update(PLUGIN_AUTH_KEY_LABEL).digest();
+  roles.c.send(JSON.stringify({ type: "auth-proof", at: now, mac: crypto.createHmac("sha256", key).update(proofText("bridge", port, r.auth.hello.nc, ns, now)).digest("hex") }));
+  await settled(roles);
+  check("a MAC of the bridge's role is no proof for the plugin", roles.code === 4401);
+
+  const old = fakePlugin(port, { token: TOKEN, sendsToken: true, hello: { file: "Old plugin" } });
+  await old.opened;
+  check("a plugin up to 0.3.1 (the token as its first frame) still connects", await until(() => bridge.listClients().some((c) => c.file === "Old plugin")));
+  p.stop(); old.stop(); r.c.close();
+  bridge.close();
+}
+{
+  const { bridge, port } = newBridge({ authTimeoutMs: 300 });
+  const t0 = performance.now();
+  const stalled = client(port, { onOpen: (send) => { setTimeout(() => send({ type: "auth-hello", proto: PLUGIN_AUTH_PROTO, nc: "3".repeat(64) }), 200); } });
+  await settled(stalled);
+  const took = performance.now() - t0;
+  check(`the time limit is on the whole handshake: a peer that says hello and stalls is closed 4408, not given the time again (${Math.round(took)} ms)`, stalled.code === 4408 && stalled.got.length === 1 && took < 490);
+  bridge.close();
+}
+
+console.log("not the bridge:");
+{
+  // An impostor listening on a port the plugin dials: it answers as far as it can and records what it is sent.
+  const heard: string[] = [];
+  const impostor = Bun.serve({
+    hostname: "127.0.0.1", port: 0, fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("")),
+    websocket: { message(ws, d) {
+      heard.push(String(d));
+      ws.send(JSON.stringify(heard.length === 1 ? { type: "auth-challenge", proto: PLUGIN_AUTH_PROTO, ns: "4".repeat(64) } : { type: "auth-ok", mac: "5".repeat(64) }));
+      ws.send(JSON.stringify({ id: "r1-1", cmd: "ping", args: {} }));
+    } },
+  });
+  let ran = 0;
+  const p = fakePlugin(must(impostor.port, "port"), { token: TOKEN, hello: { file: "SecretFile" }, on: { ping: () => { ran++; return { pong: true, page: "P", file: "F" }; } } });
+  await until(() => p.ws.readyState === WsClient.CLOSED);
+  check("an impostor hears the handshake and nothing else: no token, no file name, no reply", heard.length >= 1 && heard.every((f) => /^\{"type":"auth-(hello|proof)"/.test(f)) && !/SecretFile/.test(heard.join()) && !heard.join().includes(TOKEN));
+  check("…and no command of its runs", ran === 0);
+  void impostor.stop(true);
+}
+{
+  // A relay: a listener on its own port that passes every byte on to the real bridge.
+  const { bridge, port } = newBridge();
+  const relay = net.createServer((a) => { const b = net.connect(port, "127.0.0.1"); a.pipe(b); b.pipe(a); a.on("error", () => b.destroy()); b.on("error", () => a.destroy()); });
+  await new Promise<void>((r) => relay.listen(0, "127.0.0.1", () => r()));
+  const relayPort = (relay.address() as AddressInfo).port;
+  const control = client(relayPort, { port });
+  await settled(control);
+  check("control: this relay does pass a handshake on (one that names the bridge's port goes through)", control.open);
+  control.c.close();
+  await until(() => bridge.listClients().length === 0);
+  const via = client(relayPort);
+  await settled(via);
+  check("a relay on another port cannot pass the plugin's handshake to the real bridge: refused, neither side opens", !via.open && via.code === 4401 && bridge.listClients().length === 0);
+  relay.close();
+  bridge.close();
+}
+{
+  // The same port, one after the other: a listener takes the plugin's socket, gives the port up, and passes that socket
+  // on to the bridge that starts there next.
+  const held: net.Socket[] = [];
+  const squatter = net.createServer((s) => { s.pause(); s.on("error", () => {}); held.push(s); });
+  await new Promise<void>((r) => squatter.listen(0, "127.0.0.1", () => r()));
+  const port = (squatter.address() as AddressInfo).port;
+  const victim = client(port);
+  await until(() => held.length === 1);
+  await sleep(50);
+  squatter.close();
+  let failed: Error | null = null;
+  const bridge = core.createBridge(settingsAt(port), { settleMs: 0, onListenError: (e) => { failed = e; } });
+  await sleep(20);
+  if (failed === null) {
+    const a = must(held[0], "the victim's socket"), b = net.connect(port, "127.0.0.1");
+    b.on("error", () => {});
+    a.pipe(b); b.pipe(a);
+    await settled(victim);
+    check("a socket dialled before the bridge was listening is refused 4409, though its proof is right", victim.code === core.CLOSE_STALE_DIAL && !victim.open && bridge.listClients().length === 0);
+  } else check("(this OS does not let the port change hands with a socket still open: nothing to pass on)", true);
+  victim.c.terminate();
+  for (const s of held) s.destroy();
+  bridge.close();
+}
+{
+  const { bridge, port } = newBridge();
+  const early = client(port, { at: () => Date.now() - 60_000 });
+  await settled(early);
+  check("a dial time from before the bridge is refused 4409 with no MAC, and the plugin blames nobody", early.code === 4409 && early.got.length === 1 && early.auth.refusal(early.code) === null && bridge.listClients().length === 0);
+  bridge.close();
+  const n = 40;
+  let ok = 0;
+  for (let i = 0; i < n; i++) {
+    const x = newBridge();
+    const c = client(x.port);
+    await settled(c);
+    if (c.open) ok++;
+    x.bridge.close();
+  }
+  check(`a plugin that dials the moment a bridge is up is never taken for an early one (${ok}/${n})`, ok === n);
+}
+if (Object.values(os.networkInterfaces()).flat().some((i) => i?.address === "::1")) {
+  const { bridge, port } = newBridge();
+  const six = new WsClient(`ws://[::1]:${port}/`, { origin: "null" });
+  let opened = false;
+  six.on("open", () => { opened = true; });
+  six.on("error", () => {});
+  check("the bridge answers on [::1] too, where a browser may take `localhost`", await until(() => opened));
+  let took = false;
+  try { void Bun.serve({ hostname: "::1", port, reusePort: false, fetch: () => new Response("") }).stop(true); took = true; } catch { /* held */ }
+  check("…so nobody else can listen there on the bridge's port", !took);
+  six.close();
+  bridge.close();
+  const other = Bun.serve({ hostname: "::1", port: 0, fetch: () => new Response("") });
+  let err: Error | null = null;
+  const late = core.createBridge(settingsAt(must(other.port, "port")), { settleMs: 0, onListenError: (e) => { err = e; } });
+  await until(() => err !== null);
+  check("a port somebody already has on [::1] is no port for the bridge: it says so and holds neither side", /already in use on \[::1\]/.test(String(err)) && late.boundPort() === null
+    && await new Promise<boolean>((r) => { const s = net.connect(must(other.port, "port"), "127.0.0.1"); s.on("connect", () => { s.destroy(); r(false); }); s.on("error", () => r(true)); }));
+  late.close();
+  void other.stop(true);
+} else console.log("  (no IPv6 loopback on this machine: the [::1] checks do not apply)");
+
+console.log("a flood of silent sockets:");
+{
+  const { bridge, port } = newBridge();
+  let stop = false, opened = 0;
+  // What a sandboxed page can do: hold every waiting slot with sockets that say nothing, and reopen each one it loses.
+  const hold = (): void => {
+    if (stop) return;
+    const w = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });
+    w.on("open", () => { opened++; });
+    w.on("error", () => {});
+    w.on("close", () => { setTimeout(hold, 20); });
+    held.push(w);
+  };
+  const held: WsClient[] = [];
+  for (let i = 0; i < 8; i++) hold();
+  await until(() => opened >= 8);
+  await sleep(50);
+  const N = 20;
+  let ok = 0;
+  for (let i = 0; i < N; i++) {
+    const p = fakePlugin(port, { token: TOKEN, hello: { file: "Design " + i }, on: ping("Design") });
+    if (await p.opened.then(() => p.ws.readyState === WsClient.OPEN, () => false)) ok++;
+    p.stop();
+  }
+  check(`with all 8 waiting slots held and reopened, every plugin with the token still connects (${ok}/${N})`, ok === N);
+  stop = true;
+  for (const w of held) w.terminate();
+  bridge.close();
+}
+
+report();

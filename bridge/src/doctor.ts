@@ -278,7 +278,7 @@ function checkPlugin(r: PluginProbe, waitSec?: number): Check {
     return { id: "plugin", title, status: stale ? "warn" as const : "ok" as const, detail: c.detail, ...(c.next ? { next: c.next } : {}) };
   }
   if (r.badToken) {
-    return fail("plugin", title, `a plugin IS running, but with a different token (fingerprint ${r.badToken.fingerprint || "none — its token field is empty"} vs expected ${r.expected})`, pasteToken);
+    return fail("plugin", title, `a plugin IS running, but with a different token (${r.badToken.proof ? "" : `fingerprint ${r.badToken.fingerprint || "none — its token field is empty"} vs `}expected ${r.expected})`, pasteToken);
   }
   if (r.error) return fail("plugin", title, `could not open a bridge to check: ${r.error}`);
   return fail("plugin", title, `no plugin connected within ${waitSec}s`, `${runPlugin}; \`--wait 30\` waits longer`);

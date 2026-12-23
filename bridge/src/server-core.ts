@@ -13,8 +13,11 @@
 
 import type { Server, ServerWebSocket } from "bun";
 import crypto from "node:crypto";
+import os from "node:os";
 import { EventEmitter } from "node:events";
 import * as tokenStore from "./token-store.ts";
+import { macEqual } from "./daemon-auth.ts";
+import { PLUGIN_AUTH_KEY_LABEL, PLUGIN_AUTH_PROTO, proofText } from "./plugin-frames.ts";
 import { errCode, errMsg } from "./errmsg.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
 import { abortReason } from "./abort-reason.ts";
@@ -83,17 +86,18 @@ function safeEqual(a: string, b: string): boolean {
 let authFailures = 0;
 let lastAuthLog = 0;
 // The most recent refused token, by fingerprint only — what `dtwin doctor` reads to tell "no plugin is
-// running" apart from "a plugin is running with the WRONG token", which look identical from outside.
-let lastBadToken: { at: number; fingerprint: string | null } | null = null;
+// running" apart from "a plugin is running with the WRONG token", which look identical from outside. `proof`: it was a
+// handshake proof made with another token, which says that and nothing about which one (no fingerprint).
+let lastBadToken: { at: number; fingerprint: string | null; proof?: boolean } | null = null;
 const AUTH_LOG_INTERVAL_MS = 30000;
 
-function rejectBadToken(presented: string, expected: string): string {
+function rejectBadToken(presented: string, expected: string, proof = false): string {
   authFailures++;
-  lastBadToken = { at: Date.now(), fingerprint: presented ? tokenStore.fingerprint(presented) : null };
+  lastBadToken = { at: Date.now(), fingerprint: presented ? tokenStore.fingerprint(presented) : null, ...(proof ? { proof } : {}) };
   const now = Date.now();
   if (now - lastAuthLog > AUTH_LOG_INTERVAL_MS) {
     lastAuthLog = now;
-    const detail = presented
+    const detail = proof ? `its proof was made with a different token, expected ${tokenStore.fingerprint(expected)}` : presented
       ? `presented ${tokenStore.fingerprint(presented)}, expected ${tokenStore.fingerprint(expected)}`
       : "no token presented";
     console.error(
@@ -188,21 +192,32 @@ function verifyClientAgainst(expected: string, info: HandshakeInfo, done: Verify
 // wrong token with the same code, whatever the Origin: by then the socket is open, and a close code is all there is.
 const CLOSE_BAD_TOKEN = 4401; // 4000-4999 is the range RFC 6455 reserves for applications
 
-// THE FIRST-FRAME HANDSHAKE (#189). A browser logs a failed WebSocket dial's URL in its console (Figma's dev console
-// showed every miss of the 8787-8789 port walk), and a browser WebSocket cannot set a header, so the token no longer
-// rides in the URL: the plugin dials a bare URL and sends `{type:"auth", token}` (plugin-frames.ts AuthFrame) as its
-// FIRST frame. An upgrade with no `?token=` that passes Origin + Host is admitted UNAUTHENTICATED: not registered, so
-// nothing is routed to it and it is not listed, and nothing it sends is read until that first frame checks out. A
-// wrong token, or any other first frame, is closed with CLOSE_BAD_TOKEN, like a bad URL token; a socket that sends
-// nothing is closed with CLOSE_AUTH_TIMEOUT once AUTH_TIMEOUT_MS passes, so a silent peer cannot hold a socket open.
+// THE HANDSHAKE IN FRAMES. The plugin dials a bare URL (a browser logs a failed WebSocket dial's URL in its console, so
+// nothing secret may be in it, #189), and an upgrade with no `?token=` that passes Origin + Host is admitted
+// UNAUTHENTICATED: not registered, so nothing is routed to it and it is not listed, and only the handshake is read from
+// it. That is a mutual proof of the token (plugin-frames.ts THE HANDSHAKE): auth-hello, auth-challenge, auth-proof,
+// auth-ok. A plugin up to 0.3.1 sends the token itself as its first frame instead (AuthFrame), which is still taken —
+// the bridge learns nothing it does not have — until 0.5.0. A wrong token or proof, or any other frame, is closed with
+// CLOSE_BAD_TOKEN, like a bad URL token. A plugin reads that code BEFORE a challenge as "a dtwin from before this
+// handshake", so it must never answer a well-formed auth-hello. A socket that has not finished AUTH_TIMEOUT_MS after it
+// opened, however far it got, is closed with CLOSE_AUTH_TIMEOUT.
 const CLOSE_AUTH_TIMEOUT = 4408;
-/** How long an admitted socket has to send its auth frame. The plugin sends it the moment the socket opens. */
+/** How long an admitted socket has for the whole handshake. The plugin starts it the moment the socket opens. */
 const AUTH_TIMEOUT_MS = 5000;
-/** At most this many sockets wait for their auth frame at once; one more is closed on open with CLOSE_TRY_AGAIN. Bun buffers
- *  a whole frame (up to the payload cap) before any handler sees it, so the count is what bounds what an
- *  unauthenticated peer can make the bridge hold. A plugin per open file authenticates in one round trip. */
+/** At most this many sockets wait to authenticate at once: one more takes the place of the OLDEST, which is closed with
+ *  CLOSE_TRY_AGAIN. Dropping the newest instead would let a page that opens this many silent sockets, over and over, keep
+ *  every plugin out. A real handshake is two loopback round trips, so it is over long before this many newer sockets
+ *  have opened behind it. Bun buffers a whole frame (up to the payload cap) before any handler sees it, so the count is
+ *  what bounds what unauthenticated peers can make the bridge hold: that is why it is not simply large. */
 const MAX_PENDING_AUTH = 8;
-/** RFC 6455 "Try Again Later": the close for a socket over MAX_PENDING_AUTH. The plugin redials as for any close. */
+/** The close for a proof whose plugin dialled before this bridge was listening: that socket was accepted by somebody
+ *  else and passed on (plugin-frames.ts THE HANDSHAKE, `at`) — or the clock moved. The plugin redials as for any close. */
+const CLOSE_STALE_DIAL = 4409;
+/** The rounding in comparing two whole-millisecond clock readings: one for each. */
+const DIAL_SLACK_MS = 2;
+/** The largest handshake frame read once a challenge is out (a proof is ~130 characters). */
+const MAX_PROOF_FRAME = 1024;
+/** RFC 6455 "Try Again Later": the close for the socket MAX_PENDING_AUTH pushes out. The plugin redials as for any close. */
 const CLOSE_TRY_AGAIN = 1013;
 /** The largest first frame read as an auth frame: a minted token is 48 characters, so this is room to spare; a bigger
  *  first frame is refused without being parsed. A configured token (FIGMA_BRIDGE_TOKEN, --token-file) has no length
@@ -216,8 +231,8 @@ function authFrameCap(token: string): number {
 }
 
 // ---- the plugin <-> bridge protocol on the wire: plugin-frames.ts, the one module both sides type against.
-export type { AuthFrame, BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame, ReplyFrame } from "./plugin-frames.ts";
-import type { BridgeFrame } from "./plugin-frames.ts";
+export type { AuthChallengeFrame, AuthFrame, AuthHelloFrame, AuthOkFrame, AuthProofFrame, BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame, ReplyFrame } from "./plugin-frames.ts";
+import type { AuthChallengeFrame, AuthOkFrame, BridgeFrame } from "./plugin-frames.ts";
 
 // ---- the plugin <-> bridge protocol, as this module sees it.
 
@@ -290,6 +305,8 @@ interface SocketData {
   auth: SocketAuth;
   entry: ClientEntry | null;
   authTimer: ReturnType<typeof setTimeout> | null;
+  /** the two nonces, once this socket's auth-hello has been answered with a challenge */
+  challenge: { nc: string; ns: string } | null;
 }
 type BridgeSocket = ServerWebSocket<SocketData>;
 
@@ -368,16 +385,16 @@ function admitWith(token: string): (info: HandshakeInfo) => Admission {
   };
 }
 
-/** The token an auth frame presents, or null when `data` is not an auth frame at all (then "" is what is recorded
- *  as presented: rejectBadToken's "no token presented"). Read defensively: it is the first thing an unauthenticated
- *  peer says. */
-function authFrameToken(data: string | Buffer, cap: number): string | null {
+/** A frame of the handshake as an object, or null when it is none. Read defensively: an unauthenticated peer sent it. */
+function handshakeFrame(data: string | Buffer, cap: number): Record<string, unknown> | null {
   if (typeof data !== "string" || data.length > cap) return null;
-  let parsed: unknown;
-  try { parsed = JSON.parse(data) as unknown; } catch { return null; }
-  if (!isRecord(parsed) || parsed.type !== "auth" || typeof parsed.token !== "string") return null;
-  return parsed.token;
+  try { const v = JSON.parse(data) as unknown; return isRecord(v) ? v : null; } catch { return null; }
 }
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** Does this machine have the IPv6 loopback address? Asked of the interfaces: Bun.serve reports every failed bind as
+ *  EADDRINUSE, so the error cannot tell "no such address" from "somebody holds it". */
+const hasLoopback6 = (): boolean => Object.values(os.networkInterfaces()).some((l) => (l ?? []).some((i) => i.address === "::1"));
 
 // The status texts the bridge answers with. A refusal's body is its message, or this text without one —
 // the status line, headers and body ws's own abortHandshake wrote for a verifyClient refusal, so a client
@@ -668,9 +685,9 @@ interface BridgeOptions {
   settleMs?: number;
   /** the clock the pending requests' budgets and stall checks run on (clock.ts; systemClock when absent) */
   clock?: Clock;
-  /** how long an admitted socket has to send its auth frame (AUTH_TIMEOUT_MS); the test suite shortens it */
+  /** how long an admitted socket has for the whole handshake (AUTH_TIMEOUT_MS); the test suite shortens it */
   authTimeoutMs?: number;
-  /** how many sockets may wait for their auth frame at once (MAX_PENDING_AUTH); the test suite lowers it */
+  /** how many sockets may wait to authenticate at once (MAX_PENDING_AUTH); the test suite lowers it */
   maxPendingAuth?: number;
 }
 
@@ -727,8 +744,19 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   const maxPendingAuth = opts.maxPendingAuth ?? MAX_PENDING_AUTH;
   // Sockets admitted with no token in the URL and not yet authenticated: close() must end them too.
   const unauthed = new Set<BridgeSocket>();
-  // The legacy `?token=` handshake is said once per bridge, not on every reconnect of the same old plugin.
+  // An older plugin's handshake is said once per bridge, not on every reconnect of the same plugin.
   let legacyNoted = false;
+  function noteLegacy(what: string, until: string): void {
+    if (legacyNoted) return;
+    legacyNoted = true;
+    console.error(`[bridge] a plugin connected that ${what} — an older Design Twin plugin. This still works for now, ` +
+      `but ${until} refuses it: update the plugin (dtwin plugin update), then reopen it in Figma.`);
+  }
+  const authKey = crypto.createHmac("sha256", token).update(PLUGIN_AUTH_KEY_LABEL).digest();
+  // When the server below started listening, on the wall clock as it reads NOW: kept as an age on the monotonic clock,
+  // so a clock set back or forward since does not make every later dial look older than the bridge.
+  let boundMono = 0;
+  const listeningSince = (): number => Date.now() - (performance.now() - boundMono);
 
   // Close a socket whose token was refused, and back the close up with terminate() in case the peer never
   // completes it. No registry entry, ever.
@@ -754,14 +782,18 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     if (ws.data.auth === "bad") return refuse(ws, CLOSE_BAD_TOKEN, "bad token");
     // No token yet: held unregistered until its first frame (onMessage), for authTimeoutMs at most.
     if (ws.data.auth === "pending") {
-      // Checked at open(), the first handler a socket reaches and before any of its frames: one over the cap is
-      // closed with 1013 ("try again later"), never held.
-      if (unauthed.size >= maxPendingAuth) return refuse(ws, CLOSE_TRY_AGAIN, "too many connections waiting to authenticate");
+      // Checked at open(), the first handler a socket reaches and before any of its frames: over the cap, the oldest
+      // makes room (a Set iterates in insertion order).
+      for (const oldest of unauthed) {
+        if (unauthed.size < maxPendingAuth) break;
+        stopWaiting(oldest);
+        refuse(oldest, CLOSE_TRY_AGAIN, "too many connections waiting to authenticate");
+      }
       unauthed.add(ws);
       ws.data.authTimer = setTimeout(() => {
         unauthed.delete(ws);
         ws.data.authTimer = null;
-        if (ws.data.auth === "pending") refuse(ws, CLOSE_AUTH_TIMEOUT, "no auth frame");
+        if (ws.data.auth === "pending") refuse(ws, CLOSE_AUTH_TIMEOUT, "not authenticated in time");
       }, authTimeoutMs);
       ws.data.authTimer.unref();
       return;
@@ -769,13 +801,43 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     register(ws);
   }
 
-  // A pending socket's first frame decides it: a matching auth frame registers it; anything else — a wrong token,
-  // a non-auth frame (a forged reply, a hello), a binary frame — closes it with CLOSE_BAD_TOKEN, unread.
-  function authenticate(ws: BridgeSocket, data: string | Buffer): void {
+  // A pending socket stops waiting: decided, closed, or pushed out.
+  function stopWaiting(ws: BridgeSocket): void {
     if (ws.data.authTimer) { clearTimeout(ws.data.authTimer); ws.data.authTimer = null; }
     unauthed.delete(ws);
-    const presented = authFrameToken(data, authCap);
-    if (presented !== null && tokenMatches(presented, token)) return register(ws);
+  }
+
+  // A pending socket's frame. An auth-hello is answered with a challenge and the socket goes on waiting, on the same
+  // timer; every other frame decides it: the proof for that challenge, or an older plugin's token, registers it, and
+  // anything else — a wrong one, a second hello, a forged reply, a binary frame — closes it with CLOSE_BAD_TOKEN.
+  function authenticate(ws: BridgeSocket, data: string | Buffer): void {
+    const sent = ws.data.challenge;
+    const m = handshakeFrame(data, sent ? MAX_PROOF_FRAME : authCap);
+    if (!sent && m?.type === "auth-hello" && m.proto === PLUGIN_AUTH_PROTO && typeof m.nc === "string" && HEX64.test(m.nc)) {
+      const ns = crypto.randomBytes(32).toString("hex");
+      ws.data.challenge = { nc: m.nc, ns };
+      ws.send(JSON.stringify({ type: "auth-challenge", proto: PLUGIN_AUTH_PROTO, ns } satisfies AuthChallengeFrame));
+      return;
+    }
+    stopWaiting(ws);
+    if (sent) {
+      const at = m?.type === "auth-proof" && Number.isSafeInteger(m.at) ? m.at as number : null;
+      const proof = (role: "plugin" | "bridge", when: number): string =>
+        crypto.createHmac("sha256", authKey).update(proofText(role, server?.port ?? 0, sent.nc, sent.ns, when)).digest("hex");
+      if (at === null || !macEqual(m?.mac, proof("plugin", at))) {
+        rejectBadToken("", token, true);
+        return refuse(ws, CLOSE_BAD_TOKEN, "bad token");
+      }
+      authFailures = 0; // the right token, as tokenMatches
+      if (at + DIAL_SLACK_MS < listeningSince()) return refuse(ws, CLOSE_STALE_DIAL, "dialled before this bridge was listening");
+      ws.send(JSON.stringify({ type: "auth-ok", mac: proof("bridge", at) } satisfies AuthOkFrame));
+      return register(ws);
+    }
+    const presented = m?.type === "auth" && typeof m.token === "string" ? m.token : null;
+    if (presented !== null && tokenMatches(presented, token)) {
+      noteLegacy("sent the bridge token itself", "0.5.0");
+      return register(ws);
+    }
     if (presented === null) rejectBadToken("", token);
     refuse(ws, CLOSE_BAD_TOKEN, "bad token");
   }
@@ -836,8 +898,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // A frame over maxPayloadLength closes the socket with 1009, or — what Bun 1.4 actually reports to
   // this handler — 1006 "Received too big message"; a peer that closes with 1009 itself says the same.
   function onClose(ws: BridgeSocket, code: number, reason: string): void {
-    if (ws.data.authTimer) { clearTimeout(ws.data.authTimer); ws.data.authTimer = null; }
-    unauthed.delete(ws);
+    stopWaiting(ws);
     const entry = ws.data.entry;
     if (!entry) return; // a bad-token or never-authenticated socket: never registered, nothing in flight
     const connId = entry.connId;
@@ -889,7 +950,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   const heartbeat = heartbeatMs > 0 ? setInterval(heartbeatTick, heartbeatMs) : undefined;
   heartbeat?.unref();
 
-  // The server. Bound to 127.0.0.1: strictly loopback. fetch() runs the admission (Origin + Host +
+  // The server. Bound to 127.0.0.1 and [::1]: strictly loopback. fetch() runs the admission (Origin + Host +
   // shared token, fail-closed, and the plugin's null-origin bad-token admit-then-4401) on every upgrade
   // request, and either upgrades it or refuses it with the 401/403 ws used to write. A plain
   // (non-upgrade) request is answered 426, as ws's internal server did — `dtwin doctor` reads that 426
@@ -909,11 +970,12 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // else (the daemon socket, status output). No user-facing path sets it.
   const ephemeral = settings.ephemeralPort;
   let server: Server<SocketData> | null = null;
+  let server6: Server<SocketData> | null = null;
   let bindError: Error | null = null;
   try {
-    server = Bun.serve<SocketData>({
-      hostname: "127.0.0.1",
-      port: ephemeral ? 0 : port,
+    const serveOn = (hostname: string, onPort: number): Server<SocketData> => Bun.serve<SocketData>({
+      hostname,
+      port: onPort,
       // reusePort false, stated, never left to the default: Bun 1.4 turns SO_REUSEPORT ON whenever
       // `development` is false — set here, and also Bun's own default under NODE_ENV=production — and two
       // bridges would then BOTH bind 8787, with the kernel dealing plugin connections between them at
@@ -930,13 +992,9 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
         const host = req.headers.get("host");
         const a = admit({ ...(origin !== null ? { origin } : {}), req: { url: req.url, headers: { host: host ?? undefined } } });
         if (!a.admit) return refuseUpgrade(a.code, a.message);
-        if (a.legacy && a.auth === "ok" && !legacyNoted) {
-          legacyNoted = true;
-          console.error("[bridge] a plugin connected with the bridge token in its URL — an older Design Twin plugin. This still works for now, " +
-            "but the next release refuses it: re-import the plugin from the current dtwin package (dtwin plugin import).");
-        }
+        if (a.legacy && a.auth === "ok") noteLegacy("has the bridge token in its URL", "the next release");
         // false: not a valid WebSocket handshake after all (no Sec-WebSocket-Key, a version other than 13).
-        return srv.upgrade(req, { data: { auth: a.auth, entry: null, authTimer: null } }) ? undefined : refuseUpgrade(400);
+        return srv.upgrade(req, { data: { auth: a.auth, entry: null, authTimer: null, challenge: null } }) ? undefined : refuseUpgrade(400);
       },
       websocket: {
         maxPayloadLength: maxPayloadBytes,
@@ -950,6 +1008,26 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
         close: onClose,
       },
     });
+    // Both loopback addresses, one port. The plugin can only dial `localhost`, which a browser may take to [::1] before
+    // 127.0.0.1: a listener of somebody else's there would get the plugin's sockets, and could pass the handshake on to
+    // this bridge with the port matching. So the port is ours on both or not at all. A machine without IPv6 has only
+    // the one to hold. An ephemeral port (tests) is drawn again when only its IPv6 side is taken.
+    for (let tries = ephemeral || port === 0 ? 5 : 1; ; tries--) {
+      const v4 = serveOn("127.0.0.1", ephemeral ? 0 : port);
+      if (hasLoopback6()) {
+        try {
+          server6 = serveOn("::1", v4.port ?? port);
+        } catch {
+          void v4.stop(true).catch(() => { /* never used */ });
+          if (tries > 1) continue;
+          throw new Error(`[bridge] port ${port} is already in use on [::1], the IPv6 side of localhost, by another program — the plugin could reach that instead of this bridge. ` +
+            `Stop it, or set FIGMA_BRIDGE_PORT to one of the other allowed ports (${ALLOWED_PORTS.filter((p) => p !== port).join(", ")}).`);
+        }
+      }
+      server = v4;
+      break;
+    }
+    boundMono = performance.now();
     if (ephemeral) console.error(`[bridge] DT_TEST_EPHEMERAL_PORT: ${port} -> ${server.port}`);
   } catch (e) {
     bindError = e instanceof Error ? e : new Error(errMsg(e));
@@ -966,7 +1044,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     setImmediate(() => {
       const err = errCode(e) === "EADDRINUSE" ? new Error(portInUseMessage(port, process.platform, legacySock(daemonAddressOf(settings, port)))) : e;
       if (opts.onListenError) return opts.onListenError(err);
-      console.error(errCode(e) === "EADDRINUSE" ? err.message : `[bridge] could not listen on 127.0.0.1:${port}: ${errMsg(e)}`);
+      console.error(err.message.startsWith("[bridge] ") ? err.message : `[bridge] could not listen on 127.0.0.1:${port}: ${errMsg(e)}`);
       // Off the CLI's call stack (a turn later), and the caller is awaiting `listening`, which never settles: an
       // explicit exit, once that line is out.
       exitFlushed(1);
@@ -1178,7 +1256,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     registry.clear(); // and every wait for a client ends now
     // Stop listening. stop(false) leaves the sockets just closed above to finish their handshake (or be
     // terminated); its promise settles when they have, which nothing here needs to wait for.
-    if (server) { const s = server; server = null; void s.stop(false).catch(() => { /* already stopped */ }); }
+    for (const s of [server, server6]) if (s) void s.stop(false).catch(() => { /* already stopped */ });
+    server = server6 = null;
   }
 
   /** The port actually bound — `port` itself, except under createBridge(0) or DT_TEST_EPHEMERAL_PORT
@@ -1204,4 +1283,4 @@ export type { BridgeOptions };
 // rather than being reachable only through a live WebSocket handshake; the first-frame check is covered live.
 // isConnId and connectionFor live in route.ts (which takes only types from this module); re-exported for the suites
 // that test them here.
-export { createBridge, createRegistry, connectionFor, isConnId, verifyClientWith, CLOSE_BAD_TOKEN, CLOSE_AUTH_TIMEOUT, AUTH_TIMEOUT_MS, safeEqual, portInUseMessage, IDENTIFY_GRACE_MS };
+export { createBridge, createRegistry, connectionFor, isConnId, verifyClientWith, CLOSE_BAD_TOKEN, CLOSE_AUTH_TIMEOUT, CLOSE_STALE_DIAL, AUTH_TIMEOUT_MS, safeEqual, portInUseMessage, IDENTIFY_GRACE_MS };

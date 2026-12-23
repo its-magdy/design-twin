@@ -535,8 +535,8 @@ void (async () => {
   }
 
   // ------------------------------------------------- server-core: the token in the FIRST FRAME (#189)
-  // The plugin dials a URL with no token in it (a failed dial is logged in Figma's console, URL and all) and
-  // sends `{type:"auth", token}` as its first frame. Until that frame checks out the socket is held unregistered:
+  // How plugins up to 0.3.1 authenticate, taken until 0.5.0 (the current handshake: test/bridge-auth.test.ts). They dial
+  // a URL with no token in it and send `{type:"auth", token}` as its first frame. Until that frame checks out the socket is held unregistered:
   // nothing is routed to it and nothing it sends is read. A bad token, or any other first frame, closes it with 4401;
   // a socket that never says anything is closed with 4408 once the auth window passes.
   {
@@ -560,8 +560,8 @@ void (async () => {
       return { c, ended };
     };
 
-    // A valid first-frame token: the fake plugin's default handshake (no `?token=` in its URL).
-    const plugin = fakePlugin(port, { token: TOKEN, hello: { file: "Design" }, on: { ping: (): PingReply => ({ pong: true, page: "P", file: "Design" }) } });
+    // A valid first-frame token, as plugins up to 0.3.1 send it.
+    const plugin = fakePlugin(port, { token: TOKEN, sendsToken: true, hello: { file: "Design" }, on: { ping: (): PingReply => ({ pong: true, page: "P", file: "Design" }) } });
     await plugin.opened;
     ok("[auth-frame] the fake plugin's URL carries no token", !/token/.test(plugin.url));
     ok("[auth-frame] a valid token in the first frame registers the client", await until(() => bridge.listClients().some((r) => r.file === "Design"), 2000));
@@ -634,8 +634,8 @@ void (async () => {
     bridge.close();
     ok("[auth-frame] bridge.close() closes a socket that is still waiting to authenticate", await until(() => closedCode !== -1, 3000));
   }
-  // Only so many sockets may wait to authenticate at once (each could make the bridge buffer one big frame); one
-  // more is closed 1013 on open, and a socket that authenticates frees its slot.
+  // Only so many sockets may wait to authenticate at once (each could make the bridge buffer one big frame); one more
+  // takes the place of the OLDEST, so sockets that say nothing cannot keep a plugin out.
   {
     const port = nextPort++;
     const bridge = core.createBridge(settingsAt(port), { settleMs: 0, maxPendingAuth: 2 });
@@ -650,16 +650,18 @@ void (async () => {
     };
     const a = dial(); await until(() => a.r.opened, 2000);
     const b = dial(); await until(() => b.r.opened, 2000);
-    const over = dial();
-    ok("[auth-frame] a socket over the waiting-to-authenticate cap is closed 1013, the ones under it stay open",
-      await until(() => over.r.code === 1013, 3000) && a.r.code === -1 && b.r.code === -1);
-    a.c.send(JSON.stringify({ type: "auth", token: TOKEN }));
-    await until(() => bridge.listClients().length === 1, 2000);
-    const next = dial();
-    await until(() => next.r.opened, 2000);
+    const c = dial();
+    ok("[auth-frame] one socket over the waiting-to-authenticate cap closes the OLDEST with 1013, the newer ones stay open",
+      await until(() => a.r.code === 1013 && c.r.opened, 3000) && b.r.code === -1 && c.r.code === -1);
+    const plugin = fakePlugin(port, { token: TOKEN, hello: { file: "Design" } });
+    await plugin.opened;
+    ok("[auth-frame] …so a plugin gets in past a full house, and then holds no waiting slot",
+      bridge.listClients().length === 1 && await until(() => b.r.code === 1013, 3000) && c.r.code === -1);
+    const next = dial(); await until(() => next.r.opened, 2000);
     await sleep(150);
-    ok("[auth-frame] …and one that authenticates frees its slot for the next", bridge.listClients().length === 1 && next.r.opened && next.r.code === -1);
-    for (const x of [a, b, next]) x.c.close();
+    ok("[auth-frame] …nor can later sockets push it out", bridge.listClients().length === 1 && c.r.code === -1 && next.r.code === -1);
+    plugin.stop();
+    for (const x of [a, b, c, next]) x.c.close();
     bridge.close();
   }
   // A configured token has no length limit (the legacy ?token= handshake takes any), so a token longer than the
@@ -669,7 +671,7 @@ void (async () => {
     const longToken = "k".repeat(5000);
     const bridge = core.createBridge(settingsAt(port, { token: { ok: true, resolved: { token: longToken, source: "env", path: null, created: false } } }), { settleMs: 0 });
     await bridge.listening;
-    const plugin = fakePlugin(port, { token: longToken, hello: { file: "Long" } });
+    const plugin = fakePlugin(port, { token: longToken, sendsToken: true, hello: { file: "Long" } });
     ok("[auth-frame] a 5000-character configured token authenticates in the first frame (not refused for its length)",
       await until(() => bridge.listClients().some((r) => r.file === "Long"), 2000));
     const huge = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });

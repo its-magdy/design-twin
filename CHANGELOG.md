@@ -9,6 +9,23 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Security
+
+- The Figma plugin and the bridge now prove to each other that they hold the bridge token before anything else is said.
+  The plugin never sends the token, and it runs no command and sends nothing about your file until the bridge has
+  proved itself. **Update `dtwin` and the plugin together**, then restart dtwin (`dtwin --stop`, and Claude Code): the
+  new plugin does not connect to an older dtwin and says "update dtwin". The new dtwin still accepts plugins up to 0.3.1
+  until 0.5.0.
+- The bridge takes its port on `[::1]` as well as `127.0.0.1`, and reports the port as in use when another program has
+  either.
+- Connections that never finish the handshake can no longer keep the plugin from connecting: a new one replaces the
+  oldest one waiting.
+
+### Changed
+
+- The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
+  old, and another program on dtwin's port. It goes on trying the other ports meanwhile.
+
 ### Fixed
 
 - The verify step raises fewer false alarms:
