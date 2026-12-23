@@ -29,10 +29,12 @@ list of merged PRs.
     variable's value or anything else you changed meanwhile stays as you made it, and the window and Claude Code are told
     what was kept. The same goes for a write that fails partway.
   - **Apply** and **Preview on canvas** compare the file with the card first. If a value the write would overwrite changed
-    while the card was up, nothing is applied: the card shows the new values, says what changed, and waits again.
+    while the card was up, or while the write was starting, nothing is applied: the card shows the new values, says what
+    changed, and waits again.
   - Sending a keyed screen again with another font or font size changes the text in place, so your words, your colour and
     its id stay. A text that still has to be built anew takes over the words, colour and name you gave it, and the reply
-    says so.
+    says so. When it cannot (you coloured part of a text and the new words leave that colour no place), the write is
+    refused instead. A font you set by hand on such a text is not kept, and the reply says that too.
   - Removing one child of a keyed screen no longer rewrites or rebuilds its same-named or unnamed siblings. Children are
     recognised by what they hold, and by their order only when that is all there is. When that could put your edit on the
     wrong layer, the write is refused and says how to tell the layers apart.

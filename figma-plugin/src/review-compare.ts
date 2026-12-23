@@ -14,7 +14,7 @@ import { mainComponentOf } from "./sources";
 import { comparableStyle } from "./creates";
 import { readText } from "./patch";
 import { runsMean } from "./text-merge";
-import { GONE_VALUE, type Guarded } from "./card-guard";
+import type { Guarded, Reading } from "./card-guard";
 import { nodesBelow } from "./structure";
 import { removalsOf } from "./keyed";
 import { inDocument, nodeById } from "./node-lookup";
@@ -50,7 +50,7 @@ function styled(n: object, k: string, link: string): unknown {
 }
 
 /** What `n` holds under the fields `set` sets (a patch's `set`, or a spec's own fields). */
-function under(n: SceneNode, set: Readonly<Record<string, unknown>>): unknown {
+function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const add = (keys: readonly string[]): void => { for (const k of keys) if (k in n) out[k] = field(n, k); };
   const fills = (): void => { if (n.type === "TEXT") out.fills = runsMean(readText(n), "fills"); else if ("fills" in n) out.fills = styled(n, "fills", "fillStyleId"); };
@@ -92,17 +92,22 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): unknown {
 
 /** Every field of a layer the designer can set and a delete would take, as a write names them, then the rest by name. */
 const ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, box: 1, runs: 1, font: 1 } as const;
-const REST = ["x", "y", "rotation", "blendMode", "isMask", "locked", "constraints", "reactions", "vectorPaths", "arcData", "textTruncation", "maxLines", "gridStyleId", "layoutGrids", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description"] as const;
-/** A layer that goes, with everything below it: what would be lost with it. Its own place is the layout's around it. */
-const whole = (n: BaseNode): unknown => nodesBelow(n).map((x) => {
-  const out: unknown[] = [x.id, x.parent && x !== n ? x.parent.id : null];
-  if (x.type === "PAGE" || x.type === "DOCUMENT") return out;
-  out.push(under(x, ALL));
-  for (const k of REST) if (!(x === n && (k === "x" || k === "y"))) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }
-  // An instance's values and swaps (a set's own definitions are read with its variants).
-  if (x.type === "INSTANCE") { const p = x.componentProperties; out.push(Object.keys(p).map((k) => { const v = p[k]; return [k, v ? v.value : null]; })); }
-  return out;
-});
+const REST = ["x", "y", "rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "vectorPaths", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"] as const;
+/** A layer that goes, with everything below it, layer by layer: what would be lost with it. Its own place is the layout's
+ *  around it. */
+function whole(n: BaseNode): Record<string, unknown> {
+  const all: Record<string, unknown> = {};
+  for (const x of nodesBelow(n)) {
+    const out: unknown[] = [x.parent && x !== n ? x.parent.id : null];
+    all[x.id] = out;
+    if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
+    out.push(under(x, ALL));
+    for (const k of REST) if (!(x === n && (k === "x" || k === "y"))) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }
+    // An instance's values and swaps (a set's own definitions are read with its variants).
+    if (x.type === "INSTANCE") { const p = x.componentProperties; out.push(Object.keys(p).map((k) => { const v = p[k]; return [k, v ? v.value : null]; })); }
+  }
+  return all;
+}
 
 /** `on` is a layer that is no longer in the document (a variable or a style has no place in it). */
 const layerGone = (on: object | null): boolean => on !== null && "parent" in on && !inDocument(on as BaseNode);
@@ -110,59 +115,59 @@ const layerGone = (on: object | null): boolean => on !== null && "parent" in on 
 /** What the file holds now under everything the batch `list` (resolved as `t`) would overwrite or remove. */
 export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): Promise<FileValues> {
   const out = new Map<string, Entry>();
-  const put = (op: number, id: string, who: string, value: () => unknown, on: object | null = null, ids?: () => ReadonlySet<string>): void => {
-    const now = (): string => (layerGone(on) ? GONE_VALUE : canonical(value()));
-    out.set(op + ":" + id, { op, who, on, value: now(), now, ...(ids ? { ids } : {}) });
+  const put = (op: number, id: string, who: string, value: () => Readonly<Record<string, unknown>>, on: object | null = null, ids?: () => ReadonlySet<string>): void => {
+    const now = (): Reading => { const v = value(), r: Record<string, string> = {}; for (const k of Object.keys(v)) r[k] = canonical(v[k]); return r; };
+    out.set(op + ":" + id, { op, who, on, value: now(), now, gone: () => layerGone(on), ...(ids ? { ids } : {}) });
   };
   /** The main component a layer is in is part of what the card says: moved into one since, other layers follow it. */
   const main = (n: BaseNode): string | null => { const c = mainComponentOf(n); return c ? c.id : null; };
   /** A layer held from before that has gone since is the op's to refuse as missing, not a value that changed. */
-  const layer = (op: number, n: BaseNode, value: () => unknown, key = n.id, ids?: () => ReadonlySet<string>): void => {
+  const layer = (op: number, n: BaseNode, value: () => Readonly<Record<string, unknown>>, key = n.id, ids?: () => ReadonlySet<string>): void => {
     if (inDocument(n)) put(op, key, label(n), value, n, ids);
-    else out.set(op + ":" + key, { op, who: "", on: null, value: GONE_VALUE, now: () => GONE_VALUE });
+    else out.set(op + ":" + key, { op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
   };
   const going = (op: number, n: BaseNode, key = n.id): void => layer(op, n, () => whole(n), key, () => new Set(nodesBelow(n).map((x) => x.id)));
   const read = async (i: number, op: WriteOp): Promise<void> => {
     const p = t.patches.get(i);
-    if (p) layer(i, p.node, () => [main(p.node), under(p.node, { ...p.set })]);
+    if (p) layer(i, p.node, () => ({ main: main(p.node), ...under(p.node, { ...p.set }) }));
     const r = t.rules.get(i);
-    if (r) for (const m of r.matches) layer(i, m.node, () => [main(m.node), under(m.node, { ...m.set })]);
+    if (r) for (const m of r.matches) layer(i, m.node, () => ({ main: main(m.node), ...under(m.node, { ...m.set }) }));
     if ((op.op === "setFill" || op.op === "setText") && op.nodeId) {
       const n = await nodeById(op.nodeId);
-      if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") layer(i, n, () => [main(n), under(n, op.op === "setFill" ? { fills: true } : { text: true })]);
+      if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") layer(i, n, () => ({ main: main(n), ...under(n, op.op === "setFill" ? { fills: true } : { text: true }) }));
     }
     const mode = t.modes.get(i);
-    if (mode) layer(i, mode.node, () => [main(mode.node), (mode.node.explicitVariableModes || {})[mode.collection.id]]);
+    if (mode) layer(i, mode.node, () => ({ main: main(mode.node), mode: (mode.node.explicitVariableModes || {})[mode.collection.id] }));
     const proto = t.protos.get(i);
-    if (proto) layer(i, proto.node, () => (proto.kind === "reactions" ? [main(proto.node), proto.node.reactions] : proto.was));
+    if (proto) layer(i, proto.node, () => (proto.kind === "reactions" ? { main: main(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) }));
     const move = t.moves.get(i);
-    if (move) layer(i, move.node, () => [move.node.parent ? move.node.parent.id : null, main(move.node), inDocument(move.parent) ? main(move.parent) : null]);
+    if (move) layer(i, move.node, () => ({ parent: move.node.parent ? move.node.parent.id : null, main: main(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
     const v = t.variables.get(i);
-    if (v) put(i, v.variable.id, "'" + v.variable.name + "'", () => v.modes.map((m) => v.variable.valuesByMode[m.modeId]), v.variable);
+    if (v) put(i, v.variable.id, "'" + v.variable.name + "'", () => ({ values: v.modes.map((m) => v.variable.valuesByMode[m.modeId]) }), v.variable);
     const st = t.styles.get(i);
-    if (st) put(i, st.style.id, "'" + st.style.name + "'", () => comparableStyle(st.style), st.style);
+    if (st) put(i, st.style.id, "'" + st.style.name + "'", () => ({ style: comparableStyle(st.style) }), st.style);
     const made = t.creates ? t.creates.targets.get(i) : undefined;
-    if (made && made.kind === "variables") for (const row of made.rows) { const x = row.existing; if (x) put(i, x.id, "'" + row.name + "'", () => x.valuesByMode, x); }
-    if (made && made.kind === "styles") for (const row of made.rows) { const x = row.existing; if (x) put(i, x.id, "'" + x.name + "'", () => comparableStyle(x), x); }
+    if (made && made.kind === "variables") for (const row of made.rows) { const x = row.existing; if (x) put(i, x.id, "'" + row.name + "'", () => ({ values: x.valuesByMode }), x); }
+    if (made && made.kind === "styles") for (const row of made.rows) { const x = row.existing; if (x) put(i, x.id, "'" + x.name + "'", () => ({ style: comparableStyle(x) }), x); }
     const gone = t.deletes.get(i) || (t.swaps ? t.swaps.get(i) : undefined);
     if (gone) going(i, gone.node);
     const tree = t.trees.get(i);
     const u = tree ? tree.update : undefined;
     if (u) {
-      layer(i, u.root, () => [u.root.id, main(u.root)], "result");
+      layer(i, u.root, () => ({ root: u.root.id, main: main(u.root) }), "result");
       for (const x of u.plan.updates) {
         const direct: Record<string, unknown> = {};
         for (const e of x.extras) direct[e] = true;
         layer(i, x.ref, () => under(x.ref, { ...(x.set || {}), ...direct, ...(x.font ? { font: true } : {}) }));
       }
       for (const n of removalsOf(u)) going(i, n, "gone " + n.id);
-      for (const o of u.plan.orders) layer(i, o.parent, () => ("children" in o.parent ? o.parent.children.map((c) => c.id) : []), "order " + o.parent.id);
+      for (const o of u.plan.orders) layer(i, o.parent, () => ({ order: "children" in o.parent ? o.parent.children.map((c) => c.id) : [] }), "order " + o.parent.id);
     }
-    if ((op.op === "createFrame" || op.op === "createText") && op.parentId) { const n = await nodeById(op.parentId); if (n) layer(i, n, () => main(n)); }
+    if ((op.op === "createFrame" || op.op === "createText") && op.parentId) { const n = await nodeById(op.parentId); if (n) layer(i, n, () => ({ main: main(n) })); }
   };
   for (const [i, op] of list.entries()) {
     // What cannot be read is said by the op itself (or the card waits for it, review-reads.ts): never an error here.
-    try { await read(i, op); } catch { put(i, "unread", "", () => null); }
+    try { await read(i, op); } catch { put(i, "unread", "", () => ({})); }
   }
   return out;
 }
@@ -172,7 +177,7 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
 export function changedSince(then: FileValues, now: FileValues, skip: (op: number) => boolean = () => false): string[] | null {
   const out: string[] = [];
   const add = (e: Entry): void => { if (!skip(e.op) && out.indexOf(e.who) < 0) out.push(e.who); };
-  for (const [k, e] of now) { const was = then.get(k); if (e.value !== GONE_VALUE && (!was || was.value !== e.value)) add(e); }
+  for (const [k, e] of now) { const was = then.get(k); if (!e.gone() && (!was || canonical(was.value) !== canonical(e.value))) add(e); }
   for (const [k, e] of then) if (!now.has(k)) add(e);
   return out.length ? out : null;
 }

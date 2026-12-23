@@ -320,7 +320,7 @@ instead of building a second one:
 - a node the spec adds is built, one it drops is removed, one whose type or component changed (or whose change cannot
   be made in place) is built anew in its place. A text built anew takes over the words, colour and name the designer gave
   it by hand, unless the new spec changes them; `warnings` says so. New `runs` over words they edited are refused: put
-  their words in the spec;
+  their words in the spec. So are new words over a text they coloured in part: say its `fills`;
 - `page` and `section` must be absent or the result's (an update never moves it, nor makes a page or section for it); a key appears once per batch; if the result was deleted, a new one is
   built. Removing a node that holds a layer the key did not build refuses the batch.
 

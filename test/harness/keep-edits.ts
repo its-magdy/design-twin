@@ -462,4 +462,89 @@ export const cases: Case[] = [{
     const now = v.valuesByMode[String(extra())];
     ok(`[KEEP] the mode and its value stay, the first mode's goes back (${JSON.stringify(v.valuesByMode)}; ${String(b.r.error)})`, isObj(now) && now.g === 1 && /the mode 'Extra' this batch added to 'Made' stays/.test(b.r.error ?? "") && JSON.stringify(v.valuesByMode[coll.defaultModeId]).includes("0.0666"));
   },
+}, {
+  name: "Apply: an edit made inside one op's own waits is never taken for the batch's, by that op or a later one (#285)",
+  async run() {
+    /** An approved batch over text `T` ("One"), in a frame S; `at` runs inside the first call of the node's `method` (or of
+     *  the text snapshot's font load), as someone editing while Figma works. */
+    const during = async (what: string, ops: (id: string, frame: string) => WriteOp[], method: string, at: (t: FakeNode, w: World) => void, still: (t: FakeNode, w: World) => boolean): Promise<void> => {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "S", handle: "s", children: [{ text: "One", name: "T", handle: "t" }] } }]);
+      await w.send({ type: "set-review-writes", on: true });
+      const t = named(w, "T");
+      const { reply, card, from } = await carded(w, ops(String(seed.applied[0]?.handles?.t), String(seed.applied[0]?.handles?.s)));
+      let on = false;
+      const load = w.figma.loadFontAsync;
+      const own = t[method];
+      if (method === "loadFontAsync") w.figma.loadFontAsync = async (f) => { if (!on && /keepText/.test(new Error().stack ?? "")) { on = true; at(t, w); } return load?.(f); };
+      else t[method] = async (...a: unknown[]) => { if (typeof own === "function") await (own as (...x: unknown[]) => Promise<unknown>).apply(t, a); if (!on) { on = true; at(t, w); } };
+      await press(w, card, "apply");
+      if (load) w.figma.loadFontAsync = load;
+      ok(`[GUARD] ${what}: the edit stays and the card is shown anew (${String(t.characters)}, ${String(t.opacity)}; ${String(stateOf(w)?.note)})`,
+        on && still(t, w) && stateOf(w)?.state === "waiting" && w.posted.slice(from).filter((m) => m.type === "review").length === 2);
+      await press(w, card, "reject");
+      await reply;
+    };
+    await during("a later patch's words, typed while the first loads a font", (id) => [{ op: "patch", nodeId: id, set: { fills: [{ type: "solid", color: "#ff0000" }] } }, { op: "patch", nodeId: id, set: { text: "Two" } }],
+      "loadFontAsync", (t) => { t.characters = "Mine"; }, (t) => t.characters === "Mine" && hex(t) === "#000000");
+    await during("the same patch's words, typed while it sets a text style", (id) => [{ op: "patch", nodeId: id, set: { styles: { text: "Body" }, text: "Two" } }],
+      "setTextStyleIdAsync", (t) => { t.characters = "Mine"; }, (t) => t.characters === "Mine" && t.textStyleId === "");
+    await during("a later patch's opacity, set while the first sets a text style", (id) => [{ op: "patch", nodeId: id, set: { styles: { text: "Body" } } }, { op: "patch", nodeId: id, set: { opacity: 0.5 } }],
+      "setTextStyleIdAsync", (t) => { t.opacity = 0.3; }, (t) => t.opacity === 0.3);
+    await during("a flow renamed while an op before it loads a font", (id, frame) => [{ op: "patch", nodeId: id, set: { text: "Two" } }, { op: "setFlowStart", nodeId: frame, name: "Agent" }],
+      "loadFontAsync", (_t, w) => { w.pages.current.flowStartingPoints = Object.freeze([{ nodeId: String(named(w, "S").id), name: "Mine" }]); },
+      (t, w) => t.characters === "One" && JSON.stringify(w.pages.current.flowStartingPoints).includes("Mine"));
+  },
+}, {
+  name: "Apply: what the batch itself moves is no change of the designer's: a rule over a frame and its children, a connection and its flow (#285)",
+  async run() {
+    const w = await reviewed();
+    const seed = await send(w, [{ op: "createTree", tree: { name: "Row", handle: "row", layout: { display: "flex" }, box: { w: 300, h: 50 }, children: [{ name: "Row", handle: "kid", box: { w: 40, h: 40 }, layout: { display: "flex" } }] } }, { op: "createTree", tree: { name: "Next", handle: "next" } }]);
+    const h = seed.applied[0]?.handles ?? {};
+    const row = w.alive().find((n) => n.id === h.row), kid = w.alive().find((n) => n.id === h.kid);
+    if (!row || !kid) throw new Error("not built: " + String(seed.error));
+    // Turning the frame's auto-layout off moves the child's sizing, as Figma does.
+    let mode: unknown = row.layoutMode;
+    Object.defineProperty(row, "layoutMode", { configurable: true, enumerable: true, get: () => mode, set: (v: unknown) => { mode = v; kid.layoutSizingHorizontal = v === "NONE" ? "FIXED" : "HUG"; } });
+    kid.layoutSizingHorizontal = "HUG";
+    const a = await carded(w, [rule("Row", { layout: { mode: "absolute" }, box: { w: 60 } })]);
+    await press(w, a.card, "apply");
+    const ra = await a.reply;
+    ok(`[GUARD] a frame and its child, both of the rule: applied at the first press (${String(ra.error)})`, ra.ok && w.posted.slice(a.from).filter((m) => m.type === "review").length === 1);
+    await w.send({ type: "set-review-writes", on: true });
+    const b = await carded(w, [{ op: "setReactions", nodeId: String(h.kid), reactions: [{ trigger: "on_click", actions: [{ type: "node", destinationId: String(seed.applied[1]?.id) }] }] }, { op: "setFlowStart", nodeId: String(h.row), name: "Main" }]).catch((e: unknown) => String(e));
+    if (typeof b === "string") { ok(`[GUARD] the connection's card is up (${b})`, false); return; }
+    await press(w, b.card, "apply");
+    const rb = await b.reply;
+    ok(`[GUARD] a connection that starts a flow, the flow named after it: applied at the first press (${String(rb.error)})`, rb.ok && w.posted.slice(b.from).filter((m) => m.type === "review").length === 1);
+  },
+}, {
+  name: "What a delete takes, a run over a translucent fill, a variable the write made: every edit of them counts (#285)",
+  async run() {
+    const w = await reviewed({ rich: true });
+    const seed = await send(w, [{ op: "createVariables", collection: "Made", variables: [["brand", "color", "#111111"]] }, { op: "createTree", tree: { name: "Old", handle: "o" } }]);
+    await w.send({ type: "set-review-writes", on: true });
+    const old = named(w, "Old");
+    old.cornerSmoothing = 0;
+    const del = await carded(w, [{ op: "delete", nodeId: String(seed.applied[1]?.handles?.o) }]);
+    old.cornerSmoothing = 0.6;
+    await press(w, del.card, "apply");
+    ok("[COMPARE] corner smoothing set on a layer to be deleted: shown anew", old.removed !== true && stateOf(w)?.state === "waiting");
+    await press(w, del.card, "reject");
+    await w.send({ type: "set-review-writes", on: false });
+    const spec = (size: number): Spec => ({ key: "k", name: "K", children: [{ name: "R", font: { size }, fills: [{ type: "solid", color: "#000000", opacity: 0.5 }], runs: [{ text: "AB" }, { text: "CD", font: { color: "#0000ff" } }] }] });
+    await send(w, [{ op: "createTree", tree: spec(12) }]);
+    call(named(w, "R"), "setRangeFills", 0, 2, solid("#00ff00"));
+    const r = await send(w, [{ op: "createTree", tree: spec(20) }]);
+    ok(`[KEEP-RESEND] green over a translucent fill: kept (${String(r.error)})`, r.ok && hex({ fills: (call(named(w, "R"), "getStyledTextSegments", ["fills"]) as Array<{ fills: unknown }>)[0]?.fills }) === "#00ff00");
+    const v0 = Object.values(w.scene.variables).find((x) => x.name === "brand");
+    const coll = v0 ? w.scene.collections[v0.variableCollectionId] : undefined;
+    if (!coll) throw new Error("no collection");
+    const b = await previewed(w, [{ op: "createVariables", collection: "Made", modes: [coll.modes[0]?.name ?? "", "Extra"], variables: [["brand", "color", "#222222", "#333333"], ["fresh", "color", "#444444", "#555555"], ["plain", "color", "#666666", "#777777"]] }], () => {
+      const fresh = Object.values(w.scene.variables).find((x) => x.name === "fresh") as (FakeVariable & { setValueForMode(m: string, v: unknown): void }) | undefined;
+      fresh?.setValueForMode(String(coll.modes.find((m) => m.name === "Extra")?.modeId), { r: 0, g: 1, b: 0, a: 1 });
+    });
+    const names = Object.values(w.scene.variables).filter((x) => x.variableCollectionId === coll.id).map((x) => x.name).join();
+    ok(`[KEEP] a new variable given a value by hand stays with its mode, the other new one goes (${names}; ${String(b.r.error)})`, names === "brand,fresh" && coll.modes.some((m) => m.name === "Extra") && /the variable 'fresh' keeps its value/.test(b.r.error ?? ""));
+  },
 }];

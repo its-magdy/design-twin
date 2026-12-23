@@ -31,34 +31,13 @@ function madeBy(now: ReadonlyArray<Paint>, style: string, c: { color?: string; t
   const isBound = !!p.boundVariables && !!p.boundVariables.color;
   return c.token ? isBound : !isBound && isSolid(p, c.color === undefined ? "#000000" : c.color, undefined);
 }
-/** A text with runs: a run whose colour the spec says (or leaves to a plain node colour) reads other than it. A run over a
- *  paint style or several paints is not told. Only on the spec's own words: else the runs have no place. */
-function runColourEdited(n: TextNode, s: TreeNodeSpec): boolean {
-  if (n.characters !== textOf(s) || !n.characters.length) return false;
-  const f = s.fills ? s.fills[0] : undefined;
-  const one = f && f.type === "solid" ? f : null;
-  const plain = !(s.styles && s.styles.fill !== undefined) && (!s.fills || (s.fills.length === 1 && one !== null && one.opacity === undefined));
-  const base = one ? { ...(one.color !== undefined ? { color: one.color } : {}), token: !!(one.tokens && one.tokens.color !== undefined) }
-    : { ...(s.font && s.font.color !== undefined ? { color: s.font.color } : {}), token: !!(s.tokens && s.tokens.fills !== undefined) };
-  const now = n.getStyledTextSegments(["fills", "fillStyleId"]);
-  return placeRuns(s.runs || []).some(({ run, start, end }) => {
-    const token = !!(run.tokens && run.tokens.fills !== undefined), color = run.font && run.font.color;
-    const want = token ? { token } : color !== undefined ? { color } : plain ? base : null;
-    return want !== null && now.some((r) => r.start < end && r.end > start && !madeBy(r.fills, typeof r.fillStyleId === "string" ? r.fillStyleId : "", want));
-  });
-}
-
-/** A layer's fill is other than the spec's. */
-export function colourEdited(n: SceneNode, s: TreeNodeSpec): boolean {
-  if (n.type === "TEXT" && Array.isArray(s.runs)) return runColourEdited(n, s);
-  if (!("fills" in n) || (n.type !== "TEXT" && n.type !== "FRAME") || s.svg !== undefined || s.svgFile !== undefined || s.clone !== undefined) return false;
-  const style = "fillStyleId" in n ? n.fillStyleId : "";
-  if (s.styles && s.styles.fill !== undefined) return style === "" || style === figma.mixed;
-  if (n.fills === figma.mixed || (typeof style === "string" && style !== "") || style === figma.mixed) return true;
-  const now = n.fills;
+/** Whether paints `now` (from the paint style `style`) are other than the spec's node-wide ones. */
+function paintsEdited(now: ReadonlyArray<Paint>, style: string, s: TreeNodeSpec, text: boolean): boolean {
+  if (s.styles && s.styles.fill !== undefined) return style === "";
+  if (style !== "") return true;
   const bound = s.tokens && s.tokens.fills;
   const names = bound === undefined ? [] : typeof bound === "string" ? [bound] : bound;
-  const want: TreeFill[] = s.fills ? s.fills : names.length ? names.map((v) => ({ type: "solid" as const, tokens: { color: v } })) : n.type === "TEXT" ? [{ type: "solid", color: s.font && s.font.color !== undefined ? s.font.color : "#000000" }] : [];
+  const want: TreeFill[] = s.fills ? s.fills : names.length ? names.map((v) => ({ type: "solid" as const, tokens: { color: v } })) : text ? [{ type: "solid", color: s.font && s.font.color !== undefined ? s.font.color : "#000000" }] : [];
   if (now.length !== want.length) return true;
   return want.some((f, i) => {
     const p = now[i];
@@ -67,6 +46,29 @@ export function colourEdited(n: SceneNode, s: TreeNodeSpec): boolean {
     if (f.tokens && f.tokens.color !== undefined) return !isBound;
     return isBound || !isSolid(p, f.color === undefined ? "#000000" : f.color, f.opacity);
   });
+}
+/** A text with runs: a run's colour is other than the spec's, its own or the node's under it. Only on the spec's own
+ *  words: else the runs have no place. */
+function runColourEdited(n: TextNode, s: TreeNodeSpec): boolean {
+  if (n.characters !== textOf(s) || !n.characters.length) return false;
+  const now = n.getStyledTextSegments(["fills", "fillStyleId"]);
+  return placeRuns(s.runs || []).some(({ run, start, end }) => {
+    const token = !!(run.tokens && run.tokens.fills !== undefined), color = run.font && run.font.color;
+    const want = token ? { token } : color !== undefined ? { color } : null;
+    return now.some((r) => {
+      const style = typeof r.fillStyleId === "string" ? r.fillStyleId : "";
+      return r.start < end && r.end > start && (want ? !madeBy(r.fills, style, want) : paintsEdited(r.fills, style, s, true));
+    });
+  });
+}
+
+/** A layer's fill is other than the spec's. */
+export function colourEdited(n: SceneNode, s: TreeNodeSpec): boolean {
+  if (n.type === "TEXT" && Array.isArray(s.runs)) return runColourEdited(n, s);
+  if (!("fills" in n) || (n.type !== "TEXT" && n.type !== "FRAME") || s.svg !== undefined || s.svgFile !== undefined || s.clone !== undefined) return false;
+  const style = "fillStyleId" in n ? n.fillStyleId : "";
+  if (n.fills === figma.mixed || style === figma.mixed) return true;
+  return paintsEdited(n.fills, typeof style === "string" ? style : "", s, n.type === "TEXT");
 }
 
 /** A plain text's font (or the font of a part of it) is other than the spec's: said when it is lost, never carried. */

@@ -43,6 +43,7 @@ src/
   review.ts      the designer's review: the card a write waits on, its preview, and the ticket the agent polls
   review-reads.ts what the card reads of the file (names, current values, followers, landing spot) and Show me
   review-compare.ts what the write would overwrite, read as the card goes up and again at Apply
+                 (card-guard.ts: and once more right before each layer changes)
   toast.ts       Figma's toast; a stale red one comes down when a card goes up
   run.ts         one run's context: read options, counters, warnings, asset tables, memo caches, cancel flag
   state.ts       the run scheduler: queue, bracket (opens/closes each run's context), bridge cancels

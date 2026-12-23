@@ -35,7 +35,7 @@ import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type Plan } from
 import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { ID_DATA, keyBuilt, ownership, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
-import { asLeft, stillAsShown } from "./card-guard";
+import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { carriedFrom, carryOver, type Carried } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
@@ -696,7 +696,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     // The font before the patch: a text style the patch sets replaces it.
     if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
-    if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); }
+    if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
     changed.push({ id: up.ref.id, ...(up.spec.handle !== undefined ? { handle: up.spec.handle } : {}), fields: up.fields });
   }
   const made = newMade(t.refs, t.clones);
@@ -705,7 +705,9 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const [i, b] of plan.builds.entries()) {
     consent();
     const from = madeFrom(made);
+    asLeft(b.parent);
     const n = await buildSubtree(b.spec, b.parent as FrameNode | ComponentNode | ComponentSetNode, made, consent, changes);
+    backFrom(b.parent, ["order", "+"]);
     // On the list before it is stamped: a stamp that throws removes it with the batch. Every node it made goes back, not
     // only its top one: a layer the designer moved out of it since is the batch's too (tree.ts discard).
     const mine = madeNodes(made, from);
@@ -734,7 +736,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const k of plan.kept) stillInDocument(k.ref);
   checkMade(made);
   const replaced = plan.builds.map((b) => b.replaces);
-  for (const o of plan.orders) { consent(); applyOrder(o, built, replaced, allowed, changes); }
+  for (const o of plan.orders) { consent(); applyOrder(o, built, replaced, allowed, changes); asLeft(o.parent); }
   if (plan.stamps.length) {
     consent();
     restamp(plan.stamps, key, changes);

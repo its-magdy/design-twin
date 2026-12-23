@@ -33,8 +33,8 @@ import { errMsg, isList, setFills, setStrokes } from "./util";
 import { boundEffect } from "./effect-of";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
 import { addField, addPlace, addSize, addStyled, boundId, coordTo, fieldTo, keptSentence, quoted, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
-import { guarded, ShownChanged, stillAsShown } from "./card-guard";
-import { mergeText, type Merged, type Run, type TextNow } from "./text-merge";
+import { asLeft, backFrom, stillAsShown } from "./card-guard";
+import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
 /** A patch op whose node, fonts and names all resolved. */
@@ -408,8 +408,10 @@ export async function fontsToKeep(t: TextNode): Promise<FontName[]> {
 }
 /** How a change is put back: `restore` asks `allowed` after every await (RestoreStopped once "Allow edits" is off), leaves
  *  what the designer changed since as they made it and returns it in words (kept.ts). `settle` is called once the change
- *  has set everything: what is there then is its own. */
-export interface Restore { settle(): void; restore(allowed: () => boolean, pass?: RestorePass): Promise<string[]> }
+ *  has set everything: what is there then is its own. A change that awaits between what it sets calls it before each await
+ *  too, and after one with the fields that await itself set (`moved`: "fills", "strokes", "effects", "font"), so one that
+ *  fails there still tells its own from what the designer did meanwhile. */
+export interface Restore { settle(moved?: readonly string[]): void; restore(allowed: () => boolean, pass?: RestorePass): Promise<string[]> }
 /** A Change's `restore` from one: the parts it kept as a sentence about `n`. */
 export const restoring = (n: SceneNode, kept: Restore) => async (allowed: () => boolean, _ours: unknown, pass?: RestorePass): Promise<string | undefined> => {
   const parts = await kept.restore(allowed, pass);
@@ -486,7 +488,11 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
   if (whole) for (const [, id] of whole.bound) if (id) ids.push(id);
   const vars = await variablesById(ids);
   let after: TextNow | null = null;
-  const settle = (): void => { after = read(); nodeParts.settle(); };
+  const settle = (moved?: readonly string[]): void => {
+    if (!moved || !after) { after = read(); nodeParts.settle(); return; }
+    for (const k of ["font", "fills"] as const) if (moved.indexOf(k) >= 0) after = withPart(after, read(), k);
+    if (moved.indexOf("font") >= 0) nodeParts.settle();
+  };
   const restore = async (allowed: () => boolean, pass: RestorePass = newRestorePass()): Promise<string[]> => {
     // After each await: "Allow edits" still on, and the text not removed meanwhile (its fields would throw; what was
     // set on it went with it, which the batch's put-back says: node-lookup.ts stillToRestore).
@@ -801,10 +807,11 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
     }
   });
   return {
-    settle() {
-      w.settle();
-      for (const k of kids) if (inDocument(k.on as SceneNode)) k.settle();
-      if (text) text.settle();
+    settle(moved) {
+      // A new font moves the size of a text that follows its words.
+      w.settle(moved && moved.concat(moved.indexOf("font") >= 0 ? ["width", "height"] : []));
+      if (!moved) for (const k of kids) if (inDocument(k.on as SceneNode)) k.settle();
+      if (text) text.settle(moved);
     },
     async restore(allowed, pass = newRestorePass()) {
       // After each await (a paint style, a text style set back): "Allow edits" still on, and the node not removed meanwhile.
@@ -860,9 +867,11 @@ const unbindPaints = (paints: readonly Paint[]): Paint[] => paints.map((p) => (p
 const fillPaints = (t: PatchTarget, fills: readonly TreeFill[]): Paint[] => fills.map((f) => (f.type === "image" ? imagePaint(f) : bindPaint(t, solid(f.color === undefined ? "#000000" : f.color, f.opacity), f.tokens && f.tokens.color)));
 
 /** Set the patch's fields on the node, in PATCH_FIELDS order. */
-async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
+async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): Promise<void> {
   const n = t.node;
-  const words = n.type === "TEXT" ? n.characters : "";
+  // Around every await: what is set so far is the patch's own, and after it only what the await itself sets (`moved`).
+  const leave = (): void => { asLeft(n); if (kept) kept.settle(); };
+  const back = (moved: readonly string[] = []): void => { consent(); if (kept) kept.settle(moved); backFrom(n, moved.indexOf("font") >= 0 ? moved.concat("size") : moved); };
   const { set } = t;
   const tok = set.tokens || {};
   if (t.props && n.type === "INSTANCE") {
@@ -952,9 +961,10 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
     if (ref === undefined) continue;
     const style = t.refs.paintStyles.get(ref);
     if (!style) throw new Error("paint style '" + ref + "' was not resolved before the batch ran");
+    leave();
     if (k === "fill" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(style.id);
     else if (k === "stroke" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(style.id);
-    consent();
+    back([k === "fill" ? "fills" : "strokes"]);
   }
   // Effects, each bound to its variables, after the paints and their styles (a shadow's spread is drawn only over a
   // visible fill); an effect style over them (setting raw effects detaches one).
@@ -963,28 +973,28 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
   if (effectRef !== undefined && "setEffectStyleIdAsync" in n) {
     const style = t.refs.effectStyles.get(effectRef);
     if (!style) throw new Error("effect style '" + effectRef + "' was not resolved before the batch ran");
+    leave();
     await n.setEffectStyleIdAsync(style.id);
-    consent();
+    back(["effects"]);
   }
   if (n.type === "TEXT") {
     const styleRef = set.styles && set.styles.text;
     if (styleRef !== undefined) {
       const style = t.refs.textStyles.get(styleRef);
       if (!style) throw new Error("text style '" + styleRef + "' was not resolved before the batch ran");
+      leave();
       await n.setTextStyleIdAsync(style.id);
-      consent();
+      back(["font"]);
     }
-    if (set.text !== undefined || set.runs) {
-      if (guarded() && n.characters !== words) throw new ShownChanged("'" + n.name + "' changed while the write was being applied");
-      n.characters = textOf(set);
-    }
+    if (set.text !== undefined || set.runs) n.characters = textOf(set);
     if (set.runs) {
       // Over the text as it is now that its characters are set (each takes the first one's formatting): its text style,
       // the patch's or the one it had, else its font.
+      leave();
       const style = styleRef !== undefined ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
-      consent();
+      back();
       const f = n.fontName;
-      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, { ...runDeps(t.refs, consent, !t.fontsLater), runsAt: "set.runs" }, true);
+      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, { ...runDeps(t.refs, () => back(["font", "fills"]), !t.fontsLater), leaving: leave, runsAt: "set.runs" }, true);
     }
     if (set.autoResize !== undefined) n.textAutoResize = AUTO_RESIZE[set.autoResize];
   }
@@ -1064,7 +1074,8 @@ export async function applyPatch(t: PatchTarget, consent: () => void, allowed: (
     // The designer can have typed at any await above: what the card showed is still there, or nothing is set.
     stillAsShown(t.node);
     // The node checked again after the text-style await, before the fields after it are set.
-    await setFields(t, holding(t.node, consent));
+    await setFields(t, holding(t.node, consent), kept);
+    asLeft(t.node);
     kept.settle();
   } catch (e) {
     if (allowed()) {

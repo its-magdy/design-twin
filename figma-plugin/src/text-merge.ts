@@ -94,6 +94,24 @@ function equal(g: Group, a: readonly Run[], b: readonly Run[], len: number): boo
   });
 }
 
+/** `base` with the font (or the colour) `from` has: what a write left of a text, once an await of its own set that part and
+ *  nothing else of it can be told from the designer's. */
+export function withPart(base: TextNow, from: TextNow, what: "font" | "fills"): TextNow {
+  const g = what === "fills" ? FILL : STYLED[0] as Group;
+  const theirs = carry(from.runs, from.chars, base.chars);
+  const at = cuts([base.runs, theirs], base.chars.length);
+  if (at.length < 2) return base;
+  const runs: Run[] = [];
+  for (let i = 0; i + 1 < at.length; i++) {
+    const start = at[i] as number, end = at[i + 1] as number;
+    const r: Run = { ...(covering(base.runs, start) || {}), start, end };
+    const src = covering(theirs, start);
+    if (src) for (const f of g.fields) if (f in src) r[f] = src[f];
+    runs.push(r);
+  }
+  return { chars: base.chars, runs };
+}
+
 export interface Merged {
   /** what the text goes back to; `whole`: nothing of it is the designer's, so it goes back exactly as it was */
   chars: string;

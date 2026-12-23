@@ -31,6 +31,7 @@ import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import { checkReactions, DEFAULT_DURATION, DEFAULT_EASING, isReactionList, type DestinationRef, type WriteAction, type WriteReaction, type WriteTransition } from "../../bridge/src/reaction-spec.ts";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { keptSentence, watch } from "./kept";
+import { backFrom, flowAdded, stillAsShown } from "./card-guard";
 import { goneFrom, inDocument, nodeById, noNode, removedWith, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 import { errMsg } from "./util";
@@ -312,6 +313,7 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
   consent();
   const w = watch(node);
   w.add({ key: "reactions", label: "prototype interactions", read: () => plain(node.reactions) });
+  stillAsShown(node);
   try { await node.setReactionsAsync(plain(t.reactions) as Reaction[]); } catch (e) {
     if (!inDocument(node)) throw new Error(noNode(node.id));
     throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
@@ -326,7 +328,8 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
   const applied: AppliedWrite = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
   const firstAdded = added[0];
   if (firstAdded) applied.flowAdded = firstAdded.name;
-  if (!removedWith(node)) w.settle();
+  // A page's first connection starts a flow of its own (Figma's doing): a later op on that flow expects it.
+  if (!removedWith(node)) { backFrom(node, ["reactions", "flow"]); if (firstAdded) flowAdded(firstAdded.nodeId); w.settle(); }
   const change: Change = {
     applied,
     kind: "prototype change",

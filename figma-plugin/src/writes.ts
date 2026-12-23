@@ -10,7 +10,7 @@ import { takeRunWarnings } from "./text-runs";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
-import { guardWith, opLanded, ShownChanged, startOp, stillAsShown, stillGoing } from "./card-guard";
+import { asLeft, guardWith, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
@@ -195,6 +195,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
         consent();
         stillAsShown(nd);
         nd.fills = [paint];
+        asLeft(nd);
         kept.settle();
         const change: Change = { applied: ifDefined("id", op.nodeId), kind: "fill change", what: "the fill of '" + nd.name + "' (" + nd.id + ")", on: nd, restore: restoring(nd, kept) };
         changes.push(change);
@@ -203,7 +204,9 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       const target = nd as SceneNode & MinimalFillsMixin;
       const w = watch(target);
       addStyled(w, target, "fills", "fillStyleId", "fill");
+      stillAsShown(target);
       target.fills = [paint];
+      asLeft(target);
       w.settle();
       const change: Change = {
         applied: ifDefined("id", op.nodeId), kind: "fill change", what: "the fill of '" + nd.name + "' (" + nd.id + ")", on: nd,
@@ -240,6 +243,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       consent();
       stillAsShown(nd);
       nd.characters = op.text || "";
+      asLeft(nd);
       kept.settle();
       const change: Change = { applied: ifDefined("id", op.nodeId), kind: "text change", what: "the text of '" + nd.name + "' (" + nd.id + ")", on: nd, restore: restoring(nd, kept) };
       changes.push(change);
@@ -250,7 +254,9 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
     case "clearVariableMode": {
       if (!mode) throw new Error(op.op + ": the op was not resolved before the batch ran");
       consent();
+      stillAsShown(mode.node);
       const change = applyMode(mode);
+      asLeft(mode.node);
       changes.push(change);
       return change.applied;
     }
@@ -265,7 +271,9 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
     case "clearFlowStart": {
       if (!proto || proto.kind !== "flow") throw new Error(op.op + ": the op was not resolved before the batch ran");
       consent();
+      stillAsShown(proto.node);
       const change = applyFlow(proto);
+      asLeft(proto.node);
       changes.push(change);
       return change.applied;
     }
@@ -323,7 +331,10 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
     case "move": {
       if (!move) throw new Error("move: the op was not resolved before the batch ran");
       consent();
+      stillAsShown(move.node);
       const change = applyMove(move);
+      asLeft(move.node);
+      layersMoved();
       changes.push(change);
       return change.applied;
     }
@@ -332,7 +343,9 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
     case "setVariable": {
       if (!variable) throw new Error("setVariable: the op was not resolved before the batch ran");
       consent();
+      stillAsShown(variable.variable);
       const change = applyVariable(variable, consent);
+      asLeft(variable.variable);
       changes.push(change);
       return change.applied;
     }
@@ -545,7 +558,7 @@ async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode
 }
 
 /** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
-interface StaleCard { view: CardView; values: FileValues; changed: string[] }
+interface StaleCard { view: CardView; values: FileValues; changed: string[]; notes?: string[] }
 
 async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard }> {
   const applied: AppliedWrite[] = [];
@@ -693,7 +706,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       const shown = new Map<number, ShownRule>();
       for (const [i, t] of rules.targets) shown.set(i, { token: t.match.token, ...(t.selection ? { selection: t.selection } : {}) });
       let from: Expect = { rules: shown, values };
-      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values }; return { stale: r.stale.view, changed: r.stale.changed, landed: r.landed }; };
+      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values }; return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed }; };
       const card = openCard({
         ops: list, ...view,
         // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
@@ -758,12 +771,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // late): after that the plugin changes nothing, not even to undo its own work, and the reply says what stayed.
     const off = revoked || !editsAllowedNow();
     // A change whose layer the designer deleted while the batch ran went with it: neither put back nor applied.
-    const { restored, failed, gone, stays } = off ? { restored: [], failed: [], ...staying(changes) } : await restoreChanges(changes, editsAllowedNow);
+    const { restored, failed, gone, stays, whole } = off ? { restored: [], failed: [], whole: false, ...staying(changes) } : await restoreChanges(changes, editsAllowedNow);
     // The designer changed what the card showed while the batch ran: all of it is back, and the card is shown anew.
-    if (e instanceof ShownChanged && !off && !failed.length && !stays.length) {
+    // (`failed` is then only what the put-back left as the designer has it since: said on the card.)
+    if (e instanceof ShownChanged && whole && !stays.length) {
       const again = await staleCard();
       guardWith(null);
-      if (again) return { stale: again };
+      if (again) return { stale: { ...again, notes: failed } };
     }
     const kept = !revoked && off && stays.length
       ? "; 'Allow edits' was turned off before the batch could put back its " + countChanges(stays) + ", so they stay applied"
@@ -862,8 +876,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   if (imgs.pending.length || creates.importCount || [trees, patches, rules, sources].some((x) => x.importCount > 0)) {
     const late = await staleCard((i) => creates.targets.has(i));
     if (late) {
-      const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
-      if (!failed.length && !stays.length) return { stale: late };
+      const { restored, failed, stays, whole } = await restoreChanges(changes, editsAllowedNow);
+      if (whole && !stays.length) return { stale: { ...late, notes: failed } };
       const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + failed.map((f) => "; " + f).join(""), ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}) };
       notWhole.add(r);
       return r;
@@ -881,7 +895,6 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
         mode: modes.targets.get(i), proto: protos.targets.get(i), tree: trees.targets.get(i), patch: patches.targets.get(i), move: structure.moves.get(i),
         variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i),
       }, changes);
-      opLanded(i);
     } catch (e) {
       return fail(i, op, e);
     }

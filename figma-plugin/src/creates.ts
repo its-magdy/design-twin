@@ -39,7 +39,7 @@ import { swapImpact } from "./swaps";
 import { resolveRefs, slotImpact, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { inOp, opLanded, startOp } from "./card-guard";
+import { asLeft, changesOf, startOp } from "./card-guard";
 import { joined, keptSentence, same, watch, type Watch } from "./kept";
 
 type AnyStyle = PaintStyle | TextStyle | EffectStyle;
@@ -445,15 +445,17 @@ function applyVariables(t: VariablesTarget, refs: ResolvedRefs, consent: () => v
       const said: string[] = [];
       for (const w of cells0.values()) w.decide(pass);
       const mine = (v: Variable, modeId: string): boolean => { const w = cells0.get(v); return !w || !w.has("mode:" + modeId) || !w.kept("mode:" + modeId); };
-      const own = new Set(createdVars.map((v) => v.id));
+      // One it made that the designer has given another value since is theirs too, with what holds it.
+      const taken = createdVars.filter((v) => { const w = cells0.get(v); return !!w && Object.keys(v.valuesByMode).some((m) => w.has("mode:" + m) && w.kept("mode:" + m)); });
+      const own = new Set(createdVars.filter((v) => taken.indexOf(v) < 0).map((v) => v.id));
       const theirs = coll && made ? coll.variableIds.filter((id) => !own.has(id)) : [];
       if (made && coll && !theirs.length) { check(); coll.remove(); }
       else {
-        if (theirs.length) said.push("the collection '" + t.name + "' stays: " + theirs.length + (theirs.length === 1 ? " variable" : " variables") + " the batch did not make " + (theirs.length === 1 ? "was" : "were") + " added to it since");
+        if (theirs.length) said.push("the collection '" + t.name + "' stays: " + theirs.length + (theirs.length === 1 ? " variable" : " variables") + " in it " + (theirs.length === 1 ? "was" : "were") + " added or changed since");
         // Every value written, new variables' too, set back newest first: each step back is a state the apply passed
         // through, so none makes an alias loop.
-        for (const k of kept.slice().reverse()) { check(); if (k.value !== undefined && mine(k.v, k.modeId)) k.v.setValueForMode(k.modeId, k.value); }
-        for (const v of createdVars.slice().reverse()) { check(); v.remove(); }
+        for (const k of kept.slice().reverse()) { check(); if (k.value !== undefined && taken.indexOf(k.v) < 0 && mine(k.v, k.modeId)) k.v.setValueForMode(k.modeId, k.value); }
+        for (const v of createdVars.slice().reverse()) { if (taken.indexOf(v) >= 0) continue; check(); v.remove(); }
         for (const m of added.slice().reverse()) {
           check();
           if (!coll) continue;
@@ -818,11 +820,11 @@ export async function applyCreates(res: CreateResolution, consent: () => void, c
   for (const [index] of ordered) startOp(index);
   for (const [index, t] of ordered) {
     try {
-      inOp(index);
+      startOp(index, true);
       const clear = t.kind === "variables" && first ? tables : [];
       if (t.kind === "variables") first = false;
       rows.set(index, t.kind === "variables" ? applyVariables(t, res.refs, consent, changes, clear, start) : await applyStyles(t, res.refs, consent, changes));
-      opLanded(index);
+      if (t.kind === "variables") for (const v of changesOf(index)) asLeft(v);
     } catch (e) {
       throw new CreateFailed(index, e);
     }

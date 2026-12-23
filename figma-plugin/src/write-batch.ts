@@ -151,9 +151,9 @@ export class RestoreStopped extends Error {}
  *  or a later one's, so decided once all are done; nothing of it stays, and it is neither called undone nor "could not
  *  be undone"), and what stays: every change neither undone nor gone, which a reply lists as applied. One undone but for
  *  a part it left as the designer has since made it (a section side they resized) is undone, its sentence with the
- *  others. `allowed` is asked before each: once the designer has turned "Allow edits" off, the plugin changes nothing
+ *  others. `whole`: every change went back, or with its layer, but for such parts. `allowed` is asked before each: once the designer has turned "Allow edits" off, the plugin changes nothing
  *  more, not even to undo its own work, and the rest are reported as kept. */
-export async function restoreChanges(changes: readonly Change[], allowed: () => boolean): Promise<{ restored: Change[]; failed: string[]; gone: Change[]; stays: Change[] }> {
+export async function restoreChanges(changes: readonly Change[], allowed: () => boolean): Promise<{ restored: Change[]; failed: string[]; gone: Change[]; stays: Change[]; whole: boolean }> {
   const restored: Change[] = [];
   const failures: Array<[Change, string]> = [];
   let stop: { rest: Change[]; tail: string } | null = null;
@@ -221,7 +221,7 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
   const kept = stop ? stop.rest.filter((c) => !settled.has(c)) : [];
   if (stop && kept.length) failed.push("'Allow edits' was turned off while the batch was being put back, so " + countChanges(kept).replace(/ earlier /g, " ") + " stay applied" + stop.tail);
   const done = new Set([...restored, ...gone]);
-  return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)) };
+  return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)), whole: !stop && !failures.some(([c]) => !settled.has(c)) };
 }
 
 /** "1 earlier variable mode change", "2 earlier created trees and 1 earlier variable mode change": `changes` counted

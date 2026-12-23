@@ -32,7 +32,7 @@ import { boundEffect, effectOf, effectUses } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { boundOpacityAgain, errMsg } from "./util";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
-import { stillAsShown } from "./card-guard";
+import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
 import { changesBefore } from "./patch";
@@ -605,6 +605,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
       const fam = tok.fontFamily ? t.refs.variables.get(tok.fontFamily) : undefined;
       const sty = tok.fontStyle ? t.refs.variables.get(tok.fontStyle) : undefined;
       const weight = tok.fontWeight !== undefined && tok.fontWeight !== null;
+      asLeft(st);
       if (fam || sty || weight) {
         const families = [st.fontName.family];
         const styles = [st.fontName.style];
@@ -620,6 +621,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
           try { await figma.loadFontAsync({ family, style }); } catch { /* not this one */ }
         }
       }
+      backFrom(st);
       for (const k of Object.keys(tok) as TextStyleTokenField[]) {
         const ref = tok[k];
         if (ref === undefined) continue;
@@ -635,6 +637,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
     throw e;
   }
   w.settle();
+  asLeft(st);
   return { applied: { id: st.id }, kind: "style change", what: "the " + st.type.toLowerCase() + " style '" + st.name + "'", restore };
 }
 

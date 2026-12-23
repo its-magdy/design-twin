@@ -1301,7 +1301,8 @@ same key comes back and the result is still in the file, it is updated instead o
   change cannot be made in place (a text's `runs` or the `font` under them, `truncate`, `maxLines` or sizing mode, a dropped text style, an
   instance's dropped property, name or size), is built anew in the old one's place, which is removed. A text built anew
   takes over the words, colour and name the designer gave the old one by hand, unless the new spec changes them, and
-  `warnings` says so; new `runs` over words they edited are refused;
+  `warnings` says so (and says when a font they set by hand is not kept); new `runs` over words they edited, or new words
+  over a text they coloured in part, are refused;
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place.
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses

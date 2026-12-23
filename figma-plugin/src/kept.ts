@@ -66,8 +66,8 @@ export interface Watch {
   has(key: string): boolean;
   /** the value `key` had when it was added */
   was(key: string): unknown;
-  /** The write has set everything: what the parts read now is its own. */
-  settle(): void;
+  /** The write has set everything: what the parts read now is its own (`only`: just these parts). */
+  settle(only?: readonly string[]): void;
   /** Which parts the designer changed since. `tie`: a kept part `[a, b]` keeps `b` with it, without a word. */
   decide(pass: RestorePass, ties?: ReadonlyArray<readonly [string, string]>): void;
   /** what the put-back leaves `key` at: its old value, or the designer's when it is kept */
@@ -99,7 +99,7 @@ export function watch(on: object): Watch {
     add(p) { if (!parts.has(p.key)) parts.set(p.key, { part: p, was: p.read(), kept: false, said: false, back: false }); },
     has: (key) => parts.has(key),
     was: (key) => get(key).was,
-    settle() { for (const h of parts.values()) h.after = { v: seen(h, h.part.read()) }; },
+    settle(only) { for (const h of parts.values()) if (!only || only.indexOf(h.part.key) >= 0) h.after = { v: seen(h, h.part.read()) }; },
     decide(pass, ties = []) {
       const before = pass.kept.get(on);
       const left = pass.left.get(on);
