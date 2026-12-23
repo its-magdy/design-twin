@@ -31,7 +31,8 @@
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { createdThisSession, layersTaken } from "./session";
 import { changesBefore, leavesLayout } from "./patch";
-import type { Change, OpProblem } from "./write-batch";
+import { newRestorePass, type Change, type OpProblem } from "./write-batch";
+import { addPlace, addSize, coordTo, keptSentence, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
 import { goneFrom, nodeById, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 
@@ -320,29 +321,54 @@ export function applyMove(t: MoveTarget): Change {
   const from = node.parent;
   if (!from || !("insertChild" in from)) throw new Error("node " + label(node) + " has no parent to move it from");
   const at = from.children.indexOf(node);
-  const x = node.x, y = node.y, w = node.width, h = node.height;
-  // How its size is decided (reparenting can change it: a FILL child leaving auto-layout becomes fixed).
-  const sizing = "layoutSizingHorizontal" in node ? { h: node.layoutSizingHorizontal, v: node.layoutSizingVertical } : null;
+  // Where it is, its size and how that is decided (reparenting can change it: a FILL child leaving auto-layout becomes
+  // fixed): each goes back only while it is what the move left (kept.ts). The place is its parent, and within the parent
+  // it was moved in its order among the layers that were there: one added beside it since does not move it.
+  const w = watch(node);
+  let left: readonly SceneNode[] | null = null; // the order the move left, when it stayed in its parent
+  const order = (): readonly SceneNode[] => (from === parent ? from.children : []).filter((c) => !c.removed);
+  // Inside a layer the batch itself made (its put-back is taking that one back): no place to keep, so it goes home.
+  let made: ReadonlySet<string> = new Set<string>();
+  const inMade = (): boolean => { for (let p: BaseNode | null = node.parent; p; p = p.parent) if (made.has(p.id)) return true; return false; };
+  w.add({ key: "place", label: "place", read: () => {
+    if (inMade()) return from === parent ? "as moved" : parent.id;
+    if (node.parent !== from || from !== parent || !left) return node.parent ? node.parent.id : null;
+    const now = order(), then = left.filter((c) => now.indexOf(c) >= 0);
+    return same(now.filter((c) => then.indexOf(c) >= 0).map((c) => c.id), then.map((c) => c.id)) ? "as moved" : "reordered";
+  } });
+  addSize(w, node);
+  addPlace(w, node);
   if (t.index === undefined) parent.appendChild(node);
   else parent.insertChild(t.index, node);
+  left = order();
+  w.settle();
   const applied: AppliedWrite = { id: node.id, parentId: parent.id };
   return {
     applied,
     kind: "moved node",
     what: "the move of " + label(node),
     on: node,
-    restore() {
-      from.insertChild(Math.min(at, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
-      if ((node.width !== w || node.height !== h) && "resize" in node) node.resize(w, h);
-      if (sizing && "layoutSizingHorizontal" in node) {
+    restore(_allowed, ours, pass = newRestorePass()) {
+      made = ours;
+      // Moved somewhere else by the designer since: it stays there, with its size and position.
+      w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"]]);
+      if (!w.kept("place")) {
+        from.insertChild(Math.min(at, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
+        const to = sizeTo(w, node);
+        if ((node.width !== to.width || node.height !== to.height) && "resize" in node) node.resize(to.width, to.height);
         const inFlex = !!node.parent && "layoutMode" in node.parent && node.parent.layoutMode !== "NONE";
         const ownFlex = "layoutMode" in node && node.layoutMode !== "NONE";
         const fits = (m: string): boolean => (m === "FILL" ? inFlex : m === "HUG" ? ownFlex || node.type === "TEXT" : inFlex || ownFlex);
-        if (node.layoutSizingHorizontal !== sizing.h && fits(sizing.h)) node.layoutSizingHorizontal = sizing.h;
-        if (node.layoutSizingVertical !== sizing.v && fits(sizing.v)) node.layoutSizingVertical = sizing.v;
+        for (const k of ["width", "height"] as const) {
+          const mode = sizingTo(w, k), f = sizingField(k);
+          if (typeof mode === "string" && Reflect.get(node, f) !== mode && fits(mode)) Reflect.set(node, f, mode);
+        }
+        const x = coordTo(w, "x"), y = coordTo(w, "y");
+        if (node.x !== x) node.x = x;
+        if (node.y !== y) node.y = y;
       }
-      if (node.x !== x) node.x = x;
-      if (node.y !== y) node.y = y;
+      const parts = w.finish(pass);
+      return parts.length ? keptSentence(label(node), parts) : undefined;
     },
   };
 }

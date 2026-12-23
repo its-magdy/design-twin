@@ -38,7 +38,8 @@ import { applyPatch, resolvePatchNode, type PatchTarget } from "./patch";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, existingComponent, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
-import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { addField, addSize, boundId, fieldTo, keptSentence, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
 import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
@@ -430,12 +431,7 @@ export const PLACE_FIELDS: readonly ExtraField[] = ["absolute", "grow", "alignSe
 const BEFORE_FIELDS: readonly ExtraField[] = [...PLACE_FIELDS, "clip"];
 const AFTER_FIELDS: readonly ExtraField[] = ["sizeLimits", "strokesInLayout", "x", "y"];
 
-/** The variable a number field of `n` is bound to (its id), or null. */
-function boundTo(n: SceneNode, k: string): string | null {
-  const bv: unknown = "boundVariables" in n ? n.boundVariables : undefined;
-  const a: unknown = isObj(bv) ? bv[k] : undefined;
-  return isObj(a) && typeof a.id === "string" ? a.id : null;
-}
+const EXTRA_LABELS: Readonly<Record<string, string>> = { clipsContent: "clipping", minWidth: "size limits", maxWidth: "size limits", minHeight: "size limits", maxHeight: "size limits", strokesIncludedInLayout: "strokes in the layout", x: "position", y: "position" };
 
 /**
  * Set the direct fields `fields` (those of `only`) of a kept node from its new spec. Its Change is on `changes` before
@@ -446,42 +442,49 @@ function boundTo(n: SceneNode, k: string): string | null {
 function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[], only: readonly ExtraField[], variables: ReadonlyMap<string, Variable>, changes: Change[]): void {
   const todo = only.filter((f) => fields.indexOf(f) >= 0);
   if (!todo.length) return;
-  const kept: Array<[string, unknown]> = [];
+  // Each field it sets goes back only while it is what this left (kept.ts); `was` as each is set, `after` once all are.
+  const w = watch(n);
+  const kept: string[] = [];
   const limits = todo.indexOf("sizeLimits") >= 0;
-  const bound: Array<[(typeof LIMITS)[number], string | null]> = limits ? LIMITS.map((k) => [k, boundTo(n, k)]) : [];
   // A limit can grow or shrink the node: its size and how it is decided are put back after the limits.
-  const size = limits ? { w: n.width, h: n.height, sizing: (["layoutSizingHorizontal", "layoutSizingVertical"] as const).map((k) => [k, k in n ? Reflect.get(n, k) : undefined] as const) } : null;
+  if (limits) { for (const k of LIMITS) if (k in n) addField(w, n, k, "size limits"); addSize(w, n); }
   changes.push({
     applied: { id: n.id },
     kind: "updated node",
     what: "the place, clipping or size limits of " + label(n),
     on: n,
-    async restore(allowed) {
+    async restore(allowed, _ours, pass = newRestorePass()) {
+      w.decide(pass);
       // A clip already back (the patch after it put it back first: patch.ts clipWas) is left as it is. Every other field
       // is set even when equal: a size limit set raw unbinds its variable, which the binding below then puts back.
-      for (const [k, v] of kept.slice().reverse()) if (k !== "clipsContent" || Reflect.get(n, k) !== v) Reflect.set(n, k, v);
-      if (size) {
-        if ((n.width !== size.w || n.height !== size.h) && "resize" in n) n.resize(size.w, size.h);
-        for (const [k, v] of size.sizing) if (v !== undefined && Reflect.get(n, k) !== v) Reflect.set(n, k, v);
+      for (const k of kept.slice().reverse()) if (!w.kept(k) && (k !== "clipsContent" || Reflect.get(n, k) !== fieldTo(w, k))) Reflect.set(n, k, fieldTo(w, k));
+      if (limits) {
+        const to = sizeTo(w, n);
+        if ((n.width !== to.width || n.height !== to.height) && "resize" in n) n.resize(to.width, to.height);
+        for (const k of ["width", "height"] as const) { const v = sizingTo(w, k); if (v !== undefined && Reflect.get(n, sizingField(k)) !== v) Reflect.set(n, sizingField(k), v); }
       }
       // Each variable looked up is an await: the node removed meanwhile has nothing left to bind back, and its fields
       // throw (node-lookup.ts stillToRestore: the batch's put-back says the change went with it).
-      for (const [k, id] of bound) {
-        if (boundTo(n, k) === id) continue;
+      for (const k of limits ? LIMITS : []) {
+        if (!w.has(k) || w.kept(k)) continue;
+        const id = (w.to(k) as Field).bound;
+        if (boundId(n, k) === id) continue;
         const v = id ? await figma.variables.getVariableByIdAsync(id) : null;
         stillToRestore(n);
         if (id && !allowed()) throw new RestoreStopped("'Allow edits' was turned off");
         n.setBoundVariable(k, v);
       }
+      const parts = w.finish(pass);
+      return parts.length ? keptSentence(label(n), parts) : undefined;
     },
   });
   const put = (k: string, v: unknown): void => {
     if (!(k in n)) return;
-    const was: unknown = Reflect.get(n, k);
-    if (was === v) return;
+    if (Reflect.get(n, k) === v) return;
+    addField(w, n, k, EXTRA_LABELS[k] || "place in the auto-layout");
     // Recorded once it is set: a setter that throws changed nothing to put back.
     if (!Reflect.set(n, k, v)) throw new Error("cannot set " + k);
-    kept.push([k, was]);
+    kept.push(k);
   };
   const parent = n.parent;
   const onPage = !parent || parent.type === "PAGE";
@@ -498,11 +501,12 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
       for (const k of LIMITS) {
         const ref = s.tokens && s.tokens[k];
         const v = ref !== undefined ? variables.get(ref) : undefined;
-        if (v && boundTo(n, k) !== v.id) n.setBoundVariable(k, v);
+        if (v && boundId(n, k) !== v.id) n.setBoundVariable(k, v);
       }
     } else if (f === "strokesInLayout") put("strokesIncludedInLayout", s.strokesInLayout === true);
     else if ((f === "x" || f === "y") && s[f] !== undefined && (onPage || !inFlex || s.absolute === true)) put(f, s[f]);
   }
+  w.settle();
 }
 
 /** Whether `n` is one of `parent`'s children now. A removed node is no one's (and Figma throws on reading any field of
@@ -540,16 +544,29 @@ function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], repla
   const want = was.slice();
   slots.forEach((slot, k) => { const n = seq[k]; if (n) want[slot] = n; });
   const putBack = (): void => { arrange(parent, was.filter((c) => childOf(c, parent))); };
+  // Put back only while the layers are in the order this left them: one the designer gave them since stays, and is said.
+  let left: readonly SceneNode[] | null = null;
+  const reordered = (): boolean => {
+    if (!left) return false;
+    const now = parent.children.filter((c) => (left || []).indexOf(c) >= 0);
+    const then = left.filter((c) => now.indexOf(c) >= 0);
+    return now.some((c, i) => c !== then[i]);
+  };
   const change: Change = {
     applied: { id: parent.id },
     kind: "reordered frame",
     what: "the order of the layers in " + label(parent),
     on: parent,
-    restore: putBack,
+    restore() {
+      if (reordered()) return keptSentence(label(parent), ["layer order"]);
+      putBack();
+      return undefined;
+    },
   };
   changes.push(change);
   try {
     arrange(parent, want);
+    left = parent.children.slice();
   } catch (e) {
     if (allowed()) {
       try { putBack(); changes.splice(changes.indexOf(change), 1); } catch { /* the batch's restore tries again and reports it */ }

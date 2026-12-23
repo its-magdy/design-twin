@@ -31,7 +31,8 @@ import { imagePaint } from "./images";
 import { boundEffect, effectOf, effectUses } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { boundOpacityAgain, errMsg } from "./util";
-import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
+import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
 import { changesBefore } from "./patch";
 import { componentHolding, layerNodesDeletedWith, layersDeletedWith, mainsAmong, movedComponents, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
@@ -442,11 +443,18 @@ function figmaValue(value: SourceValue, refs: ResolvedRefs): VariableValue {
 export function applyVariable(t: VariableTarget, consent: () => void): Change {
   const v = t.variable;
   const kept: Array<{ modeId: string; value: VariableValue | undefined }> = [];
-  const restore = (allowed: () => boolean): void => {
+  // A mode's value the designer changed since stays as they set it, and is said (kept.ts).
+  const w = watch(v);
+  const several = t.modes.length > 1;
+  for (const m of t.modes) w.add({ key: "mode:" + m.modeId, label: several ? "value in mode '" + m.name + "'" : "value", read: () => v.valuesByMode[m.modeId] });
+  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): string | undefined => {
+    w.decide(pass);
     for (const k of kept.slice().reverse()) {
       if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
-      if (k.value !== undefined) v.setValueForMode(k.modeId, k.value);
+      if (k.value !== undefined && !w.kept("mode:" + k.modeId)) v.setValueForMode(k.modeId, k.value);
     }
+    const parts = w.finish(pass);
+    return parts.length ? keptSentence("the variable '" + v.name + "'", parts) : undefined;
   };
   try {
     for (const m of t.modes) {
@@ -470,6 +478,7 @@ export function applyVariable(t: VariableTarget, consent: () => void): Change {
     try { restore(() => true); } catch { /* reported with the error below */ }
     throw e;
   }
+  w.settle();
   const applied: AppliedWrite = { id: v.id, modes: t.modes.map((m) => m.name) };
   return { applied, kind: "variable change", what: "the values of the variable '" + v.name + "'", restore };
 }
@@ -502,6 +511,9 @@ function putBack(o: object, k: string, v: unknown): void {
   if (!Reflect.set(o, k, v)) throw new Error("cannot set " + k);
 }
 
+/** What a kept field of a style is called. */
+const STYLE_LABELS: Readonly<Record<string, string>> = { fontName: "font", fontSize: "font size", lineHeight: "line height", letterSpacing: "letter spacing", textCase: "case", textDecoration: "decoration", paragraphSpacing: "paragraph spacing", paragraphIndent: "paragraph indent" };
+
 /** Set a setStyle's fields; the Change puts the old ones back (a text style's bound variables included). A text style's
  *  font now and the one it ends with are loaded first, read live: an earlier op of the batch (a variable its font is
  *  bound to) may have changed it since the batch resolved, and putting it back needs it loaded too. */
@@ -513,28 +525,42 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
       try { await figma.loadFontAsync(f); } catch { throw new Error("text style '" + st.name + "': font '" + f.family + " " + f.style + "' is not available in this file (an earlier op of the batch changed its font)"); }
     }
   }
+  // Each field goes back only while it is what this edit left; one the designer changed since stays, and is said
+  // (kept.ts). A text style's field and the variable it is bound to are one: compared by the variable when it has one.
+  const w = watch(st);
   const old = keepStyle(st);
-  const restore = (allowed: () => boolean): void => {
+  const fields = Object.keys(old);
+  const boundTo = (k: string): string | null => { const b = st.type === "TEXT" ? (st.boundVariables || {})[k as VariableBindableTextField] : undefined; return b ? b.id : null; };
+  for (const k of fields) {
+    const by = k === "fontName" ? ["fontFamily", "fontStyle", "fontWeight"] : [k];
+    w.add({ key: k, label: STYLE_LABELS[k] || k, read: () => ({ v: keepStyle(st)[k], bound: by.map(boundTo) }), view: (x) => { const f = x as { v: unknown; bound: Array<string | null> }; return { bound: f.bound, v: k === "fontName" ? fontUnder(f.v, !!f.bound[0], !!(f.bound[1] || f.bound[2])) : f.bound[0] ? null : meaning(f.v) }; } });
+  }
+  const holder = (k: string): string => (k === "fontFamily" || k === "fontStyle" || k === "fontWeight" ? "fontName" : k);
+  const mine = (k: string): boolean => !w.has(holder(k)) || !w.kept(holder(k));
+  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): string | undefined => {
     const check = (): void => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); };
     check();
-    if (st.type === "PAINT") putBack(st, "paints", old.paints);
-    if (st.type === "EFFECT") putBack(st, "effects", old.effects);
+    w.decide(pass);
+    if (st.type === "PAINT" && mine("paints")) putBack(st, "paints", old.paints);
+    if (st.type === "EFFECT" && mine("effects")) putBack(st, "effects", old.effects);
     if (st.type === "TEXT") {
       // A field the edit bound that was not bound before is unbound first (its value stays), then the raw values go back,
       // then the old bindings.
       const was = new Set<string>(t.bound.map((b) => b.field));
       const nowBound = st.boundVariables || {};
-      for (const k of Object.keys(nowBound) as VariableBindableTextField[]) if (nowBound[k] && !was.has(k)) { check(); st.setBoundVariable(k, null); }
-      for (const k of ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "paragraphSpacing", "paragraphIndent"]) putBack(st, k, old[k]);
+      for (const k of Object.keys(nowBound) as VariableBindableTextField[]) if (nowBound[k] && !was.has(k) && mine(k)) { check(); st.setBoundVariable(k, null); }
+      for (const k of ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "paragraphSpacing", "paragraphIndent"]) if (mine(k)) putBack(st, k, old[k]);
       const now = st.boundVariables || {};
       for (const b of t.bound) {
         check();
         const a = now[b.field];
-        if (!a || a.id !== b.variable.id) st.setBoundVariable(b.field, b.variable);
+        if (mine(b.field) && (!a || a.id !== b.variable.id)) st.setBoundVariable(b.field, b.variable);
       }
     }
-    putBack(st, "description", old.description);
-    putBack(st, "name", old.name);
+    if (mine("description")) putBack(st, "description", old.description);
+    if (mine("name")) putBack(st, "name", old.name);
+    const parts = w.finish(pass);
+    return parts.length ? keptSentence("the style '" + st.name + "'", parts) : undefined;
   };
   try {
     consent();
@@ -606,6 +632,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
     try { restore(() => true); } catch { /* reported with the error below */ }
     throw e;
   }
+  w.settle();
   return { applied: { id: st.id }, kind: "style change", what: "the " + st.type.toLowerCase() + " style '" + st.name + "'", restore };
 }
 

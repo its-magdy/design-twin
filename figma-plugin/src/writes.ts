@@ -19,7 +19,8 @@ import { buildTree, resolveTreeOps, treeGone, type TreeTarget } from "./tree";
 import { destGone, makeDest } from "./places";
 import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, touchedBy } from "./keyed";
 import { countPropertySteps, fileChanged, orphanWarnings, propertyUndoSteps, removeDefs } from "./component-build";
-import { applyPatch, changesBefore, keepText, resolvePatchOps, type PatchTarget } from "./patch";
+import { applyPatch, changesBefore, keepText, resolvePatchOps, restoring, type PatchTarget } from "./patch";
+import { addStyled, keptSentence, styledTo, watch } from "./kept";
 import { markCreated } from "./session";
 import { resolveRuleOps, type RuleTarget, type ShownRule } from "./rules";
 import { applyStyle, applyVariable, resolveSourceOps, type StyleTarget, type VariableTarget } from "./sources";
@@ -27,7 +28,7 @@ import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps } from "./crea
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
 import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
-import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
+import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, newRestorePass, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
 import { imageTableError, type ImageTable } from "../../bridge/src/image-spec.ts";
@@ -187,27 +188,36 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       // run (keepText loads the fonts that needs).
       if (nd.type === "TEXT") {
         // Deleted while its fonts loaded (node-lookup.ts): checked after each load, before the text is read again.
-        const restore = await keepText(nd, () => stillInDocument(nd, "node", "setFill: "));
+        const kept = await keepText(nd, () => stillInDocument(nd, "node", "setFill: "));
         stillInDocument(nd, "node", "setFill: ");
         consent();
         nd.fills = [paint];
-        const change: Change = { applied: ifDefined("id", op.nodeId), kind: "fill change", what: "the fill of '" + nd.name + "' (" + nd.id + ")", on: nd, restore };
+        kept.settle();
+        const change: Change = { applied: ifDefined("id", op.nodeId), kind: "fill change", what: "the fill of '" + nd.name + "' (" + nd.id + ")", on: nd, restore: restoring(nd, kept) };
         changes.push(change);
         return change.applied;
       }
       const target = nd as SceneNode & MinimalFillsMixin;
-      const old = target.fills;
-      const oldStyle = target.fillStyleId;
+      const w = watch(target);
+      addStyled(w, target, "fills", "fillStyleId", "fill");
       target.fills = [paint];
+      w.settle();
       const change: Change = {
         applied: ifDefined("id", op.nodeId), kind: "fill change", what: "the fill of '" + nd.name + "' (" + nd.id + ")", on: nd,
-        // The paints, then the paint style they came from (setting paints detaches it).
-        async restore(allowed) {
-          target.fills = old;
-          if (typeof oldStyle === "string" && oldStyle && target.fillStyleId !== oldStyle) {
-            await target.setFillStyleIdAsync(oldStyle);
-            if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
+        // The paints, then the paint style they came from (setting paints detaches it) — unless the designer has given it
+        // another fill since: that one stays, and is said.
+        async restore(allowed, _ours, pass = newRestorePass()) {
+          w.decide(pass);
+          if (!w.kept("fills")) {
+            const old = styledTo(w, "fills");
+            target.fills = old.v as MinimalFillsMixin["fills"];
+            if (typeof old.style === "string" && old.style && target.fillStyleId !== old.style) {
+              await target.setFillStyleIdAsync(old.style);
+              if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
+            }
           }
+          const parts = w.finish(pass);
+          return parts.length ? keptSentence("'" + nd.name + "' (" + nd.id + ")", parts) : undefined;
         },
       };
       changes.push(change);
@@ -222,11 +232,12 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       const still = (): void => stillInDocument(nd, "node", "setText: ");
       still();
       consent();
-      const restore = await keepText(nd, still);
+      const kept = await keepText(nd, still);
       still();
       consent();
       nd.characters = op.text || "";
-      const change: Change = { applied: ifDefined("id", op.nodeId), kind: "text change", what: "the text of '" + nd.name + "' (" + nd.id + ")", on: nd, restore };
+      kept.settle();
+      const change: Change = { applied: ifDefined("id", op.nodeId), kind: "text change", what: "the text of '" + nd.name + "' (" + nd.id + ")", on: nd, restore: restoring(nd, kept) };
       changes.push(change);
       return change.applied;
     }

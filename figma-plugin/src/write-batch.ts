@@ -4,6 +4,7 @@
 import type { AppliedWrite, WriteResult } from "../../bridge/src/commands.ts";
 import { removedWith } from "./node-lookup";
 import { errMsg } from "./util";
+import type { TextNow } from "./text-merge";
 
 /** One reason an op cannot run, against its op index. */
 export interface OpProblem {
@@ -58,7 +59,7 @@ export interface Change {
    *  back whole, whichever op of it made each one (node-lookup.ts takeBack). `pass` is the put-back it is part of. A
    *  sentence back: the change went back but for a part the designer has changed since, which it left as they made it
    *  (a section they resized after the batch grew it); said with what could not be undone. */
-  restore(allowed: () => boolean, ours: ReadonlySet<string>, pass?: RestorePass): void | string | Promise<void | string>;
+  restore(allowed: () => boolean, ours: ReadonlySet<string>, pass?: RestorePass): void | string | undefined | Promise<void | string | undefined>;
   /** Every node it made (a change that made nodes): with every other change's, what the batch made (batchMade). */
   owns?: readonly SceneNode[];
   /** One of the layers a patchWhere changed (the same object for every one of them): a reply that lists what was put
@@ -132,8 +133,15 @@ export function restoredRows(changes: readonly Change[]): AppliedWrite[] {
 /** One put-back of a batch, shared by the restores it runs (newest first): the parts of a layer a newer change found
  *  the designer has changed since, by layer (a section's "width", "height"). An older change of the same part leaves
  *  it as the designer made it too, and does not say it again — the one sentence is the newer change's. */
-export interface RestorePass { kept: Map<object, Set<string>> }
-export const newRestorePass = (): RestorePass => ({ kept: new Map() });
+export interface RestorePass {
+  kept: Map<object, Set<string>>;
+  /** what the changes put back so far left, by layer and part: the write's own, not the designer's, to an older change
+   *  of the same part (kept.ts; a put-back Figma does not take exactly must not read as an edit) */
+  left: Map<object, Map<string, string>>;
+  /** …and each text they put back, as they left it (text-merge.ts) */
+  texts: Map<object, TextNow>;
+}
+export const newRestorePass = (): RestorePass => ({ kept: new Map(), left: new Map(), texts: new Map() });
 
 /** A restore stopped because the designer turned "Allow edits" off while it ran: what it had not put back stays. */
 export class RestoreStopped extends Error {}
