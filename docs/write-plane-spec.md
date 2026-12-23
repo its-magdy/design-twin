@@ -208,6 +208,15 @@ screens.
     stamp but not its own id, so it is the designer's, never matched to the spec nor removed by a re-send. A stamp an
     earlier build left with no id cannot be told from such a copy: a re-send that drops it leaves it in place and lists
     it in `notRemoved` (one it would build anew refuses the op), and stamps the ids on the nodes it keeps.
+    Which child is which (#285, `bridge/src/tree-match.ts`): by `handle`, by a name only one child on each side has, by an
+    identical spec, then between those by the in-order pairing with the most in common — words first, fields where there
+    are none; place alone decides only when nothing else does. The plugin marks the layers the designer changed by hand
+    (`hand-edits.ts`: words, colour, name, opacity, visibility, as far as the stored spec tells): a pairing that is no better than another is
+    refused when one of them is involved, since their edit could land on the wrong layer, and the error gives the way
+    out (the same spec with handles, then the new one). A lone child whose words all changed is taken as the same layer,
+    with a warning. A plain text's `font` is set in place (only the fields that differ); what still needs a new text (its
+    runs, truncation, sizing mode, a dropped style) carries over hand-edited words, colour and name the new spec does not
+    change, with a warning, and is refused when new `runs` leave the edited words no place.
 12. **Images and icons.** An icon is a component instance. An image is a path on disk (the bridge reads
     the bytes) or a reference to an image already in the file. Never base64 in a spec. As built, an image is a
     paint in any `fills` (or a paint style's `paints`): `{type: "image", file}` or `{type: "image", hash}`. The MCP
@@ -389,6 +398,13 @@ screens.
     soft-deleted main component an instance still has only by its exact id or key, never by its name, and a variant's
     set is the one it is in once every instance's lookup is done. A library component is the one exception: it has no
     parent by design, and is found (to make an instance of it; changing it is refused as the library's).
+    A put-back restores what the write set, not what the designer did since (#285, `figma-plugin/src/kept.ts`): each
+    change reads the parts it sets, and the ones Figma moves with them (an auto-layout's children), before it, once it is
+    done, and when it is put back. A part that reads other than the change left it is the designer's: it stays, is set
+    again if putting another part back moved it, and is named in the reply and the window; the change still counts as put
+    back. Compared by what it means: a bound field by its variable, a styled paint by its style, a hugging or filling axis
+    by its mode. A text is decided part by part (words, font, decoration, link, colour, lists: `text-merge.ts`), its old
+    runs carried over the words the designer edited. Newest first, a part one change kept is kept by the older ones too.
 15. **Never guess a name.** A name that matches nothing, or more than one thing, refuses the whole write
     before anything runs, listing every bad name with up to three candidates.
 16. **One undo per batch.** Figma ends an undo step at each addComponentProperty, editComponentProperty and
@@ -412,7 +428,8 @@ screens.
       an optional reason that goes back to the agent (`refused: "rejected"`, `reason`).
     - **Preview on canvas**, offered for a source edit or a batch over the layer limit by itself (and #171's bulk change
       by rule): the batch is applied as it would be on Apply and the card turns to **Keep** / **Put back**. Keep leaves it
-      as an applied write; Put back restores it (the put-back a failed batch uses) and the card waits again. Every action
+      as an applied write; Put back restores it (the put-back a failed batch uses: what the designer changed meanwhile
+      stays and is named, which ends the review, decision 14) and the card waits again. Every action
       on a card runs after the one before it, and the window enables its buttons only when the main thread says where
       the card is, so a Put back clicked while the preview is still landing is done, not dropped. Limits: a preview is in
       the file, so everyone in it sees it (the card says so); a preview that is put back leaves **two** undo entries (the
@@ -441,6 +458,12 @@ screens.
       by the same rule over what it can see (a keyed re-send's count, `changedLayers`, is the plugin's, planned against
       the spec as sent). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
       and the batch is refused when their token is not the one the card was built from.
+    - **At Apply, compared again** (#285, `figma-plugin/src/review-compare.ts`). What the batch would overwrite or remove is
+      read as the card goes up (only the fields each op sets, whole: not the card's shortened words), and again in the
+      approved run, after it resolved and once more after images and imports, before the first layer changes. Other by
+      then, nothing runs: the card is made anew under the same ticket, with the file's values and a note naming what
+      changed, and waits again. So does Preview on canvas. A target that is gone is refused as missing, as before. A layer
+      that joined a main component meanwhile counts as changed, so the designer always sees that a write is a source edit.
     - **How the agent waits — a ticket the plugin owns.** MCP clients built on the TypeScript SDK time a tool call out
       at 60 s by default, so one call holds at most 45 s from when it arrived (the MCP server sends what is left of it
       after reading files; `REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for
