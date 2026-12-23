@@ -20,16 +20,23 @@
 //             keeps serving them with the settings' idle window. A held port is the caller's error, never an exit:
 //             the process is the user's stdio session.
 //
+// The saved token can be rotated or forgotten while a holder lives. Every bind, and every daemon lookup of a session,
+// reads it again (settings.ts refreshToken); deleted, the bind is refused — never the old token, never a new mint.
+// And a session or a `serve` lets its bridge go, with every plugin on it, once the token it admits with is not the
+// saved one any more: checked on each session call and every TOKEN_RECHECK_MS, so it does not depend on the
+// rotating command having reached the daemon socket.
+//
 // What the front-ends keep: their own events (the CLI's command finishing, the MCP server's stdin / stdout errors
 // / signals) turned into release() or clientLeft(), and what to do once `released` settles (exit).
 import { daemonUpstream, ownUpstream, servedBridge } from "./route.ts";
 import type { HeldBridge, Upstream } from "./route.ts";
 import type { DaemonBridge, DaemonConnection, DaemonStatusView, ServeHandle } from "./daemon.ts";
 import * as daemon from "./daemon.ts";
-import { commitToken, daemonAddressOf, humanMs } from "./settings.ts";
+import { commitToken, daemonAddressOf, humanMs, refreshToken, SavedTokenError, tokenRevoked } from "./settings.ts";
 import type { BridgeSettings } from "./settings.ts";
 import type { Bridge, BridgeOptions } from "./server-core.ts";
 import { errMsg } from "./errmsg.ts";
+import { TOKEN_RECHECK_MS } from "./timeouts.ts";
 import { refreshInstalledPlugin } from "./plugin-install.ts";
 
 export type Lifetime = "one-shot" | "serve" | "session";
@@ -73,6 +80,8 @@ export interface HolderDeps {
   daemon: (settings: BridgeSettings) => DaemonSide;
   /** the front-end's log line (stderr) */
   log: (m: string) => void;
+  /** how often a held bridge's token is checked against the saved one (TOKEN_RECHECK_MS); a suite shortens it */
+  tokenRecheckMs?: number;
 }
 
 /** Where this process is in relation to the bridge, for a status line. */
@@ -119,8 +128,9 @@ export async function openBridge<B extends OwnBridge>(create: (settings: BridgeS
 export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   const { log } = deps;
   // The settings, with their token committed before our first bind (commitToken): a token minted then is saved from
-  // then on, and every later bridge and daemon lookup uses it as saved — a rebind must not write it over a file rotated
-  // since, nor print it again. Committed once, even when that first bind then fails (a held port).
+  // then on, and a rebind must not write it over a file rotated since, nor print it again. Committed once per token,
+  // even when that first bind then fails (a held port): a token adopted from the saved file later (adoptSaved) is
+  // committed again, which only says which one is in play.
   let settings = deps.settings;
   let committed = false;
   // The daemon side for the settings as they are now: resolved once per settings value — again only after a commit
@@ -130,6 +140,14 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     if (sideOf?.settings !== settings) sideOf = { settings, side: deps.daemon(settings) };
     return sideOf.side;
   };
+  // Take the saved token as it is now; true when that changed the settings (another token, or none to use).
+  function adoptSaved(): boolean {
+    const now = refreshToken(settings);
+    if (now === settings) return false;
+    settings = now;
+    committed = false;
+    return true;
+  }
   // The bridge this process holds, its adapter, and the socket it is published on (null until serve() bound it).
   let own: { bridge: OwnBridge; up: Upstream; close: () => void } | null = null;
   let served: ServeHandle | null = null;
@@ -148,6 +166,10 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   // Open a bridge of our own (openBridge). `survive`: a held port is this call's error (session), not an exit
   // (one-shot, serve).
   async function bind(survive: boolean): Promise<OwnBridge> {
+    // Right before the commit, with nothing awaited in between: a token saved since the settings were read is used,
+    // not written over.
+    adoptSaved();
+    if (!settings.token.ok) throw settings.token.error;
     if (!committed) {
       committed = true;
       const c = commitToken(settings);
@@ -171,6 +193,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     const close = (): void => {
       if (closed) return;
       closed = true;
+      clearInterval(watch);
       own = null;
       served = null;
       resolving = null;
@@ -178,8 +201,27 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
       if (lifetime === "serve") finish("the daemon shut down");
       else if (gone) release("the shared bridge was stopped after the MCP client went away — exiting");
     };
-    own = { bridge: b, up, close };
-    return own;
+    const mine = { bridge: b, up, close };
+    own = mine;
+    const watch = setInterval(() => {
+      if (own === mine) dropIfRevoked();
+      else clearInterval(watch);
+    }, deps.tokenRecheckMs ?? TOKEN_RECHECK_MS);
+    watch.unref();
+    return mine;
+  }
+
+  // Let the held bridge go when its token is no longer the saved one: its plugins were let in with a token that has
+  // been revoked. A session binds again on its next call; `serve` ends, as `dtwin token rotate` ends it. Not a
+  // one-shot: it lives for one command.
+  function dropIfRevoked(): void {
+    if (!own || lifetime === "one-shot" || !tokenRevoked(settings)) return;
+    const why = "the saved bridge token was replaced or deleted — closing the bridge that used the old one";
+    if (lifetime === "serve") return release(why + ". Start it again with `dtwin serve`.");
+    log(why + ".");
+    const o = own;
+    served?.shutdown(); // closes the bridge too (close, above)
+    o.close();
   }
 
   // Publish the held bridge on the daemon socket. `idleMs` 0 for a session while its client is here.
@@ -199,13 +241,24 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
 
   async function resolveSession(): Promise<Upstream> {
     if (own) return own.up;
-    const via = await viaDaemonOr();
-    if (via) return via;
     let b: OwnBridge;
-    try {
-      b = await bind(true);
-    } catch (e) {
-      throw gone && errMsg(e) === RELEASED ? new Error("the MCP client went away before the bridge was up") : e;
+    // Around again whenever the saved token changed under a step: neither a daemon found nor a bridge bound with the
+    // earlier one is used.
+    for (;;) {
+      // The daemon is looked up under the saved token as it is now (it names the pipe on Windows). With none left to
+      // use there is no lookup either: on POSIX the socket answers whatever the token, and may be an old one's.
+      adoptSaved();
+      if (!settings.token.ok && settings.token.error instanceof SavedTokenError) throw settings.token.error;
+      const via = await viaDaemonOr();
+      if (adoptSaved()) continue;
+      if (via) return via;
+      try {
+        b = await bind(true);
+      } catch (e) {
+        throw gone && errMsg(e) === RELEASED ? new Error("the MCP client went away before the bridge was up") : e;
+      }
+      if (!tokenRevoked(settings)) break;
+      b.close();
     }
     const mine = hold(b);
     publish(b, mine.close, 0, false).then(
@@ -213,6 +266,8 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
         // Gone (or this bridge stopped) while the socket was binding: take it down again at once.
         if (own !== mine || done) { h.shutdown(); return; }
         served = h;
+        // A rotation while it was binding found no socket to stop this bridge through.
+        dropIfRevoked();
       },
       (e) => log("not sharing the bridge with other sessions: " + errMsg(e)),
     );
@@ -289,6 +344,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
       // one-shot and serve keep it for good. A session keeps it only while it holds the bridge (hold()'s close drops
       // it): a daemon route or a failure is re-resolved on the next call — that owner may have gone since.
       if (lifetime !== "session") return (resolving ??= resolveFor());
+      dropIfRevoked();
       if (own) return Promise.resolve(own.up);
       return (resolving ??= resolveFor().finally(() => { if (!own) resolving = null; }));
     },
