@@ -424,11 +424,11 @@ function compareMain(files: string[], flags: { out?: string | undefined; interac
   const rep = compare(run.expectation, run.measured, run.options);
   write(false, run.set.outBase, rep, reportToMarkdown(rep));
   console.error(rep.headline);
-  // why the run itself is not trusted, and what to do about it: the headline's counts look clean without it
-  for (const r of rep.integrity) console.error(`unverified  ${r}`);
   console.error(probeLine(rep));
   console.error(rep.behaviour.headline);
   console.error(rep.visual.headline);
+  // why the run itself is not trusted, and what to do about it: the headline's counts look clean without it
+  for (const r of rep.integrity) console.error(`unverified  ${r}`);
   const nie = rep.probe.measuredIdsNotInExpectation || 0;
   if (nie) console.error(`note  ${nie} measured node id(s) are not in the expectation (e.g. ${(rep.probe.measuredIdsNotInExpectationSample || []).join(", ")}) — ` +
     `measured against another screen or an older expectation?`);
