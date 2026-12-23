@@ -10719,7 +10719,16 @@
       this.fields = fields2;
     }
   };
-  var nameOf = (e, field2) => e.key + "\n" + field2;
+  function nameOf(e, field2, now) {
+    if (e.value[field2] !== void 0 || !e.ids) return e.key + "\n" + field2;
+    let id = field2.replace(/^order /, "");
+    for (let n = 0; n < 100 && e.value[id] === void 0; n++) {
+      const parent = /^\["([^"]*)"/.exec(now[id] || "");
+      if (!parent || parent[1] === void 0) return e.key + "\n+";
+      id = parent[1];
+    }
+    return e.key + "\n+ " + id;
+  }
   var held = null;
   var loose = /* @__PURE__ */ new Set();
   var current3 = -1;
@@ -10791,14 +10800,17 @@
     if (e.gone()) return [];
     const now = e.now();
     const all = Object.keys(now).concat(Object.keys(e.value).filter((k) => now[k] === void 0));
-    return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === void 0 && moved.indexOf("+") >= 0) && !loose.has(nameOf(e, k)));
+    return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === void 0 && moved.indexOf("+") >= 0) && !(loose.size && loose.has(nameOf(e, k, now))));
   }
   function checkAll(list, moved = [], near0 = /* @__PURE__ */ new Set()) {
     const may = (e) => near0.has(e) ? moved : [];
     const bad = list.filter((e) => differs(e, may(e)).length)[0];
     if (!bad) return;
     const fields2 = [];
-    for (const e of (held || []).filter(open)) for (const k of differs(e, may(e))) fields2.push(nameOf(e, k));
+    for (const e of (held || []).filter(open)) {
+      const now = e.gone() ? {} : e.now();
+      for (const k of differs(e, may(e))) fields2.push(nameOf(e, k, now));
+    }
     throw new ShownChanged(bad.who + " changed while the write was being applied", fields2);
   }
   var expectNow = (e) => {
@@ -19201,7 +19213,13 @@
     const out = /* @__PURE__ */ new Map();
     const put2 = (op, id, who, value, on = null, ids) => {
       const now = () => {
-        const v = value(), r = {};
+        let v;
+        try {
+          v = value();
+        } catch {
+          v = {};
+        }
+        const r = {};
         for (const k of Object.keys(v)) r[k] = canonical3(v[k]);
         return r;
       };

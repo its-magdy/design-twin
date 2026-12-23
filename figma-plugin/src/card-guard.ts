@@ -23,8 +23,18 @@ export class ShownChanged extends Error {
   readonly fields: readonly string[];
   constructor(message: string, fields: readonly string[] = []) { super(message); this.fields = fields; }
 }
-/** One field of one entry, as guardWith's `loose` has it. */
-const nameOf = (e: Guarded, field: string): string => e.key + "\n" + field;
+/** One field of one entry, as guardWith's `loose` has it. A layer new below one that goes (an instance's, following a layer
+ *  its main gained) has another id each run: it is named by the layer it is new in. */
+function nameOf(e: Guarded, field: string, now: Reading): string {
+  if (e.value[field] !== undefined || !e.ids) return e.key + "\n" + field;
+  let id = field.replace(/^order /, "");
+  for (let n = 0; n < 100 && e.value[id] === undefined; n++) {
+    const parent = /^\["([^"]*)"/.exec(now[id] || ""); // review-compare.ts whole: a layer's parent first
+    if (!parent || parent[1] === undefined) return e.key + "\n+";
+    id = parent[1];
+  }
+  return e.key + "\n+ " + id;
+}
 
 let held: Guarded[] | null = null;
 /** Fields not checked: Figma was seen to move them as this very batch ran (writes.ts gatedWrites). */
@@ -93,7 +103,7 @@ function differs(e: Guarded, moved: readonly string[] = []): string[] {
   if (e.gone()) return []; // the op refuses it as missing
   const now = e.now();
   const all = Object.keys(now).concat(Object.keys(e.value).filter((k) => now[k] === undefined));
-  return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === undefined && moved.indexOf("+") >= 0) && !loose.has(nameOf(e, k)));
+  return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === undefined && moved.indexOf("+") >= 0) && !(loose.size && loose.has(nameOf(e, k, now))));
 }
 /** Throws when one of `list` reads other than expected (`moved`: fields that may, on the entries `near`), naming every
  *  field of the batch that does. */
@@ -102,7 +112,7 @@ function checkAll(list: readonly Guarded[], moved: readonly string[] = [], near0
   const bad = list.filter((e) => differs(e, may(e)).length)[0];
   if (!bad) return;
   const fields: string[] = [];
-  for (const e of (held || []).filter(open)) for (const k of differs(e, may(e))) fields.push(nameOf(e, k));
+  for (const e of (held || []).filter(open)) { const now = e.gone() ? {} : e.now(); for (const k of differs(e, may(e))) fields.push(nameOf(e, k, now)); }
   throw new ShownChanged(bad.who + " changed while the write was being applied", fields);
 }
 const expectNow = (e: Guarded): void => { if (!e.gone()) e.value = e.now(); };

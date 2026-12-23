@@ -133,6 +133,7 @@ function place(x: SceneNode, root: BaseNode): unknown {
 function whole(n: BaseNode): Record<string, unknown> {
   const all: Record<string, unknown> = {};
   for (const x of nodesBelow(n)) {
+    // (Its parent first: card-guard.ts nameOf reads it.)
     const out: unknown[] = [x.parent && x !== n ? x.parent.id : null];
     all[x.id] = out;
     // Its own field: an op of the batch that builds in it changes this and nothing else (keyed.ts).
@@ -158,7 +159,8 @@ const layerGone = (on: object | null): boolean => on !== null && "parent" in on 
 export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): Promise<FileValues> {
   const out = new Map<string, Entry>();
   const put = (op: number, id: string, who: string, value: () => Readonly<Record<string, unknown>>, on: object | null = null, ids?: () => ReadonlySet<string>): void => {
-    const now = (): Reading => { const v = value(), r: Record<string, string> = {}; for (const k of Object.keys(v)) r[k] = canonical(v[k]); return r; };
+    // A layer Figma cannot read by then reads as nothing: other than expected, never an error of its own.
+    const now = (): Reading => { let v: Readonly<Record<string, unknown>>; try { v = value(); } catch { v = {}; } const r: Record<string, string> = {}; for (const k of Object.keys(v)) r[k] = canonical(v[k]); return r; };
     out.set(op + ":" + id, { key: op + ":" + id, op, who, on, value: now(), now, gone: () => layerGone(on), ...(ids ? { ids } : {}) });
   };
   /** The main component a layer is in is part of what the card says: moved into one since, other layers follow it. */

@@ -848,4 +848,32 @@ export const cases: Case[] = [{
     }
     ok(`[GUARD] ${JSON.stringify(steps)} said, ${JSON.stringify(real)} steps ended by Figma`, steps[0] === real[0] && steps[1] === real[1] && (steps[1] ?? 0) > (steps[0] ?? 0));
   },
+}, {
+  name: "Apply: a component re-sent with a new layer, rows holding its instances dropped: run once more, never refused (#285)",
+  async run() {
+    for (const edit of [false, true]) {
+      const w = await reviewed();
+      const comp = (extra: Spec[]): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", children: [{ name: "A" }, ...extra] } });
+      const list = (n: number): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children: Array.from({ length: n }, (_, i) => ({ name: "Row" + i, children: [{ name: "Slot" }] })) } });
+      const seed = await send(w, [comp([]), list(3), { op: "createTree", tree: { name: "S", children: [{ text: "Y", name: "Y", handle: "y" }] } }]);
+      if (!seed.ok) throw new Error(seed.error);
+      const main = w.alive().find((n) => n.type === "COMPONENT" && n.name === "Pill");
+      // Each row's instance follows its main: a layer of its own, by a new id, for each one the main has.
+      const slots = w.alive().filter((n) => n.name === "Slot");
+      slots.forEach((slot, i) => {
+        slot.type = "INSTANCE";
+        Object.defineProperty(slot, "children", { configurable: true, enumerable: true, get: () => kids(main).map((c) => ({ id: "I" + i + ";" + String(c.id), type: "RECTANGLE", name: c.name, visible: true, parent: slot, removed: false })) });
+      });
+      await w.send({ type: "set-review-writes", on: true });
+      const y = named(w, "Y");
+      const { reply, card } = await carded(w, [comp([{ text: "New", name: "New", styles: { text: "Body" } }]), list(1), { op: "patch", nodeId: String(y.id), set: { text: "Z" } }]);
+      let runs = 0;
+      w.hooks.onStyle = async () => { if (++runs === 2 && edit) y.characters = "Mine"; };
+      await press(w, card, "apply");
+      w.hooks.onStyle = undefined;
+      if (edit) { ok(`[GUARD] …words typed elsewhere in that run are kept (${String(y.characters)})`, y.characters === "Mine" && stateOf(w)?.state === "waiting"); await press(w, card, "reject"); await reply; continue; }
+      const r = await reply;
+      ok(`[GUARD] it lands at one press, in ${runs} runs (${kids(named(w, "K")).map((n) => n.name).join()}; ${String(r.error)})`, r.ok && runs === 2 && kids(named(w, "K")).length === 1 && y.characters === "Z" && kids(main).length === 2);
+    }
+  },
 }];
