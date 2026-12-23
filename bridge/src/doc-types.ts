@@ -656,7 +656,7 @@ export interface IrNode extends Partial<TextFields> {
 
   // assets (asset nodes are LEAVES — no children)
   asset?: string;
-  /** `true` = skipped via --no-assets; `"hidden"` = a graphic that is hidden (itself or an ancestor) or at 0% opacity — never exported */
+  /** `true` = skipped via --no-assets; `"hidden"` = a graphic that is hidden (itself or an ancestor) — never exported */
   assetSkipped?: true | "hidden";
   /** a hidden node whose `asset` is a visible twin's file (set by the bridge): the twin's node id */
   assetFrom?: string;

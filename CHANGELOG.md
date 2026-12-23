@@ -34,7 +34,8 @@ list of merged PRs.
   - Library slot properties keep `preferredValues` and `slotSettings`, and inlined paths keep their fill rule.
   - A stroke lists each solid once, and a stroke of width 0 is left out. Gaps, padding, stroke widths and dashes are
     rounded.
-  - An icon at 0% opacity counts as a hidden graphic, not as a failed asset that blocks the audit.
+  - An icon at 0% opacity (one that fades in, say) keeps its paths and no longer counts as a failed asset that blocks the
+    audit.
   - `--motion` writes the frame's timeline once, not on every layer.
 - `--node` with a page's id says it is a page and what to run instead. `dtwin list` includes text on a path and repeat
   groups, and says which other top-level layers it leaves out. A cancel during a screenshot no longer returns the picture.

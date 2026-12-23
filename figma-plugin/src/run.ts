@@ -147,6 +147,20 @@ export class Run {
         }
       });
   readonly collection = this.collections.obj;
+  /** How many of the file's own collections have each name, read once per run: what makes a mode's plain name ambiguous
+   *  (variables.ts resolveModeMap) must be the same answer on every node. Empty when they cannot be listed. */
+  localCollectionNames(): Promise<Map<string, number>> {
+    if (!this.localNames) this.localNames = this.readLocalNames();
+    return this.localNames;
+  }
+  private localNames: Promise<Map<string, number>> | undefined;
+  private async readLocalNames(): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    try {
+      for (const c of await figma.variables.getLocalVariableCollectionsAsync()) out.set(c.name, (out.get(c.name) || 0) + 1);
+    } catch (e) { /* not listed: only the collections named together are told apart */ }
+    return out;
+  }
   /** Every collection id this run looked up — how dumpVariables finds a library EXTENDED collection a frame pins. */
   readonly collectionIds = (): string[] => this.collections.ids();
   /** Annotation category id -> label, read once per run: one call returns the file's whole list, so the in-flight

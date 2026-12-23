@@ -50,6 +50,10 @@ export const cases: Case[] = [{
     // one of the two pinned below: named as the root names it, so the bridge can lay it over
     scene.nodes["ev:30"] = frame("ev:30", { explicitVariableModes: { ev_a: "ev_ab" }, resolvedVariableModes: { ev_a: "ev_ab", ev_b: "ev_ba" } });
     const pin = must((await api.collectNode("ev:30", { css: false })).screen.nodes[0], "the pinned node");
+    // as seen live: the effective modes do not list the other one at all
+    scene.nodes["ev:37"] = frame("ev:37", { explicitVariableModes: { ev_a: "ev_ab" }, resolvedVariableModes: { ev_a: "ev_ab" } });
+    const lone = must((await api.collectNode("ev:37", { css: false })).screen.nodes[0], "the lone pin");
+    ok("…also when Figma does not list the other as in effect there", JSON.stringify(lone.variableModes) === '{"Theme (keyA)":"Dark"}' && JSON.stringify(lone.resolvedModes) === '{"Theme (keyA)":"Dark"}');
     ok("a pin on one of them says which", JSON.stringify(pin.variableModes) === '{"Theme (keyA)":"Dark"}');
   },
 }, {
@@ -108,15 +112,27 @@ export const cases: Case[] = [{
     ok("it fails as cancelled", r.v === null && r.err?.message === "export cancelled by the designer in Figma");
   },
 }, {
-  name: "[VALUES] an icon at 0% opacity is a hidden graphic, not a failed asset",
+  name: "[VALUES] an icon at 0% opacity keeps its paths and is no failed asset",
   async run() {
-    const refuse = async (): Promise<never> => { throw new Error("Failed to export node. This node may not have any visible layers."); };
+    // as Figma answers (seen live): a render throws at 0%, the node's own or a layer's above it
+    const refuse = async (): Promise<never> => { throw new Error("no visible layers"); };
+    const path = [{ data: "M0 0h9v9z", windingRule: "NONZERO" }];
     const vec = (id: string, more: FakeNode): FakeNode => ({ type: "VECTOR", name: "Glyph", id, visible: true, width: 16, height: 16, fills: [solid(0, 0, 0)], exportAsync: refuse, ...more });
-    const { api } = world({ selection: [frame("ev:16", { children: [vec("ev:17", { opacity: 0 }), vec("ev:18", { fills: [solid(0, 0, 0, { opacity: 0 })] })] })] });
-    const { screen } = await api.collectSelection({ css: false });
+    const icon = frame("ev:40", { name: "icon", width: 16, height: 16, opacity: 0, findOne: () => null, exportAsync: refuse, children: [vec("ev:41", { fillGeometry: path })] });
+    const inner = frame("ev:43", { name: "icon", width: 16, height: 16, findOne: () => null, exportAsync: refuse, children: [] });
+    const faded = frame("ev:42", { opacity: 0, children: [inner] });
+    const clear = vec("ev:18", { fills: [solid(0, 0, 0, { opacity: 0 })] });
+    const root = frame("ev:16", { children: [icon, vec("ev:17", { opacity: 0, fillGeometry: path }), faded, clear] });
+    const place = (n: FakeNode): void => { for (const c of (n.children as FakeNode[] | undefined) ?? []) { c.parent = n; place(c); } };
+    place(root);
+    const { screen } = await world({ selection: [root] }).api.collectSelection({ css: false });
     const kids = must(screen.nodes[0]?.children, "the children");
-    ok("no failure is counted", screen.manifest.assetsFailed === 0 && !screen.manifest.warnings.some((w) => /export failed/.test(w)));
-    ok("the faded one is marked, so a visible twin's file can stand in; one with only 0% paints draws nothing", kids[0]?.assetSkipped === "hidden" && kids[0].opacity === 0 && kids[1]?.assetSkipped === undefined && screen.manifest.assetsSkippedInvisible === 1);
+    ok("no failure is counted or warned", screen.manifest.assetsFailed === 0 && !screen.manifest.warnings.some((w) => /export failed/.test(w)));
+    ok("an icon frame keeps its layers, with their outlines", kids[0]?.children?.[0]?.geometry?.fills?.[0] === "M0 0h9v9z" && kids[0].opacity === 0);
+    ok("…and so does a lone vector", kids[1]?.geometry?.fills?.length === 1);
+    ok("a vector with only 0% paints draws nothing", kids[3]?.asset === undefined && kids[3]?.geometry === undefined);
+    const broken = frame("ev:44", { children: [frame("ev:45", { name: "icon", width: 16, height: 16, findOne: () => null, exportAsync: refuse })] });
+    ok("one that should show and does not render is still a failure", (await world({ selection: [broken] }).api.collectSelection({ css: false })).screen.manifest.assetsFailed === 1);
   },
 }, {
   name: "[VALUES] strokes: solids once, none at no width, numbers rounded",

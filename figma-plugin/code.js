@@ -636,6 +636,20 @@
       };
       this.info = info;
     }
+    /** How many of the file's own collections have each name, read once per run: what makes a mode's plain name ambiguous
+     *  (variables.ts resolveModeMap) must be the same answer on every node. Empty when they cannot be listed. */
+    localCollectionNames() {
+      if (!this.localNames) this.localNames = this.readLocalNames();
+      return this.localNames;
+    }
+    async readLocalNames() {
+      const out = /* @__PURE__ */ new Map();
+      try {
+        for (const c of await figma.variables.getLocalVariableCollectionsAsync()) out.set(c.name, (out.get(c.name) || 0) + 1);
+      } catch (e) {
+      }
+      return out;
+    }
     /** The opt-in reads this run makes: all off until its collector names them (useReads). */
     get reads() {
       return this.readOpts;
@@ -4885,6 +4899,8 @@
     const named2 = /* @__PURE__ */ new Map();
     const others = await Promise.all(Object.keys(effective || {}).filter((id) => !(id in raw)).map((id) => run().collection(id)));
     for (const c of read.map((x) => x.c).concat(others)) if (c && Array.isArray(c.modes)) named2.set(c.name, (named2.get(c.name) || 0) + 1);
+    const local = await run().localCollectionNames();
+    const shared = (c) => (named2.get(c.name) || 0) > 1 || (local.get(c.name) || 0) > (c.remote ? 0 : 1);
     for (const { collectionId, modeId, c } of read) {
       if (!c || !Array.isArray(c.modes)) {
         out[collectionId] = modeId;
@@ -4892,7 +4908,7 @@
       }
       if (skipSingleMode && c.modes.length <= 1) continue;
       const m = c.modes.find((x) => x.modeId === modeId);
-      out[(named2.get(c.name) || 0) > 1 ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
+      out[shared(c) ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
     }
     return nonEmpty(out);
   }
@@ -5338,6 +5354,12 @@
     if (!("width" in node) || typeof node.width !== "number" || typeof node.height !== "number") return true;
     return node.width > 0 && node.height > 0;
   }
+  function fadedOut(node) {
+    return readOr(() => {
+      for (let n = node; n && n.type !== "PAGE"; n = n.parent) if ("opacity" in n && n.opacity === 0) return true;
+      return false;
+    }, false);
+  }
   function paintsNothing(node, isVector, fills) {
     return !hasArea(node) || isVector && !hasVisiblePaint(node, fills);
   }
@@ -5384,7 +5406,7 @@
       if (policy !== "none") stats.assetsSkipped++;
       return { skipped: true };
     }
-    if ((hidden2 || "opacity" in node && node.opacity === 0) && (isVector || iconLike || hasImage)) {
+    if (hidden2 && (isVector || iconLike || hasImage)) {
       if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
         stats.assetsSkippedInvisible++;
         return void 0;
@@ -5416,6 +5438,10 @@
         stats.assetsGeometry++;
         return { geometry: geo };
       }
+      if (fadedOut(node)) {
+        stats.assetsSkippedInvisible++;
+        return void 0;
+      }
       stats.assetsFailed++;
       r.warnKind("asset export failed (no geometry to fall back on)", node.name + " (" + node.id + "): " + reason);
       return void 0;
@@ -5431,6 +5457,10 @@
         return { path: register({ id: node.id, name: node.name, format: "png", base64: toBase64(bytes) }) };
       }
     } catch (e) {
+      if (fadedOut(node)) {
+        stats.assetsSkippedInvisible++;
+        return void 0;
+      }
       stats.assetsFailed++;
       r.warnKind("image asset export failed", node.name + " (" + node.id + "): " + errMsg(e));
     }

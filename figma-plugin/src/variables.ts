@@ -120,11 +120,14 @@ async function resolveModeMap(raw: { [collectionId: string]: string } | undefine
   const out: ModeMap = {};
   const read = await Promise.all(Object.entries(raw).map(async ([collectionId, modeId]) => ({ collectionId, modeId, c: await run().collection(collectionId) })));
   // Two collections may have one name (a file's own and a library's): each is then said with its key, never one over the
-  // other. Asked of EVERY collection in effect here, not only the ones listed: a pin on one of the two is named as the
-  // root names it, so a reader can lay the pin over the root's modes.
+  // other. Asked of the file's own collections and of every one in effect here, not only of the ones listed: a pin on one of
+  // the two is named as the root names it, so a reader can lay the pin over the root's modes. (Seen live: a node's
+  // effective modes alone did not show the second one, which the layer above had pinned.)
   const named = new Map<string, number>();
   const others = await Promise.all(Object.keys(effective || {}).filter((id) => !(id in raw)).map((id) => run().collection(id)));
   for (const c of read.map((x) => x.c).concat(others)) if (c && Array.isArray(c.modes)) named.set(c.name, (named.get(c.name) || 0) + 1);
+  const local = await run().localCollectionNames();
+  const shared = (c: VariableCollection): boolean => (named.get(c.name) || 0) > 1 || (local.get(c.name) || 0) > (c.remote ? 0 : 1);
   for (const { collectionId, modeId, c } of read) {
     if (!c || !Array.isArray(c.modes)) {
       out[collectionId] = modeId; // collection unreadable (remote) — keep raw ids over dropping the pin
@@ -132,7 +135,7 @@ async function resolveModeMap(raw: { [collectionId: string]: string } | undefine
     }
     if (skipSingleMode && c.modes.length <= 1) continue; // no theme choice in a single-mode collection
     const m = c.modes.find((x) => x.modeId === modeId);
-    out[(named.get(c.name) || 0) > 1 ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
+    out[shared(c) ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
   }
   return nonEmpty(out);
 }

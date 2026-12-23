@@ -1,7 +1,7 @@
 // Rendering nodes to assets: vector/icon -> SVG, image-fill -> PNG, whole-frame reference PNG,
 // and Dev-Mode resource links.
 import type { Geometry, DevResource as IrDevResource, AssetFormat, AssetKind } from "../../bridge/src/doc-types.ts";
-import { fitName, MAX_ASSET_NAME, safe, toBase64, errMsg, round, normalizeSvgText, lower } from "./util";
+import { fitName, MAX_ASSET_NAME, safe, toBase64, errMsg, round, normalizeSvgText, lower, readOr } from "./util";
 import { type Asset, run } from "./run";
 import { checkCancelled, progress } from "./progress";
 
@@ -216,6 +216,13 @@ function hasArea(node: SceneNode): boolean {
   if (!("width" in node) || typeof node.width !== "number" || typeof node.height !== "number") return true; // unknown -> don't skip
   return node.width > 0 && node.height > 0;
 }
+// Is the node, or a layer it is in, at 0% opacity? Asked only once a render failed: it walks up to the page.
+function fadedOut(node: SceneNode): boolean {
+  return readOr(() => {
+    for (let n: BaseNode | null = node; n && n.type !== "PAGE"; n = n.parent) if ("opacity" in n && n.opacity === 0) return true;
+    return false;
+  }, false);
+}
 // The pre-check: VECTOR-ish leaves need area AND a visible paint; an icon CONTAINER only area (it paints
 // nothing itself — its children do). One definition for the hidden and the visible path.
 function paintsNothing(node: SceneNode, isVector: boolean, fills: ReadonlyArray<Paint> | null): boolean {
@@ -309,8 +316,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
   // The nothing-to-paint pre-check (below) runs FIRST, hidden or not: a layer with no area or no
   // visible paint draws nothing either way, so it stays `assetsSkippedInvisible` with no marker (a
   // zero-area container still recurses) — never a "hidden graphic" the bridge could hand a twin's file.
-  // A graphic at 0% opacity (one that fades in on hover, say) is the same: Figma returns no SVG for it, which is no failure.
-  if ((hidden || ("opacity" in node && node.opacity === 0)) && (isVector || iconLike || hasImage)) {
+  if (hidden && (isVector || iconLike || hasImage)) {
     if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
       stats.assetsSkippedInvisible++;
       return undefined;
@@ -358,6 +364,12 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
       stats.assetsGeometry++;
       return { geometry: geo };
     }
+    // Figma renders nothing at 0% opacity (an icon that fades in on hover, say) and throws. No file is lost there: a
+    // container's own layers are serialized next, each with its outlines (seen live), so the paths are all kept.
+    if (fadedOut(node)) {
+      stats.assetsSkippedInvisible++;
+      return undefined;
+    }
     stats.assetsFailed++;
     r.warnKind("asset export failed (no geometry to fall back on)", node.name + " (" + node.id + "): " + reason);
     return undefined;
@@ -375,6 +387,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
       return { path: register({ id: node.id, name: node.name, format: "png", base64: toBase64(bytes) }) };
     }
   } catch (e) {
+    if (fadedOut(node)) { stats.assetsSkippedInvisible++; return undefined; } // as above; the image itself is in `fills`
     stats.assetsFailed++;
     r.warnKind("image asset export failed", node.name + " (" + node.id + "): " + errMsg(e));
   }
