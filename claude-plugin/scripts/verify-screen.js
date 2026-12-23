@@ -1020,6 +1020,11 @@ ${usage}`;
 import fs9 from "node:fs";
 import path8 from "node:path";
 
+// bridge/src/unreadable.ts
+function namedLayers(list, max = 5) {
+  return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
+}
+
 // bridge/src/pages-layout.ts
 function safe(id) {
   return String(id).replace(/[^a-zA-Z0-9]/g, "_");
@@ -5227,6 +5232,10 @@ function visibleNode(bx, w, n, c) {
   if (n.id && bx.seen.has(n.id)) return;
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
+  if (n.unreadable !== void 0) {
+    bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: n.unreadable, ...ifDefined("frameId", w.frameId), ancestorIds });
+    return;
+  }
   const planPlaceholder = !!n.id && bx.plan.isPlaceholder(n.id);
   const { spec, notComparable: gaps } = expectNode(n, {
     path: c.path,
@@ -5270,6 +5279,7 @@ function visibleNode(bx, w, n, c) {
       why: gaps.some((g) => g.field === "border-radius") ? "node not checked: it draws nothing (no fill, stroke, effect or clip) \u2014 its radius was its only stated value" : `node not checked: every value it states is excluded by method (${g11.map((g) => g.field).join(", ")})`
     });
   }
+  if (n.propsUnreadable) gaps.push({ nodeId: n.id, name: n.name, field: "props", value: null, why: "Figma could not read the instance's component properties (its component set has errors) \u2014 fix the set and pull again" });
   bx.notComparable.push(...gaps);
   addInstance(bx, n, w.frameId);
   addReactions(bx, n, w.sourceFile);
@@ -6247,6 +6257,10 @@ function compareSpec(cx, spec) {
 }
 function matchSpec(cx, spec) {
   const { frameOf, byId, viaSharedPath, probeWhy, notMeasured, plan: { anchors }, folded, frameMeasured } = cx;
+  if (spec.unreadable !== void 0) {
+    notMeasured.push({ nodeId: spec.nodeId, name: spec.name, ...ifDefined("path", spec.path), why: `Figma could not read this layer (${spec.unreadable}), so what it should look like is unknown \u2014 fix it in Figma, pull again and re-run --expect` });
+    return null;
+  }
   let m = byId.get(String(spec.nodeId));
   let matchedBy = m ? m.matchedBy || "id" : null;
   if (!m) {
@@ -9508,6 +9522,8 @@ function expectMain(files, flags, USAGE) {
   };
   const exp = buildExpectation(docs, Object.keys(expOpts).length ? expOpts : null);
   if (exp.nodes.some((n) => n.asset) && manifests.includes(null)) console.error("note  no <Screen>.assets.json beside a screen export \u2014 the identity of its assets is not checked; re-pull the screen with its assets");
+  const stubs = exp.nodes.filter((n) => n.unreadable !== void 0);
+  if (stubs.length) console.error(`warn  the export is PARTIAL: Figma could not read ${stubs.length} layer(s) (${namedLayers(stubs.map((n) => ({ id: n.nodeId, name: n.name })))}) \u2014 the verdict stays incomplete until they are fixed in Figma and pulled again`);
   const pi = exp.planInteractions;
   if (pi) {
     console.error(`${pi.plan}: ${pi.merged} plan interaction(s) merged${pi.dropped.length ? `, ${pi.dropped.length} dropped` : ""} (plan interactions sha256 ${pi.sha256.slice(0, 12)}\u2026)`);

@@ -149,12 +149,12 @@ export interface ComponentProposal {
 export type Severity = "blocker" | "warning" | "info";
 /** the ONLY codes that may be emitted as a blocker (audit.ts `add` / cross-check.ts `push` accept
  *  "blocker" with these codes only — a compile error otherwise). audit.ts BLOCKER_CODES lists them at runtime. */
-export type BlockerCode = "export-truncated" | "assets-failed" | "missing-font" | "token-name-collision";
+export type BlockerCode = "export-truncated" | "export-unreadable" | "assets-failed" | "missing-font" | "token-name-collision";
 export interface SeverityCounts { blockers: number; warnings: number; info: number }
 
 export type AuditPlatform = "web" | "ios" | "android" | "react-native" | "flutter";
 export type AuditFindingCode =
-  | "export-truncated" | "assets-failed" | "not-ready-for-dev" | "detached-instance" | "missing-font" | "no-auto-layout"
+  | "export-truncated" | "export-unreadable" | "props-unreadable" | "assets-failed" | "not-ready-for-dev" | "detached-instance" | "missing-font" | "no-auto-layout"
   | "self-inconsistent-geometry" | "fake-status-bar" | "fake-home-indicator" | "diamond-gradient" | "image-scale-mode"
   | "stroke-align" | "fixed-size-text" | "contrast-manual" | "low-contrast" | "negative-spacing" | "off-grid-spacing"
   | "corner-smoothing" | "shadow-spread" | "background-blur" | "progressive-blur" | "exotic-effect" | "blend-mode"
@@ -210,7 +210,7 @@ export interface FindingExtras {
   category?: AuditCategory;
   /** near-duplicate-colors (the hexes, as the export spells them) */
   colors?: string[];
-  /** default-copy-in-instance / non-text-contrast / undesigned-open-state: every node the finding covers (nodeId = the first) */
+  /** default-copy-in-instance / non-text-contrast / undesigned-open-state / props-unreadable: every node the finding covers (nodeId = the first) */
   nodeIds?: string[];
   /** default-copy-in-instance: the copy the not-overridden instances show, and the copies the others show */
   copies?: { default: string; overridden: string[] };
@@ -680,6 +680,9 @@ export type DrawnState = "hover" | "pressed" | "focus";
 /** One expectation row: ONLY values the export states (a field the export does not define is absent). */
 export interface VerifySpec {
   nodeId: string;
+  /** Figma's error on a layer the export could not read: what it should look like is unknown, so --compare lists it as not
+   *  measured whatever the build draws, and the verdict stays incomplete until the layer is fixed and pulled again */
+  unreadable?: string;
   /** the node draws paint this method does not compare (visible effects, a gradient/image fill) — never foldable */
   decorated?: true;
   name: string;

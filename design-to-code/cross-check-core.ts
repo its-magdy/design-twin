@@ -44,6 +44,7 @@ import type {
   BlockerCode, IrNode, MatchResult, MatchRow, ScreenDoc, Severity, TextStyle, TextStylesDoc, TokensDoc, Variable, VariableCollection,
 } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
+import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 import { alnumKey, getOrInit } from "./map-util.ts";
 
 export const SEVERITY_ORDER: Record<Severity, number> = { blocker: 0, warning: 1, info: 2 };
@@ -153,6 +154,14 @@ function crossCheck(input: CrossCheckInput): CrossCheckReport {
   const push: Push = (severity: Severity, code: CrossCheckFindingCode, message: string, extra?: PushExtra): void => { findings.push(Object.assign({ severity, code, message }, extra || {})); };
   const usage = screenUsage(screens);
   const cc: CrossCheckCtx = { input, screens, variables, tokens, components, componentsLibrary, stylesText, catFile, LIST_LIBRARIES, EXPORT_LIBRARY, findings, notChecked, push, ...usage };
+
+  // What Figma could not read was never compared with anything: a gap in the input, never a clean result.
+  for (const s of screens) {
+    const lost = unreadableIn(screenRoots(s.doc)), layers = lost.layers.filter((l) => !l.hidden), props = lost.props.filter((p) => !p.hidden);
+    const label = s.label || screenExportOf(s.doc)?.screen || "screen";
+    if (layers.length) notChecked.push(`${layers.length} layer(s) of ${label} — Figma could not read them, so their tokens, fonts and components are unknown: ${namedLayers(layers)}. Fix them in Figma and pull again.`);
+    if (props.length) notChecked.push(`the properties of ${props.length} instance(s) of ${label} — Figma could not read them (their component set has errors): ${namedLayers(props)}.`);
+  }
 
   const prov = collectionProvenance(cc);
   const sv = screenVariables(cc);

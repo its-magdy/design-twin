@@ -260,7 +260,7 @@ The verdict is one of four values:
   down past the frame's bottom edge by a longer page is medium, so incomplete), a designed interaction that was driven and did not work, or a
   component the probe explicitly reported absent (`present: false`) — unless the run's integrity failed (below).
 - **incomplete** — medium mismatches (size, spacing, radius, position), interactions nobody probed,
-  node specs never measured, fields the probe did not report, deltas on low-confidence matches (any
+  node specs never measured (a layer Figma could not read is always one, until it is fixed and pulled again), fields the probe did not report, deltas on low-confidence matches (any
   delta a match cap lowered), or no screenshot on disk. An integrity
   failure — a measurement taken against a different expectation or naming none, a run whose status had not
   finished, or the measured file's own run's status naming another measured file (every probe-written file names its

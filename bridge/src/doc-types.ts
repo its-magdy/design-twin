@@ -388,7 +388,9 @@ export interface TransformModifier {
 export interface InstanceOverride { id: string; fields: string[] }
 /** exportAsync failed but the node's resolved outlines were recovered (assets.ts geometryOf). */
 export interface Geometry { fills?: string[]; strokes?: string[]; w?: number; h?: number }
-export interface TableCell extends Partial<TextFields> { row: number; col: number; fills?: Paint[] }
+export interface TableCell extends Partial<TextFields> { row: number; col: number; fills?: Paint[];
+  /** Figma's error: the cell could not be read, and only its place is known */
+  unreadable?: string }
 export interface DevResource { name: string; url: string; nodeId?: string; inheritedNodeId?: string }
 /** Node-level style references (variables.ts nodeStyles): style NAMES, by slot. */
 export interface StyleRefs { fill?: string; stroke?: string; effect?: string; text?: string; grid?: string }
@@ -531,11 +533,16 @@ export interface IrNode extends Partial<TextFields> {
   /** The ONE visibility flag (visible-tree.ts): the designer switched this layer off. Descendants inherit it. */
   hidden?: true;
   children?: IrNode[];
+  /** Figma's error on a layer it would not read: this node is a STUB (type, name, id, `hidden`), and its look, its text and
+   *  everything inside it are unknown, not absent (bridge/src/unreadable.ts) */
+  unreadable?: string;
 
   // instance / component identity
   props?: ComponentPropValues;
   /** a BOOLEAN/TEXT prop whose value is driven by a variable */
   propTokens?: TokenMap;
+  /** on an INSTANCE whose component set has errors in Figma: its properties could not be read, so `props` is missing, not empty */
+  propsUnreadable?: true;
   /** main component's bare name (INSTANCE) or the node's own name (COMPONENT / COMPONENT_SET) */
   component?: string;
   mainComponent?: MainComponentRef;
@@ -666,9 +673,11 @@ export interface IrNode extends Partial<TextFields> {
  *  (every RunStats counter is always present — a new Run starts them all at zero). */
 export interface Manifest {
   nodes: number;
-  /** derived: === truncated */
+  /** derived: truncated + unreadable */
   skipped: number;
   truncated: number;
+  /** nodes and table cells Figma could not read: a stub marked `unreadable` stands in the tree; absent on older exports */
+  unreadable?: number;
   assetsFailed: number;
   /** nodes that would have exported an asset but were skipped via --no-assets */
   assetsSkipped: number;
@@ -788,6 +797,8 @@ export interface IndexRow {
   file: string;
   nodes?: number;
   bytes?: number;
+  /** layers of this screen Figma could not read (each a stub marked `unreadable`); absent when it was read in full */
+  unreadable?: number;
   /** the visible on-screen title (pages-layout.ts deriveTitle), absent when none could be derived.
    *  `| undefined` (also on texts): buildPageLayout writes both after spreading the collector's row, so a
    *  layer with no tree must be able to mask a title/texts that row carried — undefined, not absent. */

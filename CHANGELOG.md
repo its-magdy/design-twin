@@ -24,6 +24,15 @@ list of merged PRs.
 
 ### Fixed
 
+- One layer Figma cannot read no longer stops the whole pull. Before, an instance of a component set with errors (two
+  variants with the same values, say) failed the pull with a message that named no layer.
+  - That instance is now exported without its `props`, marked `propsUnreadable`, and a warning gives its name and id.
+  - Any other layer Figma fails on stays in the tree as a stub marked `unreadable`, with a warning. A `--node` pull of
+    that layer alone still fails, now naming it, and leaves the files on disk as they were.
+  - A partial export does not pass as a complete one. The audit blocks on each such layer, the diff lists it as unknown
+    instead of removed, and the verify step stays incomplete until the layer is fixed and pulled again.
+
+  Update the Figma plugin and the CLI together.
 - The verify step raises fewer false alarms:
   - A layer with no tag of its own is no longer measured on an element tagged as another layer just because the words
     match (a redesigned table read against the old one's cells). It is listed as not measured, and the reason names

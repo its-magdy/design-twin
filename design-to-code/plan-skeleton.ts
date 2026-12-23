@@ -76,6 +76,7 @@ import { runCli } from "./proc.ts";
 import { findMapFile } from "../bridge/src/project-layout.ts";
 import { nodeArtefacts } from "./node-artefacts.ts";
 import { designSystemFiles } from "./design-system-dir.ts";
+import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 import { codeUsageOf } from "./code-usage.ts";
 import { CODE_MAP_FILE, codeMapProblem, codeTokensOf, iconUsageOf, isCodeMap, joinToken, type CodeMap, type JoinContext } from "./code-joins.ts";
 
@@ -312,7 +313,7 @@ interface SkeletonInstance extends MatchInstance { key: string | null; setKey: s
 function buildComponents(doc: ScreenDoc | null | undefined, catalog: ComponentsCatalog | null | undefined, library: ComponentsCatalog | null | undefined, mapKeys: Map<string, MapKeyEntry>, codeMap?: CodeMap | null): PlanComponentRow[] {
   const insts: SkeletonInstance[] = [];
   walkNodes(doc, (n, ctx) => {
-    if (ctx.hidden || n.type !== "INSTANCE") return;
+    if (ctx.hidden || n.type !== "INSTANCE" || n.unreadable !== undefined) return; // a stub names no component
     const mc: Partial<NonNullable<IrNode["mainComponent"]>> = n.mainComponent || {};
     insts.push({
       nodeId: n.id,
@@ -698,6 +699,9 @@ export function main(argv: string[]): number {
   const indexRow = findIndexRow(screenFile, nodeId);
   const fresh = skeleton({ doc, vars, ds: dsRead.doc, catalog: catRead.doc, library: libRead.doc, mapKeys, screenFile, cwd: process.cwd(), ...ifDefined("route", route), indexRow, joins });
   const c = fresh.counts;
+  const lost = unreadableIn(screenRoots(doc)), lostLayers = lost.layers.filter((l) => !l.hidden), lostProps = lost.props.filter((p) => !p.hidden);
+  if (lostLayers.length) console.error(`plan-skeleton: warn  the export is PARTIAL: Figma could not read ${lostLayers.length} layer(s) (${namedLayers(lostLayers)}) — their tokens and components are not in this plan; fix them in Figma and pull again`);
+  if (lostProps.length) console.error(`plan-skeleton: warn  ${lostProps.length} instance(s) have no readable props (${namedLayers(lostProps)}) — props and codeUsage on their rows are not the design's`);
   if (out && !fs.existsSync(out)) {
     const why = newPlanProblem(out, nodeId, indexRow?.name ?? exp?.screen ?? root?.name ?? "");
     if (why) { console.error(`plan-skeleton: ${why} — nothing written`); return 2; }

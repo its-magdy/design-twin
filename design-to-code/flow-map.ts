@@ -27,6 +27,7 @@ import { ifDefined } from "../bridge/src/json-util.ts";
 import type { Action, IndexRow, IrNode } from "./types.ts";
 import { isScreenDoc, screenRoots } from "./export-shape.ts";
 import { walkNodes } from "./visible-tree.ts";
+import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 import { cliArity, cliParse, scriptCmd } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { runCli } from "./proc.ts";
@@ -158,6 +159,8 @@ export function flowMap(root: string): FlowMap {
     }
     if (file === null) { warnings.push(`screen '${row.name}' (${row.id}): its index row's file ${JSON.stringify(row.file ?? null)} does not resolve inside the export — its reactions are not in the map`); continue; }
     if (!read || !("doc" in read)) { warnings.push(`${row.file}: ${read ? read.error : "unreadable"} — its reactions are not in the map`); continue; }
+    const lost = unreadableIn(roots).layers.filter((l) => l.cells === undefined);
+    if (lost.length) warnings.push(`${row.file}: Figma could not read ${lost.length} layer(s) (${namedLayers(lost)}) — a link on or inside one is not in the map`);
     for (const u of units) {
       const from = screens.get(u.id);
       if (!from) continue;

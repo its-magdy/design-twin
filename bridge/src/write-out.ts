@@ -28,6 +28,7 @@ import type { AssetContext, AssetOwner, Graphic, ReuseResult } from "./asset-own
 import { MERGED_VARIABLES_FILE } from "./project-layout.ts";
 import { exportRoot } from "./export-reader.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
+import { namedLayers, unreadableIn } from "./unreadable.ts";
 import { errMsg, errCode } from "./errmsg.ts";
 import { pngSize } from "./png.ts";
 import { COMPACT_CHARS_PER_TOKEN, exportJsonText } from "./json-size.ts";
@@ -634,6 +635,17 @@ function hiddenNodesLine(manifest: Partial<Manifest> | null | undefined): string
   return n ? `info  ${n} node(s) hidden (themselves or under a hidden ancestor) kept in the tree (conditional UI)` : null;
 }
 
+// What the pull could not read, one line per kind of gap, each naming its layers (unreadable.ts): said at pull time and
+// returned to the caller, so a partial export is never taken for a whole one.
+function unreadableLines(roots: ReadonlyArray<IrNode | null | undefined>): string[] {
+  const { layers, props } = unreadableIn(roots);
+  return [
+    ...(layers.length ? [`${layers.length} layer(s) could not be read by Figma, so this export is PARTIAL — each is a stub marked \`unreadable\` (a table: its cells): ` +
+      `${namedLayers(layers)}. First error: ${layers[0]?.why ?? ""}. Fix them in Figma and pull again`] : []),
+    ...(props.length ? [`${props.length} instance(s) exported without \`props\` (marked \`propsUnreadable\`) — their component set has errors in Figma: ${namedLayers(props)}. Fix the set and pull again`] : []),
+  ];
+}
+
 // Reference PNGs land in assets/, the same place a --node pull puts the frame's own reference.
 //
 // They do not get a screenshots/ subdir of their own. The case for one — a discovery screenshot is not a
@@ -725,12 +737,15 @@ function writeExport(outDir: string | null | undefined, r: Stamped<FullExportRep
   // what it actually wrote.
   const before = full ? full.assets.map((a) => a.file) : [];
   const assets = full ? writeAssets(dir, full.assets, log) : 0;
+  let lost: string[] = [];
   if (full) {
     const moved = rewireAssetPointers(full.layersDoc, renamedAssets(full.assets, before));
     if (log && moved) log(`rewired ${moved} asset pointer(s) to the names written (content-reused or collision-renamed files)`);
     // A page walk reuses a visible twin within its own walk only (no per-screen .assets.json to read).
     const roots = (full.layersDoc.layers || []).map((l) => l.tree).filter((t): t is IrNode => !!t && typeof t === "object");
     const reuse = reuseHiddenAssets(roots, { pointerExists: exactExists(dir), filePosed: svgPosed(dir) });
+    lost = unreadableLines(roots);
+    if (log) for (const l of lost) log("warn  " + l);
     if (log && reuse.hidden) log(`info  ${reuse.hidden} hidden graphic(s) not exported (\`assetSkipped:"hidden"\`); ${reuse.reused} reuse a visible twin's file`);
     const hn = hiddenNodesLine(full.layersDoc.manifest);
     if (log && hn) log(hn);
@@ -746,6 +761,7 @@ function writeExport(outDir: string | null | undefined, r: Stamped<FullExportRep
       pageDirs: pages ? pages.pageDirs : 0,
       assets,
       assetsSkipped: full ? full.assets.length - assets : 0,
+      ...ifDefined("unreadable", lost.length ? lost : undefined),
       ...kept(),
     },
     index: pages ? pages.meta : undefined,
@@ -893,7 +909,9 @@ function writeScreen(outDir: string | null | undefined, r: Stamped<ScreenReply>,
   // A screen whose icons largely fell back to raw geometry
   // (figma-plugin/src/assets.ts geometryOf) instead of a real SVG export gets a warning AT PULL TIME,
   // not only if someone happens to go looking in manifest.assetsGeometry later.
+  const lost = unreadableLines(r.screen.nodes || []);
   if (log) {
+    for (const l of lost) log("warn  " + l);
     const gw = assetsGeometryWarning(r.screen.manifest, r.screen.nodes);
     if (gw) log(gw);
     const hl = assetsHiddenLine(r.screen.manifest, reuse);
@@ -944,6 +962,7 @@ function writeScreen(outDir: string | null | undefined, r: Stamped<ScreenReply>,
     ...ifDefined("referenceScale", referenceScale),
     ...ifDefined("referenceOffset", referenceOffset),
     ...ifDefined("nodes", (r.screen.manifest && r.screen.manifest.nodes) || undefined),
+    ...ifDefined("unreadable", unreadableIn(r.screen.nodes || []).layers.length || undefined),
     ...ifDefined("w", root.box && root.box.w),
     ...ifDefined("h", root.box && root.box.h),
   };
@@ -964,6 +983,7 @@ function writeScreen(outDir: string | null | undefined, r: Stamped<ScreenReply>,
       assets,
       assetIndex: assetIndex || undefined,
       assetsSkipped: Array.isArray(r.assets) ? r.assets.length - assets : 0,
+      ...ifDefined("unreadable", lost.length ? lost : undefined),
     },
     ...(keep ? { changes: { kept: [...keep], replaced: [], earlier: !prev && fs.existsSync(path.join(dir, paths.screen) + ".prev") ? [path.join(dir, paths.screen) + ".prev"] : [] } } : {}),
   };

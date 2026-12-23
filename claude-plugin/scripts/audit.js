@@ -873,6 +873,27 @@ function variableResolver(input) {
   };
 }
 
+// bridge/src/unreadable.ts
+function unreadableIn(roots) {
+  const out = { layers: [], props: [] };
+  const visit2 = (n, under) => {
+    if (!n || typeof n !== "object") return;
+    const hidden = under || !!n.hidden;
+    if (n.unreadable !== void 0) out.layers.push({ id: n.id, name: n.name, why: n.unreadable, hidden });
+    if (n.propsUnreadable) out.props.push({ id: n.id, name: n.name, hidden });
+    if (Array.isArray(n.tableCells)) {
+      const lost = n.tableCells.reduce((all, row) => all.concat(row.map((c) => c.unreadable).filter((w) => w !== void 0)), []);
+      if (lost[0] !== void 0) out.layers.push({ id: n.id, name: n.name, why: lost[0], hidden, cells: lost.length });
+    }
+    if (Array.isArray(n.children)) for (const c of n.children) visit2(c, hidden);
+  };
+  for (const r of roots) visit2(r, false);
+  return out;
+}
+function namedLayers(list, max = 5) {
+  return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
+}
+
 // design-to-code/cross-check-core.ts
 var SEVERITY_ORDER = { blocker: 0, warning: 1, info: 2 };
 var ABSURD_NUMBER = 1e4;
@@ -894,6 +915,12 @@ function crossCheck(input) {
   };
   const usage = screenUsage(screens);
   const cc = { input, screens, variables, tokens, components, componentsLibrary, stylesText, catFile, LIST_LIBRARIES, EXPORT_LIBRARY, findings, notChecked, push, ...usage };
+  for (const s of screens) {
+    const lost = unreadableIn(screenRoots(s.doc)), layers = lost.layers.filter((l) => !l.hidden), props = lost.props.filter((p) => !p.hidden);
+    const label = s.label || screenExportOf(s.doc)?.screen || "screen";
+    if (layers.length) notChecked.push(`${layers.length} layer(s) of ${label} \u2014 Figma could not read them, so their tokens, fonts and components are unknown: ${namedLayers(layers)}. Fix them in Figma and pull again.`);
+    if (props.length) notChecked.push(`the properties of ${props.length} instance(s) of ${label} \u2014 Figma could not read them (their component set has errors): ${namedLayers(props)}.`);
+  }
   const prov = collectionProvenance(cc);
   const sv = screenVariables(cc);
   foreignNameMap(cc, prov, sv);
@@ -3448,6 +3475,22 @@ function walkRoots(ac) {
     const m = root.manifest || {};
     if (m.truncated) add("blocker", "export-truncated", `export of '${root.label}' was truncated (${m.truncated} subtree(s) past the depth limit) \u2014 the tree is incomplete; re-export a narrower scope before building`, null, { label: root.label });
     if (m.assetsFailed) add("blocker", "assets-failed", `${m.assetsFailed} asset export(s) failed in '${root.label}' \u2014 those nodes have no file (look for \`geometry\` fallbacks)`, null, { label: root.label });
+    const lost = unreadableIn([root.tree]);
+    for (const l of lost.layers) {
+      if (l.hidden) continue;
+      add("blocker", "export-unreadable", l.cells ? `${l.cells} cell(s) of table '${l.name}' could not be read by Figma (${l.why}) \u2014 what they hold is unknown; fix the table in Figma and pull again before building` : `'${l.name}' could not be read by Figma (${l.why}) \u2014 its look and everything inside it are missing from the export; fix the layer in Figma and pull again before building`, { type: "", id: l.id, name: l.name }, { label: root.label });
+    }
+    const noProps = lost.props.filter((p) => !p.hidden), firstNoProps = noProps[0];
+    if (firstNoProps) {
+      add(
+        "warning",
+        "props-unreadable",
+        `${noProps.length} instance(s) in '${root.label}' have no \`props\` because Figma could not read them (their component set has errors): ${namedLayers(noProps)} \u2014 do not take the component's defaults; read the reference image, or fix the set in Figma and pull again`,
+        { type: "INSTANCE", id: firstNoProps.id, name: firstNoProps.name },
+        { label: root.label },
+        { nodeIds: noProps.map((p) => p.id) }
+      );
+    }
     if (root.tree.devStatus && root.tree.devStatus !== "ready_for_dev" && root.tree.devStatus !== "completed") {
       add("warning", "not-ready-for-dev", `'${root.label}' dev status is '${String(root.tree.devStatus)}' \u2014 confirm the design is final before building`, root.tree, { label: root.label, path: root.tree.name });
     }
@@ -3482,6 +3525,7 @@ function visit(ac, node, w, ctx) {
     return;
   }
   if (node.id) nodesById.set(node.id, node);
+  if (node.unreadable !== void 0) return;
   if (node.mainComponent || node.component) {
     const mc = node.mainComponent || {};
     const name = mc.setName || node.component;
@@ -4276,7 +4320,7 @@ function toMarkdown(res) {
   return L.join("\n") + "\n";
 }
 var OVERRIDE_KEYS = ["nodeId", "token", "component", "collection", "mode", "category", "state", "screen"];
-var BLOCKER_CODES = ["export-truncated", "assets-failed", "missing-font", "token-name-collision"];
+var BLOCKER_CODES = ["export-truncated", "export-unreadable", "assets-failed", "missing-font", "token-name-collision"];
 function main(argv) {
   const USAGE = `usage: ${scriptCmd("audit")} <screen.json>... [--platform web|ios|android|react-native|flutter]
        [--design-system design/export/design-system] [--variables design/export/variables.json]

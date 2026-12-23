@@ -8,7 +8,7 @@ Output: `summary {blockers, warnings, info}`, `tokenBinding {color, typography, 
 is not-applicable when every audited root is a dialog; `validation` appears only when an input was audited),
 `annotations[]`, `questions[]`, `findings[] {severity, code, message, nodeId, nodeName, screen, path}`.
 It exits 0 on findings — they're advice — unless `--gate` is passed (exit 1 on any blocker; `build-screen` uses this).
-Blockers are only `export-truncated`, `assets-failed`, `missing-font` and a `token-name-collision` on a token a visible
+Blockers are only `export-truncated`, `export-unreadable`, `assets-failed`, `missing-font` and a `token-name-collision` on a token a visible
 layer binds; cross-file warnings carry a `confirm` question (also in `questions[]`). A severity decision goes in
 `<out>.overrides.json` (read automatically, or `--overrides <file>`) and is applied to both files — see SKILL.md step 6.
 
@@ -22,6 +22,8 @@ layer binds; cross-file warnings carry a `confirm` question (also in `questions[
 | Code | Severity | Rule | Verify by |
 |---|---|---|---|
 | `export-truncated` | blocker | `manifest.truncated > 0` | re-export a narrower scope |
+| `export-unreadable` | blocker | a visible node marked `unreadable` (Figma threw on it), or a table with such a cell; one finding per layer | open the node in Figma; fix it, pull again |
+| `props-unreadable` | warning | instances marked `propsUnreadable`: their component set has errors in Figma | the set in Figma (two variants with the same values); read the props off the screenshot meanwhile |
 | `assets-failed` | blocker | `manifest.assetsFailed > 0` | find `geometry` nodes |
 | `missing-font` | blocker | `missingFont` on a text node | check the font is in the codebase |
 | `not-ready-for-dev` | warning | root `devStatus` not ready/completed | ask if final |

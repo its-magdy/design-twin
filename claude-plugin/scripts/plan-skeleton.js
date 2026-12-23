@@ -740,6 +740,27 @@ function readJsonOrNull(file, guard) {
 import fs7 from "node:fs";
 import path7 from "node:path";
 
+// bridge/src/unreadable.ts
+function unreadableIn(roots) {
+  const out = { layers: [], props: [] };
+  const visit = (n, under) => {
+    if (!n || typeof n !== "object") return;
+    const hidden = under || !!n.hidden;
+    if (n.unreadable !== void 0) out.layers.push({ id: n.id, name: n.name, why: n.unreadable, hidden });
+    if (n.propsUnreadable) out.props.push({ id: n.id, name: n.name, hidden });
+    if (Array.isArray(n.tableCells)) {
+      const lost = n.tableCells.reduce((all, row) => all.concat(row.map((c) => c.unreadable).filter((w) => w !== void 0)), []);
+      if (lost[0] !== void 0) out.layers.push({ id: n.id, name: n.name, why: lost[0], hidden, cells: lost.length });
+    }
+    if (Array.isArray(n.children)) for (const c of n.children) visit(c, hidden);
+  };
+  for (const r of roots) visit(r, false);
+  return out;
+}
+function namedLayers(list, max = 5) {
+  return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
+}
+
 // bridge/src/pages-layout.ts
 function safe(id) {
   return String(id).replace(/[^a-zA-Z0-9]/g, "_");
@@ -2847,7 +2868,7 @@ function mapKeysOf(map) {
 function buildComponents(doc, catalog, library, mapKeys, codeMap) {
   const insts = [];
   walkNodes2(doc, (n, ctx) => {
-    if (ctx.hidden || n.type !== "INSTANCE") return;
+    if (ctx.hidden || n.type !== "INSTANCE" || n.unreadable !== void 0) return;
     const mc = n.mainComponent || {};
     insts.push({
       nodeId: n.id,
@@ -3182,6 +3203,9 @@ function main(argv) {
   const indexRow = findIndexRow(screenFile, nodeId);
   const fresh = skeleton({ doc, vars, ds: dsRead.doc, catalog: catRead.doc, library: libRead.doc, mapKeys, screenFile, cwd: process.cwd(), ...ifDefined("route", route), indexRow, joins });
   const c = fresh.counts;
+  const lost = unreadableIn(screenRoots(doc)), lostLayers = lost.layers.filter((l) => !l.hidden), lostProps = lost.props.filter((p) => !p.hidden);
+  if (lostLayers.length) console.error(`plan-skeleton: warn  the export is PARTIAL: Figma could not read ${lostLayers.length} layer(s) (${namedLayers(lostLayers)}) \u2014 their tokens and components are not in this plan; fix them in Figma and pull again`);
+  if (lostProps.length) console.error(`plan-skeleton: warn  ${lostProps.length} instance(s) have no readable props (${namedLayers(lostProps)}) \u2014 props and codeUsage on their rows are not the design's`);
   if (out && !fs13.existsSync(out)) {
     const why = newPlanProblem(out, nodeId, indexRow?.name ?? exp?.screen ?? root?.name ?? "");
     if (why) {

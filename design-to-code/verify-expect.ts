@@ -865,6 +865,11 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   if (n.id && bx.seen.has(n.id)) return;
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
+  // A stub (Figma could not read the layer): a row that states nothing, which --compare never counts as measured.
+  if (n.unreadable !== undefined) {
+    bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: n.unreadable, ...ifDefined("frameId", w.frameId), ancestorIds });
+    return;
+  }
   const planPlaceholder = !!n.id && bx.plan.isPlaceholder(n.id);
   const { spec, notComparable: gaps } = expectNode(n, { path: c.path, frame: w.frame, ...ifDefined("inheritedState", inherited), ...ifDefined("frameId", w.frameId),
     ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true } : {}) });
@@ -891,6 +896,7 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
       why: gaps.some((g) => g.field === "border-radius") ? "node not checked: it draws nothing (no fill, stroke, effect or clip) — its radius was its only stated value"
         : `node not checked: every value it states is excluded by method (${g11.map((g) => g.field).join(", ")})` });
   }
+  if (n.propsUnreadable) gaps.push({ nodeId: n.id, name: n.name, field: "props", value: null, why: "Figma could not read the instance's component properties (its component set has errors) — fix the set and pull again" });
   bx.notComparable.push(...gaps);
   addInstance(bx, n, w.frameId);
   addReactions(bx, n, w.sourceFile);

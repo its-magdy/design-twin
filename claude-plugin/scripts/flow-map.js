@@ -51,6 +51,27 @@ function ifDefined(key, v) {
   return o;
 }
 
+// bridge/src/unreadable.ts
+function unreadableIn(roots) {
+  const out = { layers: [], props: [] };
+  const visit = (n, under) => {
+    if (!n || typeof n !== "object") return;
+    const hidden = under || !!n.hidden;
+    if (n.unreadable !== void 0) out.layers.push({ id: n.id, name: n.name, why: n.unreadable, hidden });
+    if (n.propsUnreadable) out.props.push({ id: n.id, name: n.name, hidden });
+    if (Array.isArray(n.tableCells)) {
+      const lost = n.tableCells.reduce((all, row) => all.concat(row.map((c) => c.unreadable).filter((w) => w !== void 0)), []);
+      if (lost[0] !== void 0) out.layers.push({ id: n.id, name: n.name, why: lost[0], hidden, cells: lost.length });
+    }
+    if (Array.isArray(n.children)) for (const c of n.children) visit(c, hidden);
+  };
+  for (const r of roots) visit(r, false);
+  return out;
+}
+function namedLayers(list, max = 5) {
+  return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
+}
+
 // bridge/src/pages-layout.ts
 var isObjectLike = (x) => !!x && typeof x === "object";
 var samePage = (l, entry) => !!entry.pageId && l.pageId === entry.pageId && (l.page ?? null) === (entry.page ?? null);
@@ -809,6 +830,8 @@ function flowMap(root) {
       warnings.push(`${row.file}: ${read ? read.error : "unreadable"} \u2014 its reactions are not in the map`);
       continue;
     }
+    const lost = unreadableIn(roots).layers.filter((l) => l.cells === void 0);
+    if (lost.length) warnings.push(`${row.file}: Figma could not read ${lost.length} layer(s) (${namedLayers(lost)}) \u2014 a link on or inside one is not in the map`);
     for (const u of units) {
       const from = screens.get(u.id);
       if (!from) continue;

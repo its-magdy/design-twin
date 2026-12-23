@@ -6,7 +6,7 @@ import type {
   Annotation as IrAnnotation, ExportSetting as IrExportSetting, Overlay as IrOverlay,
   TransformModifier as IrTransformModifier,
 } from "../../bridge/src/doc-types.ts";
-import { round, lower, propName, rgbaToHex, nonEmpty, putNonEmpty, xy, numProp, isList } from "./util";
+import { round, lower, propName, rgbaToHex, nonEmpty, putNonEmpty, xy, numProp, isList, errMsg } from "./util";
 import { run } from "./run";
 import { layout, GRID_SELF, simplifyGrids } from "./layout";
 import { simplifyFills } from "./paint";
@@ -167,16 +167,86 @@ function modifiersOf(node: TransformGroupNode): IrTransformModifier[] | undefine
   return out.length ? out : undefined;
 }
 
+// One guarded read of a node: its value, or `lost` when Figma throws. A node removed while the walk runs throws on
+// every property but its id.
+function readOr<T>(read: () => T, lost: T): T {
+  try { return read(); } catch (e) { return lost; }
+}
+
+/** "<name> (<id>)", however little of the node can be read: how a warning names it. */
+function nodeRef(node: SceneNode): string {
+  return readOr(() => node.name, "(unnamed)") + " (" + readOr(() => node.id, "unknown id") + ")";
+}
+
+// The warning kinds of a read that left a mark in the tree. Exported: a catalog's reply has no manifest, so collect.ts
+// says these lines in its hygiene.
+const STUB_KIND = "layers Figma could not read, so only a stub is in the tree (marked `unreadable`, without the layer's look or anything inside it)";
+const PROPS_KIND = "component properties Figma could not read, so the instance has no `props` (marked `propsUnreadable`); fix its component set in Figma and pull again";
+const CELL_KIND = "table cells Figma could not read, so only stubs are in `tableCells` (marked `unreadable`)";
+export const MARKED_KINDS: readonly string[] = [STUB_KIND, PROPS_KIND, CELL_KIND];
+
+// What a node that could not be read leaves in the tree: what it is and why it is empty (`unreadable`), nothing else.
+// The fields read before the failure are dropped: a frame with a layout and no fills would read as a frame without fills.
+function stubOf(node: SceneNode, e: unknown): IrNode {
+  const r = run();
+  const why = errMsg(e) || "unknown error";
+  r.stats.unreadable++;
+  r.warnKind(STUB_KIND, nodeRef(node) + ": " + why);
+  const out: IrNode = { type: readOr<IrNode["type"]>(() => node.type, "FRAME"), name: readOr(() => node.name, "(unreadable)"), id: node.id, unreadable: why };
+  if (readOr(() => "visible" in node && node.visible === false, false)) out.hidden = true;
+  return out;
+}
+
+// A side read of a node (what drives it, what it overrides) that Figma may refuse for a broken component set while the
+// node itself reads fine: left out with a warning, never the reason to lose the node.
+function sideRead<T>(node: SceneNode, what: string, read: () => T | undefined): T | undefined {
+  try {
+    return read();
+  } catch (e) {
+    run().warnKind(what + " could not be read and is left out", nodeRef(node) + ": " + errMsg(e));
+    return undefined;
+  }
+}
+
+// InstanceNode.componentProperties THROWS for an instance of a component set with errors ("Component set for node has
+// existing errors": two variants with the same values, say). The instance is still a real layer with real children, so
+// it exports without `props`, marked: a reader must not take the absence for "every property at its default".
+function componentPropertiesOf(node: InstanceNode, out: IrNode): InstanceNode["componentProperties"] | null {
+  try {
+    return node.componentProperties;
+  } catch (e) {
+    out.propsUnreadable = true;
+    run().warnKind(PROPS_KIND, nodeRef(node) + ": " + errMsg(e));
+    return null;
+  }
+}
+
+/**
+ * One node and everything under it. A node Figma will not read costs itself, not the pull: a marked stub stands in its
+ * place (stubOf), its siblings and ancestors carry on, and the manifest counts and names it. A cancel is never such a
+ * failure: the flag that made checkCancelled throw is still set on the run, so asking again here throws it on.
+ */
+export async function serialize(node: SceneNode, depth: number, parentControlsLayout?: boolean, underHidden?: boolean, inGrid?: boolean,
+  assets: AssetPolicy = "run"): Promise<IrNode | null> {
+  try {
+    return await serializeNode(node, depth, parentControlsLayout, underHidden, inGrid, assets);
+  } catch (e) {
+    checkCancelled();
+    return stubOf(node, e);
+  }
+}
+
 // `underHidden`: some ANCESTOR is `visible:false`. A root's own ancestor chain is computed once by its
 // collector (collect.ts hiddenAncestor); below that it is threaded down here, never re-walked.
 // `inGrid`: the parent is a GRID auto-layout frame. A root never gets it — its parent is not exported.
 // `assets`: the walk's asset policy (assets.ts AssetPolicy), the same for every node of one walk.
-export async function serialize(node: SceneNode, depth: number, parentControlsLayout?: boolean, underHidden?: boolean, inGrid?: boolean,
-  assets: AssetPolicy = "run"): Promise<IrNode | null> {
+async function serializeNode(node: SceneNode, depth: number, parentControlsLayout: boolean | undefined, underHidden: boolean | undefined,
+  inGrid: boolean | undefined, assets: AssetPolicy): Promise<IrNode | null> {
   // The per-node abort point (b2): a cancel or an abandonment stops the walk within one node, not at
   // the next asset/frame/page — a cold first read of a dense screen can otherwise walk for a minute for
   // a caller that has already gone. Safe to throw here: children are serialized one at a time (never
-  // inside a Promise.all), every partial `out` above this frame is dropped as the throw unwinds, every
+  // inside a Promise.all), every partial `out` above this frame is dropped as the throw unwinds (serialize()
+  // rethrows it at each level, never keeping a stub for it), every
   // collector's error path refuses to emit a doc, and the document toggle a walk sets
   // (skipInvisibleInstanceChildren) is restored by its own `finally` block.
   checkCancelled();
@@ -195,10 +265,11 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   const hidden = !!out.hidden || !!underHidden;
   if (hidden) stats.hiddenNodes++;
 
-  if (node.type === "INSTANCE" && node.componentProperties) {
+  const componentProperties = node.type === "INSTANCE" ? componentPropertiesOf(node, out) : null;
+  if (componentProperties) {
     const props: ComponentPropValues = {};
     const propTokens: TokenMap = {}; // a BOOLEAN/TEXT prop whose value is driven by a variable (token link)
-    const propEntries = Object.entries(node.componentProperties);
+    const propEntries = Object.entries(componentProperties);
     // One await for the whole prop set rather than one per property — the bindings are independent.
     const bound = await Promise.all(propEntries.map(([, cp]) => resolveBoundMap(cp.boundVariables)));
     propEntries.forEach(([k, cp], i) => {
@@ -449,9 +520,9 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   if (node.type === "TEXT" || node.type === "TEXT_PATH") Object.assign(out, await serializeText(node));
 
   // Which component prop drives this sublayer + how it diverges from its main component (sync reads).
-  const propRefs = componentPropRefs(node);
+  const propRefs = sideRead(node, "which component property drives the layer (`propRefs`)", () => componentPropRefs(node));
   if (propRefs) out.propRefs = propRefs;
-  const overrides = instanceOverrides(node);
+  const overrides = sideRead(node, "the instance's overrides (`overrides`)", () => instanceOverrides(node));
   if (overrides) out.overrides = overrides;
 
   // Own-scope plugin data (opt-in).
@@ -532,7 +603,7 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
   if (node.type === "TABLE" && typeof node.numRows === "number" && typeof node.numColumns === "number") {
     // EVERY cell is an independent read, so the whole table resolves in one fan-out — row by row, a
     // 20x5 table still cost 20 serialized round-trip batches (and cell by cell, 200). The per-cell
-    // try/catch keeps its exact scope: one unreadable cell is still dropped alone, not the row.
+    // try/catch keeps its exact scope: one unreadable cell is a marked stub alone, not the row.
     // Nested Promise.all is still ONE fan-out: every cell promise is created before the first await.
     const grid = await Promise.all(
       Array.from({ length: node.numRows }, (_: unknown, r: number) => Promise.all(
@@ -549,11 +620,16 @@ export async function serialize(node: SceneNode, depth: number, parentControlsLa
           if (cfills) co.fills = cfills;
           // NOTE: TableCellNode has NO rowSpan/columnSpan — Figma table cells cannot merge via the API.
           return co;
-        } catch (e) { return undefined; }
+        } catch (e) {
+          const why = errMsg(e) || "unknown error";
+          stats.unreadable++;
+          run().warnKind(CELL_KIND, nodeRef(node) + " row " + r + ", column " + cc + ": " + why);
+          return { row: r, col: cc, unreadable: why };
+        }
         })
       ))
     );
-    // Drop unreadable cells, then empty rows — exactly as the row-at-a-time version did.
+    // Drop absent cells, then empty rows — exactly as the row-at-a-time version did.
     const rows = grid.map((row) => row.filter((c): c is TableCell => !!c)).filter((row) => row.length);
     if (rows.length) out.tableCells = rows;
   }
