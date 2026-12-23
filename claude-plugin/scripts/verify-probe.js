@@ -7369,13 +7369,17 @@ function frameCode(root, exp, named) {
 }
 function codeBefore(expFile, exp, named) {
   const cwd = process.cwd();
-  const holds = (root) => named === void 0 || !path13.relative(root, named).startsWith("..");
-  const roots = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])];
-  const found = [...roots.filter(holds), ...roots.filter((r) => !holds(r))].flatMap((root) => {
-    const files = frameCode(root, exp, named);
-    return files ? [{ root, files }] : [];
-  });
-  return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
+  const planDir = named === void 0 ? "" : path13.dirname(named);
+  const roots = [.../* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd), ...planDir.endsWith(path13.sep + path13.normalize(PLAN_DIR)) ? [path13.resolve(planDir, "..", "..")] : []])];
+  const pick = (among) => {
+    const found = among.flatMap((root) => {
+      const files = frameCode(root, exp, named);
+      return files ? [{ root, files }] : [];
+    });
+    return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
+  };
+  const holding = named === void 0 ? [] : roots.filter((root) => !path13.relative(root, named).startsWith(".."));
+  return pick(holding) ?? pick(roots);
 }
 function measuredCode(before) {
   const names = Object.keys(before.files), files = fileHashes(names, before.root);

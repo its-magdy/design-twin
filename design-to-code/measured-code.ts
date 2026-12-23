@@ -6,6 +6,7 @@
 // Which files: the ones a plan's verification depends on (content-hash.ts planCodeFiles), for every plan --compare could
 // use — the plans of the expectation's frames, the plan the expectation recorded, and the one the caller names.
 import path from "node:path";
+import { PLAN_DIR } from "../bridge/src/project-layout.ts";
 import { fileHashes, planCodeFiles } from "./content-hash.ts";
 import { isPlanFile, plansFound, readPlan } from "./node-artefacts.ts";
 import { recordedPlanFile } from "./plan-binding.ts";
@@ -40,15 +41,19 @@ export function frameCode(root: string, exp: Frames, named?: string): CodeHashes
 }
 
 /** frameCode for a measurement about to start, under the root --compare will use. That is --compare's cwd, the project root:
- *  this command's own cwd, unless no plan is found or none of its files exists there and the project `expFile`
- *  belongs to has them (a probe run from the web app's folder). A root the `named` plan (absolute) sits in goes first: the app may
- *  hold a file of the same path. */
+ *  this command's own cwd, unless no plan is found or none of its files exists there and the project `expFile` belongs to
+ *  has them (a probe run from the web app's folder). A `named` plan (absolute) is its project's: only a root it sits in is
+ *  used, whatever file of the same path another one holds. */
 export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBefore | null {
   const cwd = process.cwd();
-  const holds = (root: string): boolean => named === undefined || !path.relative(root, named).startsWith("..");
-  const roots = [...new Set([cwd, projectOfSet(expFile, cwd)])];
-  const found = [...roots.filter(holds), ...roots.filter((r) => !holds(r))].flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files }] : []; });
-  return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
+  const planDir = named === undefined ? "" : path.dirname(named);
+  const roots = [...new Set([cwd, projectOfSet(expFile, cwd), ...(planDir.endsWith(path.sep + path.normalize(PLAN_DIR)) ? [path.resolve(planDir, "..", "..")] : [])])];
+  const pick = (among: string[]): CodeBefore | null => {
+    const found = among.flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files }] : []; });
+    return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
+  };
+  const holding = named === undefined ? [] : roots.filter((root) => !path.relative(root, named).startsWith(".."));
+  return pick(holding) ?? pick(roots);
 }
 
 /** The record of a measurement: the files hashed before it, hashed again now, and the ones that changed in between. The

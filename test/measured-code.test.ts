@@ -167,6 +167,10 @@ console.log("code the plan stops naming, and plans in other places:");
   p.put("scratch/flow.json", { nodeId: "9:9", files: ["src/A.tsx"] });
   p.put("apps/garden/src/A.tsx", "export const A = 'the app\'s own';\n");
   check("…with a workspace plan named and a file of the same path in the app: still the workspace root", same(from(app, path.join(p.root, EXP), "8:8", path.join(p.root, "scratch/flow.json")), p.root));
+  check("…and with the expectation in the app too, the plan's own project", same(from(app, appExp, "8:8", path.join(p.root, PLAN)), p.root));
+  p.put("scratch/flow.json", { nodeId: "9:9", files: ["src/New.tsx"] });
+  p.put("apps/garden/src/New.tsx", "export const New = 1;\n");
+  check("…and when none of the plan's files exists yet: never the app's copy", same(from(app, path.join(p.root, EXP), "8:8", path.join(p.root, "scratch/flow.json")), p.root));
   p.done();
 }
 
