@@ -2,7 +2,7 @@
 
 
 // design-to-code/verify-probe.ts
-import fs14 from "node:fs";
+import fs15 from "node:fs";
 import os4 from "node:os";
 import path17 from "node:path";
 
@@ -802,9 +802,9 @@ function measureElements(input) {
       if (tt) styles.textTransform = tt;
     }
     if (input.capture) {
-      const tt = typoCs.getPropertyValue("text-transform").trim(), fs15 = typoCs.getPropertyValue("font-style").trim(), td = typoCs.getPropertyValue("text-decoration-line").trim();
+      const tt = typoCs.getPropertyValue("text-transform").trim(), fs16 = typoCs.getPropertyValue("font-style").trim(), td = typoCs.getPropertyValue("text-decoration-line").trim();
       if (tt) styles.textTransform = tt;
-      if (fs15) styles.fontStyle = fs15;
+      if (fs16) styles.fontStyle = fs16;
       if (td) styles.textDecoration = td;
     }
     return res;
@@ -6697,9 +6697,9 @@ var RunCacheUnwritable = class extends Error {
 var STATUS_SCHEMA = "designtwin/verify-status@2";
 var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "measuring", "measured", "driving", "done", "failed", "blocked"];
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
-var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files);
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
+var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.written) && Object.values(x.written).every((t) => typeof t === "number") && optStr2(x.measuredSha256);
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
@@ -7135,6 +7135,7 @@ var systemGit = {
 };
 
 // design-to-code/measured-code.ts
+import fs12 from "node:fs";
 import path13 from "node:path";
 
 // design-to-code/node-artefacts.ts
@@ -7354,6 +7355,14 @@ function recordedPlanFile(exp) {
 }
 
 // design-to-code/measured-code.ts
+function lastWrites(root, files) {
+  const out = {};
+  for (const f of files) try {
+    out[f] = fs12.statSync(path13.join(root, f)).mtimeMs;
+  } catch {
+  }
+  return out;
+}
 function otherFramePlans(root, exp) {
   const ids = new Set((exp.frames ?? []).flatMap((f) => f.nodeId && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : []));
   return [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
@@ -7374,7 +7383,7 @@ function codeBefore(expFile, exp, named) {
   const pick = (among) => {
     const found = among.flatMap((root) => {
       const files = frameCode(root, exp, named);
-      return files ? [{ root, files }] : [];
+      return files ? [{ root, files, written: lastWrites(root, Object.keys(files)) }] : [];
     });
     return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
   };
@@ -7382,8 +7391,8 @@ function codeBefore(expFile, exp, named) {
   return pick(holding) ?? pick(roots);
 }
 function measuredCode(before) {
-  const names = Object.keys(before.files), files = fileHashes(names, before.root);
-  const changed = names.filter((f) => before.files[f] !== files[f]);
+  const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
+  const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
   return { files, ...changed.length ? { changed } : {} };
 }
 
@@ -7393,7 +7402,7 @@ import crypto4 from "node:crypto";
 
 // bridge/src/atomic-write.ts
 import crypto3 from "node:crypto";
-import fs12 from "node:fs";
+import fs13 from "node:fs";
 import path14 from "node:path";
 var tmpSuffix = () => `.tmp-${process.pid}-${crypto3.randomBytes(4).toString("hex")}`;
 var RENAME_RETRY_MS = 2e3;
@@ -7403,14 +7412,14 @@ function renameOver(from, to) {
   const t0 = Date.now();
   for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
     try {
-      fs12.renameSync(from, to);
+      fs13.renameSync(from, to);
       return;
     } catch (e) {
       const code = errCode(e);
       if (process.platform !== "win32" || code === void 0 || !RENAME_TRANSIENT.has(code) || Date.now() - t0 >= RENAME_RETRY_MS) throw e;
       let dir = false;
       try {
-        dir = fs12.statSync(to).isDirectory();
+        dir = fs13.statSync(to).isDirectory();
       } catch {
       }
       if (dir) throw e;
@@ -7421,36 +7430,36 @@ function renameOver(from, to) {
 function syncDir(dir) {
   if (process.platform === "win32") return;
   try {
-    const fd = fs12.openSync(dir, "r");
+    const fd = fs13.openSync(dir, "r");
     try {
-      fs12.fsyncSync(fd);
+      fs13.fsyncSync(fd);
     } finally {
-      fs12.closeSync(fd);
+      fs13.closeSync(fd);
     }
   } catch {
   }
 }
 function writeFileAtomic(file, data, opts = {}) {
   const dir = path14.dirname(path14.resolve(file));
-  fs12.mkdirSync(dir, { recursive: true });
+  fs13.mkdirSync(dir, { recursive: true });
   const tmp = file + tmpSuffix();
   try {
     if (opts.sync) {
-      const fd = fs12.openSync(tmp, "wx", opts.mode);
+      const fd = fs13.openSync(tmp, "wx", opts.mode);
       try {
-        fs12.writeFileSync(fd, data);
-        fs12.fsyncSync(fd);
+        fs13.writeFileSync(fd, data);
+        fs13.fsyncSync(fd);
       } finally {
-        fs12.closeSync(fd);
+        fs13.closeSync(fd);
       }
     } else {
-      fs12.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
+      fs13.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
     }
-    if (opts.mode !== void 0) fs12.chmodSync(tmp, opts.mode);
+    if (opts.mode !== void 0) fs13.chmodSync(tmp, opts.mode);
     renameOver(tmp, file);
   } catch (e) {
     try {
-      fs12.rmSync(tmp, { force: true });
+      fs13.rmSync(tmp, { force: true });
     } catch {
     }
     throw e;
@@ -7927,7 +7936,7 @@ var ScreenGate = class {
 };
 
 // design-to-code/probe-browser.ts
-import fs13 from "node:fs";
+import fs14 from "node:fs";
 import path16 from "node:path";
 import { createRequire } from "node:module";
 var PLAYWRIGHT_PACKAGES = ["playwright", "@playwright/test", "playwright-core"];
@@ -7937,14 +7946,14 @@ function isPlaywrightModule(x) {
   return typeof c === "object" && c !== null && "launch" in c && typeof c.launch === "function";
 }
 function installHint(dir) {
-  const has = (f) => fs13.existsSync(path16.join(dir, f));
+  const has = (f) => fs14.existsSync(path16.join(dir, f));
   if (has("pnpm-lock.yaml")) return "pnpm add -D playwright && pnpm exec playwright install chromium";
   if (has("yarn.lock")) return "yarn add -D playwright && yarn playwright install chromium";
   if (has("bun.lock") || has("bun.lockb")) return "bun add -d playwright && bunx playwright install chromium";
   return "npm i -D playwright && npx playwright install chromium";
 }
 function browserHint(dir) {
-  const has = (f) => fs13.existsSync(path16.join(dir, f));
+  const has = (f) => fs14.existsSync(path16.join(dir, f));
   if (has("pnpm-lock.yaml")) return "pnpm exec playwright install chromium";
   if (has("yarn.lock")) return "yarn playwright install chromium";
   if (has("bun.lock") || has("bun.lockb")) return "bunx playwright install chromium";
@@ -7956,14 +7965,14 @@ function projectRequire(dir) {
 function packageDirInProject(dir, name) {
   for (let d = path16.resolve(dir); ; d = path16.dirname(d)) {
     const pkg = path16.join(d, "node_modules", ...name.split("/"));
-    if (fs13.existsSync(path16.join(pkg, "package.json"))) return pkg;
+    if (fs14.existsSync(path16.join(pkg, "package.json"))) return pkg;
     if (path16.dirname(d) === d) return null;
   }
 }
 function installedInProject(dir, name, file) {
   const real = (p) => {
     try {
-      return fs13.realpathSync(p);
+      return fs14.realpathSync(p);
     } catch {
       return null;
     }
@@ -8015,7 +8024,7 @@ function resolvePlaywright(dir) {
     }
     return { ok: true, pkg: name, version, mod, file };
   }
-  const pnp = fs13.existsSync(path16.join(abs, ".pnp.cjs")) ? " \u2014 this project uses Yarn Plug'n'Play, which Bun cannot resolve packages through: ask the user to set `nodeLinker: node-modules` in .yarnrc.yml and run `yarn install`, then re-run the probe" : "";
+  const pnp = fs14.existsSync(path16.join(abs, ".pnp.cjs")) ? " \u2014 this project uses Yarn Plug'n'Play, which Bun cannot resolve packages through: ask the user to set `nodeLinker: node-modules` in .yarnrc.yml and run `yarn install`, then re-run the probe" : "";
   return { ok: false, reason: `no playwright package resolvable from ${path16.join(abs, "package.json")} (${tried.join("; ")})${pnp}`, hint: installHint(abs) };
 }
 function resolveAxe(dir) {
@@ -8069,8 +8078,8 @@ async function launch(r, dir, executablePath) {
 function browserPathError(p) {
   let ok = false;
   try {
-    ok = fs13.statSync(p).isFile();
-    if (ok) fs13.accessSync(p, fs13.constants.X_OK);
+    ok = fs14.statSync(p).isFile();
+    if (ok) fs14.accessSync(p, fs14.constants.X_OK);
   } catch {
     ok = false;
   }
@@ -8097,7 +8106,7 @@ function probeVersion() {
   }
   return null;
 }
-var selfSha256 = () => sha256Hex(fs14.readFileSync(SELF2));
+var selfSha256 = () => sha256Hex(fs15.readFileSync(SELF2));
 var BUILD_TYPES = /* @__PURE__ */ new Set(["document", "script", "stylesheet"]);
 function buildFrom(url, served, viteClient, unhashed = 0) {
   const lines = [...served].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([p, h]) => `${p} ${h}`);
@@ -9133,7 +9142,7 @@ ${USAGE}`);
       return 2;
     }
     expectation = r2.doc;
-    expBytes = fs14.readFileSync(f.expected);
+    expBytes = fs15.readFileSync(f.expected);
     const fr = expectation.frame || {};
     if (f.viewport !== void 0) {
       const m = /^(\d+)x(\d+)$/i.exec(f.viewport.trim());
@@ -9402,7 +9411,7 @@ ${USAGE}`);
   const writeFiles = () => {
     try {
       if (diffPng !== null) writeFileAtomic(diffPath, diffPng);
-      else if (fs14.existsSync(diffPath)) fs14.rmSync(diffPath, { force: true });
+      else if (fs15.existsSync(diffPath)) fs15.rmSync(diffPath, { force: true });
     } catch (e) {
       console.error(`warning  ${diffPath}: ${firstLine(e)} \u2014 the visual diff image is not written`);
       if (visual.ran) visual = { ...visual, diff: null, notes: [...visual.notes, `the diff image could not be written (${firstLine(e)})`] };
@@ -9413,7 +9422,7 @@ ${USAGE}`);
     const forcedPath = setFile(outBase, "forcedColors");
     try {
       if (forcedPng !== null) writeFileAtomic(forcedPath, forcedPng);
-      else if (fs14.existsSync(forcedPath)) fs14.rmSync(forcedPath, { force: true });
+      else if (fs15.existsSync(forcedPath)) fs15.rmSync(forcedPath, { force: true });
     } catch (e) {
       console.error(`warning  ${forcedPath}: ${firstLine(e)} \u2014 the behaviour screenshot is not written`);
     }

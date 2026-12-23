@@ -9,7 +9,7 @@ import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { fileHashes, planCodeFiles, planHash } from "../design-to-code/content-hash.ts";
 import { isPlan, isVerifyReport } from "../design-to-code/doc-guards.ts";
-import { codeBefore, frameCode } from "../design-to-code/measured-code.ts";
+import { codeBefore, frameCode, measuredCode } from "../design-to-code/measured-code.ts";
 import { planStatus } from "../design-to-code/plan-status.ts";
 import type { VerifyMeasured, VerifyReport } from "../design-to-code/types.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
@@ -17,7 +17,7 @@ import { main as verifyScreenMain } from "../design-to-code/verify-screen.ts";
 import { readStatus } from "../design-to-code/verify-run.ts";
 import { check, report } from "./assert.ts";
 import { cliRunner } from "./cli-runner.ts";
-import { readFixture, screenExport } from "./fixtures.ts";
+import { must, readFixture, screenExport } from "./fixtures.ts";
 
 const verifyScreen = cliRunner(path.join(import.meta.dirname, "..", "design-to-code", "verify-screen.ts"), verifyScreenMain);
 const S = "Garden_Plots__1_1";
@@ -175,6 +175,18 @@ console.log("code the plan stops naming, and plans in other places:");
   p.done();
 }
 
+{
+  const p = project();
+  const before = must(codeBefore(path.join(p.root, EXP), { frame: { nodeId: "1:1" } }), "the code before");
+  check("nothing written while measuring: no file changed", measuredCode(before).changed === undefined);
+  const abs = path.join(p.root, "src/A.tsx"), text = fs.readFileSync(abs, "utf8"), later = new Date(Date.now() + 5000);
+  fs.writeFileSync(abs, "export const A = 9;\n");
+  fs.writeFileSync(abs, text);
+  fs.utimesSync(abs, later, later); // (a coarse file clock could give both writes the first one's time)
+  check("edited and put back while measuring: changed — the page may have shown the edit", measuredCode(before).changed?.join() === "src/A.tsx");
+  p.done();
+}
+
 console.log("a measured file written by hand (a native stack): the run's status records the code");
 {
   const p = project();
@@ -219,6 +231,32 @@ console.log("a measured file written by hand (a native stack): the run's status 
   const lateDone = p.st("done", late);
   check(`no \`measuring\` before the capture: no hashes are made up at \`done\` — a note, and incomplete (got ${integrity(p.compare())})`,
     lateDone.status === 0 && /which code this file measured is not recorded/.test(lateDone.stderr) && integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
+
+  // an old capture brought into a run that measured nothing: from another folder, or lying there when the run began
+  p.put("src/A.tsx", "export const A = 5;\n");
+  p.measure({});
+  p.put("old/" + S + ".measured.json", fs.readFileSync(path.join(p.root, MEAS), "utf8"));
+  const good = p.openRun();
+  measuredBy(good);
+  p.st("done", good);
+  p.compare();
+  p.put("src/A.tsx", "export const A = 6;\n");
+  const pub = p.openRun();
+  p.st("measuring", pub);
+  const published = p.st("done", pub, "--publish", "old");
+  check(`an old capture published from another folder after an edit: incomplete (exit ${published.status}, got ${integrity(p.compare())})`, published.status === 0 && integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
+  p.measure({});
+  p.put("src/A.tsx", "export const A = 7;\n");
+  const lying = p.openRun();
+  p.st("measuring", lying);
+  p.st("done", lying);
+  check("a capture already there when the run sent `measuring`: incomplete", integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
+  const staged = p.openRun();
+  const stage = /^stage {2}(.+)$/m.exec(p.st("measuring", staged).stderr)?.[1] ?? "";
+  p.measure({});
+  fs.renameSync(path.join(p.root, MEAS), path.join(stage, S + ".measured.json"));
+  p.st("done", staged, "--publish", stage);
+  check(`…captured into the run's own stage and published: pass (got ${integrity(p.compare())})`, p.compare().verdict === "pass");
 
   // a plan the frame's node does not lead to
   p.rm(PLAN);

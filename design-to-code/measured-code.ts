@@ -5,6 +5,7 @@
 //
 // Which files: the ones a plan's verification depends on (content-hash.ts planCodeFiles), for every plan --compare could
 // use — the plans of the expectation's frames, the plan the expectation recorded, and the one the caller names.
+import fs from "node:fs";
 import path from "node:path";
 import { PLAN_DIR } from "../bridge/src/project-layout.ts";
 import { fileHashes, planCodeFiles } from "./content-hash.ts";
@@ -16,8 +17,16 @@ import type { MeasuredCode, Plan, VerifyExpectation } from "./types.ts";
 /** Content hashes of files, by project-relative path (null: not on disk). */
 export type CodeHashes = Record<string, string | null>;
 
-/** A code state taken before a measurement: the project root its paths are relative to, and the hashes. */
-export interface CodeBefore { root: string; files: CodeHashes }
+/** A code state taken before a measurement: the project root its paths are relative to, the hashes, and when each file was
+ *  last written — so one edited and put back while the page was measured is seen too (the page may have shown the edit).
+ *  `measuredSha256`: the measured file already there then (a run's `measuring`) — this measurement's is another one. */
+export interface CodeBefore { root: string; files: CodeHashes; written: Record<string, number>; measuredSha256?: string }
+/** Each file's last write (ms); one not on disk is left out. Only ever compared within one measurement: never freshness. */
+function lastWrites(root: string, files: readonly string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const f of files) try { out[f] = fs.statSync(path.join(root, f)).mtimeMs; } catch { /* not on disk */ }
+  return out;
+}
 
 type Frames = Partial<Pick<VerifyExpectation, "frame" | "frames" | "planInteractions" | "planPlaceholders">>;
 
@@ -49,18 +58,18 @@ export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBe
   const planDir = named === undefined ? "" : path.dirname(named);
   const roots = [...new Set([cwd, projectOfSet(expFile, cwd), ...(planDir.endsWith(path.sep + path.normalize(PLAN_DIR)) ? [path.resolve(planDir, "..", "..")] : [])])];
   const pick = (among: string[]): CodeBefore | null => {
-    const found = among.flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files }] : []; });
+    const found = among.flatMap((root) => { const files = frameCode(root, exp, named); return files ? [{ root, files, written: lastWrites(root, Object.keys(files)) }] : []; });
     return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
   };
   const holding = named === undefined ? [] : roots.filter((root) => !path.relative(root, named).startsWith(".."));
   return pick(holding) ?? pick(roots);
 }
 
-/** The record of a measurement: the files hashed before it, hashed again now, and the ones that changed in between. The
+/** The record of a measurement: the files hashed before it, hashed again now, and the ones that changed (or were written) in between. The
  *  list is the one from before — a file the plan gained meanwhile was never seen before the measurement, so it stays
  *  unrecorded. */
 export function measuredCode(before: CodeBefore): MeasuredCode {
-  const names = Object.keys(before.files), files = fileHashes(names, before.root);
-  const changed = names.filter((f) => before.files[f] !== files[f]);
+  const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
+  const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
   return { files, ...(changed.length ? { changed } : {}) };
 }

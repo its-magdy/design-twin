@@ -42,7 +42,7 @@ export interface VerifyStatusV2 {
    *  probe's files carry their own (measured.code) */
   code?: MeasuredCode;
   /** the hashes of that code at the run's first `measuring`, under `root` (never in the published copy: a local path): what `code` is checked against once the file is recorded */
-  codeBefore?: { root: string; files: MeasuredCode["files"] };
+  codeBefore?: { root: string; files: MeasuredCode["files"]; written: Record<string, number>; measuredSha256?: string };
   /** file names --publish copied into the verify directory */
   published?: string[];
   /** a probe's own run (started without --run): the process that started it and when — so a run its probe left open
@@ -62,9 +62,10 @@ export interface ReplacedRun { runId: string; phase: StatusPhase; at: string }
  *  writing the files and the status lock) — the backstop for a pid that a later process reuses. */
 export interface OwnRunStamp extends ProcessStamp { startedAt: string; deadline: string }
 
-const isCodeBefore = (x: unknown): x is NonNullable<VerifyStatusV2["codeBefore"]> => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files);
 export const isPhase = (x: unknown): x is StatusPhase => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 const optStr = (x: unknown): boolean => x === undefined || typeof x === "string";
+const isCodeBefore = (x: unknown): x is NonNullable<VerifyStatusV2["codeBefore"]> => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files)
+  && isJsonObject(x.written) && Object.values(x.written).every((t) => typeof t === "number") && optStr(x.measuredSha256);
 const isOwnRunStamp = (x: unknown): x is OwnRunStamp => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr(x.ns) && typeof x.startedAt === "string"
   && typeof x.deadline === "string";
 const isFailureCount = (x: unknown): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0;

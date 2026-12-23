@@ -2,7 +2,7 @@
 
 
 // design-to-code/verify-screen.ts
-import fs21 from "node:fs";
+import fs22 from "node:fs";
 import path23 from "node:path";
 
 // bridge/src/hash.ts
@@ -1243,9 +1243,9 @@ var STATUS_SCHEMA = "designtwin/verify-status@2";
 var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "measuring", "measured", "driving", "done", "failed", "blocked"];
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var MEASURED_PHASES = ["measured", "done"];
-var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files);
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
+var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.written) && Object.values(x.written).every((t) => typeof t === "number") && optStr2(x.measuredSha256);
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
@@ -2866,7 +2866,7 @@ function planAtCompare(exp, r) {
 }
 
 // design-to-code/verify-run.ts
-import fs16 from "node:fs";
+import fs17 from "node:fs";
 import path18 from "node:path";
 import crypto4 from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -3045,6 +3045,7 @@ function bindMeasured(o) {
 }
 
 // design-to-code/measured-code.ts
+import fs15 from "node:fs";
 import path15 from "node:path";
 
 // design-to-code/node-artefacts.ts
@@ -3232,6 +3233,14 @@ function plansFound(root, nodeId) {
 var idlessNote = (idless) => idless.length ? ` (${idless.join(", ")} name${idless.length === 1 ? "s" : ""} no node \u2014 add "nodeId")` : "";
 
 // design-to-code/measured-code.ts
+function lastWrites(root, files) {
+  const out = {};
+  for (const f of files) try {
+    out[f] = fs15.statSync(path15.join(root, f)).mtimeMs;
+  } catch {
+  }
+  return out;
+}
 function otherFramePlans(root, exp) {
   const ids = new Set((exp.frames ?? []).flatMap((f) => f.nodeId && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : []));
   return [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
@@ -3252,7 +3261,7 @@ function codeBefore(expFile, exp, named) {
   const pick = (among) => {
     const found = among.flatMap((root) => {
       const files = frameCode(root, exp, named);
-      return files ? [{ root, files }] : [];
+      return files ? [{ root, files, written: lastWrites(root, Object.keys(files)) }] : [];
     });
     return found.find((c) => Object.values(c.files).some((h) => h !== null)) ?? found[0] ?? null;
   };
@@ -3260,8 +3269,8 @@ function codeBefore(expFile, exp, named) {
   return pick(holding) ?? pick(roots);
 }
 function measuredCode(before) {
-  const names = Object.keys(before.files), files = fileHashes(names, before.root);
-  const changed = names.filter((f) => before.files[f] !== files[f]);
+  const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
+  const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
   return { files, ...changed.length ? { changed } : {} };
 }
 
@@ -3304,7 +3313,7 @@ function toNodeId(raw) {
 import path17 from "node:path";
 
 // bridge/src/export-reader.ts
-import fs15 from "node:fs";
+import fs16 from "node:fs";
 import path16 from "node:path";
 
 // bridge/src/design-system-layout.ts
@@ -3354,7 +3363,7 @@ function screenSiblingFile(screenFile, kind) {
   return screenFile.replace(/\.json$/i, "") + "." + kind + ".json";
 }
 var rootIndexFile = (exportRoot) => path16.join(exportRoot, PAGES, INDEX);
-var hasExportIndex = (exportRoot) => fs15.existsSync(rootIndexFile(exportRoot));
+var hasExportIndex = (exportRoot) => fs16.existsSync(rootIndexFile(exportRoot));
 function pagesRootOfScreen(screenFile) {
   const pages = path16.dirname(path16.dirname(path16.resolve(screenFile)));
   return path16.basename(pages) === PAGES ? path16.dirname(pages) : null;
@@ -3380,7 +3389,7 @@ function pageIndexFiles(root, pageDirs) {
   for (const pd of pageDirs) add(pd.index ? inside(root, pd.index) : ofDir(pd.dir));
   let dirs = [];
   try {
-    dirs = fs15.readdirSync(path16.join(root, PAGES), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    dirs = fs16.readdirSync(path16.join(root, PAGES), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
   } catch {
   }
   for (const d of dirs) add(ofDir(d));
@@ -3404,7 +3413,7 @@ function readExportIndex(exportRoot) {
     if (t === void 0) {
       const f = inside(root, row.file);
       try {
-        t = f === null ? -1 : fs15.statSync(f).mtimeMs;
+        t = f === null ? -1 : fs16.statSync(f).mtimeMs;
       } catch {
         t = -1;
       }
@@ -3739,7 +3748,7 @@ var overdue = (o) => Date.parse(o.deadline) < Date.now();
 var statusFile = (base) => setFile(base, "status");
 function sha256File(file) {
   try {
-    return sha256Hex(fs16.readFileSync(file));
+    return sha256Hex(fs17.readFileSync(file));
   } catch {
     return null;
   }
@@ -4046,7 +4055,7 @@ function joinRun(base, o) {
 function prepareStaged(stageDir, destDir) {
   let entries;
   try {
-    entries = fs16.readdirSync(stageDir, { withFileTypes: true });
+    entries = fs17.readdirSync(stageDir, { withFileTypes: true });
   } catch (e) {
     return { error: `--publish ${stageDir}: ${firstLine(e)}` };
   }
@@ -4054,18 +4063,18 @@ function prepareStaged(stageDir, destDir) {
   const files = entries.filter((d) => d.isFile()).map((d) => d.name).sort();
   const owned = files.filter(isToolOwned);
   if (owned.length) return { error: `--publish refuses ${owned.join(", ")} \u2014 expected/report/status files and migration journals are written by verify-screen itself, never copied in` };
-  fs16.mkdirSync(destDir, { recursive: true });
+  fs17.mkdirSync(destDir, { recursive: true });
   const suffix = tmpSuffix();
   const tmpOf = (name) => path18.join(destDir, name) + suffix;
   const abort = () => {
     for (const f of files) try {
-      fs16.rmSync(tmpOf(f), { force: true });
+      fs17.rmSync(tmpOf(f), { force: true });
     } catch {
     }
   };
   for (const f of files) {
     try {
-      fs16.copyFileSync(path18.join(stageDir, f), tmpOf(f));
+      fs17.copyFileSync(path18.join(stageDir, f), tmpOf(f));
     } catch (e) {
       abort();
       return { error: `--publish: copying ${f} failed (${firstLine(e)}) \u2014 nothing was published` };
@@ -4129,7 +4138,7 @@ function codeOfSet(base, plan) {
   const file = setFile(base, "expected"), r = readJson(file, isVerifyExpectation);
   return "doc" in r ? codeBefore(file, r.doc, plan !== void 0 ? path18.resolve(plan) : void 0) : null;
 }
-function codeOfHandMeasured(base, measured, sha, before) {
+function codeOfHandMeasured(base, measured, sha, before, foreign) {
   if (!measuredByHand(measured) || isMeasuredCode(measured.code)) return void 0;
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const st = readStatusFile(file);
@@ -4137,7 +4146,7 @@ function codeOfHandMeasured(base, measured, sha, before) {
   }
   const rep = readJson(setFile(base, "report"), isVerifyReport);
   if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) return void 0;
-  return before ? measuredCode(before) : void 0;
+  return before && !foreign && before.measuredSha256 !== sha ? measuredCode(before) : void 0;
 }
 var RUN_ID = /^[\w.:-]+$/;
 function statusMain(screen, f, usage) {
@@ -4202,19 +4211,20 @@ function statusRun(screen, f, usage) {
   const S = path18.basename(base), dir = path18.dirname(base);
   const cache = runCacheDir(dir);
   inRunCache(dir, () => {
-    fs16.mkdirSync(cache, { recursive: true });
+    fs17.mkdirSync(cache, { recursive: true });
     const probe = path18.join(cache, `.w-${process.pid}`);
-    fs16.writeFileSync(probe, "");
-    fs16.rmSync(probe, { force: true });
+    fs17.writeFileSync(probe, "");
+    fs17.rmSync(probe, { force: true });
   });
   const shas = {};
   if (phase === "measuring") {
     const before = codeOfSet(base, f.plan);
-    if (before) shas.codeBefore = before;
+    const there = sha256File(setFile(base, "measured"));
+    if (before) shas.codeBefore = { ...before, ...there !== null ? { measuredSha256: there } : {} };
   }
   if (phase === "done" || phase === "measured") {
     const staged = phase === "done" ? f.publish !== void 0 ? setFile(path18.join(f.publish, S), "measured") : null : setFile(path18.join(stageDirOf(base, runId), S), "measured");
-    const measFile = staged !== null && fs16.existsSync(staged) ? staged : setFile(base, "measured");
+    const measFile = staged !== null && fs17.existsSync(staged) ? staged : setFile(base, "measured");
     const checked = checkMeasured(base, measFile, runId, sameRun, prevV2);
     if ("refused" in checked) {
       console.error(`refused  ${checked.refused}`);
@@ -4222,7 +4232,13 @@ function statusRun(screen, f, usage) {
     }
     shas.expectationSha256 = checked.expectationSha256;
     shas.measuredSha256 = checked.measuredSha256;
-    const code = codeOfHandMeasured(base, checked.doc, checked.measuredSha256, sameRun?.codeBefore);
+    const code = codeOfHandMeasured(
+      base,
+      checked.doc,
+      checked.measuredSha256,
+      sameRun?.codeBefore,
+      measFile === staged && f.publish !== void 0 && canonical2(f.publish) !== canonical2(stageDirOf(base, runId))
+    );
     if (code) shas.code = code;
     if (!code && measuredByHand(checked.doc) && checked.doc.code === void 0 && checked.doc.mode !== "static-only")
       console.error("note  which code this file measured is not recorded \u2014 --compare will ask for another measurement when a plan lists the screen's code: in a new run, send --phase measuring before the first capture");
@@ -4241,7 +4257,7 @@ function statusRun(screen, f, usage) {
     const evName = setFile(S, "evidence");
     const ev = prep?.files.includes(evName) ? sha256File(prep.tmpOf(evName)) : sameRun?.published?.includes(evName) ? sha256File(setFile(base, "evidence")) : null;
     if (ev) shas.evidenceSha256 = ev;
-    else if (fs16.existsSync(setFile(base, "evidence"))) console.error(`note  ${setFile(base, "evidence")} was not published in run ${runId} \u2014 not recorded as this run's evidence`);
+    else if (fs17.existsSync(setFile(base, "evidence"))) console.error(`note  ${setFile(base, "evidence")} was not published in run ${runId} \u2014 not recorded as this run's evidence`);
   }
   let wrote;
   try {
@@ -4262,7 +4278,7 @@ function statusRun(screen, f, usage) {
   const doc = wrote.doc;
   if (prep) console.error(`published ${prep.files.length} file(s) from ${f.publish} into ${dir}${prep.files.length ? `: ${prep.files.join(", ")}` : ""}`);
   const stage = stageDirOf(base, runId);
-  if (!TERMINAL_PHASES.includes(phase)) inRunCache(dir, () => fs16.mkdirSync(stage, { recursive: true }));
+  if (!TERMINAL_PHASES.includes(phase)) inRunCache(dir, () => fs17.mkdirSync(stage, { recursive: true }));
   console.log(`run ${doc.runId} rev ${doc.rev}`);
   console.error(`status ${shellArg(liveStatusFile(base))}${phase === "done" ? ` (published to ${shellArg(statusFile(base))})` : ""}`);
   if (!TERMINAL_PHASES.includes(phase)) console.error(`stage  ${shellArg(stage)}`);
@@ -4345,10 +4361,10 @@ async function waitMain(screen, f, usage) {
 }
 function cacheUnreadable(base) {
   const c = runCacheOf(path18.dirname(base));
-  const checks = [[c.dir, fs16.constants.R_OK | fs16.constants.X_OK], [liveStatusFile(base), fs16.constants.R_OK]];
+  const checks = [[c.dir, fs17.constants.R_OK | fs17.constants.X_OK], [liveStatusFile(base), fs17.constants.R_OK]];
   for (const [p, mode] of checks) {
     try {
-      fs16.accessSync(p, mode);
+      fs17.accessSync(p, mode);
     } catch (e) {
       const code = errCode(e);
       if (code === "EACCES" || code === "EPERM") return new RunCacheUnwritable(c.dir, c.root, "read");
@@ -4386,12 +4402,12 @@ function screenExportOf(doc) {
 }
 
 // design-to-code/compare-run.ts
-import fs17 from "node:fs";
+import fs18 from "node:fs";
 import path19 from "node:path";
 function migratedArtifact(listed4, o) {
   const at = (p) => underRoot(p, o.root);
   const st = o.status;
-  if (fs17.existsSync(at(listed4)) || st === null || st === "v1" || st.screen === o.setName) return null;
+  if (fs18.existsSync(at(listed4)) || st === null || st === "v1" || st.screen === o.setName) return null;
   if (o.measuredRun === void 0 || st.runId !== o.measuredRun || st.measuredSha256 !== o.measuredSha) return null;
   if (path19.resolve(o.root, path19.dirname(listed4)) !== path19.resolve(o.verifyDir)) return null;
   const base = path19.basename(listed4);
@@ -4399,7 +4415,7 @@ function migratedArtifact(listed4, o) {
   const old = st.screen.toLowerCase();
   if (verifySets(o.verifyDir).some((n) => n.toLowerCase() === old)) return null;
   const candidate = listed4.slice(0, listed4.length - base.length) + o.setName + base.slice(st.screen.length);
-  return fs17.existsSync(at(candidate)) ? candidate : null;
+  return fs18.existsSync(at(candidate)) ? candidate : null;
 }
 function interactionsOf(file, abs) {
   const r = loadDocFile(file, "interaction evidence", anyJson, "Write a JSON array of {nodeId, trigger, ok, selector, selectorCount, detail}.", abs);
@@ -4418,7 +4434,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   };
   const refuse = (message) => ({ ok: false, message, notes });
   const at = (p) => underRoot(p, root);
-  const sha = (file) => sha256Hex(fs17.readFileSync(file));
+  const sha = (file) => sha256Hex(fs18.readFileSync(file));
   const e = loadDocFile(expFile, "expectation", isVerifyExpectation, void 0, at(expFile));
   if ("error" in e) return refuse(`error  ${e.error}`);
   const expectation = e.doc;
@@ -4457,7 +4473,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
     const moved = listed4 ? migrated(listed4) : null;
     if (listed4 && moved !== null) movedNote(listed4, moved);
     const p = moved ?? listed4;
-    const exists3 = !!p && fs17.existsSync(at(p));
+    const exists3 = !!p && fs18.existsSync(at(p));
     return { ...ifDefined("path", p), exists: exists3, image: !!p && /\.(png|jpe?g|webp)$/i.test(p), ...ifDefined("sha256", exists3 ? sha(at(p)) : void 0), ...moved !== null ? { listedAs: listed4 } : {} };
   });
   const compareNotes = [];
@@ -4507,7 +4523,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   let visualDiff = null;
   if (typeof vd === "string" && vd) {
     const beside = path19.join(path19.dirname(measuredFile), path19.basename(vd));
-    const asRecorded = fs17.existsSync(at(vd)), besideIt = fs17.existsSync(at(beside));
+    const asRecorded = fs18.existsSync(at(vd)), besideIt = fs18.existsSync(at(beside));
     const moved = asRecorded || besideIt ? null : migrated(vd);
     if (moved !== null) movedNote(vd, moved);
     visualDiff = asRecorded ? { path: vd, exists: true } : besideIt ? { path: beside.split(path19.sep).join("/"), exists: true } : moved !== null ? { path: moved, exists: true } : { path: vd, exists: false };
@@ -5671,7 +5687,7 @@ function referenceImageFor(o) {
 }
 
 // design-to-code/verify-compare.ts
-import fs18 from "node:fs";
+import fs19 from "node:fs";
 var KNOWN_NODE_KEYS = /* @__PURE__ */ new Set([
   "nodeId",
   "styles",
@@ -7875,7 +7891,7 @@ function visualReport(v, malformed = false, o) {
   if (notCompared && notCompared.pct > 0) notes.push(`${pctText(notCompared.pct)}% of the design window not compared${notCompared.why ? ` (${notCompared.why})` : ""}`);
   const own = Array.isArray(v.notes) ? v.notes : [];
   notes.unshift(...own.filter((n) => typeof n === "string"));
-  const diff = typeof dp === "string" && dp ? o && o.diff ? o.diff : { path: dp, exists: fs18.existsSync(dp) } : void 0;
+  const diff = typeof dp === "string" && dp ? o && o.diff ? o.diff : { path: dp, exists: fs19.existsSync(dp) } : void 0;
   let against;
   const pv = o && o.against ? o.against.report.visual : void 0;
   if (o && o.against && isJsonObject(pv) && pv.ran === true && num(pv.shiftTolerantPct) && pv.grid === g && reference && reference.sha256 && isJsonObject(pv.reference) && pv.reference.sha256 === reference.sha256) against = { report: o.against.file, before: pv.shiftTolerantPct, after: v.shiftTolerantPct };
@@ -8297,15 +8313,15 @@ var withUnit = (v, unit) => {
 };
 
 // design-to-code/verify-migrate.ts
-import fs20 from "node:fs";
+import fs21 from "node:fs";
 import path22 from "node:path";
 
 // design-to-code/verify-locate.ts
-import fs19 from "node:fs";
+import fs20 from "node:fs";
 import path21 from "node:path";
 function exportDirOf(cwd) {
   const e = path21.join(cwd, EXPORT_DIR);
-  return fs19.existsSync(path21.join(e, "pages")) ? e : path21.join(cwd, DESIGN_DIR);
+  return fs20.existsSync(path21.join(e, "pages")) ? e : path21.join(cwd, DESIGN_DIR);
 }
 function exportIndexOf(exportDir, cache) {
   if (!cache) return readExportIndex(exportDir);
@@ -8400,14 +8416,14 @@ function behaviourRef(x) {
   return { ran: x.ran, why: x.why ?? null, fail: x.summary.fail, warn: x.summary.warn, failed: x.checks.filter((c) => c.status === "fail").map((c) => c.id) };
 }
 function reportEntries(dir) {
-  if (!fs19.existsSync(dir)) return null;
+  if (!fs20.existsSync(dir)) return null;
   const out = [];
-  for (const f of fs19.readdirSync(dir).filter((x) => setBaseOf(x, "report") !== null).sort()) {
+  for (const f of fs20.readdirSync(dir).filter((x) => setBaseOf(x, "report") !== null).sort()) {
     const abs = path21.join(dir, f);
     const r = readJsonOrNull(abs, isVerifyReport);
     if (!r) continue;
     const stem = setBaseOf(f, "report") ?? f;
-    if (!fs19.existsSync(setFile(path21.join(dir, stem), "expected")) && fs19.existsSync(setFile(path21.join(dir, stem), "retired"))) continue;
+    if (!fs20.existsSync(setFile(path21.join(dir, stem), "expected")) && fs20.existsSync(setFile(path21.join(dir, stem), "retired"))) continue;
     out.push({ f, abs, stem, r, facts: null, mtimeMs: null });
   }
   return out;
@@ -8441,7 +8457,7 @@ function locateReports(plan, planFile, cwd, exp, cache) {
     if (x.mtimeMs === null) {
       x.mtimeMs = 0;
       try {
-        x.mtimeMs = fs19.statSync(abs).mtimeMs;
+        x.mtimeMs = fs20.statSync(abs).mtimeMs;
       } catch {
       }
     }
@@ -8586,10 +8602,10 @@ function planStatus(root, o = {}) {
 
 // design-to-code/verify-migrate.ts
 var slash4 = (p) => p.split(path22.sep).join("/");
-var exists2 = (p) => fs20.existsSync(p);
+var exists2 = (p) => fs21.existsSync(p);
 function sameFile2(a, b) {
   try {
-    const x = fs20.statSync(a, { bigint: true }), y = fs20.statSync(b, { bigint: true });
+    const x = fs21.statSync(a, { bigint: true }), y = fs21.statSync(b, { bigint: true });
     return x.dev === y.dev && x.ino === y.ino;
   } catch {
     return false;
@@ -8656,7 +8672,7 @@ function migrate(opts) {
     }
     return slash4(abs);
   };
-  const link = opts.link ?? fs20.linkSync;
+  const link = opts.link ?? fs21.linkSync;
   const skip = (result2, set, why) => {
     result2.skipped.push({ set, why });
     err(`skip    ${shown(path22.join(verifyDir, set))}: ${why[0] ?? ""}`);
@@ -8726,7 +8742,7 @@ function readPlans(planDir, cwd) {
   for (const f of listPlans(planDir)) {
     const file = path22.join(planDir, f);
     try {
-      out.push({ file, rel: slash4(path22.relative(cwd, file)), plan: parsePlanText(fs20.readFileSync(file, "utf8"), file) });
+      out.push({ file, rel: slash4(path22.relative(cwd, file)), plan: parsePlanText(fs21.readFileSync(file, "utf8"), file) });
     } catch {
     }
   }
@@ -8794,7 +8810,7 @@ function planMigration(d) {
   const dashCache = /* @__PURE__ */ new Map();
   const ownsDash = (set, file) => getOrInit(dashCache, set, () => dashFiles(d.verifyDir, set)).has(file);
   const filesOf = /* @__PURE__ */ new Map();
-  for (const e of fs20.readdirSync(d.verifyDir, { withFileTypes: true })) {
+  for (const e of fs21.readdirSync(d.verifyDir, { withFileTypes: true })) {
     if (!e.isFile()) continue;
     const longest = names.find((n) => e.name.startsWith(n + ".") || e.name.startsWith(n + "-"));
     const owner = longest !== void 0 && (e.name.startsWith(longest + ".") || ownsDash(longest, e.name)) ? longest : void 0;
@@ -9020,14 +9036,14 @@ function moveNoReplace(from, to, link) {
     const noLinks = noHardLinks(code);
     if (code === "EEXIST" || noLinks && exists2(to)) throw new Error(`${path22.basename(to)} appeared during the move \u2014 refusing to replace it`);
     if (!noLinks) throw e;
-    fs20.renameSync(from, to);
+    fs21.renameSync(from, to);
     return;
   }
   try {
-    fs20.unlinkSync(from);
+    fs21.unlinkSync(from);
   } catch (e) {
     try {
-      fs20.unlinkSync(to);
+      fs21.unlinkSync(to);
     } catch {
     }
     throw e;
@@ -9038,17 +9054,17 @@ function doMove(m, link) {
     moveNoReplace(m.from, m.to, link);
     return;
   }
-  fs20.renameSync(m.from, m.tmp);
+  fs21.renameSync(m.from, m.tmp);
   try {
     moveNoReplace(m.tmp, m.to, link);
   } catch (e) {
-    fs20.renameSync(m.tmp, m.from);
+    fs21.renameSync(m.tmp, m.from);
     throw e;
   }
 }
 function listed3(p) {
   try {
-    return fs20.readdirSync(path22.dirname(p)).includes(path22.basename(p));
+    return fs21.readdirSync(path22.dirname(p)).includes(path22.basename(p));
   } catch {
     return false;
   }
@@ -9058,14 +9074,14 @@ function undoMove(m, link) {
   try {
     if (m.tmp !== void 0 && listed3(m.tmp)) {
       if (listed3(m.from)) return `${name(m.tmp)} and ${name(m.from)} both exist \u2014 keep one by hand`;
-      if (listed3(m.to) && sameFile2(m.tmp, m.to)) fs20.unlinkSync(m.to);
+      if (listed3(m.to) && sameFile2(m.tmp, m.to)) fs21.unlinkSync(m.to);
       moveNoReplace(m.tmp, m.from, link);
       return null;
     }
     const atFrom = listed3(m.from), atTo = listed3(m.to);
     if (atFrom && atTo) {
       if (!sameFile2(m.from, m.to)) return `${name(m.from)} and ${name(m.to)} both exist \u2014 keep one by hand`;
-      fs20.unlinkSync(m.to);
+      fs21.unlinkSync(m.to);
       return null;
     }
     if (atFrom) return null;
@@ -9075,11 +9091,11 @@ function undoMove(m, link) {
       return null;
     }
     const tmp = m.to + tmpSuffix();
-    fs20.renameSync(m.to, tmp);
+    fs21.renameSync(m.to, tmp);
     try {
       moveNoReplace(tmp, m.from, link);
     } catch (e) {
-      fs20.renameSync(tmp, m.to);
+      fs21.renameSync(tmp, m.to);
       throw e;
     }
     return null;
@@ -9089,7 +9105,7 @@ function undoMove(m, link) {
 }
 var readText = (file) => {
   try {
-    return fs20.readFileSync(file, "utf8");
+    return fs21.readFileSync(file, "utf8");
   } catch {
     return null;
   }
@@ -9121,7 +9137,7 @@ function settle(plans, moves, link) {
 var JOURNAL_SCHEMA = "designtwin/verify-migrate-journal@1";
 function listJournals(verifyDir) {
   try {
-    return fs20.readdirSync(verifyDir).filter(isJournalFile).sort().map((f) => path22.join(verifyDir, f));
+    return fs21.readdirSync(verifyDir).filter(isJournalFile).sort().map((f) => path22.join(verifyDir, f));
   } catch {
     return [];
   }
@@ -9130,7 +9146,7 @@ var isName = (x) => typeof x === "string" && x !== "" && x !== "." && x !== ".."
 function readJournal(file) {
   let j;
   try {
-    const x = JSON.parse(fs20.readFileSync(file, "utf8"));
+    const x = JSON.parse(fs21.readFileSync(file, "utf8"));
     j = x;
   } catch (e) {
     return { why: `unreadable (${errMsg(e)})` };
@@ -9165,7 +9181,7 @@ function rollbackJournal(file, read2, d) {
     if (j.set !== read2.set || j.to !== read2.to) return { j: read2, left: [`${path22.basename(file)} names another migration now (${j.set} -> ${j.to}) \u2014 run --migrate again`], retry: true };
     const plans = j.plans.flatMap((p) => p.after === void 0 ? [] : [restorePlan({ file: path22.join(d.planDir, p.file), before: p.before, after: p.after }, d.cwd)]);
     const { left, retry } = settle(plans, journalMoves(j, d.verifyDir).reverse(), d.link);
-    if (!retry) fs20.rmSync(file, { force: true });
+    if (!retry) fs21.rmSync(file, { force: true });
     return { j, left, retry };
   } finally {
     for (const l of held.locks) l.release();
@@ -9191,7 +9207,7 @@ function applyRetire(s, d) {
     if (byName.length) return { why: byName, notes: [] };
     if (exists2(s.file.to)) {
       if (!sameFile2(s.file.from, s.file.to)) return { why: [`${path22.basename(s.file.to)} already exists \u2014 refusing to replace it`], notes: [] };
-      fs20.unlinkSync(s.file.from);
+      fs21.unlinkSync(s.file.from);
       return { why: [], notes: [`${path22.basename(s.file.from)} and ${path22.basename(s.file.to)} were one file (a retire that was interrupted) \u2014 finished`] };
     }
     moveNoReplace(s.file.from, s.file.to, d.link);
@@ -9213,7 +9229,7 @@ function applyRename(s, d) {
   let journaled = false;
   const rollback = () => {
     const { left, retry } = settle(writes.map((w) => restorePlan(w, d.cwd)), [...moved].reverse(), d.link);
-    if (journaled && !retry) fs20.rmSync(journal, { force: true });
+    if (journaled && !retry) fs21.rmSync(journal, { force: true });
     keepJournal = journaled && retry;
     return left;
   };
@@ -9302,21 +9318,21 @@ function applyRename(s, d) {
     });
     const problems = [];
     for (const p of touched) {
-      const plan = parsePlanText(fs20.readFileSync(p.file, "utf8"), p.rel);
+      const plan = parsePlanText(fs21.readFileSync(p.file, "utf8"), p.rel);
       for (const e of recordedEdits(plan, d.cwd)) problems.push(`${p.rel}: ${e}`);
       const r = recordedReport2(plan);
       if (hadRecord.has(p.file) && (r === null || reportRecordNames(r.report, r.sha, d.cwd) === null)) problems.push(`${p.rel}: verification.recorded no longer names its report`);
       if (d.postCheck) for (const x of d.postCheck(p.file, plan)) problems.push(`${p.rel}: ${x}`);
     }
     for (const p of finders) {
-      const plan = parsePlanText(fs20.readFileSync(p.file, "utf8"), p.rel);
+      const plan = parsePlanText(fs21.readFileSync(p.file, "utf8"), p.rel);
       if (!planStatus(d.cwd).reports(plan, p.file).some((r) => r.rel === newReportRel)) problems.push(`${p.rel}: its status no longer reads ${path22.basename(newReportRel)}`);
     }
     if (problems.length) {
       const left = rollback();
       return { why: [`the plans failed the check after the move \u2014 ${undone(left)}:`, ...problems.map((x) => `  ${x}`), ...left.map((x) => `  ${x}`)], notes: [] };
     }
-    fs20.rmSync(journal, { force: true });
+    fs21.rmSync(journal, { force: true });
     return { why: [], notes };
   } catch (e) {
     if (e instanceof Crash) throw e;
@@ -9356,7 +9372,7 @@ function expectDirOf(out) {
   if (out === void 0) return VERIFY_DIR;
   let dir = false;
   try {
-    dir = fs21.statSync(out).isDirectory();
+    dir = fs22.statSync(out).isDirectory();
   } catch {
   }
   if (dir || path23.resolve(out) === path23.resolve(VERIFY_DIR)) return out;
@@ -9601,7 +9617,7 @@ function expectMain(files, flags, USAGE) {
   }
   const realOf = (p) => {
     try {
-      return fs21.realpathSync(p);
+      return fs22.realpathSync(p);
     } catch {
       return path23.resolve(p);
     }
@@ -9644,7 +9660,7 @@ function expectMain(files, flags, USAGE) {
     const file = resolveInside(exportRoot, pointer);
     if (file === null) return null;
     try {
-      return fs21.readFileSync(file);
+      return fs22.readFileSync(file);
     } catch {
       return null;
     }
@@ -9654,7 +9670,7 @@ function expectMain(files, flags, USAGE) {
   const assetRows = manifests.flatMap((m) => m?.files ?? []);
   const assetsDir = (() => {
     try {
-      return fs21.readdirSync(path23.join(exportRoot, "assets")).map((f) => `assets/${f}`);
+      return fs22.readdirSync(path23.join(exportRoot, "assets")).map((f) => `assets/${f}`);
     } catch {
       return [];
     }
@@ -9711,7 +9727,7 @@ function expectMain(files, flags, USAGE) {
   const outBase = ob.base;
   const target = setFile(outBase, "expected");
   const next = JSON.stringify(exp, null, 2) + "\n";
-  const prev = fs21.existsSync(target) ? fs21.readFileSync(target, "utf8") : null;
+  const prev = fs22.existsSync(target) ? fs22.readFileSync(target, "utf8") : null;
   let prevContent = null;
   try {
     if (prev !== null) {
@@ -9733,7 +9749,7 @@ function expectMain(files, flags, USAGE) {
   } else if (prev !== null) {
     const why = typeof prevContent === "string" && prevContent === exp.exportContentSha256 ? "same export content \u2014 the expectation generator changed (verify-screen upgrade)" : typeof prevContent === "string" ? `the export changed (content sha ${prevContent.slice(0, 12)}\u2026 \u2192 ${exp.exportContentSha256.slice(0, 12)}\u2026)` : `the expectation recorded no export hash (exportContentSha256) \u2014 cannot tell whether the export or the expectation generator changed`;
     console.error(`note  REPLACED an existing ${target} that differed (sha256 ${sha256Hex(prev).slice(0, 12)}\u2026 \u2192 ${h.slice(0, 12)}\u2026): ${why}; the previous one is kept as ${prevFile}`);
-    const stale = ["measured", "report", "reportMd"].map((k2) => setFile(outBase, k2)).filter((f) => fs21.existsSync(f));
+    const stale = ["measured", "report", "reportMd"].map((k2) => setFile(outBase, k2)).filter((f) => fs22.existsSync(f));
     if (stale.length) console.error(`warn  ${stale.join(", ")} ${stale.length > 1 ? "were" : "was"} computed against the PREVIOUS expectation \u2014 re-measure and re-compare before reading ${stale.length > 1 ? "them" : "it"}.`);
   }
   const hc = exp.counts.hidden;
@@ -9771,7 +9787,7 @@ function compareMain(files, flags, USAGE) {
   if (planHit) {
     const realOf = (p) => {
       try {
-        return fs21.realpathSync(p);
+        return fs22.realpathSync(p);
       } catch {
         return p;
       }
@@ -9829,7 +9845,7 @@ function acceptMain(files, flags, USAGE) {
     return 1;
   }
   const recorded = report.inputs && report.inputs.waivers && report.inputs.waivers.plan || report.inputs && report.inputs.code && report.inputs.code.plan || void 0;
-  let planFile = flags.plan ?? (recorded && fs21.existsSync(recorded) ? recorded : void 0);
+  let planFile = flags.plan ?? (recorded && fs22.existsSync(recorded) ? recorded : void 0);
   if (!planFile) {
     const set = setBaseOf(path23.basename(reportFile), "report") ?? path23.basename(reportFile);
     const nodeId = nodeArtefacts(process.cwd(), { verifyDir: path23.dirname(reportFile) }).setNode(set);
