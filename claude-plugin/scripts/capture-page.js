@@ -3367,7 +3367,7 @@ function linkProblem(text) {
   let m;
   while ((m = re.exec(text)) !== null) {
     const target = m[2] || "";
-    if (/^#xpointer/i.test(target)) return "a `url(#xpointer\u2026)` (name the element by its id: `url(#id)`)";
+    if (/^#xpointer\(/i.test(target)) return "a `url(#xpointer\u2026)` (name the element by its id: `url(#id)`)";
     if (target.charAt(0) !== "#") return "a `url(" + (target.length > 40 ? target.slice(0, 40) + "\u2026" : target) + ")` outside the drawing (only `url(#id)` of an element in it)";
   }
   return null;
@@ -3380,7 +3380,7 @@ function attrProblem(name, value) {
   if (local === "srcset") return "`" + name + "` (it loads another file)";
   if (local === "href" || local === "src") {
     const v = value.trim();
-    if (/^#\s*xpointer/i.test(v)) return "`" + name + "` by xpointer (name the element by its id: `#id`)";
+    if (/^#\s*xpointer\s*\(/i.test(v)) return "`" + name + "` by xpointer (name the element by its id: `#id`)";
     if (v.charAt(0) !== "#") return "`" + name + "` to " + (/^data:/i.test(v) ? "a data: URI" : v.length > 40 ? "'" + v.slice(0, 40) + "\u2026'" : "'" + v + "'") + ", outside the drawing (only `#id` of an element in it)";
   }
   return cssProblem(value) || linkProblem(value);

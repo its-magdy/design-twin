@@ -224,7 +224,7 @@ screens.
     directory, by real path; UTF-8; ≤ 1 MB), drawn by Figma's own SVG import (`figma.createNodeFromSvg`) as a frame of
     vectors. The markup is untrusted input, checked whole before anything runs (`bridge/src/svg-spec.ts`, shared by the
     server and the plugin): one `<svg>` document of well-formed XML (a small tokenizer: every value quoted, every element
-    closed, a `<style>` holding text only), at most 262,144 characters and 5,000 elements (2,097,152 characters a batch), the
+    closed, a `<style>` holding text only; a bare `&` in drawn text is let through), at most 262,144 characters and 5,000 elements (2,097,152 characters a batch), the
     elements counted as written and again with every `<use>` expanded, at most 50,000 with every pattern, mask, clip and
     marker followed too (`bridge/src/svg-expand.ts`: a graph walk, nothing is expanded), no reference cycle, no script, event handler,
     `<foreignObject>`, `<image>` (a picture is an image paint), animation, DOCTYPE or entity, processing instruction

@@ -213,6 +213,8 @@ export const cases: Case[] = [{
     refuse('<svg><h:img srcset="http://x/a.png 1x"/></svg>', "`srcset`");
     refuse('<svg><h:meta http-equiv="refresh" content="0;URL=http://x"/></svg>', "`<h:meta>`");
     refuse('<svg><use href="#xpointer(id(\'a\'))"/></svg>', "xpointer");
+    refuse('<svg><path fill="url(#xpointer(id(a)))"/></svg>', "xpointer");
+    ok("[SVG-STYLE] accepted: an id that starts with xpointer", svgProblem('<svg><linearGradient id="xpointer-logo"/><path id="xpointer1" fill="url(#xpointer-logo)"/><use href="#xpointer1"/></svg>') === null);
     ok("[SVG-STYLE] accepted: an empty style, CSS wrapped in a comment, a `&lt;`, several styles, a child selector",
       svgProblem('<svg><style/><style type="text/css"><!-- .a{fill:red} --></style><style>/* a &lt; b */ g>path{fill:url(#g)}</style><style><![CDATA[g > .b{fill:none}]]></style><path aria-label="a &amp; b"/></svg>') === null);
   },
