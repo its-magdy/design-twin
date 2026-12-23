@@ -142,6 +142,7 @@ var paintToken = (p) => {
 };
 function paintOver(base, n) {
   if (n.type === "TEXT") return base;
+  if (n.unreadable !== void 0) return { ...base, complex: true, token: null };
   const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
   const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
@@ -177,12 +178,12 @@ function overlaps(a, b) {
   if (!a || !b || typeof a.x !== "number" || typeof a.y !== "number" || typeof b.x !== "number" || typeof b.y !== "number") return true;
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
-var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && Array.isArray(n.fills) && n.fills.length > 0;
+var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && (n.unreadable !== void 0 || Array.isArray(n.fills) && n.fills.length > 0);
 function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];
   const stacks = !parent.layout || parent.layout.mode === "absolute";
-  if (!stacks && !child.absolute) return [];
+  if (!stacks && !child.absolute) return kids.slice(0, i).filter((s) => s && s.unreadable !== void 0 && paintsSurface(s));
   return kids.slice(0, i).filter((s) => s && typeof s === "object" && paintsSurface(s) && overlaps(s.box, child.box));
 }
 function memo(fn) {
@@ -739,6 +740,27 @@ function readJsonOrNull(file, guard) {
 // design-to-code/node-artefacts.ts
 import fs7 from "node:fs";
 import path7 from "node:path";
+
+// bridge/src/unreadable.ts
+function unreadableIn(roots) {
+  const out = { layers: [], props: [] };
+  const visit = (n, under) => {
+    if (!n || typeof n !== "object") return;
+    const hidden = under || !!n.hidden;
+    if (n.unreadable !== void 0) out.layers.push({ id: n.id, name: n.name, why: n.unreadable, hidden });
+    if (n.propsUnreadable) out.props.push({ id: n.id, name: n.name, hidden });
+    if (Array.isArray(n.tableCells)) {
+      const lost = n.tableCells.reduce((all, row) => all.concat(row.map((c) => c.unreadable).filter((w) => w !== void 0)), []);
+      if (lost[0] !== void 0) out.layers.push({ id: n.id, name: n.name, why: lost[0], hidden, cells: lost.length });
+    }
+    if (Array.isArray(n.children)) for (const c of n.children) visit(c, hidden);
+  };
+  for (const r of roots) visit(r, false);
+  return out;
+}
+function namedLayers(list, max = 5) {
+  return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
+}
 
 // bridge/src/pages-layout.ts
 function safe(id) {
@@ -2844,10 +2866,14 @@ function mapKeysOf(map) {
   }
   return keys;
 }
+var unknownUsage = (entry) => ({ usage: null, warnings: [{
+  code: "props-unreadable",
+  message: `'${entry.figma.name}': Figma could not read this instance's properties (its component set has errors), so its code props${entry.variantOverrides?.length ? " and which variantOverride holds" : ""} are unknown: read them off the reference image, or fix the set and pull again`
+}] });
 function buildComponents(doc, catalog, library, mapKeys, codeMap) {
   const insts = [];
   walkNodes2(doc, (n, ctx) => {
-    if (ctx.hidden || n.type !== "INSTANCE") return;
+    if (ctx.hidden || n.type !== "INSTANCE" || n.unreadable !== void 0) return;
     const mc = n.mainComponent || {};
     insts.push({
       nodeId: n.id,
@@ -2858,7 +2884,8 @@ function buildComponents(doc, catalog, library, mapKeys, codeMap) {
       remote: mc.remote === true,
       variant: parseVariant(n.component) || parseVariant(mc.variant),
       props: n.props && typeof n.props === "object" ? n.props : {},
-      insideInstance: ctx.insideInstance || null
+      insideInstance: ctx.insideInstance || null,
+      ...ifDefined("propsUnreadable", n.propsUnreadable)
     });
   });
   const catKeys = /* @__PURE__ */ new Map();
@@ -2875,7 +2902,7 @@ function buildComponents(doc, catalog, library, mapKeys, codeMap) {
       match = { by: r.evidence || "name+signature", ...ifDefined("id", r.match.id), ...ifDefined("key", r.match.key), name: r.match.name, confirmed: false };
     } else if (r && verdict === "ambiguous") match = { by: "ambiguous", candidates: r.candidates || [] };
     const mapped = [i.key, i.setKey].map((x) => x && mapKeys.get(x)).find(Boolean) || null;
-    const translated = mapped ? codeUsageOf(mapped.entry, i) : codeMap ? iconUsageOf(i, codeMap) : null;
+    const translated = mapped && i.propsUnreadable ? unknownUsage(mapped.entry) : mapped ? codeUsageOf(mapped.entry, i) : codeMap ? iconUsageOf(i, codeMap) : null;
     const row = {
       nodeId: i.nodeId,
       name: i.name,
@@ -2890,6 +2917,7 @@ function buildComponents(doc, catalog, library, mapKeys, codeMap) {
       mapModule: translated?.usage?.module ?? "",
       verdict: null
     };
+    if (i.propsUnreadable) row.propsUnreadable = true;
     if (i.insideInstance) row.insideInstance = i.insideInstance;
     return row;
   });
@@ -3031,8 +3059,9 @@ function merge(fresh, prev) {
   out.components = fresh.components.map((c) => {
     const p = c.nodeId ? prevComp.get(c.nodeId) : void 0;
     const row = Object.assign({}, c);
+    const fromMap = c.propsUnreadable && p?.codeUsage && p.mapModule === p.codeUsage.module;
     if (p) {
-      for (const f of FILLED_COMPONENT) if (p[f] !== void 0 && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
+      for (const f of FILLED_COMPONENT) if (!(f === "mapModule" && fromMap) && p[f] !== void 0 && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     }
     return row;
   });
@@ -3182,6 +3211,9 @@ function main(argv) {
   const indexRow = findIndexRow(screenFile, nodeId);
   const fresh = skeleton({ doc, vars, ds: dsRead.doc, catalog: catRead.doc, library: libRead.doc, mapKeys, screenFile, cwd: process.cwd(), ...ifDefined("route", route), indexRow, joins });
   const c = fresh.counts;
+  const lost = unreadableIn(screenRoots(doc)), lostLayers = lost.layers.filter((l) => !l.hidden), lostProps = lost.props.filter((p) => !p.hidden);
+  if (lostLayers.length) console.error(`plan-skeleton: warn  the export is PARTIAL: Figma could not read ${lostLayers.length} layer(s) (${namedLayers(lostLayers)}) \u2014 their tokens and components are not in this plan; fix them in Figma and pull again`);
+  if (lostProps.length) console.error(`plan-skeleton: warn  ${lostProps.length} instance(s) have no readable props (${namedLayers(lostProps)}) \u2014 their rows are marked propsUnreadable and have no codeUsage`);
   if (out && !fs13.existsSync(out)) {
     const why = newPlanProblem(out, nodeId, indexRow?.name ?? exp?.screen ?? root?.name ?? "");
     if (why) {
@@ -3244,6 +3276,7 @@ export {
   buildComponents,
   buildTokens,
   main,
+  mapKeysOf,
   merge,
   seed,
   skeleton

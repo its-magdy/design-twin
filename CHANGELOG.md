@@ -38,6 +38,15 @@ list of merged PRs.
   - Removing one child of a keyed screen no longer rewrites or rebuilds its same-named or unnamed siblings. Children are
     recognised by what they hold, and by their order only when that is all there is. When that could put your edit on the
     wrong layer, the write is refused and says how to tell the layers apart.
+- One layer Figma cannot read no longer stops the whole pull. Before, an instance of a component set with errors (two
+  variants with the same values, say) failed the pull with a message that named no layer.
+  - That instance is now exported without its `props`, marked `propsUnreadable`, and a warning gives its name and id.
+  - Any other layer Figma fails on stays in the tree as a stub marked `unreadable`, with a warning. A `--node` pull of
+    that layer alone still fails, now naming it, and leaves the files on disk as they were.
+  - A partial export does not pass as a complete one. The audit blocks on each such layer, the diff lists it as unknown
+    instead of removed, and the verify step stays incomplete until the layer is fixed and pulled again.
+
+  Update the Figma plugin and the CLI together.
 - The verify step raises fewer false alarms:
   - A layer with no tag of its own is no longer measured on an element tagged as another layer just because the words
     match (a redesigned table read against the old one's cells). It is listed as not measured, and the reason names
@@ -51,6 +60,10 @@ list of merged PRs.
   pointing down). It is listed as unverifiable, to check by eye.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
+- The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)
+  as low instead of high. It stays listed. A bigger difference is rated as before.
+- The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
+  or that it failed.
 
 ### Security
 

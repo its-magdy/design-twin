@@ -100,7 +100,7 @@ Work the steps in order and track them; each ends on what it names.
    where they differ. (An older project's root `profiles/<profile>.md` is read the same way.)
 
 1. **Gather and gate** — each can stop the build; `references/gates.md` has every command and branch.
-   - The export `manifest` (`truncated`/`assetsFailed`/`warnings`): tell the user about anything incomplete. A missing
+   - The export `manifest` (`truncated`/`unreadable`/`assetsFailed`/`warnings`): tell the user about anything incomplete. A missing
      screen → `/designtwin:extract`, never the `.png` alone. Resolve a name with
      `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-screen.js" <exportDir> "<name>" design/plan` and
      confirm a candidate by node id with the user.

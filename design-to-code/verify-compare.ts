@@ -29,7 +29,7 @@ import type {
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
 import {
-  ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, num, pctText, r2,
+  ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, num, oneStepColour, pctText, r2,
 } from "./verify-shared.ts";
 import type { CompareKind, Expectation, Property, PropertyShape, Rule } from "./verify-shared.ts";
 
@@ -140,6 +140,7 @@ function drawnStroke(want: number, ring: boolean): { want: number; note?: string
   const w = ring ? want : cssBorderWidth(want);
   return w === want ? { want } : { want: w, note: `the design's ${want}px stroke draws as a ${w}px CSS border (computed border widths are whole px, at least 1)` };
 }
+const ONE_STEP_NOTE = "at most 1 step out of 255 apart in each channel — too small to see (rounding, or a typed-in value beside the design's token): check the build uses the design's own colour or token";
 // (the skills match this wording)
 const STROKE_LAYOUT_NOTE = "stroke drawn without layout space — the design's stroke takes layout space (strokesInLayout); use a real border with box-sizing: border-box, not a box-shadow ring";
 // the probe's paintedBy block (a hand-written probe's free-form value is ignored)
@@ -800,6 +801,11 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
  *  ancestor (a plan anchor, checked) or not measured (null) */
 function matchSpec(cx: CompareCtx, spec: VerifySpec): { m: MeasuredNode; matchedBy: string | null } | null {
   const { frameOf, byId, viaSharedPath, probeWhy, notMeasured, plan: { anchors }, folded, frameMeasured } = cx;
+  // the export holds only a stub of this layer: an element carrying its id measures nothing the design states
+  if (spec.unreadable !== undefined) {
+    notMeasured.push({ nodeId: spec.nodeId, name: spec.name, ...ifDefined("path", spec.path), why: `Figma could not read this layer (${spec.unreadable}), so what it should look like is unknown — fix it in Figma, pull again and re-run --expect` });
+    return null;
+  }
   let m = byId.get(String(spec.nodeId));
   let matchedBy: string | null = m ? m.matchedBy || "id" : null;
   if (!m) {
@@ -1138,11 +1144,12 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // a size whose design content overflows its fixed, unclipped box: still a delta (either size may be the intent), named
     const over = axis ? spec.nominalOverflow?.[axis] : undefined;
     const overNote = over ? `the design's content overflows its fixed box; ${s.spec}:${over.nominal} with visible overflow reproduces it (the design shows ${over.content}px)` : undefined;
-    cx.push(spec, s.label, p.high ? "high" : "medium", bad, {
+    const oneStep = p.colour === true && oneStepColour(bad.want, bad.got);
+    cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit), ...ifDefined("token", tokenFor(spec, s.spec)), ...(measuredIn !== "rest" ? { measuredIn } : {}), ...matchedByOf(n),
       ...(s.spec === "borderRadius" && spec.borderRadius !== want ? { note: `design radius ${spec.borderRadius} on a ${spec.width}×${spec.height} box draws ${String(want)}` } : {}),
       ...(over ? { cause: "nominal-overflow" as const } : {}),
-      ...ifDefined("note", [strokeNote, paintNote, layoutNote, s.spec === "lineHeight" ? cx.lineBoxWhyOf.get(spec.nodeId) : undefined, overNote].filter((x): x is string => x !== undefined).join("; ") || undefined),
+      ...ifDefined("note", [oneStep ? ONE_STEP_NOTE : undefined, strokeNote, paintNote, layoutNote, s.spec === "lineHeight" ? cx.lineBoxWhyOf.get(spec.nodeId) : undefined, overNote].filter((x): x is string => x !== undefined).join("; ") || undefined),
     });
   },
   /** a fixed-width TEXT's box in a parent that hugs its width (spec.boxWidth): the box sizes the parent, so the width of the

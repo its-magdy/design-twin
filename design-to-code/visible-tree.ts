@@ -72,6 +72,7 @@ const paintToken = (p: Paint): string | null => { const t = p.tokens && p.tokens
 /** What `base` becomes once node n paints over it. A TEXT's fills are its glyph colour, never a surface. */
 function paintOver(base: Backdrop, n: IrNode): Backdrop {
   if (n.type === "TEXT") return base;
+  if (n.unreadable !== undefined) return { ...base, complex: true, token: null }; // it may paint anything: unknown, not nothing
   const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
   const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
@@ -98,6 +99,7 @@ function paintedOver(under: Rgba, layers: readonly IrNode[], tokenColor?: (token
   let color = under, complex = false, painted = false;
   for (const n of layers) {
     if (n.type === "TEXT") continue;
+    if (n.unreadable !== undefined) { complex = true; painted = true; continue; }
     const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
     const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
     const lt = !fills.length && nodeTok && tokenColor ? tokenColor(nodeTok) : null;
@@ -133,13 +135,15 @@ function overlaps(a: Box | undefined, b: Box | undefined): boolean {
 // icon's are its ink — neither paints a backdrop: counting them would make the 2nd and 3rd of three stacked white
 // header labels "white on white, 1:1". A SHAPE the plugin also exports as an asset (an ELLIPSE avatar disc, a photo
 // RECTANGLE) still does.
-const paintsSurface = (n: IrNode): boolean => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && Array.isArray(n.fills) && n.fills.length > 0;
+// A stub (a layer Figma could not read) may paint one: its look and its box are unknown.
+const paintsSurface = (n: IrNode): boolean => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && (n.unreadable !== undefined || (Array.isArray(n.fills) && n.fills.length > 0));
 /** The earlier siblings of kids[i] stacked under it, bottom first. */
 function beneathOf(parent: IrNode, kids: readonly IrNode[], i: number): IrNode[] {
   const child = kids[i];
   if (!child) return [];
   const stacks = !parent.layout || parent.layout.mode === "absolute";
-  if (!stacks && !child.absolute) return [];
+  // In a flow only an absolute child lies over another. Whether a stub was one is unknown, so it may lie under what follows.
+  if (!stacks && !child.absolute) return kids.slice(0, i).filter((s) => s && s.unreadable !== undefined && paintsSurface(s));
   return kids.slice(0, i).filter((s) => s && typeof s === "object" && paintsSurface(s) && overlaps(s.box, child.box));
 }
 

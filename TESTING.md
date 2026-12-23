@@ -360,8 +360,8 @@ with a specific message rather than silently ignored.
 
 ### What the agent verifies in the exported JSON
 
-**Every doc** — a `manifest` object: `{nodes, skipped, truncated, assetsFailed, warnings[]}`. `nodes` is a
-sane count; `truncated`/`assetsFailed` are 0 (or the `warnings[]` explain them). This is the no-silent-
+**Every doc** — a `manifest` object: `{nodes, skipped, truncated, unreadable, assetsFailed, warnings[]}`. `nodes` is a
+sane count; `truncated`/`unreadable`/`assetsFailed` are 0 (or the `warnings[]` explain them). This is the no-silent-
 truncation guarantee — read it first.
 
 **Node `tree`** — same shape for a single-selection `<screen>.json` or a page-walk layer file (fields

@@ -24,6 +24,7 @@
 
 import type { LayerFile, IndexRow, PageDirEntry, PageIndex, PagesRootIndex, LayersDoc, PrototypeFlow } from "./doc-types.ts";
 import { ifDefined } from "./json-util.ts";
+import { unreadableIn } from "./unreadable.ts";
 
 /** One file a layout builder emits: where it lands (joined with the caller's separator — emit this
  *  verbatim) and its contents as an object (the caller decides how to stringify it). */
@@ -309,12 +310,13 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
     // so both the per-page index and the root index (below) carry the same values for the same layer.
     const title = l.tree ? deriveTitle(l.tree) : undefined;
     const texts = l.tree ? collectTexts(l.tree) : undefined;
+    const lost = l.tree ? unreadableIn([l.tree]).layers.length : 0;
     // The collector pushes `layers` and `index` in lockstep (collect.ts), so row i exists. If a
     // hand-built layersDoc ever runs short, the row is undefined and the entry is written without its
     // name/id, exactly as the spread of undefined always did. Object.assign (not a spread) because it
     // keeps that runtime while its typing (`{} & (Row | undefined) & …`) drops the undefined branch;
     // same keys, same order, same values as `{ ...row, title, texts, ...rowSrc, file }`.
-    bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...rowSrc, file: join(bucket.dir, base) }));
+    bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...ifDefined("unreadable", lost || undefined), ...rowSrc, file: join(bucket.dir, base) }));
   });
   // `pageId` is what makes two same-named entries tellable apart by a consumer — without it the only
   // difference between them would be the disambiguating "_2" on a directory name, which is a

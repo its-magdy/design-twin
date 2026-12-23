@@ -125,7 +125,7 @@ listings) wait on the same chain without being bracketed; identity reads (`ping`
 | --- | --- |
 | `{type:"run-begin", source:"ui"\|"bridge", label}` | the run actually starts executing (not when it was queued) |
 | `{type:"progress", phase:"pages"\|"assets"\|"design-system", source, label, page:{index,of,name,pageId}, nodes, assets}` | page boundaries + phase changes (unthrottled) and at most every ~250ms within a page |
-| `{type:"run-end"}` | success, failure or cancellation alike |
+| `{type:"run-end"}` | the run ended; `cancelled:true` when Cancel stopped it, `abandoned:true` when its bridge caller went away, `failed:true` when it threw anything else |
 | `{type:"cancel-ack", accepted, label}` | answer to a Cancel click (`accepted:false` = nothing was running) |
 
 | UI → main | |
