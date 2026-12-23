@@ -4,6 +4,7 @@
 // again, and shows the card anew when a value changed. The designer's edits here are made straight on the fake's nodes,
 // as someone in Figma would, while the card or the preview is up.
 import type { WriteOp, WriteResult } from "../../bridge/src/commands.ts";
+import { lineText } from "../../bridge/src/review-card.ts";
 import { ok } from "../assert.ts";
 import type { FakeNode, FakeVariable, PostedMessage } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
@@ -36,7 +37,12 @@ async function carded(w: World, ops: WriteOp[]) {
   if (!card) throw new Error("no card: " + JSON.stringify(done));
   return { reply, card, from };
 }
-const press = async (w: World, card: PostedMessage, action: string): Promise<void> => { await w.send({ type: "review-answer", id: String(card.id), action }); };
+/** Press a button of `card`, and wait until the plugin is done with it. */
+const press = async (w: World, card: PostedMessage, action: string): Promise<void> => {
+  await w.send({ type: "review-answer", id: String(card.id), action });
+  await new Promise((r) => setTimeout(r, 0));
+  await tick(() => { const m = [...w.posted].reverse().find((x) => (x.type === "review-state" || x.type === "review-end") && x.id === card.id); return !!m && (m.type === "review-end" || m.state !== "busy"); });
+};
 const stateOf = (w: World): PostedMessage | undefined => [...w.posted].reverse().find((m) => m.type === "review-state");
 /** Preview `ops`, let the designer do `edit`, then Put back (or Reject). */
 async function previewed(w: World, ops: WriteOp[], edit: () => void | Promise<void>, finish = "put-back"): Promise<{ r: WriteResult; said: string[] }> {
@@ -257,5 +263,95 @@ export const cases: Case[] = [{
     if (hello) hello.fills = solid("#ff0000");
     const one = await send(w2, [{ op: "createTree", tree: spec([{ text: "Goodbye" }]) }]);
     ok(`[KEEP-RESEND] a lone text rewritten: in place, its colour kept, and said (${JSON.stringify(one.warnings)})`, one.ok && hello?.characters === "Goodbye" && hex(hello) === "#ff0000" && (one.warnings ?? []).some((x) => /was taken for this child by its place alone/.test(x)));
+  },
+}, {
+  name: "Apply: a value the designer changed while the card was up is not overwritten: the card shows it, and waits again (#285)",
+  async run() {
+    const w = await reviewed();
+    await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "Terms v1", name: "Footer" }, { name: "Box", radius: 2 }] } }]);
+    const t = named(w, "Footer"), box = named(w, "Box");
+    const { reply, card, from } = await carded(w, [rule("Footer", { text: "Terms v2" }), rule("Box", { radius: 9 })]);
+    const linesOf = (m: PostedMessage | undefined): string => (m?.lines ?? []).map((l) => lineText({ ...l, ops: [] })).join(" / ");
+    const cards = (): PostedMessage[] => w.posted.slice(from).filter((m) => m.type === "review");
+    t.characters = "Terms, final";
+    const toasts = w.notified.length;
+    await press(w, card, "apply");
+    ok(`[COMPARE] nothing applied: the text is the designer's, the other rule did not run (${String(t.characters)}, ${String(box.topLeftRadius)})`, t.characters === "Terms, final" && box.topLeftRadius === 2);
+    ok(`[COMPARE] the same card again, with the value the file has now (${linesOf(cards()[1])})`, cards().length === 2 && cards()[1]?.id === card.id && linesOf(cards()[0]).includes("“Terms v1” → “Terms v2”") && linesOf(cards()[1]).includes("“Terms, final” → “Terms v2”"));
+    const state = stateOf(w);
+    ok(`[COMPARE] …waiting, and saying what changed (${String(state?.note)})`, state?.state === "waiting" && /^Not applied: 'Footer' changed while this card was up\. It shows what the file has now/.test(state.note ?? ""));
+    ok("[COMPARE] …the card did not end, and nothing was said to be refused", !w.posted.slice(from).some((m) => m.type === "review-end") && w.notified.length === toasts);
+    const who = await w.send({ type: "bridge", id: "who1", cmd: "whoami", args: {} });
+    ok("[COMPARE] …its ticket still waits", isObj(who.find((m) => m.type === "bridge-result")?.result) && (who.find((m) => m.type === "bridge-result")?.result as Record<string, unknown>).reviewWaiting === card.id);
+    await press(w, card, "apply");
+    const r = await reply;
+    ok(`[COMPARE] Apply on what it shows now: it lands (${JSON.stringify(r)})`, r.ok && t.characters === "Terms v2" && box.topLeftRadius === 9 && w.posted.some((m) => m.type === "review-end" && m.id === card.id && m.end === "approved"));
+  },
+}, {
+  name: "Apply: compared only under the fields the write sets, and Preview compares too (#285)",
+  async run() {
+    const w = await reviewed();
+    await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "Terms v1", name: "Footer" }] } }]);
+    const t = named(w, "Footer");
+    const first = await carded(w, [rule("Footer", { opacity: 0.5 })]);
+    t.characters = "Terms, final";
+    t.fills = solid("#ff0000");
+    await press(w, first.card, "apply");
+    ok("[COMPARE] a change to another field of the layer: applied at the first press, the change kept", (await first.reply).ok && t.opacity === 0.5 && t.characters === "Terms, final" && hex(t) === "#ff0000");
+    const second = await carded(w, [rule("Footer", { opacity: 0.8 })]);
+    t.opacity = 0.3;
+    await press(w, second.card, "preview");
+    ok(`[COMPARE] Preview after a change: not put on the canvas, the card shown anew (${String(t.opacity)}, ${String(stateOf(w)?.state)})`, t.opacity === 0.3 && stateOf(w)?.state === "waiting" && w.posted.slice(second.from).filter((m) => m.type === "review").length === 2);
+    await press(w, second.card, "preview");
+    await tick(() => stateOf(w)?.state === "previewing");
+    ok("[COMPARE] …and the next Preview is", t.opacity === 0.8);
+    await press(w, second.card, "put-back");
+    await tick(() => stateOf(w)?.state === "waiting");
+    await press(w, second.card, "apply");
+    ok(`[COMPARE] put back whole, then Apply: no second look needed (${String(t.opacity)})`, (await second.reply).ok && t.opacity === 0.8);
+    const third = await carded(w, [rule("Footer", { opacity: 1 })]);
+    t.opacity = 0.1;
+    await press(w, third.card, "apply");
+    await press(w, third.card, "reject");
+    const r = await third.reply;
+    ok(`[COMPARE] a card shown anew can still be rejected (${String(r.refused)})`, r.refused === "rejected" && t.opacity === 0.1);
+  },
+}, {
+  name: "Apply: a variable, a style, a layer to be deleted and one moved into a main component are compared too (#285)",
+  async run() {
+    const again = async (w: World, ops: WriteOp[], edit: () => void, what: string, name: string): Promise<void> => {
+      const { reply, card, from } = await carded(w, ops);
+      edit();
+      await press(w, card, "apply");
+      const note = String(stateOf(w)?.note);
+      ok(`[COMPARE] ${what}: the card is shown anew, naming it (${note})`, w.posted.slice(from).filter((m) => m.type === "review").length === 2 && note.includes("Not applied: " + name + " changed"));
+      await press(w, card, "reject");
+      await reply;
+    };
+    const w = await reviewed();
+    const made = await send(w, [{ op: "createVariables", collection: "Made", variables: [["brand", "color", "#111111"]] }, { op: "createStyles", styles: [{ name: "Note", kind: "text", set: { size: 12 } }] }]);
+    const v = Object.values(w.scene.variables).find((x) => x.name === "brand") as (FakeVariable & { setValueForMode(m: string, v: unknown): void }) | undefined;
+    const st = w.scene.localStyles.text.find((x) => x.name === "Note");
+    if (!made.ok || !v || !st) throw new Error("not made: " + String(made.error));
+    const mode = Object.keys(v.valuesByMode)[0] ?? "";
+    await again(w, [{ op: "setVariable", variable: "brand", value: "#ff0000" }], () => { v.setValueForMode(mode, { r: 0, g: 1, b: 0, a: 1 }); }, "a variable", "'brand'");
+    await again(w, [{ op: "setStyle", style: "Note", set: { size: 20 } }], () => { st.fontSize = 13; }, "a style", "'Note'");
+    // One the designer made (so its delete waits), with a text in it.
+    const old = w.figma.createFrame?.();
+    const text = w.figma.createText?.();
+    if (!old || !text) throw new Error("no createFrame");
+    old.name = "Old";
+    call(old, "appendChild", text);
+    await again(w, [{ op: "delete", nodeId: String(old.id) }], () => { text.characters = "Keep me"; }, "a layer to be deleted, a text in it written", "'Old'");
+    ok("[COMPARE] …and it is still there", old.removed !== true);
+    // Every change waits now: a layer that joins a main component while its card is up is a source edit the card never said.
+    const built = await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Tile", children: [{ name: "Inside" }] } }, { op: "createTree", tree: { name: "Holder", children: [{ name: "Loose" }] } }]);
+    if (!built.ok) throw new Error(built.error);
+    await w.send({ type: "set-review-writes", on: true });
+    const loose = named(w, "Loose");
+    const main = w.alive().find((n) => n.type === "COMPONENT" && n.name === "Tile");
+    await again(w, [{ op: "patch", nodeId: String(loose.id), set: { opacity: 0.5 } }], () => { call(main, "appendChild", loose); }, "a layer moved into a main component", "'Loose'");
+    const last = [...w.posted].reverse().find((m) => m.type === "review")?.lines?.[0];
+    ok(`[COMPARE] …the card now names the component (${last ? lineText({ ...last, ops: [] }) : "none"})`, loose.opacity === 1 && !!last && lineText({ ...last, ops: [] }).startsWith("Main component 'Tile'"));
   },
 }];

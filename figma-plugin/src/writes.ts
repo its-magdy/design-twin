@@ -9,7 +9,8 @@ import { checkPatch, isPatchSet } from "../../bridge/src/patch-spec.ts";
 import { takeRunWarnings } from "./text-runs";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
-import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type PutBack } from "./review";
+import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
+import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
 import { toast } from "./toast";
@@ -390,7 +391,7 @@ export type Submitted = { done: WriteResult } | { card: Card };
 export async function submitWrites(ops: WriteOp[], images?: ImageTable): Promise<Submitted> {
   const list = Array.isArray(ops) ? ops : [];
   const r = await runBatch(list, images, "submit", NO_EXPECT);
-  if ("skipped" in r) return { done: notApplied() };
+  if ("skipped" in r || "stale" in r) return { done: notApplied() }; // neither happens to a first send
   return "card" in r ? r : { done: r.result };
 }
 
@@ -401,16 +402,19 @@ type Mode = "submit" | "approved" | "preview";
 interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: Landed | undefined }
 /** What is in the file from this batch besides its changes: what its run landed, and what earlier previews of it had. */
 const landedOf = (out: RunOut): Landed => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
-/** What a card showed of each patchWhere op's matches (op index → its token and the selection it looked in, rules.ts): on
- *  approval they must still match. */
-type Expect = ReadonlyMap<number, ShownRule>;
-const NO_EXPECT: Expect = new Map();
+/** What a card was made from: each patchWhere op's matches (op index → its token and the selection it looked in, rules.ts),
+ *  which on approval must still match, and what the file held under everything the batch overwrites (review-compare.ts;
+ *  null before there is a card): other by then, the card is made anew and nothing runs. */
+interface Expect { rules: ReadonlyMap<number, ShownRule>; values: FileValues | null }
+const NO_EXPECT: Expect = { rules: new Map(), values: null };
 
 // `prior`: what the card's earlier previews of this batch landed (review.ts card.landed), which their put-backs left in
 // the file: a refusal or failure of this run says it, as it says what this run landed itself.
 // `go`: a preview still wanted (review.ts): asked once the batch has resolved, before anything of it touches the file;
 // false runs nothing ({skipped}).
-async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: Mode, expect: Expect, prior?: Landed, go?: () => boolean): Promise<{ result: WriteResult; changes: Change[]; landed: Landed } | { card: Card } | { skipped: Landed }> {
+// `approved`: an approved run, told once the file was found as the card showed it and the batch is about to run.
+// {stale}: the file is no longer what the card was made from; nothing ran, and the card is to be made anew.
+async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: Mode, expect: Expect, prior?: Landed, go?: () => boolean, approved?: () => void): Promise<{ result: WriteResult; changes: Change[]; landed: Landed } | { card: Card } | { skipped: Landed } | { stale: StaleCard; landed: Landed }> {
   // One batch is one Cmd-Z step. Figma keeps every plugin action in a single undo step until commitUndo(), so
   // without these the designer's first Cmd-Z undid every batch since the plugin started (seen live: it removed a
   // frame an earlier batch had created). Commit before, so the batch never joins earlier work, and after, so
@@ -418,12 +422,13 @@ async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: M
   const out: RunOut = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
   const landed = (): Landed => landedOf(out);
   if (list.length) commitUndo();
-  let r: WriteResult | { card: Card };
+  let r: WriteResult | { card: Card } | { stale: StaleCard };
   previewWanted = mode === "preview" && go ? go : null;
   try {
-    r = await gatedWrites(list, images, mode, out, expect);
+    r = await gatedWrites(list, images, mode, out, expect, approved);
   } catch (e) {
     // A write that throws is said too (its run's "Applying edits…" line must not stay up), then fails as it did.
+    if (approved) approved();
     if (mode !== "preview" && list.length) announceThrown(e, out.changes.length > 0 || hasLanded(landed()));
     throw e;
   } finally {
@@ -431,6 +436,9 @@ async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: M
   }
   if (list.length) commitUndo();
   if ("card" in r) return r;
+  if ("stale" in r) return { stale: r.stale, landed: landed() };
+  // Refused before it ran: the card comes down first, so what is said below is the window's last word.
+  if (approved) approved();
   // A preview its card stopped wanting while it ran (resolving, or at its next change, image or import) that left
   // nothing in the file — refused on the way, or stopped and put back whole, nothing kept (notWhole, keptLine: a part the
   // designer changed since, a section a deleted layer grew): skipped, so the end queued on the card settles it (what it loaded or imported is kept for the card to say).
@@ -529,11 +537,14 @@ function announceThrown(e: unknown, landed: boolean): void {
 
 // The plan of what the batch's create ops make (batch-plan.ts) lives exactly as long as the batch.
 // So do the images it made (images.ts).
-async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect): Promise<WriteResult | { card: Card }> {
-  try { return await batchWrites(list, images, mode, out, expect); } finally { setBatchPlan(null); setBatchImages(null); }
+async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard }> {
+  try { return await batchWrites(list, images, mode, out, expect, approved); } finally { setBatchPlan(null); setBatchImages(null); }
 }
 
-async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect): Promise<WriteResult | { card: Card }> {
+/** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
+interface StaleCard { view: CardView; values: FileValues; changed: string[] }
+
+async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard }> {
   const applied: AppliedWrite[] = [];
   // One card at a time (review.ts): while a write waits for the designer, a new one is refused at once, naming it.
   const waiting = mode === "submit" && list.length ? waitingTicket() : null;
@@ -591,7 +602,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const keyed = await resolveKeyed(list, trees.targets);
     const patches = await resolvePatchOps(list);
     // A rule's matches (rules.ts): at a first send its token is checked; once approved, its matches must be the card's.
-    const rules = await resolveRuleOps(list, mode === "submit" ? { kind: "submit" } : { kind: "approved", expect });
+    const rules = await resolveRuleOps(list, mode === "submit" ? { kind: "submit" } : { kind: "approved", expect: expect.rules });
     const structure = await resolveStructureOps(list, (i) => changesBefore(list, i));
     // A variable or style edit, and a patch's library check (a library's component cannot be changed here).
     const sources = await resolveSourceOps(list);
@@ -622,34 +633,32 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // now (resolveRuleOps with the card's tokens), and a batch whose matches drifted from the card's was refused above.
   // The designer's review (review.ts, spec decision 18): decided here, once the whole batch resolved (a batch that would
   // be refused never puts a card up) and before anything touches the file (the images and library imports below included).
-  if (mode === "submit" && list.length) {
-    const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets });
+  const targets = { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets };
+  const bulkByRule = rules.targets.size > 0;
+  /** The batch as a card shows it, read from the file as it is now, and whether it waits. */
+  const readCard = async (): Promise<{ view: CardView; wait: boolean }> => {
+    const reads = await readBatch(list, targets);
     out.layers = reads.layers;
-    const bulkByRule = rules.targets.size > 0;
     const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
-    if (decision.wait) {
-      // Unticked while the batch resolved: refused now, with no card (main.ts ends only a card that is already up).
-      if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-      const lines = cardLines(list, reads.ops.map((o) => o.read));
-      const shows = lines.map((l) => {
-        const ids: string[] = [];
-        let total = 0;
-        let spot: { pageId: string; x: number; y: number } | undefined;
-        for (const i of l.ops) {
-          const o = reads.ops[i];
-          if (!o) continue;
-          total += o.ids.length;
-          for (const id of o.ids) if (ids.length < SHOW_CAP && ids.indexOf(id) < 0) ids.push(id);
-          if (!spot && o.spot) spot = o.spot;
-        }
-        return { ids, total: Math.max(total, ids.length), ...(spot ? { spot } : {}) };
-      });
-      const keyedResend = [...trees.targets.values()].some((t) => !!t.update);
-      // What the card shows of each rule's matches: an approval or a preview runs against exactly these.
-      const shown = new Map<number, ShownRule>();
-      for (const [i, t] of rules.targets) shown.set(i, { token: t.match.token, ...(t.selection ? { selection: t.selection } : {}) });
-      const card = openCard({
-        ops: list, lines, shows, details: reviewLines(list), why: decision.reason,
+    const lines = cardLines(list, reads.ops.map((o) => o.read));
+    const shows = lines.map((l) => {
+      const ids: string[] = [];
+      let total = 0;
+      let spot: { pageId: string; x: number; y: number } | undefined;
+      for (const i of l.ops) {
+        const o = reads.ops[i];
+        if (!o) continue;
+        total += o.ids.length;
+        for (const id of o.ids) if (ids.length < SHOW_CAP && ids.indexOf(id) < 0) ids.push(id);
+        if (!spot && o.spot) spot = o.spot;
+      }
+      return { ids, total: Math.max(total, ids.length), ...(spot ? { spot } : {}) };
+    });
+    const keyedResend = [...trees.targets.values()].some((t) => !!t.update);
+    return {
+      wait: decision.wait,
+      view: {
+        lines, shows, details: reviewLines(list), why: decision.wait ? decision.reason : "",
         previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
         // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
         // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
@@ -657,14 +666,43 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
         moved: [...structure.moves.values()].map((m) => m.node.id),
         pictureOwn: [...structure.moves.values()].filter((m) => m.parent.type === "PAGE" || m.parent.type === "SECTION").map((m) => m.node.id),
         goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => (t.update ? removalsOf(t.update).map((n) => n.id) : [])) },
+      },
+    };
+  };
+  /** The card made anew when the file no longer holds what it was made from (`skip`: ops this run has already applied). */
+  const staleCard = async (skip?: (op: number) => boolean): Promise<StaleCard | null> => {
+    if (!expect.values) return null;
+    const values = await fileValues(list, targets);
+    const changed = changedSince(expect.values, values, skip);
+    return changed ? { changed, values, view: (await readCard()).view } : null;
+  };
+  if (mode === "submit" && list.length) {
+    // Started before the card's own reads, which can take a while: a change during them is then seen at Apply, never
+    // missed.
+    const [values, { view, wait }] = await Promise.all([fileValues(list, targets), readCard()]);
+    if (wait) {
+      // Unticked while the batch resolved: refused now, with no card (main.ts ends only a card that is already up).
+      if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
+      // What the card shows of each rule's matches, and what the file held: an approval or a preview runs against exactly
+      // these, or shows the card anew.
+      const shown = new Map<number, ShownRule>();
+      for (const [i, t] of rules.targets) shown.set(i, { token: t.match.token, ...(t.selection ? { selection: t.selection } : {}) });
+      let from: Expect = { rules: shown, values };
+      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values }; return { stale: r.stale.view, changed: r.stale.changed, landed: r.landed }; };
+      const card = openCard({
+        ops: list, ...view,
         // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
-        apply: (prior) => queueWork(async () => { const r = await runBatch(list, images, "approved", shown, prior); return "card" in r || "skipped" in r ? notApplied() : r.result; }),
+        apply: (prior, approved) => queueWork(async () => {
+          const r = await runBatch(list, images, "approved", from, prior, undefined, approved);
+          return "stale" in r ? anew(r) : "card" in r || "skipped" in r ? notApplied() : r.result;
+        }),
         preview: (prior, hooks) => queueWork(async () => {
           // The before picture is drawn here, in the preview's own run, before anything of it lands (review.ts); the
           // card ending meanwhile (an answer, a withdrawal) runs nothing — checked again once the batch has resolved,
           // right before its first change to the file.
           if (hooks && !(await hooks.first())) return null;
-          const r = await runBatch(list, images, "preview", shown, prior, hooks ? hooks.go : undefined);
+          const r = await runBatch(list, images, "preview", from, prior, hooks ? hooks.go : undefined);
+          if ("stale" in r) return anew(r);
           if ("skipped" in r) return { result: notApplied(), putBack: async (): Promise<PutBack> => ({ failed: null, gone: [], restored: 0 }), landed: r.skipped, skipped: true as const };
           if ("card" in r) return { result: notApplied(), putBack: async (): Promise<PutBack> => ({ failed: null, gone: [], restored: 0 }) };
           const changes = r.changes;
@@ -678,8 +716,12 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       return { card };
     }
   }
+  // The designer approved (or asked to preview) what the card shows: is it still what the file has?
+  const stale = await staleCard();
+  if (stale) return { stale };
   // A preview the card no longer wants (an answer or a withdrawal queued while it resolved): nothing of it runs.
   if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
+  if (approved) approved();
   // The images from disk are made only now (images.ts makeImages): the whole batch resolved, and a batch that waits for
   // the designer was approved (resolved again then, against the file as it is) or is being previewed — so a batch
   // refused, rejected or withdrawn before it runs loads none. Making one hands its bytes to Figma (no node), so "Allow
@@ -802,6 +844,18 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (revoked && cardStopped() && editsAllowedNow()) return stoppedByCard();
     if (revoked) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
     if (late.length) return refuseLate(late);
+  }
+  // Images and imports can take seconds: compared once more, right before the first layer changes. The create tables have
+  // run by then: what they set is the batch's own, and is put back before the card is shown anew.
+  if (imgs.pending.length || creates.importCount || [trees, patches, rules, sources].some((x) => x.importCount > 0)) {
+    const late = await staleCard((i) => creates.targets.has(i));
+    if (late) {
+      const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
+      if (!failed.length && !stays.length) return { stale: late };
+      const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + failed.map((f) => "; " + f).join(""), ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}) };
+      notWhole.add(r);
+      return r;
+    }
   }
   const warnings = [...trees.targets].reduce<string[]>((all, [i, t]) => all.concat(t.summary.warnings.map((w) => "ops[" + i + "]." + w)), []);
   // A patch's runs over a text style: the font fields the style sets are accepted and not set (patch-spec.ts).
