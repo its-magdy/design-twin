@@ -18,7 +18,7 @@ import { shellArg } from "./cli-args.ts";
 import { bindMeasured, codeChanged, measuredText, stampEvidence } from "./report-freshness.ts";
 import type { MeasuredReason } from "./report-freshness.ts";
 import { isJsonObject } from "./types.ts";
-import { CANONICAL_MATCHED_BY, idSuffix, normText } from "./probe-match.ts";
+import { CANONICAL_MATCHED_BY, idSuffix, isSharedEdges, normText } from "./probe-match.ts";
 import type { MatchedBy } from "./probe-match.ts";
 import type {
   ArtifactCheck, BehaviourCheck, BehaviourStatus, BuildIdentity, ProbeIdentity, BehaviourSummary, CodeInputs, DeltaSeverity, InteractionEvidence, JsonValue, MeasuredComponent,
@@ -51,6 +51,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "strokeFrom", "strokeAlign",
   // a TEXT's computed text-transform; who paints a transparent element (optional keys)
   "textTransform", "paintedBy",
+  // who shares each edge of a collapsed table's cell (an optional key)
+  "sharedEdges",
   // free text, never read for a judgement — tolerated on either level
   "note", "notes",
 ]);
@@ -533,7 +535,7 @@ interface MeasuredIndex {
  *  starts as a copy of the caller's notes, reopened and unused start empty; the passes after the walk add to them. */
 interface CompareCtx extends MeasuredIndex {
   expectation: Expectation; measured: VerifyMeasured; opts: CompareOptions; hiddenSet: Set<string>; legacy: boolean; specs: VerifySpec[];
-  frameOf: (spec: VerifySpec) => Partial<VerifyRootFrame>;
+  specById: ReadonlyMap<string, VerifySpec>; frameOf: (spec: VerifySpec) => Partial<VerifyRootFrame>;
   deltas: VerifyDelta[]; notMeasured: VerifyReportV2["notMeasured"]; fieldsNotMeasured: VerifyReportV2["fieldsNotMeasured"];
   unverifiable: VerifyReportV2["unverifiable"]; census: Map<string, { expected: number; present: number }>; tally: (key: string, present: boolean) => void;
   fieldsChecked: number; assetsVerified: number; assetsWrong: number; assetsUnplaced: number; nodesMeasured: number; nodesMatchedByComponentPath: number; fieldsReportedNull: number;
@@ -775,7 +777,7 @@ function compareCtx(expectation: Expectation, measured: VerifyMeasured, opts: Co
   const reopened: VerifyReportV2["waivers"]["reopened"] = [];
   const unused: VerifyReportV2["waivers"]["unused"] = [];
   return {
-    expectation, measured, opts, hiddenSet, legacy, specs, frameOf, byId, duplicateNodeIds, unknownKeys, keysSeen, expectedIds, viaSharedPath, probeWhy, deltas, notMeasured, fieldsNotMeasured, unverifiable, census,
+    expectation, measured, opts, hiddenSet, legacy, specs, specById: new Map(specs.map((s) => [String(s.nodeId), s])), frameOf, byId, duplicateNodeIds, unknownKeys, keysSeen, expectedIds, viaSharedPath, probeWhy, deltas, notMeasured, fieldsNotMeasured, unverifiable, census,
       tally, fieldsChecked, assetsVerified: 0, assetsWrong: 0, assetsUnplaced: 0, nodesMeasured, nodesMatchedByComponentPath, fieldsReportedNull, matchedByCensus, typographyOn, matchKind, matchCapOf, absentGaps, placementGaps, undrawnStates, paintedVia, lineBoxWhyOf, gap,
       push, plan, folded, probeFrames, multiFrame, frameMeasured, builtTexts, inputNotes, reopened, unused,
   };
@@ -1045,6 +1047,38 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
 
 /** a finding's matchedBy, when the node was not found by its own id */
 const matchedByOf = (n: NodeCtx): Partial<VerifyDelta> => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matchedBy || undefined : undefined);
+/**
+ * A cell's side in a `border-collapse: collapse` table (styles.sharedEdges): the edge is ONE line, whichever of the two cells
+ * the design gave the stroke to. So the line on screen is judged against the wider of the two designed strokes, across every
+ * cell on that edge. null: nobody shares the edge — the cell's own width decides. "ok": as designed, or the cell across
+ * reports the difference on its own side. "unknown": the edge could not be worked out, or it shows a line this cell does not
+ * state beside a cell that is no node of the design. Else the difference.
+ */
+function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: number, tol: number): "ok" | "unknown" | { want: number; got: number } | null {
+  const across = isSharedEdges(n.got.sharedEdges) ? n.got.sharedEdges[i] ?? [] : [];
+  if (!across.length) return null;
+  const ownRight = Math.abs(drawnStroke(want, false).want - have) <= tol;
+  const stylesOf = (other: VerifySpec | undefined): MeasuredStyles | undefined => { const m = other ? cx.byId.get(String(other.nodeId)) : undefined; return m ? m.styles || m : undefined; };
+  // does the cell across judge this very line itself? Side by side, on a border of its own, both seen at rest
+  const reports = (other: VerifySpec | undefined): boolean => {
+    const s = other?.borderWidths && other.drawnState === undefined && n.measuredIn === "rest" ? stylesOf(other) : undefined;
+    return !!s && !isRing(s) && Array.isArray(s.borderWidths) && isSharedEdges(s.sharedEdges);
+  };
+  let unknown = false;
+  for (const { dt, line, outer } of across) {
+    if (line === null) { unknown = true; continue; }
+    const other = dt === null ? undefined : cx.specById.get(dt);
+    // (a cell across that draws its stroke as a ring draws it inside its own box, and is judged there: not on this line)
+    const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
+    const designed = drawnStroke(Math.max(want, theirs), false).want;
+    if (Math.abs(designed - line) <= tol) continue;
+    // this cell's own border is right and still shows (the cell across did not remove it): the difference is the other's
+    if (ownRight && line >= have && reports(other)) continue;
+    if (!other && !outer && want === 0) { unknown = true; continue; }
+    return { want: designed, got: line };
+  }
+  return unknown ? "unknown" : "ok";
+}
 /** The comparers, one per kind: each counts what it checks and pushes its deltas. */
 const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted) => void>> = {
   /** one value against one (the stroke and radius as CSS draws them, a background through its painter) */
@@ -1132,7 +1166,19 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       cx.fieldsChecked++;
       const { want, note } = drawnStroke(ws[i] ?? 0, ring), h = four[i] ?? 0;
       const d = Math.abs(want - h);
-      if (d > (s.tol ?? 0)) cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...(note ? { note } : {}) });
+      const shared = ring ? null : sharedLine(cx, n, i, ws[i] ?? 0, h, s.tol ?? 0);
+      if (shared === "ok" || (shared === null && d <= (s.tol ?? 0))) return;
+      if (shared === "unknown") {
+        cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: `${s.label} (${side})`, expected: want,
+          why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, or the table is not a plain one): check it by eye" });
+        return;
+      }
+      if (shared) {
+        const off = Number(Math.abs(shared.want - shared.got).toFixed(3));
+        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: "the one line a collapsed table shows on this edge of the cell" });
+        return;
+      }
+      cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...(note ? { note } : {}) });
     });
   },
   /** padding, side by side (a side the design cannot show is skipped) */
@@ -1169,6 +1215,8 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     if (!ids.includes(got.id) && other === undefined) { unverified(`the rendered content${src} matches no exported file — re-encoded, optimised or from elsewhere: check it by eye`); return; }
     cx.fieldsChecked++;
     if (ids.includes(got.id) || other === undefined) { cx.assetsVerified++; return; }
+    // another file, but turned by CSS: a down arrow rotated half way round IS the up arrow — its content cannot tell
+    if (got.turned === true) { cx.fieldsChecked--; unverified(`draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`); return; }
     cx.assetsWrong++;
     cx.push(spec, s.label, "high", { want: files[0] ?? null, got: other, delta: null }, { ...(src ? { note: `rendered from${src}` } : {}), ...matchedByOf(n) });
   },

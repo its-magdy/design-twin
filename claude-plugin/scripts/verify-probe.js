@@ -292,6 +292,61 @@ function measureElements(input) {
     return first ? { owner: first, mixed } : null;
   };
   const SHAPES2 = "path, rect, circle, ellipse, polygon, polyline, line, use, text";
+  const grids = /* @__PURE__ */ new Map();
+  const gridOf = (table) => {
+    const show = (e) => getComputedStyle(e).getPropertyValue("display").trim();
+    const span = (e, name, most) => {
+      const n = parseInt(e.getAttribute(name) ?? "", 10);
+      return Number.isFinite(n) && n >= 0 ? Math.min(n, most) : 1;
+    };
+    const generated = (e) => ["::before", "::after"].some((p) => {
+      const s = getComputedStyle(e, p), v = (k) => s.getPropertyValue(k).trim(), c = v("content");
+      return c !== "" && c !== "none" && c !== "normal" && v("display") !== "none" && !/^(absolute|fixed)$/.test(v("position"));
+    });
+    const parts = (e, allowed) => {
+      const kids = Array.from(e.children).filter((c) => show(c) !== "none" && !/^(absolute|fixed)$/.test(getComputedStyle(c).getPropertyValue("position").trim()));
+      return generated(e) || kids.some((c) => !allowed.test(show(c))) ? null : kids;
+    };
+    if (!/^(inline-)?table$/.test(show(table))) return null;
+    const top = parts(table, /^table-(caption|column|column-group|row|row-group|header-group|footer-group)$/);
+    if (!top) return null;
+    const groups = [];
+    let head = false, foot = false;
+    for (const g of top) {
+      const d = show(g);
+      if (/^table-(caption|column|column-group)$/.test(d)) continue;
+      const rows = d === "table-row" ? [g] : parts(g, /^table-row$/);
+      if (!rows || rows.some((r) => getComputedStyle(r).getPropertyValue("visibility").trim() === "collapse")) return null;
+      const rank = d === "table-header-group" && !head ? 0 : d === "table-footer-group" && !foot ? 2 : 1;
+      if (rank === 0) head = true;
+      if (rank === 2) foot = true;
+      const last = groups[groups.length - 1];
+      if (d === "table-row" && last && last.rank === 3) last.rows.push(g);
+      else groups.push({ rank: d === "table-row" ? 3 : rank, rows });
+    }
+    const grid = { rows: [], spans: /* @__PURE__ */ new Map() };
+    for (const g of [...groups.filter((x) => x.rank === 0), ...groups.filter((x) => x.rank === 1 || x.rank === 3), ...groups.filter((x) => x.rank === 2)]) {
+      const first = grid.rows.length, end = first + g.rows.length;
+      for (let r = first; r < end; r++) grid.rows[r] = [];
+      for (const [k, tr] of g.rows.entries()) {
+        const row = first + k, cells = parts(tr, /^table-cell$/);
+        if (!cells) return null;
+        let col = 0;
+        for (const c of cells) {
+          while (grid.rows[row]?.[col]) col++;
+          const cols = Math.max(1, span(c, "colspan", 1e3)), rs = span(c, "rowspan", 65534), rows = rs === 0 ? end - row : Math.min(rs, end - row);
+          for (let y = row; y < row + rows; y++) for (let x = col; x < col + cols; x++) {
+            const slots = grid.rows[y];
+            if (!slots || slots[x]) return null;
+            slots[x] = c;
+          }
+          grid.spans.set(c, { row, col, rows, cols });
+          col += cols;
+        }
+      }
+    }
+    return grid;
+  };
   return input.items.map((item) => {
     const styles = {};
     const unmeasured = {};
@@ -476,8 +531,88 @@ function measureElements(input) {
       if (mask && mask !== "none") return { v: null, why: "a mask-drawn icon with a transparent background", source: "background" };
       return { v: null, why: shapes.length ? "no SVG shape has a fill" : "no SVG shape, no background: nothing paints this node", source: "css" };
     };
+    const sharedEdges = () => {
+      if (tag !== "td" && tag !== "th") return null;
+      const NAMES = ["top", "right", "bottom", "left"], none = [[], [], [], []];
+      const table = el.closest("table");
+      if (!table) return none;
+      const ts = getComputedStyle(table);
+      if (ts.getPropertyValue("border-collapse").trim() !== "collapse" || cs.getPropertyValue("display").trim() !== "table-cell") return none;
+      const known = grids.get(table), grid = known === void 0 ? gridOf(table) : known;
+      grids.set(table, grid);
+      const at = grid?.spans.get(el);
+      if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb") return NAMES.map(() => [{ dt: null, line: null }]);
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl";
+      const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
+      const border = (c, side) => {
+        const s = getComputedStyle(c), v = (k) => s.getPropertyValue(`border-${side}-${k}`).trim();
+        return { style: v("style"), width: px(v("width")) ?? 0, clear: transparentColour(rgba(v("color"))) };
+      };
+      const drawn = (first, second) => {
+        if (first.style === "hidden" || second.style === "hidden") return 0;
+        const by = first.width - second.width || STYLES.indexOf(first.style) - STYLES.indexOf(second.style), won = by >= 0 ? first : second;
+        return won.clear ? 0 : won.width;
+      };
+      const range = (from, n) => Array.from({ length: n }, (_, k) => from + k);
+      const across = [
+        range(at.col, at.cols).map((c) => grid.rows[at.row - 1]?.[c]),
+        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col + at.cols : at.col - 1]),
+        range(at.col, at.cols).map((c) => grid.rows[at.row + at.rows]?.[c]),
+        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col - 1 : at.col + at.cols])
+      ];
+      return across.map((slots, i) => {
+        const cells = [...new Set(slots)];
+        if (cells.every((c) => c === void 0)) return [];
+        const own = border(el, NAMES[i] ?? ""), ownFirst = i === 2 || i === (ltr ? 1 : 3);
+        return cells.map((c) => {
+          if (c === void 0) return { dt: null, line: own.style === "hidden" || own.clear ? 0 : own.width, outer: true };
+          const theirs = border(c, NAMES[(i + 2) % 4] ?? "");
+          return { dt: c.getAttribute("data-dt-node"), line: ownFirst ? drawn(own, theirs) : drawn(theirs, own) };
+        });
+      });
+    };
+    const turned = (e) => {
+      const mul = (a, b) => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => [0, 1, 2].reduce((s, k) => s + (a[r * 3 + k] ?? 0) * (b[k * 3 + c] ?? 0), 0)));
+      const own = (s) => {
+        let m = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        const rot = s.getPropertyValue("rotate").trim(), ang = /(-?[\d.]+(?:e-?\d+)?)deg/.exec(rot);
+        if (ang) {
+          const axis = rot.replace(ang[0], "").trim(), w = Number(ang[1]) * Math.PI / 180;
+          let [x = 0, y = 0, z = 1] = axis === "x" ? [1, 0, 0] : axis === "y" ? [0, 1, 0] : axis === "" || axis === "z" ? [0, 0, 1] : axis.split(/\s+/).map(Number);
+          const len = Math.hypot(x, y, z) || 1, c = Math.cos(w), n = Math.sin(w), k = 1 - c;
+          x /= len;
+          y /= len;
+          z /= len;
+          m = [c + x * x * k, x * y * k - z * n, x * z * k + y * n, y * x * k + z * n, c + y * y * k, y * z * k - x * n, z * x * k - y * n, z * y * k + x * n, c + z * z * k];
+        }
+        const sc = s.getPropertyValue("scale").trim();
+        if (sc && sc !== "none") {
+          const [a = 1, b = a, c = 1] = sc.split(/\s+/).map((v) => v.endsWith("%") ? parseFloat(v) / 100 : Number(v));
+          m = mul(m, [a, 0, 0, 0, b, 0, 0, 0, c]);
+        }
+        const tf = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
+        if (tf) {
+          const v = (tf[2] ?? "").split(",").map(Number), g = (n) => v[n] ?? 0;
+          m = mul(m, tf[1] ? [g(0), g(4), g(8), g(1), g(5), g(9), g(2), g(6), g(10)] : [g(0), g(2), 0, g(1), g(3), 0, 0, 0, 1]);
+        }
+        return m;
+      };
+      let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      for (let p = e; p; p = dt.parent(p)) {
+        const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
+        if (p !== e && /^(inline|contents|table-column|table-column-group)$/.test(display)) continue;
+        if (p !== e && s.getPropertyValue("transform-style").trim() !== "preserve-3d") all = all.map((v, i) => i > 5 ? 0 : v);
+        all = mul(own(s), all);
+      }
+      const [xx = 1, xy = 0, , yx = 0, yy = 1] = all;
+      const size = Math.max(Math.abs(xx), Math.abs(xy), Math.abs(yx), Math.abs(yy));
+      return size > 1e-6 && (xx < -size * 1e-3 || yy < -size * 1e-3 || Math.abs(xy) > size * 1e-3 || Math.abs(yx) > size * 1e-3);
+    };
     const assetOf = () => {
-      const of = (e) => e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "" } : { from: "img", src: e.currentSrc || e.src || "" };
+      const of = (e) => {
+        const t = turned(e) ? { turned: true } : {};
+        return e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "", ...t } : { from: "img", src: e.currentSrc || e.src || "", ...t };
+      };
       if (tag === "img" || tag === "svg") return of(el);
       const inner = Array.from(el.querySelectorAll("img, svg")).filter((e) => !e.parentElement?.closest("svg"));
       const only = inner[0];
@@ -556,6 +691,10 @@ function measureElements(input) {
         case "borderWidths": {
           const st = drawnStroke();
           put(k, st ? st.sides ?? [st.width, st.width, st.width, st.width] : sides((s) => `border-${s}-width`), "");
+          if (item.sidesSpec) {
+            const edges = sharedEdges();
+            if (edges !== null) styles.sharedEdges = st ? [[], [], [], []] : edges;
+          }
           putStroke();
           break;
         }
@@ -1566,7 +1705,9 @@ function chooseMatch(spec, pool, opts) {
     const found = t.placeholder ? { exact: pool.collect.placeholders[t.text] || [], caseless: [] } : pool.collect.text[t.text] || { exact: [], caseless: [] };
     const nearestTagged = (spec.ancestorIds || []).find((a) => (pool.byTag.get(a) || []).some(tagVisible)) ?? null;
     const sharesAncestor = (c) => !t.placeholder && spec.type === "TEXT" && c.dt !== null && c.dt === nearestTagged && c.ownText === t.text;
-    const free = (c) => t.placeholder || c.dt === null || c.dt === id || !pool.expectedIds.has(c.dt) || sharesAncestor(c);
+    const sameNode = (dt) => (spec.aliases || []).includes(dt) || sfx !== null && idSuffix(dt) === sfx || (spec.ancestorIds || []).includes(dt);
+    const otherNode = (c) => !t.placeholder && c.dt !== null && c.dt !== id && !pool.expectedIds.has(c.dt) && !sameNode(c.dt);
+    const free = (c) => t.placeholder || c.dt === null || c.dt === id || sharesAncestor(c) || !pool.expectedIds.has(c.dt) && !otherNode(c);
     let all = found.exact.filter(free);
     let cands = all.filter((c) => textUsable(c, spec));
     if (!cands.length && found.caseless.length) {
@@ -1574,11 +1715,16 @@ function chooseMatch(spec, pool, opts) {
       cands = all.filter((c) => textUsable(c, spec));
     }
     let scope = null;
+    const claimed = (cs) => cs.filter((c) => otherNode(c) && textUsable(c, spec) && (nearestTagged === null || c.taggedAncestors.includes(nearestTagged)));
+    const othersWhy = () => {
+      const exactOnes = claimed(found.exact), others = exactOnes.length ? exactOnes : claimed(found.caseless), [other] = others;
+      return other ? `text '${t.text}' is only on ${others.length === 1 ? "an element" : `${others.length} elements`} tagged as another node (data-dt-node="${other.dt}"${others.length > 1 ? ", \u2026" : ""}, not in this expectation); if that is this node's element, tag it with data-dt-node="${id}"` : null;
+    };
     for (const a of spec.ancestorIds || []) {
       if (!(pool.byTag.get(a) || []).some(tagVisible)) continue;
       if (cands.length) {
         const scoped = cands.filter((c) => c.dt === a && (t.placeholder || c.ownText === t.text) || c.taggedAncestors.includes(a));
-        if (!scoped.length) return { nodeId: id, why: `text '${t.text}' is not inside data-dt-node="${a}" (its nearest tagged ancestor); tag it with data-dt-node="${id}"` };
+        if (!scoped.length) return { nodeId: id, why: othersWhy() ?? `text '${t.text}' is not inside data-dt-node="${a}" (its nearest tagged ancestor); tag it with data-dt-node="${id}"` };
         cands = scoped;
         scope = a;
       }
@@ -1604,6 +1750,8 @@ function chooseMatch(spec, pool, opts) {
         if (c) return { nodeId: id, matchedBy: "text-ordinal", selector: c.path, selectorCount: 1, path: c.path, cand: c };
       }
       textWhy = `text '${t.text}' matched ${cands.length} visible elements${scope ? ` inside data-dt-node="${scope}"` : ""}; tag it with data-dt-node="${id}"`;
+    } else if (othersWhy() !== null) {
+      textWhy = othersWhy();
     } else if (all.length) {
       textWhy = `hidden: text '${t.text}' is only in ${all.length} element(s) a person cannot see (${hiddenWhy(all)}); tag the visible one with data-dt-node="${id}"`;
     } else {
@@ -1685,14 +1833,15 @@ async function identifyAssets(nodes, read2) {
   const settle2 = async (styles) => {
     const raw = styles?.assetIdentity;
     if (!styles || !raw) return;
+    const turned = raw.turned === true ? { turned: true } : {};
     if (raw.from === "svg") {
       const id = svgIdentity(String(raw.markup ?? ""));
-      styles.assetIdentity = { from: "svg", ...id !== null ? { id } : { why: NO_DRAWING } };
+      styles.assetIdentity = { from: "svg", ...id !== null ? { id } : { why: NO_DRAWING }, ...turned };
       return;
     }
     if (raw.from !== "img") return;
     const src = String(raw.src ?? "");
-    styles.assetIdentity = { from: "img", src: src.startsWith("data:") ? `${src.split(",")[0]},\u2026` : src, ...await fileOf(src) };
+    styles.assetIdentity = { from: "img", src: src.startsWith("data:") ? `${src.split(",")[0]},\u2026` : src, ...await fileOf(src), ...turned };
   };
   await Promise.all([...nodes].flatMap((n) => [settle2(n.styles), ...Object.values(n.states ?? {}).map((st) => {
     const bag = "styles" in st ? st.styles : st;
@@ -1718,6 +1867,8 @@ function shapeNode(spec, match, raw, keys) {
   if (isPaintedBy(pb)) styles.paintedBy = pb;
   const tt = raw.styles.textTransform;
   if (typeof tt === "string" && tt !== "") styles.textTransform = tt;
+  const edges = raw.styles.sharedEdges;
+  if (isSharedEdges(edges)) styles.sharedEdges = edges;
   return {
     nodeId: spec.nodeId,
     matchedBy: match.matchedBy,
@@ -1733,6 +1884,15 @@ function shapeNode(spec, match, raw, keys) {
 }
 function isPaintedBy(x) {
   return typeof x === "object" && x !== null && "backgroundColor" in x && typeof x.backgroundColor === "string" && "via" in x && (x.via === "ancestor" || x.via === "child") && "tag" in x && typeof x.tag === "string" && "depth" in x && typeof x.depth === "number" && (!("dt" in x) || typeof x.dt === "string");
+}
+function isSharedEdges(x) {
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true)));
+}
+function nameEdges(styles, matches) {
+  if (!styles.sharedEdges) return;
+  const known = /* @__PURE__ */ new Map();
+  for (const m of matches) if ((m.matchedBy === "tag-alias" || m.matchedBy === "tag-shared-path") && m.cand && m.cand.dt !== null) known.set(m.cand.dt, m.nodeId);
+  styles.sharedEdges = styles.sharedEdges.map((side) => side.map((n) => ({ ...n, dt: n.dt === null ? null : known.get(n.dt) ?? n.dt })));
 }
 function census(nodes, notMeasured) {
   const c = { tag: 0, sharedPath: 0, tagAlias: 0, text: 0, textOrdinal: 0, position: 0, frame: 0, notMeasured: notMeasured.length };
@@ -7986,7 +8146,8 @@ async function pass(page, log, o) {
       isPlaceholder: spec.placeholder === true,
       sharesWith: m.sharesWith ?? null,
       ...typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {},
-      ...spec.assetIdentity ? { assetSpec: true } : {}
+      ...spec.assetIdentity ? { assetSpec: true } : {},
+      ...spec.borderWidths ? { sidesSpec: true } : {}
     });
     const frameOf = (spec) => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec) => {
@@ -7995,6 +8156,7 @@ async function pass(page, log, o) {
     };
     const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags && o.tags.document ? { canvas: true } : {} });
     const nodes = /* @__PURE__ */ new Map();
+    const found = matches.flatMap(({ m }) => isMatch(m) ? [m] : []);
     const byFrame = /* @__PURE__ */ new Map();
     for (const { spec, m } of matches) if (isMatch(m)) {
       const k = spec.frameId ?? "";
@@ -8006,7 +8168,10 @@ async function pass(page, log, o) {
       const raw = await page.evaluate(measureElements, measureIn(first.spec, group.map(({ spec, m }) => item(spec, m))));
       group.forEach(({ spec, m }, i) => {
         const r = raw[i];
-        if (r) nodes.set(spec.nodeId, shapeNode(spec, m, r, STYLE_KEYS));
+        if (!r) return;
+        const node = shapeNode(spec, m, r, STYLE_KEYS);
+        if (node.styles) nameEdges(node.styles, found);
+        nodes.set(spec.nodeId, node);
       });
     }
     const stateNotes = /* @__PURE__ */ new Set();
@@ -8056,6 +8221,7 @@ async function pass(page, log, o) {
         const [r] = await page.evaluate(measureElements, measureIn(spec, [item(spec, m)]));
         if (r) {
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
+          if (shaped.styles) nameEdges(shaped.styles, found);
           node.states = { [state]: { styles: shaped.styles || {}, ...shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {} } };
         }
       } catch (e) {

@@ -425,6 +425,67 @@ console.log("overfull padding sides, per-side strokes, dropped specs, mutation g
   const eHalf = expect1([{ type: "FRAME", id: "9:13", name: "Hairline", box: { w: 300, h: 40 }, fills: [{ type: "solid", color: "#ffffff" }], strokes: { colors: ["#e6e6e6"], weights: { bottom: 0.5 } } }]);
   safe("a 0.5px bottom side draws as a 1px CSS border: [0,0,1,0] passes", () => !deltaOn(compare(eHalf, measured([node("9:13", sideStyles([0, 0, 1, 0], { borderWidth: 1 }))])), "9:13", /border-width/));
 
+  // border-collapse: one line between two cells (styles.sharedEdges: who is across, and the line drawn)
+  const cellNode = (id: string, weights: Record<string, number>): NodeInput => ({ type: "FRAME", id, name: `Cell ${id}`, box: { w: 100, h: 40 }, fills: [{ type: "solid", color: "#ffffff" }], strokes: { colors: ["#e6e6e6"], weights, align: "inside" } });
+  const eC = expect1([cellNode("9:20", { top: 1, left: 1 }), cellNode("9:21", { top: 1, left: 1 }), cellNode("9:22", { top: 1 }), { type: "FRAME", id: "9:23", name: "Plain Cell", box: { w: 100, h: 40 }, fills: [{ type: "solid", color: "#ffffff" }] }]);
+  type Edge = { dt: string | null; line: number | null; outer?: true };
+  type Edges = [Edge[], Edge[], Edge[], Edge[]];
+  const cellM = (id: string, bw: number[], edges?: Edges, extra: MeasuredStyles = {}): MeasuredNode => node(id, { ...sideStyles(bw, { borderWidth: 1, width: 100, ...extra }), ...(edges ? { sharedEdges: edges } : {}) });
+  const sideRows = (r: VerifyReportV2, id: string): string[] => r.deltas.filter((d) => d.nodeId === id && d.field.startsWith("border-width")).map((d) => `${d.field.slice(14, -1)} ${String(d.expected)}→${String(d.actual)}`);
+  const sideUnknown = (r: VerifyReportV2, id: string): string[] => r.unverifiable.filter((u) => u.nodeId === id && /collapsed table/.test(u.why)).map((u) => u.field.slice(14, -1));
+  /** Cell 9:20 (design: top 1, left 1) with `edge` across its right side */
+  const cells = (edge: Edge[], bw = [1, 1, 0, 1]): VerifyReportV2 => compare(eC, measured([cellM("9:20", bw, [[], edge, [], []])]));
+  const same = (got: string[], want: string[]): boolean => JSON.stringify(got) === JSON.stringify(want);
+  safe("a collapsed cell: the line on its right is the neighbour's left stroke in the design → no delta; its extra outer bottom edge is one", () =>
+    same(sideRows(cells([{ dt: "9:21", line: 1 }], [1, 1, 1, 1]), "9:20"), ["bottom 0→1"]));
+  safe("…nobody across (or separate borders, no sharedEdges): its own width decides", () => same(sideRows(compare(eC, measured([cellM("9:20", [1, 1, 1, 1])])), "9:20"), ["right 0→1", "bottom 0→1"]));
+  safe("…neither cell has that line in the design (the neighbour states other sides, or no stroke at all): a delta", () =>
+    same(sideRows(cells([{ dt: "9:22", line: 1 }]), "9:20"), ["right 0→1"]) && same(sideRows(cells([{ dt: "9:23", line: 1 }]), "9:20"), ["right 0→1"]));
+  safe("…a line thicker than either stroke: a delta against the designed line", () => same(sideRows(cells([{ dt: "9:21", line: 3 }], [1, 3, 0, 1]), "9:20"), ["right 1→3"]));
+  safe("…two cells across the edge, one without the line in the design: a delta", () => same(sideRows(cells([{ dt: "9:21", line: 1 }, { dt: "9:22", line: 1 }]), "9:20"), ["right 0→1"]));
+  safe("…beside a cell that is no node of the design: unverifiable, never a delta and never silent", () =>
+    [null, "5:5"].every((dt) => { const r = cells([{ dt, line: 1 }]); return same(sideRows(r, "9:20"), []) && same(sideUnknown(r, "9:20"), ["right"]); }));
+  safe("…also when this cell's own width is right and the line is all the unknown neighbour's", () => { const r = cells([{ dt: "5:5", line: 3 }], [1, 0, 0, 1]); return same(sideRows(r, "9:20"), []) && same(sideUnknown(r, "9:20"), ["right"]); });
+  safe("…all the neighbour's, which the design draws without a stroke (so it has no border row of its own): a delta here", () => same(sideRows(cells([{ dt: "9:23", line: 3 }], [1, 0, 0, 1]), "9:20"), ["right 0→3"]));
+  safe("…all the neighbour's, which states its own strokes: that cell reports it, once", () => {
+    const r = compare(eC, measured([cellM("9:20", [1, 0, 0, 1], [[], [{ dt: "9:21", line: 3 }], [], []]), cellM("9:21", [1, 0, 0, 3], [[], [], [], [{ dt: "9:20", line: 3 }]])]));
+    return same(sideRows(r, "9:20"), []) && same(sideRows(r, "9:21"), ["left 1→3"]);
+  });
+  // the cell across reports the line only when it judges it: side by side, at rest, on a border of its own
+  const beside = (over: Partial<VerifySpec>, m: MeasuredNode | null): string[] => sideRows(compare({ frame: {}, nodes: [{ nodeId: "9:20", name: "A", type: "FRAME", borderWidths: [1, 1, 0, 1] }, { nodeId: "9:21", name: "B", type: "FRAME", ...over }] },
+    measured([cellM("9:20", [1, 1, 0, 1], [[], [{ dt: "9:21", line: 3 }], [], []]), ...(m ? [m] : [])])), "9:20");
+  const across: Edges = [[], [], [], [{ dt: "9:20", line: 3 }]];
+  safe("…the line is wrong and the cell across does not judge it (not measured, drawn hovered, a uniform border, a ring): a delta here", () =>
+    same(beside({ borderWidths: [0, 0, 0, 1] }, cellM("9:21", [0, 0, 0, 3], across)), [])
+    && [beside({ borderWidths: [0, 0, 0, 1] }, null), beside({ borderWidths: [0, 0, 0, 1], drawnState: "hover" }, cellM("9:21", [0, 0, 0, 3], across)), beside({ borderWidth: 1 }, cellM("9:21", [1, 1, 1, 3])),
+      beside({ borderWidths: [0, 0, 0, 1] }, cellM("9:21", [0, 0, 0, 1], across, { strokeFrom: "box-shadow", strokeAlign: "inside" }))].every((r) => same(r, ["right 1→3"])));
+  safe("…a neighbour that draws the shared stroke as its own inset ring: nothing is missing on the shared line, on either cell", () => {
+    const r = compare({ frame: {}, nodes: [{ nodeId: "9:20", name: "A", type: "FRAME", borderWidths: [1, 0, 0, 1] }, { nodeId: "9:21", name: "B", type: "FRAME", borderWidths: [0, 0, 0, 1] }] },
+      measured([cellM("9:20", [1, 0, 0, 1], [[], [{ dt: "9:21", line: 0 }], [], []]), cellM("9:21", [0, 0, 0, 1], [[], [], [], []], { strokeFrom: "box-shadow", strokeAlign: "inside" })]));
+    return same(sideRows(r, "9:20"), []) && same(sideRows(r, "9:21"), []);
+  });
+  safe("…this cell measured hovered, its neighbour at rest: the hovered line is a delta here", () => {
+    const a: VerifySpec = { nodeId: "9:20", name: "A", type: "FRAME", borderWidths: [1, 1, 0, 1], drawnState: "hover", drawnStateWhy: "State=Hover", drawnStateOwn: true };
+    const edges: Edges = [[], [{ dt: "9:21", line: 3 }], [], []];
+    return same(sideRows(compare({ frame: {}, nodes: [a, { nodeId: "9:21", name: "B", type: "FRAME", borderWidths: [0, 0, 0, 1] }] },
+      measured([{ ...cellM("9:20", [1, 1, 0, 1]), states: { hover: { styles: { ...sideStyles([1, 1, 0, 1]), sharedEdges: edges } } } }, cellM("9:21", [0, 0, 0, 1], [[], [], [], [{ dt: "9:20", line: 1 }]])])), "9:20"), ["right 1→3"]);
+  });
+  safe("…an edge that could not be worked out: unverifiable, right or wrong", () =>
+    [[1, 1, 0, 1], [1, 0, 0, 1]].every((bw) => { const r = cells([{ dt: null, line: null }], bw); return same(sideRows(r, "9:20"), []) && same(sideUnknown(r, "9:20"), ["right"]); }));
+  safe("…the part of an edge with no cell across: an extra line there is a delta, beside a neighbour that has it designed", () =>
+    same(sideRows(cells([{ dt: "9:21", line: 1 }, { dt: null, line: 1, outer: true }]), "9:20"), ["right 0→1"]) && same(sideRows(cells([{ dt: null, line: 0, outer: true }], [1, 0, 0, 1]), "9:20"), []));
+  const left = (bw: number[], line: number, dt: string | null = "5:5"): string[] => sideRows(compare(eC, measured([cellM("9:20", bw, [[], [], [], [{ dt, line }]])])), "9:20");
+  safe("…a designed left line drawn by the cell on its left → no delta; drawn by neither → a delta", () => same(left([1, 0, 0, 0], 1), []) && same(left([1, 0, 0, 0], 0), ["left 1→0"]));
+  safe("…a designed line the cell across removes (`border-style: hidden`): a delta, though this cell's own width is right", () => same(left([1, 0, 0, 1], 0), ["left 1→0"]) && same(left([1, 0, 0, 1], 0, "9:22"), ["left 1→0"]));
+  safe("…a designed line the unknown neighbour draws thicker: a delta", () => same(left([1, 0, 0, 1], 3), ["left 1→3"]));
+  safe("…a ring ignores sharedEdges (it is the cell's own)", () => sideRows(compare(eC, measured([cellM("9:20", [1, 1, 1, 1], [[], [{ dt: "9:21", line: 1 }], [], []], { strokeFrom: "box-shadow", strokeAlign: "inside" })])), "9:20").includes("right 0→1"));
+  safe("…a malformed sharedEdges is ignored; a real one is a known key", () => cells([{ dt: "9:21", line: -1 }]).deltas.some((d) => d.field === "border-width (right)") && cells([{ dt: "9:21", line: 1 }]).probe.unknownKeys.length === 0);
+  safe("…a hovered cell that shares nothing any more (its state's own empty sharedEdges) never borrows the resting neighbour", () => {
+    const hover: VerifySpec = { nodeId: "9:20", name: "Cell", type: "FRAME", borderWidths: [1, 0, 0, 1], drawnState: "hover", drawnStateWhy: "State=Hover", drawnStateOwn: true };
+    const at = (edges: Edges): string[] => sideRows(compare({ frame: {}, nodes: [hover, { nodeId: "9:21", name: "Next", type: "FRAME", borderWidths: [1, 0, 0, 1] }] }, measured([{ ...cellM("9:20", [1, 1, 0, 1], [[], [{ dt: "9:21", line: 1 }], [], []]), states: { hover: { styles: { ...sideStyles([1, 1, 0, 1]), sharedEdges: edges } } } }])), "9:20");
+    return same(at([[], [], [], []]), ["right 0→1"]) && same(at([[], [{ dt: "9:21", line: 1 }], [], []]), []);
+  });
+
   // strokesInLayout: a hug box whose stroke the build draws as a ring (no layout space) measures 2×weight smaller
   const eL = expect1([{ type: "FRAME", id: "9:14", name: "Chip", box: { w: 82, h: 32 }, widthMode: "hug", fills: [{ type: "solid", color: "#ffffff" }], strokesInLayout: true, strokes: { colors: ["#e6e6e6"], weight: 1, align: "inside" } }]);
   safe("strokesInLayout is carried onto the spec", () => spec(eL, "9:14")?.strokesInLayout === true);

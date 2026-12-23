@@ -4622,6 +4622,9 @@ var idSuffix = (id) => {
   return i === -1 ? null : id.slice(i + 1);
 };
 var PAINT_TYPES = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "POLYGON", "LINE"]);
+function isSharedEdges(x) {
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true)));
+}
 
 // design-to-code/verify-expect.ts
 var firstSolid = (fills) => (fills || []).find((f) => !!f && f.type === "solid" && f.visible !== false);
@@ -5545,6 +5548,8 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   // a TEXT's computed text-transform; who paints a transparent element (optional keys)
   "textTransform",
   "paintedBy",
+  // who shares each edge of a collapsed table's cell (an optional key)
+  "sharedEdges",
   // free text, never read for a judgement — tolerated on either level
   "note",
   "notes"
@@ -6184,6 +6189,7 @@ function compareCtx(expectation, measured, opts) {
     hiddenSet,
     legacy: legacy2,
     specs,
+    specById: new Map(specs.map((s) => [String(s.nodeId), s])),
     frameOf,
     byId,
     duplicateNodeIds,
@@ -6470,6 +6476,37 @@ function checkProperties(cx, n) {
   }
 }
 var matchedByOf = (n) => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matchedBy || void 0 : void 0);
+function sharedLine(cx, n, i, want, have, tol) {
+  const across = isSharedEdges(n.got.sharedEdges) ? n.got.sharedEdges[i] ?? [] : [];
+  if (!across.length) return null;
+  const ownRight = Math.abs(drawnStroke(want, false).want - have) <= tol;
+  const stylesOf = (other) => {
+    const m = other ? cx.byId.get(String(other.nodeId)) : void 0;
+    return m ? m.styles || m : void 0;
+  };
+  const reports = (other) => {
+    const s = other?.borderWidths && other.drawnState === void 0 && n.measuredIn === "rest" ? stylesOf(other) : void 0;
+    return !!s && !isRing(s) && Array.isArray(s.borderWidths) && isSharedEdges(s.sharedEdges);
+  };
+  let unknown = false;
+  for (const { dt, line, outer } of across) {
+    if (line === null) {
+      unknown = true;
+      continue;
+    }
+    const other = dt === null ? void 0 : cx.specById.get(dt);
+    const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
+    const designed = drawnStroke(Math.max(want, theirs), false).want;
+    if (Math.abs(designed - line) <= tol) continue;
+    if (ownRight && line >= have && reports(other)) continue;
+    if (!other && !outer && want === 0) {
+      unknown = true;
+      continue;
+    }
+    return { want: designed, got: line };
+  }
+  return unknown ? "unknown" : "ok";
+}
 var COMPARE = {
   /** one value against one (the stroke and radius as CSS draws them, a background through its painter) */
   field: ({ cx, n, p, s }, want0, { v, four }) => {
@@ -6550,7 +6587,24 @@ var COMPARE = {
       cx.fieldsChecked++;
       const { want, note } = drawnStroke(ws[i] ?? 0, ring), h = four[i] ?? 0;
       const d = Math.abs(want - h);
-      if (d > (s.tol ?? 0)) cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...note ? { note } : {} });
+      const shared = ring ? null : sharedLine(cx, n, i, ws[i] ?? 0, h, s.tol ?? 0);
+      if (shared === "ok" || shared === null && d <= (s.tol ?? 0)) return;
+      if (shared === "unknown") {
+        cx.unverifiable.push({
+          nodeId: spec.nodeId,
+          name: spec.name,
+          field: `${s.label} (${side})`,
+          expected: want,
+          why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, or the table is not a plain one): check it by eye"
+        });
+        return;
+      }
+      if (shared) {
+        const off = Number(Math.abs(shared.want - shared.got).toFixed(3));
+        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: "the one line a collapsed table shows on this edge of the cell" });
+        return;
+      }
+      cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...note ? { note } : {} });
     });
   },
   /** padding, side by side (a side the design cannot show is skipped) */
@@ -6598,6 +6652,11 @@ var COMPARE = {
     cx.fieldsChecked++;
     if (ids.includes(got.id) || other === void 0) {
       cx.assetsVerified++;
+      return;
+    }
+    if (got.turned === true) {
+      cx.fieldsChecked--;
+      unverified(`draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
       return;
     }
     cx.assetsWrong++;

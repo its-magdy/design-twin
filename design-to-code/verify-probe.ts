@@ -59,7 +59,7 @@ import { renderedFamilies } from "./probe-fonts.ts";
 import { collectCandidates, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
-import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, specText } from "./probe-match.ts";
+import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, specText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
 import { STYLE_KEYS, normFamily } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
@@ -740,20 +740,21 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     matches.forEach((x, i) => { const c = claimed[i]; if (c) x.m = c; });
     const item = (spec: VerifySpec, m: Match): MeasureItem =>
       ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: spec.placeholder === true, sharesWith: m.sharesWith ?? null,
-      ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}) });
+      ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: true } : {}) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec: VerifySpec): Rect => { const f = frameOf(spec); return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h }; };
     const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...(o.tags && o.tags.document ? { canvas: true } : {}) });
 
     // measure, one evaluate per frame (x/y/textBox are relative to that frame's root)
     const nodes = new Map<string, MeasuredNode>();
+    const found = matches.flatMap(({ m }) => (isMatch(m) ? [m] : []));
     const byFrame = new Map<string, Array<{ spec: VerifySpec; m: Match }>>();
     for (const { spec, m } of matches) if (isMatch(m)) { const k = spec.frameId ?? ""; byFrame.set(k, [...(byFrame.get(k) || []), { spec, m }]); }
     for (const group of byFrame.values()) {
       const first = group[0];
       if (!first) continue;
       const raw = await page.evaluate(measureElements, measureIn(first.spec, group.map(({ spec, m }) => item(spec, m))));
-      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (r) nodes.set(spec.nodeId, shapeNode(spec, m, r, STYLE_KEYS)); });
+      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS); if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
     const stateNotes = new Set<string>();
@@ -802,6 +803,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
         if (r) {
           // nulls stay (with their reasons): a value the probe could not read in the state is not the resting one
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
+          if (shaped.styles) nameEdges(shaped.styles, found);
           node.states = { [state]: { styles: shaped.styles || {}, ...(shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {}) } };
         }
       } catch (e) {

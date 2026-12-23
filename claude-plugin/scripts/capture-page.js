@@ -1165,6 +1165,61 @@ function measureElements(input) {
     return first ? { owner: first, mixed } : null;
   };
   const SHAPES2 = "path, rect, circle, ellipse, polygon, polyline, line, use, text";
+  const grids = /* @__PURE__ */ new Map();
+  const gridOf = (table) => {
+    const show = (e) => getComputedStyle(e).getPropertyValue("display").trim();
+    const span = (e, name, most) => {
+      const n = parseInt(e.getAttribute(name) ?? "", 10);
+      return Number.isFinite(n) && n >= 0 ? Math.min(n, most) : 1;
+    };
+    const generated = (e) => ["::before", "::after"].some((p) => {
+      const s = getComputedStyle(e, p), v = (k) => s.getPropertyValue(k).trim(), c = v("content");
+      return c !== "" && c !== "none" && c !== "normal" && v("display") !== "none" && !/^(absolute|fixed)$/.test(v("position"));
+    });
+    const parts = (e, allowed) => {
+      const kids = Array.from(e.children).filter((c) => show(c) !== "none" && !/^(absolute|fixed)$/.test(getComputedStyle(c).getPropertyValue("position").trim()));
+      return generated(e) || kids.some((c) => !allowed.test(show(c))) ? null : kids;
+    };
+    if (!/^(inline-)?table$/.test(show(table))) return null;
+    const top = parts(table, /^table-(caption|column|column-group|row|row-group|header-group|footer-group)$/);
+    if (!top) return null;
+    const groups = [];
+    let head = false, foot = false;
+    for (const g of top) {
+      const d = show(g);
+      if (/^table-(caption|column|column-group)$/.test(d)) continue;
+      const rows = d === "table-row" ? [g] : parts(g, /^table-row$/);
+      if (!rows || rows.some((r) => getComputedStyle(r).getPropertyValue("visibility").trim() === "collapse")) return null;
+      const rank = d === "table-header-group" && !head ? 0 : d === "table-footer-group" && !foot ? 2 : 1;
+      if (rank === 0) head = true;
+      if (rank === 2) foot = true;
+      const last = groups[groups.length - 1];
+      if (d === "table-row" && last && last.rank === 3) last.rows.push(g);
+      else groups.push({ rank: d === "table-row" ? 3 : rank, rows });
+    }
+    const grid = { rows: [], spans: /* @__PURE__ */ new Map() };
+    for (const g of [...groups.filter((x) => x.rank === 0), ...groups.filter((x) => x.rank === 1 || x.rank === 3), ...groups.filter((x) => x.rank === 2)]) {
+      const first = grid.rows.length, end = first + g.rows.length;
+      for (let r = first; r < end; r++) grid.rows[r] = [];
+      for (const [k, tr] of g.rows.entries()) {
+        const row = first + k, cells = parts(tr, /^table-cell$/);
+        if (!cells) return null;
+        let col = 0;
+        for (const c of cells) {
+          while (grid.rows[row]?.[col]) col++;
+          const cols = Math.max(1, span(c, "colspan", 1e3)), rs = span(c, "rowspan", 65534), rows = rs === 0 ? end - row : Math.min(rs, end - row);
+          for (let y = row; y < row + rows; y++) for (let x = col; x < col + cols; x++) {
+            const slots = grid.rows[y];
+            if (!slots || slots[x]) return null;
+            slots[x] = c;
+          }
+          grid.spans.set(c, { row, col, rows, cols });
+          col += cols;
+        }
+      }
+    }
+    return grid;
+  };
   return input.items.map((item) => {
     const styles = {};
     const unmeasured = {};
@@ -1349,8 +1404,88 @@ function measureElements(input) {
       if (mask && mask !== "none") return { v: null, why: "a mask-drawn icon with a transparent background", source: "background" };
       return { v: null, why: shapes.length ? "no SVG shape has a fill" : "no SVG shape, no background: nothing paints this node", source: "css" };
     };
+    const sharedEdges = () => {
+      if (tag !== "td" && tag !== "th") return null;
+      const NAMES = ["top", "right", "bottom", "left"], none = [[], [], [], []];
+      const table = el.closest("table");
+      if (!table) return none;
+      const ts = getComputedStyle(table);
+      if (ts.getPropertyValue("border-collapse").trim() !== "collapse" || cs.getPropertyValue("display").trim() !== "table-cell") return none;
+      const known = grids.get(table), grid = known === void 0 ? gridOf(table) : known;
+      grids.set(table, grid);
+      const at2 = grid?.spans.get(el);
+      if (!grid || !at2 || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb") return NAMES.map(() => [{ dt: null, line: null }]);
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl";
+      const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
+      const border = (c, side) => {
+        const s = getComputedStyle(c), v = (k) => s.getPropertyValue(`border-${side}-${k}`).trim();
+        return { style: v("style"), width: px(v("width")) ?? 0, clear: transparentColour(rgba(v("color"))) };
+      };
+      const drawn = (first, second) => {
+        if (first.style === "hidden" || second.style === "hidden") return 0;
+        const by = first.width - second.width || STYLES.indexOf(first.style) - STYLES.indexOf(second.style), won = by >= 0 ? first : second;
+        return won.clear ? 0 : won.width;
+      };
+      const range = (from, n) => Array.from({ length: n }, (_, k) => from + k);
+      const across = [
+        range(at2.col, at2.cols).map((c) => grid.rows[at2.row - 1]?.[c]),
+        range(at2.row, at2.rows).map((r) => grid.rows[r]?.[ltr ? at2.col + at2.cols : at2.col - 1]),
+        range(at2.col, at2.cols).map((c) => grid.rows[at2.row + at2.rows]?.[c]),
+        range(at2.row, at2.rows).map((r) => grid.rows[r]?.[ltr ? at2.col - 1 : at2.col + at2.cols])
+      ];
+      return across.map((slots, i) => {
+        const cells = [...new Set(slots)];
+        if (cells.every((c) => c === void 0)) return [];
+        const own2 = border(el, NAMES[i] ?? ""), ownFirst = i === 2 || i === (ltr ? 1 : 3);
+        return cells.map((c) => {
+          if (c === void 0) return { dt: null, line: own2.style === "hidden" || own2.clear ? 0 : own2.width, outer: true };
+          const theirs = border(c, NAMES[(i + 2) % 4] ?? "");
+          return { dt: c.getAttribute("data-dt-node"), line: ownFirst ? drawn(own2, theirs) : drawn(theirs, own2) };
+        });
+      });
+    };
+    const turned = (e) => {
+      const mul = (a, b) => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => [0, 1, 2].reduce((s, k) => s + (a[r * 3 + k] ?? 0) * (b[k * 3 + c] ?? 0), 0)));
+      const own2 = (s) => {
+        let m = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        const rot = s.getPropertyValue("rotate").trim(), ang = /(-?[\d.]+(?:e-?\d+)?)deg/.exec(rot);
+        if (ang) {
+          const axis = rot.replace(ang[0], "").trim(), w = Number(ang[1]) * Math.PI / 180;
+          let [x = 0, y = 0, z = 1] = axis === "x" ? [1, 0, 0] : axis === "y" ? [0, 1, 0] : axis === "" || axis === "z" ? [0, 0, 1] : axis.split(/\s+/).map(Number);
+          const len = Math.hypot(x, y, z) || 1, c = Math.cos(w), n = Math.sin(w), k = 1 - c;
+          x /= len;
+          y /= len;
+          z /= len;
+          m = [c + x * x * k, x * y * k - z * n, x * z * k + y * n, y * x * k + z * n, c + y * y * k, y * z * k - x * n, z * x * k - y * n, z * y * k + x * n, c + z * z * k];
+        }
+        const sc = s.getPropertyValue("scale").trim();
+        if (sc && sc !== "none") {
+          const [a = 1, b = a, c = 1] = sc.split(/\s+/).map((v) => v.endsWith("%") ? parseFloat(v) / 100 : Number(v));
+          m = mul(m, [a, 0, 0, 0, b, 0, 0, 0, c]);
+        }
+        const tf = /^matrix(3d)?\((.*)\)$/.exec(s.getPropertyValue("transform").trim());
+        if (tf) {
+          const v = (tf[2] ?? "").split(",").map(Number), g = (n) => v[n] ?? 0;
+          m = mul(m, tf[1] ? [g(0), g(4), g(8), g(1), g(5), g(9), g(2), g(6), g(10)] : [g(0), g(2), 0, g(1), g(3), 0, 0, 0, 1]);
+        }
+        return m;
+      };
+      let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      for (let p = e; p; p = dt.parent(p)) {
+        const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
+        if (p !== e && /^(inline|contents|table-column|table-column-group)$/.test(display)) continue;
+        if (p !== e && s.getPropertyValue("transform-style").trim() !== "preserve-3d") all = all.map((v, i) => i > 5 ? 0 : v);
+        all = mul(own2(s), all);
+      }
+      const [xx = 1, xy2 = 0, , yx = 0, yy = 1] = all;
+      const size2 = Math.max(Math.abs(xx), Math.abs(xy2), Math.abs(yx), Math.abs(yy));
+      return size2 > 1e-6 && (xx < -size2 * 1e-3 || yy < -size2 * 1e-3 || Math.abs(xy2) > size2 * 1e-3 || Math.abs(yx) > size2 * 1e-3);
+    };
     const assetOf = () => {
-      const of = (e) => e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "" } : { from: "img", src: e.currentSrc || e.src || "" };
+      const of = (e) => {
+        const t = turned(e) ? { turned: true } : {};
+        return e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "", ...t } : { from: "img", src: e.currentSrc || e.src || "", ...t };
+      };
       if (tag === "img" || tag === "svg") return of(el);
       const inner = Array.from(el.querySelectorAll("img, svg")).filter((e) => !e.parentElement?.closest("svg"));
       const only = inner[0];
@@ -1429,6 +1564,10 @@ function measureElements(input) {
         case "borderWidths": {
           const st = drawnStroke();
           put2(k, st ? st.sides ?? [st.width, st.width, st.width, st.width] : sides2((s) => `border-${s}-width`), "");
+          if (item.sidesSpec) {
+            const edges = sharedEdges();
+            if (edges !== null) styles.sharedEdges = st ? [[], [], [], []] : edges;
+          }
           putStroke();
           break;
         }
