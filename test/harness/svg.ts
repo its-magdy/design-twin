@@ -124,6 +124,7 @@ export const cases: Case[] = [{
     refuse("copies nothing draws", doc("<defs>" + nest(9, use) + "</defs>"), "once every reference is followed");
     refuse("a long chain, each doubling the last", doc(Array.from({ length: 1500 }, (_, i) => '<g id="c' + i + '">' + (i ? use("c" + (i - 1)).repeat(2) : "<path/>") + "</g>").join("")), TOO_MANY);
     ok("[SVG-EXPAND] very many links on one element are read at once", (() => { const t = Date.now(); svgProblem(doc("<use " + Array.from({ length: 9000 }, (_, i) => "x" + i + ':href="#a' + i + '"').join(" ") + "/>")); return Date.now() - t < 300; })());
+    ok("[SVG-EXPAND] very many open rules are read at once", (() => { const t = Date.now(); svgProblem("<svg><style>" + "a{".repeat(120000) + "</style></svg>"); return Date.now() - t < 500; })());
     const under = doc('<g id="g">' + "<path/>".repeat(99) + "</g>" + use("g").repeat(48));
     take("4,949 elements after expansion", under);
     refuse("5,151 elements after expansion", under.replace("</svg>", use("g").repeat(2) + "</svg>"), TOO_MANY);
@@ -159,6 +160,23 @@ export const cases: Case[] = [{
     take("a rule that needs two classes is not the rule of an element with one", '<svg viewBox="0 0 20 20"><style>.tile.decorated,rect.tile#t,g.tile{fill:url(#p)}</style><defs><pattern id="p"><rect class="tile"/></pattern></defs><rect class="tile decorated"/></svg>');
     take("a rule for shapes of a group is not one for the pattern's own", '<svg><style>.swatch rect,.swatch>rect,.swatch g + rect{fill:url(#p)}</style><defs><pattern id="p"><rect/></pattern></defs><g class="swatch"><g/><rect/></g></svg>');
     refuse("…and is, under such a group", '<svg><style>.swatch .b > rect{fill:url(#p)}</style><g class="swatch"><g class="b"><pattern id="p"><rect/></pattern></g></g></svg>', CYCLE);
+    // A class's solid fill stops the pattern its group gives, only where the rule surely applies; a reference is read wherever it could.
+    const tiled = (css: string, attrs: string, style = "<style>"): string => doc(style + css + '</style><g fill="url(#p)"><defs><pattern id="p"><rect ' + attrs + '/></pattern></defs><rect width="9"/></g>');
+    take("a class's solid fill on a pattern's shape, in a group filled with it", tiled("/* Icon */ .ink{fill:#fff}", 'class="ink"'));
+    take("…by tag, under an ancestor, beside a font", tiled('@charset "utf-8";@font-face{font-family:x}pattern rect, .c{fill:none !important;stroke:red}', "", '<style type="text/css">'));
+    const loose: Array<[string, string]> = [
+      ["a rule for one medium", tiled("@media print{.i{fill:#fff}}", 'class="i"')], ["a sheet for one medium", tiled(".i{fill:#fff}", 'class="i"', '<style media="print">')],
+      ["a rule after a stray brace", tiled("} .i{fill:#fff}", 'class="i"')], ["…after an open bracket", tiled(".z{x:(} .i{fill:#fff}", 'class="i"')],
+      ["a pseudo-class", tiled(".i:hover{fill:#fff}", 'class="i"')], ["a rule that says inherit", tiled(".i{fill:#fff}.j{fill:inherit}", 'class="i j"')],
+      ["a value that is no paint", tiled(".i{fill:bogus}", 'class="i"')], ["a comment inside a name", tiled(".i/**/nk{fill:#fff}", 'class="ink"')],
+      ["an open bracket in `style`", tiled("", 'style="x:(;fill:#fff"')], ["`FILL` for `fill`", tiled("", 'FILL="#fff"')], ["a no-break space in a fill", tiled("", 'fill="\u00a0#fff"')],
+    ];
+    for (const [what, svg] of loose) refuse(what + " does not stop the group's pattern", svg, CYCLE);
+    const named = (css: string, attrs: string): string => doc("<style>" + css + '</style><pattern id="p"><rect ' + attrs + "/></pattern>");
+    refuse("a comment between two classes", named(".a/**/.b{fill:url(#p)}", 'class="a b"'), CYCLE);
+    refuse("a rule after `<!--`", named("<![CDATA[<!--.a{fill:url(#p)}-->]]>", 'class="a"'), CYCLE);
+    refuse("a rule after `-->`", named("<![CDATA[--> .a{fill:url(#p)}]]>", 'class="a"'), CYCLE);
+    refuse("a class with a no-break space", named(".a\u00a0b{fill:url(#p)}", 'class="a\u00a0b"'), CYCLE);
     take("one paint given by two rules is one paint", doc("<style>.tile{fill:url(#p);clip-path:url(#p)}.active{fill:url(#p)}</style>" + '<pattern id="p">' + "<rect/>".repeat(40) + "</pattern>" + '<rect class="tile active"/>'.repeat(500)));
     take("definitions in a prefixed `<s:defs>`", doc('<s:defs><g id="g">' + "<path/>".repeat(3000) + "</g></s:defs>" + use("g")));
     refuse("…and is of one with both", '<svg><style>rect.tile.decorated:hover{fill:url(#p)}</style><pattern id="p"><rect class="decorated x tile"/></pattern></svg>', CYCLE);

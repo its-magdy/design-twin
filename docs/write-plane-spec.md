@@ -228,7 +228,7 @@ screens.
     elements counted as written and again with every `<use>` expanded, at most 50,000 with every pattern, mask, clip and
     marker followed too (`bridge/src/svg-expand.ts`: a graph walk, nothing is expanded), no reference cycle, no script, event handler,
     `<foreignObject>`, `<image>` (a picture is an image paint), animation, DOCTYPE or entity, processing instruction
-    other than the leading `<?xml …?>`, link or `url()` to anything but an `#id` in the drawing (entities decoded first),
+    other than the leading `<?xml …?>`, link or `url()` to anything but an `#id` of the same document (entities decoded first; an id nothing has is taken),
     CSS `@import`, image function or escape, `xml:base`. The plugin never runs it: Figma's importer parses it. Its one `color` recolours every solid
     fill and stroke of its vectors (each keeping its opacity; a text the markup holds keeps its own, its font being the
     import's), bound to a colour variable by `tokens.color`; `box` (or a `fill` sizing)

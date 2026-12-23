@@ -11,7 +11,7 @@
 // Pure and dependency-free: the plugin bundle imports it (tree-spec.ts's node check, the plugin's tree.ts), so it must
 // type-check under figma-plugin/tsconfig.json (ES2019 lib, no Node types) and use no `??` or `?.`.
 
-import { expansionProblem, type SvgElement } from "./svg-expand.ts";
+import { expansionProblem, type SvgElement, type SvgSheet } from "./svg-expand.ts";
 
 /** The longest markup one SVG node takes: an icon is a few hundred characters, an illustration a few tens of thousands. */
 export const MAX_SVG_CHARS = 256 * 1024;
@@ -95,6 +95,11 @@ function attrProblem(name: string, value: string): string | null {
   return cssProblem(value) || linkProblem(value);
 }
 
+/** Whether a `<style>` surely applies to the drawing, its namespace aside: CSS, for every medium. */
+function plainSheet(e: SvgElement | undefined): boolean {
+  return e !== undefined && e.name === "style" && e.attrs.every(([k, v]) => k === "xmlns" || k === "id" || (k === "type" && (v === "text/css" || v === "")));
+}
+
 const isSpace = (c: string): boolean => c === " " || c === "\t" || c === "\n" || c === "\r";
 const NAME = /^[A-Za-z_][\w:.-]*/;
 
@@ -125,7 +130,8 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
   let sawRoot = false;
   const els: SvgElement[] = [];
   const parents: number[] = []; // the open elements, by index in `els`
-  const sheets: string[] = []; // each <style>'s text
+  const sheets: SvgSheet[] = [];
+  let foreign = false; // some element is given another namespace than SVG's
   let style: string | null = null; // a <style> element's text so far, while inside one
   let textFrom = i;
   for (;;) {
@@ -170,7 +176,7 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
       if (style !== null) { // (a <style> holds no element, so this closes it)
         const c = cssProblem(style) || linkProblem(style);
         if (c !== null) return bad("holds " + c);
-        sheets.push(style);
+        sheets.push({ css: style, plain: plainSheet(els[els.length - 1]) }); // (the last element read: a <style> holds none)
         style = null;
       }
       i = textFrom = end + 1;
@@ -220,6 +226,7 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
       seen[attr] = true;
       const value = decodeEntities(raw);
       attrs.push([attr, value]);
+      if (attr === "xmlns" && value !== "http://www.w3.org/2000/svg") foreign = true;
       const p = entityProblem(raw) || attrProblem(attr, value);
       if (p !== null) return bad("holds " + p + " on `<" + name + ">`");
       if (!sawRoot) Object.defineProperty(root, attr, { value, enumerable: true, writable: true, configurable: true });
@@ -236,7 +243,7 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
   }
   if (!sawRoot) return bad("does not start with an `<svg>` element (optionally after `<?xml …?>` and comments)");
   if (open.length) return bad("has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)");
-  const expanded = expansionProblem(els, sheets, MAX_SVG_ELEMENTS);
+  const expanded = expansionProblem(els, foreign ? sheets.map(({ css }) => ({ css, plain: false })) : sheets, MAX_SVG_ELEMENTS);
   if (expanded !== null) return bad(expanded);
   return { root };
 }

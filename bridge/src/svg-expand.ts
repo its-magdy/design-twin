@@ -6,12 +6,15 @@
 // (a walk with its own stack, not recursion), so the check is linear in the markup however much that would draw. A node
 // that needs itself is a cycle: refused.
 //
-// Where the markup is ambiguous it counts high: an id given twice is its biggest holder, a CSS rule applies to every
+// Where the markup is ambiguous it counts high. A reference is read from anything that could give one; a paint stops the
+// parent's only where it surely applies (`sure`: a well-formed sheet, a plain selector, a value that is a paint). So an id given twice is its biggest holder, a CSS rule applies to every
 // element with the names it asks for, on it and above it (a pseudo-class, an attribute or a sibling is not read), `inherit` and `var()` take the parent's references. Gradients and filters
 // draw no elements, so naming one costs nothing.
 //
 // Pure, and in the plugin bundle: ES2019, no `??` or `?.` (see svg-spec.ts).
 
+/** One `<style>`: its text, and whether it surely applies (no `media`, another `type`, or namespace of its own). */
+export interface SvgSheet { css: string; plain: boolean }
 /** One element as read: its name as written, its parent's index (-1 for the root), its decoded attributes. */
 export interface SvgElement { name: string; parent: number; attrs: Array<[string, string]> }
 
@@ -86,36 +89,76 @@ const PASSES = /\b(?:inherit|unset|revert|revert-layer)\b|var\s*\(/i;
 /** A paint that certainly is one, so the parent's is not inherited (an unreadable value is ignored: the parent's shows). */
 const PAINT = /^(?:none|currentcolor|transparent|black|white|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|url\(\s*(?:"#[^"]+"|'#[^']+'|#[^"'()\s]+)\s*\))$/i;
 
-function declare(h: Holder, prop: string, value: string): void {
+/** `sure`: the declaration is read as it stands, so a paint it gives stops the parent's. */
+function declare(h: Holder, prop: string, value: string, sure: boolean): void {
   const slot = slotOf(prop);
   if (PASSES.test(value)) h.pass |= prop === "all" ? ALL_SLOTS : 1 << slot;
-  else if ((slot === FILL || slot === STROKE) && PAINT.test(value.trim())) h.set |= 1 << slot;
+  else if (sure && (slot === FILL || slot === STROKE) && ASCII.test(value) && PAINT.test(value.replace(/!\s*important\s*$/i, "").trim())) h.set |= 1 << slot;
   if (/url/i.test(value)) for (const id of urlIds(value)) h.refs.push({ slot, id });
 }
 
+/** CSS white space only (`\s` holds more: a no-break space is part of a name). */
+const CSS_SPACE = /[ \t\r\n\f]+/;
+const ASCII = /^[\x00-\x7f]*$/;
+const balanced = (s: string): boolean => {
+  let depth = 0;
+  for (let k = 0; k < s.length; k++) {
+    const c = s.charAt(k);
+    if (c === "(") depth++;
+    else if (c === ")") { if (--depth < 0) return false; } else if (c === "[" || c === "]") return false;
+  }
+  return depth === 0;
+};
+
 /** CSS text read as declarations: `open` at each `{` with what precedes it, `close` at each `}`, `decl` for each
- *  `name: value`. Comments are dropped; a string or a `url(…)` is kept whole. */
-function readCss(css: string, on: { open: (prelude: string) => void; close: () => void; decl: (prop: string, value: string) => void }): void {
+ *  `name: value`. Comments are dropped; a string or a `url(…)` is kept whole. `sure` is false where a comment splits the
+ *  text. True when the whole text is well formed (else a strict reader may drop a part this one reads): `inline` for a
+ *  `style` attribute. */
+function readCss(css: string, inline: boolean, on: { open: (prelude: string, sure: boolean) => void; close: () => void; decl: (prop: string, value: string, sure: boolean) => void }): boolean {
+  let formed = true;
+  let sure = true;
+  let depth = 0;
   const re = /\/\*[^]*?(?:\*\/|$)|"[^"\n]*(?:["\n]|$)|'[^'\n]*(?:['\n]|$)|url\(\s*[^"')\s][^)]*\)?|[{};]/gi;
   let buf = "";
   let from = 0;
   const flush = (): void => {
     const colon = buf.indexOf(":");
-    if (colon > 0) on.decl(buf.slice(0, colon).trim().toLowerCase(), buf.slice(colon + 1));
+    if (!balanced(buf)) formed = false;
+    if (colon > 0) on.decl(buf.slice(0, colon).trim().toLowerCase(), buf.slice(colon + 1), sure && ASCII.test(buf));
     buf = "";
+    sure = true;
   };
   let m: RegExpExecArray | null;
   while ((m = re.exec(css)) !== null) {
     const t = m[0];
     buf += css.slice(from, m.index);
     from = m.index + t.length;
-    if (t === "{") { on.open(buf); buf = ""; }
-    else if (t === "}") { flush(); on.close(); }
-    else if (t === ";") flush();
-    else buf += t.startsWith("/*") ? " " : t;
+    if (t === "{") {
+      if (inline || !balanced(buf)) formed = false;
+      on.open(buf, sure);
+      buf = "";
+      sure = true;
+      depth++;
+    } else if (t === "}") {
+      if (--depth < 0) formed = false;
+      flush();
+      on.close();
+    } else if (t === ";") {
+      if (!inline && depth <= 0 && !/^\s*@charset/i.test(buf)) formed = false;
+      flush();
+    } else if (t.startsWith("/*")) {
+      if (sure && /^[ \t\r\n\f]*$/.test(buf)) buf = ""; // (blank so far: dropped, so it is read once)
+      else sure = false; // (it ends a name: `.a/**/.b` is one compound, `.i/**/nk` none)
+    } else {
+      const last = t.charAt(t.length - 1);
+      if (/^url/i.test(t) ? last !== ")" : t.length < 2 || last !== t.charAt(0)) formed = false;
+      buf += t;
+    }
   }
   buf += css.slice(from);
+  if (!inline && (depth !== 0 || buf.trim() !== "")) formed = false;
   flush();
+  return formed;
 }
 
 /** The most selector-to-element tests done to match compound selectors exactly; past it, a rule counts for every element
@@ -128,7 +171,9 @@ const MAX_ANCESTOR_TESTS = 500000;
 
 /** What a selector asks for: names of the element (its tag, `.class`es and `#id`, or `*`), and of ancestors, each list on
  *  one of them. */
-interface Selector { names: string[]; above: string[][] }
+interface Selector { names: string[]; above: string[][]; exact: boolean }
+/** A selector read whole: one plain compound, or one below another. */
+const EXACT = /^(?:(?:[a-z]+|[a-z]*(?:[.#]-?[A-Za-z_][\w-]*)+)[ \t\r\n\f]+)?(?:[a-z]+|[a-z]*(?:[.#]-?[A-Za-z_][\w-]*)+)$/;
 function namesIn(compound: string): string[] {
   const own = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace(/^\*/, ""); // (a `*` can only come first)
   const names: string[] = own.match(/[.#][^.#]+/g) || [];
@@ -138,9 +183,12 @@ function namesIn(compound: string): string[] {
 }
 function selectorsOf(prelude: string): Selector[] {
   const out: Selector[] = [];
-  if (/[()[\]&@%"']/.test(prelude)) return [{ names: ["*"], above: [] }];
-  for (const sel of prelude.split(",")) {
-    const parts = sel.trim().split(/([\s>+~]+)/); // compound, combinator, compound, …
+  if (/[()[\]&@%"']/.test(prelude)) return [{ names: ["*"], above: [], exact: false }];
+  const list = prelude.split(",").map((s) => s.replace(/^[ \t\r\n\f]+/, "").split(CSS_SPACE).filter((p) => p !== "").join(" "));
+  const exact = list.every((s) => s.length < 1000 && EXACT.test(s)); // (one that cannot be read drops the whole rule)
+  for (const sel of list) {
+    // `<!--` and `-->` are nothing in a sheet. Compound, combinator, compound, …
+    const parts = sel.replace(/<!--|-->/g, " ").trim().split(/([ >+~]+)/);
     const names = namesIn(parts[parts.length - 1] || "");
     const above: string[][] = [];
     for (let k = 0; k + 2 < parts.length; k += 2) {
@@ -148,7 +196,7 @@ function selectorsOf(prelude: string): Selector[] {
       const of = namesIn(parts[k] || "");
       if (of.length) above.push(of);
     }
-    out.push({ names: names.length ? names : ["*"], above });
+    out.push({ names: names.length ? names : ["*"], above, exact });
   }
   return out;
 }
@@ -156,9 +204,8 @@ function selectorsOf(prelude: string): Selector[] {
 /**
  * What is wrong with what the elements draw once their references are followed, or null: a reference cycle, more than
  * `maxDrawn` elements after `<use>` expansion, or more than MAX_SVG_REFERENCED with everything else that is referenced.
- * `sheets` is the text of each `<style>`.
  */
-export function expansionProblem(els: readonly SvgElement[], sheets: readonly string[], maxDrawn: number): string | null {
+export function expansionProblem(els: readonly SvgElement[], sheets: readonly SvgSheet[], maxDrawn: number): string | null {
   const n = els.length;
   const locals = els.map((e) => localOf(e.name));
   const kids: number[][] = els.map(() => []);
@@ -169,30 +216,42 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
   let sheetVertices = 0;
 
   // The style sheets: each block's declarations, and by each selector (`keys`), the blocks.
-  const keys = new Map<string, { names: string[]; above: string[][]; blocks: number[]; pass: number }>();
-  const readSheet = (css: string): void => {
+  const keys = new Map<string, { names: string[]; above: string[][]; blocks: number[]; pass: number; set: number }>();
+  const readSheet = ({ css, plain }: SvgSheet): void => {
     const top = holders.length;
     holders.push(holder());
     const open: number[] = [];
     const made: Array<[number, string]> = [[top, "*"]];
-    readCss(css, {
-      open: (prelude) => { open.push(holders.length); made.push([holders.length, prelude]); holders.push(holder()); },
+    const unsure = new Set<number>([top]);
+    const formed = readCss(css, false, {
+      open: (prelude, sure) => {
+        // A rule in another (or in `@media`), and one that holds another, may not apply. A namespace changes them all.
+        if (!sure || open.length) unsure.add(holders.length);
+        if (open.length) unsure.add(open[open.length - 1] || 0); // (those above it were marked when it opened)
+        if (/^\s*@(?!media|supports|font-face|(?:-webkit-)?keyframes)/i.test(prelude)) plain = false;
+        open.push(holders.length);
+        made.push([holders.length, prelude]);
+        holders.push(holder());
+      },
       close: () => { open.pop(); },
-      decl: (prop, value) => {
+      decl: (prop, value, sure) => {
         const h = holders[open.length ? open[open.length - 1] || 0 : top];
-        if (h) declare(h, prop, value);
+        if (h) declare(h, prop, value, sure);
         if (prop === "d") sheetVertices = Math.max(sheetVertices, vertices(prop, value));
       },
     });
     for (const [b, prelude] of made) {
       const h = holders[b];
-      if (!h || (!h.refs.length && !h.pass)) continue;
-      selectorsOf(prelude).forEach(({ names, above }) => {
+      if (!h) continue;
+      const set = plain && formed && !unsure.has(b) ? h.set : 0;
+      if (!h.refs.length && !h.pass && !set) continue;
+      selectorsOf(prelude).forEach(({ names, above, exact }) => {
         const k = names.join(" ") + "|" + above.map((a) => a.join(" ")).join("|");
-        const e = keys.get(k) || { names, above, blocks: [], pass: 0 };
+        const e = keys.get(k) || { names, above, blocks: [], pass: 0, set: 0 };
         if (e.blocks[e.blocks.length - 1] === b) return;
         e.blocks.push(b);
         e.pass |= h.pass;
+        if (exact) e.set |= set;
         keys.set(k, e);
       });
     }
@@ -200,20 +259,22 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
   for (const css of sheets) readSheet(css);
 
   // The elements: ids, links, declarations (an attribute is one, `style` holds several).
+  let odd = false; // a class or id some readers do not take as one: no rule surely applies
   const shapeText: Array<Array<[string, string]>> = els.map(() => []);
   for (let i = 0; i < n; i++) {
     const e = els[i], h = holders[i], links = hrefs[i], shape = shapeText[i];
     if (!e || !h || !links || !shape) continue;
     const up = kids[e.parent];
     if (up) up.push(i);
-    const decl = (prop: string, value: string): void => {
+    const decl = (prop: string, value: string, sure: boolean): void => {
       if (prop === "d" || prop === "points") shape.push([prop, value]);
-      else declare(h, prop, value);
+      else declare(h, prop, value, sure);
     };
     for (const [written, value] of e.attrs) {
       const name = written.toLowerCase();
       if (name === "id" || name === "xml:id") {
         const id = value.trim();
+        if (written !== "id" || id !== value) odd = true;
         const list = ids.get(id);
         if (!list) ids.set(id, [i]); else if (list[list.length - 1] !== i) list.push(i);
       } else if (localOf(name) === "href") {
@@ -221,8 +282,11 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
         const target = value.trim().slice(1);
         if (locals[i] === "use" && !target.trim()) return "holds a `<" + e.name + ">` of the whole drawing (`#`), which draws itself without end (point it at the id of an element that does not hold it)";
         for (const id of idsOf(target)) links.add(id);
-      } else if (name === "style") readCss(value, { open: () => {}, close: () => {}, decl });
-      else if (name !== "class") decl(name, value);
+      } else if (name === "style") {
+        const before = h.set;
+        if (!readCss(value, true, { open: () => {}, close: () => {}, decl }) || written !== name) h.set = before;
+      } else if (name !== "class") decl(name, value, written === name);
+      else if (written !== name || !ASCII.test(value)) odd = true;
     }
   }
   for (const h of holders) if (h.refs.some((r) => r.slot === MID)) marked = true;
@@ -238,16 +302,16 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
   }
 
   // The names each element answers to in the sheets.
-  const matches: Array<Array<{ node: number; pass: number }>> = els.map(() => []);
+  const matches: Array<Array<{ node: number; pass: number; set: number }>> = els.map(() => []);
   const keyBase = holders.length * STRIDE;
   const keyBlocks: number[][] = [];
   if (keys.size) {
-    interface Rule { node: number; pass: number; names: string[]; above: string[][] }
+    interface Rule { node: number; pass: number; set: number; names: string[]; above: string[][] }
     const rulesBy = new Map<string, Rule[]>(); // by the first name each needs
     keys.forEach((k) => {
       const first = k.names[0] || "*";
       const list = rulesBy.get(first) || [];
-      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names, above: k.above });
+      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, set: odd ? 0 : k.set, names: k.names, above: k.above });
       rulesBy.set(first, list);
       keyBlocks.push(k.blocks);
     });
@@ -255,8 +319,8 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
       const names = new Set<string>(["*", locals[i] || ""]);
       for (const [written, value] of e.attrs) {
         const name = written.toLowerCase();
-        if (name === "class") for (const c of value.split(/\s+/)) names.add("." + c);
-        else if (name === "id" || name === "xml:id") names.add("#" + value.trim());
+        if (name === "class") for (const c of value.split(CSS_SPACE)) names.add("." + c);
+        else if (name === "id" || name === "xml:id") names.add("#" + value).add("#" + value.trim());
       }
       return names;
     });
@@ -268,12 +332,13 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
       // For each compound asked of an ancestor: which elements have one that matches (a parent comes before its children).
       const under = new Map<string, Uint8Array>();
       let left = MAX_ANCESTOR_TESTS;
+      let guessed = false;
       const hasAbove = (i: number, compound: string[]): boolean => {
         const k = compound.join(" ");
         let has = under.get(k);
         if (!has) {
           left -= n * compound.length;
-          if (left < 0) return true;
+          if (left < 0) { guessed = true; return true; }
           has = new Uint8Array(n);
           for (let j = 1; j < n; j++) {
             const p = (els[j] || { parent: 0 }).parent;
@@ -287,6 +352,7 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
       namesOf.forEach((names, i) => names.forEach((name) => {
         for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x)) && r.above.every((a) => hasAbove(i, a))) (matches[i] || []).push(r);
       }));
+      if (guessed) for (const list of matches) for (let k = 0; k < list.length; k++) { const r = list[k]; if (r) list[k] = { node: r.node, pass: r.pass, set: 0 }; }
     } else {
       // Too many to tell apart: one node per first name, holding every block of its rules.
       const merged = new Map<string, Rule>();
@@ -295,7 +361,7 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
         const blocks = new Set<number>();
         let pass = 0;
         for (const r of list) { pass |= r.pass; for (const b of blocksOf[(r.node - keyBase) / STRIDE] || []) blocks.add(b); }
-        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name], above: [] });
+        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, set: 0, names: [name], above: [] });
         keyBlocks.push(Array.from(blocks));
       });
       namesOf.forEach((names, i) => names.forEach((name) => { const r = merged.get(name); if (r) (matches[i] || []).push(r); }));
@@ -337,11 +403,11 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
     if (slot) {
       const out = refNodes(h, slot);
       if (i >= n || !h) return out; // a CSS block
-      let pass = h.pass;
-      for (const k of matches[i] || []) { out.push(k.node + slot); pass |= k.pass; }
+      let pass = h.pass, set = h.set;
+      for (const k of matches[i] || []) { out.push(k.node + slot); pass |= k.pass; set |= k.set; }
       const parent = (els[i] || { parent: -1 }).parent;
       const bit = 1 << slot;
-      if (parent >= 0 && (pass & bit || (slot <= OTHER && !(h.set & bit)))) out.push(parent * STRIDE + slot);
+      if (parent >= 0 && (pass & bit || (slot <= OTHER && !(set & bit)))) out.push(parent * STRIDE + slot);
       return out;
     }
     const out = (kids[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + CLIP, node + MASK, node + OWN);
