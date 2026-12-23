@@ -973,6 +973,10 @@ console.log("asset identity (real render):");
     inlined: inlineIcon + photo(`data:image/png;base64,${png(10, 20, 30).toString("base64")}`),
     swapped: icon.replace("ICONFILE", "chevron-Qq1.svg") + photo("/static/other-Pp2.png"),
     rewritten: icon.replace("ICONFILE", "svgo-Rr3.svg") + '<div data-dt-node="70:3" style="width:40px;height:40px;background:url(/static/img_h1-Zz9.png)"></div>',
+    // the right files, turned: an <img> by its own class, a photo by its wrapper; an inline <svg>; and turned back upright
+    turned: icon.replace("ICONFILE", "arrow-B4dH4sH.svg").replace("display:block", "display:block;transform:rotate(180deg)") + `<div style="scale:-1 1">${photo("/static/img_h1-Zz9.png")}</div>`,
+    turnedInline: inlineIcon.replace("display:block", "display:block;rotate:180deg") + photo("/static/img_h1-Zz9.png"),
+    upright: `<div style="rotate:180deg">${icon.replace("ICONFILE", "arrow-B4dH4sH.svg").replace("display:block", "display:block;transform:rotate(180deg)")}</div>` + `<div style="transform:translateY(2px) scale(1.5)">${photo("/static/img_h1-Zz9.png")}</div>`,
     // one URL, content-negotiated: the browser's image request gets another photo, any other request the exported one
     negotiated: icon.replace("ICONFILE", "arrow-B4dH4sH.svg") + photo("/static/negotiated.png"),
   };
@@ -1011,14 +1015,18 @@ console.log("asset identity (real render):");
   const wrong = (r: Record<string, unknown>): unknown[] => (Array.isArray(r.deltas) ? r.deltas.filter((d) => isJsonObject(d) && d.field === "asset identity") : []);
   const unverified = (r: Record<string, unknown>): unknown[] => (Array.isArray(r.unverifiable) ? r.unverifiable.filter((d) => isJsonObject(d) && d.field === "asset identity") : []);
   const eq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-  const reports = Object.fromEntries(await Promise.all(["renamed", "inlined", "swapped", "rewritten", "negotiated"].map(async (v) => [v, await judge(v)] as const)));
-  const { renamed = {}, inlined = {}, swapped = {}, rewritten = {}, negotiated = {} } = reports;
+  const reports = Object.fromEntries(await Promise.all(["renamed", "inlined", "swapped", "rewritten", "negotiated", "turned", "turnedInline", "upright"].map(async (v) => [v, await judge(v)] as const)));
+  const { renamed = {}, inlined = {}, swapped = {}, rewritten = {}, negotiated = {}, turned = {}, turnedInline = {}, upright = {} } = reports;
   for (const [v, r] of Object.entries(reports)) console.log(`  ${v}: verdict ${String(r.verdict)} · ${JSON.stringify(assetOf(r))}`);
   check("a bundler-renamed copy of the exported icon and an image fill's source: both verified, nothing against them", eq(assetOf(renamed), { verified: 2, wrong: 0, unverified: 0 }) && wrong(renamed).length === 0);
   check("an inline, recoloured <svg> without Figma's defs and a data: URL: both verified", eq(assetOf(inlined), { verified: 2, wrong: 0, unverified: 0 }) && wrong(inlined).length === 0);
   check("the export's other files drawn instead (one icon from another screen's assets/): two HIGH deltas naming both files, verdict fail",
     eq(assetOf(swapped), { verified: 0, wrong: 2, unverified: 0 }) && swapped.verdict === "fail"
     && wrong(swapped).some((d) => isJsonObject(d) && d.severity === "high" && d.expected === "assets/arrow.svg" && d.actual === "assets/chevron.svg"));
+  const byEye = (r: Record<string, unknown>): number => unverified(r).filter((u) => isJsonObject(u) && /draws the right file.*by eye/.test(String(u.why))).length;
+  check("the right files turned by CSS (an <img>, a photo in a mirrored wrapper, an inline <svg>): unverified, to check by eye, never a wrong icon",
+    eq(assetOf(turned), { verified: 0, wrong: 0, unverified: 2 }) && byEye(turned) === 2 && wrong(turned).length === 0 && eq(assetOf(turnedInline), { verified: 1, wrong: 0, unverified: 1 }) && byEye(turnedInline) === 1 && wrong(turnedInline).length === 0);
+  check("the right files turned twice back to upright, or only moved and scaled: still verified", eq(assetOf(upright), { verified: 2, wrong: 0, unverified: 0 }));
   check("an SVGO-rewritten icon and a CSS background: unverified with reasons, no delta, verdict not fail", eq(assetOf(rewritten), { verified: 0, wrong: 0, unverified: 2 }) && wrong(rewritten).length === 0
     && rewritten.verdict !== "fail" && unverified(rewritten).some((u) => isJsonObject(u) && /CSS background/.test(String(u.why))) && unverified(rewritten).some((u) => isJsonObject(u) && /matches no exported file/.test(String(u.why))));
   check(`a content-negotiated image is judged by the bytes Chromium painted, not a separate request's: the other photo it drew is wrong (${JSON.stringify(assetOf(negotiated))})`,

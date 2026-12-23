@@ -86,7 +86,11 @@ console.log("the comparison:");
   const turned = run({ assetIdentity: { from: "img", src: "/b.png", id: "b:other", turned: true } });
   check("another exported file turned by CSS: unverified naming it, never a delta, not counted as checked", fields(turned).length === 0 && un(turned).length === 1 && /draws assets\/x\.png .*rotation or flip/.test(un(turned)[0]?.why ?? "")
     && turned.coverage.assetIdentity?.unverified === 1 && turned.coverage.assetIdentity.wrong === 0 && turned.coverage.fieldsChecked === other.coverage.fieldsChecked - 1);
-  check("the expected file turned by CSS stays verified", run({ assetIdentity: { from: "img", src: "/a.png", id: "b:right", turned: true } }).coverage.assetIdentity?.verified === 1);
+  for (const from of ["img", "svg"]) {
+    const r = run({ assetIdentity: { from, ...(from === "img" ? { src: "/a.png" } : {}), id: "b:right", turned: true } });
+    check(`the expected file turned by CSS (${from}): unverified, to check by eye — not verified, not a wrong icon, not counted as checked`, fields(r).length === 0 && un(r).length === 1 && /^draws the right file.*rotation or flip.*by eye/.test(un(r)[0]?.why ?? "")
+      && JSON.stringify(r.coverage.assetIdentity) === JSON.stringify({ verified: 0, wrong: 0, unverified: 1 }) && r.coverage.fieldsChecked === right.coverage.fieldsChecked - 1);
+  }
   const unknown = run({ assetIdentity: { from: "img", src: "/c.webp", id: "b:elsewhere" } });
   check("content the export does not hold: unverified, never a delta", fields(unknown).length === 0 && un(unknown).length === 1 && unknown.coverage.assetIdentity?.unverified === 1);
   const css = run({ assetIdentity: { from: "css", why: "a CSS background" } });

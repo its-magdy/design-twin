@@ -20,6 +20,8 @@ list of merged PRs.
     that is not in the design, it is listed as unverifiable.
   - An icon drawn from another exported file but turned by a CSS rotation or flip (a down arrow used as the up arrow) is
     listed as unverifiable, to check by eye, instead of a wrong icon.
+- The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
+  pointing down). It is listed as unverifiable, to check by eye.
 
 ## [0.3.1] - 2026-12-22
 

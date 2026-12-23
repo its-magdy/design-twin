@@ -5742,7 +5742,7 @@ var LIMITS = [
   "A <table> with border-spacing (border-collapse: separate) also puts that spacing between its edge and the outer rows \u2014 above the first and below the last (CSS 2.1 \xA717.6.1): a container-height delta of twice the spacing is the table model, not a layout bug.",
   "A rotation applied with the CSS `rotate` property reads `transform: none` (Tailwind v4 `rotate-180`) \u2014 read `rotate` too before calling a rotation missing.",
   "An icon drawn by an <img> (or <canvas>, <object>) has no readable fill: the SVG inside is a separate document, so its fill is listed under `unverifiable` \u2014 compare the asset file instead.",
-  "Asset identity is by content: a rendered file that matches the node's exported asset is verified and one that matches ANOTHER exported asset is a delta. Anything else is listed under `unverifiable`, never passed and never failed: a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched. An SVG's colour is not part of its identity.",
+  "Asset identity is by content: a rendered file that matches the node's exported asset is verified and one that matches ANOTHER exported asset is a delta. Anything else is listed under `unverifiable`, never passed and never failed: a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched, and an exported file (the right one too) turned by a CSS rotation or flip must be looked at. An SVG's colour is not part of its identity.",
   'Numbers are read as px: a number or a px string ("20px"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; so is a value CSS cannot produce (a negative gap, padding or size).',
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it.",
@@ -6645,18 +6645,18 @@ var COMPARE = {
       return;
     }
     const other = cx.expectation.assetIds?.[got.id];
-    if (!ids.includes(got.id) && other === void 0) {
+    const right = ids.includes(got.id);
+    if (!right && other === void 0) {
       unverified(`the rendered content${src} matches no exported file \u2014 re-encoded, optimised or from elsewhere: check it by eye`);
       return;
     }
-    cx.fieldsChecked++;
-    if (ids.includes(got.id) || other === void 0) {
-      cx.assetsVerified++;
+    if (got.turned === true) {
+      unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, and the exported file already has the design's own rotation: check by eye that it points the right way` : `draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
       return;
     }
-    if (got.turned === true) {
-      cx.fieldsChecked--;
-      unverified(`draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
+    cx.fieldsChecked++;
+    if (right || other === void 0) {
+      cx.assetsVerified++;
       return;
     }
     cx.assetsWrong++;
