@@ -220,7 +220,7 @@ export const cases: Case[] = [{
     ok(`[FORCED] interactions on a nested instance (${x.text})`, FORCED.test(x.why) && x.text.includes("Main component 'Card'") && x.dry === 3);
   },
 }, {
-  name: "a component this session made: deleted (or swapped away) while instances use it, it waits; with its instances, or unused, it does not",
+  name: "a component this session made, deleted or swapped away: it always waits, as a patch of it does, and counts the instances that stay",
   async run() {
     const w = await world();
     const component = async (name: string): Promise<FakeNode> => {
@@ -229,62 +229,69 @@ export const cases: Case[] = [{
       if (!c) throw new Error("no component: " + String(r.error));
       return c;
     };
+    const byId = (i: string): FakeNode => { const n = w.made.find((m) => m.id === i); if (!n) throw new Error("no node " + i); return n; };
     const used = await component("Used");
     w.instances(used, 2);
     const x = await both(w, [{ op: "delete", nodeId: id(used) }]);
     ok(`[FORCED-DELETE] two instances stay: it waits, naming the component and the 2 (${x.text})`, x.r.ok && FORCED.test(x.why) && x.text.includes("'Used'") && /2 layers follow/.test(x.text) && x.dry === 2);
 
     const unused = await both(w, [{ op: "delete", nodeId: id(await component("Unused")) }]);
-    ok(`[FORCED-DELETE] nothing uses it: no card (${unused.why})`, unused.r.ok && !unused.up && unused.dry === undefined);
+    ok(`[FORCED-DELETE] nothing uses it: it waits too, so an instance placed meanwhile is never missed (${unused.text})`, unused.r.ok && FORCED.test(unused.why) && /nothing uses it yet/.test(unused.text) && unused.dry === 0);
 
-    // The instance goes in the same batch (its own delete): nothing is left following.
+    // Its instance goes in the same batch: not counted as one that stays.
     const pair = await component("Pair");
     const holder = await ownInside(w, w.n.plain);
-    const holderNode = w.made.find((m) => m.id === holder);
     const inst = await write(w, [{ op: "createTree", tree: { name: "Uses pair", children: [{ component: id(pair) }] } }]);
-    if (holderNode) w.put(holderNode, w.made.find((m) => m.id === inst.applied[0]?.id) as FakeNode);
+    w.put(byId(holder), byId(String(inst.applied[0]?.id)));
     const together = await both(w, [{ op: "delete", nodeId: id(pair) }, { op: "delete", nodeId: holder }]);
-    ok(`[FORCED-DELETE] deleted with its only instance: no card (${JSON.stringify(together)})`, inst.ok && together.r.ok && !together.up && together.dry === undefined);
+    ok(`[FORCED-DELETE] deleted with its only instance: it waits, no layer counted (${together.text})`, together.r.ok && FORCED.test(together.why) && together.dry === 0);
 
-    // An instance made of it after the batch was found to need no review: by an op of the batch, or by the designer.
-    const late = await component("Late");
-    const own = await both(w, [{ op: "createTree", tree: { name: "Uses late", children: [{ component: id(late) }] } }, { op: "delete", nodeId: id(late) }]);
-    ok(`[FORCED-DELETE] the batch itself makes an instance of it: refused, put back, never deleted unseen (${String(own.r.error)})`,
-      !own.r.ok && !own.up && /'Late' now/.test(String(own.r.error)) && own.r.applied.length === 0 && late.removed !== true && !w.alive().some((n) => n.name === "Uses late"));
-    const raced = await component("Raced");
-    const text = await write(w, [{ op: "createTree", tree: { name: "T", children: [{ text: "Hi", handle: "t" }] } }]);
-    const real = raced.getInstancesAsync as () => Promise<unknown[]>;
-    let asks = 0;
-    raced.getInstancesAsync = async () => { const found = await real(); if (asks++ === 0) w.instances(raced, 1); return found; };
-    const race = await write(w, [{ op: "setText", nodeId: text.applied[0]?.handles?.t ?? "?", text: "Bye" }, { op: "delete", nodeId: id(raced) }]);
-    raced.getInstancesAsync = real;
-    ok(`[FORCED-DELETE] the designer places one while it runs: refused, the text put back (${String(race.error)})`, !race.ok && /'Raced' now/.test(String(race.error)) && (race.restored ?? []).length === 1 && raced.removed !== true);
-    const again = await both(w, [{ op: "delete", nodeId: id(raced) }]);
-    ok(`[FORCED-DELETE] …sent again on its own, it waits (${again.text})`, again.r.ok && FORCED.test(again.why) && /1 layer follows/.test(again.text));
-
-    // Two components go: one is placed while the other's instances are read, right before the deletes.
-    const first = await component("First"), second = await component("Second");
-    const readFirst = first.getInstancesAsync as () => Promise<unknown[]>, readSecond = second.getInstancesAsync as () => Promise<unknown[]>;
-    let reads = 0;
-    first.getInstancesAsync = async () => { await new Promise((r) => setTimeout(r, 0)); return readFirst(); };
-    second.getInstancesAsync = async () => { if (++reads === 2) w.instances(first, 1); return readSecond(); };
-    const two = await write(w, [{ op: "delete", nodeId: id(first) }, { op: "delete", nodeId: id(second) }]);
-    ok(`[FORCED-DELETE] placed while another delete is checked: refused, neither goes (${String(two.error)})`, reads === 2 && !two.ok && /'First' now/.test(String(two.error)) && two.applied.length === 0 && first.removed !== true && second.removed !== true);
-
-    // Its instances cannot be read: taken as used.
     const unread = await component("Unread");
     unread.getInstancesAsync = async () => { throw new Error("in Figma: not now"); };
     const u = await both(w, [{ op: "delete", nodeId: id(unread) }]);
     ok(`[FORCED-DELETE] its instances cannot be read: it waits (${u.why})`, FORCED.test(u.why) && u.dry === 0);
 
+    // A set this session made: named once, for all its variants.
+    const made = await write(w, [{ op: "createTree", tree: { type: "COMPONENT_SET", name: "Pill", variant: { children: [{ name: "Dot" }] }, columns: ["State"], rows: [["Off"], ["On"]] } }]);
+    const set = byId(String(made.applied[0]?.id));
+    for (const v of set.children ?? []) w.instances(v, 1);
+    const st = await both(w, [{ op: "delete", nodeId: id(set) }]);
+    ok(`[FORCED-DELETE] a set: named once, every variant's instances counted (${st.text})`, st.r.ok && FORCED.test(st.why) && st.text.includes("Main component 'Pill': deletes 'Pill'") && /2 layers follow/.test(st.text) && st.dry === 2);
+
+    // Moved while a batch that needed no review runs: a component into the frame it deletes, or that frame into a component.
+    const text = await write(w, [{ op: "createTree", tree: { name: "T", children: [{ text: "Hi", handle: "t" }] } }]);
+    const label = byId(text.applied[0]?.handles?.t ?? "?");
+    const moves: Array<[string, (frame: FakeNode) => Promise<() => void>]> = [
+      ["a component put into the frame it deletes", async (frame) => { const c = await component("Slipped"); return () => { w.put(frame, c); }; }],
+      ["the frame it deletes put into a main component", (frame) => Promise.resolve(() => { w.put(w.n.card, frame); })],
+    ];
+    for (const [what, prepare] of moves) {
+      const frame = byId(await ownInside(w, w.n.plain));
+      const slip = await prepare(frame);
+      const load = w.figma.loadFontAsync as (f: unknown) => Promise<void>;
+      let once = false;
+      w.figma.loadFontAsync = async (f: unknown) => { await load(f); if (!once) { once = true; slip(); } };
+      const from = cards(w).length;
+      const r = await write(w, [{ op: "setText", nodeId: id(label), text: "Bye" }, { op: "delete", nodeId: id(frame) }]);
+      w.figma.loadFontAsync = load;
+      ok(`[FORCED-DELETE] ${what} while the batch runs: refused, the text put back, nothing deleted (${String(r.error)})`,
+        once && !r.ok && /would now change the main component/.test(String(r.error)) && (r.restored ?? []).length === 1 && label.characters === "Hi" && frame.removed !== true && cards(w).length === from);
+    }
+
     // Inside the frame a swap replaces.
     const inside = await component("Inside");
     w.instances(inside, 2);
     const frame = await ownInside(w, w.n.plain);
-    w.put(w.made.find((m) => m.id === frame) as FakeNode, inside);
+    w.put(byId(frame), inside);
     w.make("createComponent", "Swatch");
     const s = await both(w, [{ op: "replaceWithInstance", nodeId: frame, component: "Swatch" }]);
     ok(`[FORCED-DELETE] a swap that takes one with it: it waits (${s.text})`, FORCED.test(s.why) && s.text.includes("'Inside'") && /2 layers follow/.test(s.text) && s.dry === 2);
+    // Two swaps: one makes an instance of the component the other takes away.
+    const taken = await component("Taken");
+    const one = await ownInside(w, w.n.plain), two = await ownInside(w, w.n.plain);
+    w.put(byId(two), taken);
+    const swaps = await both(w, [{ op: "replaceWithInstance", nodeId: one, component: id(taken) }, { op: "replaceWithInstance", nodeId: two, component: "Swatch" }]);
+    ok(`[FORCED-DELETE] a swap takes away the component another swap of the batch uses: it waits, and the dry run says so (${swaps.text})`, FORCED.test(swaps.why) && swaps.text.includes("'Taken'") && swaps.dry === 0);
   },
 }, {
   name: "a keyed re-send that changes nothing in a main component does not wait; a failed read of the layer does",

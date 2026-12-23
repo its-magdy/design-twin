@@ -34,7 +34,7 @@ import { boundOpacityAgain, errMsg } from "./util";
 import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { nodeById } from "./node-lookup";
 import { changesBefore } from "./patch";
-import { componentHolding, layerNodesDeletedWith, layersDeletedWith, movedComponents, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
+import { componentHolding, layerNodesDeletedWith, layersDeletedWith, mainsAmong, movedComponents, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 
 /** A setVariable whose variable, modes and values resolved. */
 export interface VariableTarget {
@@ -765,36 +765,20 @@ export async function followersOfMany(sources: readonly FollowedSource[], warn: 
   return out;
 }
 
-/** The main components the removal of `node` takes away from instances that stay: one this session made (no other may
- *  go, structure.ts) that an instance outside the batch's `deletes` still uses, a set standing for its variants. A source
- *  edit: those instances lose their main component. One whose instances cannot be read counts as used. `follows`: the
- *  instances that stay. */
-export async function orphanedMains(node: BaseNode, deletes: Iterable<DeleteTarget>, moves: ReadonlyMap<number, MoveTarget>, warn: (m: string) => void): Promise<{ mains: Array<ComponentNode | ComponentSetNode>; follows: Set<string> }> {
-  const mains: Array<ComponentNode | ComponentSetNode> = [];
+/** The main components the removal of `node` takes away (this session's: no other may go, structure.ts), and the instances
+ *  of them that stay, outside the batch's `deletes`. Taking one is a source edit whatever the count, as a patch of one is. */
+export async function mainsTaken(node: BaseNode, deletes: Iterable<DeleteTarget>, moves: ReadonlyMap<number, MoveTarget>, warn: (m: string) => void): Promise<{ mains: Array<ComponentNode | ComponentSetNode>; follows: Set<string> }> {
+  const mains = mainsAmong(layerNodesDeletedWith(node, moves));
   const follows = new Set<string>();
-  const taken = layerNodesDeletedWith(node, moves);
-  const components = taken.filter((n): n is ComponentNode => n.type === "COMPONENT");
-  if (!components.length) return { mains, follows };
+  if (!mains.length) return { mains, follows };
   const gone = new Set<string>();
   for (const d of deletes) for (const id of layersDeletedWith(d.node, moves)) gone.add(id);
-  // Asked at once: no answer ages while another component's is read (writes.ts asks right before the deletes).
-  const answers = await Promise.all(components.map(async (c) => {
-    const found = new Set<string>();
-    let unread = false;
-    await instancesOf(c, (m) => { unread = true; warn(m); }, found);
-    return { c, found, unread };
-  }));
-  for (const { c, found, unread } of answers) {
-    let used = unread;
-    for (const id of found) {
-      // An instance inside another ("I<outermost>;…") goes with the outermost one.
-      const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;
-      if (top !== undefined && gone.has(top)) continue;
-      used = true;
-      follows.add(id);
-    }
-    const set = c.parent && c.parent.type === "COMPONENT_SET" && taken.indexOf(c.parent) >= 0 ? c.parent : c;
-    if (used && mains.indexOf(set) < 0) mains.push(set);
+  const found = new Set<string>();
+  for (const c of mains) await instancesOf(c, warn, found);
+  for (const id of found) {
+    // An instance inside another ("I<outermost>;…") goes with the outermost one.
+    const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;
+    if (top === undefined || !gone.has(top)) follows.add(id);
   }
   return { mains, follows };
 }
@@ -848,7 +832,7 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
       }
       // A move into, out of or within a main component, or a delete or a swap inside one, changes its instances
       // (structure.ts movedComponents, componentHolding): a source edit. Both components of a move count, each instance
-      // once. So is a delete or a swap that takes a main component whose instances stay (orphanedMains).
+      // once. So is a delete or a swap that takes a main component (mainsTaken).
       if (op.op === "move" || op.op === "delete" || op.op === "replaceWithInstance") {
         let nd: BaseNode | null = null, pd: BaseNode | null = null;
         try { nd = op.nodeId ? await nodeById(op.nodeId) : null; pd = op.op === "move" && op.parentId ? await nodeById(op.parentId) : null; } catch { nd = null; }
@@ -856,17 +840,17 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
         const mains = op.op === "move" ? (pd ? movedComponents({ node: nd, parent: pd }) : []) : [componentHolding(nd.parent)].filter((c): c is ComponentNode => c !== null);
         const keep = new Set<string>();
         for (const c of mains) await instancesOf(c, warn, keep);
-        let orphaned = 0;
+        let taken = 0;
         if (op.op !== "move") {
           const { deletes, moves } = await removals();
           const target = deletes.get(index);
           if (target) {
-            const o = await orphanedMains(target.node, deletes.values(), moves, warn);
-            orphaned = o.mains.length;
+            const o = await mainsTaken(target.node, deletes.values(), moves, warn);
+            taken = o.mains.length;
             for (const id of o.follows) keep.add(id);
           }
         }
-        if (!mains.length && !orphaned) continue;
+        if (!mains.length && !taken) continue;
         steps.push({ index, op: op.op, affects: { instances: keep.size } });
         continue;
       }

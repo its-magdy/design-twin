@@ -859,7 +859,7 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
   const review = settings.review;
   const wait = review ? (() => {
     // A source edit (WRITE_OPS `source`): a variable or style edit, any op the plugin counted followers for (a layer in a
-    // main component, a component re-sent in place or deleted while instances use it), a create table that changes a variable or style the file has (the
+    // main component, a component re-sent in place, deleted or swapped away), a create table that changes a variable or style the file has (the
     // plugin says which; with no answer from it, any table might).
     const sourceEdits = steps.filter((s, i) => {
       const o = ops[i];

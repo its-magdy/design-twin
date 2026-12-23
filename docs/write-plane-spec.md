@@ -425,7 +425,7 @@ screens.
       `setVariableMode` / `clearVariableMode`, a `setReactions`, a legacy `setFill` / `setText`, a `createFrame` /
       `createText` made inside one, a move into, out of or within one, a delete or a `replaceWithInstance` inside one, a
       keyed re-send whose earlier result sits in one now, a component re-sent in place; a delete or a swap that takes a
-      component this session made while instances outside the batch's deletes use it — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
+      component this session made — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
       has a value other than the one it holds: a change other layers follow; each op's answer is its row's `source` in
       `WRITE_OPS`, and an op whose layer cannot be read then waits), or it is a
       bulk change by rule (a `patchWhere` sets `bulkByRule`), or it deletes a layer this plugin session did not create
@@ -649,9 +649,9 @@ screens.
       patch of a layer in one is ("Main component 'Button': moves 'Icon' into 'Row' — 12 layers follow"). Put back, such
       a move returns the layer, but not overrides the instances had on it. A move between two main components counts
       both components' instances, each once; a delete of a layer inside a main component is a source edit too, and so is
-      a delete of a component this session made while instances the batch does not delete use it.
-      A batch that did not wait asks this again right before its deletes: an instance made meanwhile refuses it, and
-      the changes before are put back.
+      a delete of a component this session made, used or not. A batch that did not wait asks this again right before its
+      deletes: a layer moved meanwhile so that a delete would change a main component refuses it, and the changes before
+      are put back.
       A batch that did not wait (its deletes took only the session's layers when it resolved) is checked again right
       before the deletes: a layer of the designer's put inside a node about to go while the batch ran refuses it, and
       the batch is put back. A move's checks that no op can change (the node, a locked or instance parent, a set, a

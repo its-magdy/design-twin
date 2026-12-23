@@ -8,7 +8,7 @@
 import { WRITE_OPS, type WriteOp } from "../../bridge/src/commands.ts";
 import type { OpRead } from "../../bridge/src/review-card.ts";
 import { countLayers } from "../../bridge/src/review-policy.ts";
-import { followersOf, followersOfMany, mainComponentOf, orphanedMains, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
+import { followersOf, followersOfMany, mainComponentOf, mainsTaken, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
 import type { TreeTarget } from "./tree";
 import { Canvas, landing, pageHolding } from "./places";
 import { changedBy, mainsChangedBy } from "./keyed";
@@ -175,13 +175,14 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     /** `n` changes: a main component, or a layer in one (or in a set), is a source edit. Asked before the values it holds
      *  are read, so one that cannot be read never hides it. */
     const followMainOf = async (n: BaseNode): Promise<void> => { const c = mainComponentOf(n); await followMains(c ? [c] : []); };
-    /** `node` goes (a delete, or the layer a swap replaces): the main component it is in, and any it takes whose
-     *  instances stay. */
+    /** `node` goes (a delete, or the layer a swap replaces): the main component it is in, and any it takes. */
     const followRemoved = async (node: BaseNode): Promise<void> => {
       const holding = componentHolding(node.parent);
-      const o = await orphanedMains(node, t.deletes.values(), t.moves, warn);
-      if (o.mains.length) add(o.follows);
       await followMains(holding ? [holding] : []);
+      answered = false; // until what it takes is read too
+      const o = await mainsTaken(node, t.deletes.values(), t.moves, warn);
+      answered = true;
+      if (o.mains.length) add(o.follows);
       if (o.mains.length) read.component = [...(holding ? [holding] : []), ...o.mains].map((c) => c.name).join("' and '");
     };
     try {
@@ -367,7 +368,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             read.inside = taken.length - 1;
             const theirs = taken.filter((id) => !createdThisSession(id)).length;
             if (theirs) read.existing = theirs;
-            // Deleted from inside a main component, or a main component whose instances stay: a source edit, as a patch is.
+            // Deleted from inside a main component, or a main component itself: a source edit, as a patch of one is.
             await followRemoved(d.node);
           }
           break;

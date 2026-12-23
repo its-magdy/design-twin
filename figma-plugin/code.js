@@ -12641,6 +12641,13 @@
     }
     return null;
   }
+  function mainsAmong(layers) {
+    const all = layers.filter((n) => n.type === "COMPONENT" || n.type === "COMPONENT_SET");
+    return all.filter((n) => !n.parent || n.parent.type !== "COMPONENT_SET" || all.indexOf(n.parent) < 0);
+  }
+  function mainRemovedWith(node) {
+    return componentHolding(node.parent) || mainsAmong(layersTaken(node))[0] || null;
+  }
   function movedComponents(t) {
     const out = [];
     for (const c of [componentHolding(t.node.parent), componentHolding(t.parent)]) if (c && out.indexOf(c) < 0) out.push(c);
@@ -13639,33 +13646,17 @@
     if (vars.length) await variablesImpact(vars, sourceLookups(), /* @__PURE__ */ new Map(), warn, keeps);
     return out;
   }
-  async function orphanedMains(node, deletes, moves, warn) {
-    const mains = [];
+  async function mainsTaken(node, deletes, moves, warn) {
+    const mains = mainsAmong(layerNodesDeletedWith(node, moves));
     const follows = /* @__PURE__ */ new Set();
-    const taken = layerNodesDeletedWith(node, moves);
-    const components2 = taken.filter((n) => n.type === "COMPONENT");
-    if (!components2.length) return { mains, follows };
+    if (!mains.length) return { mains, follows };
     const gone = /* @__PURE__ */ new Set();
     for (const d of deletes) for (const id of layersDeletedWith(d.node, moves)) gone.add(id);
-    const answers = await Promise.all(components2.map(async (c) => {
-      const found = /* @__PURE__ */ new Set();
-      let unread = false;
-      await instancesOf(c, (m) => {
-        unread = true;
-        warn(m);
-      }, found);
-      return { c, found, unread };
-    }));
-    for (const { c, found, unread } of answers) {
-      let used = unread;
-      for (const id of found) {
-        const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;
-        if (top !== void 0 && gone.has(top)) continue;
-        used = true;
-        follows.add(id);
-      }
-      const set = c.parent && c.parent.type === "COMPONENT_SET" && taken.indexOf(c.parent) >= 0 ? c.parent : c;
-      if (used && mains.indexOf(set) < 0) mains.push(set);
+    const found = /* @__PURE__ */ new Set();
+    for (const c of mains) await instancesOf(c, warn, found);
+    for (const id of found) {
+      const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;
+      if (top === void 0 || !gone.has(top)) follows.add(id);
     }
     return { mains, follows };
   }
@@ -13722,17 +13713,17 @@
           const mains = op.op === "move" ? pd ? movedComponents({ node: nd, parent: pd }) : [] : [componentHolding(nd.parent)].filter((c) => c !== null);
           const keep2 = /* @__PURE__ */ new Set();
           for (const c of mains) await instancesOf(c, warn, keep2);
-          let orphaned = 0;
+          let taken = 0;
           if (op.op !== "move") {
             const { deletes, moves } = await removals();
             const target = deletes.get(index);
             if (target) {
-              const o = await orphanedMains(target.node, deletes.values(), moves, warn);
-              orphaned = o.mains.length;
+              const o = await mainsTaken(target.node, deletes.values(), moves, warn);
+              taken = o.mains.length;
               for (const id of o.follows) keep2.add(id);
             }
           }
-          if (!mains.length && !orphaned) continue;
+          if (!mains.length && !taken) continue;
           steps2.push({ index, op: op.op, affects: { instances: keep2.size } });
           continue;
         }
@@ -16093,9 +16084,11 @@
       };
       const followRemoved = async (node) => {
         const holding2 = componentHolding(node.parent);
-        const o = await orphanedMains(node, t.deletes.values(), t.moves, warn);
-        if (o.mains.length) add(o.follows);
         await followMains(holding2 ? [holding2] : []);
+        answered = false;
+        const o = await mainsTaken(node, t.deletes.values(), t.moves, warn);
+        answered = true;
+        if (o.mains.length) add(o.follows);
         if (o.mains.length) read.component = [...holding2 ? [holding2] : [], ...o.mains].map((c) => c.name).join("' and '");
       };
       try {
@@ -18197,19 +18190,6 @@
         return fail(i, op, e);
       }
     }
-    if (mode === "submit" && structure.deletes.size) {
-      const going = [...structure.deletes].filter(([, t]) => inDocument(t.node));
-      const targets = going.map(([, t]) => t);
-      const asked = await Promise.all(going.map(([, t]) => orphanedMains(t.node, targets, /* @__PURE__ */ new Map(), () => {
-      }).then((o) => ({ main: o.mains[0] || null }), (error) => ({ error }))));
-      for (const [k, [i, t]] of going.entries()) {
-        const op = list[i], a = asked[k];
-        if (!op || !a) continue;
-        if ("error" in a) return fail(i, op, a.error);
-        const main = a.main || (inDocument(t.node) ? componentHolding(t.node.parent) : null);
-        if (main) return fail(i, op, new Error("other layers follow the main component '" + main.name + "' now (an instance was made, or a layer moved into it, while the batch ran), so this needs the designer's review; no delete ran \u2014 send it again in a batch of its own (it will wait for their review)"));
-      }
-    }
     for (const [i, t] of structure.deletes) {
       const op = list[i];
       if (!op) continue;
@@ -18223,6 +18203,11 @@
       const at3 = firstDeleteIndex(structure.deletes);
       const op = at3 === void 0 ? void 0 : list[at3];
       if (at3 !== void 0 && op) return fail(at3, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
+    }
+    if (mode === "submit") for (const [i, t] of structure.deletes) {
+      const op = list[i];
+      const main = mainRemovedWith(t.node);
+      if (op && main) return fail(i, op, new Error("the delete would now change the main component '" + main.name + "' (a layer was moved while the batch ran), so it needs the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
     }
     const firstDelete = [...structure.deletes.keys()][0];
     const firstDeleteOp = firstDelete === void 0 ? void 0 : list[firstDelete];

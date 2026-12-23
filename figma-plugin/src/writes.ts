@@ -22,11 +22,11 @@ import { countPropertySteps, fileChanged, orphanWarnings, propertyUndoSteps, rem
 import { applyPatch, changesBefore, keepText, resolvePatchOps, type PatchTarget } from "./patch";
 import { markCreated } from "./session";
 import { resolveRuleOps, type RuleTarget, type ShownRule } from "./rules";
-import { applyStyle, applyVariable, orphanedMains, resolveSourceOps, type StyleTarget, type VariableTarget } from "./sources";
+import { applyStyle, applyVariable, resolveSourceOps, type StyleTarget, type VariableTarget } from "./sources";
 import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps } from "./creates";
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
-import { applyDelete, applyMove, checkDelete, componentHolding, checkDeleteLimit, existingDeleteCount, idsDeletedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
+import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
@@ -824,23 +824,6 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (!op || !t.update) continue;
     try { orphans.set(i, await orphanWarnings(removalsOf(t.update))); } catch (e) { return fail(i, op, e); }
   }
-  // A batch that did not wait for the designer removed nothing other layers follow when it resolved (review-reads.ts). Asked
-  // again now: an instance made of a component about to go (by an op of this batch, or by the designer while it ran), or a
-  // layer about to go put into a main component, is a source edit nobody reviewed.
-  // All are asked at once, and judged together once every answer is in: nothing awaits from here to the last removal, so no
-  // answer ages while another is read. (Figma lists a component's instances only asynchronously: one read is the least.)
-  if (mode === "submit" && structure.deletes.size) {
-    const going = [...structure.deletes].filter(([, t]) => inDocument(t.node));
-    const targets = going.map(([, t]) => t);
-    const asked = await Promise.all(going.map(([, t]) => orphanedMains(t.node, targets, new Map(), () => { /* counts as used */ }).then((o) => ({ main: o.mains[0] || null }), (error: unknown) => ({ error }))));
-    for (const [k, [i, t]] of going.entries()) {
-      const op = list[i], a = asked[k];
-      if (!op || !a) continue;
-      if ("error" in a) return fail(i, op, a.error);
-      const main = a.main || (inDocument(t.node) ? componentHolding(t.node.parent) : null);
-      if (main) return fail(i, op, new Error("other layers follow the main component '" + main.name + "' now (an instance was made, or a layer moved into it, while the batch ran), so this needs the designer's review; no delete ran — send it again in a batch of its own (it will wait for their review)"));
-    }
-  }
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails
   // must fail while the batch can still be put back whole.
   for (const [i, t] of structure.deletes) {
@@ -854,6 +837,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const at = firstDeleteIndex(structure.deletes);
     const op = at === undefined ? undefined : list[at];
     if (at !== undefined && op) return fail(at, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran — send the batch again (it will wait for their review)"));
+  }
+  // …nor a main component, nor a layer of one: a source edit always waits (review-reads.ts), so one that a delete takes now
+  // was moved there while the batch ran. Nothing awaits from here to the last removal.
+  if (mode === "submit") for (const [i, t] of structure.deletes) {
+    const op = list[i];
+    const main = mainRemovedWith(t.node);
+    if (op && main) return fail(i, op, new Error("the delete would now change the main component '" + main.name + "' (a layer was moved while the batch ran), so it needs the designer's review; no delete ran — send the batch again (it will wait for their review)"));
   }
   // …and the deletes whole: the layers the session did not create they take, counted once the other ops have landed.
   const firstDelete = [...structure.deletes.keys()][0];
