@@ -488,10 +488,20 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
   if (whole) for (const [, id] of whole.bound) if (id) ids.push(id);
   const vars = await variablesById(ids);
   let after: TextNow | null = null;
+  const theirs = new Set<string>();
   const settle = (moved?: readonly string[]): void => {
-    if (!moved || !after) { after = read(); nodeParts.settle(); return; }
-    for (const k of ["font", "fills"] as const) if (moved.indexOf(k) >= 0) after = withPart(after, read(), k);
-    if (moved.indexOf("font") >= 0) nodeParts.settle();
+    const now = read();
+    nodeParts.settle(moved && moved.indexOf("font") < 0 ? [] : undefined);
+    if (!after) { after = now; return; }
+    // What an await of the change's own set is its own; the rest that differs by then is the designer's from here on.
+    if (moved) {
+      for (const k of ["font", "fills"] as const) if (moved.indexOf(k) >= 0) after = withPart(after, now, k);
+      for (const k of mergeText(after, after, now, new Set()).kept) theirs.add(k);
+      return;
+    }
+    if (!theirs.size) { after = now; return; }
+    if (!theirs.has("characters")) after = { chars: now.chars, runs: withPart(now, after, theirs.has("fills") ? "fills" : "font").runs };
+    else for (const k of ["font", "fills"] as const) if (!theirs.has(k)) after = withPart(after, now, k);
   };
   const restore = async (allowed: () => boolean, pass: RestorePass = newRestorePass()): Promise<string[]> => {
     // After each await: "Allow edits" still on, and the text not removed meanwhile (its fields would throw; what was

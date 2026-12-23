@@ -66,7 +66,8 @@ export interface Watch {
   has(key: string): boolean;
   /** the value `key` had when it was added */
   was(key: string): unknown;
-  /** The write has set everything: what the parts read now is its own (`only`: just these parts). */
+  /** The write has set everything: what the parts read now is its own (`only`: just these parts, after an await that
+   *  set them: whatever else reads differently by then is the designer's, and stays so). */
   settle(only?: readonly string[]): void;
   /** Which parts the designer changed since. `tie`: a kept part `[a, b]` keeps `b` with it, without a word. */
   decide(pass: RestorePass, ties?: ReadonlyArray<readonly [string, string]>): void;
@@ -81,7 +82,7 @@ export interface Watch {
 export const unsaid = (key: string): string => "?" + key;
 
 export function watch(on: object): Watch {
-  interface Held { part: Part; was: unknown; after?: { v: string }; now?: unknown; kept: boolean; said: boolean; back: boolean }
+  interface Held { part: Part; was: unknown; after?: { v: string }; now?: unknown; kept: boolean; said: boolean; back: boolean; theirs?: boolean }
   const parts = new Map<string, Held>();
   const seen = (h: Held, v: unknown): string => canonical(h.part.view ? h.part.view(v) : meaning(v));
   const get = (key: string): Held => {
@@ -99,7 +100,12 @@ export function watch(on: object): Watch {
     add(p) { if (!parts.has(p.key)) parts.set(p.key, { part: p, was: p.read(), kept: false, said: false, back: false }); },
     has: (key) => parts.has(key),
     was: (key) => get(key).was,
-    settle(only) { for (const h of parts.values()) if (!only || only.indexOf(h.part.key) >= 0) h.after = { v: seen(h, h.part.read()) }; },
+    settle(only) {
+      for (const h of parts.values()) {
+        const v = seen(h, h.part.read());
+        if (!only || only.indexOf(h.part.key) >= 0) { if (!h.theirs) h.after = { v }; } else if (h.after && v !== h.after.v) h.theirs = true;
+      }
+    },
     decide(pass, ties = []) {
       const before = pass.kept.get(on);
       const left = pass.left.get(on);

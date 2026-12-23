@@ -26,11 +26,15 @@ let current = -1;
 /** The entries a change of each layer (by id) can move: on it, above it, below it. Made when first asked for, again once
  *  a layer has moved. */
 let near: Map<string, Set<Guarded>> | null = null;
+/** The entries on each layer itself, by id. */
+let on0: Map<string, Guarded[]> = new Map();
 
 export function guardWith(entries: Iterable<Guarded> | null): void {
   held = entries ? [...entries].map((e) => ({ ...e })) : null;
   current = -1;
   near = null;
+  on0 = new Map();
+  for (const e of held || []) if (e.on) { const l = on0.get(idOf(e.on)); if (l) l.push(e); else on0.set(idOf(e.on), [e]); }
 }
 export const guarded = (): boolean => held !== null;
 
@@ -60,8 +64,7 @@ function around(on: object): Guarded[] {
     }
   }
   const out = new Set<Guarded>(near.get(idOf(on)) || []);
-  const above = chain(on);
-  for (const e of held) if (e.on && above.indexOf(idOf(e.on)) > 0) out.add(e);
+  for (const id of chain(on).slice(1)) for (const e of on0.get(id) || []) out.add(e);
   return [...out].filter(open);
 }
 

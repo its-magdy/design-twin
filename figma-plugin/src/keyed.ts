@@ -35,7 +35,7 @@ import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type Plan } from
 import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { ID_DATA, keyBuilt, ownership, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
-import { asLeft, backFrom, stillAsShown } from "./card-guard";
+import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
 import { carriedFrom, carryOver, type Carried } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
@@ -706,14 +706,21 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     consent();
     const from = madeFrom(made);
     asLeft(b.parent);
+    const beside = inDocument(b.parent) ? (b.parent as FrameNode).children.slice() : [];
     const n = await buildSubtree(b.spec, b.parent as FrameNode | ComponentNode | ComponentSetNode, made, consent, changes);
-    backFrom(b.parent, ["order", "+"]);
     // On the list before it is stamped: a stamp that throws removes it with the batch. Every node it made goes back, not
     // only its top one: a layer the designer moved out of it since is the batch's too (tree.ts discard).
     const mine = madeNodes(made, from);
     const owns = [n, ...mine];
     changes.push({ applied: { id: n.id }, kind: "created node", what: "the new node " + label(n), on: n, made: true, owns, restore(_allowed, ours) { takeBack(owns, ours); } });
     stampAll(made, key, from.pairs);
+    // Its text styles were awaited: the layers beside it are still in the order the reorder below starts from (and the frame
+    // as this update left it). Checked once the new node is on the list, so it goes back with the batch.
+    if (guarded() && inDocument(b.parent)) {
+      const now = (b.parent as FrameNode).children.filter((c) => beside.indexOf(c) >= 0);
+      if (beside.filter((c) => now.indexOf(c) >= 0).some((c, k) => c !== now[k])) throw new ShownChanged(label(b.parent) + " changed while the write was being applied");
+      backFrom(b.parent, ["order", "+"]);
+    }
     // What the designer had changed by hand on the text this one replaces, and the new spec does not change, goes with it.
     const c = u.carried.get(i);
     const old = b.replaces;

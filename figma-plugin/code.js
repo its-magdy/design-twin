@@ -9351,7 +9351,12 @@
       has: (key) => parts.has(key),
       was: (key) => get(key).was,
       settle(only) {
-        for (const h of parts.values()) if (!only || only.indexOf(h.part.key) >= 0) h.after = { v: seen(h, h.part.read()) };
+        for (const h of parts.values()) {
+          const v = seen(h, h.part.read());
+          if (!only || only.indexOf(h.part.key) >= 0) {
+            if (!h.theirs) h.after = { v };
+          } else if (h.after && v !== h.after.v) h.theirs = true;
+        }
       },
       decide(pass, ties = []) {
         const before = pass.kept.get(on);
@@ -10605,11 +10610,19 @@
   var held = null;
   var current3 = -1;
   var near2 = null;
+  var on0 = /* @__PURE__ */ new Map();
   function guardWith(entries) {
     held = entries ? [...entries].map((e) => ({ ...e })) : null;
     current3 = -1;
     near2 = null;
+    on0 = /* @__PURE__ */ new Map();
+    for (const e of held || []) if (e.on) {
+      const l = on0.get(idOf(e.on));
+      if (l) l.push(e);
+      else on0.set(idOf(e.on), [e]);
+    }
   }
+  var guarded = () => held !== null;
   var idOf = (o) => String(Reflect.get(o, "id"));
   function chain(o) {
     const out = [];
@@ -10642,8 +10655,7 @@
       }
     }
     const out = new Set(near2.get(idOf(on)) || []);
-    const above = chain(on);
-    for (const e of held) if (e.on && above.indexOf(idOf(e.on)) > 0) out.add(e);
+    for (const id of chain(on).slice(1)) for (const e of on0.get(id) || []) out.add(e);
     return [...out].filter(open);
   }
   function check(e, moved = []) {
@@ -11296,14 +11308,25 @@
     }
     const vars = await variablesById(ids);
     let after = null;
+    const theirs = /* @__PURE__ */ new Set();
     const settle = (moved) => {
-      if (!moved || !after) {
-        after = read();
-        nodeParts.settle();
+      const now = read();
+      nodeParts.settle(moved && moved.indexOf("font") < 0 ? [] : void 0);
+      if (!after) {
+        after = now;
         return;
       }
-      for (const k of ["font", "fills"]) if (moved.indexOf(k) >= 0) after = withPart(after, read(), k);
-      if (moved.indexOf("font") >= 0) nodeParts.settle();
+      if (moved) {
+        for (const k of ["font", "fills"]) if (moved.indexOf(k) >= 0) after = withPart(after, now, k);
+        for (const k of mergeText(after, after, now, /* @__PURE__ */ new Set()).kept) theirs.add(k);
+        return;
+      }
+      if (!theirs.size) {
+        after = now;
+        return;
+      }
+      if (!theirs.has("characters")) after = { chars: now.chars, runs: withPart(now, after, theirs.has("fills") ? "fills" : "font").runs };
+      else for (const k of ["font", "fills"]) if (!theirs.has(k)) after = withPart(after, now, k);
     };
     const restore = async (allowed2, pass = newRestorePass()) => {
       const stop = checker(allowed2);
@@ -11348,19 +11371,19 @@
       const nodeProps = NODE_TEXT_PROPS.filter((k) => nodeParts.has(k) && !m.kept.has("font")).map((k) => [k, fieldTo(nodeParts, k)]);
       if (t.characters !== chars) t.characters = chars;
       if (whole3 && !chars.length) {
-        const theirs = (f) => m.kept.has(groupKey(f));
-        const style = typeof whole3.textStyleId === "string" && !theirs("textStyleId") ? whole3.textStyleId : null;
+        const theirs2 = (f) => m.kept.has(groupKey(f));
+        const style = typeof whole3.textStyleId === "string" && !theirs2("textStyleId") ? whole3.textStyleId : null;
         if (style !== null && t.textStyleId !== style) {
           await t.setTextStyleIdAsync(style);
           check2();
         }
-        for (const [k, v] of whole3.props) if (!theirs(k)) putBack(t, k, v);
-        if (typeof whole3.fillStyleId === "string" && !theirs("fillStyleId") && t.fillStyleId !== whole3.fillStyleId) {
+        for (const [k, v] of whole3.props) if (!theirs2(k)) putBack(t, k, v);
+        if (typeof whole3.fillStyleId === "string" && !theirs2("fillStyleId") && t.fillStyleId !== whole3.fillStyleId) {
           await t.setFillStyleIdAsync(whole3.fillStyleId);
           check2();
         }
         for (const [f, id] of whole3.bound) {
-          if (boundId(t, f) === id || theirs("boundVariables")) continue;
+          if (boundId(t, f) === id || theirs2("boundVariables")) continue;
           const v = id ? vars.get(id) : null;
           if (v !== void 0) t.setBoundVariable(f, v);
         }
@@ -14333,23 +14356,23 @@
     const at3 = from.children.indexOf(node);
     const w = watch(node);
     let left = null;
-    const order = () => (from === parent ? from.children : []).filter((c) => !c.removed);
     let made2 = /* @__PURE__ */ new Set();
     const inMade = () => {
       for (let p = node.parent; p; p = p.parent) if (made2.has(p.id)) return true;
       return false;
     };
     w.add({ key: "place", label: "place", read: () => {
-      if (inMade()) return from === parent ? "as moved" : parent.id;
-      if (node.parent !== from || from !== parent || !left) return node.parent ? node.parent.id : null;
-      const now = order(), then = left.filter((c) => now.indexOf(c) >= 0);
-      return same2(now.filter((c) => then.indexOf(c) >= 0).map((c) => c.id), then.map((c) => c.id)) ? "as moved" : "reordered";
+      if (left && inMade()) return "as moved";
+      if (!left || node.parent !== parent) return node.parent ? node.parent.id : null;
+      const l = left, at4 = parent.children.indexOf(node);
+      return parent.children.every((c, i) => c === node || !l.beside.has(c) || l.before.has(c) === i < at4) ? "as moved" : "reordered";
     } });
     addSize(w, node);
     addPlace(w, node);
     if (t.index === void 0) parent.appendChild(node);
     else parent.insertChild(t.index, node);
-    left = order();
+    const put2 = parent.children.indexOf(node);
+    left = { beside: new Set(parent.children), before: new Set(parent.children.slice(0, put2)) };
     w.settle();
     const applied = { id: node.id, parentId: parent.id };
     return {
@@ -15890,14 +15913,19 @@
       consent2();
       const from = madeFrom(made2);
       asLeft(b.parent);
+      const beside = inDocument(b.parent) ? b.parent.children.slice() : [];
       const n = await buildSubtree(b.spec, b.parent, made2, consent2, changes);
-      backFrom(b.parent, ["order", "+"]);
       const mine = madeNodes(made2, from);
       const owns = [n, ...mine];
       changes.push({ applied: { id: n.id }, kind: "created node", what: "the new node " + label5(n), on: n, made: true, owns, restore(_allowed, ours) {
         takeBack(owns, ours);
       } });
       stampAll(made2, key, from.pairs);
+      if (guarded() && inDocument(b.parent)) {
+        const now = b.parent.children.filter((c2) => beside.indexOf(c2) >= 0);
+        if (beside.filter((c2) => now.indexOf(c2) >= 0).some((c2, k) => c2 !== now[k])) throw new ShownChanged(label5(b.parent) + " changed while the write was being applied");
+        backFrom(b.parent, ["order", "+"]);
+      }
       const c = u.carried.get(i);
       const old = b.replaces;
       if (c && old && old.type === "TEXT" && n.type === "TEXT") {
@@ -18954,7 +18982,7 @@
   function whole2(n) {
     const all = {};
     for (const x of nodesBelow(n)) {
-      const out = [x.parent && x !== n ? x.parent.id : null];
+      const out = [x.parent && x !== n ? x.parent.id : null, "children" in x ? x.children.map((c) => c.id) : null];
       all[x.id] = out;
       if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
       out.push(under2(x, ALL));
@@ -19646,7 +19674,9 @@
           f.paddingLeft = op.padding[3];
         }
         if (fill) f.fills = [fill];
+        stillAsShown(parent);
         parent.appendChild(f);
+        asLeft(parent);
         return change.applied;
       }
       case "createText": {
@@ -19683,7 +19713,9 @@
         t.characters = op.text || "";
         if (op.fontSize) t.fontSize = op.fontSize;
         if (fill) t.fills = [fill];
+        stillAsShown(parent);
         parent.appendChild(t);
+        asLeft(parent);
         return change.applied;
       }
       // setFill/setText THROW rather than no-op. nodeById resolves to null for an invalid or
@@ -19838,10 +19870,11 @@
       case "move": {
         if (!move) throw new Error("move: the op was not resolved before the batch ran");
         consent();
-        stillAsShown(move.node);
+        const moved = (inDocument(move.node) ? [move.node, move.node.parent, move.parent] : []).filter((n) => n !== null && inDocument(n));
+        for (const n of moved) stillAsShown(n);
         const change = applyMove(move);
-        asLeft(move.node);
         layersMoved();
+        for (const n of moved) asLeft(n);
         changes.push(change);
         return change.applied;
       }

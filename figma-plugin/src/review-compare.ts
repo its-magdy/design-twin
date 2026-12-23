@@ -98,7 +98,7 @@ const REST = ["x", "y", "rotation", "blendMode", "isMask", "maskType", "locked",
 function whole(n: BaseNode): Record<string, unknown> {
   const all: Record<string, unknown> = {};
   for (const x of nodesBelow(n)) {
-    const out: unknown[] = [x.parent && x !== n ? x.parent.id : null];
+    const out: unknown[] = [x.parent && x !== n ? x.parent.id : null, "children" in x ? x.children.map((c) => c.id) : null];
     all[x.id] = out;
     if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
     out.push(under(x, ALL));

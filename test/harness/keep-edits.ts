@@ -547,4 +547,62 @@ export const cases: Case[] = [{
     const names = Object.values(w.scene.variables).filter((x) => x.variableCollectionId === coll.id).map((x) => x.name).join();
     ok(`[KEEP] a new variable given a value by hand stays with its mode, the other new one goes (${names}; ${String(b.r.error)})`, names === "brand,fresh" && coll.modes.some((m) => m.name === "Extra") && /the variable 'fresh' keeps its value/.test(b.r.error ?? ""));
   },
+}, {
+  name: "Edits made while a style is set or a new layer is built: named by Put back, never reordered over, and nothing of the write left behind (#285)",
+  async run() {
+    const w = await reviewed({ rich: true });
+    await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "One", name: "T" }] } }]);
+    const t = named(w, "T");
+    let typed = false;
+    w.hooks.onStyle = async () => { if (!typed) { typed = true; t.characters = "Mine"; } };
+    const a = await previewed(w, [rule("T", { styles: { text: "Body" } })], () => { w.hooks.onStyle = undefined; });
+    ok(`[GUARD] words typed while a preview sets a text style: Put back keeps and names them (${String(t.characters)}, ${JSON.stringify(t.textStyleId)}; ${String(a.r.error)})`,
+      t.characters === "Mine" && t.textStyleId === "" && /keeps its text “Mine”/.test(a.r.error ?? ""));
+    const build = async (more: WriteOp[], edit: (list: FakeNode) => void): Promise<{ w: World; list: FakeNode; note: string; reject: () => Promise<WriteResult> }> => {
+      const x = await reviewed();
+      const spec = (extra: Spec[]): WriteOp => ({ op: "createTree", tree: { key: "k", name: "L", children: [{ name: "A" }, { name: "B" }, { name: "C" }, ...extra] } });
+      await send(x, [spec([])]);
+      await x.send({ type: "set-review-writes", on: true });
+      const list = named(x, "L");
+      const { reply, card } = await carded(x, [spec([{ text: "New", name: "New", styles: { text: "Body" } }]), ...more.map((o) => ({ ...o, nodeId: String(list.id) }))]);
+      let on = false;
+      x.hooks.onStyle = async () => { if (!on) { on = true; edit(list); } };
+      await press(x, card, "apply");
+      x.hooks.onStyle = undefined;
+      return { w: x, list, note: String(stateOf(x)?.note), reject: async () => { await press(x, card, "reject"); return reply; } };
+    };
+    const order = await build([], (l) => { call(l, "insertChild", 0, kids(l)[2]); });
+    const names = kids(order.list).map((n) => n.name).join();
+    ok(`[GUARD] layers reordered while a new one is built: the order stays, the new one is taken back, the card is shown anew (${names}; ${order.note})`, names === "C,A,B" && /'L' .*changed|'L' changed/.test(order.note));
+    await order.reject();
+    const left = await build([{ op: "patch", set: { opacity: 0.5 } }], (l) => { l.opacity = 0.3; });
+    const r = await left.reject();
+    ok(`[GUARD] a later op's value set while a new layer is built: no new layer left after a Reject (${kids(left.list).map((n) => n.name).join()}; ${String(r.error)})`, kids(left.list).map((n) => n.name).join() === "A,B,C" && left.list.opacity === 0.3 && r.refused === "rejected");
+  },
+}, {
+  name: "A moved layer put elsewhere in its new frame stays; a delete sees an order; a batch's own append is its own (#285)",
+  async run() {
+    const w = await reviewed();
+    const seed = await send(w, [{ op: "createTree", tree: { name: "S", children: [{ name: "From", children: [{ name: "X", handle: "x" }] }, { name: "To", handle: "to", children: [{ name: "A" }, { name: "B" }] }] } },
+      ...Array.from({ length: 1 }, (): WriteOp => ({ op: "createTree", tree: { name: "Z" } }))]);
+    const h = seed.applied[0]?.handles ?? {};
+    const to = named(w, "To"), x = named(w, "X");
+    const a = await previewed(w, [{ op: "move", nodeId: String(h.x), parentId: String(h.to) }, rule("Z", { opacity: 0.5 })], () => { call(to, "insertChild", 0, x); });
+    ok(`[KEEP] a layer moved to another frame, then put first in it by hand: it stays there, named (${kids(to).map((n) => n.name).join()}; ${String(a.r.error)})`, kids(to).map((n) => n.name).join() === "X,A,B" && /'X' \(n:\d+\) keeps its place/.test(a.r.error ?? ""));
+    await w.send({ type: "set-review-writes", on: true });
+    const del = await carded(w, [{ op: "delete", nodeId: String(h.to) }]);
+    call(to, "insertChild", 0, named(w, "B"));
+    await press(w, del.card, "apply");
+    ok("[COMPARE] two layers swapped in a frame to be deleted: shown anew", to.removed !== true && stateOf(w)?.state === "waiting");
+    await press(w, del.card, "reject");
+    const spec = (names: string[]): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children: names.map((name) => ({ name })) } });
+    const first = await carded(w, [spec(["A1", "B1"])]);
+    await press(w, first.card, "apply");
+    await first.reply;
+    const k = named(w, "K");
+    const own = await carded(w, [{ op: "createFrame", name: "Extra", parentId: String(k.id) }, spec(["B1", "A1"])]);
+    await press(w, own.card, "apply");
+    const r = await own.reply;
+    ok(`[GUARD] a frame made in a keyed result, then its children swapped: applied at the first press (${kids(k).map((n) => n.name).join()}; ${String(r.error)})`, r.ok && kids(k).map((n) => n.name).join() === "B1,A1,Extra");
+  },
 }];

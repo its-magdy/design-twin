@@ -32,7 +32,7 @@ import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { createdThisSession, layersTaken } from "./session";
 import { changesBefore, leavesLayout } from "./patch";
 import { newRestorePass, type Change, type OpProblem } from "./write-batch";
-import { addPlace, addSize, coordTo, keptSentence, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
+import { addPlace, addSize, coordTo, keptSentence, sizeTo, sizingField, sizingTo, watch } from "./kept";
 import { goneFrom, nodeById, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 
@@ -325,22 +325,22 @@ export function applyMove(t: MoveTarget): Change {
   // fixed): each goes back only while it is what the move left (kept.ts). The place is its parent, and within the parent
   // it was moved in its order among the layers that were there: one added beside it since does not move it.
   const w = watch(node);
-  let left: readonly SceneNode[] | null = null; // the order the move left, when it stayed in its parent
-  const order = (): readonly SceneNode[] => (from === parent ? from.children : []).filter((c) => !c.removed);
+  let left: { beside: ReadonlySet<BaseNode>; before: ReadonlySet<BaseNode> } | null = null; // the layers it was put among, and after
   // Inside a layer the batch itself made (its put-back is taking that one back): no place to keep, so it goes home.
   let made: ReadonlySet<string> = new Set<string>();
   const inMade = (): boolean => { for (let p: BaseNode | null = node.parent; p; p = p.parent) if (made.has(p.id)) return true; return false; };
   w.add({ key: "place", label: "place", read: () => {
-    if (inMade()) return from === parent ? "as moved" : parent.id;
-    if (node.parent !== from || from !== parent || !left) return node.parent ? node.parent.id : null;
-    const now = order(), then = left.filter((c) => now.indexOf(c) >= 0);
-    return same(now.filter((c) => then.indexOf(c) >= 0).map((c) => c.id), then.map((c) => c.id)) ? "as moved" : "reordered";
+    if (left && inMade()) return "as moved";
+    if (!left || node.parent !== parent) return node.parent ? node.parent.id : null;
+    const l = left, at = parent.children.indexOf(node);
+    return parent.children.every((c, i) => c === node || !l.beside.has(c) || l.before.has(c) === (i < at)) ? "as moved" : "reordered";
   } });
   addSize(w, node);
   addPlace(w, node);
   if (t.index === undefined) parent.appendChild(node);
   else parent.insertChild(t.index, node);
-  left = order();
+  const put = parent.children.indexOf(node);
+  left = { beside: new Set<BaseNode>(parent.children), before: new Set<BaseNode>(parent.children.slice(0, put)) };
   w.settle();
   const applied: AppliedWrite = { id: node.id, parentId: parent.id };
   return {

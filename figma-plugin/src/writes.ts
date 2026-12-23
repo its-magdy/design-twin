@@ -145,7 +145,9 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
         f.paddingLeft = op.padding[3];
       }
       if (fill) f.fills = [fill];
+      stillAsShown(parent);
       parent.appendChild(f);
+      asLeft(parent);
       return change.applied;
     }
     case "createText": {
@@ -173,7 +175,9 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       t.characters = op.text || "";
       if (op.fontSize) t.fontSize = op.fontSize;
       if (fill) t.fills = [fill];
+      stillAsShown(parent);
       parent.appendChild(t);
+      asLeft(parent);
       return change.applied;
     }
     // setFill/setText THROW rather than no-op. nodeById resolves to null for an invalid or
@@ -331,10 +335,12 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
     case "move": {
       if (!move) throw new Error("move: the op was not resolved before the batch ran");
       consent();
-      stillAsShown(move.node);
+      // The layer, and the order of the frames it leaves and joins (one gone is the move's to refuse).
+      const moved = (inDocument(move.node) ? [move.node, move.node.parent, move.parent] : []).filter((n): n is SceneNode => n !== null && inDocument(n));
+      for (const n of moved) stillAsShown(n);
       const change = applyMove(move);
-      asLeft(move.node);
       layersMoved();
+      for (const n of moved) asLeft(n);
       changes.push(change);
       return change.applied;
     }
