@@ -836,4 +836,3 @@ The first release on npm: `@design-twin/dtwin`, published from CI with provenanc
 [0.1.1]: https://github.com/its-magdy/design-twin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/its-magdy/design-twin/releases/tag/v0.1.0
 
-- The check an SVG drawing passes before Figma 
