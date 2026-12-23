@@ -213,6 +213,15 @@ export function startChangeFeed(): void {
   try { figma.on("stylechange", onStyleChanges); } catch (e) { console.error("[export] change feed: no stylechange:", e); }
 }
 
+/** Where the feed is now, for touchedSince. */
+export const feedNow = (): number => seq;
+/** Whether a layer of `ids` was changed or removed after `since` (feedNow), said by an event that came at `from` (ms) or
+ *  later: whatever the field, the ones no plugin can read included. Too much since then for the ring to say: true. */
+export function touchedSince(since: number, from: number, ids: ReadonlySet<string>): boolean {
+  if (evictedThrough > since) return true;
+  return ring.some((r) => r.seq > since && r.kind === "node" && r.type !== "create" && ids.has(r.id) && Date.parse(r.at) >= from);
+}
+
 /** getChanges: the records after `since` (all kept records without it, or with 0), with the cursor to pass next time.
  *  `dropped`: `since` is outside this session's numbers (another session's cursor), or older than what the ring kept. */
 export function getChanges(since: number | undefined): ChangesReply {

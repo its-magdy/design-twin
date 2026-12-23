@@ -15,7 +15,7 @@
 export type Reading = Readonly<Record<string, string>>;
 /** One layer, variable or style an op overwrites (review-compare.ts Entry): `value` as the card has it, `now` to read it
  *  again, `gone` once it is out of the document. One the op removes has `ids`, every layer below it. */
-export interface Guarded { key: string; op: number; who: string; on: object | null; value: Reading; now(): Reading; gone(): boolean; ids?: () => ReadonlySet<string>;
+export interface Guarded { key: string; op: number; who: string; on: object | null; value: Reading; now(): Reading; gone(): boolean; ids?: () => ReadonlySet<string>; /** …as it was when read */ had?: ReadonlySet<string>;
   /** …and the main component of each instance in it, read again by `readMains` (it takes an await) */
   mains?: Reading; readMains?: () => Promise<Reading> }
 
@@ -164,6 +164,11 @@ export async function stillMains(): Promise<void> {
   });
   const e = first as Held | null;
   if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields, e.op);
+}
+/** The running op put a new layer in `into`: the order an op still to run is numbered among has it too. */
+export function joined(into: object): void {
+  if (!held) return;
+  for (const e of on0.get(idOf(into)) || []) if (e.value.order !== undefined && !e.gone()) { const order = e.now().order; if (order !== undefined) e.value = { ...e.value, order }; }
 }
 /** A layer was moved: what is around what is looked up again. */
 export function layersMoved(): void { near = null; }

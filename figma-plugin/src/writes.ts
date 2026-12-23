@@ -10,7 +10,8 @@ import { takeRunWarnings } from "./text-runs";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
-import { asLeft, guardWith, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE } from "./card-guard";
+import { feedNow, touchedSince } from "./change-feed";
+import { asLeft, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
@@ -175,6 +176,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       t.characters = op.text || "";
       if (op.fontSize) t.fontSize = op.fontSize;
       if (fill) t.fills = [fill];
+      joined(parent); // made on the page it goes into, before its font was awaited
       stillAsShown(parent);
       parent.appendChild(t);
       asLeft(parent);
@@ -427,7 +429,7 @@ const landedOf = (out: RunOut): Landed => out.prior ? mergeLanded(out.prior, out
 /** What a card was made from: each patchWhere op's matches (op index → its token and the selection it looked in, rules.ts),
  *  which on approval must still match, and what the file held under everything the batch overwrites (review-compare.ts;
  *  null before there is a card): other by then, the card is made anew and nothing runs. */
-interface Expect { rules: ReadonlyMap<number, ShownRule>; values: FileValues | null; /** fields not checked again while the batch runs, and whether this is its last run (gatedWrites) */ loose?: ReadonlySet<string>; last?: boolean }
+interface Expect { rules: ReadonlyMap<number, ShownRule>; values: FileValues | null; /** where the change feed was as the card went up, and when */ feed?: { seq: number; at: number }; /** fields not checked again while the batch runs, and whether this is its last run (gatedWrites) */ loose?: ReadonlySet<string>; last?: boolean }
 const NO_EXPECT: Expect = { rules: new Map(), values: null };
 
 // `prior`: what the card's earlier previews of this batch landed (review.ts card.landed), which their put-backs left in
@@ -582,6 +584,9 @@ async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode
  *  turn can take a few. */
 const MAX_ROUNDS = 50;
 
+/** Figma says a change about half a second after it: events this soon after a card went up can be of what the plugin did
+ *  just before (an earlier write, a batch put back). Edits made that soon are still seen by what they changed. */
+const FEED_LAG_MS = 1000;
 /** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
 interface StaleCard { view: CardView; values: FileValues; changed: string[]; notes?: string[] }
 
@@ -711,10 +716,14 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     };
   };
   /** The card made anew when the file no longer holds what it was made from (`skip`: ops this run has already applied). */
-  const staleCard = async (skip?: (op: number) => boolean): Promise<StaleCard | null> => {
+  const staleCard = async (skip?: (op: number) => boolean, waited = false): Promise<StaleCard | null> => {
     if (!expect.values) return null;
     const values = await fileValues(list, targets);
-    const changed = changedSince(expect.values, values, skip);
+    let changed = changedSince(expect.values, values, skip);
+    // While the card waited the plugin changed nothing, so an event for a layer about to go is someone's edit, whatever the
+    // field. (`waited`: before this run's first change, whose own events come later.)
+    const feed = waited && !expect.loose ? expect.feed : undefined;
+    if (feed) for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) changed = (changed || []).concat(e.who);
     // As the card shows it: each op checks its own layers once more, right before it changes them (card-guard.ts).
     if (!changed && !skip) guardWith(values.values(), expect.loose);
     return changed ? { changed, values, view: (await readCard()).view } : null;
@@ -730,8 +739,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       // these, or shows the card anew.
       const shown = new Map<number, ShownRule>();
       for (const [i, t] of rules.targets) shown.set(i, { token: t.match.token, ...(t.selection ? { selection: t.selection } : {}) });
-      let from: Expect = { rules: shown, values };
-      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values }; return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed }; };
+      let from: Expect = { rules: shown, values, feed: { seq: feedNow(), at: Date.now() } };
+      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values, feed: { seq: feedNow(), at: Date.now() } }; return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed }; };
       const card = openCard({
         ops: list, ...view,
         // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
@@ -760,7 +769,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     }
   }
   // The designer approved (or asked to preview) what the card shows: is it still what the file has?
-  const stale = await staleCard();
+  const stale = await staleCard(undefined, true);
   if (stale) return { stale };
   // A preview the card no longer wants (an answer or a withdrawal queued while it resolved): nothing of it runs.
   if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };

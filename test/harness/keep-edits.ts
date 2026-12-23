@@ -8,7 +8,7 @@ import path from "node:path";
 import type { WriteOp, WriteResult } from "../../bridge/src/commands.ts";
 import { lineText } from "../../bridge/src/review-card.ts";
 import { ok } from "../assert.ts";
-import type { FakeNode, FakeVariable, PostedMessage } from "../fake-figma.ts";
+import { nodeChanged, type FakeNode, type FakeVariable, type PostedMessage } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
@@ -1074,6 +1074,30 @@ export const cases: Case[] = [{
         if (!s) throw new Error("no section");
         return { ops: [{ op: "createTree", page: "Flows", section: "Payments", tree: { name: "Big", x: 25, y: 25, box: { w: 1200, h: 1200 } } }], edit: () => { call(s, "resizeWithoutConstraints", 580, 580); }, kept: () => s.width === 580 && s.height === 580 };
       },
+      "a section a new frame grows once the batch moved its own section in, resized": async (w) => {
+        const s = w.flows?.payments, lib = w.flows?.library, cards = w.flows?.cards;
+        if (!s || !lib || !cards) throw new Error("no sections");
+        return { ops: [{ op: "move", nodeId: String(cards.id), parentId: String(s.id) }, { op: "createTree", page: "Flows", section: String(cards.id), tree: { name: "Big", x: 25, y: 25, box: { w: 1200, h: 1200 } } }], edit: () => { call(s, "resizeWithoutConstraints", 550, Number(s.height)); }, kept: () => s.width === 550 && cards.parent !== s };
+      },
+      "a layer flipped in a frame to be deleted": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "Old", layout: { display: "flex" }, children: [{ name: "In" }] } }]);
+        const inside = named(w, "In"), old = named(w, "Old");
+        inside.relativeTransform = [[1, 0, 0], [0, 1, 0]];
+        return { ops: [{ op: "delete", nodeId: String(old.id) }], edit: () => { inside.relativeTransform = [[1, 0, 0], [0, -1, 40]]; }, kept: () => old.removed !== true };
+      },
+      "a point moved in a vector that fills a frame to be deleted": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "Old", layout: { display: "flex" }, children: [{ name: "In", widthMode: "fill" }] } }]);
+        const inside = named(w, "In"), old = named(w, "Old");
+        const net = (x: number): unknown => ({ vertices: [{ x: 0, y: 0 }, { x, y: 30 }, { x: 100, y: 100 }], segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }], regions: [] });
+        inside.vectorNetwork = net(20);
+        return { ops: [{ op: "delete", nodeId: String(old.id) }], edit: () => { inside.vectorNetwork = net(40); }, kept: () => old.removed !== true };
+      },
+      "a flow renamed that starts in a frame to be deleted": async (w) => {
+        await send(w, [{ op: "createTree", tree: { name: "Old" } }]);
+        const old = named(w, "Old"), page = w.pages.current;
+        page.flowStartingPoints = Object.freeze([{ nodeId: String(old.id), name: "Main" }]);
+        return { ops: [{ op: "delete", nodeId: String(old.id) }], edit: () => { page.flowStartingPoints = Object.freeze([{ nodeId: String(old.id), name: "Checkout" }]); }, kept: () => old.removed !== true };
+      },
       "a layer to be moved put somewhere else first": async (w) => {
         await send(w, [{ op: "createTree", tree: { name: "S", children: [{ name: "X", x: 5, y: 5 }] } }, { op: "createTree", tree: { name: "Dest" } }]);
         const x = named(w, "X");
@@ -1096,12 +1120,14 @@ export const cases: Case[] = [{
     }
   },
 }, {
-  name: "Every field Figma lets anyone set on a layer is read before one is deleted (#285)",
+  name: "Every field Figma lets anyone set on a layer is named where one is read before a delete (#285)",
   async run() {
     const file = ["../../node_modules/@figma/plugin-typings/plugin-api.d.ts", "../../figma-plugin/node_modules/@figma/plugin-typings/plugin-api.d.ts"].map((p) => path.join(import.meta.dirname, p)).find((p) => fs.existsSync(p));
     if (!file) throw new Error("no plugin typings");
     const text = fs.readFileSync(file, "utf8").replace(/\/\*[^]*?\*\//g, "");
     const all = new Map([...text.matchAll(/interface (\w+)([^{]*)\{([^]*?)\n\}/g)].map((m) => [String(m[1]), { from: String(m[2]), body: String(m[3]) }] as const));
+    // An inventory: a field new in Figma's typings fails here until someone decides how it is compared. (That each one IS
+    // compared is the cases above; what nobody reads is still seen by its change event.)
     // The kinds of layer a design file has (FigJam's and Slides' are not this plugin's: manifest editorType).
     const kinds = ["FrameNode", "GroupNode", "SectionNode", "ComponentNode", "ComponentSetNode", "InstanceNode", "TextNode", "TextPathNode", "RectangleNode", "EllipseNode", "PolygonNode", "StarNode", "LineNode", "VectorNode", "BooleanOperationNode", "TransformGroupNode", "SliceNode", "SlotNode"];
     const seen = new Set<string>();
@@ -1113,5 +1139,42 @@ export const cases: Case[] = [{
     const missing = new Set<string>();
     for (const n of seen) for (const m of String(all.get(n)?.body).matchAll(/^ {2}(\w+)\??: /gm)) if (!skip.has(String(m[1])) && !new RegExp(`\\b${String(m[1])}\\b`).test(src)) missing.add(String(m[1]));
     ok(`[COMPARE] ${seen.size} kinds and mixins read from the typings; not compared: ${[...missing].join(", ") || "none"}`, seen.size > 40 && missing.size === 0);
+  },
+}, {
+  name: "Apply: Figma says a layer about to go was changed, in a field nobody reads: the card is shown anew; its own changes are no edit (#285)",
+  async run() {
+    const w = await reviewed();
+    const seed = await send(w, [{ op: "createTree", tree: { name: "Old", children: [{ name: "In" }] } }, { op: "createTree", tree: { name: "Else" } }]);
+    const old = named(w, "Old"), inside = named(w, "In"), other = named(w, "Else");
+    await w.send({ type: "set-review-writes", on: true });
+    const say = (n: FakeNode): void => { w.events.nodeChanges(w.pages.current, [nodeChanged(n, ["somethingNew"])]); };
+    const { reply, card, from } = await carded(w, [{ op: "delete", nodeId: String(seed.applied[0]?.id) }]);
+    say(old); // at once: the write that made it, told of late
+    await new Promise((r) => setTimeout(r, 1100));
+    say(other);
+    say(inside);
+    await press(w, card, "apply");
+    const cards = (): number => w.posted.slice(from).filter((m) => m.type === "review").length;
+    ok(`[COMPARE] a layer in it changed in some other way: kept, the card shown anew (${String(stateOf(w)?.note)})`, old.removed !== true && cards() === 2 && /'Old' changed/.test(stateOf(w)?.note ?? ""));
+    await press(w, card, "apply");
+    ok("[COMPARE] …the next Apply deletes it", (await reply).ok && old.removed === true && cards() === 2);
+    const second = await carded(w, [{ op: "delete", nodeId: String(other.id) }]);
+    say(other);
+    await press(w, second.card, "apply");
+    ok("[COMPARE] an event right as the card goes up, or of another layer, asks nothing", (await second.reply).ok && other.removed === true);
+  },
+}, {
+  name: "Apply: a new layer put where a later move counts its place is the batch's own: one run (#285)",
+  async run() {
+    const w = await reviewed({ flows: true });
+    const s = w.flows?.payments;
+    await send(w, [{ op: "createTree", tree: { name: "X" } }]);
+    if (!s) throw new Error("no section");
+    await w.send({ type: "set-review-writes", on: true });
+    const made = w.made.length;
+    const { reply, card } = await carded(w, [{ op: "createTree", page: "Flows", section: "Payments", tree: { name: "Big", x: 25, y: 700, box: { w: 100, h: 100 } } }, { op: "move", nodeId: String(named(w, "X").id), parentId: String(s.id), index: 0 }]);
+    await press(w, card, "apply");
+    const r = await reply;
+    ok(`[GUARD] made once (${w.made.length - made}; ${String(r.error)})`, r.ok && w.made.length - made === 1 && kids(s)[0]?.name === "X");
   },
 }];

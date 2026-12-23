@@ -460,7 +460,8 @@ screens.
       and the batch is refused when their token is not the one the card was built from.
     - **At Apply, compared again** (#285, `figma-plugin/src/review-compare.ts`). What the batch would overwrite or remove is
       read as the card goes up (only the fields each op sets, whole: not the card's shortened words; for a layer that
-      moves or goes, where it is too; for a component, its property definitions), and again in the
+      moves or goes, where it is too; for a component, its property definitions; for a layer about to go, also whether Figma's change events name it or
+      a layer in it since the card went up, so an edit nobody thought to read is seen), and again in the
       approved run, after it resolved and once more after images and imports, before the first layer changes. Each op then
       checks its own layers in the same turn as its first change to them (`card-guard.ts`), since the designer can type
       while a font loads; what the batch's earlier ops did to a layer is expected. Other by then, nothing runs (or what

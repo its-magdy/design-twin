@@ -41,7 +41,7 @@ import { builtSize, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import { idLike, MAX_NEW_PAGES, MAX_NEW_SECTIONS, nodeIdLike, SECTION_PAD } from "../../bridge/src/place-spec.ts";
-import { asLeft, stillAsShown } from "./card-guard";
+import { asLeft, joined, stillAsShown } from "./card-guard";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
 import { inDocument, nodeById, noNode } from "./node-lookup";
 
@@ -570,6 +570,7 @@ export function land(root: SceneNode, dest: Dest, spec: Pick<TreeNodeSpec, "x" |
   const placed = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);
   if (!placed) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
   (section || page).appendChild(root);
+  joined(section || page);
   root.x = placed.x;
   root.y = placed.y;
   // Each section around the node grows to hold what is in it, with its margin: the one it is in, then outwards.

@@ -2961,8 +2961,8 @@
     children: "a copy's layers come from its source; change them with `edits` (a layer's name or id \u2192 its fields)"
   };
   function runProblems(n, runs, say2) {
-    const joined2 = runs.map((r) => r.text).join("");
-    if (n.text !== void 0 && n.text !== joined2) say2("`text` is not the runs joined (" + JSON.stringify(joined2.length > 60 ? joined2.slice(0, 60) + "\u2026" : joined2) + "); leave `text` out with `runs`, or make the two match");
+    const joined3 = runs.map((r) => r.text).join("");
+    if (n.text !== void 0 && n.text !== joined3) say2("`text` is not the runs joined (" + JSON.stringify(joined3.length > 60 ? joined3.slice(0, 60) + "\u2026" : joined3) + "); leave `text` out with `runs`, or make the two match");
     for (const k of ["href", "list", "indent"]) if (n[k] !== void 0) say2("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
     if (isObj4(n.propRefs) && n.propRefs.characters !== void 0) say2("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
     for (const p of runParagraphs(runs)) {
@@ -10857,6 +10857,13 @@
     const e = first2;
     if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields2, e.op);
   }
+  function joined2(into) {
+    if (!held) return;
+    for (const e of on0.get(idOf(into)) || []) if (e.value.order !== void 0 && !e.gone()) {
+      const order = e.now().order;
+      if (order !== void 0) e.value = { ...e.value, order };
+    }
+  }
   function layersMoved() {
     near2 = null;
   }
@@ -13475,6 +13482,7 @@
     const placed = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);
     if (!placed) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
     (section || page).appendChild(root);
+    joined2(section || page);
     root.x = placed.x;
     root.y = placed.y;
     const grown = [];
@@ -19063,6 +19071,220 @@
     }
   }
 
+  // ../bridge/src/change-feed.ts
+  var CHANGE_FEED_CAP = 1e3;
+  function stableStyleId(eventId) {
+    const at3 = eventId.indexOf(",");
+    return at3 < 0 ? eventId : eventId.slice(0, at3 + 1);
+  }
+
+  // src/change-feed.ts
+  var ring = [];
+  var base = 0;
+  var seq2 = 0;
+  function nextSeq() {
+    return ++seq2;
+  }
+  var evictedThrough = 0;
+  var startedAt = "";
+  var watched = [];
+  function str3(read) {
+    try {
+      const v = read();
+      return typeof v === "string" ? v : void 0;
+    } catch (e) {
+      return void 0;
+    }
+  }
+  function listOf(v) {
+    const out = [];
+    if (Array.isArray(v)) for (let i = 0; i < v.length; i++) out.push(v[i]);
+    return out;
+  }
+  function strings(v) {
+    const out = [];
+    for (const x of listOf(v)) if (typeof x === "string" && out.indexOf(x) < 0) out.push(x);
+    return out;
+  }
+  function originOf(v) {
+    return v === "LOCAL" ? "local" : v === "REMOTE" ? "remote" : void 0;
+  }
+  var NODE_TYPES = { CREATE: "create", DELETE: "delete", PROPERTY_CHANGE: "change" };
+  var STYLE_TYPES = { STYLE_CREATE: "create", STYLE_DELETE: "delete", STYLE_PROPERTY_CHANGE: "change" };
+  function typeOf(table, v) {
+    return typeof v === "string" && Object.prototype.hasOwnProperty.call(table, v) ? table[v] : void 0;
+  }
+  function ancestorIds(node) {
+    const out = [];
+    try {
+      let p = node.parent;
+      while (isRecord(p)) {
+        const cur = p;
+        const t = str3(() => cur.type);
+        if (t === "PAGE" || t === "DOCUMENT") break;
+        const id = str3(() => cur.id);
+        if (id === void 0) break;
+        out.push(id);
+        p = cur.parent;
+      }
+    } catch (e) {
+    }
+    return out;
+  }
+  function push(r) {
+    ring.push(r);
+    while (ring.length > CHANGE_FEED_CAP) {
+      const out = ring.shift();
+      if (out) evictedThrough = out.seq;
+    }
+  }
+  function record(r) {
+    const last3 = ring[ring.length - 1];
+    if (r.type === "change" && last3 && last3.type === "change" && last3.kind === r.kind && last3.id === r.id && last3.origin === r.origin) {
+      ring.pop();
+      const props = (last3.properties || []).slice();
+      for (const p of r.properties || []) if (props.indexOf(p) < 0) props.push(p);
+      const merged = { ...last3, ...r, properties: props };
+      if (r.name === void 0 && last3.name !== void 0) merged.name = last3.name;
+      if (r.parentId === void 0 && last3.parentId !== void 0) merged.parentId = last3.parentId;
+      if (r.ancestors === void 0 && last3.ancestors !== void 0) merged.ancestors = last3.ancestors;
+      push(merged);
+      return;
+    }
+    push(r);
+  }
+  function onNodeChanges(event, w) {
+    try {
+      if (!isRecord(event) || !Array.isArray(event.nodeChanges)) return;
+      const list = listOf(event.nodeChanges);
+      const at3 = (/* @__PURE__ */ new Date()).toISOString();
+      const page = str3(() => w.page.name);
+      if (page !== void 0) w.name = page;
+      const createdNow = /* @__PURE__ */ new Map();
+      for (const c of list) {
+        if (!isRecord(c)) continue;
+        const type = typeOf(NODE_TYPES, c.type);
+        const node = isRecord(c.node) ? c.node : {};
+        const id = typeof c.id === "string" ? c.id : str3(() => node.id);
+        if (type === void 0 || id === void 0 || id === "__proto__") continue;
+        const rec = { seq: 0, at: at3, kind: "node", type, id, page: w.name, pageId: w.pageId };
+        const name = type === "delete" ? void 0 : str3(() => node.name);
+        if (name !== void 0) rec.name = name;
+        const nodeType = str3(() => node.type);
+        if (nodeType !== void 0) rec.nodeType = nodeType;
+        const props = type === "change" ? strings(c.properties) : [];
+        if (type === "change") rec.properties = props;
+        if (type === "create" || props.indexOf("parent") >= 0) {
+          const parentId = str3(() => {
+            const p = node.parent;
+            return isRecord(p) ? p.id : void 0;
+          });
+          if (parentId !== void 0) rec.parentId = parentId;
+          if (parentId !== void 0) rec.ancestors = ancestorIds(node);
+        }
+        const origin = originOf(c.origin);
+        if (origin) rec.origin = origin;
+        const made2 = createdNow.get(id);
+        if (type === "change" && made2) {
+          if (name !== void 0) made2.name = name;
+          if (rec.parentId !== void 0) made2.parentId = rec.parentId;
+          if (rec.ancestors !== void 0) made2.ancestors = rec.ancestors;
+          continue;
+        }
+        rec.seq = nextSeq();
+        record(rec);
+        if (type === "create") {
+          const kept = ring[ring.length - 1];
+          if (kept) createdNow.set(id, kept);
+        }
+      }
+    } catch (e) {
+    }
+  }
+  function onStyleChanges(event) {
+    try {
+      if (!isRecord(event) || !Array.isArray(event.styleChanges)) return;
+      const list = listOf(event.styleChanges);
+      const at3 = (/* @__PURE__ */ new Date()).toISOString();
+      for (const c of list) {
+        if (!isRecord(c)) continue;
+        const type = typeOf(STYLE_TYPES, c.type);
+        if (type === void 0 || typeof c.id !== "string") continue;
+        const rec = { seq: 0, at: at3, kind: "style", type, id: stableStyleId(c.id) };
+        const style = c.style;
+        if (isRecord(style) && type !== "delete") {
+          const name = str3(() => style.name);
+          if (name !== void 0) rec.name = name;
+          const styleType = str3(() => style.type);
+          if (styleType !== void 0) rec.styleType = styleType;
+          const key = str3(() => style.key);
+          if (key !== void 0) rec.styleKey = key;
+        }
+        if (type === "change") rec.properties = strings(c.properties);
+        const origin = originOf(c.origin);
+        if (origin) rec.origin = origin;
+        rec.seq = nextSeq();
+        record(rec);
+      }
+    } catch (e) {
+    }
+  }
+  function watchPage(page, atStart) {
+    const pageId = str3(() => page.id);
+    if (pageId === void 0) return;
+    for (const w2 of watched) if (w2.pageId === pageId) return;
+    const name = str3(() => page.name);
+    const w = { page, pageId, name: name === void 0 ? "" : name, from: atStart ? seq2 : nextSeq() };
+    page.on("nodechange", (e) => onNodeChanges(e, w));
+    watched.push(w);
+  }
+  function startChangeFeed() {
+    startedAt = (/* @__PURE__ */ new Date()).toISOString();
+    base = 1 + Math.floor(Math.random() * 2 ** 52);
+    seq2 = base;
+    evictedThrough = base;
+    try {
+      watchPage(figma.currentPage, true);
+    } catch (e) {
+      console.error("[export] change feed: could not watch the current page:", e);
+    }
+    try {
+      figma.on("currentpagechange", () => {
+        try {
+          watchPage(figma.currentPage, false);
+        } catch (e) {
+          console.error("[export] change feed: could not watch the new page:", e);
+        }
+      });
+    } catch (e) {
+      console.error("[export] change feed: no currentpagechange:", e);
+    }
+    try {
+      figma.on("stylechange", onStyleChanges);
+    } catch (e) {
+      console.error("[export] change feed: no stylechange:", e);
+    }
+  }
+  var feedNow = () => seq2;
+  function touchedSince(since, from, ids) {
+    if (evictedThrough > since) return true;
+    return ring.some((r) => r.seq > since && r.kind === "node" && r.type !== "create" && ids.has(r.id) && Date.parse(r.at) >= from);
+  }
+  function getChanges(since) {
+    const from = since === void 0 || since === 0 ? base : since;
+    const first2 = ring[0];
+    const pages = [];
+    for (const w of watched) {
+      const name = str3(() => w.page.name);
+      if (name !== void 0) w.name = name;
+      pages.push({ page: w.name, pageId: w.pageId, ...w.from > from ? { partial: true } : {} });
+    }
+    const changes = [];
+    for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {}, ...r.ancestors ? { ancestors: r.ancestors.slice() } : {} });
+    const dropped = from < base || from < evictedThrough || from > seq2;
+    return { cursor: seq2, oldest: first2 ? first2.seq : seq2 + 1, dropped, watching: { startedAt, pages }, changes };
+  }
+
   // src/review-compare.ts
   var getF6 = (n, k) => k in n ? Reflect.get(n, k) : void 0;
   var isObj15 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -19172,6 +19394,12 @@
   }
   var ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 };
   var REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "descriptionMarkdown", "documentationLinks", "constrainProportions", "handleMirroring", "variableWidthStrokeProperties", "complexStrokeProperties", "transformModifiers", "transform3d", "transformOrigin", "scene3d", "textPathStartData", "characters", "fontName", "fontSize", "openTypeFeatures"];
+  function relative(net, w, h) {
+    const at3 = (v, all) => typeof v === "number" ? Math.round(v / (all || 1) * 1e3) / 1e3 + 0 : v;
+    const point = (p) => isObj15(p) ? { ...p, x: at3(p.x, w), y: at3(p.y, h) } : p;
+    const list = (v) => Array.isArray(v) ? v : [];
+    return meaning({ ...net, vertices: list(net.vertices).map(point), segments: list(net.segments).map((g) => isObj15(g) ? { ...g, tangentStart: point(g.tangentStart), tangentEnd: point(g.tangentEnd) } : g) });
+  }
   var grouped = (n) => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
   function place2(x, root, sized = true) {
     if (grouped(x)) return "group";
@@ -19201,15 +19429,24 @@
         out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near6(a.size));
       }
     }
-    for (const k of ["vectorPaths", "vectorNetwork"]) {
-      let drawn;
+    const m = getF6(x, "relativeTransform");
+    if (Array.isArray(m)) out.push(m.map((row) => Array.isArray(row) ? row.slice(0, 2).map((v) => typeof v === "number" ? Math.round(v * 1e3) / 1e3 + 0 : v) : null));
+    let net;
+    try {
+      net = getF6(x, "vectorNetwork");
+    } catch {
+      net = void 0;
+    }
+    if (isObj15(net)) out.push(resized ? relative(net, x.width, x.height) : meaning(net));
+    else {
+      let paths;
       try {
-        drawn = getF6(x, k);
+        paths = getF6(x, "vectorPaths");
       } catch {
-        drawn = null;
+        paths = void 0;
       }
-      if (drawn !== void 0) {
-        const text = canonical3(meaning(drawn));
+      if (paths !== void 0) {
+        const text = canonical3(meaning(paths));
         out.push(resized ? text.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : text);
       }
     }
@@ -19291,7 +19528,7 @@
     const defs = c.componentPropertyDefinitions;
     return Object.keys(defs).map((k) => {
       const d = defs[k];
-      return d && d.type !== "VARIANT" ? [k, d.type, d.defaultValue, d.preferredValues || null] : null;
+      return d && d.type !== "VARIANT" ? [k, meaning(d)] : null;
     }).filter((d) => d !== null);
   }
   var values = (p) => isObj15(p) ? Object.keys(p).map((k) => {
@@ -19335,6 +19572,17 @@
     }
     return all;
   }
+  function sectionsAround(s, moves) {
+    const out = [];
+    const walk = (n) => {
+      for (let p = n; p && p.type === "SECTION" && out.indexOf(p) < 0; p = p.parent) {
+        out.push(p);
+        for (const m of moves.values()) if (m.node === p) walk(m.parent);
+      }
+    };
+    walk(s);
+    return out;
+  }
   var layerGone = (on) => on !== null && "parent" in on && !inDocument(on);
   async function fileValues(list, t) {
     const out = /* @__PURE__ */ new Map();
@@ -19368,12 +19616,15 @@
     };
     const mains = [];
     const going = (op, n, key = n.id) => {
-      layer(op, n, () => ({ ...n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n), ...whole2(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+      const had = new Set(nodesBelow(n).map((x) => x.id));
+      const page = pageHolding(n);
+      const flows = () => page ? (page.flowStartingPoints || []).filter((f) => had.has(f.nodeId)).map((f) => [f.nodeId, f.name]) : null;
+      layer(op, n, () => ({ ...n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n), flows: flows(), ...whole2(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
       const e = out.get(op + ":" + key);
       if (!e || !inDocument(n)) return;
       const read2 = () => mainsBelow(n);
       mains.push(read2().then((m) => {
-        out.set(e.key, { ...e, mains: m, readMains: read2 });
+        out.set(e.key, { ...e, had, mains: m, readMains: read2 });
       }));
     };
     const read = async (i, op) => {
@@ -19409,8 +19660,7 @@
       if (gone) going(i, gone.node);
       const tree = t.trees.get(i);
       const u = tree ? tree.update : void 0;
-      if (tree && !u && tree.dest.section) for (let sec = tree.dest.section.node; sec && sec.type === "SECTION"; sec = sec.parent) {
-        const held2 = sec;
+      if (tree && !u && tree.dest.section) for (const held2 of sectionsAround(tree.dest.section.node, t.moves)) {
         layer(i, held2, () => ({ size: [Math.round(held2.width * 100) / 100, Math.round(held2.height * 100) / 100] }), "section " + held2.id);
       }
       if (u) {
@@ -20075,6 +20325,7 @@
         t.characters = op.text || "";
         if (op.fontSize) t.fontSize = op.fontSize;
         if (fill) t.fills = [fill];
+        joined2(parent);
         stillAsShown(parent);
         parent.appendChild(t);
         asLeft(parent);
@@ -20382,6 +20633,7 @@
     }
   }
   var MAX_ROUNDS = 50;
+  var FEED_LAG_MS = 1e3;
   async function batchWrites(list, images, mode, out, expect, approved) {
     const applied = [];
     const waiting = mode === "submit" && list.length ? waitingTicket() : null;
@@ -20496,10 +20748,14 @@
         }
       };
     };
-    const staleCard = async (skip) => {
+    const staleCard = async (skip, waited2 = false) => {
       if (!expect.values) return null;
       const values2 = await fileValues(list, targets);
-      const changed = changedSince(expect.values, values2, skip);
+      let changed = changedSince(expect.values, values2, skip);
+      const feed = waited2 && !expect.loose ? expect.feed : void 0;
+      if (feed) {
+        for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) changed = (changed || []).concat(e.who);
+      }
       if (!changed && !skip) guardWith(values2.values(), expect.loose);
       return changed ? { changed, values: values2, view: (await readCard()).view } : null;
     };
@@ -20509,9 +20765,9 @@
         if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
         const shown4 = /* @__PURE__ */ new Map();
         for (const [i, t] of rules.targets) shown4.set(i, { token: t.match.token, ...t.selection ? { selection: t.selection } : {} });
-        let from = { rules: shown4, values: values2 };
+        let from = { rules: shown4, values: values2, feed: { seq: feedNow(), at: Date.now() } };
         const anew = (r) => {
-          from = { rules: shown4, values: r.stale.values };
+          from = { rules: shown4, values: r.stale.values, feed: { seq: feedNow(), at: Date.now() } };
           return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed };
         };
         const card = openCard({
@@ -20538,7 +20794,7 @@
         return { card };
       }
     }
-    const stale = await staleCard();
+    const stale = await staleCard(void 0, true);
     if (stale) return { stale };
     if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
     if (approved) approved();
@@ -20944,215 +21200,6 @@
       if (lost !== void 0) out.push({ index, op: op.op, message: "destination '" + lost + "' is deleted by ops[" + String(gone.get(lost)) + "] of this batch (deletes run after every other op); drop one of the two" });
     }
     return out;
-  }
-
-  // ../bridge/src/change-feed.ts
-  var CHANGE_FEED_CAP = 1e3;
-  function stableStyleId(eventId) {
-    const at3 = eventId.indexOf(",");
-    return at3 < 0 ? eventId : eventId.slice(0, at3 + 1);
-  }
-
-  // src/change-feed.ts
-  var ring = [];
-  var base = 0;
-  var seq2 = 0;
-  function nextSeq() {
-    return ++seq2;
-  }
-  var evictedThrough = 0;
-  var startedAt = "";
-  var watched = [];
-  function str3(read) {
-    try {
-      const v = read();
-      return typeof v === "string" ? v : void 0;
-    } catch (e) {
-      return void 0;
-    }
-  }
-  function listOf(v) {
-    const out = [];
-    if (Array.isArray(v)) for (let i = 0; i < v.length; i++) out.push(v[i]);
-    return out;
-  }
-  function strings(v) {
-    const out = [];
-    for (const x of listOf(v)) if (typeof x === "string" && out.indexOf(x) < 0) out.push(x);
-    return out;
-  }
-  function originOf(v) {
-    return v === "LOCAL" ? "local" : v === "REMOTE" ? "remote" : void 0;
-  }
-  var NODE_TYPES = { CREATE: "create", DELETE: "delete", PROPERTY_CHANGE: "change" };
-  var STYLE_TYPES = { STYLE_CREATE: "create", STYLE_DELETE: "delete", STYLE_PROPERTY_CHANGE: "change" };
-  function typeOf(table, v) {
-    return typeof v === "string" && Object.prototype.hasOwnProperty.call(table, v) ? table[v] : void 0;
-  }
-  function ancestorIds(node) {
-    const out = [];
-    try {
-      let p = node.parent;
-      while (isRecord(p)) {
-        const cur = p;
-        const t = str3(() => cur.type);
-        if (t === "PAGE" || t === "DOCUMENT") break;
-        const id = str3(() => cur.id);
-        if (id === void 0) break;
-        out.push(id);
-        p = cur.parent;
-      }
-    } catch (e) {
-    }
-    return out;
-  }
-  function push(r) {
-    ring.push(r);
-    while (ring.length > CHANGE_FEED_CAP) {
-      const out = ring.shift();
-      if (out) evictedThrough = out.seq;
-    }
-  }
-  function record(r) {
-    const last3 = ring[ring.length - 1];
-    if (r.type === "change" && last3 && last3.type === "change" && last3.kind === r.kind && last3.id === r.id && last3.origin === r.origin) {
-      ring.pop();
-      const props = (last3.properties || []).slice();
-      for (const p of r.properties || []) if (props.indexOf(p) < 0) props.push(p);
-      const merged = { ...last3, ...r, properties: props };
-      if (r.name === void 0 && last3.name !== void 0) merged.name = last3.name;
-      if (r.parentId === void 0 && last3.parentId !== void 0) merged.parentId = last3.parentId;
-      if (r.ancestors === void 0 && last3.ancestors !== void 0) merged.ancestors = last3.ancestors;
-      push(merged);
-      return;
-    }
-    push(r);
-  }
-  function onNodeChanges(event, w) {
-    try {
-      if (!isRecord(event) || !Array.isArray(event.nodeChanges)) return;
-      const list = listOf(event.nodeChanges);
-      const at3 = (/* @__PURE__ */ new Date()).toISOString();
-      const page = str3(() => w.page.name);
-      if (page !== void 0) w.name = page;
-      const createdNow = /* @__PURE__ */ new Map();
-      for (const c of list) {
-        if (!isRecord(c)) continue;
-        const type = typeOf(NODE_TYPES, c.type);
-        const node = isRecord(c.node) ? c.node : {};
-        const id = typeof c.id === "string" ? c.id : str3(() => node.id);
-        if (type === void 0 || id === void 0 || id === "__proto__") continue;
-        const rec = { seq: 0, at: at3, kind: "node", type, id, page: w.name, pageId: w.pageId };
-        const name = type === "delete" ? void 0 : str3(() => node.name);
-        if (name !== void 0) rec.name = name;
-        const nodeType = str3(() => node.type);
-        if (nodeType !== void 0) rec.nodeType = nodeType;
-        const props = type === "change" ? strings(c.properties) : [];
-        if (type === "change") rec.properties = props;
-        if (type === "create" || props.indexOf("parent") >= 0) {
-          const parentId = str3(() => {
-            const p = node.parent;
-            return isRecord(p) ? p.id : void 0;
-          });
-          if (parentId !== void 0) rec.parentId = parentId;
-          if (parentId !== void 0) rec.ancestors = ancestorIds(node);
-        }
-        const origin = originOf(c.origin);
-        if (origin) rec.origin = origin;
-        const made2 = createdNow.get(id);
-        if (type === "change" && made2) {
-          if (name !== void 0) made2.name = name;
-          if (rec.parentId !== void 0) made2.parentId = rec.parentId;
-          if (rec.ancestors !== void 0) made2.ancestors = rec.ancestors;
-          continue;
-        }
-        rec.seq = nextSeq();
-        record(rec);
-        if (type === "create") {
-          const kept = ring[ring.length - 1];
-          if (kept) createdNow.set(id, kept);
-        }
-      }
-    } catch (e) {
-    }
-  }
-  function onStyleChanges(event) {
-    try {
-      if (!isRecord(event) || !Array.isArray(event.styleChanges)) return;
-      const list = listOf(event.styleChanges);
-      const at3 = (/* @__PURE__ */ new Date()).toISOString();
-      for (const c of list) {
-        if (!isRecord(c)) continue;
-        const type = typeOf(STYLE_TYPES, c.type);
-        if (type === void 0 || typeof c.id !== "string") continue;
-        const rec = { seq: 0, at: at3, kind: "style", type, id: stableStyleId(c.id) };
-        const style = c.style;
-        if (isRecord(style) && type !== "delete") {
-          const name = str3(() => style.name);
-          if (name !== void 0) rec.name = name;
-          const styleType = str3(() => style.type);
-          if (styleType !== void 0) rec.styleType = styleType;
-          const key = str3(() => style.key);
-          if (key !== void 0) rec.styleKey = key;
-        }
-        if (type === "change") rec.properties = strings(c.properties);
-        const origin = originOf(c.origin);
-        if (origin) rec.origin = origin;
-        rec.seq = nextSeq();
-        record(rec);
-      }
-    } catch (e) {
-    }
-  }
-  function watchPage(page, atStart) {
-    const pageId = str3(() => page.id);
-    if (pageId === void 0) return;
-    for (const w2 of watched) if (w2.pageId === pageId) return;
-    const name = str3(() => page.name);
-    const w = { page, pageId, name: name === void 0 ? "" : name, from: atStart ? seq2 : nextSeq() };
-    page.on("nodechange", (e) => onNodeChanges(e, w));
-    watched.push(w);
-  }
-  function startChangeFeed() {
-    startedAt = (/* @__PURE__ */ new Date()).toISOString();
-    base = 1 + Math.floor(Math.random() * 2 ** 52);
-    seq2 = base;
-    evictedThrough = base;
-    try {
-      watchPage(figma.currentPage, true);
-    } catch (e) {
-      console.error("[export] change feed: could not watch the current page:", e);
-    }
-    try {
-      figma.on("currentpagechange", () => {
-        try {
-          watchPage(figma.currentPage, false);
-        } catch (e) {
-          console.error("[export] change feed: could not watch the new page:", e);
-        }
-      });
-    } catch (e) {
-      console.error("[export] change feed: no currentpagechange:", e);
-    }
-    try {
-      figma.on("stylechange", onStyleChanges);
-    } catch (e) {
-      console.error("[export] change feed: no stylechange:", e);
-    }
-  }
-  function getChanges(since) {
-    const from = since === void 0 || since === 0 ? base : since;
-    const first2 = ring[0];
-    const pages = [];
-    for (const w of watched) {
-      const name = str3(() => w.page.name);
-      if (name !== void 0) w.name = name;
-      pages.push({ page: w.name, pageId: w.pageId, ...w.from > from ? { partial: true } : {} });
-    }
-    const changes = [];
-    for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {}, ...r.ancestors ? { ancestors: r.ancestors.slice() } : {} });
-    const dropped = from < base || from < evictedThrough || from > seq2;
-    return { cursor: seq2, oldest: first2 ? first2.seq : seq2 + 1, dropped, watching: { startedAt, pages }, changes };
   }
 
   // src/bridge.ts

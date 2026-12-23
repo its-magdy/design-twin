@@ -16,6 +16,7 @@ import { readText } from "./patch";
 import { runsMean } from "./text-merge";
 import { swapped, UNREADABLE, type Guarded, type Reading } from "./card-guard";
 import { nodesBelow } from "./structure";
+import { pageHolding } from "./places";
 import { removalsOf } from "./keyed";
 import { inDocument, nodeById } from "./node-lookup";
 
@@ -100,6 +101,13 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<str
 /** Every field of a layer the designer can set and a delete would take, as a write names them, then the rest by name. */
 const ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 } as const;
 const REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "descriptionMarkdown", "documentationLinks", "constrainProportions", "handleMirroring", "variableWidthStrokeProperties", "complexStrokeProperties", "transformModifiers", "transform3d", "transformOrigin", "scene3d", "textPathStartData", "characters", "fontName", "fontSize", "openTypeFeatures"] as const;
+/** A vector network with its points as parts of `w` × `h`. */
+function relative(net: Record<string, unknown>, w: number, h: number): unknown {
+  const at = (v: unknown, all: number): unknown => (typeof v === "number" ? Math.round((v / (all || 1)) * 1000) / 1000 + 0 : v);
+  const point = (p: unknown): unknown => (isObj(p) ? { ...p, x: at(p.x, w), y: at(p.y, h) } : p);
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? (v as unknown[]) : []);
+  return meaning({ ...net, vertices: list(net.vertices).map(point), segments: list(net.segments).map((g) => (isObj(g) ? { ...g, tangentStart: point(g.tangentStart), tangentEnd: point(g.tangentEnd) } : g)) });
+}
 const grouped = (n: BaseNode): n is GroupNode | BooleanOperationNode | TransformGroupNode => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
 /** Where `x` is, and its size and outline, as far as they are its own. Figma moves and resizes layers when something around
  *  them changes, which is no edit of theirs: in an auto-layout flow the layout gives the place; outside one, a layer
@@ -128,10 +136,17 @@ function place(x: SceneNode, root: BaseNode, sized = true): unknown {
     // Its own size, unless it follows its frame's (a hugging or filling one: said by its mode).
     if (!follows && sized) { const w = watch(x); addSize(w, x); const a = w.was(size) as { size: number; bound: string | null; follows: boolean }; out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near(a.size)); }
   }
-  for (const k of ["vectorPaths", "vectorNetwork"]) {
-    let drawn: unknown;
-    try { drawn = getF(x, k); } catch { drawn = null; }
-    if (drawn !== undefined) { const text = canonical(meaning(drawn)); out.push(resized ? text.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : text); }
+  // Flipped or turned, wherever it is.
+  const m = getF(x, "relativeTransform");
+  if (Array.isArray(m)) out.push((m as unknown[]).map((row) => (Array.isArray(row) ? (row as unknown[]).slice(0, 2).map((v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 + 0 : v)) : null)));
+  // An outline: one that follows its frame's size is read against its own, as every point moves with it.
+  let net: unknown;
+  try { net = getF(x, "vectorNetwork"); } catch { net = undefined; }
+  if (isObj(net)) out.push(resized ? relative(net, x.width, x.height) : meaning(net));
+  else {
+    let paths: unknown;
+    try { paths = getF(x, "vectorPaths"); } catch { paths = undefined; }
+    if (paths !== undefined) { const text = canonical(meaning(paths)); out.push(resized ? text.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : text); }
   }
   return out;
 }
@@ -194,7 +209,7 @@ function instance(x: InstanceNode, root: BaseNode): unknown {
 /** A component's property definitions but its variants' (those are their names). */
 function definitions(c: ComponentNode | ComponentSetNode): unknown {
   const defs = c.componentPropertyDefinitions;
-  return Object.keys(defs).map((k) => { const d = defs[k]; return d && d.type !== "VARIANT" ? [k, d.type, d.defaultValue, d.preferredValues || null] : null; }).filter((d) => d !== null);
+  return Object.keys(defs).map((k) => { const d = defs[k]; return d && d.type !== "VARIANT" ? [k, meaning(d)] : null; }).filter((d) => d !== null);
 }
 /** An instance's property values, by key. */
 const values = (p: unknown): unknown => (isObj(p) ? Object.keys(p).map((k) => { const v = p[k]; return [k, isObj(v) ? v.value : null]; }) : null);
@@ -226,6 +241,18 @@ function whole(n: BaseNode): Record<string, unknown> {
   return all;
 }
 
+/** Section `s` and the ones around it, where it is and where the batch moves it (or one around it) to. */
+function sectionsAround(s: BaseNode | null, moves: ResolvedTargets["moves"]): SectionNode[] {
+  const out: SectionNode[] = [];
+  const walk = (n: BaseNode | null): void => {
+    for (let p = n; p && p.type === "SECTION" && out.indexOf(p) < 0; p = p.parent) {
+      out.push(p);
+      for (const m of moves.values()) if (m.node === p) walk(m.parent);
+    }
+  };
+  walk(s);
+  return out;
+}
 /** `on` is a layer that is no longer in the document (a variable or a style has no place in it). */
 const layerGone = (on: object | null): boolean => on !== null && "parent" in on && !inDocument(on as BaseNode);
 
@@ -255,11 +282,15 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
   };
   const mains: Array<Promise<void>> = [];
   const going = (op: number, n: BaseNode, key = n.id): void => {
-    layer(op, n, () => ({ ...(n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n)), ...whole(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+    const had = new Set(nodesBelow(n).map((x) => x.id));
+    // The flows that start in it go with it.
+    const page = pageHolding(n);
+    const flows = (): unknown => (page ? (page.flowStartingPoints || []).filter((f) => had.has(f.nodeId)).map((f) => [f.nodeId, f.name]) : null);
+    layer(op, n, () => ({ ...(n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n)), flows: flows(), ...whole(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
     const e = out.get(op + ":" + key);
     if (!e || !inDocument(n)) return;
     const read = (): Promise<Reading> => mainsBelow(n);
-    mains.push(read().then((m) => { out.set(e.key, { ...e, mains: m, readMains: read }); }));
+    mains.push(read().then((m) => { out.set(e.key, { ...e, had, mains: m, readMains: read }); }));
   };
   const read = async (i: number, op: WriteOp): Promise<void> => {
     const p = t.patches.get(i);
@@ -291,7 +322,7 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     const tree = t.trees.get(i);
     const u = tree ? tree.update : undefined;
     // A new frame grows the section it lands in, and the ones around that.
-    if (tree && !u && tree.dest.section) for (let sec: BaseNode | null = tree.dest.section.node; sec && sec.type === "SECTION"; sec = sec.parent) { const held = sec; layer(i, held, () => ({ size: [Math.round(held.width * 100) / 100, Math.round(held.height * 100) / 100] }), "section " + held.id); }
+    if (tree && !u && tree.dest.section) for (const held of sectionsAround(tree.dest.section.node, t.moves)) { layer(i, held, () => ({ size: [Math.round(held.width * 100) / 100, Math.round(held.height * 100) / 100] }), "section " + held.id); }
     if (u) {
       layer(i, u.root, () => ({ root: u.root.id, main: main(u.root) }), "result");
       for (const x of u.plan.updates) {
