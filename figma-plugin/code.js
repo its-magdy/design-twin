@@ -1518,12 +1518,16 @@
   var CAP = 1e9;
   var FILL = 1;
   var STROKE = 2;
-  var ENDS = 3;
-  var MID = 4;
-  var OTHER = 5;
-  var OWN = 6;
-  var STRIDE = 7;
-  var ALL_SLOTS = 126;
+  var START = 3;
+  var END = 4;
+  var MID = 5;
+  var OTHER = 6;
+  var CLIP = 7;
+  var MASK = 8;
+  var OWN = 9;
+  var STRIDE = 10;
+  var ALL_SLOTS = 1022;
+  var adds = (slot) => slot === OTHER || slot === OWN;
   var HIDDEN = /* @__PURE__ */ new Set(["defs", "symbol", "clipPath", "mask", "pattern", "marker", "linearGradient", "radialGradient", "filter"]);
   var FREE = /* @__PURE__ */ new Set(["lineargradient", "radialgradient", "filter"]);
   var NOT_PAINTED = /* @__PURE__ */ new Set(["svg", "g", "defs", "symbol", "clippath", "mask", "pattern", "marker", "lineargradient", "radialgradient", "filter", "stop", "style", "title", "desc", "metadata", "a", "switch"]);
@@ -1532,9 +1536,12 @@
   function slotOf(prop) {
     if (prop === "fill") return FILL;
     if (prop === "stroke") return STROKE;
-    if (prop === "marker-start" || prop === "marker-end") return ENDS;
+    if (prop === "marker-start") return START;
+    if (prop === "marker-end") return END;
     if (prop === "marker" || prop === "marker-mid") return MID;
-    if (/^(clip-path|filter|(-webkit-)?mask(-.*)?)$/.test(prop)) return OWN;
+    if (prop === "clip-path") return CLIP;
+    if (/^(-webkit-)?mask(-image)?$/.test(prop)) return MASK;
+    if (/^(filter|-webkit-clip-path|(-webkit-)?mask-.*)$/.test(prop)) return OWN;
     return OTHER;
   }
   function idsOf(ref2) {
@@ -1601,17 +1608,27 @@
     flush();
   }
   var MAX_SELECTOR_TESTS = 2e5;
+  var MAX_ANCESTOR_TESTS = 5e5;
+  function namesIn(compound) {
+    const own4 = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
+    const names = own4.match(/[.#][^.#]+/g) || [];
+    const tag = /^[^.#]+/.exec(own4);
+    if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());
+    return names;
+  }
   function selectorsOf(prelude) {
     const out = [];
-    if (/[()[\]&@%"']/.test(prelude)) return [["*"]];
+    if (/[()[\]&@%"']/.test(prelude)) return [{ names: ["*"], above: [] }];
     for (const sel of prelude.split(",")) {
-      const parts = sel.split(/[\s>+~]+/).filter((p) => p !== "");
-      const last3 = parts[parts.length - 1] || "*";
-      const own4 = (last3.slice(last3.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
-      const names = own4.match(/[.#][^.#]+/g) || [];
-      const tag = /^[^.#]+/.exec(own4);
-      if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());
-      out.push(names.length ? names : ["*"]);
+      const parts = sel.trim().split(/([\s>+~]+)/);
+      const names = namesIn(parts[parts.length - 1] || "");
+      const above = [];
+      for (let k = 0; k + 2 < parts.length; k += 2) {
+        if (/[+~]/.test(parts[k + 1] || "")) continue;
+        const of = namesIn(parts[k] || "");
+        if (of.length) above.push(of);
+      }
+      out.push({ names: names.length ? names : ["*"], above });
     }
     return out;
   }
@@ -1648,9 +1665,9 @@
       for (const [b, prelude] of made2) {
         const h = holders[b];
         if (!h || !h.refs.length && !h.pass) continue;
-        selectorsOf(prelude).forEach((names) => {
-          const k = names.join(" ");
-          const e = keys.get(k) || { names, blocks: [], pass: 0 };
+        selectorsOf(prelude).forEach(({ names, above }) => {
+          const k = names.join(" ") + "|" + above.map((a) => a.join(" ")).join("|");
+          const e = keys.get(k) || { names, above, blocks: [], pass: 0 };
           if (e.blocks[e.blocks.length - 1] === b) return;
           e.blocks.push(b);
           e.pass |= h.pass;
@@ -1694,8 +1711,8 @@
       shapeText.forEach((list, i) => {
         let v = Math.max(1, sheetVertices);
         for (const [prop, value] of list) v = Math.max(v, vertices(prop, value));
-        vertexCount[i] = v;
-        mostVertices = Math.max(mostVertices, v);
+        vertexCount[i] = v + 1;
+        mostVertices = Math.max(mostVertices, v + 1);
       });
     }
     const matches = els.map(() => []);
@@ -1706,7 +1723,7 @@
       keys.forEach((k) => {
         const first2 = k.names[0] || "*";
         const list = rulesBy.get(first2) || [];
-        list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names });
+        list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names, above: k.above });
         rulesBy.set(first2, list);
         keyBlocks.push(k.blocks);
       });
@@ -1728,8 +1745,26 @@
         tests += testsBy.get(name) || 0;
       });
       if (tests <= MAX_SELECTOR_TESTS) {
+        const under2 = /* @__PURE__ */ new Map();
+        let left = MAX_ANCESTOR_TESTS;
+        const hasAbove = (i, compound) => {
+          const k = compound.join(" ");
+          let has3 = under2.get(k);
+          if (!has3) {
+            left -= n * compound.length;
+            if (left < 0) return true;
+            has3 = new Uint8Array(n);
+            for (let j = 1; j < n; j++) {
+              const p = (els[j] || { parent: 0 }).parent;
+              const names = namesOf[p];
+              if (has3[p] || names && compound.every((x) => names.has(x))) has3[j] = 1;
+            }
+            under2.set(k, has3);
+          }
+          return has3[i] === 1;
+        };
         namesOf.forEach((names, i) => names.forEach((name) => {
-          for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x))) (matches[i] || []).push(r);
+          for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x)) && r.above.every((a) => hasAbove(i, a))) (matches[i] || []).push(r);
         }));
       } else {
         const merged = /* @__PURE__ */ new Map();
@@ -1741,7 +1776,7 @@
             pass |= r.pass;
             for (const b of blocksOf[(r.node - keyBase) / STRIDE] || []) blocks.add(b);
           }
-          merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name] });
+          merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name], above: [] });
           keyBlocks.push(Array.from(blocks));
         });
         namesOf.forEach((names, i) => names.forEach((name) => {
@@ -1805,10 +1840,10 @@
         }
         const parent = (els[i] || { parent: -1 }).parent;
         const bit = 1 << slot;
-        if (parent >= 0 && (pass & bit || slot !== OWN && !(h.set & bit))) out2.push(parent * STRIDE + slot);
+        if (parent >= 0 && (pass & bit || slot <= OTHER && !(h.set & bit))) out2.push(parent * STRIDE + slot);
         return out2;
       }
-      const out = (kids2[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + OWN);
+      const out = (kids2[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + CLIP, node + MASK, node + OWN);
       if (painted(i)) for (let s = FILL; s <= OTHER; s++) out.push(node + s);
       return out;
     };
@@ -1819,8 +1854,16 @@
         c = Math.max(c, at3(x));
         d = Math.max(d, drawn[x] || 0);
       }
-      else if (node >= n * STRIDE || node % STRIDE) for (const x of deps) c += at3(x);
-      else {
+      else if (node >= n * STRIDE || node % STRIDE) {
+        const block = node >= n * STRIDE && node < keyBase;
+        const own4 = block ? deps.length : node < n * STRIDE ? refNodes(holders[(node - node % STRIDE) / STRIDE], node % STRIDE).length : 0;
+        let most = 0;
+        deps.forEach((x, k) => {
+          if (k < own4 || adds(node % STRIDE)) c += at3(x);
+          else most = Math.max(most, at3(x));
+        });
+        c = Math.max(c, most);
+      } else {
         const i = node / STRIDE;
         let links = 0;
         for (const x of linkNodes(i)) {
@@ -1830,13 +1873,13 @@
         d += 1;
         for (const k of kids2[i] || []) {
           c += at3(k * STRIDE);
-          if (!HIDDEN.has((els[k] || { name: "" }).name)) d += drawn[k * STRIDE] || 0;
+          if (!HIDDEN.has((els[k] || { name: "" }).name.split(":").pop() || "")) d += drawn[k * STRIDE] || 0;
         }
-        c += at3(node + OWN);
+        c += at3(node + CLIP) + at3(node + MASK) + at3(node + OWN);
         if (!painted(i)) c += 1 + links;
         else {
           const paint = 1 + at3(node + FILL) + at3(node + STROKE) + at3(node + OTHER);
-          const ends = at3(node + ENDS), mid = at3(node + MID);
+          const ends = at3(node + START) + at3(node + END), mid = at3(node + MID);
           c += locals[i] === "use" ? (1 + links) * (paint + ends + mid * mostVertices) : (1 + links + ends + mid * (vertexCount[i] || 1)) * paint;
         }
       }
@@ -1867,7 +1910,7 @@
           if (node === dep) break;
         }
         if (!id && dep >= idBase) id = idNames[dep - idBase >> 1] || "";
-        return "holds a reference cycle: `#" + (id.length > 40 ? id.slice(0, 40) + "\u2026" : id) + "` is drawn inside itself (point the `<use>`, link or `url(#\u2026)` at an element that does not hold it)";
+        return "holds a reference cycle: `#" + (id.length > 40 ? id.slice(0, 40) + "\u2026" : id) + "` is drawn inside itself (point the `<use>`, link or `url(#\u2026)` at an element that does not hold it" + (keys.size ? "; if only a style rule makes it look so, put its paint on the elements themselves" : "") + ")";
       }
       state[dep] = 1;
       stack.push({ node: dep, deps: needs(dep), next: 0 });
@@ -12397,7 +12440,7 @@
     try {
       root = rootCopy ? copyOf(rootCopy, t.spec, made2) : figma.createFrame();
     } catch (e) {
-      discard([], made2, START, "created tree", changes);
+      discard([], made2, START2, "created tree", changes);
       throw e;
     }
     const key = t.spec.key;
@@ -12408,7 +12451,7 @@
       shown4 = rootCopy ? root.visible : t.spec.hidden !== true;
       root.visible = false;
       if (!rootCopy && root.type === "FRAME") applyFrame(root, t.spec, null, made2);
-      await finish(made2, START, holdingDest(t.dest, consent2));
+      await finish(made2, START2, holdingDest(t.dest, consent2));
       landed = land(root, t.dest, t.spec);
       t.landed.push(...landed.warnings);
       root.visible = shown4;
@@ -12418,7 +12461,7 @@
       }
       markCreated(root);
     } catch (e) {
-      discard([[root, "the unfinished tree"]], made2, START, "created tree", changes);
+      discard([[root, "the unfinished tree"]], made2, START2, "created tree", changes);
       if (landed) {
         try {
           landed.undo();
@@ -12492,7 +12535,7 @@
         }
         arrangeVariants(set, t.spec, null);
       }
-      await finish(made2, START, holdingDest(t.dest, consent2));
+      await finish(made2, START2, holdingDest(t.dest, consent2));
       const keys = addDefs(root, fileDefs(t.spec, t.refs));
       wireAll(made2.pairs, keys);
       landed = land(root, t.dest, t.spec);
@@ -12522,7 +12565,7 @@
         }
       };
     } catch (e) {
-      discard(parts.slice().reverse().map((p) => [p, p === root ? "the unfinished component" : "the unfinished variant"]), made2, START, "created component", changes);
+      discard(parts.slice().reverse().map((p) => [p, p === root ? "the unfinished component" : "the unfinished variant"]), made2, START2, "created component", changes);
       if (landed) {
         try {
           landed.undo();
@@ -12554,7 +12597,7 @@
       } });
     }
   }
-  function madeNodes(made2, from = START) {
+  function madeNodes(made2, from = START2) {
     return made2.pairs.slice(from.pairs).map(([n]) => n).concat(made2.layers.slice(from.layers));
   }
   function below(n, of) {
@@ -12571,9 +12614,9 @@
   function newMade(refs2, clones) {
     return { frames: 0, texts: 0, instances: 0, svgs: 0, clones: 0, handles: /* @__PURE__ */ new Map(), refs: refs2, copies: clones, styled: [], painted: [], effected: [], rich: [], patches: [], pairs: [], layers: [], strays: [] };
   }
-  var START = { styled: 0, painted: 0, effected: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
+  var START2 = { styled: 0, painted: 0, effected: 0, rich: 0, patches: 0, pairs: 0, layers: 0, strays: 0 };
   var madeFrom = (made2) => ({ styled: made2.styled.length, painted: made2.painted.length, effected: made2.effected.length, rich: made2.rich.length, patches: made2.patches.length, pairs: made2.pairs.length, layers: made2.layers.length, strays: made2.strays.length });
-  function checkMade(made2, from = START) {
+  function checkMade(made2, from = START2) {
     for (const [n] of made2.pairs.slice(from.pairs)) stillInDocument(n);
     for (const p of made2.patches.slice(from.patches)) stillInDocument(p.node);
   }

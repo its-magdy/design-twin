@@ -698,8 +698,8 @@ mode inside a spec (`variableModes`) is a `setVariableMode` op after the tree la
   trees.
 - `treeFile` at most 2 MB; `key` at most 200 characters.
 - An image file at most 8 MB and 4096 px a side (PNG, JPEG or GIF); a batch's images at most 32 MB together.
-- An SVG node's markup at most 262,144 characters and 5,000 elements, counted with every `<use>` expanded (50,000 with
-  its patterns, masks, clips and markers followed too; an `svgFile` at most 1 MB); a batch's markup at most 2,097,152
+- An SVG node's markup at most 262,144 characters, 5,000 elements as written and 5,000 drawn with every `<use>` expanded
+  (50,000 with its patterns, masks, clips and markers followed too; an `svgFile` at most 1 MB); a batch's markup at most 2,097,152
   characters together.
 - A call holds 45 s for the designer; a waiting card is withdrawn 2 min after the last poll, 15 min at most; a
   rejection reason is cut at 500 characters.

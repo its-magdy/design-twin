@@ -145,7 +145,7 @@ export const cases: Case[] = [{
     refuse("the same, from `style`", doc(chain("pattern", (id) => ('<rect style="stroke:red;/* x */stroke:url( \'#' + id + '\' )"/>').repeat(10))), MANY);
     refuse("masks of masks", doc(chain("mask", (id) => ('<rect mask="url(#' + id + ')"/>').repeat(10))), MANY);
     refuse("markers of markers", doc(chain("marker", (id) => ('<path marker-end="url(#' + id + ')"/>').repeat(10))), MANY);
-    refuse("clips of clips, from classes", doc("<style>" + Array.from({ length: 9 }, (_, i) => "@media all{.x .k" + i + ":hover,b{clip-path:url(#a" + i + ")}}").join("") + "</style>" + chain("clipPath", (id) => ('<rect class="q k' + id.slice(1) + '"/>').repeat(10))), MANY);
+    refuse("clips of clips, from classes", doc("<style>" + Array.from({ length: 9 }, (_, i) => "@media all{.x .k" + i + ":hover,b{clip-path:url(#a" + i + ")}}").join("") + "</style><g class=\"x\">" + chain("clipPath", (id) => ('<rect class="q k' + id.slice(1) + '"/>').repeat(10)) + "</g>"), MANY);
     refuse("a mid marker on a path of very many points", doc('<marker id="m">' + "<path/>".repeat(100) + '</marker><path marker-mid="url(#m)" d="M0 0' + "h1".repeat(2000) + '"/>'), MANY);
 
     // What ordinary files do.
@@ -157,6 +157,10 @@ export const cases: Case[] = [{
     take("one clip on many layers, by attribute and by class", doc('<style>.a,.b{fill:none}.b{clip-path:url(#c)}</style><clipPath id="c"><path id="p"/></clipPath>' + '<g class="b" clip-path="url(#c)"><path class="a"/></g>'.repeat(2000)));
     take("a clip that is a copy of a shape", doc('<defs><rect id="r"/></defs><clipPath id="c"><use xlink:href="#r"/></clipPath><g clip-path="url(#c)"><use href="#r"/></g>'));
     take("a rule that needs two classes is not the rule of an element with one", '<svg viewBox="0 0 20 20"><style>.tile.decorated,rect.tile#t,g.tile{fill:url(#p)}</style><defs><pattern id="p"><rect class="tile"/></pattern></defs><rect class="tile decorated"/></svg>');
+    take("a rule for shapes of a group is not one for the pattern's own", '<svg><style>.swatch rect,.swatch>rect,.swatch g + rect{fill:url(#p)}</style><defs><pattern id="p"><rect/></pattern></defs><g class="swatch"><g/><rect/></g></svg>');
+    refuse("…and is, under such a group", '<svg><style>.swatch .b > rect{fill:url(#p)}</style><g class="swatch"><g class="b"><pattern id="p"><rect/></pattern></g></g></svg>', CYCLE);
+    take("one paint given by two rules is one paint", doc("<style>.tile{fill:url(#p);clip-path:url(#p)}.active{fill:url(#p)}</style>" + '<pattern id="p">' + "<rect/>".repeat(40) + "</pattern>" + '<rect class="tile active"/>'.repeat(500)));
+    take("definitions in a prefixed `<s:defs>`", doc('<s:defs><g id="g">' + "<path/>".repeat(3000) + "</g></s:defs>" + use("g")));
     refuse("…and is of one with both", '<svg><style>rect.tile.decorated:hover{fill:url(#p)}</style><pattern id="p"><rect class="decorated x tile"/></pattern></svg>', CYCLE);
     refuse("ids and classes given in capitals", doc('<g ID="a"><style>.k{fill:url(#a)}</style><path CLASS="k"/></g>'), CYCLE);
     // 14 classes on each of 3,000 elements, and thousands of rules of two and three of them: matched by first name alone.

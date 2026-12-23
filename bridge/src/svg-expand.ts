@@ -7,7 +7,7 @@
 // that needs itself is a cycle: refused.
 //
 // Where the markup is ambiguous it counts high: an id given twice is its biggest holder, a CSS rule applies to every
-// element its last compound selector (tag, id and classes) could match, `inherit` and `var()` take the parent's references. Gradients and filters
+// element with the names it asks for, on it and above it (a pseudo-class, an attribute or a sibling is not read), `inherit` and `var()` take the parent's references. Gradients and filters
 // draw no elements, so naming one costs nothing.
 //
 // Pure, and in the plugin bundle: ES2019, no `??` or `?.` (see svg-spec.ts).
@@ -21,9 +21,12 @@ export const MAX_SVG_REFERENCED = 50000;
 
 const CAP = 1e9; // costs saturate here (no Infinity, so no NaN)
 
-// A holder of declarations (an element, or a CSS block) has six slots; an element's node 0 is its own cost.
-const FILL = 1, STROKE = 2, ENDS = 3, MID = 4, OTHER = 5, OWN = 6, STRIDE = 7;
-const ALL_SLOTS = 0b1111110;
+// A holder of declarations (an element, or a CSS block) has nine slots; an element's node 0 is its own cost. Up to OTHER
+// they are inherited. OTHER and OWN hold several properties, which add up; each other slot is one property, of which one
+// value applies (the element's, a rule's or its parent's), so its cost is the biggest of them.
+const FILL = 1, STROKE = 2, START = 3, END = 4, MID = 5, OTHER = 6, CLIP = 7, MASK = 8, OWN = 9, STRIDE = 10;
+const ALL_SLOTS = 0b1111111110;
+const adds = (slot: number): boolean => slot === OTHER || slot === OWN;
 
 /** Drawn only where something names them. */
 const HIDDEN = new Set(["defs", "symbol", "clipPath", "mask", "pattern", "marker", "linearGradient", "radialGradient", "filter"]);
@@ -40,9 +43,12 @@ const localOf = (name: string): string => name.slice(name.lastIndexOf(":") + 1).
 function slotOf(prop: string): number {
   if (prop === "fill") return FILL;
   if (prop === "stroke") return STROKE;
-  if (prop === "marker-start" || prop === "marker-end") return ENDS;
+  if (prop === "marker-start") return START;
+  if (prop === "marker-end") return END;
   if (prop === "marker" || prop === "marker-mid") return MID;
-  if (/^(clip-path|filter|(-webkit-)?mask(-.*)?)$/.test(prop)) return OWN;
+  if (prop === "clip-path") return CLIP;
+  if (/^(-webkit-)?mask(-image)?$/.test(prop)) return MASK;
+  if (/^(filter|-webkit-clip-path|(-webkit-)?mask-.*)$/.test(prop)) return OWN;
   return OTHER; // unknown, or a custom property: inherited, as far as is known
 }
 
@@ -116,19 +122,33 @@ function readCss(css: string, on: { open: (prelude: string) => void; close: () =
  *  that has the first name of its selector. */
 const MAX_SELECTOR_TESTS = 200000;
 
-/** What an element must have for each selector of a rule to match it, as its last compound says: its tag, `.class`es and
- *  `#id`, or `*`. (What stands before that, and a pseudo-class, can only narrow it: not read.) */
-function selectorsOf(prelude: string): string[][] {
-  const out: string[][] = [];
-  if (/[()[\]&@%"']/.test(prelude)) return [["*"]];
+/** The most element-to-compound tests done to read what a selector asks of an element's ancestors; past it, that part is not
+ *  read. */
+const MAX_ANCESTOR_TESTS = 500000;
+
+/** What a selector asks for: names of the element (its tag, `.class`es and `#id`, or `*`), and of ancestors, each list on
+ *  one of them. */
+interface Selector { names: string[]; above: string[][] }
+function namesIn(compound: string): string[] {
+  const own = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
+  const names: string[] = own.match(/[.#][^.#]+/g) || [];
+  const tag = /^[^.#]+/.exec(own);
+  if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase()); // (a keyframe is no tag)
+  return names;
+}
+function selectorsOf(prelude: string): Selector[] {
+  const out: Selector[] = [];
+  if (/[()[\]&@%"']/.test(prelude)) return [{ names: ["*"], above: [] }];
   for (const sel of prelude.split(",")) {
-    const parts = sel.split(/[\s>+~]+/).filter((p) => p !== "");
-    const last = parts[parts.length - 1] || "*";
-    const own = (last.slice(last.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
-    const names: string[] = own.match(/[.#][^.#]+/g) || [];
-    const tag = /^[^.#]+/.exec(own);
-    if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase()); // (a keyframe is no tag)
-    out.push(names.length ? names : ["*"]);
+    const parts = sel.trim().split(/([\s>+~]+)/); // compound, combinator, compound, …
+    const names = namesIn(parts[parts.length - 1] || "");
+    const above: string[][] = [];
+    for (let k = 0; k + 2 < parts.length; k += 2) {
+      if (/[+~]/.test(parts[k + 1] || "")) continue; // a sibling
+      const of = namesIn(parts[k] || "");
+      if (of.length) above.push(of);
+    }
+    out.push({ names: names.length ? names : ["*"], above });
   }
   return out;
 }
@@ -149,7 +169,7 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
   let sheetVertices = 0;
 
   // The style sheets: each block's declarations, and by each selector (`keys`), the blocks.
-  const keys = new Map<string, { names: string[]; blocks: number[]; pass: number }>();
+  const keys = new Map<string, { names: string[]; above: string[][]; blocks: number[]; pass: number }>();
   const readSheet = (css: string): void => {
     const top = holders.length;
     holders.push(holder());
@@ -167,9 +187,9 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
     for (const [b, prelude] of made) {
       const h = holders[b];
       if (!h || (!h.refs.length && !h.pass)) continue;
-      selectorsOf(prelude).forEach((names) => {
-        const k = names.join(" ");
-        const e = keys.get(k) || { names, blocks: [], pass: 0 };
+      selectorsOf(prelude).forEach(({ names, above }) => {
+        const k = names.join(" ") + "|" + above.map((a) => a.join(" ")).join("|");
+        const e = keys.get(k) || { names, above, blocks: [], pass: 0 };
         if (e.blocks[e.blocks.length - 1] === b) return;
         e.blocks.push(b);
         e.pass |= h.pass;
@@ -212,8 +232,8 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
     shapeText.forEach((list, i) => {
       let v = Math.max(1, sheetVertices);
       for (const [prop, value] of list) v = Math.max(v, vertices(prop, value));
-      vertexCount[i] = v;
-      mostVertices = Math.max(mostVertices, v);
+      vertexCount[i] = v + 1; // (`marker` draws one at the start and one at the end of a lone point)
+      mostVertices = Math.max(mostVertices, v + 1);
     });
   }
 
@@ -222,12 +242,12 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
   const keyBase = holders.length * STRIDE;
   const keyBlocks: number[][] = [];
   if (keys.size) {
-    interface Rule { node: number; pass: number; names: string[] }
+    interface Rule { node: number; pass: number; names: string[]; above: string[][] }
     const rulesBy = new Map<string, Rule[]>(); // by the first name each needs
     keys.forEach((k) => {
       const first = k.names[0] || "*";
       const list = rulesBy.get(first) || [];
-      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names });
+      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names, above: k.above });
       rulesBy.set(first, list);
       keyBlocks.push(k.blocks);
     });
@@ -245,8 +265,27 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
     let tests = 0;
     for (const names of namesOf) names.forEach((name) => { tests += testsBy.get(name) || 0; });
     if (tests <= MAX_SELECTOR_TESTS) {
+      // For each compound asked of an ancestor: which elements have one that matches (a parent comes before its children).
+      const under = new Map<string, Uint8Array>();
+      let left = MAX_ANCESTOR_TESTS;
+      const hasAbove = (i: number, compound: string[]): boolean => {
+        const k = compound.join(" ");
+        let has = under.get(k);
+        if (!has) {
+          left -= n * compound.length;
+          if (left < 0) return true;
+          has = new Uint8Array(n);
+          for (let j = 1; j < n; j++) {
+            const p = (els[j] || { parent: 0 }).parent;
+            const names = namesOf[p];
+            if (has[p] || (names && compound.every((x) => names.has(x)))) has[j] = 1;
+          }
+          under.set(k, has);
+        }
+        return has[i] === 1;
+      };
       namesOf.forEach((names, i) => names.forEach((name) => {
-        for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x))) (matches[i] || []).push(r);
+        for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x)) && r.above.every((a) => hasAbove(i, a))) (matches[i] || []).push(r);
       }));
     } else {
       // Too many to tell apart: one node per first name, holding every block of its rules.
@@ -256,7 +295,7 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
         const blocks = new Set<number>();
         let pass = 0;
         for (const r of list) { pass |= r.pass; for (const b of blocksOf[(r.node - keyBase) / STRIDE] || []) blocks.add(b); }
-        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name] });
+        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name], above: [] });
         keyBlocks.push(Array.from(blocks));
       });
       namesOf.forEach((names, i) => names.forEach((name) => { const r = merged.get(name); if (r) (matches[i] || []).push(r); }));
@@ -302,10 +341,10 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
       for (const k of matches[i] || []) { out.push(k.node + slot); pass |= k.pass; }
       const parent = (els[i] || { parent: -1 }).parent;
       const bit = 1 << slot;
-      if (parent >= 0 && (pass & bit || (slot !== OWN && !(h.set & bit)))) out.push(parent * STRIDE + slot);
+      if (parent >= 0 && (pass & bit || (slot <= OTHER && !(h.set & bit)))) out.push(parent * STRIDE + slot);
       return out;
     }
-    const out = (kids[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + OWN);
+    const out = (kids[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + CLIP, node + MASK, node + OWN);
     if (painted(i)) for (let s = FILL; s <= OTHER; s++) out.push(node + s);
     return out;
   };
@@ -313,19 +352,26 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
     const at = (x: number): number => cost[x] || 0;
     let c = 0, d = 0;
     if (node >= idBase) for (const x of deps) { c = Math.max(c, at(x)); d = Math.max(d, drawn[x] || 0); }
-    else if (node >= n * STRIDE || node % STRIDE) for (const x of deps) c += at(x);
+    else if (node >= n * STRIDE || node % STRIDE) {
+      // A block's own references add up; of the blocks and the parent that could give one property, one does.
+      const block = node >= n * STRIDE && node < keyBase;
+      const own = block ? deps.length : node < n * STRIDE ? refNodes(holders[(node - (node % STRIDE)) / STRIDE], node % STRIDE).length : 0;
+      let most = 0;
+      deps.forEach((x, k) => { if (k < own || adds(node % STRIDE)) c += at(x); else most = Math.max(most, at(x)); });
+      c = Math.max(c, most);
+    }
     else {
       const i = node / STRIDE;
       let links = 0;
       for (const x of linkNodes(i)) { links += at(x); if (locals[i] === "use") d += drawn[x] || 0; }
       d += 1;
-      for (const k of kids[i] || []) { c += at(k * STRIDE); if (!HIDDEN.has((els[k] || { name: "" }).name)) d += drawn[k * STRIDE] || 0; }
-      c += at(node + OWN);
+      for (const k of kids[i] || []) { c += at(k * STRIDE); if (!HIDDEN.has(((els[k] || { name: "" }).name.split(":").pop() || ""))) d += drawn[k * STRIDE] || 0; }
+      c += at(node + CLIP) + at(node + MASK) + at(node + OWN);
       if (!painted(i)) c += 1 + links;
       else {
         // What is copied or marked takes this element's paint (inherited, or `context-fill`), so the two multiply.
         const paint = 1 + at(node + FILL) + at(node + STROKE) + at(node + OTHER);
-        const ends = at(node + ENDS), mid = at(node + MID);
+        const ends = at(node + START) + at(node + END), mid = at(node + MID);
         c += locals[i] === "use" ? (1 + links) * (paint + ends + mid * mostVertices) : (1 + links + ends + mid * (vertexCount[i] || 1)) * paint;
       }
     }
@@ -350,7 +396,7 @@ export function expansionProblem(els: readonly SvgElement[], sheets: readonly st
         if (node === dep) break;
       }
       if (!id && dep >= idBase) id = idNames[(dep - idBase) >> 1] || "";
-      return "holds a reference cycle: `#" + (id.length > 40 ? id.slice(0, 40) + "…" : id) + "` is drawn inside itself (point the `<use>`, link or `url(#…)` at an element that does not hold it)";
+      return "holds a reference cycle: `#" + (id.length > 40 ? id.slice(0, 40) + "…" : id) + "` is drawn inside itself (point the `<use>`, link or `url(#…)` at an element that does not hold it" + (keys.size ? "; if only a style rule makes it look so, put its paint on the elements themselves" : "") + ")";
     }
     state[dep] = 1;
     stack.push({ node: dep, deps: needs(dep), next: 0 });

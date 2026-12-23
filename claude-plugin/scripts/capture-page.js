@@ -2851,12 +2851,16 @@ var MAX_SVG_REFERENCED = 5e4;
 var CAP = 1e9;
 var FILL = 1;
 var STROKE = 2;
-var ENDS = 3;
-var MID = 4;
-var OTHER = 5;
-var OWN = 6;
-var STRIDE = 7;
-var ALL_SLOTS = 126;
+var START = 3;
+var END = 4;
+var MID = 5;
+var OTHER = 6;
+var CLIP = 7;
+var MASK = 8;
+var OWN = 9;
+var STRIDE = 10;
+var ALL_SLOTS = 1022;
+var adds = (slot) => slot === OTHER || slot === OWN;
 var HIDDEN = /* @__PURE__ */ new Set(["defs", "symbol", "clipPath", "mask", "pattern", "marker", "linearGradient", "radialGradient", "filter"]);
 var FREE = /* @__PURE__ */ new Set(["lineargradient", "radialgradient", "filter"]);
 var NOT_PAINTED = /* @__PURE__ */ new Set(["svg", "g", "defs", "symbol", "clippath", "mask", "pattern", "marker", "lineargradient", "radialgradient", "filter", "stop", "style", "title", "desc", "metadata", "a", "switch"]);
@@ -2865,9 +2869,12 @@ var localOf = (name) => name.slice(name.lastIndexOf(":") + 1).toLowerCase();
 function slotOf(prop) {
   if (prop === "fill") return FILL;
   if (prop === "stroke") return STROKE;
-  if (prop === "marker-start" || prop === "marker-end") return ENDS;
+  if (prop === "marker-start") return START;
+  if (prop === "marker-end") return END;
   if (prop === "marker" || prop === "marker-mid") return MID;
-  if (/^(clip-path|filter|(-webkit-)?mask(-.*)?)$/.test(prop)) return OWN;
+  if (prop === "clip-path") return CLIP;
+  if (/^(-webkit-)?mask(-image)?$/.test(prop)) return MASK;
+  if (/^(filter|-webkit-clip-path|(-webkit-)?mask-.*)$/.test(prop)) return OWN;
   return OTHER;
 }
 function idsOf(ref2) {
@@ -2934,17 +2941,27 @@ function readCss(css, on) {
   flush();
 }
 var MAX_SELECTOR_TESTS = 2e5;
+var MAX_ANCESTOR_TESTS = 5e5;
+function namesIn(compound) {
+  const own2 = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
+  const names = own2.match(/[.#][^.#]+/g) || [];
+  const tag = /^[^.#]+/.exec(own2);
+  if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());
+  return names;
+}
 function selectorsOf(prelude) {
   const out = [];
-  if (/[()[\]&@%"']/.test(prelude)) return [["*"]];
+  if (/[()[\]&@%"']/.test(prelude)) return [{ names: ["*"], above: [] }];
   for (const sel of prelude.split(",")) {
-    const parts = sel.split(/[\s>+~]+/).filter((p) => p !== "");
-    const last = parts[parts.length - 1] || "*";
-    const own2 = (last.slice(last.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
-    const names = own2.match(/[.#][^.#]+/g) || [];
-    const tag = /^[^.#]+/.exec(own2);
-    if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());
-    out.push(names.length ? names : ["*"]);
+    const parts = sel.trim().split(/([\s>+~]+)/);
+    const names = namesIn(parts[parts.length - 1] || "");
+    const above = [];
+    for (let k = 0; k + 2 < parts.length; k += 2) {
+      if (/[+~]/.test(parts[k + 1] || "")) continue;
+      const of = namesIn(parts[k] || "");
+      if (of.length) above.push(of);
+    }
+    out.push({ names: names.length ? names : ["*"], above });
   }
   return out;
 }
@@ -2981,9 +2998,9 @@ function expansionProblem(els, sheets, maxDrawn) {
     for (const [b, prelude] of made) {
       const h = holders[b];
       if (!h || !h.refs.length && !h.pass) continue;
-      selectorsOf(prelude).forEach((names) => {
-        const k = names.join(" ");
-        const e = keys.get(k) || { names, blocks: [], pass: 0 };
+      selectorsOf(prelude).forEach(({ names, above }) => {
+        const k = names.join(" ") + "|" + above.map((a) => a.join(" ")).join("|");
+        const e = keys.get(k) || { names, above, blocks: [], pass: 0 };
         if (e.blocks[e.blocks.length - 1] === b) return;
         e.blocks.push(b);
         e.pass |= h.pass;
@@ -3027,8 +3044,8 @@ function expansionProblem(els, sheets, maxDrawn) {
     shapeText.forEach((list, i) => {
       let v = Math.max(1, sheetVertices);
       for (const [prop, value] of list) v = Math.max(v, vertices(prop, value));
-      vertexCount[i] = v;
-      mostVertices = Math.max(mostVertices, v);
+      vertexCount[i] = v + 1;
+      mostVertices = Math.max(mostVertices, v + 1);
     });
   }
   const matches = els.map(() => []);
@@ -3039,7 +3056,7 @@ function expansionProblem(els, sheets, maxDrawn) {
     keys.forEach((k) => {
       const first = k.names[0] || "*";
       const list = rulesBy.get(first) || [];
-      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names });
+      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, names: k.names, above: k.above });
       rulesBy.set(first, list);
       keyBlocks.push(k.blocks);
     });
@@ -3061,8 +3078,26 @@ function expansionProblem(els, sheets, maxDrawn) {
       tests += testsBy.get(name) || 0;
     });
     if (tests <= MAX_SELECTOR_TESTS) {
+      const under = /* @__PURE__ */ new Map();
+      let left = MAX_ANCESTOR_TESTS;
+      const hasAbove = (i, compound) => {
+        const k = compound.join(" ");
+        let has = under.get(k);
+        if (!has) {
+          left -= n * compound.length;
+          if (left < 0) return true;
+          has = new Uint8Array(n);
+          for (let j = 1; j < n; j++) {
+            const p = (els[j] || { parent: 0 }).parent;
+            const names = namesOf[p];
+            if (has[p] || names && compound.every((x) => names.has(x))) has[j] = 1;
+          }
+          under.set(k, has);
+        }
+        return has[i] === 1;
+      };
       namesOf.forEach((names, i) => names.forEach((name) => {
-        for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x))) (matches[i] || []).push(r);
+        for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x)) && r.above.every((a) => hasAbove(i, a))) (matches[i] || []).push(r);
       }));
     } else {
       const merged = /* @__PURE__ */ new Map();
@@ -3074,7 +3109,7 @@ function expansionProblem(els, sheets, maxDrawn) {
           pass |= r.pass;
           for (const b of blocksOf[(r.node - keyBase) / STRIDE] || []) blocks.add(b);
         }
-        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name] });
+        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, names: [name], above: [] });
         keyBlocks.push(Array.from(blocks));
       });
       namesOf.forEach((names, i) => names.forEach((name) => {
@@ -3138,10 +3173,10 @@ function expansionProblem(els, sheets, maxDrawn) {
       }
       const parent = (els[i] || { parent: -1 }).parent;
       const bit = 1 << slot;
-      if (parent >= 0 && (pass & bit || slot !== OWN && !(h.set & bit))) out2.push(parent * STRIDE + slot);
+      if (parent >= 0 && (pass & bit || slot <= OTHER && !(h.set & bit))) out2.push(parent * STRIDE + slot);
       return out2;
     }
-    const out = (kids[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + OWN);
+    const out = (kids[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + CLIP, node + MASK, node + OWN);
     if (painted(i)) for (let s = FILL; s <= OTHER; s++) out.push(node + s);
     return out;
   };
@@ -3152,8 +3187,16 @@ function expansionProblem(els, sheets, maxDrawn) {
       c = Math.max(c, at2(x));
       d = Math.max(d, drawn[x] || 0);
     }
-    else if (node >= n * STRIDE || node % STRIDE) for (const x of deps) c += at2(x);
-    else {
+    else if (node >= n * STRIDE || node % STRIDE) {
+      const block = node >= n * STRIDE && node < keyBase;
+      const own2 = block ? deps.length : node < n * STRIDE ? refNodes(holders[(node - node % STRIDE) / STRIDE], node % STRIDE).length : 0;
+      let most = 0;
+      deps.forEach((x, k) => {
+        if (k < own2 || adds(node % STRIDE)) c += at2(x);
+        else most = Math.max(most, at2(x));
+      });
+      c = Math.max(c, most);
+    } else {
       const i = node / STRIDE;
       let links = 0;
       for (const x of linkNodes(i)) {
@@ -3163,13 +3206,13 @@ function expansionProblem(els, sheets, maxDrawn) {
       d += 1;
       for (const k of kids[i] || []) {
         c += at2(k * STRIDE);
-        if (!HIDDEN.has((els[k] || { name: "" }).name)) d += drawn[k * STRIDE] || 0;
+        if (!HIDDEN.has((els[k] || { name: "" }).name.split(":").pop() || "")) d += drawn[k * STRIDE] || 0;
       }
-      c += at2(node + OWN);
+      c += at2(node + CLIP) + at2(node + MASK) + at2(node + OWN);
       if (!painted(i)) c += 1 + links;
       else {
         const paint2 = 1 + at2(node + FILL) + at2(node + STROKE) + at2(node + OTHER);
-        const ends = at2(node + ENDS), mid = at2(node + MID);
+        const ends = at2(node + START) + at2(node + END), mid = at2(node + MID);
         c += locals[i] === "use" ? (1 + links) * (paint2 + ends + mid * mostVertices) : (1 + links + ends + mid * (vertexCount[i] || 1)) * paint2;
       }
     }
@@ -3200,7 +3243,7 @@ function expansionProblem(els, sheets, maxDrawn) {
         if (node === dep) break;
       }
       if (!id && dep >= idBase) id = idNames[dep - idBase >> 1] || "";
-      return "holds a reference cycle: `#" + (id.length > 40 ? id.slice(0, 40) + "\u2026" : id) + "` is drawn inside itself (point the `<use>`, link or `url(#\u2026)` at an element that does not hold it)";
+      return "holds a reference cycle: `#" + (id.length > 40 ? id.slice(0, 40) + "\u2026" : id) + "` is drawn inside itself (point the `<use>`, link or `url(#\u2026)` at an element that does not hold it" + (keys.size ? "; if only a style rule makes it look so, put its paint on the elements themselves" : "") + ")";
     }
     state[dep] = 1;
     stack.push({ node: dep, deps: needs(dep), next: 0 });
