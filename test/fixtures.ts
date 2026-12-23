@@ -238,4 +238,4 @@ export function parseAs<T>(text: string, guard: DocGuard<T>, what: string): T {
 }
 
 /** measured.code as a measurement taken now, of a project whose expectation is in design/verify, records `files` of it. */
-export const codeOfFiles = (root: string, files: readonly string[], extra: Partial<MeasuredCode> = {}): MeasuredCode => ({ root: "../..", plans: {}, others: [], files: fileHashes(files, root), ...extra });
+export const codeOfFiles = (root: string, files: readonly string[], extra: Partial<MeasuredCode> = {}): MeasuredCode => ({ root: "../..", plans: {}, frames: {}, files: fileHashes(files, root), ...extra });

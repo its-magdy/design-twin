@@ -358,7 +358,7 @@ function canonical(v) {
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
 var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
 var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
-var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isNames(x.others) && (x.changed === void 0 || isNames(x.changed));
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === void 0 || isNames(x.changed));
 var PASSING_VERDICTS = ["pass", "pass-with-deviations"];
 function isPassingVerdict(v) {
   return typeof v === "string" && PASSING_VERDICTS.includes(v);
@@ -430,7 +430,7 @@ isProposalList.expected = "a list of component proposals: an array of {name, cat
 function isVerifyExpectation(x) {
   return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject);
 }
-isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame` a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array";
+isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame`, a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array";
 var isNameVersion = (x) => isJsonObject(x) && typeof x.version === "string" && (typeof x.package === "string" || typeof x.name === "string");
 function isProbeIdentity(x) {
   return isJsonObject(x) && typeof x.name === "string" && (x.version === null || typeof x.version === "string") && typeof x.sha256 === "string" && isNameVersion(x.playwright) && isNameVersion(x.browser);
@@ -478,7 +478,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
-  ["code", isMeasuredCode, "the measured code {root, plans, others, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
+  ["code", isMeasuredCode, "the measured code {root, plans, frames, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -3075,7 +3075,10 @@ function lastWrites(root, files) {
   }
   return out;
 }
-var otherFrames = (exp) => [...new Set((exp.frames ?? []).flatMap((f) => typeof f.nodeId === "string" && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : []))];
+function flowFrames(exp) {
+  const ids = [...new Set([exp.frame, ...exp.frames ?? []].flatMap((f) => typeof f?.nodeId === "string" ? [f.nodeId] : []))];
+  return ids.length > 1 ? ids : [];
+}
 var plansOfFrames = (root, ids) => ids.flatMap((id) => plansFound(root, id).hits);
 function frameCode(root, exp, named) {
   const own = [...plansFound(root, exp.frame?.nodeId).hits];
@@ -3084,11 +3087,11 @@ function frameCode(root, exp, named) {
     const p = readPlan(path14.resolve(root, file));
     if (isPlanFile(p)) own.push({ file, plan: p.plan });
   }
-  const more = plansOfFrames(root, otherFrames(exp));
-  if (!own.length && !more.length) return null;
+  const flow = flowFrames(exp).map((id) => [id, plansOfFrames(root, [id])]);
+  if (!own.length && !flow.some(([, p]) => p.length)) return null;
   const plans = Object.fromEntries(own.map((p) => [planKey(root, p.file), planCodeFiles(p.plan, root)]));
-  const others = [...new Set(more.flatMap((p) => planCodeFiles(p.plan, root)))];
-  return { plans, others, files: fileHashes([.../* @__PURE__ */ new Set([...Object.values(plans).flat(), ...others])], root) };
+  const frames = Object.fromEntries(flow.map(([id, p]) => [id, [...new Set(p.flatMap((x) => planCodeFiles(x.plan, root)))]]));
+  return { plans, frames, files: fileHashes([.../* @__PURE__ */ new Set([...Object.values(plans).flat(), ...Object.values(frames).flat()])], root) };
 }
 function codeBefore(expFile, exp, named) {
   const cwd = process.cwd();
@@ -3101,7 +3104,7 @@ function codeBefore(expFile, exp, named) {
 function measuredCode(before) {
   const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
   const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
-  return { root: before.from, plans: before.plans, others: before.others, files, ...changed.length ? { changed } : {} };
+  return { root: before.from, plans: before.plans, frames: before.frames, files, ...changed.length ? { changed } : {} };
 }
 
 // design-to-code/report-freshness.ts
@@ -3238,7 +3241,7 @@ function reportFreshness(root, o = {}) {
   }
   return {
     stamp(p, m) {
-      const frames = m.frames ?? [];
+      const own = p ? planNode(p.plan, p.file) : null, frames = (m.frames ?? []).filter((f) => f !== own);
       const { now, listed: listed4, others } = codeOf(p?.plan ?? null, frames);
       const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, root: rootFrom(m.report, root), ...frames.length ? { frames } : {}, files, gitHead: git.head(root) } } : {};
       if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
@@ -3252,7 +3255,7 @@ function reportFreshness(root, o = {}) {
         return { reasons: [{ kind: "code-elsewhere", project: project.split(path15.sep).join("/") }] };
       }
       const then = p ? was.plans[planKey(root, p.file)] : void 0;
-      const scope = then ? [...then, ...was.others] : Object.keys(was.files);
+      const scope = then ? [...then, ...frames.flatMap((f) => was.frames[f] ?? [])] : Object.keys(was.files);
       const names = [.../* @__PURE__ */ new Set([...Object.keys(now), ...scope])].filter((f) => Object.hasOwn(was.files, f));
       return { ...code(Object.fromEntries(names.map((f) => [f, was.files[f] ?? null]))), reasons: bindCode(was, { now, listed: listed4, scope, hash: (files) => fileHashes(files, root, o.cached) }) };
     },
@@ -4525,7 +4528,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   const stamped = reportFreshness(root).stamp(planHit, {
     code: measuredCode2,
     staticOnly: measured.mode === "static-only",
-    frames: otherFrames(expectation),
+    frames: flowFrames(expectation),
     expectation: at(expFile),
     report: at(setFile(outBase, "report"))
   });

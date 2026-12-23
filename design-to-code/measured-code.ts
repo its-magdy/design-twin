@@ -20,7 +20,7 @@ export type CodeHashes = Record<string, string | null>;
 /** A code state taken before a measurement: its project folder (`root`, and `from` as it is recorded), plans and
  *  hashes, and when each file last changed — so one edited and put back while the page was measured is seen too (the page
  *  may have shown the edit). */
-export interface CodeBefore { root: string; from: string; plans: Record<string, string[]>; others: string[]; files: CodeHashes; written: Record<string, number> }
+export interface CodeBefore { root: string; from: string; plans: Record<string, string[]>; frames: Record<string, string[]>; files: CodeHashes; written: Record<string, number> }
 /** The folder `root` as recorded beside `file` (a measurement's expectation, a report): relative to that file's folder, by
  *  real paths — so it holds when the whole project moves, and two projects are never taken for one. */
 export const rootFrom = (file: string, root: string): string => path.relative(canonical(path.dirname(file)), canonical(root)).split(path.sep).join("/") || ".";
@@ -37,26 +37,29 @@ function lastWrites(root: string, files: readonly string[]): Record<string, numb
 type Frames = Partial<Pick<VerifyExpectation, "frame" | "frames" | "planInteractions" | "planPlaceholders">>;
 interface PlanRef { file: string; plan: Plan }
 
-/** The frames of `exp` other than its first (a flow measured as one page). */
-export const otherFrames = (exp: Frames): string[] => [...new Set((exp.frames ?? []).flatMap((f) => (typeof f.nodeId === "string" && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : [])))];
+/** The frames of a flow measured as one page, the first too; none for one screen. */
+export function flowFrames(exp: Frames): string[] {
+  const ids = [...new Set([exp.frame, ...(exp.frames ?? [])].flatMap((f) => (typeof f?.nodeId === "string" ? [f.nodeId] : [])))];
+  return ids.length > 1 ? ids : [];
+}
 /** The plans under `root` of the frames `ids`. */
 export const plansOfFrames = (root: string, ids: readonly string[]): PlanRef[] => ids.flatMap((id) => plansFound(root, id).hits);
 
 /** The code of `exp` as the project folder `root` has it: the files of every plan of its frames, of the plan it recorded and
  *  of `named` (a plan file the caller was given, absolute or relative to `root`; a file that is no plan is passed over);
  *  null when there is no plan — no list of files to hash. */
-export function frameCode(root: string, exp: Frames, named?: string): Pick<CodeBefore, "plans" | "others" | "files"> | null {
+export function frameCode(root: string, exp: Frames, named?: string): Pick<CodeBefore, "plans" | "frames" | "files"> | null {
   const own: PlanRef[] = [...plansFound(root, exp.frame?.nodeId).hits];
   for (const file of [recordedPlanFile(exp), named]) {
     if (file === undefined) continue;
     const p = readPlan(path.resolve(root, file));
     if (isPlanFile(p)) own.push({ file, plan: p.plan });
   }
-  const more = plansOfFrames(root, otherFrames(exp));
-  if (!own.length && !more.length) return null;
+  const flow = flowFrames(exp).map((id): [string, PlanRef[]] => [id, plansOfFrames(root, [id])]);
+  if (!own.length && !flow.some(([, p]) => p.length)) return null;
   const plans = Object.fromEntries(own.map((p) => [planKey(root, p.file), planCodeFiles(p.plan, root)]));
-  const others = [...new Set(more.flatMap((p) => planCodeFiles(p.plan, root)))];
-  return { plans, others, files: fileHashes([...new Set([...Object.values(plans).flat(), ...others])], root) };
+  const frames = Object.fromEntries(flow.map(([id, p]) => [id, [...new Set(p.flatMap((x) => planCodeFiles(x.plan, root)))]]));
+  return { plans, frames, files: fileHashes([...new Set([...Object.values(plans).flat(), ...Object.values(frames).flat()])], root) };
 }
 
 /** frameCode for a measurement about to start. Its project folder is the one this command runs in, as --compare's is: which
@@ -78,5 +81,5 @@ export function codeBefore(expFile: string, exp: Frames, named?: string): CodeBe
 export function measuredCode(before: CodeBefore): MeasuredCode {
   const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
   const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
-  return { root: before.from, plans: before.plans, others: before.others, files, ...(changed.length ? { changed } : {}) };
+  return { root: before.from, plans: before.plans, frames: before.frames, files, ...(changed.length ? { changed } : {}) };
 }

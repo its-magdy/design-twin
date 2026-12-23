@@ -19,6 +19,7 @@ import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { exportContentSha256, fileHashes, planCodeFiles } from "./content-hash.ts";
 import { planKey, plansOfFrames, rootFrom } from "./measured-code.ts";
+import { planNode } from "./node-artefacts.ts";
 import { canonical } from "./run-cache.ts";
 import { waiversChanged } from "./owner-decisions.ts";
 import { runSync } from "./proc.ts";
@@ -196,7 +197,7 @@ export interface ReportFreshness {
    *  dropped since included), never the ones on disk now, and git HEAD — with why the two are not the same code (`reasons`,
    *  bindCode: checked with no plan, or no files[], too). No `code` without a plan's files[], or when the measurement
    *  recorded none, or another folder's. A static-only file measured no page: it can never pass, and the code recorded is the code
-   *  on disk. `frames`: the flow's other frames; `expectation` / `report`: the paths of the measurement's and of the report
+   *  on disk. `frames`: the flow's frames; `expectation` / `report`: the paths of the measurement's and of the report
    *  being written. (The plan's waivers/descopes hash is owner-decisions.ts's, beside it.) */
   stamp(plan: PlanRef | null, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean; frames?: string[]; expectation: string; report: string }): { code?: CodeInputs; reasons: CodeReason[] };
   /** why report `rel` (project-relative; its expectation is `<set>.expected.json` beside it) no longer holds for this plan
@@ -227,7 +228,8 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
 
   return {
     stamp(p, m) {
-      const frames = m.frames ?? [];
+      // (the plan used answers for its own frame, whichever of the flow's that is)
+      const own = p ? planNode(p.plan, p.file) : null, frames = (m.frames ?? []).filter((f) => f !== own);
       const { now, listed, others } = codeOf(p?.plan ?? null, frames);
       const code = (files: CodeHashes): { code?: CodeInputs } => (p && listedFiles(p.plan).size
         ? { code: { plan: p.file, root: rootFrom(m.report, root), ...(frames.length ? { frames } : {}), files, gitHead: git.head(root) } } : {});
@@ -244,7 +246,7 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
       }
       // the files the plan used listed then; one the measurement did not know (renamed since, or no plan now): all of them
       const then = p ? was.plans[planKey(root, p.file)] : undefined;
-      const scope = then ? [...then, ...was.others] : Object.keys(was.files);
+      const scope = then ? [...then, ...frames.flatMap((f) => was.frames[f] ?? [])] : Object.keys(was.files);
       // (a file never recorded gets no made-up hash)
       const names = [...new Set([...Object.keys(now), ...scope])].filter((f) => Object.hasOwn(was.files, f));
       return { ...code(Object.fromEntries(names.map((f) => [f, was.files[f] ?? null]))), reasons: bindCode(was, { now, listed, scope, hash: (files) => fileHashes(files, root, o.cached) }) };

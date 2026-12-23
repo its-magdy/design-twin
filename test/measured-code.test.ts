@@ -169,6 +169,13 @@ console.log("code the plan stops naming, and plans in other places:");
   p.put("design/plan/Panel__2_1.json", { nodeId: "2:1", files: ["src/Panel.tsx", "src/Extra.tsx"] });
   check(`…a file the second frame's plan gained since: unverified without another compare (got ${p.status().reasons.join()})`, p.status().status === "unverified" && p.status().reasons.join().includes("src/Extra.tsx (not recorded)"));
   check("…and incomplete with one", integrity(p.compare()).includes("src/Extra.tsx (not recorded when measured)"));
+  // the second frame's plan is the one named: the first frame's code is still what was measured
+  const SECOND = "design/plan/Panel__2_1.json";
+  p.measure(taken(p.root, SECOND));
+  check(`the second frame's plan named: pass (got ${integrity(p.compare("--plan", SECOND))})`, p.compare("--plan", SECOND).verdict === "pass");
+  p.put("src/A.tsx", "export const A = 3;\n");
+  check("…the first frame's code edited: incomplete, named", integrity(p.compare("--plan", SECOND)).includes("src/A.tsx"));
+  p.put("src/A.tsx", "export const A = 1;\n");
   // the report written elsewhere than beside the expectation
   p.measure();
   fs.mkdirSync(path.join(p.root, "design/verify/sub"));

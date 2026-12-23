@@ -1075,7 +1075,7 @@ console.log("asset identity (real render):");
   const rc = await run();
   if (rc.status !== 0) console.log(rc.stderr);
   check("[code] the probe records the hash of the plan's files; --compare has no integrity reason",
-    JSON.stringify(read(out)?.code) === JSON.stringify({ root: "../..", plans: { [`design/plan/${SET}.json`]: ["src/Directory.tsx"] }, others: [], files: { "src/Directory.tsx": v1 } }) && /^code {2}1 file\(s\)/m.test(rc.stderr) && compare().length === 0);
+    JSON.stringify(read(out)?.code) === JSON.stringify({ root: "../..", plans: { [`design/plan/${SET}.json`]: ["src/Directory.tsx"] }, frames: {}, files: { "src/Directory.tsx": v1 } }) && /^code {2}1 file\(s\)/m.test(rc.stderr) && compare().length === 0);
   fs.writeFileSync(src, "export const v = 2;\n");
   const stale = compare();
   check(`[code] the source edited, --compare on the same measured file: the integrity reason says to re-measure (got ${stale.join(" | ")})`, stale.length === 1 && /^the code changed since it was measured: src\/Directory\.tsx — re-measure/.test(stale[0] ?? ""));
