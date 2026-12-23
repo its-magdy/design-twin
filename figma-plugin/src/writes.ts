@@ -20,7 +20,7 @@ import { applyFlow, applyReactions, destinationIds, resolvePrototypeOps, type Pr
 import { buildTree, resolveTreeOps, treeGone, type TreeTarget } from "./tree";
 import { destGone, makeDest } from "./places";
 import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, touchedBy } from "./keyed";
-import { countPropertySteps, fileChanged, orphanWarnings, propertyUndoSteps, removeDefs } from "./component-build";
+import { countPropertySteps, fileChanged, orphanWarnings, propertyCalls, propertyUndoSteps, removeDefs } from "./component-build";
 import { applyPatch, changesBefore, keepText, resolvePatchOps, restoring, type PatchTarget } from "./patch";
 import { addStyled, keptSentence, styledTo, watch } from "./kept";
 import { markCreated } from "./session";
@@ -421,13 +421,13 @@ export async function submitWrites(ops: WriteOp[], images?: ImageTable): Promise
 type Mode = "submit" | "approved" | "preview";
 /** What a run leaves beside its result: the changes it made (a preview puts them back) and the existing layers it
  *  counted for the review (review-policy.ts); what it landed, and what the card's earlier previews had (`prior`). */
-interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: Landed | undefined }
+interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: Landed | undefined; /** undo steps earlier runs of the same batch left (gatedWrites) */ undoBefore?: number }
 /** What is in the file from this batch besides its changes: what its run landed, and what earlier previews of it had. */
 const landedOf = (out: RunOut): Landed => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
 /** What a card was made from: each patchWhere op's matches (op index → its token and the selection it looked in, rules.ts),
  *  which on approval must still match, and what the file held under everything the batch overwrites (review-compare.ts;
  *  null before there is a card): other by then, the card is made anew and nothing runs. */
-interface Expect { rules: ReadonlyMap<number, ShownRule>; values: FileValues | null; /** entries not checked again while the batch runs (gatedWrites) */ tolerate?: ReadonlySet<string> }
+interface Expect { rules: ReadonlyMap<number, ShownRule>; values: FileValues | null; /** fields not checked again while the batch runs, and whether this is its last run (gatedWrites) */ loose?: ReadonlySet<string>; last?: boolean }
 const NO_EXPECT: Expect = { rules: new Map(), values: null };
 
 // `prior`: what the card's earlier previews of this batch landed (review.ts card.landed), which their put-backs left in
@@ -560,27 +560,29 @@ function announceThrown(e: unknown, landed: boolean): void {
 // The plan of what the batch's create ops make (batch-plan.ts) lives exactly as long as the batch.
 // So do the images it made (images.ts).
 async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard }> {
-  const tolerate = new Set<string>();
-  for (;;) {
+  const loose = new Set<string>();
+  for (let round = 0; ; round++) {
     let r: Awaited<ReturnType<typeof batchWrites>>;
-    try { r = await batchWrites(list, images, mode, out, tolerate.size ? { ...expect, tolerate } : expect, approved); } finally { setBatchPlan(null); setBatchImages(null); guardWith(null); }
+    try { r = await batchWrites(list, images, mode, out, round ? { ...expect, loose, last: round >= MAX_ROUNDS } : expect, approved); } finally { setBatchPlan(null); setBatchImages(null); guardWith(null); }
     if (!("own" in r)) return r;
-    // A layer read other than expected partway, and with the batch put back the file is just what the card shows: nobody
-    // edited it, Figma moved it as the batch ran (a layout, an instance, a constraint). Run again from there, that one no
-    // longer checked partway; everything else still is. After a few, none is: the file was compared whole each time.
-    if (tolerate.size >= MAX_TOLERATED) tolerate.add(ALL_ENTRIES); else tolerate.add(r.own);
+    // Read other than expected partway, and with the batch put back the file is just what the card shows: nobody edited it,
+    // Figma moved it as the batch ran (a layout, an instance, a constraint). Run again from there, those very fields no
+    // longer checked partway; every other one still is, so an edit is still seen.
+    for (const f of r.own) loose.add(f);
+    // Each property call of that run ended an undo step, and so did each its put-back made.
+    out.undoBefore = (out.undoBefore || 0) + r.steps;
     out.prior = landedOf(out);
     out.landed = { imported: 0, images: 0 };
     out.changes = [];
   }
 }
-const MAX_TOLERATED = 5;
-const ALL_ENTRIES = "*";
+/** The runs a batch gets before it fails as it is: each one leaves out more fields, so in practice the second is the last. */
+const MAX_ROUNDS = 20;
 
 /** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
 interface StaleCard { view: CardView; values: FileValues; changed: string[]; notes?: string[] }
 
-async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard } | { own: string }> {
+async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard } | { own: readonly string[]; steps: number }> {
   const applied: AppliedWrite[] = [];
   // One card at a time (review.ts): while a write waits for the designer, a new one is refused at once, naming it.
   const waiting = mode === "submit" && list.length ? waitingTicket() : null;
@@ -711,8 +713,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const values = await fileValues(list, targets);
     const changed = changedSince(expect.values, values, skip);
     // As the card shows it: each op checks its own layers once more, right before it changes them (card-guard.ts).
-    const off = expect.tolerate;
-    if (!changed && !skip) guardWith(off && off.has(ALL_ENTRIES) ? null : [...values.values()].filter((v) => !off || !off.has(v.key)));
+    if (!changed && !skip) guardWith(values.values(), expect.loose);
     return changed ? { changed, values, view: (await readCard()).view } : null;
   };
   if (mode === "submit" && list.length) {
@@ -784,7 +785,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const rows: Array<AppliedWrite | undefined> = list.map(() => undefined);
   // The swaps whose layer is removed already: their instance stays (it is not put back), and the reply lists it.
   const swapped = new Set<number>();
-  const fail = async (i: number, op: WriteOp, e: unknown): Promise<WriteResult | { stale: StaleCard } | { own: string }> => {
+  const fail = async (i: number, op: WriteOp, e: unknown): Promise<WriteResult | { stale: StaleCard } | { own: readonly string[]; steps: number }> => {
     guardWith(null);
     const revoked = e instanceof EditsRevoked;
     // Undo the changes this batch made (newest first). Not when the designer has turned edits off — whether that is
@@ -799,7 +800,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       const again = await staleCard();
       guardWith(null);
       if (again) return { stale: { ...again, notes: failed } };
-      if (!failed.length && !gone.length && e.key) return { own: e.key };
+      if (!failed.length && !gone.length && e.fields.length && !expect.last) return { own: e.fields, steps: propertyCalls() + changes.filter((c) => c.kind === "added property" || c.kind === "edited property").length };
     }
     const kept = !revoked && off && stays.length
       ? "; 'Allow edits' was turned off before the batch could put back its " + countChanges(stays) + ", so they stay applied"
@@ -1002,7 +1003,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // a failure here names every one already gone, as the delete loop does.
   const gone: string[] = [];
   const goneRows: AppliedWrite[] = [];
-  const lostWith = async (i: number, op: WriteOp, e: unknown): Promise<WriteResult | { stale: StaleCard } | { own: string }> => {
+  const lostWith = async (i: number, op: WriteOp, e: unknown): Promise<WriteResult | { stale: StaleCard } | { own: readonly string[]; steps: number }> => {
     const r = await fail(i, op, e);
     if ("stale" in r || "own" in r) return r;
     const deleted = rows.filter((a): a is AppliedWrite => a !== undefined && a.deleted === true).length;
@@ -1047,7 +1048,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     }
   }
   const done: AppliedWrite[] = rows.filter((a): a is AppliedWrite => a !== undefined);
-  const undo = propertyUndoSteps();
+  const undo = propertyUndoSteps() + (out.undoBefore || 0);
   return { ok: true, applied: done, ...(warnings.length ? { warnings } : {}), ...(undo > 1 ? { undoSteps: undo, undoNote: undoNote(undo) } : {}), ...(madeImages.length ? { images: madeImages } : {}) };
 }
 

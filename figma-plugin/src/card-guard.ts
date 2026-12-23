@@ -19,13 +19,16 @@ export interface Guarded { key: string; op: number; who: string; on: object | nu
 
 /** A value the card showed was changed before the write got to it. */
 export class ShownChanged extends Error {
-  /** the entry that read other than expected (Guarded.key; "" for a layer's order) */
-  readonly key: string;
-  constructor(message: string, key = "") { super(message); this.key = key; }
+  /** every field that read other than expected then, as `loose` names them (none: a layer order) */
+  readonly fields: readonly string[];
+  constructor(message: string, fields: readonly string[] = []) { super(message); this.fields = fields; }
 }
-const changed = (e: Guarded): ShownChanged => new ShownChanged(e.who + " changed while the write was being applied", e.key);
+/** One field of one entry, as guardWith's `loose` has it. */
+const nameOf = (e: Guarded, field: string): string => e.key + "\n" + field;
 
 let held: Guarded[] | null = null;
+/** Fields not checked: Figma was seen to move them as this very batch ran (writes.ts gatedWrites). */
+let loose: ReadonlySet<string> = new Set<string>();
 let current = -1;
 /** The entries a change of each layer (by id) can move: on it, above it, below it. Made when first asked for, again once
  *  a layer has moved. */
@@ -33,7 +36,8 @@ let near: Map<string, Set<Guarded>> | null = null;
 /** The entries on each layer itself, by id. */
 let on0: Map<string, Guarded[]> = new Map();
 
-export function guardWith(entries: Iterable<Guarded> | null): void {
+export function guardWith(entries: Iterable<Guarded> | null, unchecked: ReadonlySet<string> = new Set<string>()): void {
+  loose = unchecked;
   held = entries ? [...entries].map((e) => ({ ...e })) : null;
   current = -1;
   near = null;
@@ -60,11 +64,16 @@ function isSource(o: object): boolean {
   return false;
 }
 
+const open = (e: Guarded): boolean => e.op >= current || !!e.ids;
 /** Every entry still to be written that a change of `on` can move (its own of the running op included). */
 function around(on: object): Guarded[] {
   if (!held) return [];
-  const open = (e: Guarded): boolean => e.op >= current || !!e.ids;
-  if (isSource(on)) return held.filter(open);
+  return isSource(on) ? held.filter(open) : beside(on);
+}
+/** The ones on `on` itself, above it and below it. */
+function beside(on: object): Guarded[] {
+  if (!held) return [];
+  if (!isNode(on)) return held.filter((e) => open(e) && e.on === on);
   if (!near) {
     near = new Map();
     const put = (id: string, e: Guarded): void => { let s = (near as Map<string, Set<Guarded>>).get(id); if (!s) { s = new Set(); (near as Map<string, Set<Guarded>>).set(id, s); } s.add(e); };
@@ -79,33 +88,46 @@ function around(on: object): Guarded[] {
   return [...out].filter(open);
 }
 
-/** `e` reads as expected, but for the fields in `moved` (and, with "+", ones it did not have). */
-function check(e: Guarded, moved: readonly string[] = []): void {
-  if (e.gone()) return; // the op refuses it as missing
+/** The fields of `e` that read other than expected, but for the ones in `moved` (and, with "+", ones it did not have). */
+function differs(e: Guarded, moved: readonly string[] = []): string[] {
+  if (e.gone()) return []; // the op refuses it as missing
   const now = e.now();
-  for (const k of Object.keys(now)) if (now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === undefined && moved.indexOf("+") >= 0)) throw changed(e);
-  for (const k of Object.keys(e.value)) if (now[k] === undefined && moved.indexOf(k) < 0) throw changed(e);
+  const all = Object.keys(now).concat(Object.keys(e.value).filter((k) => now[k] === undefined));
+  return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === undefined && moved.indexOf("+") >= 0) && !loose.has(nameOf(e, k)));
+}
+/** Throws when one of `list` reads other than expected (`moved`: fields that may, on the entries `near`), naming every
+ *  field of the batch that does. */
+function checkAll(list: readonly Guarded[], moved: readonly string[] = [], near0: ReadonlySet<Guarded> = new Set<Guarded>()): void {
+  const may = (e: Guarded): readonly string[] => (near0.has(e) ? moved : []);
+  const bad = list.filter((e) => differs(e, may(e)).length)[0];
+  if (!bad) return;
+  const fields: string[] = [];
+  for (const e of (held || []).filter(open)) for (const k of differs(e, may(e))) fields.push(nameOf(e, k));
+  throw new ShownChanged(bad.who + " changed while the write was being applied", fields);
 }
 const expectNow = (e: Guarded): void => { if (!e.gone()) e.value = e.now(); };
 
 /** Op `op` is about to run (`checked`: it was checked with others before the first of them ran). */
 export function startOp(op: number, checked = false): void {
   current = op;
-  if (!checked) for (const e of held || []) if (e.op === op && !e.ids) check(e);
+  if (!checked) checkAll((held || []).filter((e) => e.op === op && !e.ids));
 }
 /** Right before the running op changes `on`, nothing awaited in between. */
-export function stillAsShown(on: object): void { for (const e of around(on)) check(e); }
+export function stillAsShown(on: object): void { checkAll(around(on)); }
 /** Right after the running op changed `on`, nothing awaited in between: what is there is its own. */
 export function asLeft(on: object): void { for (const e of around(on)) expectNow(e); }
 /** Back from an await that itself sets the fields `moved` of `on` (none: a font load): whatever else changed since
  *  asLeft is the designer's. */
 export function backFrom(on: object, moved: readonly string[] = []): void {
-  // A layer that goes is read layer by layer: the await's own fields are then under `on`'s id.
+  // A layer that goes is read layer by layer: the await's own fields are then under `on`'s id. Only what is on, above or
+  // below `on` may have moved with them: the same field of another layer is the designer's.
   const fields = moved.length ? moved.concat(idOf(on)) : moved;
-  for (const e of around(on)) { check(e, fields); expectNow(e); }
+  const all = around(on);
+  checkAll(all, fields, new Set(beside(on)));
+  for (const e of all) expectNow(e);
 }
 /** Right before op `op` removes its layers: each still holds what the card showed below it. */
-export function stillGoing(op: number): void { for (const e of held || []) if (e.op === op && e.ids) check(e); }
+export function stillGoing(op: number): void { checkAll((held || []).filter((e) => e.op === op && !!e.ids)); }
 /** A layer was moved: what is around what is looked up again. */
 export function layersMoved(): void { near = null; }
 /** Everything the op `op` overwrites that it changes in the turn it starts (a mode, a move, a variable, a flow). */

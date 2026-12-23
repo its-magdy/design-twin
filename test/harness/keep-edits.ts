@@ -789,4 +789,63 @@ export const cases: Case[] = [{
       }
     }
   },
+}, {
+  name: "Apply: while a main component's layer is being styled, or instances of one follow a new layer, an edit elsewhere is still seen (#285)",
+  async run() {
+    for (const paint of [true, false]) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createStyles", styles: [{ name: "Ink", kind: "paint", set: { paints: [{ type: "solid", color: "#00ff00" }] } }] },
+        { op: "createTree", tree: { type: "COMPONENT", name: "Pill", children: [{ text: "L", name: "L", handle: "l" }] } }, { op: "createTree", tree: { name: "S", children: [{ text: "X", name: "X", handle: "x" }] } }]);
+      if (!seed.ok) throw new Error(seed.error);
+      const l = String(seed.applied[1]?.handles?.l), x = named(w, "X"), layer = named(w, "L");
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card, from } = await carded(w, paint
+        ? [{ op: "patch", nodeId: l, set: { styles: { fill: "Ink" } } }, { op: "patch", nodeId: String(x.id), set: { fills: [{ type: "solid", color: "#0000ff" }] } }]
+        : [{ op: "patch", nodeId: l, set: { styles: { text: "Body" } } }, { op: "patch", nodeId: String(x.id), set: { styles: { text: "Body" } } }]);
+      const method = paint ? "setFillStyleIdAsync" : "setTextStyleIdAsync";
+      const own = layer[method];
+      let on = false;
+      layer[method] = async (...a: unknown[]) => { await (own as (...y: unknown[]) => Promise<void>).apply(layer, a); if (!on) { on = true; if (paint) x.fills = solid("#ff0000"); else x.fontSize = 33; } };
+      await press(w, card, "apply");
+      ok(`[GUARD] ${paint ? "a colour" : "a font size"} given to another layer while a main component's text is styled: kept, the card shown anew (${hex(x)}, ${String(x.fontSize)}; ${String(stateOf(w)?.note)})`,
+        on && (paint ? hex(x) === "#ff0000" : x.fontSize === 33) && stateOf(w)?.state === "waiting" && w.posted.slice(from).filter((m) => m.type === "review").length === 2);
+      await press(w, card, "reject");
+      await reply;
+    }
+    // Eight layers that go each read something the first op moves, one after another as they are looked at.
+    const w = await reviewed();
+    const rows = Array.from({ length: 8 }, (_, i) => ({ name: "Odd" + i, handle: "o" + i }));
+    const seed = await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "One", name: "T", handle: "t" }, { text: "Y", name: "Y", handle: "y" }, ...rows] } }]);
+    const h = seed.applied[0]?.handles ?? {}, t = named(w, "T"), y = named(w, "Y");
+    for (const o of rows) Object.defineProperty(named(w, o.name), "opacity", { configurable: true, enumerable: true, get: () => (t.characters === "Two" ? 0.5 : 1) });
+    await w.send({ type: "set-review-writes", on: true });
+    const { reply, card } = await carded(w, [{ op: "patch", nodeId: String(h.t), set: { text: "Two" } }, { op: "patch", nodeId: String(h.y), set: { styles: { text: "Body" }, text: "C" } }, ...rows.map((o): WriteOp => ({ op: "delete", nodeId: String(h[o.handle]) }))]);
+    let runs = 0;
+    w.hooks.onStyle = async () => { if (++runs === 2) y.characters = "Mine"; };
+    await press(w, card, "apply");
+    w.hooks.onStyle = undefined;
+    ok(`[GUARD] eight such layers: one more run, not eight, and words typed in it are kept (${runs} runs, ${String(y.characters)})`, runs === 2 && y.characters === "Mine" && stateOf(w)?.state === "waiting");
+    await press(w, card, "reject");
+    await reply;
+  },
+}, {
+  name: "A batch run again says every Undo it takes, its first run's too (#285)",
+  async run() {
+    const steps: number[] = [], real: number[] = [];
+    for (const odd of [false, true]) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "S", children: [{ name: "Odd", handle: "o" }] } }]);
+      const n = named(w, "Odd");
+      if (odd) Object.defineProperty(n, "opacity", { configurable: true, enumerable: true, get: () => (w.alive().some((x) => x.type === "COMPONENT" && x.name === "Fresh") ? 0.5 : 1) });
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card } = await carded(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Fresh", props: { A: { type: "TEXT", default: "a" }, B: { type: "TEXT", default: "b" } }, children: [{ text: "a", name: "A", propRefs: { characters: "A" } }, { text: "b", name: "B", propRefs: { characters: "B" } }] } }, { op: "delete", nodeId: String(seed.applied[0]?.handles?.o) }]);
+      const before = w.undo.implicit;
+      await press(w, card, "apply");
+      const r = await reply;
+      if (!r.ok) throw new Error(r.error);
+      steps.push(r.undoSteps ?? 1);
+      real.push(w.undo.implicit - before + 1);
+    }
+    ok(`[GUARD] ${JSON.stringify(steps)} said, ${JSON.stringify(real)} steps ended by Figma`, steps[0] === real[0] && steps[1] === real[1] && (steps[1] ?? 0) > (steps[0] ?? 0));
+  },
 }];
