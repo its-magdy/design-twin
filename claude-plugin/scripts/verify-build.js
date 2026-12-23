@@ -232,7 +232,8 @@ function visibility(roots) {
 // design-to-code/types.ts
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
 var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
-var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && (x.changed === void 0 || Array.isArray(x.changed) && x.changed.every((f) => typeof f === "string"));
+var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
+var isMeasuredCode = (x) => Array.isArray(x) && x.every((c) => isJsonObject(c) && typeof c.root === "string" && isCodeHashes(c.files) && isJsonObject(c.plans) && Object.values(c.plans).every(isNames) && isNames(c.others) && (c.changed === void 0 || isNames(c.changed)));
 var PASSING_VERDICTS = ["pass", "pass-with-deviations"];
 function isPassingVerdict(v) {
   return typeof v === "string" && PASSING_VERDICTS.includes(v);
@@ -487,9 +488,9 @@ function isProposalList(x) {
 }
 isProposalList.expected = "a list of component proposals: an array of {name, catalog, confirmed, \u2026}";
 function isVerifyExpectation(x) {
-  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject);
+  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject);
 }
-isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame` and a `nodes` array of {nodeId, \u2026}";
+isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame` a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array";
 var isNameVersion = (x) => isJsonObject(x) && typeof x.version === "string" && (typeof x.package === "string" || typeof x.name === "string");
 function isProbeIdentity(x) {
   return isJsonObject(x) && typeof x.name === "string" && (x.version === null || typeof x.version === "string") && typeof x.sha256 === "string" && isNameVersion(x.playwright) && isNameVersion(x.browser);
@@ -533,7 +534,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
-  ["code", isMeasuredCode, "the measured code {root, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
+  ["code", isMeasuredCode, "the measured code [{root, plans, others, files: {path: hash}, changed?: [path]}] \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -1454,7 +1455,7 @@ var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "
 var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
-var isCodeBefore = (x) => isJsonObject(x) && typeof x.root === "string" && typeof x.from === "string" && isCodeHashes(x.files) && isJsonObject(x.written) && Object.values(x.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
+var isCodeBefore = (x) => isJsonObject(x) && Array.isArray(x.at) && x.at.every((c) => isMeasuredCode([c]) && isJsonObject(c) && typeof c.from === "string" && isJsonObject(c.written) && Object.values(c.written).every((t) => typeof t === "number")) && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
@@ -3206,11 +3207,9 @@ function waiversChanged(recorded, plan) {
 }
 
 // design-to-code/measured-code.ts
-var rootFrom = (expFile, root) => path14.relative(canonical2(path14.dirname(expFile)), canonical2(root)).split(path14.sep).join("/") || ".";
-function otherFramePlans(root, exp) {
-  const ids = new Set((exp.frames ?? []).flatMap((f) => typeof f?.nodeId === "string" && f.nodeId !== exp.frame?.nodeId ? [f.nodeId] : []));
-  return [...ids].flatMap((id) => plansFound(root, id).hits.map((h) => h.plan));
-}
+var rootFrom = (file, root) => path14.relative(canonical2(path14.dirname(file)), canonical2(root)).split(path14.sep).join("/") || ".";
+var planKey = (root, file) => path14.relative(path14.resolve(root), path14.resolve(root, file)).split(path14.sep).join("/");
+var plansOfFrames = (root, ids) => ids.flatMap((id) => plansFound(root, id).hits);
 
 // design-to-code/report-freshness.ts
 var OBJECT_ID_LINE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\s*$/;
@@ -3242,7 +3241,13 @@ function reportInputs(report) {
   return {
     exportContentSha256: str(i.exportContentSha256),
     expectationSha256: str(i.expectationSha256),
-    code: code ? { ...typeof code.plan === "string" ? { plan: code.plan } : {}, files, ...code.gitHead === null || typeof code.gitHead === "string" ? { gitHead: code.gitHead } : {} } : null,
+    code: code ? {
+      ...typeof code.plan === "string" ? { plan: code.plan } : {},
+      ...typeof code.root === "string" ? { root: code.root } : {},
+      ...Array.isArray(code.frames) ? { frames: code.frames.filter((f) => typeof f === "string") } : {},
+      files,
+      ...code.gitHead === null || typeof code.gitHead === "string" ? { gitHead: code.gitHead } : {}
+    } : null,
     waiversSha256: isJsonObject(i.waivers) ? str(i.waivers.sha256) : null
   };
 }
@@ -3261,19 +3266,21 @@ function staleText(rel, r) {
       return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) \u2014 re-run --compare`;
     case "no-code":
       return `${rel} does not record which code it measured (inputs.code) \u2014 re-measure the screen from the project root, where design/plan/ lists this screen's files, then --compare`;
+    case "code-elsewhere":
+      return `${rel} was compared in another project folder than this plan's \u2014 run --compare from the folder that holds design/plan/ for this screen`;
     case "code-changed":
       return `${rel} measured different code \u2014 changed since: ${listed(r.files)} \u2014 re-measure the screen, then --compare (comparing the old measurements again cannot verify it)${missingAdvice(r.files)}`;
     case "waivers-changed":
       return `${rel}: ${WAIVERS_CHANGED} (the plan's waivers[]/descopes[] are not the ones the report applied)`;
   }
 }
-function bindCode(measured, plan, hash) {
+function bindCode(was, o) {
   const out = [];
-  const was = measured.files, dropped = Object.keys(was).filter((f) => !Object.hasOwn(plan.now, f));
-  const now = { ...plan.now, ...hash(dropped) };
-  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was, f) || was[f] !== now[f] || now[f] === null && plan.listed.has(f)).map((f) => now[f] === null ? `${f} (missing)` : !Object.hasOwn(was, f) ? `${f} (not recorded when measured)` : f);
+  const now = { ...o.now, ...o.hash(o.scope.filter((f) => !Object.hasOwn(o.now, f))) };
+  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was.files, f) || was.files[f] !== now[f] || now[f] === null && o.listed.has(f)).map((f) => now[f] === null ? `${f} (missing)` : !Object.hasOwn(was.files, f) ? `${f} (not recorded when measured)` : f);
   if (differ.length) out.push({ kind: "code-differs", files: differ });
-  if (measured.changed?.length) out.push({ kind: "code-moved", files: measured.changed });
+  const moved = (was.changed ?? []).filter((f) => Object.hasOwn(now, f));
+  if (moved.length) out.push({ kind: "code-moved", files: moved });
   return out;
 }
 var listedFiles = (plan) => new Set(Array.isArray(plan?.files) ? plan.files.map(String) : []);
@@ -3290,24 +3297,31 @@ function reportFreshness(root, o = {}) {
       return null;
     }
   }
-  function othersOf(rel) {
-    const r = readJson(path15.resolve(root, siblingFile(rel, "report", "expected")), isVerifyExpectation);
-    return "doc" in r ? otherFramePlans(root, r.doc) : [];
+  function codeOf2(plan, frames) {
+    const others = plansOfFrames(root, frames), all = [...plan ? [plan] : [], ...others.map((x) => x.plan)];
+    const now = {};
+    for (const x of all) Object.assign(now, codeNow(x));
+    return { now, listed: new Set(all.flatMap((x) => [...listedFiles(x)])), others };
   }
   return {
-    stamp(p, measured) {
-      const own = p ? codeNow(p.plan) : {};
-      const now = Object.assign({}, ...(measured.otherPlans ?? []).map(codeNow), own);
-      const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {};
-      if (measured.staticOnly) return { ...code(own), reasons: [] };
-      if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
-      if (measured.code.root !== rootFrom(measured.expectation, root)) {
-        const project = path15.relative(canonical2(root), path15.resolve(canonical2(path15.dirname(measured.expectation)), measured.code.root));
-        return { reasons: [{ kind: "code-elsewhere", project: project.split(path15.sep).join("/") }] };
+    stamp(p, m) {
+      const frames = m.frames ?? [];
+      const { now, listed: listed3, others } = codeOf2(p?.plan ?? null, frames);
+      const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, root: rootFrom(m.report, root), ...frames.length ? { frames } : {}, files, gitHead: git.head(root) } } : {};
+      if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
+      if (!m.code?.length) {
+        const plan = p?.file ?? others[0]?.file;
+        return { reasons: plan !== void 0 && Object.keys(now).length ? [{ kind: "code-unrecorded", plan }] : [] };
       }
-      const was = measured.code.files;
-      const names = [.../* @__PURE__ */ new Set([...Object.keys(own), ...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
-      return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now, listed: new Set([p?.plan, ...measured.otherPlans ?? []].flatMap((x) => [...listedFiles(x)])) }, (files) => fileHashes(files, root, o.cached)) };
+      const here = rootFrom(m.expectation, root), was = m.code.find((c) => c.root === here);
+      if (!was) {
+        const project = (c) => path15.relative(canonical2(root), path15.resolve(canonical2(path15.dirname(m.expectation)), c.root)).split(path15.sep).join("/");
+        return { reasons: [{ kind: "code-elsewhere", project: m.code.map(project).join(", ") }] };
+      }
+      const then = p ? was.plans[planKey(root, p.file)] : void 0;
+      const scope = then ? [...then, ...was.others] : Object.keys(was.files);
+      const names = [.../* @__PURE__ */ new Set([...Object.keys(now), ...scope])].filter((f) => Object.hasOwn(was.files, f));
+      return { ...code(Object.fromEntries(names.map((f) => [f, was.files[f] ?? null]))), reasons: bindCode(was, { now, listed: listed3, scope, hash: (files) => fileHashes(files, root, o.cached) }) };
     },
     judge(rel, inputs, now) {
       const out = [];
@@ -3321,15 +3335,13 @@ function reportFreshness(root, o = {}) {
       if (nowSha === null) return [{ kind: "no-export" }];
       if (inputs.exportContentSha256 !== nowSha) out.push({ kind: "export-changed", was: inputs.exportContentSha256, now: nowSha });
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
-      const listed3 = listedFiles(now.plan);
-      const measured = inputs.code && listed3.size ? inputs.code.files : null;
+      const measured = inputs.code && listedFiles(now.plan).size ? inputs.code : null;
       if (!measured) out.push({ kind: "no-code" });
+      else if (measured.root !== void 0 && measured.root !== rootFrom(path15.resolve(root, rel), root)) out.push({ kind: "code-elsewhere" });
       else {
-        const others = othersOf(rel);
-        for (const x of others) for (const f of listedFiles(x)) listed3.add(f);
-        const own = Object.assign({}, ...others.map(codeNow), codeNow(now.plan));
-        const h = { ...own, ...fileHashes(Object.keys(measured).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
-        const differ = Object.keys(h).filter((f) => measured[f] !== h[f] || h[f] === null && listed3.has(f)).map((f) => h[f] === null ? `${f} (missing)` : measured[f] === void 0 ? `${f} (not recorded)` : f);
+        const { now: own, listed: listed3 } = codeOf2(now.plan, measured.frames ?? []), was = measured.files;
+        const h = { ...own, ...fileHashes(Object.keys(was).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
+        const differ = Object.keys(h).filter((f) => was[f] !== h[f] || h[f] === null && listed3.has(f)).map((f) => h[f] === null ? `${f} (missing)` : was[f] === void 0 ? `${f} (not recorded)` : f);
         if (differ.length) out.push({ kind: "code-changed", files: differ });
       }
       if (waiversChanged(inputs.waiversSha256, now.plan)) out.push({ kind: "waivers-changed" });

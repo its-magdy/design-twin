@@ -7,18 +7,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
-import { exportContentSha256, fileHashes, legacyPlanHash, planCodeFiles, planHash } from "../design-to-code/content-hash.ts";
+import { exportContentSha256, legacyPlanHash, planCodeFiles, planHash } from "../design-to-code/content-hash.ts";
 import { parsePlan } from "../design-to-code/doc-guards.ts";
 import { lifecycleOf, planStatus, rootOfPlan, storedComputed } from "../design-to-code/plan-status.ts";
 import { waiversHash } from "../design-to-code/owner-decisions.ts";
 import { reportFreshness } from "../design-to-code/report-freshness.ts";
 import type { Git } from "../design-to-code/report-freshness.ts";
 /** the code of `plan` as a measurement taken now records it */
-const codeNow = (root: string, plan: Plan): { code: MeasuredCode; expectation: string } => ({ expectation: path.join(root, "design/verify/x.expected.json"), code: { root: "../..", files: fileHashes(planCodeFiles(plan, root), root) } });
+const codeNow = (root: string, plan: Plan): { code: MeasuredCode[]; expectation: string; report: string } =>
+  ({ code: codeOfFiles(root, planCodeFiles(plan, root)), expectation: path.join(root, "design/verify/x.expected.json"), report: path.join(root, "design/verify/x.report.json") });
 import type { ExportHit } from "../design-to-code/verify-locate.ts";
 import type { MeasuredCode, Plan, PlanHookRecord } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
-import { screenExport } from "./fixtures.ts";
+import { codeOfFiles, screenExport } from "./fixtures.ts";
 
 const PLAN = "design/plan/Plots__1_1.json";
 function project(): { root: string; put: (rel: string, body: unknown) => string; planFile: string; done: () => void } {

@@ -18,9 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { exportContentSha256, fileHashes, planCodeFiles } from "./content-hash.ts";
-import { readJson } from "../bridge/src/read-json.ts";
-import { isVerifyExpectation } from "./doc-guards.ts";
-import { otherFramePlans, rootFrom } from "./measured-code.ts";
+import { planKey, plansOfFrames, rootFrom } from "./measured-code.ts";
 import { canonical } from "./run-cache.ts";
 import { waiversChanged } from "./owner-decisions.ts";
 import { runSync } from "./proc.ts";
@@ -73,7 +71,8 @@ export function reportInputs(report: { inputs?: unknown }): ReportInputs {
   return {
     exportContentSha256: str(i.exportContentSha256),
     expectationSha256: str(i.expectationSha256),
-    code: code ? { ...(typeof code.plan === "string" ? { plan: code.plan } : {}), files, ...(code.gitHead === null || typeof code.gitHead === "string" ? { gitHead: code.gitHead } : {}) } : null,
+    code: code ? { ...(typeof code.plan === "string" ? { plan: code.plan } : {}), ...(typeof code.root === "string" ? { root: code.root } : {}),
+      ...(Array.isArray(code.frames) ? { frames: code.frames.filter((f): f is string => typeof f === "string") } : {}), files, ...(code.gitHead === null || typeof code.gitHead === "string" ? { gitHead: code.gitHead } : {}) } : null,
     waiversSha256: isJsonObject(i.waivers) ? str(i.waivers.sha256) : null,
   };
 }
@@ -85,6 +84,7 @@ export type StaleReason =
   | { kind: "export-changed"; was: string; now: string }
   | { kind: "expectation-changed"; expectation: string }
   | { kind: "no-code" }
+  | { kind: "code-elsewhere" }
   | { kind: "code-changed"; files: string[] }
   | { kind: "waivers-changed" };
 
@@ -99,6 +99,7 @@ export function staleText(rel: string, r: StaleReason): string {
     case "export-changed": return `the design changed since ${rel} was computed (export content sha256 ${r.was.slice(0, 12)}… → ${r.now.slice(0, 12)}…, timestamps ignored) — re-run --expect and --compare`;
     case "expectation-changed": return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) — re-run --compare`;
     case "no-code": return `${rel} does not record which code it measured (inputs.code) — re-measure the screen from the project root, where design/plan/ lists this screen's files, then --compare`;
+    case "code-elsewhere": return `${rel} was compared in another project folder than this plan's — run --compare from the folder that holds design/plan/ for this screen`;
     case "code-changed": return `${rel} measured different code — changed since: ${listed(r.files)} — re-measure the screen, then --compare (comparing the old measurements again cannot verify it)${missingAdvice(r.files)}`;
     case "waivers-changed": return `${rel}: ${WAIVERS_CHANGED} (the plan's waivers[]/descopes[] are not the ones the report applied)`;
   }
@@ -160,26 +161,30 @@ export function codeText(r: CodeReason): string {
     case "code-unrecorded": return `the measured file does not record which code it measured (an older probe, no plan listing the screen's files then, or a hand-written file with no \`--status --phase measuring\` before its first capture) — re-measure; ` +
       `if the reason stays, name the plan when measuring: the probe's --steps ${r.plan}, or --plan ${r.plan} on --status for a file written by hand`;
     case "code-elsewhere": return `the code was measured in another project folder (${r.project}, seen from the one this --compare runs in) — the same path there is another file: run --compare from that folder, or re-measure from this one`;
-    case "code-differs": return `the code changed since it was measured: ${listed(r.files)} — re-measure (comparing the same measured file again cannot verify it)${missingAdvice(r.files)}`;
+    case "code-differs": return `the code changed since it was measured: ${listed(r.files)} — re-measure (comparing the same measured file again cannot verify it)${missingAdvice(r.files)}` +
+      (r.files.some((f) => f.endsWith(" (not recorded when measured)")) ? "; a file not recorded: the plan gained it since, or the measurement was not given this plan (the probe's --steps, --plan on --status)" : "");
     case "code-moved": return `the code changed while the screen was being measured: ${listed(r.files)} — the page may show either version; re-measure once the edits are done`;
   }
 }
-/** The code a measurement recorded against the code of the plan --compare uses, as it is now. A file is
- *  different when its content is, when it is gone or new, and when the plan gained it since; one the plan dropped since is
- *  still code the page was measured with. A file `listed` in files[] that is not on disk is one too, whatever the measurement
- *  recorded: nobody can say what code that is. Content only: an edit taken back is no change. [] = the measured code is this
- *  code. */
-function bindCode(measured: MeasuredCode, plan: { now: Record<string, string | null>; listed: ReadonlySet<string> }, hash: (files: string[]) => Record<string, string | null>): CodeReason[] {
+/** The code a measurement recorded (`was`: the entry of this project folder) against the code of the plan --compare uses and
+ *  of the flow's other frames, as it is now (`now`). A file is different when its content is, when it is gone or new, and
+ *  when a plan gained it since; one of `scope` (what those plans listed when it was measured) that is in no plan now is
+ *  still code the page was measured with. A file `listed` in files[] that is not on disk is one too, whatever the
+ *  measurement recorded: nobody can say what code that is. Content only: an edit taken back is no change. [] = the measured
+ *  code is this code. */
+function bindCode(was: MeasuredCode, o: { now: CodeHashes; listed: ReadonlySet<string>; scope: readonly string[]; hash: (files: string[]) => CodeHashes }): CodeReason[] {
   const out: CodeReason[] = [];
-  const was = measured.files, dropped = Object.keys(was).filter((f) => !Object.hasOwn(plan.now, f));
-  const now = { ...plan.now, ...hash(dropped) };
-  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was, f) || was[f] !== now[f] || (now[f] === null && plan.listed.has(f)))
-    .map((f) => (now[f] === null ? `${f} (missing)` : !Object.hasOwn(was, f) ? `${f} (not recorded when measured)` : f));
+  const now = { ...o.now, ...o.hash(o.scope.filter((f) => !Object.hasOwn(o.now, f))) };
+  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was.files, f) || was.files[f] !== now[f] || (now[f] === null && o.listed.has(f)))
+    .map((f) => (now[f] === null ? `${f} (missing)` : !Object.hasOwn(was.files, f) ? `${f} (not recorded when measured)` : f));
   if (differ.length) out.push({ kind: "code-differs", files: differ });
-  if (measured.changed?.length) out.push({ kind: "code-moved", files: measured.changed });
+  const moved = (was.changed ?? []).filter((f) => Object.hasOwn(now, f));
+  if (moved.length) out.push({ kind: "code-moved", files: moved });
   return out;
 }
 
+type CodeHashes = Record<string, string | null>;
+interface PlanRef { file: string; plan: Plan }
 /** A plan's files[] entries, as written. */
 const listedFiles = (plan: Plan | null | undefined): Set<string> => new Set(Array.isArray(plan?.files) ? plan.files.map(String) : []);
 
@@ -189,11 +194,11 @@ export type CachedBytes = (rel: string) => Uint8Array | undefined;
 export interface ReportFreshness {
   /** what --compare records about the code of the plan it used — the hashes the MEASUREMENT recorded (a file the plan
    *  dropped since included), never the ones on disk now, and git HEAD — with why the two are not the same code (`reasons`,
-   *  bindCode: checked with no plan, or no files[], too). No `code` without a plan's files[], or when the measurement recorded none.
-   *  `otherPlans`: the plans of a flow's other frames, their files checked too. `expectation`: the
-   *  measurement's (its path): code recorded under another project root than this one (measured-code.ts rootFrom) is not compared. A static-only file measured no page: it can never pass, and
-   *  the code recorded is the code on disk. (The plan's waivers/descopes hash is owner-decisions.ts's, beside it.) */
-  stamp(plan: { file: string; plan: Plan } | null, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean; otherPlans?: Plan[]; expectation: string }): { code?: CodeInputs; reasons: CodeReason[] };
+   *  bindCode: checked with no plan, or no files[], too). No `code` without a plan's files[], or when the measurement
+   *  recorded none for this folder. A static-only file measured no page: it can never pass, and the code recorded is the code
+   *  on disk. `frames`: the flow's other frames; `expectation` / `report`: the paths of the measurement's and of the report
+   *  being written. (The plan's waivers/descopes hash is owner-decisions.ts's, beside it.) */
+  stamp(plan: PlanRef | null, measured: { code?: MeasuredCode[] | undefined; staticOnly?: boolean; frames?: string[]; expectation: string; report: string }): { code?: CodeInputs; reasons: CodeReason[] };
   /** why report `rel` (project-relative; its expectation is `<set>.expected.json` beside it) no longer holds for this plan
    *  and export, in order — [] = fresh */
   judge(rel: string, inputs: ReportInputs, now: { plan: Plan; exportDoc: unknown }): StaleReason[];
@@ -212,27 +217,36 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
     try { return sha256Hex(fs.readFileSync(path.resolve(root, expRel))) !== want ? expRel : null; } catch { return null; }
   }
 
-  /** the plans of the other frames of report `rel`'s expectation (the file beside it), as --compare checks them */
-  function othersOf(rel: string): Plan[] {
-    const r = readJson(path.resolve(root, siblingFile(rel, "report", "expected")), isVerifyExpectation);
-    return "doc" in r ? otherFramePlans(root, r.doc) : [];
+  /** the code of `plan` and of the plans of `frames` now, and the files[] entries among it */
+  function codeOf(plan: Plan | null, frames: readonly string[]): { now: CodeHashes; listed: Set<string>; others: PlanRef[] } {
+    const others = plansOfFrames(root, frames), all = [...(plan ? [plan] : []), ...others.map((x) => x.plan)];
+    const now: CodeHashes = {};
+    for (const x of all) Object.assign(now, codeNow(x));
+    return { now, listed: new Set(all.flatMap((x) => [...listedFiles(x)])), others };
   }
 
   return {
-    stamp(p, measured) {
-      const own = p ? codeNow(p.plan) : {};
-      const now = Object.assign({}, ...(measured.otherPlans ?? []).map(codeNow), own) as Record<string, string | null>;
-      const code = (files: Record<string, string | null>): { code?: CodeInputs } => (p && listedFiles(p.plan).size ? { code: { plan: p.file, files, gitHead: git.head(root) } } : {});
-      if (measured.staticOnly) return { ...code(own), reasons: [] };
-      if (!measured.code) return { reasons: p && Object.keys(now).length ? [{ kind: "code-unrecorded", plan: p.file }] : [] };
-      if (measured.code.root !== rootFrom(measured.expectation, root)) {
-        const project = path.relative(canonical(root), path.resolve(canonical(path.dirname(measured.expectation)), measured.code.root));
-        return { reasons: [{ kind: "code-elsewhere", project: project.split(path.sep).join("/") }] };
+    stamp(p, m) {
+      const frames = m.frames ?? [];
+      const { now, listed, others } = codeOf(p?.plan ?? null, frames);
+      const code = (files: CodeHashes): { code?: CodeInputs } => (p && listedFiles(p.plan).size
+        ? { code: { plan: p.file, root: rootFrom(m.report, root), ...(frames.length ? { frames } : {}), files, gitHead: git.head(root) } } : {});
+      if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
+      if (!m.code?.length) {
+        const plan = p?.file ?? others[0]?.file;
+        return { reasons: plan !== undefined && Object.keys(now).length ? [{ kind: "code-unrecorded", plan }] : [] };
       }
-      const was = measured.code.files;
-      // the plan's files first, in its order; one never recorded gets no made-up hash
-      const names = [...new Set([...Object.keys(own), ...Object.keys(now), ...Object.keys(was)])].filter((f) => Object.hasOwn(was, f));
-      return { ...code(Object.fromEntries(names.map((f) => [f, was[f] ?? null]))), reasons: bindCode(measured.code, { now, listed: new Set([p?.plan, ...(measured.otherPlans ?? [])].flatMap((x) => [...listedFiles(x)])) }, (files) => fileHashes(files, root, o.cached)) };
+      const here = rootFrom(m.expectation, root), was = m.code.find((c) => c.root === here);
+      if (!was) {
+        const project = (c: MeasuredCode): string => path.relative(canonical(root), path.resolve(canonical(path.dirname(m.expectation)), c.root)).split(path.sep).join("/");
+        return { reasons: [{ kind: "code-elsewhere", project: m.code.map(project).join(", ") }] };
+      }
+      // the files the plan used listed then; one the measurement did not know (renamed since, or no plan now): all of them
+      const then = p ? was.plans[planKey(root, p.file)] : undefined;
+      const scope = then ? [...then, ...was.others] : Object.keys(was.files);
+      // (a file never recorded gets no made-up hash)
+      const names = [...new Set([...Object.keys(now), ...scope])].filter((f) => Object.hasOwn(was.files, f));
+      return { ...code(Object.fromEntries(names.map((f) => [f, was.files[f] ?? null]))), reasons: bindCode(was, { now, listed, scope, hash: (files) => fileHashes(files, root, o.cached) }) };
     },
     judge(rel, inputs, now) {
       const out: StaleReason[] = [];
@@ -247,18 +261,17 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
       if (inputs.exportContentSha256 !== nowSha) out.push({ kind: "export-changed", was: inputs.exportContentSha256, now: nowSha });
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
       // a plan that lists no files[] has no code to tie a report to, whatever was recorded
-      const listed = listedFiles(now.plan);
-      const measured = inputs.code && listed.size ? inputs.code.files : null;
+      const measured = inputs.code && listedFiles(now.plan).size ? inputs.code : null;
       if (!measured) out.push({ kind: "no-code" });
+      else if (measured.root !== undefined && measured.root !== rootFrom(path.resolve(root, rel), root)) out.push({ kind: "code-elsewhere" });
       else {
-        // the plan's files, those of the plans of a flow's other frames, and those the screen was measured with that the plan dropped since
-        const others = othersOf(rel);
-        for (const x of others) for (const f of listedFiles(x)) listed.add(f);
-        const own = Object.assign({}, ...others.map(codeNow), codeNow(now.plan)) as Record<string, string | null>;
-        const h = { ...own, ...fileHashes(Object.keys(measured).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
+        // the plan's files, those of the plans of a flow's other frames, and those the screen was measured with that no plan
+        // lists now
+        const { now: own, listed } = codeOf(now.plan, measured.frames ?? []), was = measured.files;
+        const h = { ...own, ...fileHashes(Object.keys(was).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
         // a mapped module an older report never hashed reads "(not recorded)" — measuring again records it
-        const differ = Object.keys(h).filter((f) => measured[f] !== h[f] || (h[f] === null && listed.has(f)))
-          .map((f) => (h[f] === null ? `${f} (missing)` : measured[f] === undefined ? `${f} (not recorded)` : f));
+        const differ = Object.keys(h).filter((f) => was[f] !== h[f] || (h[f] === null && listed.has(f)))
+          .map((f) => (h[f] === null ? `${f} (missing)` : was[f] === undefined ? `${f} (not recorded)` : f));
         if (differ.length) out.push({ kind: "code-changed", files: differ });
       }
       if (waiversChanged(inputs.waiversSha256, now.plan)) out.push({ kind: "waivers-changed" });

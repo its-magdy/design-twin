@@ -8,8 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { fileHashes, planCodeFiles, planHash } from "../design-to-code/content-hash.ts";
-import { isPlan, isVerifyReport } from "../design-to-code/doc-guards.ts";
-import { codeBefore, frameCode, measuredCode } from "../design-to-code/measured-code.ts";
+import { isPlan, isVerifyExpectation, isVerifyReport } from "../design-to-code/doc-guards.ts";
+import { changedWhileMeasured, codeBefore, measuredCode } from "../design-to-code/measured-code.ts";
 import { planStatus } from "../design-to-code/plan-status.ts";
 import type { VerifyMeasured, VerifyReport } from "../design-to-code/types.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
@@ -17,7 +17,7 @@ import { main as verifyScreenMain } from "../design-to-code/verify-screen.ts";
 import { readStatus, stageDirOf } from "../design-to-code/verify-run.ts";
 import { check, report } from "./assert.ts";
 import { cliRunner } from "./cli-runner.ts";
-import { must, readFixture, screenExport } from "./fixtures.ts";
+import { codeOfFiles, readFixture, screenExport } from "./fixtures.ts";
 
 const verifyScreen = cliRunner(path.join(import.meta.dirname, "..", "design-to-code", "verify-screen.ts"), verifyScreenMain);
 const S = "Garden_Plots__1_1";
@@ -47,7 +47,7 @@ function project() {
   const plan = () => readFixture(path.join(root, PLAN), isPlan);
   const n = { measured: 0 };
   /** a new measurement: the root frame measured as designed, taken `with` this code (default: as it is on disk now) */
-  const measure = (extra: Partial<VerifyMeasured> = { code: { root: "../..", files: fileHashes(planCodeFiles(plan(), root), root) } }): void => put(MEAS, {
+  const measure = (extra: Partial<VerifyMeasured> = { code: measuredCode(codeBefore(path.join(root, EXP), readFixture(path.join(root, EXP), isVerifyExpectation))) }): void => put(MEAS, {
     measuredAt: new Date(Date.UTC(2026, 9, 26, 1, n.measured++)).toISOString(), renderer: "test", viewport: "100x100", artifacts: [`design/verify/${S}.png`],
     expectationSha256: sha256Hex(fs.readFileSync(path.join(root, EXP))), nodes: [{ nodeId: "1:1", styles: { x: 0, y: 0, width: 100, height: 100 } }], components: [], interactions: [], ...extra });
   const run = (...args: string[]) => verifyScreen(args, { cwd: root });
@@ -116,12 +116,12 @@ console.log("files added or removed since, an older measured file, code that mov
     old.verdict === "incomplete" && /^the measured file does not record which code it measured .* re-measure/.test(integrity(old)) && old.inputs?.code === undefined && p.status().status === "unverified");
   p.measure({ runId: "run-old" });
   p.put(`design/verify/${S}.status.json`, { schema: "designtwin/verify-status@2", screen: S, runId: "run-old", rev: 2, phase: "done", detail: "", at: "2026-10-26T01:00:00Z", by: "verify-probe",
-    measuredSha256: sha256Hex(fs.readFileSync(path.join(p.root, MEAS))), code: { root: "../..", files: frameCode(p.root, { frame: { nodeId: "1:1" } }) ?? {} } });
+    measuredSha256: sha256Hex(fs.readFileSync(path.join(p.root, MEAS))), code: codeOfFiles(p.root, ["src/A.tsx", "src/shell/Bar.tsx"]) });
   check("…one an older probe wrote (it names its run): hashes in the run's status do not stand in for its own", integrity(p.compare()).includes("does not record which code it measured"));
   fs.rmSync(path.join(p.root, `design/verify/${S}.status.json`));
 
   const now = fileHashes(planCodeFiles(p.plan(), p.root), p.root);
-  p.measure({ code: { root: "../..", files: now, changed: ["src/A.tsx"] } });
+  p.measure({ code: codeOfFiles(p.root, Object.keys(now), { changed: ["src/A.tsx"] }) });
   const moved = p.compare();
   check(`code that changed while the page was measured: incomplete, whatever is on disk now (got ${integrity(moved)})`,
     moved.verdict === "incomplete" && integrity(moved).startsWith("the code changed while the screen was being measured: src/A.tsx"));
@@ -149,70 +149,101 @@ console.log("code the plan stops naming, and plans in other places:");
   const p = project();
   p.put("src/Panel.tsx", "export const Panel = 1;\n");
   p.put("design/plan/Panel__2_1.json", { nodeId: "2:1", files: ["src/Panel.tsx"] });
-  const two = frameCode(p.root, { frame: { nodeId: "1:1" }, frames: [{ nodeId: "1:1" }, { nodeId: "2:1" }] });
-  check("an expectation of two frames: the files of both frames' plans are hashed", Object.keys(two ?? {}).join() === "src/A.tsx,src/shell/Bar.tsx,src/Panel.tsx");
   const flow = buildExpectation([{ doc: exportDoc, label: "Garden Plots" }], null);
   p.put(EXP, { ...flow, frames: [{ ...flow.frame }, { nodeId: "2:1" }] });
-  p.measure({ code: { root: "../..", files: two ?? {} } });
-  check(`…compared unchanged: pass (got ${integrity(p.compare())})`, p.compare().verdict === "pass");
+  p.measure();
+  const whole = p.compare();
+  check(`a flow of two frames, a plan each: pass, verified, both plans' files in the report (got ${whole.verdict} / ${p.status().status}: ${integrity(whole)})`,
+    whole.verdict === "pass" && p.status().status === "verified" && Object.keys(whole.inputs?.code?.files ?? {}).sort().join() === "src/A.tsx,src/Panel.tsx,src/shell/Bar.tsx");
   p.put("src/Extra.tsx", "export const Extra = 1;\n");
   p.put("design/plan/Panel__2_1.json", { nodeId: "2:1", files: ["src/Panel.tsx", "src/Extra.tsx"] });
-  check("…a file the second frame's plan gained since: incomplete, named", integrity(p.compare()).includes("src/Extra.tsx (not recorded when measured)"));
-  p.measure({ code: { root: "../..", files: frameCode(p.root, { frame: { nodeId: "1:1" }, frames: [{ nodeId: "2:1" }] }) ?? {} } });
-  check(`…measured again: pass, verified (got ${p.compare().verdict} / ${p.status().status})`, p.compare().verdict === "pass" && p.status().status === "verified");
+  check(`…a file the second frame's plan gained since: unverified without another compare (got ${p.status().reasons.join()})`, p.status().status === "unverified" && p.status().reasons.join().includes("src/Extra.tsx (not recorded)"));
+  check("…and incomplete with one", integrity(p.compare()).includes("src/Extra.tsx (not recorded when measured)"));
+  // the report written elsewhere than beside the expectation
+  p.measure();
+  fs.mkdirSync(path.join(p.root, "design/verify/sub"));
+  fs.copyFileSync(path.join(p.root, EXP), path.join(p.root, "design/verify/sub", path.basename(EXP)));
+  const sub = p.run("--compare", path.join("design/verify/sub", path.basename(EXP)), MEAS, "--out", "design/verify");
+  check(`…compared from an expectation in another folder: the measurement is that folder's project's (got ${sub.status}: ${/^unverified.*$/m.exec(sub.stderr)?.[0] ?? ""})`, sub.status === 1 && /another project folder/.test(sub.stderr));
+  p.compare();
+  fs.rmSync(path.join(p.root, "design/verify/sub"), { recursive: true });
+  fs.renameSync(path.join(p.root, EXP), path.join(p.root, "kept.json"));
   p.put("src/More.tsx", "export const More = 1;\n");
   p.put("design/plan/Panel__2_1.json", { nodeId: "2:1", files: ["src/Panel.tsx", "src/Extra.tsx", "src/More.tsx"] });
-  check(`…and a file it gains after that compare: unverified without another one (got ${p.status().reasons.join()})`, p.status().status === "unverified" && p.status().reasons.join().includes("src/More.tsx (not recorded)"));
-  p.put(EXP, { ...flow, frames: [null, { nodeId: 7 }] });
-  p.measure({ code: { root: "../..", files: frameCode(p.root, { frame: { nodeId: "1:1" } }) ?? {} } });
-  check("an expectation with malformed frames[] rows: read as none, no crash", p.compare().exit !== null && p.st("measuring", p.openRun()).status === 0);
-  p.put(EXP, flow);
-  // the workspace root holds the plan, the app the expectation: the root is where the plan's files are
-  const app = path.join(p.root, "apps/garden"), appExp = path.join(app, EXP);
-  p.put(path.join("apps/garden", EXP), fs.readFileSync(path.join(p.root, EXP), "utf8"));
-  const from = (cwd: string, file: string, node = "1:1", named?: string): string | undefined => { const was = process.cwd(); process.chdir(cwd); try { return codeBefore(file, { frame: { nodeId: node } }, named)?.root; } finally { process.chdir(was); } };
-  const same = (a: string | undefined, b: string): boolean => a !== undefined && fs.realpathSync(a) === fs.realpathSync(b);
-  check("the plan in the workspace root, the expectation in an app: hashed under the root the command runs in, as --compare does", same(from(p.root, appExp), p.root));
-  check("run from the app's folder on the workspace's expectation: hashed under the workspace root", same(from(app, path.join(p.root, EXP)), p.root));
-  p.put("scratch/flow.json", { nodeId: "9:9", files: ["src/A.tsx"] });
-  p.put("apps/garden/src/A.tsx", "export const A = 'the app\'s own';\n");
-  check("…with a workspace plan named and a file of the same path in the app: still the workspace root", same(from(app, path.join(p.root, EXP), "8:8", path.join(p.root, "scratch/flow.json")), p.root));
-  check("…and with the expectation in the app too, the plan's own project", same(from(app, appExp, "8:8", path.join(p.root, PLAN)), p.root));
-  p.put("apps/garden/design/plan/Bed__7_7.json", { nodeId: "7:7", files: ["src/A.tsx"] });
-  check("…run from the workspace root with an app's own plan named: the app, though the workspace has a file of that path", same(from(p.root, appExp, "7:7", path.join(app, "design/plan/Bed__7_7.json")), app));
-  // the same capture, compared from the workspace: its src/A.tsx is another file
-  const flowRun = (cwd: string, ...args: string[]) => verifyScreen(args, { cwd });
-  p.put("src/A.tsx", "export const A = 'shared';\n");
-  fs.copyFileSync(path.join(p.root, "src/A.tsx"), path.join(app, "src/A.tsx"));
-  p.put("apps/garden/package.json", { name: "garden" });
-  p.put(`apps/garden/design/plan/${S}.json`, { nodeId: "1:1", files: ["src/A.tsx"] });
-  p.put(`apps/garden/design/verify/${S}.png`, "png");
-  const appRun = /^run (\S+) /m.exec(flowRun(app, "--status", S, "--phase", "measuring", "--new-run").stdout)?.[1] ?? "";
+  check("…with no expectation beside the report, the second frame's plan still binds it", p.status().status === "unverified" && p.status().reasons.join().includes("src/More.tsx (not recorded)"));
+  fs.renameSync(path.join(p.root, "kept.json"), path.join(p.root, EXP));
+  // only the second frame has a plan, the measured file is an older probe's
+  p.rm(PLAN);
   p.measure({});
-  fs.renameSync(path.join(p.root, MEAS), path.join(app, MEAS));
-  flowRun(app, "--status", S, "--phase", "done", "--run", appRun);
-  const here = flowRun(app, "--compare", EXP, MEAS);
-  check(`a capture of the app, compared in the app: pass (got ${here.status}: ${here.stderr.slice(0, 200)})`, here.status === 0);
-  p.put("apps/garden/src/A.tsx", "export const A = 'edited';\n");
-  const there = flowRun(p.root, "--compare", path.join("apps/garden", EXP), path.join("apps/garden", MEAS), "--plan", `apps/garden/design/plan/${S}.json`);
-  check(`…compared from the workspace after the app's file was edited: refused, naming the folder (got ${there.status}: ${/^unverified.*$/m.exec(there.stderr)?.[0] ?? ""})`,
-    there.status === 1 && /^unverified {2}the code was measured in another project folder \(apps\/garden,.*re-measure/m.test(there.stderr));
-  p.put("scratch/flow.json", { nodeId: "9:9", files: ["src/New.tsx"] });
-  p.put("apps/garden/src/New.tsx", "export const New = 1;\n");
-  check("…and when none of the plan's files exists yet: never the app's copy", same(from(app, path.join(p.root, EXP), "8:8", path.join(p.root, "scratch/flow.json")), p.root));
+  check("only the second frame has a plan, no hashes recorded: incomplete", integrity(p.compare()).startsWith("the measured file does not record which code it measured"));
+  for (const frames of [{}, [null], [{ nodeId: 7 }]]) {
+    p.put(EXP, { ...flow, frames });
+    const r = p.run("--compare", EXP, MEAS), st = p.st("measuring", p.openRun());
+    check(`an expectation whose frames is ${JSON.stringify(frames)}: said or passed over, never a crash (got ${r.status} / ${st.status})`, !/TypeError|\n\s+at /.test(r.stderr + st.stderr) && (Array.isArray(frames) && frames[0] !== null ? r.status !== 2 : r.status === 2 && /a `frames` array/.test(r.stderr)));
+  }
+  p.done();
+}
+{
+  // an app inside a workspace, both with a src/A.tsx of the same content when measured: whose file it is is never guessed
+  const p = project();
+  const app = path.join(p.root, "apps/garden"), APP_PLAN = `apps/garden/${PLAN}`;
+  p.put("apps/garden/package.json", { name: "garden" });
+  p.put("apps/garden/src/A.tsx", "export const A = 1;\n");
+  p.put(`apps/garden/${EXP}`, fs.readFileSync(path.join(p.root, EXP), "utf8"));
+  p.put(`apps/garden/design/verify/${S}.png`, "png");
+  p.put(`apps/garden/${EXPORT}`, exportDoc);
+  p.setPlan({ anchors: {} });
+  const at = (cwd: string, ...args: string[]) => verifyScreen(args, { cwd });
+  const why = (r: { stderr: string }): string => /^unverified.*$/m.exec(r.stderr)?.[0] ?? "";
+  /** a hand-written capture of the app's screen, both commands run in `cwd` */
+  const capture = (cwd: string, ...plan: string[]): void => {
+    const dir = ["--dir", path.join(app, "design/verify")];
+    const id = /^run (\S+) /m.exec(at(cwd, "--status", S, "--phase", "measuring", "--new-run", ...dir, ...plan).stdout)?.[1] ?? "";
+    p.measure({});
+    fs.renameSync(path.join(p.root, MEAS), path.join(app, MEAS));
+    const r = at(cwd, "--status", S, "--phase", "done", "--run", id, ...dir);
+    if (r.status !== 0) console.log(r.stderr);
+  };
+  const compareIn = (cwd: string, ...plan: string[]) => at(cwd, "--compare", path.join(app, EXP), path.join(app, MEAS), ...plan);
+  const wsPlan = ["--plan", path.join(p.root, PLAN)], both = { "src/A.tsx": "export const A = 1;\n", "apps/garden/src/A.tsx": "export const A = 1;\n" };
+  const reset = (): void => { for (const [f, t] of Object.entries(both)) p.put(f, t); };
+
+  capture(app, ...wsPlan);
+  check(`the workspace's plan named, both commands in the app: pass (got ${why(compareIn(app, ...wsPlan))})`, compareIn(app, ...wsPlan).status === 0);
+  check(`…compared in the workspace: pass too, its own hashes (got ${why(compareIn(p.root, ...wsPlan))})`, compareIn(p.root, ...wsPlan).status === 0);
+  p.put("apps/garden/src/A.tsx", "export const A = 2;\n");
+  check("…the app's file edited: incomplete in the app, not in the workspace, whose file is as measured", compareIn(app, ...wsPlan).status === 1 && compareIn(p.root, ...wsPlan).status === 0);
+  reset();
+  p.put("src/A.tsx", "export const A = 2;\n");
+  check("…the workspace's edited: the other way round", compareIn(app, ...wsPlan).status === 0 && compareIn(p.root, ...wsPlan).status === 1);
+  reset();
+
+  p.put(APP_PLAN, { nodeId: "1:1", file: EXPORT, files: ["src/A.tsx"], verification: { mode: "rendered" } });
+  capture(app);
+  check(`the app's own plan, both commands in the app: pass (got ${why(compareIn(app))})`, compareIn(app).status === 0);
+  p.rm(PLAN);
+  const there = compareIn(p.root, "--plan", APP_PLAN);
+  check(`…compared in the workspace, which it was not measured for: refused, naming the folder (got ${why(there)})`, there.status === 1 && /^unverified {2}the code was measured in another project folder \(apps\/garden,.*re-measure/m.test(there.stderr));
+  // measured from the workspace for both: a compare there does not vouch for the app's plan
+  capture(p.root, "--plan", path.join(p.root, APP_PLAN));
+  p.put("apps/garden/src/A.tsx", "export const A = 2;\n");
+  compareIn(p.root, "--plan", APP_PLAN);
+  const appPlan = readFixture(path.join(p.root, APP_PLAN), isPlan), ps = planStatus(app);
+  const st = ps.status({ ...appPlan, verification: { ...appPlan.verification, hook: { result: "pass", checkedAt: "2026-10-26T02:00:00Z", blocking: [], warnings: 0, planHash: planHash(appPlan), files: ps.codeHashes(appPlan) } } }, { planFile: path.join(p.root, APP_PLAN) });
+  check(`the app's file edited, compared in the workspace: the app's plan is not verified by it (got ${st.status}: ${st.reasons.join()})`, st.status === "unverified" && /another project folder/.test(st.reasons.join()));
   p.done();
 }
 
 {
   const p = project();
-  const before = must(codeBefore(path.join(p.root, EXP), { frame: { nodeId: "1:1" } }), "the code before");
-  check("nothing written while measuring: no file changed", measuredCode(before).changed === undefined);
+  const before = codeBefore(path.join(p.root, EXP), { frame: { nodeId: "1:1" } });
+  check("nothing written while measuring: no file changed", before.length === 1 && changedWhileMeasured(measuredCode(before)).length === 0);
   const abs = path.join(p.root, "src/A.tsx"), text = fs.readFileSync(abs, "utf8"), was = fs.statSync(abs);
   Bun.sleepSync(30); // past a coarse file clock's tick
   fs.writeFileSync(abs, "export const A = 9;\n");
   fs.writeFileSync(abs, text);
   fs.utimesSync(abs, was.atime, was.mtime);
-  check("edited and put back while measuring, its modification time too: changed — the page may have shown the edit", measuredCode(before).changed?.join() === "src/A.tsx");
+  check("edited and put back while measuring, its modification time too: changed — the page may have shown the edit", changedWhileMeasured(measuredCode(before)).join() === "src/A.tsx");
   p.done();
 }
 
@@ -224,11 +255,17 @@ console.log("code the plan stops naming, and plans in other places:");
   check(`a listed file that was never on disk: incomplete, named missing, saying what to do (got ${gone.verdict} / ${p.status().status}: ${integrity(gone)})`,
     gone.verdict === "incomplete" && /src\/Gone\.tsx \(missing\).*correct its path in the plan's files\[\]/.test(integrity(gone)) && p.status().status === "unverified");
   check(`…and the status says so too (got ${p.status().reasons.join()})`, /src\/Gone\.tsx \(missing\)/.test(p.status().reasons.join()));
-  // two plans of the frame, one of them named: only its code is the measurement's
+  // another plan --compare does not use: its code is not this measurement's
   p.setPlan({});
   p.put("src/Other.tsx", "export const Other = 1;\n");
-  p.put("design/plan/Second.json", { nodeId: "1:1", files: ["src/Other.tsx"] });
-  check("two plans of the frame, one named when measuring: only the named one's files are hashed", Object.keys(frameCode(p.root, { frame: { nodeId: "1:1" } }, PLAN) ?? {}).join() === "src/A.tsx,src/shell/Bar.tsx");
+  for (const other of ["design/plan/Second.json", "scratch/second.json"]) {
+    p.put(other, { nodeId: "1:1", files: ["src/Other.tsx"] });
+    p.measure({ code: measuredCode(codeBefore(path.join(p.root, EXP), { frame: { nodeId: "1:1" } }, path.join(p.root, other))) });
+    p.put("src/Other.tsx", "export const Other = 2;\n");
+    const used = p.compare("--plan", PLAN), unused = p.compare("--plan", other);
+    check(`${other} edited: the compare with the frame's plan passes, the one with it does not (got ${used.verdict} / ${unused.verdict}: ${integrity(used)})`, used.verdict === "pass" && integrity(unused).includes("src/Other.tsx"));
+    p.put("src/Other.tsx", "export const Other = 1;\n");
+  }
   p.rm("design/plan/Second.json");
   p.setPlan({ files: [], anchors: {} });
   p.measure();
@@ -344,7 +381,7 @@ console.log("a measured file written by hand (a native stack): the run's status 
   const named = p.compare("--plan", "scratch/flow.json");
   check(`…named with --plan on --status: pass (got ${named.verdict}: ${integrity(named)})`, named.verdict === "pass");
   const status = readStatus(path.join(p.root, "design/verify", S));
-  check("…the live status holds the code with the file it was recorded for", status !== null && status !== "v1" && Object.keys(status.code?.files ?? {}).join() === "src/A.tsx");
+  check("…the live status holds the code with the file it was recorded for", status !== null && status !== "v1" && Object.keys(status.code?.[0]?.files ?? {}).join() === "src/A.tsx");
   p.done();
 }
 

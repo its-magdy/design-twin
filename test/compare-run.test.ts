@@ -7,13 +7,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileHashes } from "../design-to-code/content-hash.ts";
 import { gatherCompareRun } from "../design-to-code/compare-run.ts";
 import type { CompareRun, CompareRunFlags, CompareRunRefusal } from "../design-to-code/compare-run.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import type { ArtifactCheck, MeasuredVisual, VerifyMeasured } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
-import { malformed, screenExport } from "./fixtures.ts";
+import { codeOfFiles, malformed, screenExport } from "./fixtures.ts";
 
 const S = "Garden_Plots__1_1";
 const exp = buildExpectation([{ doc: screenExport([{ type: "FRAME", id: "1:1", name: "Garden Plots", box: { w: 100, h: 100 }, children: [] }], { exportedAt: "2026-10-26T00:00:00Z", screen: "Garden Plots" }), label: "Garden Plots" }], null);
@@ -145,7 +144,7 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   p.put("src/A.tsx", "export {}\n");
   p.put("src/B.tsx", "export {}\n");
   /** the measured file, taken with the code as it is on disk now (the probe's measured.code) */
-  const measureNow = (...files: string[]): string => p.put(mRel, measure({ code: { root: "../..", files: fileHashes(files, p.root) } }));
+  const measureNow = (...files: string[]): string => p.put(mRel, measure({ code: codeOfFiles(p.root, files) }));
   const codeOf = (r: CompareRun | null): string => { const c = r?.options.code; return c ? `${c.plan} ${Object.keys(c.files).join(",")}` : "none"; };
   // a plan whose nodeId names another node (its name carries the frame's id: nodeId wins), and a plan that names no node
   p.put(`design/plan/${S}.json`, { nodeId: "9:9", files: ["src/A.tsx"] });
@@ -198,7 +197,7 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   const p = project("design/verify", buildExpectation(docs, { plan: { file: "scratch/mine.json", plan: mine } }));
   const mRel = `design/verify/${S}.measured.json`;
   p.put("src/A.tsx", "export {}\n");
-  p.put(mRel, measure({ code: { root: "../..", files: fileHashes(["src/A.tsx"], p.root) } }));
+  p.put(mRel, measure({ code: codeOfFiles(p.root, ["src/A.tsx"]) }));
   p.put("scratch/mine.json", mine);
   p.put(`design/plan/${S}.json`, { files: ["src/A.tsx"] });
   p.put("design/plan/Crates_bins.json", { nodeId: "1:1", files: ["src/A.tsx"] });

@@ -27,7 +27,7 @@ import { STYLE_KEYS } from "../design-to-code/verify-shared.ts";
 import type { BehaviourCheck, CodeConnectMap, MeasuredBehaviour, MeasuredNode, MeasuredStyles, Plan, PlanComputedStatus, PlanHookRecord, PlanTokenRow, PlanVerification } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
 import { hookRunsScript } from "./plugin-invocation.ts";
-import { codeMap, must, parseAs, readFixture, screenExport } from "./fixtures.ts";
+import { codeOfFiles, codeMap, must, parseAs, readFixture, screenExport } from "./fixtures.ts";
 import { isPlan, isVerifyExpectation, isVerifyReport, parsePlan } from "../design-to-code/doc-guards.ts";
 import { isScreenExport } from "../design-to-code/export-shape.ts";
 import { isCodeConnectMap } from "../design-to-code/map-validate-core.ts";
@@ -855,7 +855,7 @@ console.log("freshness by content, never by clock:");
   const st = () => planStatus(root).status(readFixture(planFile, isPlan), { planFile });
   const x = vs(["--expect", `${E}/${JR}.json`]);
   // a measurement of the code as it is now (the probe records its hashes: measured.code)
-  const measure = () => fs.writeFileSync(path.join(root, "design/verify/m.json"), JSON.stringify({ measuredAt: "2026-09-23T00:00:00Z", renderer: "test", nodes: [], code: { root: "../..", files: hashFiles(["app/src/layout/Header.tsx"], root) } }));
+  const measure = () => fs.writeFileSync(path.join(root, "design/verify/m.json"), JSON.stringify({ measuredAt: "2026-09-23T00:00:00Z", renderer: "test", nodes: [], code: codeOfFiles(root, ["app/src/layout/Header.tsx"]) }));
   measure();
   vs(["--compare", `design/verify/${JR}.expected.json`, "design/verify/m.json"]);
   const repFile = path.join(root, "design/verify", JR + ".report.json");

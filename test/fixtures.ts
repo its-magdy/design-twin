@@ -12,6 +12,8 @@
 //
 // The readers (leafAt, asColor, modesOf, …) replace the old type-only "view" casts over the emitters'
 // output: a path that is not there fails as a named assertion, not as a TypeError three lines later.
+import { fileHashes } from "../design-to-code/content-hash.ts";
+import type { MeasuredCode } from "../design-to-code/types.ts";
 import type {
   CatalogComponent, CodeConnectMap, ComponentPropDef, ComponentsCatalog, IrNode, Manifest, MapEntry, PropMap, ScreenExport, TokensDoc,
   Variable, VariableCollection, VariableValue,
@@ -234,3 +236,6 @@ export function parseAs<T>(text: string, guard: DocGuard<T>, what: string): T {
   try { const value: unknown = JSON.parse(text); parsed = value; } catch { return fail(`${what}: not JSON — ${text.slice(0, 120)}`); }
   return guard(parsed) ? parsed : fail(`${what}: ${guard.expected ? "is not " + guard.expected : "has the wrong shape"}`);
 }
+
+/** measured.code as a measurement taken now, of a project whose expectation is in design/verify, records `files` of it. */
+export const codeOfFiles = (root: string, files: readonly string[], extra: Partial<MeasuredCode> = {}): MeasuredCode[] => [{ root: "../..", plans: {}, others: [], files: fileHashes(files, root), ...extra }];
