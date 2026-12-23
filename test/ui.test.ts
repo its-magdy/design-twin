@@ -38,7 +38,7 @@ interface FakeSocket {
 }
 interface Timer { fn: (() => void) | null; ms: number }
 interface PictureRow { name: string; before: { png?: Uint8Array; note?: string }; after: { png?: Uint8Array; note?: string } }
-interface PluginMsg { kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null; nodes?: number; page?: { index: number; of: number; name: string }; files?: unknown[]; assets?: unknown[]; summary?: string; warnings?: number }
+interface PluginMsg { kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; accepted?: boolean; cancelled?: boolean; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null; nodes?: number; page?: { index: number; of: number; name: string }; files?: unknown[]; assets?: unknown[]; summary?: string; warnings?: number }
 
 // One plugin window: returns handles to drive it. `sockets` collects every WebSocket the script opens.
 function boot() {
@@ -352,10 +352,25 @@ console.log("a bridge pull's end:");
   })());
   check("a pull that failed → says so in red, never 'finished'", (() => { const r = pull({ failed: true }); return /^Export failed/.test(r.text) && r.red; })());
   check("an abandoned pull keeps its own sentence", (() => { const r = pull({ abandoned: true }); return r.text === "Export cancelled — the caller went away." && r.red; })());
-  check("Cancel: a stopped pull → 'cancelled'; one that had already finished → 'finished'", (() => {
-    const click = (w: ReturnType<typeof boot>): void => { w.el("cancel").onclick?.(); };
-    const stopped = pull({ failed: true }, click), late = pull({}, click);
-    return /^Export cancelled — nothing was delivered/.test(stopped.text) && stopped.red && /^Export finished/.test(late.text) && !late.red;
+  const click = (w: ReturnType<typeof boot>): void => { w.el("cancel").onclick?.(); };
+  check("Cancel: a stopped pull → 'cancelled', in red", (() => { const r = pull({ cancelled: true }, click); return /^Export cancelled — nothing was delivered/.test(r.text) && r.red; })());
+  check("a Cancel too late to stop it: the pull's real end is said, and the refused ack after it does not replace it", (() => {
+    const late = (end: Record<string, unknown>): string => { const { w } = pull(end, click); w.msg({ type: "cancel-ack", accepted: false }); return w.el("status").textContent; };
+    return /^Export finished/.test(late({})) && /^Export failed/.test(late({ failed: true })) && /caller went away/.test(late({ abandoned: true }));
+  })());
+  check("a refused ack with no run-end before it still resolves 'Cancelling…'", (() => {
+    const w = boot();
+    w.msg({ type: "run-begin", source: "bridge", label: "exportNode" });
+    click(w);
+    w.msg({ type: "cancel-ack", accepted: false });
+    return /^Nothing to cancel/.test(w.el("status").textContent);
+  })());
+  check("a late Cancel that stopped the pull queued behind → that one says cancelled, not failed", (() => {
+    const { w } = pull({}, click);
+    w.msg({ type: "run-begin", source: "bridge", label: "exportNode", requestId: "p2" });
+    w.msg({ type: "cancel-ack", accepted: true, label: "exportNode" });
+    w.msg({ type: "run-end", cancelled: true });
+    return /^Export cancelled — nothing was delivered/.test(w.el("status").textContent);
   })());
   check("a line something else wrote during the pull is kept", (() => {
     const r = pull({}, (w) => { w.msg({ type: "writes", applied: 1, ok: true, text: "Design Twin applied 1 edit to this file." }); });

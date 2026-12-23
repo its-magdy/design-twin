@@ -710,8 +710,9 @@
     e[ABANDONED] = true;
     return e;
   }
-  function isAbandonment(e) {
-    return !!e && typeof e === "object" && e[ABANDONED] === true;
+  function failureOf(e) {
+    const m = !!e && typeof e === "object" ? e : {};
+    return m[ABANDONED] === true ? "abandoned" : m[CANCELLED] === true ? "cancelled" : "failed";
   }
   var MIN_INTERVAL_MS = 250;
   function post(m) {
@@ -724,7 +725,7 @@
     post({ type: "run-begin", source: info.source, label: info.label, ...ifDefined("requestId", info.requestId) });
   }
   function postRunEnd(threw) {
-    post(threw === "abandoned" ? { type: "run-end", abandoned: true } : threw === "failed" ? { type: "run-end", failed: true } : { type: "run-end" });
+    post(threw === "abandoned" ? { type: "run-end", abandoned: true } : threw === "cancelled" ? { type: "run-end", cancelled: true } : threw === "failed" ? { type: "run-end", failed: true } : { type: "run-end" });
   }
   function postQueued(run2) {
     if (run2.source !== "bridge") return;
@@ -839,7 +840,7 @@
     try {
       return await fn();
     } catch (e) {
-      threw = isAbandonment(e) ? "abandoned" : "failed";
+      threw = failureOf(e);
       throw e;
     } finally {
       closeRun(ctx);

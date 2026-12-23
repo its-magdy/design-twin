@@ -57,6 +57,11 @@ console.log("a colour at most 1 step out of 255 off is low, and still listed:");
   safe("2 steps in one channel → high, with no such note", () => { const { d } = one("3:1", { backgroundColor: "rgb(18, 19, 27)" }, /^background$/); return d?.severity === "high" && d.note === undefined; });
   safe("1 step of alpha → low; 2 steps → high", () => one("3:2", { backgroundColor: "#00000081" }, /^background$/).d?.severity === "low" && one("3:2", { backgroundColor: "#00000082" }, /^background$/).d?.severity === "high");
   safe("a transparent build is never one step away", () => one("3:1", { backgroundColor: "rgba(18, 19, 25, 0)" }, /^background$/).d?.severity === "high");
+  safe("a fully transparent design (#00000000) against the faintest colour CSS can draw → high", () => {
+    const clear: NodeInput = { type: "FRAME", id: "3:3", name: "Clear", box: { w: 100, h: 40 }, fills: [{ type: "solid", color: "#00000000" }] };
+    const r = compare(buildExpectation([doc([title, clear])]), measured([{ nodeId: "3:3", styles: loose({ backgroundColor: "rgba(0, 0, 0, 0.004)" }) }]));
+    return deltaOn(r, "3:3", /^background$/)?.severity === "high";
+  });
   safe("a text colour and a border colour: 1 step low; 2 steps high and medium, as before", () =>
     one("2:1", { color: "rgb(29, 29, 30)" }, /^color$/).d?.severity === "low" && one("2:1", { color: "rgb(29, 29, 33)" }, /^color$/).d?.severity === "high"
     && one("3:1", { borderColor: "rgb(224, 224, 225)" }, /^border-color$/).d?.severity === "low" && one("3:1", { borderColor: "rgb(224, 224, 226)" }, /^border-color$/).d?.severity === "medium");

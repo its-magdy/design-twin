@@ -2145,6 +2145,7 @@ function normColor(v) {
 function oneStepColour(a, b) {
   const HEX8 = /^#[0-9a-f]{8}$/;
   if (typeof a !== "string" || typeof b !== "string" || a === b || !HEX8.test(a) || !HEX8.test(b)) return false;
+  if (a.endsWith("00") !== b.endsWith("00")) return false;
   return [1, 3, 5, 7].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 1);
 }
 var WEIGHTS = {

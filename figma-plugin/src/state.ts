@@ -2,7 +2,7 @@
 // (run.ts) and releases it when the run settles. Plus the one blanket document load (loadAllPages).
 
 import { errMsg } from "./util";
-import { abandonedError, isAbandonment, postQueued, postRunBegin, postRunEnd, postStarted, requestAbandon, type RunInfo } from "./progress";
+import { abandonedError, failureOf, postQueued, postRunBegin, postRunEnd, postStarted, requestAbandon, type RunFailure, type RunInfo } from "./progress";
 import { closeRun, openRun } from "./run";
 import type { RunKind } from "../../bridge/src/commands.ts";
 
@@ -118,11 +118,11 @@ export function cancelBridgeRuns(): number {
 async function bracket<T>(fn: () => Promise<T>, run: RunInfo): Promise<T> {
   const ctx = openRun(run);
   postRunBegin(run);
-  let threw: "abandoned" | "failed" | undefined;
+  let threw: RunFailure | undefined;
   try {
     return await fn();
   } catch (e) {
-    threw = isAbandonment(e) ? "abandoned" : "failed";
+    threw = failureOf(e);
     throw e;
   } finally {
     // The run's context goes the moment it settles, its asset payloads (tens of MB of base64 PNG/SVG) with it: a
@@ -132,8 +132,8 @@ async function bracket<T>(fn: () => Promise<T>, run: RunInfo): Promise<T> {
     // the component-catalog and library walks — is restored by their own `finally` blocks, which a thrown
     // cancellation runs exactly like any other error.)
     closeRun(ctx);
-    // `threw` tells the window whether this run completed, failed, or died because its bridge caller went away — the
-    // only way it can learn that, since a bridge run's result and error go to the socket, not to the window.
+    // `threw` tells the window whether this run completed, failed, was cancelled, or died because its bridge caller
+    // went away — the only way it can learn that, since a bridge run's result and error go to the socket, not to the window.
     postRunEnd(threw);
   }
 }

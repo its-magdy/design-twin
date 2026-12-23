@@ -78,10 +78,10 @@ export interface ProgressCounters { nodes?: number; assets?: number; components?
 export interface RunBeginMsg { type: "run-begin"; source: RunSource; label: string; requestId?: string }
 /** `abandoned` is present (and `true`) only when the run THREW because the bridge request that asked
  *  for it was abandoned — the one case where the window has no other way to learn why a run ended (a
- *  bridge run's error goes to the socket, never to the window). `failed` is present (and `true`) when the run threw for
- *  any other reason (the designer's Cancel included), so the window never calls a failed run finished. A run that
- *  completed posts exactly `{ type: "run-end" }`. */
-export interface RunEndMsg { type: "run-end"; abandoned?: true; failed?: true }
+ *  bridge run's error goes to the socket, never to the window). `cancelled` is present when the designer's Cancel
+ *  stopped it, `failed` when it threw anything else, so the window never guesses how a run ended. At most one of the
+ *  three; a run that completed posts exactly `{ type: "run-end" }`. */
+export interface RunEndMsg { type: "run-end"; abandoned?: true; cancelled?: true; failed?: true }
 export interface ProgressMsg extends ProgressCounters {
   type: "progress";
   phase: Phase;
