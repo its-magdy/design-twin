@@ -32,6 +32,24 @@
     return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
   }
 
+  // ../bridge/src/unreadable.ts
+  function unreadableIn(roots) {
+    const out = { layers: [], props: [] };
+    const visit2 = (n, under2) => {
+      if (!n || typeof n !== "object") return;
+      const hidden2 = under2 || !!n.hidden;
+      if (n.unreadable !== void 0) out.layers.push({ id: n.id, name: n.name, why: n.unreadable, hidden: hidden2 });
+      if (n.propsUnreadable) out.props.push({ id: n.id, name: n.name, hidden: hidden2 });
+      if (Array.isArray(n.tableCells)) {
+        const lost = n.tableCells.reduce((all, row) => all.concat(row.map((c) => c.unreadable).filter((w) => w !== void 0)), []);
+        if (lost[0] !== void 0) out.layers.push({ id: n.id, name: n.name, why: lost[0], hidden: hidden2, cells: lost.length });
+      }
+      if (Array.isArray(n.children)) for (const c of n.children) visit2(c, hidden2);
+    };
+    for (const r of roots) visit2(r, false);
+    return out;
+  }
+
   // ../bridge/src/pages-layout.ts
   function safe(id) {
     return String(id).replace(/[^a-zA-Z0-9]/g, "_");
@@ -157,7 +175,8 @@
       });
       const title = l.tree ? deriveTitle(l.tree) : void 0;
       const texts = l.tree ? collectTexts(l.tree) : void 0;
-      bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...rowSrc, file: join(bucket.dir, base2) }));
+      const lost = l.tree ? unreadableIn([l.tree]).layers.length : 0;
+      bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...ifDefined("unreadable", lost || void 0), ...rowSrc, file: join(bucket.dir, base2) }));
     });
     const pageDirs = pages.map((b) => ({ page: b.page, ...ifDefined("pageId", b.pageId), dir: b.dir, index: b.index, layers: b.entries.length }));
     const meta = Object.assign(rest, { pageDirs, layers: pages.flatMap((b) => b.entries) });
@@ -249,6 +268,13 @@
   }
   function isList(v) {
     return Array.isArray(v);
+  }
+  function readOr(read, lost) {
+    try {
+      return read();
+    } catch (e) {
+      return lost;
+    }
   }
   function numProp(node, key) {
     const v = node[key];
@@ -532,7 +558,8 @@
         assetsGeometry: 0,
         assetsHidden: 0,
         hiddenNodes: 0,
-        truncated: 0
+        truncated: 0,
+        unreadable: 0
       };
       /** Per-run diagnostics so the agent knows what was and wasn't captured (never silent truncation). */
       this.warnings = [];
@@ -658,7 +685,7 @@
     const note = r.reads.skipAssets && r.stats.assetsSkipped ? SKIP_ASSETS_NOTE(r.stats.assetsSkipped) : null;
     const all = r.warningLines();
     const reads = Object.keys(r.reads).filter((k) => r.reads[k]);
-    return { ...r.stats, skipped: r.stats.truncated, reads, warnings: note ? all.concat(note) : all };
+    return { ...r.stats, skipped: r.stats.truncated + r.stats.unreadable, reads, warnings: note ? all.concat(note) : all };
   }
   var current = null;
   var last = null;
@@ -2715,6 +2742,8 @@
     asset: refuse('a vector drawing goes back as an SVG node, `{type: "SVG", svgFile: "<the asset\'s path>"}`; an image is a fill: `fills: [{type: "image", file}]` (a path on disk) or `{type: "image", hash}` (one already in the file)'),
     assetSkipped: refuse("it is read-only"),
     assetFrom: refuse("it is read-only"),
+    unreadable: refuse("Figma could not read this layer, so it is a stub, not a design; fix it in Figma and read it again"),
+    propsUnreadable: refuse("Figma could not read this instance's properties, so its `props` are missing; fix its component set in Figma and read it again"),
     sourceTransform: refuse("it is read-only"),
     geometry: NOT_YET,
     tableCells: NOT_YET,
@@ -6601,7 +6630,48 @@
     }
     return out.length ? out : void 0;
   }
+  function nodeRef(node) {
+    return readOr(() => node.name, "(unnamed)") + " (" + readOr(() => node.id, "unknown id") + ")";
+  }
+  var STUB_KIND = "layers Figma could not read, so only a stub is in the tree (marked `unreadable`, without the layer's look or anything inside it)";
+  var PROPS_KIND = "component properties Figma could not read, so the instance has no `props` (marked `propsUnreadable`); fix its component set in Figma and pull again";
+  var CELL_KIND = "table cells Figma could not read, so only stubs are in `tableCells` (marked `unreadable`)";
+  var MARKED_KINDS = [STUB_KIND, PROPS_KIND, CELL_KIND];
+  function stubOf(node, e) {
+    const r = run();
+    const why = errMsg(e) || "unknown error";
+    r.stats.unreadable++;
+    r.warnKind(STUB_KIND, nodeRef(node) + ": " + why);
+    const out = { type: readOr(() => node.type, "FRAME"), name: readOr(() => node.name, "(unreadable)"), id: node.id, unreadable: why };
+    if (readOr(() => "visible" in node && node.visible === false, false)) out.hidden = true;
+    return out;
+  }
+  function sideRead(node, what, read) {
+    try {
+      return read();
+    } catch (e) {
+      run().warnKind(what + " could not be read and is left out", nodeRef(node) + ": " + errMsg(e));
+      return void 0;
+    }
+  }
+  function componentPropertiesOf(node, out) {
+    try {
+      return node.componentProperties;
+    } catch (e) {
+      out.propsUnreadable = true;
+      run().warnKind(PROPS_KIND, nodeRef(node) + ": " + errMsg(e));
+      return null;
+    }
+  }
   async function serialize(node, depth, parentControlsLayout, underHidden, inGrid, assets = "run") {
+    try {
+      return await serializeNode(node, depth, parentControlsLayout, underHidden, inGrid, assets);
+    } catch (e) {
+      checkCancelled();
+      return stubOf(node, e);
+    }
+  }
+  async function serializeNode(node, depth, parentControlsLayout, underHidden, inGrid, assets) {
     checkCancelled();
     const r = run();
     const stats = r.stats;
@@ -6615,10 +6685,11 @@
     if ("visible" in node && node.visible === false) out.hidden = true;
     const hidden2 = !!out.hidden || !!underHidden;
     if (hidden2) stats.hiddenNodes++;
-    if (node.type === "INSTANCE" && node.componentProperties) {
+    const componentProperties = node.type === "INSTANCE" ? componentPropertiesOf(node, out) : null;
+    if (componentProperties) {
       const props = {};
       const propTokens = {};
-      const propEntries = Object.entries(node.componentProperties);
+      const propEntries = Object.entries(componentProperties);
       const bound = await Promise.all(propEntries.map(([, cp]) => resolveBoundMap(cp.boundVariables)));
       propEntries.forEach(([k, cp], i) => {
         props[propName(k)] = cp.value;
@@ -6794,9 +6865,9 @@
       }
     }
     if (node.type === "TEXT" || node.type === "TEXT_PATH") Object.assign(out, await serializeText(node));
-    const propRefs = componentPropRefs(node);
+    const propRefs = sideRead(node, "which component property drives the layer (`propRefs`)", () => componentPropRefs(node));
     if (propRefs) out.propRefs = propRefs;
-    const overrides = instanceOverrides(node);
+    const overrides = sideRead(node, "the instance's overrides (`overrides`)", () => instanceOverrides(node));
     if (overrides) out.overrides = overrides;
     if (r.reads.pluginData) {
       const pd = pluginData(node);
@@ -6859,7 +6930,10 @@
               if (cfills) co.fills = cfills;
               return co;
             } catch (e) {
-              return void 0;
+              const why = errMsg(e) || "unknown error";
+              stats.unreadable++;
+              run().warnKind(CELL_KIND, nodeRef(node) + " row " + r2 + ", column " + cc + ": " + why);
+              return { row: r2, col: cc, unreadable: why };
             }
           })
         ))
@@ -7266,6 +7340,7 @@
         const node = await serializeVariant(n);
         if (node) entry.node = node;
       } catch (e) {
+        checkCancelled();
         run().warn("component '" + n.name + "': visuals unreadable (" + errMsg(e) + ") \u2014 node tree omitted");
       }
     }
@@ -7284,6 +7359,7 @@
             if (node) o.node = node;
             out.push(o);
           } catch (e) {
+            checkCancelled();
             run().warn("component '" + v.name + "': variant visuals unreadable (" + errMsg(e) + ") \u2014 omitted");
           }
         }
@@ -7473,9 +7549,23 @@
   async function serializeWithRefs(node, underHidden) {
     const tree = await serialize(node, 0, void 0, underHidden);
     if (!tree) return { tree: null };
-    const [ref2, dev, modes] = await Promise.all([collectReference(node), devResources(node), resolvedModes(node)]);
+    const [ref2, dev, modes] = await Promise.all([
+      rootRead(tree, "reference image", () => collectReference(node)),
+      rootRead(tree, "dev resources", () => devResources(node)),
+      tree.unreadable === void 0 ? rootRead(tree, "effective variable modes (`resolvedModes`)", () => resolvedModes(node)) : void 0
+    ]);
+    checkCancelled();
     if (modes) tree.resolvedModes = modes;
     return { tree, ...ifDefined("ref", ref2 || void 0), ...ifDefined("dev", dev || void 0) };
+  }
+  async function rootRead(tree, what, read) {
+    try {
+      return await read();
+    } catch (e) {
+      checkCancelled();
+      run().warnKind(what + " unavailable", tree.name + " (" + tree.id + "): " + errMsg(e));
+      return void 0;
+    }
   }
   function hiddenAncestor(node) {
     for (let p = node.parent; p && p.type !== "PAGE" && p.type !== "DOCUMENT"; p = p.parent) {
@@ -7484,10 +7574,10 @@
     return false;
   }
   async function rootTree(r, node) {
-    const self = "visible" in node && node.visible === false;
-    const underHidden = hiddenAncestor(node);
+    const self = readOr(() => "visible" in node && node.visible === false, false);
+    const underHidden = readOr(() => hiddenAncestor(node), false);
     if (self || underHidden) {
-      r.warn("'" + node.name + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") + ' \u2014 its graphics are not exported (assetSkipped:"hidden") and its reference image may be blank');
+      r.warn("'" + readOr(() => node.name, "(unnamed)") + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") + ' \u2014 its graphics are not exported (assetSkipped:"hidden") and its reference image may be blank');
     }
     const { tree, ref: ref2, dev } = await serializeWithRefs(node, underHidden);
     if (!tree) return null;
@@ -7497,6 +7587,7 @@
   }
   async function screenResult(r, title, fileBase, nodes, origin) {
     const variables = await dumpVariables();
+    checkCancelled();
     const screen = { exportedAt: exportedAt(), screen: title, nodes, manifest: manifestOf(r) };
     const page = origin && origin.page;
     if (page) {
@@ -7751,11 +7842,14 @@
   }
   var CSS_AUTO_NODE_CAP = 60;
   function subtreeIsSmall(node) {
+    return readOr(() => countsUpTo(node, CSS_AUTO_NODE_CAP), false);
+  }
+  function countsUpTo(node, cap) {
     let count2 = 0;
     const stack = [node];
     while (stack.length) {
       const n = stack.pop();
-      if (++count2 > CSS_AUTO_NODE_CAP) return false;
+      if (++count2 > cap) return false;
       if (n && "children" in n && isList(n.children)) {
         for (const c of n.children) stack.push(c);
       }
@@ -7821,6 +7915,9 @@
   async function collectSelection(opts) {
     return withAllInstanceChildren(() => collectSelectionTree(opts));
   }
+  function unreadableRoot(nodes) {
+    return new Error("Figma could not read " + nodes.map((n) => "'" + n.name + "' (" + n.id + "): " + n.unreadable).join("; ") + " \u2014 nothing was exported. Fix the layer in Figma, then pull again.");
+  }
   async function collectSelectionTree(opts) {
     const r = claimRun();
     const sel = figma.currentPage.selection;
@@ -7832,7 +7929,9 @@
       const tree = await rootTree(r, nd);
       if (tree) nodes.push(tree);
     }
-    return screenResult(r, sel.length === 1 ? first2.name : "selection", first2.name, nodes, { page: figma.currentPage, nodeId: first2.id });
+    if (nodes.length && nodes.every((n) => n.unreadable !== void 0)) throw unreadableRoot(nodes);
+    const name = nodes[0] ? nodes[0].name : first2.name;
+    return screenResult(r, sel.length === 1 ? name : "selection", name, nodes, { page: figma.currentPage, nodeId: first2.id });
   }
   function pageOf(node) {
     let n = node;
@@ -7848,9 +7947,11 @@
     if (!nodeId) throw new Error(NO_NODE_ID);
     const node = await findNodeById(nodeId, r.warn);
     r.useReads(autoCss(opts, node));
+    const page = readOr(() => pageOf(node), null);
     const tree = await rootTree(r, node);
     if (!tree) throw new Error("Node " + nodeId + " is hidden or not exportable.");
-    return screenResult(r, node.name, node.name, [tree], { page: pageOf(node), nodeId });
+    if (tree.unreadable !== void 0) throw unreadableRoot([tree]);
+    return screenResult(r, tree.name, tree.name, [tree], { page, nodeId });
   }
   async function collectScreenshot(rawId, opts) {
     return withAllInstanceChildren(() => collectScreenshotOf(rawId, opts));
@@ -7972,11 +8073,15 @@
   async function collectDesignSystemOnly(opts) {
     return withAllInstanceChildren(() => collectDesignSystemTree(opts));
   }
+  function noteUnreadable(r, designSystem) {
+    designSystem.hygiene.push(...r.warningLines().filter((w) => MARKED_KINDS.some((k) => w.indexOf(k) === 0)));
+  }
   async function collectDesignSystemTree(opts) {
     const r = claimRun({ sourceBytes: false });
     r.useReads(opts);
     const designSystem = await buildDesignSystem();
     checkCancelled();
+    noteUnreadable(r, designSystem);
     if ((designSystem.variables || []).some((v) => v && v.remote === true) || (designSystem.components || []).some((c) => c && c.remote === true) || Object.values(designSystem.styles).some((list) => list.some((s) => s.remote === true))) {
       designSystem.hygiene = [
         'design-system pull of a file that consumes libraries: library (remote) variables and styles are only the ones this pull reached \u2014 this is not the library\'s catalog; open the library file and run `dtwin pull --as-library "<name>"` for it.',
@@ -7994,6 +8099,7 @@
     const asLibrary = opts && opts.asLibrary || figma.root && figma.root.name || "library";
     const designSystem = await buildDesignSystem({ asLibrary });
     checkCancelled();
+    noteUnreadable(r, designSystem);
     designSystem.hygiene = [
       "library pull: this is the COMPLETE local catalog of '" + asLibrary + "' \u2014 variables, styles and components, with full per-mode values. It is a snapshot of the library file's CURRENT state, which is not necessarily what consumers see: `publish` reports each object's own status (current | changed | unpublished).",
       ...Array.isArray(designSystem.hygiene) ? designSystem.hygiene : []
@@ -8043,18 +8149,19 @@
       }
       const frames = [];
       for (const nd of children) {
-        if (TOP_LEVEL_TYPES.has(nd.type)) frames.push(nd);
-        else if (nd.visible !== false) r.warn("top-level " + nd.type + " '" + nd.name + "' on page '" + page.name + "' not exported (unhandled top-level type)");
+        const type = readOr(() => nd.type, null);
+        if (type === null || TOP_LEVEL_TYPES.has(type)) frames.push(nd);
+        else if (readOr(() => nd.visible !== false, true)) r.warn("top-level " + type + " '" + readOr(() => nd.name, "(unnamed)") + "' on page '" + page.name + "' not exported (unhandled top-level type)");
       }
       for (const f of frames) {
         checkCancelled();
         const { tree, ref: ref2, dev } = await serializeWithRefs(f);
         if (tree) {
-          layers.push({ name: f.name, id: f.id, page: page.name, pageId: page.id, tree, ...ifDefined("reference", ref2), ...ifDefined("devResources", dev) });
+          layers.push({ name: tree.name, id: tree.id, page: page.name, pageId: page.id, tree, ...ifDefined("reference", ref2), ...ifDefined("devResources", dev) });
           index.push({
-            name: f.name,
-            id: f.id,
-            type: f.type,
+            name: tree.name,
+            id: tree.id,
+            type: tree.type,
             page: page.name,
             pageId: page.id,
             nodes: countNodes(tree),

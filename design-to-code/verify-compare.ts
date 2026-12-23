@@ -801,6 +801,11 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
  *  ancestor (a plan anchor, checked) or not measured (null) */
 function matchSpec(cx: CompareCtx, spec: VerifySpec): { m: MeasuredNode; matchedBy: string | null } | null {
   const { frameOf, byId, viaSharedPath, probeWhy, notMeasured, plan: { anchors }, folded, frameMeasured } = cx;
+  // the export holds only a stub of this layer: an element carrying its id measures nothing the design states
+  if (spec.unreadable !== undefined) {
+    notMeasured.push({ nodeId: spec.nodeId, name: spec.name, ...ifDefined("path", spec.path), why: `Figma could not read this layer (${spec.unreadable}), so what it should look like is unknown — fix it in Figma, pull again and re-run --expect` });
+    return null;
+  }
   let m = byId.get(String(spec.nodeId));
   let matchedBy: string | null = m ? m.matchedBy || "id" : null;
   if (!m) {

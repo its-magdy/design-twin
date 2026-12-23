@@ -136,6 +136,12 @@ export function isList<T>(v: ReadonlyArray<T> | PluginAPI["mixed"] | null | unde
   return Array.isArray(v);
 }
 
+// One guarded read of a node: its value, or `lost` when Figma throws. A node removed while a walk runs throws on every
+// property but its id.
+export function readOr<T>(read: () => T, lost: T): T {
+  try { return read(); } catch (e) { return lost; }
+}
+
 // Dynamic numeric-property read over the SceneNode union (TS can't index a union by a string var).
 // Localizes the one unavoidable cast so callers stay typed.
 export function numProp(node: unknown, key: string): number | undefined {

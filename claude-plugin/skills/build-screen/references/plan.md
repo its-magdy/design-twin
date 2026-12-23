@@ -72,7 +72,9 @@ still being filled in mid-session. Sections to decide (show large-screen plans t
   name match is a lead, not a mapping: such a row is `verdict:"new"` with `matchedByName`. A row the map covers
   already has `codeUsage` (`module`, `export`, translated code `props`, `slots`): use those values as they are. A
   `status` other than `active` is a translation nobody confirmed, and `codeUsageWarnings` names what it left out
-  (an option with no mapping, an unmapped prop): fix those in the map and re-run, do not guess the value. An instance
+  (an option with no mapping, an unmapped prop): fix those in the map and re-run, do not guess the value. A row
+  marked `propsUnreadable` has no `codeUsage`: Figma could not read that instance's properties, so read them off the
+  reference image, or have its component set fixed and pull again; never take the defaults. An instance
   the component map does not cover but the code map's `icons` names (below) gets `codeUsage` with `via: "icon-map"`:
   that module and export, no props (each prop it carries is named in `codeUsageWarnings`).
 - **Token map** → `tokens[]` (every bound variable, already listed with its `figmaName` and `key`;

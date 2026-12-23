@@ -20,6 +20,7 @@
 //   name, which always differs) are not reported.
 import type { CatalogComponent, CatalogVariant, ComponentDetailFile, DiffCategory, FieldDiff, IrNode, ScreenDiff } from "./types.ts";
 import { diffScreens } from "./screen-diff.ts";
+import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 
 export const ROOT_LAYER = "(root)";
 
@@ -53,7 +54,7 @@ export interface VariantDiff {
   byProperty: Record<string, PropertyEffect[]>;
   /** variants with no exported node tree, by name (nothing to diff) */
   skipped: string[];
-  /** layers left out of the comparison, and why (empty when none) */
+  /** layers left out of the comparison or not readable in Figma, and why (empty when none) */
   warnings: string[];
 }
 /** The default variant was found but its node tree was not exported: no diff, and why. */
@@ -162,6 +163,12 @@ export function variantDiff(detail: ComponentDetailFile, component: CatalogCompo
     if (!list.includes(value)) list.push(value);
   }
   const realDefault = new Map<string, string>();
+  // Said here with the layers' own ids: diffScreens names them by the synthetic ids of the re-keyed trees.
+  for (const v of withTree) {
+    const lost = unreadableIn([v.node]);
+    if (lost.layers.length) warnings.push(`${v.name}: Figma could not read ${lost.layers.length} layer(s) (${namedLayers(lost.layers)}) — how they differ is unknown and not listed`);
+    if (lost.props.length) warnings.push(`${v.name}: Figma could not read the component properties of ${lost.props.length} instance(s) (${namedLayers(lost.props)}) — a difference in them is not listed`);
+  }
   const defTree = rekey(defNode, realDefault, warnings, def.name);
   const byProperty = Object.create(null) as Record<string, PropertyEffect[]>;
   const variants: VariantDiffEntry[] = [];

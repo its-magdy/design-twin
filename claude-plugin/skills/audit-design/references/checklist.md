@@ -30,7 +30,7 @@ Field names are exact; units and shapes are in the build-screen skill's `referen
   → ask which frames are final if the page holds several similar ones (iterations, "old", "v2").
 - **Designer notes.** Every `annotations[]` (`label`/`markdown`) and `devResources` (Jira/Storybook
   links) is a requirement — list them in the report and check the design honors them.
-- **Export completeness.** `manifest.truncated`/`assetsFailed`/`warnings`; nodes with `geometry`
+- **Export completeness.** `manifest.truncated`/`unreadable`/`assetsFailed`/`warnings`; nodes marked `unreadable` (a stub); nodes with `geometry`
   (asset export failed) or `assetSkipped` (`true` = `--no-assets`; `"hidden"` = a hidden graphic, fine).
   A `heavy-asset` with `embeddedRaster` and few paths is a raster inside an SVG shell — ask for a PNG/JPG, don't simplify.
   Don't flag spacing on an icon/asset leaf: its inset is baked into the file.

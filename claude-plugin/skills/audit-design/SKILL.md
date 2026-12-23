@@ -126,7 +126,7 @@ report the pair once, not once per screen.
    to decide whether to ask the user again, so the boolean is the field that acts. Let it be true when
    it is true, and make your prose agree with it rather than the other way round.
 
-2. **Gates.** Read the export's `manifest`: `truncated` or `assetsFailed` means the tree is incomplete
+2. **Gates.** Read the export's `manifest`: `truncated`, `unreadable` or `assetsFailed` means the tree is incomplete
    — say so first. Check `exportedAt` (on the screen doc or `design/export/design-system.json`): older than a
    day, warn that the live file may have moved. A root `devStatus` other than `ready_for_dev` /
    `completed` means the design may not be final — ask before auditing in depth.
@@ -298,7 +298,7 @@ report the pair once, not once per screen.
 - **Every finding points at a node id**, so the designer can click straight to it.
 - **Severity is about building, and stays consistent.** Start from `audit.json`'s severities and only
   change one through the overrides file (step 6). *Blocker* = the build can't be faithful at all.
-  Blocker codes: `export-truncated`, `assets-failed`, `missing-font`, `token-name-collision`.
+  Blocker codes: `export-truncated`, `export-unreadable`, `assets-failed`, `missing-font`, `token-name-collision`.
   (A token-name clash blocks only when a visible layer on this screen binds that token; otherwise it is
   a warning.) Everything with a sensible default is NOT a blocker — contrast failures, missing variants,
   undrawn loading/empty/error states and a `devStatus` that isn't final are *warnings* that become

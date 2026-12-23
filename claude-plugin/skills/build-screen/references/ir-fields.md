@@ -39,6 +39,9 @@ Read these before writing ANY script against an export JSON (field names guessed
 - **Hidden layers stay in the tree.** `hidden:true` sits on the layer that was switched off; its descendants are not
   flagged on its account (they may carry their own). Skip a node when it OR ANY ANCESTOR is hidden. There is no
   node-level `visible` key.
+- **Layers Figma could not read.** `unreadable` (Figma's error) marks a STUB: only `type`, `name`, `id` and `hidden` are
+  known; its look, text and children are missing, not absent. A table cell can be one too. `propsUnreadable:true` on an
+  instance = its `props` are missing because its component set has errors in Figma, not at their defaults.
 - **Scroll.** `clip:true`; `scroll` (`horizontal`/`vertical`/`both`, a node field — not under `layout`);
   `fixedChildren:N` = the LAST N entries of `children[]` stay pinned while the rest scrolls (Figma moves fixed layers
   to the top of the layer list); fixed only — "sticky" is not exposed, so a Sticky child is not marked. Each pinned
@@ -87,7 +90,7 @@ Read these before writing ANY script against an export JSON (field names guessed
   message, tooltip, empty state). Implement it as conditional UI, don't render it and don't drop it.
   The flag sits on the layer that was switched off itself; its descendants are not flagged on its
   account (they may carry their own), so check every ancestor too (there is no node-level `visible` key).
-- Doc-level **`manifest`** (`truncated`/`assetsFailed`/`warnings`) — read before building.
+- Doc-level **`manifest`** (`truncated`/`unreadable`/`assetsFailed`/`warnings`) — read before building.
   `assetsHidden` counts hidden graphics not exported (`assetSkipped:"hidden"`), `hiddenNodes` every node
   kept as hidden (itself or an ancestor).
 
