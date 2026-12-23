@@ -1177,4 +1177,43 @@ export const cases: Case[] = [{
     const r = await reply;
     ok(`[GUARD] made once (${w.made.length - made}; ${String(r.error)})`, r.ok && w.made.length - made === 1 && kids(s)[0]?.name === "X");
   },
+}, {
+  name: "Apply: an edit on a page nobody opened, and a reorder made while the batch's own new layer is built, are seen (#285)",
+  async run() {
+    const w = await reviewed();
+    const seed = await send(w, [{ op: "createTree", page: "Screens", tree: { name: "Old", children: [{ name: "In" }] } }]);
+    if (!seed.ok) throw new Error(seed.error);
+    await w.send({ type: "set-review-writes", on: true });
+    const page = w.pages.screens;
+    const before = w.events.pageHandlers(page);
+    const a = await carded(w, [{ op: "delete", nodeId: String(seed.applied[0]?.id) }]);
+    await new Promise((r) => setTimeout(r, 1100));
+    const watching = w.events.pageHandlers(page);
+    w.events.nodeChanges(page, [nodeChanged(named(w, "In"), ["somethingNew"])]);
+    await press(w, a.card, "apply");
+    ok(`[COMPARE] a page nobody opened is watched once a card waits on a layer of it (${String(stateOf(w)?.note)})`, before === 0 && watching === 1 && named(w, "Old").removed !== true && stateOf(w)?.state === "waiting");
+    await press(w, a.card, "reject");
+    await a.reply;
+    const w2 = await reviewed();
+    const s2 = await send(w2, [{ op: "createTree", tree: { name: "S", children: [{ name: "X" }] } }, { op: "createTree", tree: { name: "Dest", layout: { display: "flex" }, children: [{ name: "C" }, { name: "D" }] } }]);
+    if (!s2.ok) throw new Error(s2.error);
+    await w2.send({ type: "set-review-writes", on: true });
+    for (const edit of [true, false]) {
+      const dest = named(w2, "Dest");
+      const b = await carded(w2, [{ op: "createText", text: "Hi", parentId: String(dest.id) }, { op: "move", nodeId: String(named(w2, "X").id), parentId: String(dest.id), index: 1 }]);
+      const load = w2.figma.loadFontAsync;
+      let on = false;
+      w2.figma.loadFontAsync = async (f) => { if (edit && !on) { on = true; call(dest, "insertChild", 0, named(w2, "D")); } return load?.(f); };
+      await press(w2, b.card, "apply");
+      if (load) w2.figma.loadFontAsync = load;
+      if (edit) {
+        ok(`[GUARD] a reorder during the new text's font load: kept, the card shown anew (${kids(dest).map((n) => n.name).join()})`, on && kids(dest).map((n) => n.name).join() === "D,C" && stateOf(w2)?.state === "waiting");
+        await press(w2, b.card, "reject");
+        await b.reply;
+        continue;
+      }
+      const r = await b.reply;
+      ok(`[GUARD] …with none, it applies at once (${kids(dest).map((n) => n.name || n.type).join()}; ${String(r.error)})`, r.ok && kids(dest)[1]?.name === "X");
+    }
+  },
 }];

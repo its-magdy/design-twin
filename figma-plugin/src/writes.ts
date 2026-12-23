@@ -10,7 +10,7 @@ import { takeRunWarnings } from "./text-runs";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
-import { feedNow, touchedSince } from "./change-feed";
+import { feedNow, touchedSince, watchToo } from "./change-feed";
 import { asLeft, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
@@ -19,7 +19,7 @@ import { toast } from "./toast";
 import { applyMode, resolveModeOps, type ModeTarget } from "./variable-modes";
 import { applyFlow, applyReactions, destinationIds, resolvePrototypeOps, type ProtoTarget } from "./reactions";
 import { buildTree, resolveTreeOps, treeGone, type TreeTarget } from "./tree";
-import { destGone, makeDest } from "./places";
+import { destGone, makeDest, pageHolding } from "./places";
 import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, touchedBy } from "./keyed";
 import { countPropertySteps, fileChanged, orphanWarnings, propertyCalls, propertyUndoSteps, removeDefs } from "./component-build";
 import { applyPatch, changesBefore, keepText, resolvePatchOps, restoring, type PatchTarget } from "./patch";
@@ -176,7 +176,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       t.characters = op.text || "";
       if (op.fontSize) t.fontSize = op.fontSize;
       if (fill) t.fills = [fill];
-      joined(parent); // made on the page it goes into, before its font was awaited
+      joined(parent, t); // made on the page it goes into, before its font was awaited
       stillAsShown(parent);
       parent.appendChild(t);
       asLeft(parent);
@@ -739,6 +739,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       // these, or shows the card anew.
       const shown = new Map<number, ShownRule>();
       for (const [i, t] of rules.targets) shown.set(i, { token: t.match.token, ...(t.selection ? { selection: t.selection } : {}) });
+      // The pages those layers are on, watched from here if nobody has opened them.
+      for (const v of values.values()) if (v.had && v.on) { const page = pageHolding(v.on as BaseNode); if (page) watchToo(page); }
       let from: Expect = { rules: shown, values, feed: { seq: feedNow(), at: Date.now() } };
       const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values, feed: { seq: feedNow(), at: Date.now() } }; return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed }; };
       const card = openCard({

@@ -165,10 +165,17 @@ export async function stillMains(): Promise<void> {
   const e = first as Held | null;
   if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields, e.op);
 }
-/** The running op put a new layer in `into`: the order an op still to run is numbered among has it too. */
-export function joined(into: object): void {
+/** The running op put its new layer `made` in `into`: the order an op still to run is numbered among has it too. Only it:
+ *  whatever else differs is left to be seen (a reorder made while the layer was being built). */
+export function joined(into: object, made: object): void {
   if (!held) return;
-  for (const e of on0.get(idOf(into)) || []) if (e.value.order !== undefined && !e.gone()) { const order = e.now().order; if (order !== undefined) e.value = { ...e.value, order }; }
+  const id = idOf(made);
+  const others = (order: string | undefined): string => JSON.stringify((JSON.parse(order || "[]") as unknown[]).filter((x) => x !== id));
+  for (const e of on0.get(idOf(into)) || []) {
+    if (e.value.order === undefined || e.gone()) continue;
+    const order = e.now().order;
+    if (order !== undefined && others(order) === others(e.value.order)) e.value = { ...e.value, order };
+  }
 }
 /** A layer was moved: what is around what is looked up again. */
 export function layersMoved(): void { near = null; }

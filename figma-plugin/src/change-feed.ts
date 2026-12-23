@@ -213,6 +213,10 @@ export function startChangeFeed(): void {
   try { figma.on("stylechange", onStyleChanges); } catch (e) { console.error("[export] change feed: no stylechange:", e); }
 }
 
+/** Watch `page` too, if it is not watched yet (a card waits on layers of it). */
+export function watchToo(page: PageNode): void {
+  try { watchPage(page, false); } catch (e) { console.error("[export] change feed: could not watch a page:", e); }
+}
 /** Where the feed is now, for touchedSince. */
 export const feedNow = (): number => seq;
 /** Whether a layer of `ids` was changed or removed after `since` (feedNow), said by an event that came at `from` (ms) or

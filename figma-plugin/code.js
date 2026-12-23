@@ -10857,11 +10857,14 @@
     const e = first2;
     if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields2, e.op);
   }
-  function joined2(into) {
+  function joined2(into, made2) {
     if (!held) return;
-    for (const e of on0.get(idOf(into)) || []) if (e.value.order !== void 0 && !e.gone()) {
+    const id = idOf(made2);
+    const others = (order) => JSON.stringify(JSON.parse(order || "[]").filter((x) => x !== id));
+    for (const e of on0.get(idOf(into)) || []) {
+      if (e.value.order === void 0 || e.gone()) continue;
       const order = e.now().order;
-      if (order !== void 0) e.value = { ...e.value, order };
+      if (order !== void 0 && others(order) === others(e.value.order)) e.value = { ...e.value, order };
     }
   }
   function layersMoved() {
@@ -13482,7 +13485,7 @@
     const placed = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);
     if (!placed) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
     (section || page).appendChild(root);
-    joined2(section || page);
+    joined2(section || page, root);
     root.x = placed.x;
     root.y = placed.y;
     const grown = [];
@@ -19265,6 +19268,13 @@
       console.error("[export] change feed: no stylechange:", e);
     }
   }
+  function watchToo(page) {
+    try {
+      watchPage(page, false);
+    } catch (e) {
+      console.error("[export] change feed: could not watch a page:", e);
+    }
+  }
   var feedNow = () => seq2;
   function touchedSince(since, from, ids) {
     if (evictedThrough > since) return true;
@@ -20325,7 +20335,7 @@
         t.characters = op.text || "";
         if (op.fontSize) t.fontSize = op.fontSize;
         if (fill) t.fills = [fill];
-        joined2(parent);
+        joined2(parent, t);
         stillAsShown(parent);
         parent.appendChild(t);
         asLeft(parent);
@@ -20765,6 +20775,10 @@
         if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
         const shown4 = /* @__PURE__ */ new Map();
         for (const [i, t] of rules.targets) shown4.set(i, { token: t.match.token, ...t.selection ? { selection: t.selection } : {} });
+        for (const v of values2.values()) if (v.had && v.on) {
+          const page = pageHolding(v.on);
+          if (page) watchToo(page);
+        }
         let from = { rules: shown4, values: values2, feed: { seq: feedNow(), at: Date.now() } };
         const anew = (r) => {
           from = { rules: shown4, values: r.stale.values, feed: { seq: feedNow(), at: Date.now() } };

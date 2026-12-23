@@ -570,7 +570,7 @@ export function land(root: SceneNode, dest: Dest, spec: Pick<TreeNodeSpec, "x" |
   const placed = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);
   if (!placed) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
   (section || page).appendChild(root);
-  joined(section || page);
+  joined(section || page, root);
   root.x = placed.x;
   root.y = placed.y;
   // Each section around the node grows to hold what is in it, with its margin: the one it is in, then outwards.
