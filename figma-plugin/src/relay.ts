@@ -68,7 +68,7 @@ export function helloFrame(identity: unknown): HelloFrame {
  *  failure with no message goes out as "" — server-core names it ("plugin error"), one fallback for both. */
 export function replyFrame(m: BridgeResultMsg): RelayedReplyFrame | null {
   if (m.id === undefined) return null;
-  return m.ok ? { id: m.id, ok: true, result: m.result } : { id: m.id, ok: false, error: m.error ?? "" };
+  return m.ok ? { id: m.id, ok: true, result: m.result } : { id: m.id, ok: false, error: m.error === undefined ? "" : m.error };
 }
 
 /** The progress frame for a run-lifecycle / progress post, or null when the bridge has nothing to hear: a UI run

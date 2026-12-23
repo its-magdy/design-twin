@@ -147,9 +147,10 @@ What the plugin's window says when something answers but it does not connect:
 
 | Pill | What answered |
 |---|---|
-| `token rejected` | dtwin, with a different token |
-| `update dtwin` | a dtwin up to 0.3.1, which cannot prove itself — update it and restart it (`dtwin --stop`, and Claude Code) |
+| `token rejected` | most likely dtwin with a different token |
+| `update dtwin` | most likely a dtwin up to 0.3.1, which cannot prove itself — update it and restart it (`dtwin --stop`, and Claude Code) |
 | `not dtwin` | something that could not prove it is your dtwin |
+| `not answering` | something that did not finish the handshake in time: a busy dtwin, or another program |
 
 It goes on trying the other ports meanwhile.
 

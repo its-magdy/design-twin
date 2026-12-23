@@ -219,7 +219,7 @@ console.log("not the bridge:");
   const { bridge, port } = newBridge();
   const early = client(port, { at: () => Date.now() - 60_000 });
   await settled(early);
-  check("a dial time from before the bridge is refused 4409 with no MAC, and the plugin blames nobody", early.code === 4409 && early.got.length === 1 && early.auth.refusal(early.code) === null && bridge.listClients().length === 0);
+  check("a dial time from before the bridge is refused 4409 with no MAC, and the plugin blames nobody", early.code === 4409 && early.got.length === 1 && early.auth.refusal(early.code) === "busy" && bridge.listClients().length === 0);
   bridge.close();
   const n = 40;
   let ok = 0;
@@ -255,6 +255,46 @@ if (Object.values(os.networkInterfaces()).flat().some((i) => i?.address === "::1
 } else console.log("  (no IPv6 loopback on this machine: the [::1] checks do not apply)");
 
 console.log("a flood of silent sockets:");
+{
+  // Where eviction bites, step by step: a client that has been challenged and then sees seven newer sockets arrive
+  // before its proof is still there to give it; the eighth takes its place, like any waiting socket's. Challenged
+  // sockets get no preference: a stranger can be challenged too, so seven that were would make the next plugin first to go.
+  const { bridge, port } = newBridge();
+  const slow = (extra: number) => {
+    const auth = createBridgeAuth({ token: TOKEN, port, nonce: must(nonceHex(crypto.webcrypto), "nonce"), dialledAt: Date.now });
+    const c = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });
+    const newer: WsClient[] = [];
+    const r = { open: false, code: -1 };
+    c.on("open", () => c.send(JSON.stringify(auth.hello)));
+    c.on("close", (code: number) => { r.code = code; });
+    c.on("message", (raw: RawData) => {
+      const step = auth.receive(String(raw));
+      if (step.kind === "open") { r.open = true; return; }
+      void (async () => {
+        for (let i = 0; i < extra; i++) {
+          const w = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });
+          let up = false;
+          w.on("open", () => { up = true; }); w.on("error", () => {});
+          newer.push(w);
+          await until(() => up);
+        }
+        await sleep(20);
+        if (step.kind === "send" && r.code === -1) c.send(JSON.stringify(step.frame));
+      })();
+    });
+    return { r, end: () => { c.terminate(); for (const w of newer) w.terminate(); } };
+  };
+  const seven = slow(7);
+  await settled(seven.r);
+  check("a plugin between challenge and proof outlasts seven newer sockets and connects", seven.r.open);
+  seven.end();
+  await sleep(50);
+  const eight = slow(8);
+  await settled(eight.r);
+  check("…and is pushed out (1013) only by an eighth", !eight.r.open && eight.r.code === 1013);
+  eight.end();
+  bridge.close();
+}
 {
   const { bridge, port } = newBridge();
   let stop = false, opened = 0;

@@ -65,11 +65,13 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   - `waiting` — it WAS connected and the bridge went away. Normal after a one-shot `dtwin` pull ends.
   - `token rejected` (red, and the section opens itself) — a bridge is running with a different token: run
     `dtwin --show-token`, paste the result into **Bridge token** + Save.
-  - `update dtwin` (red, and the section opens itself) — the dtwin that is running is older than the plugin and
-    cannot prove it is yours. Update it (`bun add -g @design-twin/dtwin@latest` or `brew upgrade dtwin`), then
+  - `update dtwin` (red, and the section opens itself) — most likely the dtwin that is running is older than the
+    plugin and cannot prove it is yours. Update it (`bun add -g @design-twin/dtwin@latest` or `brew upgrade dtwin`), then
     `dtwin --stop` and reopen Claude Code, so nothing old holds the port.
   - `not dtwin` (red) — another program answered on 8787-8789 and could not prove it holds the token. Nothing was
     sent to it. Stop it, or start dtwin on another of the three ports (`FIGMA_BRIDGE_PORT`).
+  - `not answering` — something took the connection but did not finish it in time (a busy dtwin, or another program
+    on the port); the plugin keeps retrying. If it stays, `dtwin doctor` says who holds the port.
 - **"The plugin is connected but sent nothing for '<cmd>'"** (stall message) → the plugin socket is up but
   the file's plugin is busy: an earlier export is still running in that file (the plugin runs one at a
   time), or it is a long cold first read of a large page. It is not a dead connection. Retry; with a warm

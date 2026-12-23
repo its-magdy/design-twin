@@ -117,13 +117,16 @@ export interface BridgeAuth {
   hello: AuthHelloFrame;
   receive(data: unknown): AuthStep;
   /** Why the socket closed with `code` before it was proved: "token" — it knows the handshake and refused our proof;
-   *  "old" — a dtwin from before it, which refuses any first frame but the token; null — a bridge shutting down or
-   *  busy, or no bridge at all. */
-  refusal(code: number | undefined): "token" | "old" | null;
+   *  "old" — most likely a dtwin from before it, which refuses any first frame but the token; "busy" — a bridge that
+   *  ran out of time or of waiting slots, or that we dialled too early; null — a bridge shutting down, or none. What
+   *  closed it has proved nothing, so each is the likely cause, not a fact. */
+  refusal(code: number | undefined): "token" | "old" | "busy" | null;
 }
 
-/** The close code for a refused proof (server-core.ts CLOSE_BAD_TOKEN). */
+/** server-core.ts's close codes: a refused token or proof, and the three that only mean "again" (CLOSE_AUTH_TIMEOUT,
+ *  CLOSE_STALE_DIAL, CLOSE_TRY_AGAIN). */
 const CLOSE_BAD_TOKEN = 4401;
+const CLOSE_AGAIN = [4408, 4409, 1013];
 
 export function createBridgeAuth(o: BridgeAuthOptions): BridgeAuth {
   const key = hmacSha256(utf8(o.token), utf8(PLUGIN_AUTH_KEY_LABEL));
@@ -146,6 +149,6 @@ export function createBridgeAuth(o: BridgeAuthOptions): BridgeAuth {
       }
       return m.type === "auth-ok" && m.mac === expected ? { kind: "open" } : { kind: "foreign" };
     },
-    refusal: (code) => (code !== CLOSE_BAD_TOKEN ? null : expected === null ? "old" : "token"),
+    refusal: (code) => (code === CLOSE_BAD_TOKEN ? (expected === null ? "old" : "token") : code !== undefined && CLOSE_AGAIN.includes(code) ? "busy" : null),
   };
 }
