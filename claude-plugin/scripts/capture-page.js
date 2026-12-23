@@ -2943,7 +2943,7 @@ function readCss(css, on) {
 var MAX_SELECTOR_TESTS = 2e5;
 var MAX_ANCESTOR_TESTS = 5e5;
 function namesIn(compound) {
-  const own2 = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
+  const own2 = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace(/^\*/, "");
   const names = own2.match(/[.#][^.#]+/g) || [];
   const tag = /^[^.#]+/.exec(own2);
   if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());

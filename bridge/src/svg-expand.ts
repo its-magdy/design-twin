@@ -130,7 +130,7 @@ const MAX_ANCESTOR_TESTS = 500000;
  *  one of them. */
 interface Selector { names: string[]; above: string[][] }
 function namesIn(compound: string): string[] {
-  const own = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
+  const own = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace(/^\*/, ""); // (a `*` can only come first)
   const names: string[] = own.match(/[.#][^.#]+/g) || [];
   const tag = /^[^.#]+/.exec(own);
   if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase()); // (a keyframe is no tag)

@@ -1610,7 +1610,7 @@
   var MAX_SELECTOR_TESTS = 2e5;
   var MAX_ANCESTOR_TESTS = 5e5;
   function namesIn(compound) {
-    const own4 = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace("*", "");
+    const own4 = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace(/^\*/, "");
     const names = own4.match(/[.#][^.#]+/g) || [];
     const tag = /^[^.#]+/.exec(own4);
     if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());
