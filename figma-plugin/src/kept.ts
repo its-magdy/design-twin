@@ -209,8 +209,13 @@ export const sizingField = (k: AxisKey): "layoutSizingHorizontal" | "layoutSizin
 
 /** `n`'s x or y: in its parent's auto-layout flow the layout sets it, so only outside one is it anyone's change. */
 interface Coord { v: number; flows: boolean }
+/** Whether `n`'s place is its parent's auto-layout's to give. */
+export function inFlow(n: SceneNode): boolean {
+  const p = n.parent;
+  return !!p && "layoutMode" in p && p.layoutMode !== "NONE" && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE");
+}
 export function addPlace(w: Watch, n: SceneNode): void {
-  const flows = (): boolean => { const p = n.parent; return !!p && "layoutMode" in p && p.layoutMode !== "NONE" && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE"); };
+  const flows = (): boolean => inFlow(n);
   for (const k of ["x", "y"] as const) w.add({
     key: k, label: "position", read: (): Coord => ({ v: n[k], flows: flows() }),
     view: (v) => { const c = v as Coord; return c.flows ? "flow" : fine(c.v); },

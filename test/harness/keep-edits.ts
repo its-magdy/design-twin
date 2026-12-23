@@ -636,4 +636,92 @@ export const cases: Case[] = [{
     await press(w, card, "reject");
     await reply;
   },
+}, {
+  name: "Apply: words typed in a layer about to go, while the batch sets a style before it, are never deleted with it (#285)",
+  async run() {
+    const styled = { styles: { text: "Body" } };
+    const old = { name: "Old", children: [{ text: "x", name: "In" }] };
+    const K = (children: Spec[]): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children } });
+    const A = { text: "A", name: "A" }, B = { text: "B", name: "B" }, New = { text: "New", name: "New", ...styled };
+    type Case = { what: string; seed: Spec[]; ops: (ids: { k: string; t: string; source: string; dest: string }) => WriteOp[]; hook?: "fill"; into?: boolean };
+    const other = (t: string): WriteOp => ({ op: "patch", nodeId: t, set: { ...styled } });
+    const list: Case[] = [
+      { what: "an earlier op's style, then a re-send that drops the layer and builds another", seed: [A, old], ops: ({ t }) => [other(t), K([A, New])] },
+      { what: "an earlier op's style, then a re-send that drops it and reorders the rest", seed: [A, B, old], ops: ({ t }) => [other(t), K([B, A])] },
+      { what: "one re-send that styles a kept text, drops the layer and builds another", seed: [A, old], ops: () => [K([{ ...A, ...styled }, { name: "Box" }])] },
+      { what: "an earlier op's style, then the result re-sent, moved out, and its frame deleted", seed: [A], into: true, ops: ({ t, k, source, dest }) => [other(t), K([A, New]), { op: "move", nodeId: k, parentId: dest }, { op: "delete", nodeId: source }] },
+      { what: "a colour style carried over to a text built anew, its old layer beside one dropped", seed: [{ text: "C", name: "C", box: { w: 40, h: 20 } }, old], hook: "fill", ops: () => [K([{ text: "C", name: "C", box: { w: 40, h: 20 }, truncate: true, autoResize: "truncate" }])] },
+    ];
+    for (const c of list) {
+      const w = await reviewed();
+      const seed = await send(w, [K(c.seed), { op: "createTree", tree: { name: "Else", children: [{ text: "T", name: "T", handle: "t" }] } }, { op: "createTree", tree: { name: "Source", ...(c.into ? { children: [{ text: "x", name: "In" }] } : {}) } }, { op: "createTree", tree: { name: "Dest" } }]);
+      if (!seed.ok) throw new Error(seed.error);
+      if (c.into) call(named(w, "Source"), "appendChild", named(w, "K"));
+      if (c.hook === "fill") {
+        const ink = await send(w, [{ op: "createStyles", styles: [{ name: "Ink", kind: "paint", set: { paints: [{ type: "solid", color: "#00ff00" }] } }] }]);
+        if (!ink.ok) throw new Error(ink.error);
+        await call(named(w, "C"), "setFillStyleIdAsync", String(w.scene.localStyles.paint.find((x) => x.name === "Ink")?.id));
+      }
+      await w.send({ type: "set-review-writes", on: true });
+      const text = named(w, "In");
+      const { reply, card, from } = await carded(w, c.ops({ k: String(seed.applied[0]?.id), t: String(seed.applied[1]?.handles?.t), source: String(seed.applied[2]?.id), dest: String(seed.applied[3]?.id) }));
+      let typed = false;
+      const type = (): void => { if (!typed) { typed = true; text.characters = "Mine"; } };
+      if (c.hook === "fill") {
+        const make = w.figma.createText;
+        w.figma.createText = () => { const n = make?.() ?? {}; const own = n.setFillStyleIdAsync; n.setFillStyleIdAsync = async (...a: unknown[]) => { await (own as (...x: unknown[]) => Promise<void>).apply(n, a); type(); }; return n; };
+      } else w.hooks.onStyle = async () => { type(); };
+      await press(w, card, "apply");
+      w.hooks.onStyle = undefined;
+      ok(`[GUARD] ${c.what}: the words stay, the card is shown anew (${String(stateOf(w)?.note)})`,
+        typed && text.removed !== true && text.characters === "Mine" && stateOf(w)?.state === "waiting" && w.posted.slice(from).filter((m) => m.type === "review").length === 2);
+      await press(w, card, "reject");
+      await reply;
+    }
+  },
+}, {
+  name: "Apply: layers Figma's own layout moves or resizes as the batch runs are no edit; one moved by hand is (#285)",
+  async run() {
+    /** Other in an auto-layout frame sits after what is before it: its x follows the text's words, or the layers beside it. */
+    const flow = (frame: FakeNode, n: FakeNode): void => {
+      Object.defineProperty(n, "x", { configurable: true, enumerable: true, get: () => kids(frame).slice(0, Math.max(0, kids(frame).indexOf(n))).reduce((sum, c) => sum + (c.type === "TEXT" ? 10 * String(c.characters).length : 20 * (1 + kids(c).length)), 0), set: () => { /* the layout's */ } });
+    };
+    const start = async (): Promise<{ w: World; frame: FakeNode; seed: WriteResult }> => {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "Source", handle: "s", layout: { display: "flex" }, children: [{ text: "One", name: "T", handle: "t" }, { name: "Other", handle: "o", box: { w: 100, h: 50 }, children: [{ name: "In", box: { w: 10, h: 10 }, x: 80, y: 5 }] }] } },
+        { op: "createTree", tree: { name: "Dest" } }, { op: "createTree", tree: { key: "k", name: "K", children: [{ name: "A" }] } }]);
+      if (!seed.ok) throw new Error(seed.error);
+      await w.send({ type: "set-review-writes", on: true });
+      flow(named(w, "Source"), named(w, "Other"));
+      return { w, frame: named(w, "Source"), seed };
+    };
+    const once = async (w: World, ops: WriteOp[], what: string): Promise<void> => {
+      const { reply, card, from } = await carded(w, ops);
+      await press(w, card, "apply");
+      const cards = w.posted.slice(from).filter((m) => m.type === "review").length;
+      if (cards > 1) await press(w, card, "reject");
+      const r = await reply;
+      ok(`[GUARD] ${what}: applied at the first press (${String(r.error)})`, r.ok && cards === 1);
+    };
+    const a = await start();
+    const other = named(a.w, "Other"), inside = named(a.w, "In");
+    // Other's child keeps to its right edge, and Other itself grows with the words before it.
+    inside.constraints = { horizontal: "MAX", vertical: "MIN" };
+    other.layoutSizingHorizontal = "FILL";
+    const t = named(a.w, "T");
+    Object.defineProperty(other, "width", { configurable: true, enumerable: true, get: () => 200 - 10 * String(t.characters).length });
+    Object.defineProperty(inside, "x", { configurable: true, enumerable: true, get: () => Number(other.width) - 20, set: () => { /* its constraint's */ } });
+    await once(a.w, [{ op: "patch", nodeId: String(a.seed.applied[0]?.handles?.t), set: { text: "Longer words" } }, { op: "delete", nodeId: String(a.seed.applied[0]?.handles?.o) }], "a text's words, and the layer after it deleted");
+    const b = await start();
+    call(b.frame, "insertChild", 0, named(b.w, "K"));
+    await once(b.w, [{ op: "createTree", tree: { key: "k", name: "K", children: [{ name: "A" }, { text: "New", name: "New", styles: { text: "Body" } }] } }, { op: "move", nodeId: String(b.seed.applied[2]?.id), parentId: String(b.seed.applied[1]?.id) }, { op: "delete", nodeId: String(b.seed.applied[0]?.id) }],
+      "a keyed result grown in an auto-layout frame, moved out, the frame deleted");
+    const c = await start();
+    const { reply, card } = await carded(c.w, [{ op: "delete", nodeId: String(c.seed.applied[0]?.handles?.o) }]);
+    named(c.w, "In").x = 30;
+    await press(c.w, card, "apply");
+    ok("[COMPARE] a layer moved by hand inside the one to be deleted: shown anew", named(c.w, "Other").removed !== true && stateOf(c.w)?.state === "waiting");
+    await press(c.w, card, "reject");
+    await reply;
+  },
 }];

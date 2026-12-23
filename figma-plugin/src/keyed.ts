@@ -683,7 +683,9 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   const { plan, key } = u;
   const changed: NonNullable<AppliedWrite["changed"]> = [];
   // A component: every reference that goes away is unwired before the patches (so they can write those fields).
+  if (u.component) stillAsShown(u.root);
   const unwired = u.component ? unwireGoing(u.component.defs, consent, changes) : [];
+  if (u.component) asLeft(u.root);
   for (const [i, up] of plan.updates.entries()) {
     const p = u.patches.get(i);
     stillInDocument(up.ref);
@@ -705,7 +707,9 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const [i, b] of plan.builds.entries()) {
     consent();
     const from = madeFrom(made);
-    asLeft(b.parent);
+    // Checked, not taken as it is: every step before this one said what it left, so anything else is the designer's (a word
+    // typed in a layer about to go, while an earlier style was set).
+    stillAsShown(b.parent);
     const beside = inDocument(b.parent) ? (b.parent as FrameNode).children.slice() : [];
     const n = await buildSubtree(b.spec, b.parent as FrameNode | ComponentNode | ComponentSetNode, made, consent, changes);
     // On the list before it is stamped: a stamp that throws removes it with the batch. Every node it made goes back, not
@@ -725,9 +729,11 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     const c = u.carried.get(i);
     const old = b.replaces;
     if (c && old && old.type === "TEXT" && n.type === "TEXT") {
-      const still = (): void => { stillInDocument(old); stillInDocument(n); consent(); };
+      // Only the new text changes here: the old one, and everything beside it, is still as this update left it.
+      const still = (): void => { stillInDocument(old); stillInDocument(n); consent(); if (inDocument(b.parent)) backFrom(b.parent, [n.id]); };
       still();
       await carryOver(old, n, c, still);
+      still();
       const kept = [...(c.words !== undefined ? ["the words " + quoted(c.words)] : []), ...(c.colour ? ["the colour"] : []), ...(c.name !== undefined ? ["the name"] : [])];
       t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + (kept.length > 1 ? kept.slice(0, -1).join(", ") + " and " + kept[kept.length - 1] : kept.join("")) + " the designer had given it by hand" : "") +
         (c.font ? (kept.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
@@ -743,7 +749,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const k of plan.kept) stillInDocument(k.ref);
   checkMade(made);
   const replaced = plan.builds.map((b) => b.replaces);
-  for (const o of plan.orders) { consent(); applyOrder(o, built, replaced, allowed, changes); asLeft(o.parent); }
+  for (const o of plan.orders) { consent(); stillAsShown(o.parent); applyOrder(o, built, replaced, allowed, changes); asLeft(o.parent); }
   if (plan.stamps.length) {
     consent();
     restamp(plan.stamps, key, changes);

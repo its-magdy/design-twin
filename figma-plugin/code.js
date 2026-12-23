@@ -1223,7 +1223,7 @@
         return [];
       }
       if (n.variant !== void 0) say2(path + ".variant: the base of a variant table, which only a COMPONENT_SET root has");
-      if (n.use !== void 0) return place2(n, path, stack, isRoot);
+      if (n.use !== void 0) return place3(n, path, stack, isRoot);
       if (n.rows !== void 0) return spread(n, path);
       if (n.columns !== void 0) say2(path + ".columns: names the values of each row in `rows`, which this node does not have");
       if (++count2 > maxNodes) {
@@ -1242,7 +1242,7 @@
       labels.set(out, path);
       return [out];
     };
-    const place2 = (n, path, stack, isRoot) => {
+    const place3 = (n, path, stack, isRoot) => {
       const name = n.use;
       if (typeof name !== "string" || !name.trim()) {
         say2(path + ".use: must be a fragment's name");
@@ -3339,13 +3339,13 @@
     if (typeof h === "number") return h + " tall, " + other(spec.widthMode, "width");
     return "";
   }
-  function describeTree(spec, place2, s) {
+  function describeTree(spec, place3, s) {
     const sized = sizePhrase(spec);
     const size2 = sized ? " " + sized : "";
     const al = spec.layout && spec.layout.display === "flex" ? ", " + (spec.layout.flexDirection === "column" ? "vertical" : "horizontal") + " auto-layout" : "";
     const nodes = s.frames + s.texts + s.instances + s.svgs + s.clones;
     const plural6 = (n, one) => n + " " + one + (n === 1 ? "" : "s");
-    const p = place2 || {};
+    const p = place3 || {};
     const at3 = spec.x !== void 0 || spec.y !== void 0 ? " at " + (spec.x !== void 0 ? spec.x : "auto") + "," + (spec.y !== void 0 ? spec.y : "auto") : "";
     const where = describePlace(p) + (p.section !== void 0 ? (at3 ? at3 + " inside it" : ", placed beside the frames already in it") + " (the section grows if needed)" : at3 || ", placed beside the existing frames");
     const edited = (n) => {
@@ -9567,11 +9567,12 @@
   }
   var sizingTo = (w, k) => w.to(k).sizing;
   var sizingField = (k) => SIZING_OF[k];
+  function inFlow(n) {
+    const p = n.parent;
+    return !!p && "layoutMode" in p && p.layoutMode !== "NONE" && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE");
+  }
   function addPlace(w, n) {
-    const flows = () => {
-      const p = n.parent;
-      return !!p && "layoutMode" in p && p.layoutMode !== "NONE" && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE");
-    };
+    const flows = () => inFlow(n);
     for (const k of ["x", "y"]) w.add({
       key: k,
       label: "position",
@@ -15986,7 +15987,9 @@
   async function applyUpdate(t, u, consent2, allowed2, changes) {
     const { plan, key } = u;
     const changed2 = [];
+    if (u.component) stillAsShown(u.root);
     const unwired = u.component ? unwireGoing(u.component.defs, consent2, changes) : [];
+    if (u.component) asLeft(u.root);
     for (const [i, up] of plan.updates.entries()) {
       const p = u.patches.get(i);
       stillInDocument(up.ref);
@@ -16020,7 +16023,7 @@
     for (const [i, b] of plan.builds.entries()) {
       consent2();
       const from = madeFrom(made2);
-      asLeft(b.parent);
+      stillAsShown(b.parent);
       const beside = inDocument(b.parent) ? b.parent.children.slice() : [];
       const n = await buildSubtree(b.spec, b.parent, made2, consent2, changes);
       const mine = madeNodes(made2, from);
@@ -16041,9 +16044,11 @@
           stillInDocument(old);
           stillInDocument(n);
           consent2();
+          if (inDocument(b.parent)) backFrom(b.parent, [n.id]);
         };
         still();
         await carryOver(old, n, c, still);
+        still();
         const kept2 = [...c.words !== void 0 ? ["the words " + quoted(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []];
         t.landed.push(b.path + ": " + label5(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept2.length ? " with " + (kept2.length > 1 ? kept2.slice(0, -1).join(", ") + " and " + kept2[kept2.length - 1] : kept2.join("")) + " the designer had given it by hand" : "") + (c.font ? (kept2.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
       }
@@ -16054,6 +16059,7 @@
     const replaced = plan.builds.map((b) => b.replaces);
     for (const o of plan.orders) {
       consent2();
+      stillAsShown(o.parent);
       applyOrder(o, built, replaced, allowed2, changes);
       asLeft(o.parent);
     }
@@ -19065,7 +19071,13 @@
           return x.follows ? [x.sizing] : [x.sizing, x.bound !== null ? x.bound : Math.round(x.size * 1e3) / 1e3];
         });
       } else if (k === "props" && n.type === "INSTANCE" && isObj15(set.props)) {
-        const now = n.componentProperties;
+        let now;
+        try {
+          now = n.componentProperties;
+        } catch {
+          out.props = "unreadable";
+          continue;
+        }
         out.props = Object.keys(set.props).map((p) => {
           const key = Object.keys(now).filter((x) => x === p || x.replace(/#[^#]*$/, "") === p)[0];
           const v = key === void 0 ? void 0 : now[key];
@@ -19085,8 +19097,37 @@
     }
     return out;
   }
-  var ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, box: 1, runs: 1, font: 1 };
-  var REST = ["x", "y", "rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "vectorPaths", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"];
+  var ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 };
+  var REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"];
+  function place2(x, top) {
+    if (x.type === "GROUP") return "group";
+    const out = [];
+    let frame = x.parent;
+    while (frame && frame.type === "GROUP") frame = frame.parent;
+    const flows = inFlow(x);
+    const held2 = getF6(x, "constraints");
+    const near6 = (v) => Math.round(v * 10) / 10;
+    let resized = false;
+    for (const [at3, size2, side2, sizing2] of [["x", "width", "horizontal", "layoutSizingHorizontal"], ["y", "height", "vertical", "layoutSizingVertical"]]) {
+      const by = !flows && isObj15(held2) && frame && size2 in frame ? held2[side2] : "MIN";
+      const all = Number(frame ? getF6(frame, size2) : 0), v = x[at3], own4 = x[size2];
+      const follows = by === "STRETCH" || by === "SCALE";
+      if (follows || getF6(x, sizing2) === "FILL" || getF6(x, sizing2) === "HUG") resized = true;
+      if (!top && !flows) out.push(by === "MAX" ? ["end", near6(all - v)] : by === "CENTER" ? ["mid", near6(v - all / 2)] : by === "STRETCH" ? [near6(v), near6(all - v - own4)] : by === "SCALE" && all ? [Math.round(v / all * 1e4), Math.round(own4 / all * 1e4)] : near6(v));
+      if (!follows) {
+        const w = watch(x);
+        addSize(w, x);
+        const a = w.was(size2);
+        out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near6(a.size));
+      }
+    }
+    const paths = getF6(x, "vectorPaths");
+    if (paths !== void 0) {
+      const drawn = canonical3(meaning(paths));
+      out.push(resized ? drawn.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : drawn);
+    }
+    return out;
+  }
   function whole2(n) {
     const all = {};
     for (const x of nodesBelow(n)) {
@@ -19094,8 +19135,8 @@
       all[x.id] = out;
       if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
       if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
-      out.push(under2(x, ALL));
-      for (const k of REST) if (!(x === n && (k === "x" || k === "y"))) {
+      out.push(under2(x, ALL), place2(x, x === n), getF6(x, "layoutSizingHorizontal"), getF6(x, "layoutSizingVertical"));
+      for (const k of REST) {
         let v;
         try {
           v = getF6(x, k);

@@ -9,7 +9,7 @@
 // never throws.
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import type { ResolvedTargets } from "./review-reads";
-import { addSize, boundId, canonical, meaning, watch } from "./kept";
+import { addSize, boundId, canonical, inFlow, meaning, watch } from "./kept";
 import { mainComponentOf } from "./sources";
 import { comparableStyle } from "./creates";
 import { readText } from "./patch";
@@ -75,7 +75,9 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<str
       addSize(w, n);
       out.size = (["width", "height"] as const).map((a) => { const x = w.was(a) as { size: number; sizing: unknown; bound: string | null; follows: boolean }; return x.follows ? [x.sizing] : [x.sizing, x.bound !== null ? x.bound : Math.round(x.size * 1000) / 1000]; });
     } else if (k === "props" && n.type === "INSTANCE" && isObj(set.props)) {
-      const now = n.componentProperties;
+      // Figma throws on them when the component set has errors: the op says so when it runs, and the rest still counts.
+      let now: ComponentProperties;
+      try { now = n.componentProperties; } catch { out.props = "unreadable"; continue; }
       out.props = Object.keys(set.props).map((p) => { const key = Object.keys(now).filter((x) => x === p || x.replace(/#[^#]*$/, "") === p)[0]; const v = key === undefined ? undefined : now[key]; return v ? [p, v.value, v.boundVariables && v.boundVariables.value ? v.boundVariables.value.id : null] : [p]; });
     } else if (k === "styles" && isObj(set.styles)) {
       const s = set.styles;
@@ -91,8 +93,35 @@ function under(n: SceneNode, set: Readonly<Record<string, unknown>>): Record<str
 }
 
 /** Every field of a layer the designer can set and a delete would take, as a write names them, then the rest by name. */
-const ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, box: 1, runs: 1, font: 1 } as const;
-const REST = ["x", "y", "rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "vectorPaths", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"] as const;
+const ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 } as const;
+const REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"] as const;
+/** Where `x` is, and its size and outline, as far as they are its own. Figma moves and resizes layers when something around
+ *  them changes, which is no edit of theirs: in an auto-layout flow the layout gives the place; outside one, a layer
+ *  constrained to the right, the centre or both sides follows its frame's size, so it is read against that. A group has no
+ *  place or size but its layers'. `top`: the layer that goes itself, whose place is the layout's around it. */
+function place(x: SceneNode, top: boolean): unknown {
+  if (x.type === "GROUP") return "group";
+  const out: unknown[] = [];
+  let frame: BaseNode | null = x.parent;
+  while (frame && frame.type === "GROUP") frame = frame.parent;
+  const flows = inFlow(x);
+  const held = getF(x, "constraints");
+  const near = (v: number): number => Math.round(v * 10) / 10;
+  let resized = false;
+  for (const [at, size, side, sizing] of [["x", "width", "horizontal", "layoutSizingHorizontal"], ["y", "height", "vertical", "layoutSizingVertical"]] as const) {
+    const by = !flows && isObj(held) && frame && size in frame ? held[side] : "MIN";
+    const all = Number(frame ? getF(frame, size) : 0), v = x[at], own = x[size];
+    const follows = by === "STRETCH" || by === "SCALE";
+    if (follows || getF(x, sizing) === "FILL" || getF(x, sizing) === "HUG") resized = true;
+    if (!top && !flows) out.push(by === "MAX" ? ["end", near(all - v)] : by === "CENTER" ? ["mid", near(v - all / 2)] : by === "STRETCH" ? [near(v), near(all - v - own)] : by === "SCALE" && all ? [Math.round((v / all) * 10000), Math.round((own / all) * 10000)] : near(v));
+    // Its own size, unless it follows its frame's (a hugging or filling one: said by its mode).
+    if (!follows) { const w = watch(x); addSize(w, x); const a = w.was(size) as { size: number; bound: string | null; follows: boolean }; out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near(a.size)); }
+  }
+  const paths = getF(x, "vectorPaths");
+  if (paths !== undefined) { const drawn = canonical(meaning(paths)); out.push(resized ? drawn.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : drawn); }
+  return out;
+}
+
 /** A layer that goes, with everything below it, layer by layer: what would be lost with it. Its own place is the layout's
  *  around it. */
 function whole(n: BaseNode): Record<string, unknown> {
@@ -103,14 +132,14 @@ function whole(n: BaseNode): Record<string, unknown> {
     // Its own field: an op of the batch that builds in it changes this and nothing else (keyed.ts).
     if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
     if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
-    out.push(under(x, ALL));
-    for (const k of REST) if (!(x === n && (k === "x" || k === "y"))) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }
+    out.push(under(x, ALL), place(x, x === n), getF(x, "layoutSizingHorizontal"), getF(x, "layoutSizingVertical"));
+    for (const k of REST) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }
     // An instance's values and swaps (a set's own definitions are read with its variants).
     // Figma throws on them when its component set has errors: the rest of it still counts.
     if (x.type === "INSTANCE") {
       let p: ComponentProperties | null;
       try { p = x.componentProperties; } catch { p = null; }
-      out.push(p && Object.keys(p).map((k) => { const v = (p)[k]; return [k, v ? v.value : null]; }));
+      out.push(p && Object.keys(p).map((k) => { const v = p[k]; return [k, v ? v.value : null]; }));
     }
   }
   return all;
