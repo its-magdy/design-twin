@@ -98,8 +98,10 @@ const REST = ["x", "y", "rotation", "blendMode", "isMask", "maskType", "locked",
 function whole(n: BaseNode): Record<string, unknown> {
   const all: Record<string, unknown> = {};
   for (const x of nodesBelow(n)) {
-    const out: unknown[] = [x.parent && x !== n ? x.parent.id : null, "children" in x ? x.children.map((c) => c.id) : null];
+    const out: unknown[] = [x.parent && x !== n ? x.parent.id : null];
     all[x.id] = out;
+    // Its own field: an op of the batch that builds in it changes this and nothing else (keyed.ts).
+    if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
     if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
     out.push(under(x, ALL));
     for (const k of REST) if (!(x === n && (k === "x" || k === "y"))) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }

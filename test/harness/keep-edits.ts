@@ -605,4 +605,19 @@ export const cases: Case[] = [{
     const r = await own.reply;
     ok(`[GUARD] a frame made in a keyed result, then its children swapped: applied at the first press (${kids(k).map((n) => n.name).join()}; ${String(r.error)})`, r.ok && kids(k).map((n) => n.name).join() === "B1,A1,Extra");
   },
+}, {
+  name: "Apply: a keyed result re-sent with a new layer, moved out, and the frame it was in deleted, all in one batch (#285)",
+  async run() {
+    const w = await reviewed();
+    const spec = (extra: Spec[]): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children: [{ name: "A" }, ...extra] } });
+    const seed = await send(w, [{ op: "createTree", tree: { name: "Source", children: [{ name: "Other" }] } }, { op: "createTree", tree: { name: "Dest" } }, spec([])]);
+    const [source, dest, k] = seed.applied.map((a) => String(a.id));
+    call(named(w, "Source"), "appendChild", named(w, "K"));
+    await w.send({ type: "set-review-writes", on: true });
+    const { reply, card, from } = await carded(w, [spec([{ text: "New", name: "New", styles: { text: "Body" } }]), { op: "move", nodeId: String(k), parentId: String(dest) }, { op: "delete", nodeId: String(source) }]);
+    await press(w, card, "apply");
+    const r = await reply;
+    ok(`[GUARD] applied at the first press (${kids(named(w, "K")).map((n) => n.name).join()}; ${String(r.error)})`,
+      r.ok && w.posted.slice(from).filter((m) => m.type === "review").length === 1 && kids(named(w, "Dest"))[0]?.name === "K" && kids(named(w, "K")).map((n) => n.name).join() === "A,New" && !w.alive().some((n) => n.name === "Source"));
+  },
 }];

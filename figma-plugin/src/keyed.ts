@@ -719,7 +719,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     if (guarded() && inDocument(b.parent)) {
       const now = (b.parent as FrameNode).children.filter((c) => beside.indexOf(c) >= 0);
       if (beside.filter((c) => now.indexOf(c) >= 0).some((c, k) => c !== now[k])) throw new ShownChanged(label(b.parent) + " changed while the write was being applied");
-      backFrom(b.parent, ["order", "+"]);
+      backFrom(b.parent, ["order", "order " + b.parent.id, "+"]);
     }
     // What the designer had changed by hand on the text this one replaces, and the new spec does not change, goes with it.
     const c = u.carried.get(i);

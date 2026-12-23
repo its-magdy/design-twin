@@ -15924,7 +15924,7 @@
       if (guarded() && inDocument(b.parent)) {
         const now = b.parent.children.filter((c2) => beside.indexOf(c2) >= 0);
         if (beside.filter((c2) => now.indexOf(c2) >= 0).some((c2, k) => c2 !== now[k])) throw new ShownChanged(label5(b.parent) + " changed while the write was being applied");
-        backFrom(b.parent, ["order", "+"]);
+        backFrom(b.parent, ["order", "order " + b.parent.id, "+"]);
       }
       const c = u.carried.get(i);
       const old = b.replaces;
@@ -18982,8 +18982,9 @@
   function whole2(n) {
     const all = {};
     for (const x of nodesBelow(n)) {
-      const out = [x.parent && x !== n ? x.parent.id : null, "children" in x ? x.children.map((c) => c.id) : null];
+      const out = [x.parent && x !== n ? x.parent.id : null];
       all[x.id] = out;
+      if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
       if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
       out.push(under2(x, ALL));
       for (const k of REST) if (!(x === n && (k === "x" || k === "y"))) {
