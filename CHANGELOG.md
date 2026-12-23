@@ -21,6 +21,14 @@ list of merged PRs.
   - An icon drawn from another exported file but turned by a CSS rotation or flip (a down arrow used as the up arrow) is
     listed as unverifiable, to check by eye, instead of a wrong icon.
 
+### Security
+
+- The check an SVG drawing passes before Figma imports it is stricter:
+  - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
+    refused. What patterns, masks, clips and markers repeat is limited too.
+  - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
+    and entities XML does not define. The message says what to change.
+
 ## [0.3.1] - 2026-12-22
 
 ### Fixed

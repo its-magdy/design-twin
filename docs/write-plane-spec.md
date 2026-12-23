@@ -224,10 +224,12 @@ screens.
     directory, by real path; UTF-8; ≤ 1 MB), drawn by Figma's own SVG import (`figma.createNodeFromSvg`) as a frame of
     vectors. The markup is untrusted input, checked whole before anything runs (`bridge/src/svg-spec.ts`, shared by the
     server and the plugin): one `<svg>` document of well-formed XML (a small tokenizer: every value quoted, every element
-    closed), at most 262,144 characters and 5,000 elements (2,097,152 characters a batch), with no script, event handler,
+    closed, a `<style>` holding text only), at most 262,144 characters and 5,000 elements (2,097,152 characters a batch), the
+    elements counted as written and again with every `<use>` expanded, at most 50,000 with every pattern, mask, clip and
+    marker followed too (`bridge/src/svg-expand.ts`: a graph walk, nothing is expanded), no reference cycle, no script, event handler,
     `<foreignObject>`, `<image>` (a picture is an image paint), animation, DOCTYPE or entity, processing instruction
     other than the leading `<?xml …?>`, link or `url()` to anything but an `#id` in the drawing (entities decoded first),
-    CSS `@import` or escape. The plugin never runs it: Figma's importer parses it. Its one `color` recolours every solid
+    CSS `@import`, image function or escape, `xml:base`. The plugin never runs it: Figma's importer parses it. Its one `color` recolours every solid
     fill and stroke of its vectors (each keeping its opacity; a text the markup holds keeps its own, its font being the
     import's), bound to a colour variable by `tokens.color`; `box` (or a `fill` sizing)
     scales it, every layer set to SCALE first. It is a leaf, never the root (an icon component is a COMPONENT root

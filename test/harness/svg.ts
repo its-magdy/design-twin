@@ -1,6 +1,8 @@
 // SVG drawings (#177): a tree spec node `{type: "SVG", svg}` drawn by Figma's SVG import (figma.createNodeFromSvg, faked
 // by fake-figma.ts fakeSvgImport), with its one colour (bound to a variable when asked), scaled to its box, all or
 // nothing with the batch, and updated in place by a keyed re-send. The markup check is bridge/src/svg-spec.ts.
+import fs from "node:fs";
+import path from "node:path";
 import { writeOpPreview, type WriteOp } from "../../bridge/src/commands.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { checkPatch } from "../../bridge/src/patch-spec.ts";
@@ -91,6 +93,137 @@ export const cases: Case[] = [{
       json(svgSize(CHECK)) === json({ w: 24, h: 24 }) && json(svgSize(ARROW)) === json({ w: 24, h: 24 }) && json(svgSize('<svg width="48" viewBox="0 0 24 12"/>')) === json({ w: 48, h: 24 }) && svgSize("<svg/>") === null
       && json(svgSize('<!-- was <svg width="16" height="16"/> --><svg data-x="a>b" width="24" height="24"/>')) === json({ w: 24, h: 24 }));
     ok("[SVG-CHECK] the digest: same markup same digest, one character apart differs", svgDigest(CHECK) === svgDigest(CHECK) && svgDigest(CHECK) !== svgDigest(CHECK.replace("M4", "M5")));
+  },
+}, {
+  name: "svg (check): what is drawn is counted with every reference followed, and a cycle is refused",
+  async run() {
+    const doc = (body: string): string => '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' + body + "</svg>";
+    // `levels` groups, each drawing the one before it ten times: a thousandfold every three.
+    const nest = (levels: number, link: (id: string) => string, tag = "g"): string => {
+      let s = "<" + tag + ' id="a0"><path d="M0 0h1"/></' + tag + ">";
+      for (let i = 1; i <= levels; i++) s += "<" + tag + ' id="a' + i + '">' + link("a" + (i - 1)).repeat(10) + "</" + tag + ">";
+      return s;
+    };
+    const use = (id: string): string => '<use href="#' + id + '"/>';
+    const refuse = (what: string, svg: string, want: string): void => {
+      const t = Date.now();
+      const p = svgProblem(svg);
+      const ms = Date.now() - t;
+      ok("[SVG-EXPAND] refused, at once: " + what + " (" + String(p).slice(0, 90) + ", " + ms + " ms)", p !== null && p.includes(want) && ms < 1000);
+    };
+    const take = (what: string, svg: string): void => { const p = svgProblem(svg); ok("[SVG-EXPAND] accepted: " + what + (p === null ? "" : " (" + p + ")"), p === null); };
+    const TOO_MANY = "more than " + MAX_SVG_ELEMENTS + " elements once every `<use>` is expanded";
+    const CYCLE = "reference cycle";
+    refuse("groups of `<use>`", doc("<defs>" + nest(9, use) + "</defs>" + use("a9")), TOO_MANY);
+    refuse("the same by `xlink:href`", doc("<defs>" + nest(9, (id) => '<use xlink:href="#' + id + '"/>') + "</defs>" + use("a9")), TOO_MANY);
+    refuse("symbols", doc(nest(9, use, "symbol") + use("a9")), TOO_MANY);
+    refuse("nested `<svg>` elements", doc("<defs>" + nest(9, use, "svg") + "</defs>" + use("a9")), TOO_MANY);
+    refuse("a prefixed `<svg:use>`", doc("<defs>" + nest(9, (id) => '<svg:use href="#' + id + '"/>') + "</defs>" + use("a9")), TOO_MANY);
+    refuse("a percent-encoded id", doc("<defs>" + nest(9, (id) => '<use href="#%61' + id.slice(1) + '"/>') + "</defs>" + use("a9")), TOO_MANY);
+    refuse("an id given twice: the bigger holder counts", doc('<defs><path id="b"/>' + nest(4, use) + '<g id="b">' + use("a4") + "</g></defs>" + use("b")), TOO_MANY);
+    refuse("copies nothing draws", doc("<defs>" + nest(9, use) + "</defs>"), "once every reference is followed");
+    refuse("a long chain, each doubling the last", doc(Array.from({ length: 1500 }, (_, i) => '<g id="c' + i + '">' + (i ? use("c" + (i - 1)).repeat(2) : "<path/>") + "</g>").join("")), TOO_MANY);
+    ok("[SVG-EXPAND] very many links on one element are read at once", (() => { const t = Date.now(); svgProblem(doc("<use " + Array.from({ length: 9000 }, (_, i) => "x" + i + ':href="#a' + i + '"').join(" ") + "/>")); return Date.now() - t < 300; })());
+    const under = doc('<g id="g">' + "<path/>".repeat(99) + "</g>" + use("g").repeat(48));
+    take("4,949 elements after expansion", under);
+    refuse("5,151 elements after expansion", under.replace("</svg>", use("g").repeat(2) + "</svg>"), TOO_MANY);
+
+    refuse("a `<use>` of a group that holds it", doc('<g id="a">' + use("a") + "</g>"), CYCLE);
+    refuse("a `<use>` of itself", doc('<use id="u" xlink:href="#u"/>'), "`#u` is drawn inside itself");
+    refuse("two groups drawing each other", doc('<g id="a">' + use("b") + '</g><g id="b">' + use("a") + "</g>"), CYCLE);
+    refuse("a `<use>` of the root, by its id", '<svg id="r">' + use("r") + "</svg>", CYCLE);
+    refuse("a `<use>` of the whole drawing", doc('<use href="#"/>'), "of the whole drawing");
+    refuse("a pattern filled with itself", doc('<pattern id="p"><rect fill="url(#p)"/></pattern>'), CYCLE);
+    refuse("a clip clipped by itself, from a class", doc('<style>.c{clip-path:url("#c")}</style><clipPath id="c"><path class="c"/></clipPath>'), CYCLE);
+    refuse("a gradient that takes its stops from itself", doc('<linearGradient id="g" href="#g"/>'), CYCLE);
+
+    // Patterns, masks, clips and markers are drawn for each shape that names them.
+    const chain = (tag: string, inner: (id: string) => string): string => '<path id="z"/><' + tag + ' id="a0"><path d="M0 0"/></' + tag + ">" + Array.from({ length: 9 }, (_, i) => "<" + tag + ' id="a' + (i + 1) + '">' + inner("a" + i) + "</" + tag + ">").join("");
+    const MANY = "once every reference is followed";
+    refuse("patterns of patterns", doc(chain("pattern", (id) => ('<rect fill="url(#' + id + ')"/>').repeat(10))), MANY);
+    refuse("the same, inherited from a group", doc(chain("pattern", (id) => '<g fill="url(#' + id + ')">' + "<rect/>".repeat(10) + "</g>")), MANY);
+    refuse("the same, from `style`", doc(chain("pattern", (id) => ('<rect style="stroke:red;/* x */stroke:url( \'#' + id + '\' )"/>').repeat(10))), MANY);
+    refuse("masks of masks", doc(chain("mask", (id) => ('<rect mask="url(#' + id + ')"/>').repeat(10))), MANY);
+    refuse("markers of markers", doc(chain("marker", (id) => ('<path marker-end="url(#' + id + ')"/>').repeat(10))), MANY);
+    refuse("clips of clips, from classes", doc("<style>" + Array.from({ length: 9 }, (_, i) => "@media all{.x .k" + i + ":hover,b{clip-path:url(#a" + i + ")}}").join("") + "</style>" + chain("clipPath", (id) => ('<rect class="q k' + id.slice(1) + '"/>').repeat(10))), MANY);
+    refuse("a mid marker on a path of very many points", doc('<marker id="m">' + "<path/>".repeat(100) + '</marker><path marker-mid="url(#m)" d="M0 0' + "h1".repeat(2000) + '"/>'), MANY);
+
+    // What ordinary files do.
+    const icon = (i: number): string => '<symbol id="i' + i + '" viewBox="0 0 24 24"><path d="M0 0h24"/><path d="M4 4h2"/><circle r="2"/></symbol>';
+    take("an icon sprite: 400 symbols, each drawn once", doc(Array.from({ length: 400 }, (_, i) => icon(i)).join("") + Array.from({ length: 400 }, (_, i) => use("i" + i)).join("")));
+    take("`href` and `xlink:href` to one target are one copy", doc('<g id="g">' + "<path/>".repeat(2000) + '</g><use href="#g" xlink:href="#g"/>'));
+    take("a drawing kept in `<defs>` and drawn once is not counted twice", doc('<defs><g id="g">' + "<path/>".repeat(3000) + "</g></defs>" + use("g")));
+    take("a `<use>` of nothing, a link to its own group, a gradient on every shape", doc(use("none") + '<linearGradient id="g">' + "<stop/>".repeat(20) + '</linearGradient><g id="top" fill="url(#g)"><a href="#top"><path/></a>' + '<path fill="url(#g)" filter="url(#f)"/>'.repeat(2000) + '</g><filter id="f">' + "<feBlend/>".repeat(8) + "</filter>"));
+    take("one clip on many layers, by attribute and by class", doc('<style>.a,.b{fill:none}.b{clip-path:url(#c)}</style><clipPath id="c"><path id="p"/></clipPath>' + '<g class="b" clip-path="url(#c)"><path class="a"/></g>'.repeat(2000)));
+    take("a clip that is a copy of a shape", doc('<defs><rect id="r"/></defs><clipPath id="c"><use xlink:href="#r"/></clipPath><g clip-path="url(#c)"><use href="#r"/></g>'));
+    take("arrowheads on 1,000 edges", doc('<marker id="m"><path/></marker>' + '<path d="M0 0C1 1 2 2 3 3" marker-end="url(#m)"/>'.repeat(1000)));
+    take("a pattern whose own shapes are plain, under a root filled with it", '<svg fill="url(#p)"><pattern id="p"><rect fill="#fff"/></pattern><path/></svg>');
+  },
+}, {
+  name: "svg (check): a style holds text only, and a link cannot be hidden from the check",
+  async run() {
+    const refuse = (svg: string, want: string): void => { const p = svgProblem(svg); ok("[SVG-STYLE] refused: " + svg.slice(0, 90) + " — " + want + " (" + String(p).slice(0, 60) + ")", p !== null && p.includes(want)); };
+    const INSIDE = "inside a `<style>`";
+    refuse('<svg><style>@import "http://x/y.css"; <style></style></style></svg>', INSIDE);
+    refuse('<svg><style>.a{fill:url(http://x/a)}<style/></style></svg>', INSIDE);
+    refuse('<svg><style>.a{fill:url(http://x/a)}<g/></style></svg>', INSIDE);
+    refuse('<svg><svg:style>.a{fill:url(http://x/a)}<svg:STYLE></svg:STYLE></svg:style></svg>', INSIDE);
+    refuse('<svg><style>.a{}</style><g><STYLE>@IMPORT "x.css";</STYLE></g></svg>', "@import");
+    refuse('<svg><style>.a{}</style><style>.b{fill:URL( "http://x")}</style></svg>', "outside the drawing");
+    refuse('<svg><style>@im<!-- x -->port "x.css";</style></svg>', "@import");
+    refuse('<svg><style>&#64;import "x.css";</style></svg>', "@import");
+    refuse('<svg><style><!-- @import "x.css"; --></style></svg>', "in a comment inside `<style>`");
+    refuse('<svg><style>.a{fill:u&nbsp;rl(#a)}</style></svg>', "an entity XML does not define");
+    refuse('<svg><rect fill="url&lpar;http://x)"/></svg>', "an entity XML does not define");
+    refuse('<svg><rect style="mask:image-set(&quot;http://x/a.png&quot; 1x)"/></svg>', "a CSS image function");
+    refuse('<svg><style>.a{mask:-webkit-image-set("http://x/a.png" 1x)}</style></svg>', "a CSS image function");
+    refuse('<svg><style>.a{mask:src("http://x/a.png")}</style></svg>', "a CSS image function");
+    refuse('<svg xml:base="http://x/"><use href="#a"/></svg>', "`xml:base`");
+    refuse('<svg><h:img srcset="http://x/a.png 1x"/></svg>', "`srcset`");
+    refuse('<svg><h:meta http-equiv="refresh" content="0;URL=http://x"/></svg>', "`<h:meta>`");
+    refuse('<svg><use href="#xpointer(id(\'a\'))"/></svg>', "xpointer");
+    ok("[SVG-STYLE] accepted: an empty style, CSS wrapped in a comment, a `&lt;`, several styles, a child selector",
+      svgProblem('<svg><style/><style type="text/css"><!-- .a{fill:red} --></style><style>/* a &lt; b */ g>path{fill:url(#g)}</style><style><![CDATA[g > .b{fill:none}]]></style><path aria-label="a &amp; b"/></svg>') === null);
+  },
+}, {
+  name: "svg (check): every SVG file of the repo passes, but one that holds a picture",
+  async run() {
+    const root = path.join(import.meta.dirname, "..", "..");
+    const files = ["assets", "test/fixtures"].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".svg")).map((f) => path.join(d, f)));
+    ok("[SVG-REAL] the repo's SVG files are found (" + files.length + ")", files.length >= 30);
+    for (const f of files) {
+      const p = svgProblem(fs.readFileSync(path.join(root, f), "utf8"));
+      if (path.basename(f) === "avatar-raster.svg") ok("[SVG-REAL] " + f + ": refused for its picture", p !== null && p.includes("a picture inside the SVG"));
+      else ok("[SVG-REAL] " + f + " passes" + (p === null ? "" : " (" + p + ")"), p === null);
+    }
+  },
+}, {
+  name: "svg (every way in): inline, in a fragment, in a variant, in an edit and re-sent by key, a refused drawing never reaches Figma's import",
+  async run() {
+    const LOOP = '<svg><g id="a"><use href="#a"/></g></svg>';
+    const w = await treeWorld();
+    w.trap.add("createNodeFromSvg"); // were the import reached, the error would be the trap's
+    const before = w.alive().length;
+    const trees: Array<[string, unknown]> = [
+      ["inline", { name: "S", children: [{ svg: LOOP }] }],
+      ["fragment", { name: "S", fragments: { i: { svg: LOOP } }, children: [{ use: "i" }] }],
+      ["fragment edit", { name: "S", fragments: { i: { children: [{ name: "Icon", svg: CHECK }] } }, children: [{ use: "i", edits: { Icon: { svg: LOOP } } }] }],
+      ["component", { type: "COMPONENT", name: "C", children: [{ svg: LOOP }] }],
+      ["variant edit", { type: "COMPONENT_SET", name: "B", columns: ["Size"], variant: { children: [{ name: "Icon", svg: CHECK }] }, rows: [["md"], ["sm", { edits: { Icon: { svg: LOOP } } }]] }],
+    ];
+    for (const [what, tree] of trees) {
+      const r = await write(w, [{ op: "createTree", tree } as WriteOp]);
+      ok("[SVG-WAYS] " + what + ": refused by the check (" + String(r.error).slice(0, 110) + ")", r.ok === false && String(r.error).includes("reference cycle") && w.alive().length === before);
+    }
+    w.trap.delete("createNodeFromSvg");
+    const keyed = (svg: string): WriteOp => ({ op: "createTree", tree: { name: "Icons", key: "ways", children: [{ svg, name: "Icon", handle: "icon" }] } });
+    const first = await write(w, [keyed(CHECK)]);
+    const drawn = kids(w.alive().find((n) => n.id === first.applied[0]?.id))[0];
+    w.trap.add("createNodeFromSvg");
+    const again = await write(w, [keyed(LOOP)]);
+    ok("[SVG-WAYS] keyed re-send: refused by the check, the first drawing kept", first.ok && again.ok === false && String(again.error).includes("reference cycle") && drawn !== undefined && drawn.removed !== true);
+    const digest = await write(w, [keyed("digest:" + svgDigest(CHECK))]);
+    ok("[SVG-WAYS] a stored digest sent as markup: refused", digest.ok === false && String(digest.error).includes("does not start with an `<svg>`"));
   },
 }, {
   name: "svg (tree spec): an SVG node's fields, its kind, and what is refused on it",

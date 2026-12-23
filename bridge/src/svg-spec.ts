@@ -4,15 +4,18 @@
 // drawn by Figma's own SVG import (figma.createNodeFromSvg), which makes a frame holding the drawing's vectors. The markup
 // is untrusted input, so before anything is built it must pass `svgProblem`: an SVG document and nothing else — no
 // script, no event handler, no foreign content, no picture inside it (a picture is an image paint), no DOCTYPE or entity,
-// no link or `url()` that leaves the drawing (only `#id` references within it), no CSS import or escape, at most
-// MAX_SVG_CHARS characters and MAX_SVG_ELEMENTS elements. The plugin never runs it: Figma's importer parses it.
+// no link or `url()` that leaves the drawing (only `#id` references within it), no CSS import or escape, no element
+// inside a `<style>`, no reference cycle, at most MAX_SVG_CHARS characters and MAX_SVG_ELEMENTS elements, counted as
+// written and again with every `<use>` expanded (svg-expand.ts). The plugin never runs it: Figma's importer parses it.
 //
 // Pure and dependency-free: the plugin bundle imports it (tree-spec.ts's node check, the plugin's tree.ts), so it must
 // type-check under figma-plugin/tsconfig.json (ES2019 lib, no Node types) and use no `??` or `?.`.
 
+import { expansionProblem, type SvgElement } from "./svg-expand.ts";
+
 /** The longest markup one SVG node takes: an icon is a few hundred characters, an illustration a few tens of thousands. */
 export const MAX_SVG_CHARS = 256 * 1024;
-/** The most elements one drawing may have (each becomes a layer, or part of one). */
+/** The most elements one drawing may have (each becomes a layer, or part of one), a `<use>` counting what it draws. */
 export const MAX_SVG_ELEMENTS = 5000;
 /** The most SVG markup one batch sends, every node together. */
 export const MAX_BATCH_SVG_CHARS = 2 * 1024 * 1024;
@@ -30,6 +33,7 @@ const REFUSED_ELEMENTS: Readonly<Record<string, string>> = {
   animate: "an animation (Figma draws one still frame; an animation can also set a link)",
   animatemotion: "an animation (Figma draws one still frame)", animatetransform: "an animation (Figma draws one still frame)",
   animatecolor: "an animation (Figma draws one still frame)", discard: "an animation element",
+  link: "a link to another file", meta: "a page's metadata (it can load another page)", base: "a base address (it moves every link)",
 };
 
 /** The XML entities a value may hold, decoded as the importer would read them (an encoded `url(` is still one). */
@@ -46,10 +50,19 @@ function decodeEntities(s: string): string {
   });
 }
 
+/** A named entity XML does not define, or null (a lenient reader could decode it into the text of a link). */
+function entityProblem(raw: string): string | null {
+  const re = /&([a-z][a-z0-9]*);/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) if (!/^(lt|gt|amp|quot|apos)$/i.test(m[1] || "")) return "an entity XML does not define (`" + (m[0].length > 40 ? m[0].slice(0, 40) + "…" : m[0]) + "`; write the character itself)";
+  return null;
+}
+
 /** What CSS text (a `style` attribute, a `<style>` element) holds that reaches outside the drawing or hides it, or null. */
 function cssProblem(css: string): string | null {
   if (css.indexOf("\\") >= 0) return "a CSS escape (`\\`) in a style (it can hide a link)";
   if (/@import/i.test(css)) return "a CSS `@import` (it loads another file)";
+  if (/image-set\(|cross-fade\(|\b(image|src)\(\s*["']/i.test(css)) return "a CSS image function (it can load another file)";
   if (/expression\s*\(|-moz-binding|behavior\s*:/i.test(css)) return "a CSS expression or binding (code)";
   return null;
 }
@@ -60,6 +73,7 @@ function linkProblem(text: string): string | null {
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const target = m[2] || "";
+    if (/^#xpointer/i.test(target)) return "a `url(#xpointer…)` (name the element by its id: `url(#id)`)";
     if (target.charAt(0) !== "#") return "a `url(" + (target.length > 40 ? target.slice(0, 40) + "…" : target) + ")` outside the drawing (only `url(#id)` of an element in it)";
   }
   return null;
@@ -71,8 +85,11 @@ function attrProblem(name: string, value: string): string | null {
   const colon = name.lastIndexOf(":");
   const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
   if (local.indexOf("on") === 0) return "an event handler (`" + name + "`)";
+  if (local === "base" && colon >= 0) return "`" + name + "` (it moves every link of the drawing to another address; remove it)";
+  if (local === "srcset") return "`" + name + "` (it loads another file)";
   if (local === "href" || local === "src") {
     const v = value.trim();
+    if (/^#\s*xpointer/i.test(v)) return "`" + name + "` by xpointer (name the element by its id: `#id`)";
     if (v.charAt(0) !== "#") return "`" + name + "` to " + (/^data:/i.test(v) ? "a data: URI" : v.length > 40 ? "'" + v.slice(0, 40) + "…'" : "'" + v + "'") + ", outside the drawing (only `#id` of an element in it)";
   }
   return cssProblem(value) || linkProblem(value);
@@ -86,7 +103,9 @@ const NAME = /^[A-Za-z_][\w:.-]*/;
  * comments and white space, one `<svg>` element, comments and white space. Element names match exactly (XML is case
  * sensitive), every attribute is quoted and given once, no raw `<` is in a value; anything the tokenizer cannot read
  * as XML is refused, never guessed. Each comment, tag and value is scanned once (no backtracking pattern over the
- * document). A `<style>` element's text is checked whole, its text and CDATA sections joined.
+ * document). A `<style>` element holds text only, checked whole, its text and CDATA sections joined; what a comment in
+ * it says is checked too (old exports wrap their CSS in one, and a reader may take it as CSS). What the elements draw with
+ * their references followed is checked last (svg-expand.ts).
  */
 function parseSvg(svg: unknown): { problem: string } | { root: Record<string, string> } {
   const bad = (problem: string): { problem: string } => ({ problem });
@@ -104,7 +123,9 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
   const open: string[] = []; // the open elements, by name as written (the root first)
   const root: Record<string, string> = Object.create(null) as Record<string, string>;
   let sawRoot = false;
-  let elements = 0;
+  const els: SvgElement[] = [];
+  const parents: number[] = []; // the open elements, by index in `els`
+  const sheets: string[] = []; // each <style>'s text
   let style: string | null = null; // a <style> element's text so far, while inside one
   let textFrom = i;
   for (;;) {
@@ -112,11 +133,20 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
     const text = s.slice(textFrom, lt < 0 ? s.length : lt);
     if (!open.length) {
       for (let k = 0; k < text.length; k++) if (!isSpace(text.charAt(k))) return bad(sawRoot ? "holds text after the root `</svg>`" : "does not start with an `<svg>` element (optionally after `<?xml …?>` and comments)");
-    } else if (style !== null) style += decodeEntities(text);
+    } else if (style !== null) {
+      const p = entityProblem(text);
+      if (p !== null) return bad("holds " + p + " in a `<style>`");
+      style += decodeEntities(text);
+    }
     if (lt < 0) break;
     if (s.startsWith("<!--", lt)) {
       const end = s.indexOf("-->", lt + 4);
       if (end < 0) return bad("has a comment that is never closed");
+      if (style !== null) {
+        const hidden = s.slice(lt + 4, end);
+        const c = cssProblem(hidden) || linkProblem(hidden);
+        if (c !== null) return bad("holds " + c + " in a comment inside `<style>` (remove the comment)");
+      }
       i = textFrom = end + 3;
       continue;
     }
@@ -135,10 +165,12 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
       if (end < 0) return bad("has a closing tag that is never closed");
       const name = s.slice(lt + 2, end).trim();
       const top = open.pop();
+      parents.pop();
       if (top !== name) return bad("has `</" + name + ">` where " + (top === undefined ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)");
-      if (style !== null && /(^|:)style$/i.test(name)) {
+      if (style !== null) { // (a <style> holds no element, so this closes it)
         const c = cssProblem(style) || linkProblem(style);
         if (c !== null) return bad("holds " + c);
+        sheets.push(style);
         style = null;
       }
       i = textFrom = end + 1;
@@ -149,12 +181,16 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
     const name = nm[0];
     if (sawRoot && !open.length) return bad("holds content after the root `</svg>`");
     if (!sawRoot && name !== "svg") return bad("does not start with an `<svg>` element (optionally after `<?xml …?>` and comments)");
+    if (style !== null) return bad("holds `<" + name + ">` inside a `<style>` (a style holds CSS text only: move the element out, or write a `<` of the CSS as `&lt;`)");
     const colon = name.lastIndexOf(":");
     const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
-    if (++elements > MAX_SVG_ELEMENTS) return bad("has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)");
+    if (els.length >= MAX_SVG_ELEMENTS) return bad("has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)");
     const why = Object.prototype.hasOwnProperty.call(REFUSED_ELEMENTS, local) ? REFUSED_ELEMENTS[local] : undefined;
     if (why !== undefined) return bad("holds `<" + name + ">`: " + why);
     // Its attributes, one by one, to the end of the tag.
+    const attrs: Array<[string, string]> = [];
+    const parent = parents[parents.length - 1];
+    els.push({ name, parent: parent === undefined ? -1 : parent, attrs });
     const seen: Record<string, true> = Object.create(null) as Record<string, true>;
     let j = lt + 1 + name.length;
     let closed = false;
@@ -183,7 +219,8 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
       if (seen[attr]) return bad("gives `" + attr + "` twice on `<" + name + ">`");
       seen[attr] = true;
       const value = decodeEntities(raw);
-      const p = attrProblem(attr, value);
+      attrs.push([attr, value]);
+      const p = entityProblem(raw) || attrProblem(attr, value);
       if (p !== null) return bad("holds " + p + " on `<" + name + ">`");
       if (!sawRoot) Object.defineProperty(root, attr, { value, enumerable: true, writable: true, configurable: true });
       j = endQ + 1;
@@ -192,19 +229,23 @@ function parseSvg(svg: unknown): { problem: string } | { root: Record<string, st
     sawRoot = true;
     if (!selfClosed) {
       open.push(name);
+      parents.push(els.length - 1);
       if (local === "style") style = "";
     }
     i = textFrom = j;
   }
   if (!sawRoot) return bad("does not start with an `<svg>` element (optionally after `<?xml …?>` and comments)");
   if (open.length) return bad("has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)");
+  const expanded = expansionProblem(els, sheets, MAX_SVG_ELEMENTS);
+  if (expanded !== null) return bad(expanded);
   return { root };
 }
 
 /**
  * What is wrong with SVG markup, or null when it may be drawn (parseSvg: one well-formed `<svg>` document; no script,
  * event handler, foreign content, picture, animation, DOCTYPE or entity, other processing instruction, link or `url()`
- * outside the drawing, CSS import, escape or expression; within MAX_SVG_CHARS and MAX_SVG_ELEMENTS).
+ * outside the drawing, CSS import, escape or expression, element in a `<style>` or reference cycle; within MAX_SVG_CHARS
+ * and MAX_SVG_ELEMENTS, as written and with every `<use>` expanded).
  */
 export function svgProblem(svg: unknown): string | null {
   const r = parseSvg(svg);
