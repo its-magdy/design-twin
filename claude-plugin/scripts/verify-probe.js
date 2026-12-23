@@ -680,7 +680,10 @@ function measureElements(input) {
         case "placeholderColor":
           if (!item.isPlaceholder) put(k, null, "not an input placeholder");
           else if (!el.hasAttribute("placeholder")) put(k, null, `the matched <${tag}> has no placeholder attribute`);
-          else put(k, rgba(getComputedStyle(el, "::placeholder").getPropertyValue("color")), "no computed ::placeholder colour");
+          else if (tag === "input" && !/^(text|search|url|tel|email|password|number)$/.test(el.type ?? "text")) {
+            res.placeholderSource = "none";
+            put(k, null, `an <input type="${el.type ?? ""}"> never shows its placeholder: the hint on screen is the browser's own text or another element's`);
+          } else put(k, rgba(getComputedStyle(el, "::placeholder").getPropertyValue("color")), "no computed ::placeholder colour");
           break;
         case "placeholderText":
           if (!item.isPlaceholder) put(k, null, "not an input placeholder");
@@ -1890,6 +1893,7 @@ function shapeNode(spec, match, raw, keys) {
     ...raw.textFrom !== void 0 ? { textFrom: raw.textFrom } : {},
     ...raw.textFromMixed ? { textFromMixed: true } : {},
     ...raw.fillSource !== void 0 ? { fillSource: raw.fillSource } : {},
+    ...raw.placeholderSource !== void 0 ? { placeholderSource: raw.placeholderSource } : {},
     styles,
     ...Object.keys(unmeasured).length ? { unmeasured } : {},
     ...match.matchedBy === "position" ? { note: "matched by position (\xB12px) \u2014 low confidence; tag it with data-dt-node" } : match.matchedBy === "tag-alias" ? { note: `matched by another screen's id for this node (${match.selector}) \u2014 tag it with data-dt-node="${spec.nodeId}" to make it certain` } : {}

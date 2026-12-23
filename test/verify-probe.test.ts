@@ -185,6 +185,16 @@ block("null is not measured", () => {
     const rr = compare(pe, measured([probeNode("5:2", { placeholderText: null, placeholderColor: "rgb(160, 160, 160)", tag: "input" })]));
     return !rr.deltas.some((d) => d.field === "placeholder text") && rr.fieldsNotMeasured.some((f) => f.field === "placeholder text");
   });
+  t("placeholderColor: null on a control that never shows one (a date input) is unverifiable, not a delta and not a gap; its text is still compared", () => {
+    const pe = buildExpectation([{ doc: screenExport([{ type: "FRAME", id: "5:1", name: "Start", box: { x: 0, y: 0, w: 400, h: 60 },
+      children: [text("5:2", "Placeholder", "Select date", { ...FONT, color: "#767680" })] }], { screen: "Start" }), label: "Start" }]);
+    const why = 'an <input type="date"> never shows its placeholder';
+    const run = (extra: Parameters<typeof probeNode>[2]) => compare(pe, measured([probeNode("5:2", { placeholderText: "Select dat", placeholderColor: null, tag: "input" }, extra)]));
+    const on = (r: ReturnType<typeof run>, k: "deltas" | "fieldsNotMeasured") => r[k].some((x) => x.field === "placeholder colour");
+    const date = run({ placeholderSource: "none", unmeasured: { placeholderColor: why } }), other = run({ unmeasured: { placeholderColor: "no placeholder attribute" } });
+    return !on(date, "deltas") && !on(date, "fieldsNotMeasured") && date.unverifiable.some((u) => u.field === "placeholder colour" && u.why.startsWith(why) && /by eye/.test(u.why))
+      && date.probe.unknownKeys.length === 0 && date.deltas.some((d) => d.field === "placeholder text") && on(other, "fieldsNotMeasured");
+  });
 });
 
 // ---- measured.notMeasured[].why replaces the generic reason

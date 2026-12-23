@@ -420,6 +420,7 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
     ...(raw.textFrom !== undefined ? { textFrom: raw.textFrom } : {}),
     ...(raw.textFromMixed ? { textFromMixed: true } : {}),
     ...(raw.fillSource !== undefined ? { fillSource: raw.fillSource } : {}),
+    ...(raw.placeholderSource !== undefined ? { placeholderSource: raw.placeholderSource } : {}),
     styles,
     ...(Object.keys(unmeasured).length ? { unmeasured } : {}),
     ...(match.matchedBy === "position" ? { note: "matched by position (±2px) — low confidence; tag it with data-dt-node" }

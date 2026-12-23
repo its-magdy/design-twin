@@ -42,7 +42,7 @@ import type { CompareKind, Expectation, Property, PropertyShape, Rule } from "./
 // Two sets: a measured node's OWN keys (beside `styles`) and the keys INSIDE `styles` — a `styles.states`
 // block is a misplaced key (unknown, with a hint), never read; the flat form (no `styles`) carries both on the node.
 const KNOWN_NODE_KEYS = new Set([
-  "nodeId", "styles", "states", "matchedBy", "note", "notes", "selector", "selectorCount", "unmeasured", "textFrom", "textFromMixed", "fillSource",
+  "nodeId", "styles", "states", "matchedBy", "note", "notes", "selector", "selectorCount", "unmeasured", "textFrom", "textFromMixed", "fillSource", "placeholderSource",
 ]);
 const KNOWN_STYLE_KEYS = new Set([
   // every key a probe is told to send (verify-shared.ts STYLE_KEYS), and the optional ones it may add:
@@ -1035,6 +1035,12 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
     if (p.pixels && (PIXEL_TAGS.has(n.tagLc) || n.m.fillSource === "img")) {
       cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: s.label, expected: want,
         why: `drawn by an <${PIXEL_TAGS.has(n.tagLc) ? n.tagLc : "img"}>: its paint is pixels, not a CSS property — the SVG's own fill cannot be read from the element's computed style` });
+      continue;
+    }
+    // A control that never shows a ::placeholder (an <input type="date">): the colour of the hint on screen is not readable here.
+    if (p.key === "placeholderColor" && n.m.placeholderSource === "none") {
+      cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: s.label, expected: want,
+        why: `${n.m.unmeasured?.placeholderColor ?? "this control never shows its placeholder"} — check the hint's colour by eye` });
       continue;
     }
     const a: At = { cx, n, p, s, r: readShape(n, s) };

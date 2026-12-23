@@ -22,6 +22,8 @@ list of merged PRs.
     listed as unverifiable, to check by eye, instead of a wrong icon.
 - The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
   pointing down). It is listed as unverifiable, to check by eye.
+- The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
+  that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
 
 ## [0.3.1] - 2026-12-22
 

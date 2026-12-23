@@ -5534,7 +5534,8 @@ var KNOWN_NODE_KEYS = /* @__PURE__ */ new Set([
   "unmeasured",
   "textFrom",
   "textFromMixed",
-  "fillSource"
+  "fillSource",
+  "placeholderSource"
 ]);
 var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   // every key a probe is told to send (verify-shared.ts STYLE_KEYS), and the optional ones it may add:
@@ -6465,6 +6466,16 @@ function checkProperties(cx, n) {
         field: s.label,
         expected: want,
         why: `drawn by an <${PIXEL_TAGS.has(n.tagLc) ? n.tagLc : "img"}>: its paint is pixels, not a CSS property \u2014 the SVG's own fill cannot be read from the element's computed style`
+      });
+      continue;
+    }
+    if (p.key === "placeholderColor" && n.m.placeholderSource === "none") {
+      cx.unverifiable.push({
+        nodeId: n.spec.nodeId,
+        name: n.spec.name,
+        field: s.label,
+        expected: want,
+        why: `${n.m.unmeasured?.placeholderColor ?? "this control never shows its placeholder"} \u2014 check the hint's colour by eye`
       });
       continue;
     }
