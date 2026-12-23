@@ -188,7 +188,7 @@ function selectorsOf(prelude: string): Selector[] {
   const exact = list.every((s) => s.length < 1000 && EXACT.test(s)); // (one that cannot be read drops the whole rule)
   for (const sel of list) {
     // `<!--` and `-->` are nothing in a sheet. Compound, combinator, compound, …
-    const parts = sel.replace(/<!--|-->/g, " ").trim().split(/([ >+~]+)/);
+    const parts = sel.split("<!--").join(" ").split("-->").join(" ").trim().split(/([ >+~]+)/);
     const names = namesIn(parts[parts.length - 1] || "");
     const above: string[][] = [];
     for (let k = 0; k + 2 < parts.length; k += 2) {

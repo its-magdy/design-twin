@@ -1656,7 +1656,7 @@
     const list = prelude.split(",").map((s) => s.replace(/^[ \t\r\n\f]+/, "").split(CSS_SPACE).filter((p) => p !== "").join(" "));
     const exact = list.every((s) => s.length < 1e3 && EXACT.test(s));
     for (const sel of list) {
-      const parts = sel.replace(/<!--|-->/g, " ").trim().split(/([ >+~]+)/);
+      const parts = sel.split("<!--").join(" ").split("-->").join(" ").trim().split(/([ >+~]+)/);
       const names = namesIn(parts[parts.length - 1] || "");
       const above = [];
       for (let k = 0; k + 2 < parts.length; k += 2) {
