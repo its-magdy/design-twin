@@ -208,7 +208,9 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
   // never "could not undo", never said to stay — unless it changed something outside its nodes that is still there (a
   // section it grew): then it went, and what it left is said with it (goneSentence).
   const notBack = left.filter((c) => restored.indexOf(c) < 0 && asBefore(c));
-  const gone = left.filter((c) => wentWithNode(c) || (notBack.indexOf(c) >= 0 && leftBehind(c) !== null));
+  // A change on a layer the batch made itself, put back before the layer was taken back, went back: nobody deleted it.
+  const own = (c: Change): boolean => restored.indexOf(c) >= 0 && c.on !== undefined && ours.has(c.on.id);
+  const gone = left.filter((c) => (wentWithNode(c) && !own(c)) || (notBack.indexOf(c) >= 0 && leftBehind(c) !== null));
   const back = notBack.filter((c) => gone.indexOf(c) < 0);
   restored.push(...back);
   const settled = new Set([...gone, ...back]);

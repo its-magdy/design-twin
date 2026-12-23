@@ -849,7 +849,7 @@ export const cases: Case[] = [{
     ok(`[GUARD] ${JSON.stringify(steps)} said, ${JSON.stringify(real)} steps ended by Figma`, steps[0] === real[0] && steps[1] === real[1] && (steps[1] ?? 0) > (steps[0] ?? 0));
   },
 }, {
-  name: "Apply: a component re-sent with a new layer, rows holding its instances dropped: run once more, never refused (#285)",
+  name: "Apply: a component re-sent with a new layer, rows holding its instances dropped: lands, never refused (#285)",
   async run() {
     for (const edit of [false, true]) {
       const w = await reviewed();
@@ -868,12 +868,82 @@ export const cases: Case[] = [{
       const y = named(w, "Y");
       const { reply, card } = await carded(w, [comp([{ text: "New", name: "New", styles: { text: "Body" } }]), list(1), { op: "patch", nodeId: String(y.id), set: { text: "Z" } }]);
       let runs = 0;
-      w.hooks.onStyle = async () => { if (++runs === 2 && edit) y.characters = "Mine"; };
+      w.hooks.onStyle = async () => { if (++runs === 1 && edit) y.characters = "Mine"; };
       await press(w, card, "apply");
       w.hooks.onStyle = undefined;
-      if (edit) { ok(`[GUARD] …words typed elsewhere in that run are kept (${String(y.characters)})`, y.characters === "Mine" && stateOf(w)?.state === "waiting"); await press(w, card, "reject"); await reply; continue; }
+      if (edit) { ok(`[GUARD] …words typed elsewhere meanwhile are kept (${String(y.characters)})`, y.characters === "Mine" && stateOf(w)?.state === "waiting"); await press(w, card, "reject"); await reply; continue; }
       const r = await reply;
-      ok(`[GUARD] it lands at one press, in ${runs} runs (${kids(named(w, "K")).map((n) => n.name).join()}; ${String(r.error)})`, r.ok && runs === 2 && kids(named(w, "K")).length === 1 && y.characters === "Z" && kids(main).length === 2);
+      ok(`[GUARD] it lands at one press, in ${runs} run (${kids(named(w, "K")).map((n) => n.name).join()}; ${String(r.error)})`, r.ok && runs === 1 && kids(named(w, "K")).length === 1 && y.characters === "Z" && kids(main).length === 2);
     }
+  },
+}, {
+  name: "Apply: instances follow a main the batch restyles, however many texts it has; what the designer set on one is seen (#285)",
+  async run() {
+    /** A screen holding an instance of `main`: its layers mirror the main's, by ids of their own, new ones each time the main's are. */
+    const mirror = (inst: FakeNode, main: FakeNode | undefined): void => {
+      inst.type = "INSTANCE";
+      const own = new Map<string, FakeNode>();
+      const of = (c: FakeNode): FakeNode => {
+        const id = "I" + String(inst.id) + ";" + String(c.id);
+        let m = own.get(id);
+        if (!m) { const made: FakeNode = { id, type: "RECTANGLE", removed: false, visible: true, parent: inst }; for (const k of ["name", "fills", "textStyleId", "characters", "opacity"]) Object.defineProperty(made, k, { configurable: true, enumerable: true, get: () => c[k] }); own.set(id, made); m = made; }
+        return m;
+      };
+      Object.defineProperty(inst, "children", { configurable: true, enumerable: true, get: () => kids(main).map(of) });
+    };
+    const texts = Array.from({ length: 25 }, (_, i) => ({ text: "T" + i, name: "T" + i, handle: "t" + i }));
+    for (const edit of ["none", "override"] as const) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Pill", children: texts } }, { op: "createTree", tree: { name: "Old", children: [{ name: "Inst" }] } }]);
+      const h = seed.applied[0]?.handles ?? {};
+      const inst = named(w, "Inst");
+      mirror(inst, w.alive().find((n) => n.type === "COMPONENT" && n.name === "Pill"));
+      inst.overrides = [];
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card, from } = await carded(w, [...texts.map((x): WriteOp => ({ op: "patch", nodeId: String(h[x.handle]), set: { styles: { text: "Body" } } })), { op: "delete", nodeId: String(seed.applied[1]?.id) }]);
+      let runs = 0;
+      w.hooks.onStyle = async () => {
+        if (++runs !== 1 || edit === "none") return;
+        const first = kids(inst)[0];
+        if (first) { Object.defineProperty(first, "opacity", { value: 0.3, configurable: true }); inst.overrides = [{ id: String(first.id), overriddenFields: ["opacity"] }]; }
+      };
+      await press(w, card, "apply");
+      w.hooks.onStyle = undefined;
+      if (edit === "none") { const r = await reply; ok(`[GUARD] 25 texts of a main styled, a screen with its instance deleted: one run (${runs} styles set; ${String(r.error)})`, r.ok && runs === 25); continue; }
+      ok(`[GUARD] …an opacity the designer gave a layer of that instance meanwhile: not deleted, the card shown anew (${String(stateOf(w)?.note)})`, named(w, "Old").removed !== true && w.posted.slice(from).filter((m) => m.type === "review").length === 2);
+      await press(w, card, "reject");
+      await reply;
+    }
+  },
+}, {
+  name: "Apply: a new layer wired to a new property is not said deleted when its batch is put back; a layer gone unreadable is never deleted unseen (#285)",
+  async run() {
+    const w = await reviewed();
+    const comp = (extra: Spec[], props: Spec = {}): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", ...(Object.keys(props).length ? { props } : {}), children: [{ name: "A" }, ...extra] } });
+    const seed = await send(w, [comp([]), { op: "createTree", tree: { name: "S", children: [{ text: "T", name: "T", handle: "t" }, { name: "Odd", handle: "o" }] } }]);
+    const h = seed.applied[0]?.handles ?? seed.applied[1]?.handles ?? {};
+    const t = named(w, "T");
+    Object.defineProperty(named(w, "Odd"), "opacity", { configurable: true, enumerable: true, get: () => (t.characters === "Two" ? 0.5 : 1) });
+    await w.send({ type: "set-review-writes", on: true });
+    const a = await carded(w, [comp([{ text: "Go", name: "L", propRefs: { characters: "Label" } }], { Label: { type: "TEXT", default: "Go" } }), { op: "patch", nodeId: String(h.t), set: { text: "Two" } }, { op: "delete", nodeId: String(h.o) }]);
+    await press(w, a.card, "apply");
+    const ra = await a.reply;
+    ok(`[GUARD] a check trips after a new layer was wired: run again, and it lands (${String(ra.error)})`, ra.ok && t.characters === "Two");
+    const w2 = await reviewed();
+    await send(w2, [comp([])]);
+    const b = await carded(w2, [comp([{ text: "Go", name: "L", propRefs: { characters: "Label" } }], { Label: { type: "TEXT", default: "Go" } }), { op: "setFill", nodeId: "gone:1", color: "#fff" }]);
+    await press(w2, b.card, "apply");
+    const failed = await b.reply;
+    ok(`[GUARD] …and a batch put back never says that layer was deleted from the file (${String(failed.error)})`, !failed.ok && !/deleted from the file/.test(failed.error ?? ""));
+    const w3 = await reviewed();
+    const seed3 = await send(w3, [{ op: "createTree", tree: { name: "S", children: [{ text: "T", name: "T", handle: "t" }, { name: "Old", handle: "o", children: [{ text: "x", name: "In" }] }] } }]);
+    const h3 = seed3.applied[0]?.handles ?? {}, t3 = named(w3, "T"), old = named(w3, "Old"), inside = named(w3, "In");
+    const own = old.layoutMode;
+    Object.defineProperty(old, "layoutMode", { configurable: true, enumerable: true, get: () => { if (t3.characters === "Two") throw new Error("in get_layoutMode: broken"); return own; } });
+    await w3.send({ type: "set-review-writes", on: true });
+    const c = await carded(w3, [{ op: "patch", nodeId: String(h3.t), set: { text: "Two" } }, { op: "delete", nodeId: String(h3.o) }]);
+    await press(w3, c.card, "apply");
+    const rc = await c.reply;
+    ok(`[GUARD] a layer Figma cannot read once the batch runs: not deleted, the batch put back (${String(rc.error)})`, !rc.ok && old.removed !== true && inside.removed !== true && t3.characters === "T");
   },
 }];

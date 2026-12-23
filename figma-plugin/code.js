@@ -1321,14 +1321,14 @@
           say2(r + ": must be " + shape);
           return;
         }
-        const values = cells.slice(0, names.length);
-        const bad = values.findIndex((v2) => typeof v2 !== "string" || !v2.trim() || v2.trim() !== v2 || /[=,]/.test(v2));
+        const values2 = cells.slice(0, names.length);
+        const bad = values2.findIndex((v2) => typeof v2 !== "string" || !v2.trim() || v2.trim() !== v2 || /[=,]/.test(v2));
         if (bad >= 0) {
-          const v2 = values[bad];
+          const v2 = values2[bad];
           say2(r + "[" + bad + "]: " + (typeof v2 !== "string" ? "must be a string (the variant's value of '" + String(names[bad]) + "')" : !v2.trim() ? "must be a non-empty value" : v2.trim() !== v2 ? "cannot start or end with a space (Figma trims a variant's values)" : `cannot hold '=' or ',' (Figma writes a variant's name as "Size=md, State=default")`));
           return;
         }
-        const name = names.map((c, j) => c + "=" + String(values[j])).join(", ");
+        const name = names.map((c, j) => c + "=" + String(values2[j])).join(", ");
         const dup = seen.get(name);
         if (dup !== void 0) {
           say2(r + ": " + name + " is rows[" + dup + "]'s combination too; each variant needs its own");
@@ -3976,7 +3976,7 @@
         continue;
       }
       let ok = true;
-      const values = [];
+      const values2 = [];
       for (const [j, cell] of cells.entries()) {
         const cp = rp + "[" + (j + 2) + "]";
         const bad = checkSourceValue(cell);
@@ -3992,9 +3992,9 @@
           ok = false;
           continue;
         }
-        values.push(value);
+        values2.push(value);
       }
-      if (ok) summary.rows.push({ name, type, values });
+      if (ok) summary.rows.push({ name, type, values: values2 });
     }
     if (problems.length) return { problems, summary };
     const byName2 = /* @__PURE__ */ new Map();
@@ -4970,11 +4970,11 @@
         try {
           const v = localById.get(id) || await run().varName.obj(id);
           if (!v || v.variableCollectionId === coll.id) return;
-          const values = await v.valuesByModeForCollectionAsync(coll);
+          const values2 = await v.valuesByModeForCollectionAsync(coll);
           const list = extensionsOf.get(id);
-          if (list) list.push({ coll, values });
-          else extensionsOf.set(id, [{ coll, values }]);
-          for (const raw of Object.values(values)) extensionAliases.push(...aliasIds(raw));
+          if (list) list.push({ coll, values: values2 });
+          else extensionsOf.set(id, [{ coll, values: values2 }]);
+          for (const raw of Object.values(values2)) extensionAliases.push(...aliasIds(raw));
         } catch (e) {
           unreadable++;
         }
@@ -5015,21 +5015,21 @@
       };
       const entries = await Promise.all(Object.entries(raws).map(async ([modeId, raw]) => ({ modeId, raw, value: await resolveModeValue(raw, v.resolvedType) })));
       const overridden = e.variableOverrides && e.variableOverrides[v.id] || {};
-      const values = {};
+      const values2 = {};
       for (const { modeId, raw, value } of entries) {
         reportBrokenAliases(v, aliasIds(raw));
-        values[nameOf2(modeId)] = value;
+        values2[nameOf2(modeId)] = value;
       }
-      return { collection: coll.name, ...ifDefined("collectionKey", coll.key || void 0), values, overrides: Object.keys(overridden).filter((m) => m in raws).map(nameOf2) };
+      return { collection: coll.name, ...ifDefined("collectionKey", coll.key || void 0), values: values2, overrides: Object.keys(overridden).filter((m) => m in raws).map(nameOf2) };
     };
     for (const v of localVars.concat(remoteVars)) {
-      const values = {};
+      const values2 = {};
       let hasAlias = false;
       const modes = await Promise.all(Object.entries(v.valuesByMode).map(async ([modeId, raw]) => ({ modeId, raw, value: await resolveModeValue(raw, v.resolvedType) })));
       for (const { modeId, raw, value } of modes) {
         if (isVariableAlias(raw) || toComposed(raw)) hasAlias = true;
         reportBrokenAliases(v, isVariableAlias(raw) ? [raw.id] : aliasIds(raw));
-        values[modeName2[modeId] || modeId] = value;
+        values2[modeName2[modeId] || modeId] = value;
       }
       const coll = collOf(v.variableCollectionId);
       const collKey = coll ? coll.key : void 0;
@@ -5042,7 +5042,7 @@
         // ALL_SCOPES is Figma's default catch-all (it pollutes every picker — see the hygiene flag below),
         // so it does NOT count as a meaningful scope; otherwise almost every variable would read semantic.
         tier: hasAlias ? "semantic" : v.scopes && v.scopes.some((s) => s !== "ALL_SCOPES") ? "semantic" : "primitive",
-        values
+        values: values2
       };
       if (v.scopes && v.scopes.length) rec.scopes = v.scopes;
       putNonEmpty(rec, "codeSyntax", v.codeSyntax);
@@ -7354,8 +7354,8 @@
             const node = await serializeVariant(v);
             const o = { id: v.id, name: v.name };
             if (v.key) o.key = v.key;
-            const values = variantValues(v);
-            if (values) o.values = values;
+            const values2 = variantValues(v);
+            if (values2) o.values = values2;
             if (node) o.node = node;
             out.push(o);
           } catch (e) {
@@ -10667,7 +10667,8 @@
       }
     }
     const notBack = left.filter((c) => restored.indexOf(c) < 0 && asBefore(c));
-    const gone = left.filter((c) => wentWithNode(c) || notBack.indexOf(c) >= 0 && leftBehind(c) !== null);
+    const own4 = (c) => restored.indexOf(c) >= 0 && c.on !== void 0 && ours.has(c.on.id);
+    const gone = left.filter((c) => wentWithNode(c) && !own4(c) || notBack.indexOf(c) >= 0 && leftBehind(c) !== null);
     const back = notBack.filter((c) => gone.indexOf(c) < 0);
     restored.push(...back);
     const settled = /* @__PURE__ */ new Set([...gone, ...back]);
@@ -10719,10 +10720,11 @@
       this.fields = fields2;
     }
   };
+  var UNREADABLE = "?";
   function nameOf(e, field2, now) {
-    if (e.value[field2] !== void 0 || !e.ids) return e.key + "\n" + field2;
-    let id = field2.replace(/^order /, "");
-    for (let n = 0; n < 100 && e.value[id] === void 0; n++) {
+    if (e.card.has(field2) || !e.ids) return e.key + "\n" + field2;
+    let id = field2.replace(/^(order|props) /, "");
+    for (let n = 0; n < 100 && !e.card.has(id); n++) {
       const parent = /^\["([^"]*)"/.exec(now[id] || "");
       if (!parent || parent[1] === void 0) return e.key + "\n+";
       id = parent[1];
@@ -10736,7 +10738,7 @@
   var on0 = /* @__PURE__ */ new Map();
   function guardWith(entries, unchecked = /* @__PURE__ */ new Set()) {
     loose = unchecked;
-    held = entries ? [...entries].map((e) => ({ ...e })) : null;
+    held = entries ? [...entries].map((e) => ({ ...e, card: new Set(Object.keys(e.value)) })) : null;
     current3 = -1;
     near2 = null;
     on0 = /* @__PURE__ */ new Map();
@@ -10799,6 +10801,7 @@
   function differs(e, moved = []) {
     if (e.gone()) return [];
     const now = e.now();
+    if (now[UNREADABLE] !== void 0) return e.card.has(UNREADABLE) ? [] : [UNREADABLE];
     const all = Object.keys(now).concat(Object.keys(e.value).filter((k) => now[k] === void 0));
     return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === void 0 && moved.indexOf("+") >= 0) && !(loose.size && loose.has(nameOf(e, k, now))));
   }
@@ -10814,7 +10817,9 @@
     throw new ShownChanged(bad.who + " changed while the write was being applied", fields2);
   }
   var expectNow = (e) => {
-    if (!e.gone()) e.value = e.now();
+    if (e.gone()) return;
+    const now = e.now();
+    if (now[UNREADABLE] === void 0) e.value = now;
   };
   function startOp(op, checked = false) {
     current3 = op;
@@ -14748,9 +14753,9 @@
       modes.push({ modeId: only.modeId, name: only.name, value: op.value });
       return { modes };
     }
-    const values = op.values || {};
-    for (const name of Object.keys(values)) {
-      const value = values[name];
+    const values2 = op.values || {};
+    for (const name of Object.keys(values2)) {
+      const value = values2[name];
       if (value === void 0) continue;
       const m = matchByName(name, coll.modes, (x) => x.name, (x) => [x.modeId]);
       if (m.kind === "one") {
@@ -19141,7 +19146,7 @@
   var ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 };
   var REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "documentationLinks"];
   var grouped = (n) => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
-  function place2(x, root) {
+  function place2(x, root, sized = true) {
     if (grouped(x)) return "group";
     const top = x === root;
     const out = [];
@@ -19162,7 +19167,7 @@
       const follows = by === "STRETCH" || by === "SCALE";
       if (follows || getF6(x, sizing2) === "FILL" || getF6(x, sizing2) === "HUG") resized = true;
       if (!top && !flows) out.push(by === "MAX" ? ["end", near6(all - v)] : by === "CENTER" ? ["mid", near6(v - all / 2)] : by === "STRETCH" ? [near6(v), near6(all - v - own4)] : by === "SCALE" && all ? [Math.round(v / all * 1e4), Math.round(own4 / all * 1e4)] : near6(v));
-      if (!follows) {
+      if (!follows && sized) {
         const w = watch(x);
         addSize(w, x);
         const a = w.was(size2);
@@ -19176,13 +19181,61 @@
     }
     return out;
   }
+  function ownLayers(n, out = [], within4 = false) {
+    const slot = n.type === "SLOT";
+    if (!within4 || slot) out.push(n);
+    if ("children" in n) for (const c of n.children) ownLayers(c, out, within4 && !slot || n.type === "INSTANCE");
+    return out;
+  }
+  function instance(x, root) {
+    let changed = [];
+    try {
+      changed = x.overrides || [];
+    } catch {
+    }
+    const below2 = /* @__PURE__ */ new Map();
+    if (changed.length) for (const c of nodesBelow(x)) below2.set(c.id, c);
+    const said2 = [];
+    let sized = false;
+    for (const o of changed) {
+      const at3 = below2.get(o.id);
+      if (o.id === x.id && o.overriddenFields.some((f) => f === "width" || f === "height")) sized = true;
+      said2.push([o.id, o.overriddenFields.slice().sort().map((f) => {
+        if (!at3) return [f];
+        if (f === "styledTextSegments" || f === "text" || f === "characters") return [f, at3.type === "TEXT" ? [at3.characters, runsMean(readText(at3), "font"), runsMean(readText(at3), "fills")] : null];
+        let v;
+        try {
+          v = getF6(at3, f);
+        } catch {
+          v = null;
+        }
+        return [f, f === "componentProperties" ? values(v) : f === "x" || f === "y" || f === "width" || f === "height" || f === "relativeTransform" ? null : meaning(v)];
+      })]);
+    }
+    return [place2(x, root, sized), said2.sort((a, b) => canonical3(a) < canonical3(b) ? -1 : 1), ["name", "visible", "opacity", "blendMode", "rotation", "locked", "constraints", "layoutPositioning", "layoutGrow", "layoutAlign", "layoutSizingHorizontal", "layoutSizingVertical"].map((k) => meaning(getF6(x, k)))];
+  }
+  var values = (p) => isObj15(p) ? Object.keys(p).map((k) => {
+    const v = p[k];
+    return [k, isObj15(v) ? v.value : null];
+  }) : null;
   function whole2(n) {
     const all = {};
-    for (const x of nodesBelow(n)) {
+    for (const x of ownLayers(n)) {
       const out = [x.parent && x !== n ? x.parent.id : null];
       all[x.id] = out;
-      if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
       if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
+      if (x.type === "INSTANCE") {
+        out.push(instance(x, n));
+        let p;
+        try {
+          p = x.componentProperties;
+        } catch {
+          p = null;
+        }
+        all["props " + x.id] = values(p);
+        continue;
+      }
+      if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
       out.push(under2(x, ALL), place2(x, n), getF6(x, "layoutSizingHorizontal"), getF6(x, "layoutSizingVertical"));
       for (const k of REST) {
         let v;
@@ -19192,18 +19245,6 @@
           v = null;
         }
         if (v !== void 0) out.push(k, meaning(v));
-      }
-      if (x.type === "INSTANCE") {
-        let p;
-        try {
-          p = x.componentProperties;
-        } catch {
-          p = null;
-        }
-        out.push(p && Object.keys(p).map((k) => {
-          const v = p[k];
-          return [k, v ? v.value : null];
-        }));
       }
     }
     return all;
@@ -19217,7 +19258,7 @@
         try {
           v = value();
         } catch {
-          v = {};
+          v = { [UNREADABLE]: true };
         }
         const r = {};
         for (const k of Object.keys(v)) r[k] = canonical3(v[k]);
@@ -20219,14 +20260,16 @@
         guardWith(null);
       }
       if (!("own" in r)) return r;
+      const known = loose2.size;
       for (const f of r.own) loose2.add(f);
+      if (loose2.size === known) round2 = MAX_ROUNDS;
       out.undoBefore = (out.undoBefore || 0) + r.steps;
       out.prior = landedOf(out);
       out.landed = { imported: 0, images: 0 };
       out.changes = [];
     }
   }
-  var MAX_ROUNDS = 20;
+  var MAX_ROUNDS = 50;
   async function batchWrites(list, images, mode, out, expect, approved) {
     const applied = [];
     const waiting = mode === "submit" && list.length ? waitingTicket() : null;
@@ -20343,18 +20386,18 @@
     };
     const staleCard = async (skip) => {
       if (!expect.values) return null;
-      const values = await fileValues(list, targets);
-      const changed = changedSince(expect.values, values, skip);
-      if (!changed && !skip) guardWith(values.values(), expect.loose);
-      return changed ? { changed, values, view: (await readCard()).view } : null;
+      const values2 = await fileValues(list, targets);
+      const changed = changedSince(expect.values, values2, skip);
+      if (!changed && !skip) guardWith(values2.values(), expect.loose);
+      return changed ? { changed, values: values2, view: (await readCard()).view } : null;
     };
     if (mode === "submit" && list.length) {
-      const [values, { view: view2, wait }] = await Promise.all([fileValues(list, targets), readCard()]);
+      const [values2, { view: view2, wait }] = await Promise.all([fileValues(list, targets), readCard()]);
       if (wait) {
         if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
         const shown4 = /* @__PURE__ */ new Map();
         for (const [i, t] of rules.targets) shown4.set(i, { token: t.match.token, ...t.selection ? { selection: t.selection } : {} });
-        let from = { rules: shown4, values };
+        let from = { rules: shown4, values: values2 };
         const anew = (r) => {
           from = { rules: shown4, values: r.stale.values };
           return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed };
@@ -20410,7 +20453,7 @@
         const again = await staleCard();
         guardWith(null);
         if (again) return { stale: { ...again, notes: failed } };
-        if (!failed.length && !gone2.length && e.fields.length && !expect.last) return { own: e.fields, steps: propertyCalls() + changes.filter((c) => c.kind === "added property" || c.kind === "edited property").length };
+        if (!failed.length && !gone2.length && e.fields.length && !e.fields.some((f) => f.endsWith("\n" + UNREADABLE)) && !expect.last) return { own: e.fields, steps: propertyCalls() + changes.filter((c) => c.kind === "added property" || c.kind === "edited property").length };
       }
       const kept = !revoked && off && stays.length ? "; 'Allow edits' was turned off before the batch could put back its " + countChanges(stays) + ", so they stay applied" : "";
       const r = {

@@ -14,7 +14,7 @@ import { mainComponentOf } from "./sources";
 import { comparableStyle } from "./creates";
 import { readText } from "./patch";
 import { runsMean } from "./text-merge";
-import type { Guarded, Reading } from "./card-guard";
+import { UNREADABLE, type Guarded, type Reading } from "./card-guard";
 import { nodesBelow } from "./structure";
 import { removalsOf } from "./keyed";
 import { inDocument, nodeById } from "./node-lookup";
@@ -99,8 +99,8 @@ const grouped = (n: BaseNode): n is GroupNode | BooleanOperationNode | Transform
 /** Where `x` is, and its size and outline, as far as they are its own. Figma moves and resizes layers when something around
  *  them changes, which is no edit of theirs: in an auto-layout flow the layout gives the place; outside one, a layer
  *  constrained to the right, the centre or both sides follows its frame's size, so it is read against that. A group has no
- *  place or size but its layers'. `root`: the layer that goes itself, whose place is the layout's around it. */
-function place(x: SceneNode, root: BaseNode): unknown {
+ *  place or size but its layers'. `sized`: its size is its own (an instance's is its main's until it is resized). `root`: the layer that goes itself, whose place is the layout's around it. */
+function place(x: SceneNode, root: BaseNode, sized = true): unknown {
   if (grouped(x)) return "group";
   const top = x === root;
   const out: unknown[] = [];
@@ -121,33 +121,66 @@ function place(x: SceneNode, root: BaseNode): unknown {
     if (follows || getF(x, sizing) === "FILL" || getF(x, sizing) === "HUG") resized = true;
     if (!top && !flows) out.push(by === "MAX" ? ["end", near(all - v)] : by === "CENTER" ? ["mid", near(v - all / 2)] : by === "STRETCH" ? [near(v), near(all - v - own)] : by === "SCALE" && all ? [Math.round((v / all) * 10000), Math.round((own / all) * 10000)] : near(v));
     // Its own size, unless it follows its frame's (a hugging or filling one: said by its mode).
-    if (!follows) { const w = watch(x); addSize(w, x); const a = w.was(size) as { size: number; bound: string | null; follows: boolean }; out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near(a.size)); }
+    if (!follows && sized) { const w = watch(x); addSize(w, x); const a = w.was(size) as { size: number; bound: string | null; follows: boolean }; out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near(a.size)); }
   }
   const paths = getF(x, "vectorPaths");
   if (paths !== undefined) { const drawn = canonical(meaning(paths)); out.push(resized ? drawn.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : drawn); }
   return out;
 }
 
+/** The layers of `n` read one by one: all below it, but for an instance's own. Those are its main component's and follow
+ *  it; what the designer made of them is what Figma lists as the instance's overrides. A slot in one holds layers of theirs. */
+function ownLayers(n: BaseNode, out: BaseNode[] = [], within = false): BaseNode[] {
+  const slot = n.type === "SLOT";
+  if (!within || slot) out.push(n);
+  if ("children" in n) for (const c of n.children) ownLayers(c, out, (within && !slot) || n.type === "INSTANCE");
+  return out;
+}
+/** An instance as the designer has it: its place, and each field they changed on it or on a layer of it. */
+function instance(x: InstanceNode, root: BaseNode): unknown {
+  let changed: InstanceNode["overrides"] = [];
+  try { changed = x.overrides || []; } catch { /* a broken component set: none can be told */ }
+  const below = new Map<string, BaseNode>();
+  if (changed.length) for (const c of nodesBelow(x)) below.set(c.id, c);
+  const said: unknown[] = [];
+  let sized = false;
+  for (const o of changed) {
+    const at = below.get(o.id);
+    if (o.id === x.id && o.overriddenFields.some((f) => f === "width" || f === "height")) sized = true;
+    said.push([o.id, o.overriddenFields.slice().sort().map((f) => {
+      if (!at) return [f];
+      if (f === "styledTextSegments" || f === "text" || f === "characters") return [f, at.type === "TEXT" ? [at.characters, runsMean(readText(at), "font"), runsMean(readText(at), "fills")] : null];
+      let v: unknown;
+      try { v = getF(at, f); } catch { v = null; }
+      return [f, f === "componentProperties" ? values(v) : f === "x" || f === "y" || f === "width" || f === "height" || f === "relativeTransform" ? null : meaning(v)];
+    })]);
+  }
+  return [place(x, root, sized), said.sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1)), ["name", "visible", "opacity", "blendMode", "rotation", "locked", "constraints", "layoutPositioning", "layoutGrow", "layoutAlign", "layoutSizingHorizontal", "layoutSizingVertical"].map((k) => meaning(getF(x, k)))];
+}
+/** An instance's property values, by key. */
+const values = (p: unknown): unknown => (isObj(p) ? Object.keys(p).map((k) => { const v = p[k]; return [k, isObj(v) ? v.value : null]; }) : null);
+
 /** A layer that goes, with everything below it, layer by layer: what would be lost with it. Its own place is the layout's
  *  around it. */
 function whole(n: BaseNode): Record<string, unknown> {
   const all: Record<string, unknown> = {};
-  for (const x of nodesBelow(n)) {
+  for (const x of ownLayers(n)) {
     // (Its parent first: card-guard.ts nameOf reads it.)
     const out: unknown[] = [x.parent && x !== n ? x.parent.id : null];
     all[x.id] = out;
+    if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
+    if (x.type === "INSTANCE") {
+      out.push(instance(x, n));
+      // Its own field, as a new default of its main's moves this. Figma throws on it when its component set has errors.
+      let p: unknown;
+      try { p = x.componentProperties; } catch { p = null; }
+      all["props " + x.id] = values(p);
+      continue;
+    }
     // Its own field: an op of the batch that builds in it changes this and nothing else (keyed.ts).
     if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
-    if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
     out.push(under(x, ALL), place(x, n), getF(x, "layoutSizingHorizontal"), getF(x, "layoutSizingVertical"));
     for (const k of REST) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }
-    // An instance's values and swaps (a set's own definitions are read with its variants).
-    // Figma throws on them when its component set has errors: the rest of it still counts.
-    if (x.type === "INSTANCE") {
-      let p: ComponentProperties | null;
-      try { p = x.componentProperties; } catch { p = null; }
-      out.push(p && Object.keys(p).map((k) => { const v = p[k]; return [k, v ? v.value : null]; }));
-    }
   }
   return all;
 }
@@ -159,8 +192,8 @@ const layerGone = (on: object | null): boolean => on !== null && "parent" in on 
 export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): Promise<FileValues> {
   const out = new Map<string, Entry>();
   const put = (op: number, id: string, who: string, value: () => Readonly<Record<string, unknown>>, on: object | null = null, ids?: () => ReadonlySet<string>): void => {
-    // A layer Figma cannot read by then reads as nothing: other than expected, never an error of its own.
-    const now = (): Reading => { let v: Readonly<Record<string, unknown>>; try { v = value(); } catch { v = {}; } const r: Record<string, string> = {}; for (const k of Object.keys(v)) r[k] = canonical(v[k]); return r; };
+    // A layer Figma cannot read by then is other than expected, whatever it was: never an error of its own, never let by.
+    const now = (): Reading => { let v: Readonly<Record<string, unknown>>; try { v = value(); } catch { v = { [UNREADABLE]: true }; } const r: Record<string, string> = {}; for (const k of Object.keys(v)) r[k] = canonical(v[k]); return r; };
     out.set(op + ":" + id, { key: op + ":" + id, op, who, on, value: now(), now, gone: () => layerGone(on), ...(ids ? { ids } : {}) });
   };
   /** The main component a layer is in is part of what the card says: moved into one since, other layers follow it. */

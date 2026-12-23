@@ -10,7 +10,7 @@ import { takeRunWarnings } from "./text-runs";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
-import { asLeft, guardWith, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing } from "./card-guard";
+import { asLeft, guardWith, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, UNREADABLE } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
@@ -568,7 +568,9 @@ async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // Read other than expected partway, and with the batch put back the file is just what the card shows: nobody edited it,
     // Figma moved it as the batch ran (a layout, an instance, a constraint). Run again from there, those very fields no
     // longer checked partway; every other one still is, so an edit is still seen.
+    const known = loose.size;
     for (const f of r.own) loose.add(f);
+    if (loose.size === known) round = MAX_ROUNDS; // nothing new to leave out: the next run is the last
     // Each property call of that run ended an undo step, and so did each its put-back made.
     out.undoBefore = (out.undoBefore || 0) + r.steps;
     out.prior = landedOf(out);
@@ -576,8 +578,9 @@ async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode
     out.changes = [];
   }
 }
-/** The runs a batch gets before it fails as it is: each one leaves out more fields, so in practice the second is the last. */
-const MAX_ROUNDS = 20;
+/** The runs a batch gets before it fails as it is. Each leaves out what moved in the one before; what an await moves in
+ *  turn can take a few. */
+const MAX_ROUNDS = 50;
 
 /** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
 interface StaleCard { view: CardView; values: FileValues; changed: string[]; notes?: string[] }
@@ -800,7 +803,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       const again = await staleCard();
       guardWith(null);
       if (again) return { stale: { ...again, notes: failed } };
-      if (!failed.length && !gone.length && e.fields.length && !expect.last) return { own: e.fields, steps: propertyCalls() + changes.filter((c) => c.kind === "added property" || c.kind === "edited property").length };
+      if (!failed.length && !gone.length && e.fields.length && !e.fields.some((f) => f.endsWith("\n" + UNREADABLE)) && !expect.last) return { own: e.fields, steps: propertyCalls() + changes.filter((c) => c.kind === "added property" || c.kind === "edited property").length };
     }
     const kept = !revoked && off && stays.length
       ? "; 'Allow edits' was turned off before the batch could put back its " + countChanges(stays) + ", so they stay applied"
