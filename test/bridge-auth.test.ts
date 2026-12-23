@@ -14,7 +14,7 @@ import { must } from "./fixtures.ts";
 import { fakePlugin } from "./fake-plugin.ts";
 import { WsClient, type RawData } from "./ws-client.ts";
 import { createBridgeAuth, hmacSha256, nonceHex, sha256, utf8 } from "../figma-plugin/src/bridge-auth.ts";
-import { PLUGIN_AUTH_KEY_LABEL, PLUGIN_AUTH_PROTO, proofText } from "../bridge/src/plugin-frames.ts";
+import { PLUGIN_PROOF_LABEL, PLUGIN_AUTH_PROTO, proofText } from "../bridge/src/plugin-frames.ts";
 import type { PingReply } from "../bridge/src/commands.ts";
 
 const TOKEN = "handshake-test-token-0123456789";
@@ -84,7 +84,7 @@ console.log("the frames, exactly (two builds must agree on them):");
   check("auth-proof: HMAC over role, port, both nonces and the dial time, under a key of its own",
     step.kind === "send" && JSON.stringify(step.frame) === `{"type":"auth-proof","at":1700000000000,"mac":"${mac("plugin")}"}`);
   check("auth-ok: the bridge's role over the same", auth.receive(JSON.stringify({ type: "auth-ok", mac: mac("bridge") })).kind === "open");
-  check("the key label is not the daemon socket's", !PLUGIN_AUTH_KEY_LABEL.includes("daemon"));
+  check("the key label is not the daemon socket's", !PLUGIN_PROOF_LABEL.includes("daemon"));
 }
 
 console.log("the real bridge:");
@@ -95,7 +95,7 @@ console.log("the real bridge:");
   check("the right token on both sides connects, and commands run", (await bridge.request("ping", {}, { timeoutMs: 5000 })).reply.file === "Design");
   const r = client(port);
   await settled(r);
-  check("…the token is in no frame either way, nor its key", r.open && ![...r.sent, ...r.got].some((f) => f.includes(TOKEN) || f.includes(hex(hmacSha256(utf8(TOKEN), utf8(PLUGIN_AUTH_KEY_LABEL))))));
+  check("…the token is in no frame either way, nor its key", r.open && ![...r.sent, ...r.got].some((f) => f.includes(TOKEN) || f.includes(hex(hmacSha256(utf8(TOKEN), utf8(PLUGIN_PROOF_LABEL))))));
   check("…and the exchange is the four frames, then the bridge's own", [...r.sent, ...r.got].map((f) => (JSON.parse(f) as { type: string }).type).join() === "auth-hello,auth-proof,auth-challenge,auth-ok");
   await until(() => bridge.listClients().length === 2);
 
@@ -136,7 +136,7 @@ console.log("the real bridge:");
   await until(() => roles.got.length === 1);
   const ns = (JSON.parse(must(roles.got[0], "challenge")) as { ns: string }).ns;
   const now = Date.now();
-  const key = crypto.createHmac("sha256", TOKEN).update(PLUGIN_AUTH_KEY_LABEL).digest();
+  const key = crypto.createHmac("sha256", TOKEN).update(PLUGIN_PROOF_LABEL).digest();
   roles.c.send(JSON.stringify({ type: "auth-proof", at: now, mac: crypto.createHmac("sha256", key).update(proofText("bridge", port, r.auth.hello.nc, ns, now)).digest("hex") }));
   await settled(roles);
   check("a MAC of the bridge's role is no proof for the plugin", roles.code === 4401);

@@ -225,7 +225,7 @@ var DesignTwinRelay = (() => {
 
   // ../bridge/src/plugin-frames.ts
   var PLUGIN_AUTH_PROTO = "dtwin-plugin/1";
-  var PLUGIN_AUTH_KEY_LABEL = "dtwin-plugin-ws/v1";
+  var PLUGIN_PROOF_LABEL = "dtwin-plugin-ws/v1";
   var proofText = (role, port, nc, ns, at) => [role, port, nc, ns, at].join("\0");
 
   // src/bridge-auth.ts
@@ -365,7 +365,7 @@ var DesignTwinRelay = (() => {
   }
   var CLOSE_BAD_TOKEN = 4401;
   function createBridgeAuth(o) {
-    const key = hmacSha256(utf8(o.token), utf8(PLUGIN_AUTH_KEY_LABEL));
+    const key = hmacSha256(utf8(o.token), utf8(PLUGIN_PROOF_LABEL));
     const mac = (role, ns, at) => hex(hmacSha256(key, utf8(proofText(role, o.port, o.nonce, ns, at))));
     let expected = null;
     const parse = (data) => {

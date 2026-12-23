@@ -19,7 +19,7 @@ export type BridgeFrame = CommandFrame | CancelFrame;
 //   bridge -> plugin  {type:"auth-challenge", proto, ns}   ns: the same, the bridge's
 //   plugin -> bridge  {type:"auth-proof", at, mac}         mac: HMAC(k, proofText("plugin", port, nc, ns, at))
 //   bridge -> plugin  {type:"auth-ok", mac}                mac: HMAC(k, proofText("bridge", port, nc, ns, at))
-// k = HMAC-SHA256(token, PLUGIN_AUTH_KEY_LABEL): a key for this alone (daemon-auth.ts derives its own). What each part
+// k = HMAC-SHA256(token, PLUGIN_PROOF_LABEL): a key for this alone (daemon-auth.ts derives its own). What each part
 // is for:
 //   - a fresh nonce from each side in both MACs: a recorded exchange is worth nothing on the next socket;
 //   - the role: neither side's proof can be sent back to it as the other's;
@@ -32,7 +32,7 @@ export type BridgeFrame = CommandFrame | CancelFrame;
 //   - the plugin proves first: a web page may dial the bridge, and gets no MAC to test token guesses against.
 // The plugin's side is figma-plugin/src/bridge-auth.ts, the bridge's server-core.ts.
 export const PLUGIN_AUTH_PROTO = "dtwin-plugin/1";
-export const PLUGIN_AUTH_KEY_LABEL = "dtwin-plugin-ws/v1";
+export const PLUGIN_PROOF_LABEL = "dtwin-plugin-ws/v1";
 /** What each side MACs. Every field has a fixed alphabet with no NUL in it, so no two inputs share a text. */
 export const proofText = (role: "plugin" | "bridge", port: number, nc: string, ns: string, at: number): string =>
   [role, port, nc, ns, at].join("\0");

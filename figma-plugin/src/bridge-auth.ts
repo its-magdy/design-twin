@@ -11,7 +11,7 @@
 // randomness is not written out: nonceHex takes crypto.getRandomValues (present in every context) or answers null, and
 // the window then does not connect.
 import { isRecord } from "../../bridge/src/json-util.ts";
-import { PLUGIN_AUTH_KEY_LABEL, PLUGIN_AUTH_PROTO, proofText } from "../../bridge/src/plugin-frames.ts";
+import { PLUGIN_PROOF_LABEL, PLUGIN_AUTH_PROTO, proofText } from "../../bridge/src/plugin-frames.ts";
 import type { AuthHelloFrame, AuthProofFrame } from "../../bridge/src/plugin-frames.ts";
 
 const K = [
@@ -127,7 +127,7 @@ export interface BridgeAuth {
 const CLOSE_BAD_TOKEN = 4401;
 
 export function createBridgeAuth(o: BridgeAuthOptions): BridgeAuth {
-  const key = hmacSha256(utf8(o.token), utf8(PLUGIN_AUTH_KEY_LABEL));
+  const key = hmacSha256(utf8(o.token), utf8(PLUGIN_PROOF_LABEL));
   const mac = (role: "plugin" | "bridge", ns: string, at: number): string => hex(hmacSha256(key, utf8(proofText(role, o.port, o.nonce, ns, at))));
   let expected: string | null = null; // the bridge's proof, once ours has been sent
   const parse = (data: unknown): Record<string, unknown> | null => {

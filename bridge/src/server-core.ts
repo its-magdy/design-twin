@@ -17,7 +17,7 @@ import os from "node:os";
 import { EventEmitter } from "node:events";
 import * as tokenStore from "./token-store.ts";
 import { macEqual } from "./daemon-auth.ts";
-import { PLUGIN_AUTH_KEY_LABEL, PLUGIN_AUTH_PROTO, proofText } from "./plugin-frames.ts";
+import { PLUGIN_PROOF_LABEL, PLUGIN_AUTH_PROTO, proofText } from "./plugin-frames.ts";
 import { errCode, errMsg } from "./errmsg.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
 import { abortReason } from "./abort-reason.ts";
@@ -761,7 +761,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     console.error(`[bridge] a plugin connected that ${what} — an older Design Twin plugin. This still works for now, ` +
       `but ${until} refuses it: update the plugin (dtwin plugin update), then reopen it in Figma.`);
   }
-  const authKey = crypto.createHmac("sha256", token).update(PLUGIN_AUTH_KEY_LABEL).digest();
+  const proofKey = crypto.createHmac("sha256", token).update(PLUGIN_PROOF_LABEL).digest();
   // When the server below started listening, on the wall clock as it reads NOW: kept as an age on the monotonic clock,
   // so a clock set back or forward since does not make every later dial look older than the bridge.
   let boundMono = 0;
@@ -832,7 +832,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     if (sent) {
       const at = m?.type === "auth-proof" && typeof m.mac === "string" && HEX64.test(m.mac) && Number.isSafeInteger(m.at) ? m.at as number : null;
       const proof = (role: "plugin" | "bridge", when: number): string =>
-        crypto.createHmac("sha256", authKey).update(proofText(role, server?.port ?? 0, sent.nc, sent.ns, when)).digest("hex");
+        crypto.createHmac("sha256", proofKey).update(proofText(role, server?.port ?? 0, sent.nc, sent.ns, when)).digest("hex");
       if (at === null || !macEqual(m?.mac, proof("plugin", at))) {
         if (at === null) noteNotHandshake();
         else rejectBadToken("", token, true);

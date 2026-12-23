@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import crypto from "node:crypto";
-import { PLUGIN_AUTH_KEY_LABEL, PLUGIN_AUTH_PROTO, proofText, type AuthHelloFrame, type AuthProofFrame } from "../bridge/src/plugin-frames.ts";
+import { PLUGIN_PROOF_LABEL, PLUGIN_AUTH_PROTO, proofText, type AuthHelloFrame, type AuthProofFrame } from "../bridge/src/plugin-frames.ts";
 import { check, report } from "./assert.ts";
 import { must } from "./fixtures.ts";
 import { PLUGIN_REDIAL_MS } from "../bridge/src/timeouts.ts";
@@ -95,7 +95,7 @@ const rawOpen = (s: FakeSocket) => { s.readyState = 1; s.onopen?.(); };
 const challenge = (s: FakeSocket) => { rawOpen(s); say(s, { type: "auth-challenge", proto: PLUGIN_AUTH_PROTO, ns: NS }); };
 const portOf = (s: FakeSocket) => Number(must(/:(\d+)\//.exec(s.url)?.[1], "port in " + s.url));
 const bridgeMac = (s: FakeSocket, token: string, role: "plugin" | "bridge" = "bridge", port = portOf(s)) => {
-  const key = crypto.createHmac("sha256", token).update(PLUGIN_AUTH_KEY_LABEL).digest();
+  const key = crypto.createHmac("sha256", token).update(PLUGIN_PROOF_LABEL).digest();
   return crypto.createHmac("sha256", key).update(proofText(role, port, (frame(s, 0) as AuthHelloFrame).nc, NS, (frame(s, 1) as AuthProofFrame).at)).digest("hex");
 };
 const openIt = (s: FakeSocket, token = "t") => { challenge(s); say(s, { type: "auth-ok", mac: bridgeMac(s, token) }); };
