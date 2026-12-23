@@ -837,6 +837,8 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
         let nd: BaseNode | null = null, pd: BaseNode | null = null;
         try { nd = op.nodeId ? await nodeById(op.nodeId) : null; pd = op.op === "move" && op.parentId ? await nodeById(op.parentId) : null; } catch { nd = null; }
         if (!nd || nd.type === "PAGE" || nd.type === "DOCUMENT") continue;
+        // A swap of anything but a frame or a group is refused (swaps.ts): it changes nothing.
+        if (op.op === "replaceWithInstance" && nd.type !== "FRAME" && nd.type !== "GROUP") continue;
         const mains = op.op === "move" ? (pd ? movedComponents({ node: nd, parent: pd }) : []) : [componentHolding(nd.parent)].filter((c): c is ComponentNode => c !== null);
         const keep = new Set<string>();
         for (const c of mains) await instancesOf(c, warn, keep);

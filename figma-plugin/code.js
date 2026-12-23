@@ -13710,6 +13710,7 @@
             nd = null;
           }
           if (!nd || nd.type === "PAGE" || nd.type === "DOCUMENT") continue;
+          if (op.op === "replaceWithInstance" && nd.type !== "FRAME" && nd.type !== "GROUP") continue;
           const mains = op.op === "move" ? pd ? movedComponents({ node: nd, parent: pd }) : [] : [componentHolding(nd.parent)].filter((c) => c !== null);
           const keep2 = /* @__PURE__ */ new Set();
           for (const c of mains) await instancesOf(c, warn, keep2);

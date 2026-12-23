@@ -286,6 +286,8 @@ export const cases: Case[] = [{
     w.make("createComponent", "Swatch");
     const s = await both(w, [{ op: "replaceWithInstance", nodeId: frame, component: "Swatch" }]);
     ok(`[FORCED-DELETE] a swap that takes one with it: it waits (${s.text})`, FORCED.test(s.why) && s.text.includes("'Inside'") && /2 layers follow/.test(s.text) && s.dry === 2);
+    const direct = await both(w, [{ op: "replaceWithInstance", nodeId: id(await component("Direct")), component: "Swatch" }]);
+    ok(`[FORCED-DELETE] a swap of a component itself: refused, no card, and the dry run predicts none (${String(direct.r.error)})`, !direct.r.ok && !direct.up && direct.dry === undefined);
     // Two swaps: one makes an instance of the component the other takes away.
     const taken = await component("Taken");
     const one = await ownInside(w, w.n.plain), two = await ownInside(w, w.n.plain);
