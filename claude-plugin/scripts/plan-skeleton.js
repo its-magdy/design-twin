@@ -183,7 +183,7 @@ function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];
   const stacks = !parent.layout || parent.layout.mode === "absolute";
-  if (!stacks && !child.absolute) return [];
+  if (!stacks && !child.absolute) return kids.slice(0, i).filter((s) => s && s.unreadable !== void 0 && paintsSurface(s));
   return kids.slice(0, i).filter((s) => s && typeof s === "object" && paintsSurface(s) && overlaps(s.box, child.box));
 }
 function memo(fn) {
@@ -3059,8 +3059,9 @@ function merge(fresh, prev) {
   out.components = fresh.components.map((c) => {
     const p = c.nodeId ? prevComp.get(c.nodeId) : void 0;
     const row = Object.assign({}, c);
+    const fromMap = c.propsUnreadable && p?.codeUsage && p.mapModule === p.codeUsage.module;
     if (p) {
-      for (const f of FILLED_COMPONENT) if (p[f] !== void 0 && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
+      for (const f of FILLED_COMPONENT) if (!(f === "mapModule" && fromMap) && p[f] !== void 0 && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     }
     return row;
   });

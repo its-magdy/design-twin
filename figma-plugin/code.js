@@ -7946,10 +7946,11 @@
     if (!nodeId) throw new Error(NO_NODE_ID);
     const node = await findNodeById(nodeId, r.warn);
     r.useReads(autoCss(opts, node));
+    const page = readOr(() => pageOf(node), null);
     const tree = await rootTree(r, node);
     if (!tree) throw new Error("Node " + nodeId + " is hidden or not exportable.");
     if (tree.unreadable !== void 0) throw unreadableRoot([tree]);
-    return screenResult(r, tree.name, tree.name, [tree], { page: pageOf(node), nodeId });
+    return screenResult(r, tree.name, tree.name, [tree], { page, nodeId });
   }
   async function collectScreenshot(rawId, opts) {
     return withAllInstanceChildren(() => collectScreenshotOf(rawId, opts));

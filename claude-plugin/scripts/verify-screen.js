@@ -4467,7 +4467,7 @@ function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];
   const stacks = !parent.layout || parent.layout.mode === "absolute";
-  if (!stacks && !child.absolute) return [];
+  if (!stacks && !child.absolute) return kids.slice(0, i).filter((s) => s && s.unreadable !== void 0 && paintsSurface(s));
   return kids.slice(0, i).filter((s) => s && typeof s === "object" && paintsSurface(s) && overlaps(s.box, child.box));
 }
 function memo(fn) {
@@ -5249,7 +5249,7 @@ function visibleNode(bx, w, n, c) {
   if (n.id && bx.seen.has(n.id)) return;
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
-  const lost = unreadableIn([{ ...n, children: [] }]).layers[0];
+  const lost = unreadableIn([{ ...n, children: [] }]).layers[0] ?? (n.propsUnreadable && !n.component ? { why: "neither its component properties nor its component, so the state it is drawn in is unknown", cells: void 0 } : void 0);
   if (lost) {
     bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: lost.cells ? `${lost.cells} of its cells: ${lost.why}` : lost.why, ...ifDefined("frameId", w.frameId), ancestorIds });
     return;

@@ -531,7 +531,11 @@ function readCells(a, b) {
   if (!cellLost(a) && !cellLost(b)) return [a, b];
   const at = (c) => `${c.row},${c.col}`;
   const lost = new Set([a, b].flatMap((n) => (n.tableCells || []).flat().filter((c) => c.unreadable !== void 0).map(at)));
-  const keep = (n) => ({ ...n, tableCells: (n.tableCells || []).map((row) => row.filter((c) => !lost.has(at(c)))).filter((row) => row.length) });
+  const keep = (n) => {
+    const grid = [];
+    for (const c of (n.tableCells || []).flat()) if (!lost.has(at(c))) (grid[c.row] ??= [])[c.col] = c;
+    return { ...n, tableCells: grid };
+  };
   return [keep(a), keep(b)];
 }
 function nodeFields(old, neu, raw = false) {
@@ -921,7 +925,7 @@ function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];
   const stacks = !parent.layout || parent.layout.mode === "absolute";
-  if (!stacks && !child.absolute) return [];
+  if (!stacks && !child.absolute) return kids.slice(0, i).filter((s) => s && s.unreadable !== void 0 && paintsSurface(s));
   return kids.slice(0, i).filter((s) => s && typeof s === "object" && paintsSurface(s) && overlaps(s.box, child.box));
 }
 function memo(fn) {

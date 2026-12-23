@@ -18,7 +18,7 @@ import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { compare } from "../design-to-code/verify-compare.ts";
 import { flowMap } from "../design-to-code/flow-map.ts";
 import { runDriftLint } from "../design-to-code/drift-lint.ts";
-import { mapKeysOf, skeleton } from "../design-to-code/plan-skeleton.ts";
+import { mapKeysOf, merge, skeleton } from "../design-to-code/plan-skeleton.ts";
 import { variantDiff, isVariantDiffProblem } from "../design-to-code/variant-diff.ts";
 
 const WHY = "boom in fills";
@@ -58,6 +58,10 @@ console.log("\nthe audit:");
   const lowOn = (card2: NodeInput) => audit(over(card2), { platform: "web" }).findings.filter((f) => f.code === "low-contrast").length;
   check("a layer that may lie on a stub gets no contrast verdict (control: with no card under it, it does)",
     lowOn({ type: "RECTANGLE", id: "2:7", name: "Plate", unreadable: WHY }) === 0 && lowOn({ type: "RECTANGLE", id: "2:7", name: "Plate", hidden: true }) === 1);
+  const flow = (first: NodeInput) => audit(screenExport([{ type: "FRAME", id: "1:1", name: "Team", box: { x: 0, y: 0, w: 400, h: 300 }, fills: [{ type: "solid", color: "#ffffff" }], layout: { display: "flex", flexDirection: "column" }, children: [first,
+    { type: "TEXT", id: "2:8", name: "Label", text: "On the card", font: { family: "Inter", size: 14, color: "#ffffff" }, fills: [{ type: "solid", color: "#ffffff" }], box: { w: 80, h: 20 } }] }]), { platform: "web" }).findings.filter((f) => f.code === "low-contrast").length;
+  check("…also in auto layout, where a stub may have been an absolute plate (control: a plain layer before it changes nothing)",
+    flow({ type: "RECTANGLE", id: "2:7", name: "Plate", unreadable: WHY }) === 0 && flow({ type: "RECTANGLE", id: "2:7", name: "Plate", fills: [{ type: "solid", color: "#000000" }] }) === 1);
   check("a whole export has neither", !audit(whole, { platform: "web" }).findings.some((f) => /unreadable/.test(f.code)));
 }
 
@@ -87,6 +91,11 @@ console.log("\ntables and variants in a diff:");
   const lostB = table([{ row: 0, col: 0, text: "a" }, { row: 0, col: 1, unreadable: "cell" }, { row: 0, col: 2, text: "c2" }]);
   const d = diffScreens(read, lostB), fields = d.changed.flatMap((c) => c.fields);
   check("a cell that became a stub is not a removed text; the cell after it is still compared", fields.length === 1 && fields[0]?.before === "c" && fields[0].after === "c2");
+  // rows are packed: a new cell in front moves the others along, and they are still the same cells
+  const sparse = table([{ row: 0, col: 1, text: "b" }, { row: 0, col: 2, text: "c" }, { row: 0, col: 3, text: "d" }]);
+  const shifted = table([{ row: 0, col: 0, text: "new" }, { row: 0, col: 1, text: "b" }, { row: 0, col: 2, text: "c" }, { row: 0, col: 3, unreadable: "cell" }]);
+  const moved = diffScreens(sparse, shifted).changed.flatMap((c) => c.fields);
+  check(`a cell added in front of them is the only change (${JSON.stringify(moved.map((f) => f.field))})`, moved.length === 1 && moved[0]?.field === "tableCells[0][0]");
   check("…and the table is named, also when both sides miss the same cell", [d, diffScreens(lostB, lostB)].every((x) => x.warnings.some((w) => w.includes("Prices (3:1)"))));
   const variant = (id: string, value: string, child: NodeInput) => ({ id, name: `State=${value}`, values: { State: value }, node: node({ type: "COMPONENT", id, name: `State=${value}`, children: [child] }) });
   const v = variantDiff({ name: "Chip", variants: [variant("5:1", "Rest", { type: "FRAME", id: "5:2", name: "Plate" }), variant("6:1", "Hover", { type: "FRAME", id: "6:2", name: "Plate", unreadable: WHY })] });
@@ -95,6 +104,10 @@ console.log("\ntables and variants in a diff:");
 
 console.log("\nverify:");
 {
+  const state = (n: NodeInput) => buildExpectation([{ doc: screen([n]), label: "Team" }]).nodes.find((s) => s.nodeId === "2:4");
+  const { component: _c, mainComponent: _m, ...unknown } = chipLost;
+  check("props unreadable: the drawn state still comes from the variant's name", state({ ...chipLost, component: "State=Hover", fills: [{ type: "solid", color: "#112233" }] })?.drawnState === "hover");
+  check("…and with no component either, the row cannot be measured (its state is unknown)", !!state(unknown)?.unreadable);
   const cellExp = buildExpectation([{ doc: screen([{ type: "TABLE", id: "3:1", name: "Prices", tableCells: [[{ row: 0, col: 0, unreadable: "cell boom" }]] }]), label: "Team" }]);
   check("a table with an unreadable cell is a row that cannot be measured", cellExp.nodes.some((n) => n.nodeId === "3:1" && !!n.unreadable?.includes("cell boom")));
   const exp = buildExpectation([{ doc: partial, label: "Team" }]);
@@ -116,6 +129,10 @@ console.log("\nthe outline, the plan, coverage:");
   const map = codeMap({ Chip: { figma: { name: "Chip", key: "s1" }, code: { module: "@/chip", export: "Chip" }, props: {}, variantOverrides: [{ when: { Featured: "true" }, code: { module: "@/featured", export: "FeaturedChip" } }] } });
   const row = skeleton({ doc: screen([chipLost]), mapKeys: mapKeysOf(map) }).components[0];
   check("an instance without readable props picks no code module, and its plan row says why", row?.propsUnreadable === true && row.codeUsage === null && row.mapModule === "" && !!row.codeUsageWarnings?.some((w) => w.code === "props-unreadable"));
+  const before = skeleton({ doc: screen([{ ...chip, props: { Featured: "true" } }]), mapKeys: mapKeysOf(map) });
+  const again = (prev: typeof before) => merge(skeleton({ doc: screen([chipLost]), mapKeys: mapKeysOf(map) }), prev).plan.components?.[0]?.mapModule;
+  check("a re-run does not bring back the module the map gave the readable props", before.components[0]?.mapModule === "@/featured" && again(before) === "");
+  check("…but keeps a person's own answer", again({ ...before, components: before.components.map((c) => ({ ...c, mapModule: "@/mine" })) }) === "@/mine");
   check("a stub instance names no component, so the plan has no row for it", plan.components.map((c) => c.nodeId).join() === "2:4");
 }
 

@@ -643,7 +643,11 @@ function readCells(a, b) {
   if (!cellLost(a) && !cellLost(b)) return [a, b];
   const at = (c) => `${c.row},${c.col}`;
   const lost = new Set([a, b].flatMap((n) => (n.tableCells || []).flat().filter((c) => c.unreadable !== void 0).map(at)));
-  const keep = (n) => ({ ...n, tableCells: (n.tableCells || []).map((row) => row.filter((c) => !lost.has(at(c)))).filter((row) => row.length) });
+  const keep = (n) => {
+    const grid = [];
+    for (const c of (n.tableCells || []).flat()) if (!lost.has(at(c))) (grid[c.row] ??= [])[c.col] = c;
+    return { ...n, tableCells: grid };
+  };
   return [keep(a), keep(b)];
 }
 function nodeFields(old, neu, raw = false) {

@@ -142,7 +142,8 @@ function beneathOf(parent: IrNode, kids: readonly IrNode[], i: number): IrNode[]
   const child = kids[i];
   if (!child) return [];
   const stacks = !parent.layout || parent.layout.mode === "absolute";
-  if (!stacks && !child.absolute) return [];
+  // In a flow only an absolute child lies over another. Whether a stub was one is unknown, so it may lie under what follows.
+  if (!stacks && !child.absolute) return kids.slice(0, i).filter((s) => s && s.unreadable !== undefined && paintsSurface(s));
   return kids.slice(0, i).filter((s) => s && typeof s === "object" && paintsSurface(s) && overlaps(s.box, child.box));
 }
 

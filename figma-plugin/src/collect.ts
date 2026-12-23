@@ -640,10 +640,11 @@ async function collectNodeTree(rawId: string, opts?: CollectOpts): Promise<Scree
   // closes as a step of its own, so the designer's next Cmd-Z only put the selection back (#194). Nothing
   // below needs the node's page to be current: findNodeById loads it, and screenResult reads measurements
   // from the node's own page.
+  const page = readOr(() => pageOf(node), null); // before the walk: a layer removed during it has no readable parent
   const tree = await rootTree(r, node as SceneNode);
   if (!tree) throw new Error("Node " + nodeId + " is hidden or not exportable.");
   if (tree.unreadable !== undefined) throw unreadableRoot([tree]);
-  return screenResult(r, tree.name, tree.name, [tree], { page: pageOf(node), nodeId });
+  return screenResult(r, tree.name, tree.name, [tree], { page, nodeId });
 }
 
 // On-demand visual reference for ONE node — the cheap, single-node twin of the whole-frame reference

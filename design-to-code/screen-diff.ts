@@ -105,13 +105,17 @@ function formatNoise(n: IrNode, parent: IrNode | null): IrNode {
 const hasNoise = (e: IndexEntry): boolean => formatNoise(e.node, e.parent) !== e.node;
 
 const cellLost = (n: IrNode): boolean => (n.tableCells || []).some((row) => row.some((c) => c.unreadable !== undefined));
-// Two versions of a table, less every cell that either side could not read: by its row and column, so the others still
-// line up. The cell is named in the warnings instead.
+// Two versions of a table, less every cell that either side could not read, each cell at [row][col] (an export's own rows
+// are packed), so the others are compared with themselves. The table is named in the warnings instead.
 function readCells(a: IrNode, b: IrNode): [IrNode, IrNode] {
   if (!cellLost(a) && !cellLost(b)) return [a, b];
   const at = (c: TableCell): string => `${c.row},${c.col}`;
   const lost = new Set([a, b].flatMap((n) => (n.tableCells || []).flat().filter((c) => c.unreadable !== undefined).map(at)));
-  const keep = (n: IrNode): IrNode => ({ ...n, tableCells: (n.tableCells || []).map((row) => row.filter((c) => !lost.has(at(c)))).filter((row) => row.length) });
+  const keep = (n: IrNode): IrNode => {
+    const grid: TableCell[][] = [];
+    for (const c of (n.tableCells || []).flat()) if (!lost.has(at(c))) (grid[c.row] ??= [])[c.col] = c;
+    return { ...n, tableCells: grid };
+  };
   return [keep(a), keep(b)];
 }
 

@@ -868,7 +868,10 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
   // A stub (Figma could not read the layer), or a table with such cells: a row that states nothing, which --compare never
   // counts as measured.
-  const lost = unreadableIn([{ ...n, children: [] }]).layers[0];
+  // …or an instance with neither its props nor its component's variant name: the state it is drawn in (drawnStateOf) is
+  // unknown, so its colours at rest may not be the design's.
+  const lost = unreadableIn([{ ...n, children: [] }]).layers[0]
+    ?? (n.propsUnreadable && !n.component ? { why: "neither its component properties nor its component, so the state it is drawn in is unknown", cells: undefined } : undefined);
   if (lost) {
     bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: lost.cells ? `${lost.cells} of its cells: ${lost.why}` : lost.why, ...ifDefined("frameId", w.frameId), ancestorIds });
     return;

@@ -142,6 +142,13 @@ export const cases: Case[] = [{
     fading.exportAsync = async () => { throwing(fading, ["name"], "gone"); return png(); };
     const w4 = world({ selection: [fading] });
     const faded = await settle(w4.api.collectSelection({ css: false }));
+    const byId = frame("un:89", "Fading", []);
+    byId.parent = { type: "PAGE", id: "p:fade", name: "Screens" };
+    byId.exportAsync = async () => { throwing(byId, ["name", "parent", "type"], "gone"); return png(); };
+    const w5 = world();
+    w5.scene.nodes["un:89"] = byId;
+    const node = await settle(w5.api.collectNode("un:89", { css: false }));
+    ok(`…also when it was pulled by id, with the page it was on (${node.err?.message ?? "ok"})`, node.v?.screen.screen === "Fading" && node.v.pageId === "p:fade");
     ok(`a layer removed after it was read keeps the name it was read with (${faded.err?.message ?? "ok"})`, faded.v?.screen.screen === "Fading");
   },
 }, {

@@ -545,7 +545,9 @@ function merge(fresh: SkeletonPlan, prev: Plan | null | undefined): MergeResult 
   out.components = fresh.components.map((c) => {
     const p = c.nodeId ? prevComp.get(c.nodeId) : undefined; // prevComp has no falsy-id keys
     const row: PlanComponentRow = Object.assign({}, c);
-    if (p) for (const f of FILLED_COMPONENT) if (p[f] !== undefined && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
+    // the module an earlier run took from the map, not a person's answer: with the props unreadable now it may be the wrong one
+    const fromMap = c.propsUnreadable && p?.codeUsage && p.mapModule === p.codeUsage.module;
+    if (p) for (const f of FILLED_COMPONENT) if (!(f === "mapModule" && fromMap) && p[f] !== undefined && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     return row;
   });
   dropped.components = [...prevComp.keys()].filter((id) => !fresh.components.some((c) => c.nodeId === id)).length;
