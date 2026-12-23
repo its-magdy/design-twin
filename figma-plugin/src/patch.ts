@@ -33,6 +33,7 @@ import { errMsg, isList, setFills, setStrokes } from "./util";
 import { boundEffect } from "./effect-of";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
 import { addField, addPlace, addSize, addStyled, boundId, coordTo, fieldTo, keptSentence, quoted, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
+import { guarded, ShownChanged, stillAsShown } from "./card-guard";
 import { mergeText, type Merged, type Run, type TextNow } from "./text-merge";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
@@ -439,7 +440,7 @@ const TEXT_KEYS = ["characters", "font", "decoration", "link", "fills", "list", 
  *  decoration and a link). */
 const groupKey = (f: string): string => (f === "fills" || f === "fillStyleId" ? "fills" : f === "listOptions" || f === "indentation" ? "list" : f === "textWrapStyle" ? "wrap" : f === "hyperlink" ? "link" : f.indexOf("textDecoration") === 0 ? "decoration" : "font");
 /** A text's characters and runs, as text-merge.ts reads them: an empty text's own fields as one run of no length. */
-function readText(t: TextNode): TextNow {
+export function readText(t: TextNode): TextNow {
   const chars = t.characters;
   if (chars.length) return { chars, runs: t.getStyledTextSegments([...SEGMENT_FIELDS]).map((r): Run => ({ ...r })) };
   const own: Record<string, unknown> = {};
@@ -861,6 +862,7 @@ const fillPaints = (t: PatchTarget, fills: readonly TreeFill[]): Paint[] => fill
 /** Set the patch's fields on the node, in PATCH_FIELDS order. */
 async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
   const n = t.node;
+  const words = n.type === "TEXT" ? n.characters : "";
   const { set } = t;
   const tok = set.tokens || {};
   if (t.props && n.type === "INSTANCE") {
@@ -972,7 +974,10 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
       await n.setTextStyleIdAsync(style.id);
       consent();
     }
-    if (set.text !== undefined || set.runs) n.characters = textOf(set);
+    if (set.text !== undefined || set.runs) {
+      if (guarded() && n.characters !== words) throw new ShownChanged("'" + n.name + "' changed while the write was being applied");
+      n.characters = textOf(set);
+    }
     if (set.runs) {
       // Over the text as it is now that its characters are set (each takes the first one's formatting): its text style,
       // the patch's or the one it had, else its font.
@@ -1056,6 +1061,8 @@ export async function applyPatch(t: PatchTarget, consent: () => void, allowed: (
   const change: Change = { applied, kind: "patched node", what: "the changes to '" + t.node.name + "' (" + t.node.id + ")", on: t.node, restore };
   changes.push(change);
   try {
+    // The designer can have typed at any await above: what the card showed is still there, or nothing is set.
+    stillAsShown(t.node);
     // The node checked again after the text-style await, before the fields after it are set.
     await setFields(t, holding(t.node, consent));
     kept.settle();

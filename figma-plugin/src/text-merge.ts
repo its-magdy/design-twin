@@ -48,6 +48,15 @@ function view(g: Group, r: Run): string {
   return canonical(out);
 }
 
+/** What a text's runs mean under its font fields or its colour, run by run, as one comparable value: with their places and
+ *  words only when there are several (one run is the whole text, however long). */
+export function runsMean(t: TextNow, what: "font" | "fills"): string {
+  const g = what === "fills" ? FILL : STYLED[0] as Group;
+  const out: Array<[number, string]> = [];
+  for (const r of t.runs) { const v = view(g, r), last = out[out.length - 1]; if (last && last[1] === v) last[0] = r.end; else out.push([r.end, v]); }
+  return out.length > 1 ? canonical([t.chars, out]) : canonical(out.map((x) => x[1]));
+}
+
 /** `runs` of the text `from`, carried over an edit to `to`. */
 function carry(runs: readonly Run[], from: string, to: string): Run[] {
   if (from === to) return runs.slice();
@@ -131,6 +140,8 @@ export function mergeText(was: TextNow, after: TextNow, now: TextNow, silent: Re
     if (to === was.chars) return was.runs;
     if (!wrote) return carry(was.runs, was.chars, to);
     if (uniform(g, was.runs) && was.runs.length) return whole(was.runs[0], to.length);
+    // Several formattings, and the words they were on are gone twice over: the write's stays, and is said to.
+    if (!equal(g, now.runs, whole(was.runs[0], len), len) || !uniform(g, was.runs)) said.push(g.label + " as this write set it (the old one has no place in these words)");
     return now.runs;
   });
   const at = cuts(from, to.length);

@@ -39,7 +39,8 @@ import { swapImpact } from "./swaps";
 import { resolveRefs, slotImpact, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { joined, keptSentence, watch, type Watch } from "./kept";
+import { inOp, opLanded, startOp } from "./card-guard";
+import { joined, keptSentence, same, watch, type Watch } from "./kept";
 
 type AnyStyle = PaintStyle | TextStyle | EffectStyle;
 type StyleType = "PAINT" | "TEXT" | "EFFECT";
@@ -439,7 +440,7 @@ function applyVariables(t: VariablesTarget, refs: ResolvedRefs, consent: () => v
     applied, kind: "created variable table", what: "the variables of the collection '" + t.name + "'",
     // A value the designer changed since stays, and is said (kept.ts); so does a collection this made that they have put
     // a variable of their own in, or changed a mode the table added to.
-    restore(allowed, _ours, pass = newRestorePass()) {
+    async restore(allowed, _ours, pass = newRestorePass()) {
       const check = (): void => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); };
       const said: string[] = [];
       for (const w of cells0.values()) w.decide(pass);
@@ -453,7 +454,23 @@ function applyVariables(t: VariablesTarget, refs: ResolvedRefs, consent: () => v
         // through, so none makes an alias loop.
         for (const k of kept.slice().reverse()) { check(); if (k.value !== undefined && mine(k.v, k.modeId)) k.v.setValueForMode(k.modeId, k.value); }
         for (const v of createdVars.slice().reverse()) { check(); v.remove(); }
-        for (const m of added.slice().reverse()) { check(); if (coll) coll.removeMode(m.id); }
+        for (const m of added.slice().reverse()) {
+          check();
+          if (!coll) continue;
+          // A mode the designer has used since (renamed, or a value of their own in it) stays with it.
+          const now = coll.modes.filter((x) => x.modeId === m.id)[0];
+          if (!now) continue;
+          let used = now.name !== m.name;
+          for (const [v, w] of cells0) if (w.has("mode:" + m.id) && w.kept("mode:" + m.id) && !own.has(v.id)) used = true;
+          for (const id of used ? [] : coll.variableIds) {
+            const v = await figma.variables.getVariableByIdAsync(id);
+            check();
+            // One the table does not set has its default mode's value in a new mode.
+            if (v && !own.has(id) && !(cells0.get(v) && (cells0.get(v) as Watch).has("mode:" + m.id)) && !same(v.valuesByMode[m.id], v.valuesByMode[coll.defaultModeId])) { used = true; break; }
+          }
+          if (used) said.push("the mode '" + now.name + "' this batch added to '" + t.name + "' stays: it was changed since");
+          else coll.removeMode(m.id);
+        }
       }
       for (const k of cleared.slice().reverse()) { check(); if (mine(k.v, k.modeId)) k.v.setValueForMode(k.modeId, k.value); }
       for (const [v, w] of cells0) {
@@ -613,7 +630,7 @@ const own = (o: Record<string, unknown>, k: string): boolean => Object.prototype
  *  field shows is its variable's value, and Figma moves the raw value under it to that value when the variable is
  *  written (an earlier table of the batch does it), so the raw value is not what the style looks like: only the binding
  *  counts. A font binding hides only its own part: `fontFamily` the family, `fontStyle` / `fontWeight` the style. */
-function comparableStyle(st: AnyStyle): string {
+export function comparableStyle(st: AnyStyle): string {
   const parsed: unknown = JSON.parse(styleSnapshot(st));
   if (!Array.isArray(parsed)) return JSON.stringify(parsed);
   const kept: unknown = parsed[0];
@@ -798,11 +815,14 @@ export async function applyCreates(res: CreateResolution, consent: () => void, c
   const start = new Map<Variable, string>();
   for (const t of tables) for (const r of t.rows) if (r.existing) start.set(r.existing, JSON.stringify(r.existing.valuesByMode));
   let first = true;
+  for (const [index] of ordered) startOp(index);
   for (const [index, t] of ordered) {
     try {
+      inOp(index);
       const clear = t.kind === "variables" && first ? tables : [];
       if (t.kind === "variables") first = false;
       rows.set(index, t.kind === "variables" ? applyVariables(t, res.refs, consent, changes, clear, start) : await applyStyles(t, res.refs, consent, changes));
+      opLanded(index);
     } catch (e) {
       throw new CreateFailed(index, e);
     }

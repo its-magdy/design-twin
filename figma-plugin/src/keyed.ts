@@ -35,6 +35,7 @@ import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type Plan } from
 import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { ID_DATA, keyBuilt, ownership, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
+import { asLeft, stillAsShown } from "./card-guard";
 import { carriedFrom, carryOver, type Carried } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
@@ -257,7 +258,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       const from = b.replaces;
       if (!from || from.type !== "TEXT" || nodeKind(b.spec) !== "TEXT" || !b.was) continue;
       const c = carriedFrom(from, b.was, b.spec);
-      if (c && "problem" in c) bad(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; put the words it has now in the spec, then send it again");
+      if (c && "problem" in c) bad(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
       else if (c) carried.set(i, c);
     }
     // A node stamped by a build that recorded no node ids cannot be told from a copy the designer made of it (a copy
@@ -550,6 +551,7 @@ async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () 
   const kept = await keepText(n, still);
   still();
   consent();
+  stillAsShown(n);
   const w = watch(n);
   for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (k in n) addField(w, n, k, "alignment");
   // Its box follows the text.
@@ -587,6 +589,7 @@ async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () 
   if (differs("valign")) n.textAlignVertical = to.valign === "center" ? "CENTER" : to.valign === "bottom" ? "BOTTOM" : "TOP";
   kept.settle();
   w.settle();
+  asLeft(n);
 }
 
 /** Whether `n` is one of `parent`'s children now. A removed node is no one's (and Figma throws on reading any field of
@@ -687,7 +690,9 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     // The clip as it was goes to the patch too: its put-back comes before this one's (the Changes go back last first),
     // and the patch's paints and effects must go back over the old clip (patch.ts clipWas).
     if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
-    if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); }
+    // What the card showed of it is still there; after that, only what this update left between its own steps.
+    stillAsShown(up.ref);
+    if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
     // The font before the patch: a text style the patch sets replaces it.
     if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
@@ -715,7 +720,8 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
       still();
       await carryOver(old, n, c, still);
       const kept = [...(c.words !== undefined ? ["the words " + quoted(c.words)] : []), ...(c.colour ? ["the colour"] : []), ...(c.name !== undefined ? ["the name"] : [])];
-      t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ") with " + (kept.length > 1 ? kept.slice(0, -1).join(", ") + " and " + kept[kept.length - 1] : kept.join("")) + " the designer had given it by hand");
+      t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + (kept.length > 1 ? kept.slice(0, -1).join(", ") + " and " + kept[kept.length - 1] : kept.join("")) + " the designer had given it by hand" : "") +
+        (c.font ? (kept.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
     }
     built.push(n);
   }

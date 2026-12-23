@@ -179,6 +179,10 @@ export interface CardInput extends CardView {
 
 export interface Card {
   ticket: string;
+  /** what the window knows it by: the ticket, and which showing of the card it is (refresh), so an answer to values the
+   *  card no longer shows answers nothing */
+  shown: string;
+  showing: number;
   input: CardInput;
   state: ReviewState;
   /** set while a preview is on the canvas */
@@ -242,7 +246,7 @@ export function openCard(input: CardInput): Card {
   const ticket = "rv-" + (++seq) + "-" + Math.random().toString(36).slice(2, 7);
   let settle: (r: WriteResult) => void = () => {};
   const outcome = new Promise<WriteResult>((res) => { settle = res; });
-  const card: Card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, ending: false, closed: false, outcome, settle, done: false, waiters: [], idle: undefined, cap: undefined, opened: Date.now() };
+  const card: Card = { ticket, shown: ticket, showing: 1, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, ending: false, closed: false, outcome, settle, done: false, waiters: [], idle: undefined, cap: undefined, opened: Date.now() };
   current = card;
   card.cap = setTimeout(() => endLater(card, { end: "timed-out" }), REVIEW_CARD_MAX_MS);
   postCard(card);
@@ -259,7 +263,7 @@ function postCard(card: Card): void {
     const s = input.shows[i];
     return { head: l.head, rows: l.rows, ...(l.tail !== undefined ? { tail: l.tail } : {}), ...(s && s.ids.length ? { show: { n: s.ids.length, total: s.total } } : s && s.spot ? { show: { n: 0, total: 0, spot: true as const } } : {}) };
   });
-  post({ type: "review", id: card.ticket, lines, details: input.details, why: input.why, previewable: input.previewable, waitMs: up < 1000 ? REVIEW_CARD_MAX_MS : Math.max(0, REVIEW_CARD_MAX_MS - up) });
+  post({ type: "review", id: card.shown, lines, details: input.details, why: input.why, previewable: input.previewable, waitMs: up < 1000 ? REVIEW_CARD_MAX_MS : Math.max(0, REVIEW_CARD_MAX_MS - up) });
   last = { ticket: card.ticket, at: new Date().toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
   if (input.goes && (input.goes.deleted.length || input.goes.removed.length)) void drawGoes(card, input.goes);
 }
@@ -270,6 +274,7 @@ function refresh(card: Card, s: Stale): void {
   card.input = { ...card.input, ...s.stale, why: s.stale.why || card.input.why };
   card.landed = mergeLanded(card.landed, s.landed);
   card.closed = false;
+  card.shown = card.ticket + "/" + ++card.showing;
   card.picture = null;
   // An end queued meanwhile (a withdrawal, "Allow edits" off) still runs next.
   card.ending = card.queued > 0;
@@ -298,12 +303,12 @@ function endLater(card: Card, e: Ending): Promise<void> {
 /** Tell the window card `card` ended: it is taken down, and nothing more of it is posted. */
 function postEnd(card: Card, e: ReviewEnd): void {
   card.closed = true;
-  post({ type: "review-end", id: card.ticket, end: e });
+  post({ type: "review-end", id: card.shown, end: e });
 }
 
 function setState(card: Card, state: ReviewState, note?: string): void {
   card.state = state;
-  post({ type: "review-state", id: card.ticket, state, ...(note ? { note } : {}) });
+  post({ type: "review-state", id: card.shown, state, ...(note ? { note } : {}) });
 }
 
 /** The card is over with `r` (the batch's outcome): every poll waiting gets it; it is kept for a repeat. */
@@ -394,9 +399,11 @@ export type CardAction = "apply" | "reject" | "preview" | "keep" | "put-back";
 /** The designer pressed a button on card `id` (main.ts, from the window). A card that has ended ignores it. */
 export function answerReview(id: string, action: CardAction, reason?: unknown): void {
   const card = current;
-  if (!card || card.ticket !== id) return;
+  if (!card || card.shown !== id) return;
   if (action === "apply" || action === "keep" || action === "reject") card.ending = true;
   void act(card, async () => {
+    // Given to values the card no longer shows (it was made anew before this answer's turn).
+    if (card.shown !== id) { if (!card.queued) card.ending = false; return; }
     if (action === "apply" || action === "keep") {
       // Keep on a preview keeps it; Apply runs the batch (or keeps a preview already there).
       await end(card, card.previewed ? { end: "kept" } : { end: "approved" });
@@ -480,7 +487,7 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
 /** Show me (line `index`, -1 for all of them) on card `id`: what the window says back. */
 export async function showLines(id: string, index: number): Promise<string> {
   const card = current;
-  if (!card || card.ticket !== id) return "That review has ended.";
+  if (!card || card.shown !== id) return "That review has ended.";
   const pick = index < 0 ? card.input.shows : card.input.shows.slice(index, index + 1);
   const ids: string[] = [];
   let total = 0;
@@ -587,7 +594,7 @@ const side = (d: Drawn): PictureSide => (d.png ? { png: d.png } : { note: NO_PIC
 function postPicture(card: Card, pic: Picture | null = card.picture): void {
   if (!pic || pic !== card.picture || card.done || card.closed || current !== card) return;
   const rows = pic.ids.map((id) => ({ name: pic.names.get(id) || "", before: pic.before.get(id) || {}, after: pic.after.get(id) || {} }));
-  const m: ReviewPictureMsg = { type: "review-picture", id: card.ticket, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
+  const m: ReviewPictureMsg = { type: "review-picture", id: card.shown, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
   post(m);
 }
 

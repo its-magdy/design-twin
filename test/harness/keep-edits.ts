@@ -37,11 +37,13 @@ async function carded(w: World, ops: WriteOp[]) {
   if (!card) throw new Error("no card: " + JSON.stringify(done));
   return { reply, card, from };
 }
+/** The id the window has for `card` now: a card made anew has another (review.ts `shown`). */
+const showing = (w: World, card: PostedMessage): string => String([...w.posted].reverse().find((m) => m.type === "review" && String(m.id).startsWith(String(card.id)))?.id);
 /** Press a button of `card`, and wait until the plugin is done with it. */
 const press = async (w: World, card: PostedMessage, action: string): Promise<void> => {
-  await w.send({ type: "review-answer", id: String(card.id), action });
+  await w.send({ type: "review-answer", id: showing(w, card), action });
   await new Promise((r) => setTimeout(r, 0));
-  await tick(() => { const m = [...w.posted].reverse().find((x) => (x.type === "review-state" || x.type === "review-end") && x.id === card.id); return !!m && (m.type === "review-end" || m.state !== "busy"); });
+  await tick(() => { const m = [...w.posted].reverse().find((x) => (x.type === "review-state" || x.type === "review-end") && String(x.id).startsWith(String(card.id))); return !!m && (m.type === "review-end" || m.state !== "busy"); });
 };
 const stateOf = (w: World): PostedMessage | undefined => [...w.posted].reverse().find((m) => m.type === "review-state");
 /** Preview `ops`, let the designer do `edit`, then Put back (or Reject). */
@@ -277,15 +279,15 @@ export const cases: Case[] = [{
     const toasts = w.notified.length;
     await press(w, card, "apply");
     ok(`[COMPARE] nothing applied: the text is the designer's, the other rule did not run (${String(t.characters)}, ${String(box.topLeftRadius)})`, t.characters === "Terms, final" && box.topLeftRadius === 2);
-    ok(`[COMPARE] the same card again, with the value the file has now (${linesOf(cards()[1])})`, cards().length === 2 && cards()[1]?.id === card.id && linesOf(cards()[0]).includes("“Terms v1” → “Terms v2”") && linesOf(cards()[1]).includes("“Terms, final” → “Terms v2”"));
+    ok(`[COMPARE] the same card again, with the value the file has now (${linesOf(cards()[1])})`, cards().length === 2 && String(cards()[1]?.id).startsWith(String(card.id)) && cards()[1]?.id !== card.id && linesOf(cards()[0]).includes("“Terms v1” → “Terms v2”") && linesOf(cards()[1]).includes("“Terms, final” → “Terms v2”"));
     const state = stateOf(w);
     ok(`[COMPARE] …waiting, and saying what changed (${String(state?.note)})`, state?.state === "waiting" && /^Not applied: 'Footer' changed while this card was up\. It shows what the file has now/.test(state.note ?? ""));
     ok("[COMPARE] …the card did not end, and nothing was said to be refused", !w.posted.slice(from).some((m) => m.type === "review-end") && w.notified.length === toasts);
     const who = await w.send({ type: "bridge", id: "who1", cmd: "whoami", args: {} });
-    ok("[COMPARE] …its ticket still waits", isObj(who.find((m) => m.type === "bridge-result")?.result) && (who.find((m) => m.type === "bridge-result")?.result as Record<string, unknown>).reviewWaiting === card.id);
+    ok("[COMPARE] …its ticket still waits, under the same name", isObj(who.find((m) => m.type === "bridge-result")?.result) && (who.find((m) => m.type === "bridge-result")?.result as Record<string, unknown>).reviewWaiting === card.id);
     await press(w, card, "apply");
     const r = await reply;
-    ok(`[COMPARE] Apply on what it shows now: it lands (${JSON.stringify(r)})`, r.ok && t.characters === "Terms v2" && box.topLeftRadius === 9 && w.posted.some((m) => m.type === "review-end" && m.id === card.id && m.end === "approved"));
+    ok(`[COMPARE] Apply on what it shows now: it lands (${JSON.stringify(r)})`, r.ok && t.characters === "Terms v2" && box.topLeftRadius === 9 && w.posted.some((m) => m.type === "review-end" && String(m.id).startsWith(String(card.id)) && m.end === "approved"));
   },
 }, {
   name: "Apply: compared only under the fields the write sets, and Preview compares too (#285)",
@@ -353,5 +355,111 @@ export const cases: Case[] = [{
     await again(w, [{ op: "patch", nodeId: String(loose.id), set: { opacity: 0.5 } }], () => { call(main, "appendChild", loose); }, "a layer moved into a main component", "'Loose'");
     const last = [...w.posted].reverse().find((m) => m.type === "review")?.lines?.[0];
     ok(`[COMPARE] …the card now names the component (${last ? lineText({ ...last, ops: [] }) : "none"})`, loose.opacity === 1 && !!last && lineText({ ...last, ops: [] }).startsWith("Main component 'Tile'"));
+  },
+}, {
+  name: "Apply: words typed while the approved write loads a font are not overwritten: it is put back and the card shown anew (#285)",
+  async run() {
+    for (const op of ["rule", "setText", "second"] as const) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "Terms v1", name: "Footer", handle: "f" }, { text: "One", name: "First", handle: "a" }] } }]);
+      await w.send({ type: "set-review-writes", on: true });
+      const t = named(w, "Footer"), a = named(w, "First");
+      const id = String(seed.applied[0]?.handles?.f), first = String(seed.applied[0]?.handles?.a);
+      const ops: WriteOp[] = op === "rule" ? [rule("Footer", { text: "Terms v2" })] : op === "setText" ? [{ op: "setText", nodeId: id, text: "Terms v2" }]
+        : [{ op: "patch", nodeId: first, set: { text: "Two" } }, { op: "patch", nodeId: id, set: { text: "Terms v2" } }];
+      const { reply, card, from } = await carded(w, ops);
+      // Typed inside the approved run, at the last font load before the words are set.
+      const load = w.figma.loadFontAsync;
+      let on = false;
+      const snapshot = (): boolean => /keepText/.test(new Error().stack ?? "");
+      w.figma.loadFontAsync = async (f) => { if (snapshot() && !on) { on = true; t.characters = "Terms, final"; } return load?.(f); };
+      await press(w, card, "apply");
+      if (load) w.figma.loadFontAsync = load;
+      ok(`[COMPARE] ${op}: the words typed at a font load stay, nothing of the batch does (${String(t.characters)}, ${String(a.characters)}; ${String(stateOf(w)?.note)})`,
+        on && t.characters === "Terms, final" && a.characters === "One" && stateOf(w)?.state === "waiting" && /'Footer' changed/.test(stateOf(w)?.note ?? "") && w.posted.slice(from).filter((m) => m.type === "review").length === 2);
+      await press(w, card, "apply");
+      ok(`[COMPARE] ${op}: …the next Apply lands`, (await reply).ok && t.characters === "Terms v2");
+    }
+  },
+}, {
+  name: "Apply: a batch that changes one layer twice, a style and what uses it, or a layer it then deletes, is no change of the designer's (#285)",
+  async run() {
+    const w = await reviewed();
+    const seed = await send(w, [{ op: "createTree", tree: { name: "S", handle: "s", layout: { display: "flex" }, children: [{ text: "One", name: "T", handle: "t", styles: { text: "Body" }, widthMode: "fill" }, { name: "Box", handle: "b", box: { w: 10, h: 10 } }] } }]);
+    const h = seed.applied[0]?.handles ?? {};
+    if (!seed.ok) throw new Error(seed.error);
+    await w.send({ type: "set-review-writes", on: true });
+    const { reply, card, from } = await carded(w, [
+      { op: "patch", nodeId: String(h.s), set: { layout: { mode: "absolute" } } }, { op: "patch", nodeId: String(h.t), set: { text: "Two", box: { w: 80 } } },
+      { op: "patch", nodeId: String(h.t), set: { text: "Three" } }, { op: "delete", nodeId: String(h.b) },
+    ]);
+    await press(w, card, "apply");
+    const r = await reply;
+    ok(`[COMPARE] applied at the first press (${JSON.stringify(r)})`, r.ok && w.posted.slice(from).filter((m) => m.type === "review").length === 1 && named(w, "T").characters === "Three");
+  },
+}, {
+  name: "Apply: what a delete takes is compared whole; words added to a text whose colour alone changes ask nothing; an answer to the earlier values is no answer (#285)",
+  async run() {
+    const w = await reviewed({ rich: true });
+    const seed = await send(w, [{ op: "createTree", tree: { name: "S", children: [{ name: "Old", handle: "o", children: [{ text: "x", name: "In" }] }, { text: "ABCD", name: "T" }] } }]);
+    await w.send({ type: "set-review-writes", on: true });
+    const del = await carded(w, [{ op: "delete", nodeId: String(seed.applied[0]?.handles?.o) }]);
+    named(w, "In").fontSize = 45;
+    await press(w, del.card, "apply");
+    ok(`[COMPARE] a font size set in a frame to be deleted: shown anew, not deleted (${String(stateOf(w)?.note)})`, named(w, "Old").removed !== true && /'Old' changed/.test(stateOf(w)?.note ?? ""));
+    await press(w, del.card, "reject");
+    const t = named(w, "T");
+    const fill = await carded(w, [rule("T", { fills: [{ type: "solid", color: "#ff0000" }] })]);
+    t.characters = "ABCDE";
+    await press(w, fill.card, "apply");
+    ok("[COMPARE] a letter typed in a text of one colour, a rule that only colours it: applied, the letter kept", (await fill.reply).ok && t.characters === "ABCDE" && hex(t) === "#ff0000");
+    const twice = await carded(w, [rule("T", { opacity: 0.5 })]);
+    t.opacity = 0.2;
+    const id = String(twice.card.id);
+    await Promise.all([w.send({ type: "review-answer", id, action: "apply" }), w.send({ type: "review-answer", id, action: "apply" })]);
+    await tick(() => stateOf(w)?.state === "waiting" && w.posted.slice(twice.from).filter((m) => m.type === "review").length === 2);
+    await tick(() => false);
+    ok(`[COMPARE] two answers to the values it showed first: neither applies what it shows now (${String(t.opacity)})`, t.opacity === 0.2 && stateOf(w)?.state === "waiting");
+    await press(w, twice.card, "apply");
+    ok("[COMPARE] …an answer to these does", (await twice.reply).ok && t.opacity === 0.5);
+  },
+}, {
+  name: "Keyed re-send: colours given by hand to a text with runs, or to part of a text whose words change (#285)",
+  async run() {
+    const w = await reviewed({ rich: true });
+    const spec = (size: number): Spec => ({ key: "k", name: "S", children: [{ name: "R", font: { size }, runs: [{ text: "AB" }, { text: "CD", font: { color: "#0000ff" } }] }] });
+    await send(w, [{ op: "createTree", tree: spec(12) }]);
+    call(named(w, "R"), "setRangeFills", 0, 2, solid("#00ff00"));
+    const r = await send(w, [{ op: "createTree", tree: spec(20) }]);
+    const colours = (): string => (call(named(w, "R"), "getStyledTextSegments", ["fills"]) as Array<{ characters: string; fills: unknown }>).map((s) => s.characters + ":" + hex({ fills: s.fills })).join("|");
+    ok(`[KEEP-RESEND] the font under runs changed: the green stays, and is said (${colours()}; ${JSON.stringify(r.warnings ?? r.error)})`, r.ok && colours() === "AB:#00ff00|CD:#0000ff" && (r.warnings ?? []).some((x) => /with the colour the designer had given it by hand/.test(x)));
+    const w2 = await reviewed({ rich: true });
+    const one = (text: string, more: Spec = {}): Spec => ({ key: "k", name: "S", children: [{ name: "P", text, box: { w: 90, h: 20 }, ...more }] });
+    await send(w2, [{ op: "createTree", tree: one("ABCD") }]);
+    call(named(w2, "P"), "setRangeFills", 0, 2, solid("#00ff00"));
+    const no = await send(w2, [{ op: "createTree", tree: one("WXYZ", { truncate: true, autoResize: "truncate" }) }]);
+    ok(`[KEEP-RESEND] part coloured, new words in a new text: refused, nothing changed (${String(no.error)})`, !no.ok && /part of it was coloured by hand/.test(no.error ?? "") && named(w2, "P").characters === "ABCD");
+    const said = await send(w2, [{ op: "createTree", tree: one("WXYZ", { truncate: true, autoResize: "truncate", fills: [{ type: "solid", color: "#111111" }] }) }]);
+    ok(`[KEEP-RESEND] …the way out it names works (${String(said.error)})`, said.ok && hex(named(w2, "P")) === "#111111");
+  },
+}, {
+  name: "Put back: the write's colour that has to stay is said; a mode it added that the designer used stays (#285)",
+  async run() {
+    const w = await reviewed({ rich: true });
+    const seed = await send(w, [{ op: "createVariables", collection: "Made", variables: [["brand", "color", "#111111"]] }, { op: "createTree", tree: { name: "S", children: [{ text: "ABCD", name: "T" }] } }]);
+    if (!seed.ok) throw new Error(seed.error);
+    const t = named(w, "T");
+    call(t, "setRangeFills", 0, 2, solid("#00ff00"));
+    const a = await previewed(w, [rule("T", { text: "1234", fills: [{ type: "solid", color: "#ff0000" }] })], () => { t.characters = "12345"; });
+    ok(`[KEEP] the old colours have no place in the new words: red stays, and is said (${hex(t)}; ${String(a.r.error)})`, t.characters === "12345" && hex(t) === "#ff0000" && /its colour as this write set it/.test(a.r.error ?? ""));
+    const v = Object.values(w.scene.variables).find((x) => x.name === "brand") as (FakeVariable & { setValueForMode(m: string, v: unknown): void }) | undefined;
+    const coll = v ? w.scene.collections[v.variableCollectionId] : undefined;
+    if (!v || !coll) throw new Error("no variable");
+    const first = coll.modes[0]?.name ?? "";
+    const table: WriteOp = { op: "createVariables", collection: "Made", modes: [first, "Extra"], variables: [["brand", "color", "#222222", "#333333"]] };
+    const extra = (): string | undefined => coll.modes.find((m) => m.name === "Extra")?.modeId;
+    const b = await previewed(w, [table], () => { v.setValueForMode(String(extra()), { r: 0, g: 1, b: 0, a: 1 }); });
+    const now = v.valuesByMode[String(extra())];
+    ok(`[KEEP] the mode and its value stay, the first mode's goes back (${JSON.stringify(v.valuesByMode)}; ${String(b.r.error)})`, isObj(now) && now.g === 1 && /the mode 'Extra' this batch added to 'Made' stays/.test(b.r.error ?? "") && JSON.stringify(v.valuesByMode[coll.defaultModeId]).includes("0.0666"));
   },
 }];

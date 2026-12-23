@@ -93,8 +93,9 @@ function score(o: Side, n: Side): number | null {
 }
 /** Two pairings this close are as good as each other. */
 const CLOSE = 0.6;
-/** Past this many combinations a gap is paired in order alone (a list of hundreds of rows all changed at once). */
-const MAX_CELLS = 40000;
+/** Past this many combinations a gap is paired in order alone (a list of many hundreds of rows all changed at once), and
+ *  not at all when the designer changed one of them by hand. */
+const MAX_CELLS = 250000;
 
 /** The indexes (into `seq`) of a longest increasing run of `seq`. */
 function increasing(seq: readonly number[]): number[] {
@@ -213,15 +214,29 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
     from = to;
     if (!a.length || !b.length) continue;
     if (a.length * b.length > MAX_CELLS) {
-      const inOrder = a.length === b.length;
-      if (!inOrder && a.some(isEdited)) { unsure.push({ child: b[0] as number, olds: a.filter(isEdited).map(old) }); continue; }
+      if (a.some(isEdited)) { unsure.push({ child: b[0] as number, olds: a.filter(isEdited).map(old) }); continue; }
       a.forEach((i, k) => { const j = b[k]; if (j !== undefined && score(O(i), N(j)) !== null) pair(j, i); });
       continue;
     }
     const best = align(a.length, b.length, (x, y) => score(O(a[x] as number), N(b[y] as number)), CLOSE);
+    // In order is not always right (a list turned round, each row reworded): a layer changed by hand that has more in
+    // common with another child than with the one it got (or that child with it than with its own) is not told for sure.
+    const got = new Map<number, number>(best.pairs.map(([x, y]) => [x, y] as const)), by = new Map<number, number>(best.pairs.map(([x, y]) => [y, x] as const));
+    const like = (x: number, y: number): number => { const i = a[x] as number, j = b[y] as number; return O(i).kind === N(j).kind && score(O(i), N(j)) !== null ? (O(i).count || N(j).count ? shared(O(i), N(j)) : alike(O(i), N(j))) : 0; };
+    const crossed = new Set<number>();
+    a.forEach((i, x) => {
+      if (!isEdited(i)) return;
+      const mineAt = got.get(x), mine = mineAt === undefined ? 0 : like(x, mineAt);
+      b.forEach((j, y) => {
+        if (y === mineAt || crossed.has(x)) return;
+        const s = like(x, y), other = by.get(y);
+        if (s > mine + 0.01 && (mineAt !== undefined || s > 0.5) && (other === undefined || s > like(other, y) + 0.01)) { crossed.add(x); unsure.push({ child: j, olds: [old(i)].concat(other === undefined ? [] : [old(a[other] as number)]) }); }
+      });
+    });
     for (const [x, y] of best.pairs) {
       const i = a[x] as number, j = b[y] as number;
       pair(j, i);
+      if (crossed.has(x)) continue;
       const rivals = best.rivals(y).map((r) => a[r] as number);
       const words = O(i).count || N(j).count ? shared(O(i), N(j)) : alike(O(i), N(j));
       if (doubtful.has(i)) unsure.push({ child: j, olds: (groups.get(O(i).whole) as { olds: number[] }).olds.map(old) });

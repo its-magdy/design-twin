@@ -314,6 +314,11 @@ console.log("\nwhich child is which (#285):");
   const t0 = performance.now();
   const less = plan(many, many.slice(1).map((r, i) => (i === 100 ? row("Item 101 changed", "$7") : clone(r))));
   check(`300 rows, the first dropped and one changed: 299 kept, in good time (${Math.round(performance.now() - t0)} ms)`, less.removals.join() === "#0" && less.builds.length === 0 && performance.now() - t0 < 3000);
+  const long = Array.from({ length: 201 }, (_, i) => t(`item number ${i} for the report`));
+  const turned = plan(long, long.map((x) => t(x.text + " revised")).reverse(), [0]);
+  check(`201 texts turned round and reworded, one changed by hand: unsure of it (${turned.unsure.length})`, turned.unsure.some((u) => u.refs.includes("#0")));
+  const inPlace = plan(long, long.map((x) => t(x.text + " revised")), [0, 7, 200]);
+  check(`…reworded where they are: each kept (${inPlace.unsure.length} unsure)`, inPlace.unsure.length === 0 && inPlace.updates.length === 201 && inPlace.is.startsWith("#0,#1,"));
   // The two steps an unsure re-send is told to take.
   const named = [t("Email", { handle: "email" }), t("Phone", { handle: "phone" })];
   const step = plan([t("Email"), t("Phone")], named, [1]);

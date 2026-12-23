@@ -32,6 +32,7 @@ import { boundEffect, effectOf, effectUses } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { boundOpacityAgain, errMsg } from "./util";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
+import { stillAsShown } from "./card-guard";
 import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
 import { changesBefore } from "./patch";
@@ -564,6 +565,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
   };
   try {
     consent();
+    stillAsShown(st);
     if (set.name !== undefined) st.name = set.name;
     if (set.description !== undefined) st.description = set.description;
     if (st.type === "PAINT" && set.paints) {
