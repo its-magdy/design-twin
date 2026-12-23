@@ -7,7 +7,8 @@
 // Freshness is decided by CONTENT, never by a clock: the export's content hash (timestamps stripped — a no-change re-pull
 // rewrites only exportedAt), the expectation file's sha256, each code file's content hash (never an mtime, which a `touch`
 // or a fresh clone flips) and the hash of the plan's waivers[]/descopes[]. git HEAD is recorded and shown, never a reason:
-// a commit does not say whether the tree was dirty. The git calls go through `Git` (injected; systemGit runs git).
+// a commit does not say whether the tree was dirty. The code hashes a report carries are the MEASUREMENT's (measured-code.ts),
+// checked at --compare against the code on disk: another code is an integrity reason, answered by measuring again. The git calls go through `Git` (injected; systemGit runs git).
 //
 // The waivers hash is owner-decisions.ts's (waiversHash): plan-binding records it at --compare (report.inputs.waivers), this judges by it.
 //
@@ -20,7 +21,7 @@ import { exportContentSha256, fileHashes, planCodeFiles } from "./content-hash.t
 import { waiversChanged } from "./owner-decisions.ts";
 import { runSync } from "./proc.ts";
 import { isJsonObject } from "./types.ts";
-import type { CodeInputs, Plan } from "./types.ts";
+import type { CodeInputs, MeasuredCode, Plan } from "./types.ts";
 import { scriptCmd } from "./cli-args.ts";
 import { siblingFile } from "./verify-sets.ts";
 
@@ -83,6 +84,7 @@ export type StaleReason =
   | { kind: "code-changed"; files: string[] }
   | { kind: "waivers-changed" };
 
+const listed = (files: readonly string[]): string => `${files.slice(0, 6).join(", ")}${files.length > 6 ? `, +${files.length - 6} more` : ""}`;
 export const WAIVERS_CHANGED = "waivers changed since the last compare — re-run --compare (with --plan <plan.json> when several plans describe the frame)";
 /** The one wording of a stale reason for report `rel`. */
 export function staleText(rel: string, r: StaleReason): string {
@@ -91,8 +93,8 @@ export function staleText(rel: string, r: StaleReason): string {
     case "no-export": return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 — give the plan its \`file\` header`;
     case "export-changed": return `the design changed since ${rel} was computed (export content sha256 ${r.was.slice(0, 12)}… → ${r.now.slice(0, 12)}…, timestamps ignored) — re-run --expect and --compare`;
     case "expectation-changed": return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) — re-run --compare`;
-    case "no-code": return `${rel} does not record which code it measured (inputs.code) — re-run ${scriptCmd("verify-screen")} --compare from the project root, where design/plan/ lists this screen's files`;
-    case "code-changed": return `${rel} measured different code — changed since: ${r.files.slice(0, 6).join(", ")}${r.files.length > 6 ? `, +${r.files.length - 6} more` : ""} — re-run --compare`;
+    case "no-code": return `${rel} does not record which code it measured (inputs.code) — re-measure the screen from the project root, where design/plan/ lists this screen's files, then --compare`;
+    case "code-changed": return `${rel} measured different code — changed since: ${listed(r.files)} — re-measure the screen, then --compare (comparing the old measurements again cannot verify it)`;
     case "waivers-changed": return `${rel}: ${WAIVERS_CHANGED} (the plan's waivers[]/descopes[] are not the ones the report applied)`;
   }
 }
@@ -139,13 +141,47 @@ export function measuredText(r: MeasuredReason, subject = "its run"): string {
 }
 
 
+// ---------------------------------------------------------------- a measured file's code
+
+/** Why a measurement does not describe the code on disk now. */
+export type CodeReason =
+  | { kind: "code-unrecorded"; plan: string }
+  | { kind: "code-differs"; files: string[] }
+  | { kind: "code-moved"; files: string[] };
+/** The one wording of each — a --compare integrity reason. Every one is answered by measuring again. */
+export function codeText(r: CodeReason): string {
+  switch (r.kind) {
+    case "code-unrecorded": return `the measured file does not record which code it measured (an older probe, or no plan listed the screen's files then) — re-measure; ` +
+      `if the reason stays, name the plan when measuring: the probe's --steps ${r.plan}, or --plan ${r.plan} on --status for a file written by hand`;
+    case "code-differs": return `the code changed since it was measured: ${listed(r.files)} — re-measure (comparing the same measured file again cannot verify it)`;
+    case "code-moved": return `the code changed while the screen was being measured: ${listed(r.files)} — the page may show either version; re-measure once the edits are done`;
+  }
+}
+/** The code a measurement recorded (undefined: none) against the code of the plan --compare uses, as it is now. A file is
+ *  different when its content is, when it is gone or new, and when the plan gained it since; one the plan dropped since is
+ *  still code the page was measured with. Content only: an edit taken back is no change. [] = the measured code is this
+ *  code. */
+function bindCode(measured: MeasuredCode | undefined, plan: { file: string; now: Record<string, string | null> }, hash: (files: string[]) => Record<string, string | null>): CodeReason[] {
+  if (!measured) return [{ kind: "code-unrecorded", plan: plan.file }];
+  const out: CodeReason[] = [];
+  const was = measured.files, dropped = Object.keys(was).filter((f) => !Object.hasOwn(plan.now, f));
+  const now = { ...plan.now, ...hash(dropped) };
+  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was, f) || was[f] !== now[f])
+    .map((f) => (!Object.hasOwn(was, f) ? `${f} (not recorded when measured)` : now[f] === null ? `${f} (missing)` : f));
+  if (differ.length) out.push({ kind: "code-differs", files: differ });
+  if (measured.changed?.length) out.push({ kind: "code-moved", files: measured.changed });
+  return out;
+}
+
 /** Bytes the caller already read this run (verify-build's project graph), else undefined: read from disk. */
 export type CachedBytes = (rel: string) => Uint8Array | undefined;
 
 export interface ReportFreshness {
-  /** what --compare records about the code of the plan it used: each code file's content hash and git HEAD — none when the
-   *  plan lists no files[] (the plan's waivers/descopes hash is owner-decisions.ts's, beside it) */
-  stamp(plan: { file: string; plan: Plan }): { code?: CodeInputs };
+  /** what --compare records about the code of the plan it used — the hashes the MEASUREMENT recorded of its files, never
+   *  the ones on disk now, and git HEAD — with why the two are not the same code (`reasons`, bindCode). Nothing when the plan
+   *  lists no files[]; no `code` when the measurement recorded none. A static-only file measured no page: it can never pass, and
+   *  the code recorded is the code on disk. (The plan's waivers/descopes hash is owner-decisions.ts's, beside it.) */
+  stamp(plan: { file: string; plan: Plan }, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean }): { code?: CodeInputs; reasons: CodeReason[] };
   /** why report `rel` (project-relative; its expectation is `<set>.expected.json` beside it) no longer holds for this plan
    *  and export, in order — [] = fresh */
   judge(rel: string, inputs: ReportInputs, now: { plan: Plan; exportDoc: unknown }): StaleReason[];
@@ -165,8 +201,14 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
   }
 
   return {
-    stamp(p) {
-      return p.plan.files ? { code: { plan: p.file, files: codeNow(p.plan), gitHead: git.head(root) } } : {};
+    stamp(p, measured) {
+      if (!p.plan.files) return { reasons: [] };
+      const now = codeNow(p.plan);
+      const code = (files: Record<string, string | null>): CodeInputs => ({ plan: p.file, files, gitHead: git.head(root) });
+      if (measured.staticOnly) return { code: code(now), reasons: [] };
+      const reasons = bindCode(measured.code, { file: p.file, now }, (files) => fileHashes(files, root, o.cached));
+      const was = measured.code?.files;
+      return was ? { code: code(Object.fromEntries(Object.keys(now).flatMap((f) => (Object.hasOwn(was, f) ? [[f, was[f] ?? null]] : [])))), reasons } : { reasons };
     },
     judge(rel, inputs, now) {
       const out: StaleReason[] = [];
@@ -184,7 +226,7 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
       if (!measured) out.push({ kind: "no-code" });
       else {
         const h = codeNow(now.plan);
-        // a mapped module an older report never hashed reads "(not recorded)" — one re-compare records it
+        // a mapped module an older report never hashed reads "(not recorded)" — measuring again records it
         const differ = Object.keys(h).filter((f) => measured[f] !== h[f]).map((f) => (measured[f] === undefined ? `${f} (not recorded)` : f));
         if (differ.length) out.push({ kind: "code-changed", files: differ });
       }

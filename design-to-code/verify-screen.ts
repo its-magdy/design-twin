@@ -155,7 +155,7 @@ export function main(argv: string[]): number | Promise<number> {
     "      and the built value (any change reopens it). Only on the owner's explicit word. Refuses a node with no delta:\n" +
     "      absent components, failed interactions and unmeasured nodes are never waivable. Refuses a report whose run is\n" +
     "      unverified (its integrity[]), or that records no integrity[] (re-run --compare first). Re-run --compare to apply.\n" +
-    `  ${scriptCmd("verify-screen")} --status <Layer>__<id> --phase <${STATUS_PHASES.join("|")}> [--run <id> | --new-run] [--detail "…"] [--by agent|orchestrator] [--dir design/verify] [--publish <stageDir>]\n` +
+    `  ${scriptCmd("verify-screen")} --status <Layer>__<id> --phase <${STATUS_PHASES.join("|")}> [--run <id> | --new-run] [--detail "…"] [--by agent|orchestrator] [--dir design/verify] [--publish <stageDir>] [--plan <plan.json>]\n` +
     "      writes the run's LIVE status (status v2: runId, rev, machine time) atomically in the run cache —\n" +
     "      node_modules/.cache/designtwin-verify/<Layer>__<id>.status.json (the project's: the nearest package.json at or above <dir>, or the\n" +
     "      workspace root its dependencies are hoisted to, never past .git; the OS temp dir, not shared between sandboxed and unsandboxed\n" +
@@ -170,6 +170,9 @@ export function main(argv: string[]): number | Promise<number> {
     "      not the one the probe recorded in this run — then publishes, records the sha256 of <Layer>__<id>.expected/.measured.json (and\n" +
     "      .evidence.json when this run published it), and writes the final status into <dir>/<Layer>__<id>.status.json. --publish copies every\n" +
     "      file of a staging directory into <dir> (tmp file in <dir>, then rename) — stage in the run cache while any page of the app is open.\n" +
+    "      For a measured file written by hand (native; no probe), `measuring` and `measured`/`done` also record the content hashes of the\n" +
+    "      screen's code — --compare refuses to pass a measurement of other code (the probe records its own). --plan names the plan when\n" +
+    "      the frame's node does not lead to it.\n" +
     `  ${scriptCmd("verify-screen")} --wait <Layer>__<id> --run <id> [--timeout <s>=1200] [--stall <s>=300] [--interval <s>=2] [--dir design/verify]\n` +
     "      waits (on the live status, else <dir>/<Layer>__<id>.status.json) until run <id> is done and <Layer>__<id>.measured.json (and the\n" +
     "      evidence this run published) is the file it names, then prints the --compare command (exit 0; with --interactions only for evidence this run published);\n" +
@@ -220,10 +223,10 @@ export function main(argv: string[]): number | Promise<number> {
   const runFlags = ["phase", "run", "new-run", "detail", "dir", "publish", "timeout", "stall", "interval"] as const;
   if (flags.status !== undefined || flags.wait !== undefined) {
     if (flags.status !== undefined && flags.wait !== undefined) { console.error("pass --status or --wait, not both\n" + USAGE); return 2; }
-    const other = (["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "plan", "all-fields", "record-plan", "capture"] as const).filter((k) => flags[k] !== undefined);
+    const other = (["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture"] as const).filter((k) => flags[k] !== undefined);
     if (other.length || files.length) { console.error(`--${flags.status !== undefined ? "status" : "wait"} takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}\n` + USAGE); return 2; }
     if (flags.wait !== undefined) {
-      const bad = (["phase", "new-run", "detail", "publish", "by"] as const).filter((k) => flags[k] !== undefined);
+      const bad = (["phase", "new-run", "detail", "publish", "by", "plan"] as const).filter((k) => flags[k] !== undefined);
       if (bad.length) { console.error(`--wait takes none of ${bad.map((k) => `--${k}`).join(", ")}\n` + USAGE); return 2; }
       return waitMain(flags.wait, flags, USAGE);
     }

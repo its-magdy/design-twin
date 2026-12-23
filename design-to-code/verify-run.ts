@@ -39,9 +39,13 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { setTimeout as sleep } from "node:timers/promises";
-import { bindMeasured, measuredText } from "./report-freshness.ts";
+import { bindMeasured, measuredText, reportInputs } from "./report-freshness.ts";
+import { frameCode, measuredCode } from "./measured-code.ts";
+import type { CodeHashes } from "./measured-code.ts";
+import { isVerifyExpectation, isVerifyReport } from "./doc-guards.ts";
+import type { MeasuredCode } from "./types.ts";
 import { anyJson, readJson } from "../bridge/src/read-json.ts";
-import { isJsonObject } from "./types.ts";
+import { isJsonObject, isMeasuredCode } from "./types.ts";
 import { scriptCmd, shellArg } from "./cli-args.ts";
 import { RunCacheUnwritable, UNWRITABLE_CODES, canonical, runCacheDir, runCacheOf } from "./run-cache.ts";
 import { errCode, firstLine } from "../bridge/src/errmsg.ts";
@@ -49,7 +53,7 @@ import { renameOver, tmpSuffix, writeFileAtomic } from "../bridge/src/atomic-wri
 import { LockBusy, LockLost, acquireFileLock, lockFileOf, processState, thisProcess } from "../bridge/src/file-lock.ts";
 import { EXPORT_DIR, PLAN_DIR, VERIFY_DIR } from "../bridge/src/project-layout.ts";
 import { screenKey, setKey } from "./screen-key.ts";
-import { SET_FILE, isToolOwned, setFile } from "./verify-sets.ts";
+import { SET_FILE, isToolOwned, projectOfSet, setFile } from "./verify-sets.ts";
 import { STATUS_PHASES, STATUS_SCHEMA, TERMINAL_PHASES, isPhase, liveStatusFile, openRunSets, readStatusFile, runCommands } from "./verify-status.ts";
 import type { OwnRunStamp, ReplacedRun, StatusPhase, StatusWriter, VerifyStatusV2 } from "./verify-status.ts";
 
@@ -123,6 +127,9 @@ export interface StatusWrite {
   expectationSha256?: string;
   measuredSha256?: string;
   evidenceSha256?: string;
+  /** the code of the file measuredSha256 names, and its hashes at `measuring` (VerifyStatusV2) */
+  code?: MeasuredCode;
+  codeBefore?: CodeHashes;
   published?: string[];
   /** a probe's own run: who started it (carried forward by that probe's own writes, and by a write that ends the run) */
   ownRun?: OwnRunStamp;
@@ -323,6 +330,10 @@ export function writeStatus(base: string, p: StatusWrite, hooks: StatusWriteHook
       const v = w[k] ?? (same ? same[k] : undefined);
       return v !== undefined ? { [k]: v } : {};
     };
+    // the code belongs to the measured file it was recorded with: another measured file in the run drops it; the run's FIRST
+    // `measuring` hashes stay, so a later one never hides an edit
+    const code = w.code ?? (same && (w.measuredSha256 === undefined || w.measuredSha256 === same.measuredSha256) ? same.code : undefined);
+    const codeBefore = same?.codeBefore ?? w.codeBefore;
     const published = w.published !== undefined || (same && same.published) ? [...new Set([...(same && same.published) || [], ...(w.published || [])])].sort() : undefined;
     // a probe's own run stays one only through that probe's own writes (an own writer), or a write that ends it: a writer that
     // continues the run (an orchestrator's --status without --run, a verifier's probe --run) adopts it — no later probe
@@ -339,6 +350,8 @@ export function writeStatus(base: string, p: StatusWrite, hooks: StatusWriteHook
     const doc: VerifyStatusV2 = {
       schema: STATUS_SCHEMA, screen: path.basename(base), runId: w.runId, rev: same ? same.rev + 1 : 1, phase, detail, at: new Date().toISOString(), by: w.by,
       ...pick("expectationSha256"), ...pick("measuredSha256"), ...pick("evidenceSha256"),
+      ...(code !== undefined ? { code } : {}),
+      ...(codeBefore !== undefined ? { codeBefore } : {}),
       ...(published !== undefined ? { published } : {}),
       ...(ownRun !== undefined ? { ownRun } : {}),
       ...(failures !== undefined ? { probeFailures: failures } : {}),
@@ -678,10 +691,41 @@ function checkMeasured(base: string, measFile: string, runId: string, sameRun: V
   return { refused: `${measFile}: ${measuredText(why)} — ${next}` };
 }
 
+/** A measured file no probe wrote: it carries neither the shipped probe's identity nor a run. Its code is the run status's
+ *  to record; a probe's file without `code` is an older probe's, and nothing recorded now says what that one measured. */
+export const measuredByHand = (m: { probe?: unknown; runId?: unknown }): boolean => m.probe === undefined && m.runId === undefined;
+/** The project whose design/verify/ holds `base`, else the current directory (as --compare reads it). */
+const projectOf = (base: string): string => projectOfSet(base, process.cwd());
+/** The code hashes of `base`'s frame now; null when no plan describes it (or there is no expectation yet). */
+function codeOfSet(base: string, plan: string | undefined): CodeHashes | null {
+  const r = readJson(setFile(base, "expected"), isVerifyExpectation);
+  return "doc" in r ? frameCode(projectOf(base), r.doc, plan !== undefined ? path.resolve(plan) : undefined) : null;
+}
+/** The code to record with a measured file written by hand (sha `sha`), or undefined: it records its own, a probe wrote it,
+ *  or no plan lists the code. The same file recorded before — by a status of the set, or in its report — keeps what was
+ *  recorded then: recording an old measurement again never makes it one of the code on disk now. */
+function codeOfHandMeasured(base: string, measFile: string, sha: string, before: CodeHashes | undefined, plan: string | undefined): MeasuredCode | undefined {
+  const m = readJson(measFile, anyJson);
+  if (!("doc" in m) || !isJsonObject(m.doc) || !measuredByHand(m.doc) || isMeasuredCode(m.doc.code)) return undefined;
+  for (const file of [liveStatusFile(base), statusFile(base)]) {
+    const st = readStatusFile(file);
+    if (st !== null && st !== "v1" && st.measuredSha256 === sha) return st.code;
+  }
+  const rep = readJson(setFile(base, "report"), isVerifyReport);
+  if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) {
+    const files = reportInputs(rep.doc).code?.files;
+    return files ? { files } : undefined;
+  }
+  const now = before ?? codeOfSet(base, plan);
+  return now ? measuredCode(projectOf(base), now) : undefined;
+}
+
 const RUN_ID = /^[\w.:-]+$/;
 
 export interface StatusFlags { phase?: string | undefined; run?: string | undefined; "new-run"?: boolean | undefined; detail?: string | undefined; dir?: string | undefined; publish?: string | undefined;
-  by?: string | undefined }
+  by?: string | undefined;
+  /** a plan the frame's node does not lead to (--compare --plan's): its code is hashed too */
+  plan?: string | undefined }
 /**
  * `--status <S> --phase <p> …` → exit 0 wrote / 1 refused (a check, or another status write held the lock) / 2 usage (or a write to a run that already ended,
  * or, without --new-run, while another run is open) / 6 the run cache is not writable (printed as
@@ -744,7 +788,11 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
     fs.rmSync(probe, { force: true });
   });
 
-  const shas: Pick<StatusWrite, "expectationSha256" | "measuredSha256" | "evidenceSha256"> = {};
+  const shas: Pick<StatusWrite, "expectationSha256" | "measuredSha256" | "evidenceSha256" | "code" | "codeBefore"> = {};
+  if (phase === "measuring") {
+    const before = codeOfSet(base, f.plan);
+    if (before) shas.codeBefore = before;
+  }
   if (phase === "done" || phase === "measured") {
     // done (and measured — the recovery the probe prints when its own write was refused) names the exact files
     // it is about — checked BEFORE anything is published: a measured file taken against another expectation,
@@ -756,6 +804,9 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
     if ("refused" in checked) { console.error(`refused  ${checked.refused}`); return 1; }
     shas.expectationSha256 = checked.expectationSha256;
     shas.measuredSha256 = checked.measuredSha256;
+    const code = codeOfHandMeasured(base, measFile, checked.measuredSha256, sameRun?.codeBefore, f.plan);
+    if (code) shas.code = code;
+    if (code?.changed) console.error(`note  the code changed while the screen was being measured: ${code.changed.join(", ")} — --compare will ask for another measurement`);
   }
   let prep: PreparedPublish | undefined;
   if (f.publish !== undefined) {

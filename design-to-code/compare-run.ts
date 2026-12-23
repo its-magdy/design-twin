@@ -27,7 +27,7 @@ import { isJsonObject } from "./types.ts";
 import type { ArtifactCheck, CodeInputs, InteractionEvidence, MeasuredComponent, Plan, VerifyMeasured, VerifyReport } from "./types.ts";
 import type { CompareOptions } from "./verify-compare.ts";
 import type { Expectation } from "./verify-shared.ts";
-import { readStatusAt, statusFile } from "./verify-run.ts";
+import { measuredByHand, readStatusAt, statusFile } from "./verify-run.ts";
 import type { VerifyStatusV2 } from "./verify-run.ts";
 import { openVerifySet, setFile, underRoot, verifySets } from "./verify-sets.ts";
 
@@ -152,7 +152,7 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   });
 
   // tie the report to the code it measured — the plan (design/plan/*.json) for this frame lists the files; their content
-  // hashes and `git rev-parse HEAD` go into report.inputs.code. The same plan supplies waivers[], descopes[] and foldedInto
+  // hashes, taken when the screen was measured, and `git rev-parse HEAD` go into report.inputs.code. The same plan supplies waivers[], descopes[] and foldedInto
   // anchors — found whether or not it lists files.
   const compareNotes: string[] = [];
   let flagged: { file: string; plan: Plan } | undefined;
@@ -173,11 +173,14 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   const planHit: ChosenPlan | null = plan.now;
   // --record-plan writes into the plan this compare uses — none is a usage error BEFORE anything is compared or written
   if (flags.recordPlan && !planHit) return refuse(`--record-plan: no plan in design/plan/ describes this frame${idlessNote(chosen.idless)} (run from the project root) — pass --plan <plan.json>`);
-  // what this compare was computed against (report-freshness.ts stamp): the chosen plan's files[] and every module its
-  // anchors/components map (a shared shell) and git HEAD (the waivers/descopes hash is the plan binding's, in compare)
-  const stamped = planHit ? reportFreshness(root).stamp(planHit) : undefined;
+  // the code that was measured (report-freshness.ts stamp): the chosen plan's files[] and every module its
+  // anchors/components map (a shared shell), as the measured file recorded them — or, for one written by hand, as the run
+  // status that recorded this very file did — and git HEAD (the waivers/descopes hash is the plan binding's, in compare)
+  const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
+  const measuredCode = measured.code ?? (measuredByHand(measured) ? st?.code : undefined);
+  const stamped = planHit ? reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only" }) : undefined;
   let code: CodeInputs | undefined;
-  if (planHit && stamped?.code) {
+  if (planHit && stamped && (stamped.code || stamped.reasons.length)) {
     code = stamped.code;
     // what the code hashes leave out, beside them in the report's input notes
     const skipped = planCodeSkippedNote(planHit.plan, root);
@@ -222,7 +225,7 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
     ...(visualDiff ? { visualDiff } : {}), ...(inputNotes.length ? { inputNotes } : {}),
     ...(evidence ? { interactions: evidence.list } : {}), ...(evidence && evidence.components.length ? { components: evidence.components } : {}),
     ...(evidence && evidence.inferred !== undefined ? { inferred: evidence.inferred } : {}),
-    expectationSha256: sha(at(expFile)), measuredSha256: measuredSha, artifactCheck, ...ifDefined("code", code), ...ifDefined("against", against), plan,
+    expectationSha256: sha(at(expFile)), measuredSha256: measuredSha, artifactCheck, ...ifDefined("code", code), ...(stamped?.reasons.length ? { codeReasons: stamped.reasons } : {}), ...ifDefined("against", against), plan,
   };
   return { ok: true, expectation, measured, options, set: { name: setName, outBase, statusBase }, recordInto: flags.recordPlan ? planHit : null, notes };
 }

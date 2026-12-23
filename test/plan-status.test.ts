@@ -7,14 +7,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
-import { exportContentSha256, legacyPlanHash, planHash } from "../design-to-code/content-hash.ts";
+import { exportContentSha256, fileHashes, legacyPlanHash, planCodeFiles, planHash } from "../design-to-code/content-hash.ts";
 import { parsePlan } from "../design-to-code/doc-guards.ts";
 import { lifecycleOf, planStatus, rootOfPlan, storedComputed } from "../design-to-code/plan-status.ts";
 import { waiversHash } from "../design-to-code/owner-decisions.ts";
 import { reportFreshness } from "../design-to-code/report-freshness.ts";
 import type { Git } from "../design-to-code/report-freshness.ts";
+/** the code of `plan` as a measurement taken now records it */
+const codeNow = (root: string, plan: Plan): { code: MeasuredCode } => ({ code: { files: fileHashes(planCodeFiles(plan, root), root) } });
 import type { ExportHit } from "../design-to-code/verify-locate.ts";
-import type { Plan, PlanHookRecord } from "../design-to-code/types.ts";
+import type { MeasuredCode, Plan, PlanHookRecord } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
 import { screenExport } from "./fixtures.ts";
 
@@ -138,7 +140,7 @@ console.log("status — precedence over the lifecycle, the hook's state and the 
   const REP = "design/verify/Plots__1_1.report.json";
   // a report as --compare writes it: the export it measured, the code and waivers stamped (report-freshness.ts stamp)
   const putReport = (plan: Plan, verdict: string, extra: object = {}): void => {
-    const s = reportFreshness(p.root, { git: noGit }).stamp({ file: PLAN, plan });
+    const s = reportFreshness(p.root, { git: noGit }).stamp({ file: PLAN, plan }, codeNow(p.root, plan));
     p.put(REP, { schema: "designtwin/verify-report@2", screen: "Plots", verdict, headline: `${verdict.toUpperCase()} — 3/3`, why: [],
       inputs: { exportContentSha256: exportContentSha256(doc), ...s, waivers: { plan: PLAN, sha256: waiversHash(plan) } }, ...extra });
   };
@@ -167,7 +169,7 @@ console.log("status — precedence over the lifecycle, the hook's state and the 
     // located report's: the variant's)
     const VAR = "design/verify/Plots__1_1.narrow.report.json";
     const putAt = (rel: string, head: string): void => {
-      const s = reportFreshness(p.root, { git: { head: () => head, dirty: () => null } }).stamp({ file: PLAN, plan: base });
+      const s = reportFreshness(p.root, { git: { head: () => head, dirty: () => null } }).stamp({ file: PLAN, plan: base }, codeNow(p.root, base));
       p.put(rel, { schema: "designtwin/verify-report@2", screen: "Plots", verdict: "pass", headline: "PASS — 3/3", why: [],
         inputs: { exportContentSha256: exportContentSha256(doc), ...s, waivers: { plan: PLAN, sha256: waiversHash(base) } } });
     };
@@ -242,7 +244,7 @@ console.log("status — precedence over the lifecycle, the hook's state and the 
   fs.rmSync(path.join(p.root, REP));
   const EXP = JSON.stringify({ schema: "designtwin/verify-expectation@2", frame: { nodeId: "1:1", name: "Plots" }, hidden: { ids: [] } });
   p.put("design/verify/Plots.expected.json", EXP);
-  const s = reportFreshness(p.root, { git: noGit }).stamp({ file: PLAN, plan: base });
+  const s = reportFreshness(p.root, { git: noGit }).stamp({ file: PLAN, plan: base }, codeNow(p.root, base));
   p.put("design/verify/Plots.report.json", { schema: "designtwin/verify-report@2", screen: "Plots", verdict: "pass", why: [],
     inputs: { exportContentSha256: exportContentSha256(doc), expectationSha256: sha256Hex(EXP), ...s, waivers: { plan: PLAN, sha256: waiversHash(base) } } });
   const byFrame = at(hooked(p.root, base));

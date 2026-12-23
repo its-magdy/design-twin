@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileHashes } from "../design-to-code/content-hash.ts";
 import { gatherCompareRun } from "../design-to-code/compare-run.ts";
 import type { CompareRun, CompareRunFlags, CompareRunRefusal } from "../design-to-code/compare-run.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
@@ -143,6 +144,8 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   p.put(mRel, measure());
   p.put("src/A.tsx", "export {}\n");
   p.put("src/B.tsx", "export {}\n");
+  /** the measured file, taken with the code as it is on disk now (the probe's measured.code) */
+  const measureNow = (...files: string[]): string => p.put(mRel, measure({ code: { files: fileHashes(files, p.root) } }));
   const codeOf = (r: CompareRun | null): string => { const c = r?.options.code; return c ? `${c.plan} ${Object.keys(c.files).join(",")}` : "none"; };
   // a plan whose nodeId names another node (its name carries the frame's id: nodeId wins), and a plan that names no node
   p.put(`design/plan/${S}.json`, { nodeId: "9:9", files: ["src/A.tsx"] });
@@ -159,6 +162,7 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   const two = p.gather(mRel);
   check(`[plans] two plans of the node → refused naming both (got ${two.ok ? "ok" : two.message})`,
     !two.ok && two.message.startsWith(`error  node 1:1 has 2 plans (design/plan/Crates_bins.json, design/plan/${S}.json) — one node, one plan: keep one, or pass --plan`));
+  measureNow("src/A.tsx", "src/B.tsx", "src/shell/Sidebar.tsx");
   const flag = ran(gatherCompareRun(p.expFile, path.join(p.root, mRel), { plan: "design/plan/Crates_bins.json" }, p.root));
   check(`[plans] --plan wins over them: its code hashes, and a note names the other (got ${codeOf(flag)})`,
     codeOf(flag) === "design/plan/Crates_bins.json src/B.tsx" && !!flag && flag.notes.includes(`using design/plan/Crates_bins.json (--plan); design/plan/ also describes node 1:1 in design/plan/${S}.json`));
@@ -192,8 +196,8 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   const mine = { nodeId: "1:1", interactions: [], files: ["src/A.tsx"] };
   const p = project("design/verify", buildExpectation(docs, { plan: { file: "scratch/mine.json", plan: mine } }));
   const mRel = `design/verify/${S}.measured.json`;
-  p.put(mRel, measure());
   p.put("src/A.tsx", "export {}\n");
+  p.put(mRel, measure({ code: { files: fileHashes(["src/A.tsx"], p.root) } }));
   p.put("scratch/mine.json", mine);
   p.put(`design/plan/${S}.json`, { files: ["src/A.tsx"] });
   p.put("design/plan/Crates_bins.json", { nodeId: "1:1", files: ["src/A.tsx"] });

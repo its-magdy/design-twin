@@ -37,7 +37,8 @@ import { pctText, scaleText } from "./verify-shared.ts";
 import { resolveInside } from "../bridge/src/export-reader.ts";
 import { firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind, pwFirstLine } from "./pw-errors.ts";
-import { EXPORT_DIR, VERIFY_DIR } from "../bridge/src/project-layout.ts";
+import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
+import { projectOfSet } from "./verify-sets.ts";
 import type { PageDocument, PageElement, PageWindow } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- caps
@@ -52,8 +53,7 @@ export type VisualPrep =
 /** The project root whose design/export the expectation's reference path is relative to: the directory above
  *  design/verify/ when the expectation file sits in one, else `project` (--project / cwd). */
 export function referenceRoot(expected: string, project: string): string {
-  const dir = path.resolve(path.dirname(expected));
-  return dir.endsWith(path.sep + VERIFY_DIR) ? path.dirname(path.dirname(dir)) : project;
+  return projectOfSet(expected, project);
 }
 export const REFERENCE_MALFORMED = "the expectation's referenceImage is malformed — re-run --expect";
 /** Is there a usable, unchanged reference for the expectation's first frame? Reads the PNG under `root` (referenceRoot; no

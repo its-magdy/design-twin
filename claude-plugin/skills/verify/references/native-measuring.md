@@ -70,7 +70,9 @@ Check these before you call anything wrong:
 ## The measured file on a native stack
 
 Put `expectationSha256` (the sha256 of the `.expected.json` you measured against — `shasum -a 256`) at the top level,
-so a report can never be read against a newer expectation than it was measured on. The file names no run: write it
+so a report can never be read against a newer expectation than it was measured on. Send `--phase measuring` before the
+first capture: it hashes the screen's code, and `measured` hashes it again — code edited in between, or after, needs a new
+measurement in a new run (with its own `measuredAt`). The file names no run: write it
 before sending `--status <Layer>__<id> --phase measured --run <id>`, which records its sha256 in your run — that record is
 what ties it to the run (`--compare` judges a measured file that names no run by the run whose status is beside it,
 and a file that run did not record is `incomplete`). On a native stack everything —

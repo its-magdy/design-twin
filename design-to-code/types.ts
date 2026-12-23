@@ -1094,6 +1094,14 @@ export interface ProbeFrame { nodeId: string; selector: string; via: "tag" | "si
 export interface ProbeNavigation { events: Array<{ type: string; url: string; at: number }>; afterInitialLoad: number; reruns: number }
 /** measured.notMeasured[] from the shipped probe: a spec it could not match, and why. */
 export interface ProbeNotMeasured { nodeId: string; why: string }
+/** The code a measurement read, by content (measured-code.ts): each file's hash once the page was measured, and the
+ *  files whose hash differed before it (the page may show either version). */
+export interface MeasuredCode { files: Record<string, string | null>; changed?: string[] }
+/** Hashes by project-relative path (null: not on disk). */
+export const isCodeHashes = (x: unknown): x is MeasuredCode["files"] => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
+/** A recorded code state (measured.code, a run status's code). */
+export const isMeasuredCode = (x: unknown): x is MeasuredCode => isJsonObject(x) && isCodeHashes(x.files)
+  && (x.changed === undefined || (Array.isArray(x.changed) && x.changed.every((f) => typeof f === "string")));
 /** <Screen>.measured.json — the probe's output, read as-is. */
 export interface VerifyMeasured {
   measuredAt?: string;
@@ -1123,6 +1131,8 @@ export interface VerifyMeasured {
   runId?: string;
   /** the build the probe was served */
   build?: BuildIdentity;
+  /** the code of the screen's plan while it was measured (absent: no plan described the frame, or an older probe) */
+  code?: MeasuredCode;
   /** data-dt-node values on visible elements that are no expected/hidden/instance/frame id ({id, elements}: first 50, sorted) */
   tagsNotInExpectation?: { count: number; ids: Array<{ id: string; elements: number }> };
   /** the steps replayed before measuring */

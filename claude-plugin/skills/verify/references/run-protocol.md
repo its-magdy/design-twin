@@ -60,7 +60,8 @@ Phases, in order: `queued` → `starting` → `renderer-found` → `renderer-rea
 `renderer-ready` is whatever "ready to capture" means on the stack — dev server answering, simulator booted,
 emulator up, test harness compiled. On web the probe writes `measuring` and `measured` itself when it is given
 `--run <id>`. `measured` and `done` check the file: `<Layer>__<id>.measured.json` must exist and name the current
-expectation (on native, write it before sending `measured`). Write `failed` with the reason when you give up, so
+expectation (on native, write it before sending `measured`; send `measuring` before the first capture — the two record
+which code was measured, and `--compare` refuses a file with none. `--plan <plan.json>` names a plan of another frame). Write `failed` with the reason when you give up, so
 the last phase is never left hanging. The status (`designtwin/verify-status@2`) holds `runId`, `rev`, `phase`,
 `detail`, `at` and the shas of the expectation, measured and evidence files — and `replaced` (`runId`, `phase`, `at`)
 when its record replaced another run that had ended.

@@ -9,7 +9,7 @@
 // schema validator. Maps have their own full validator (map-validate.ts validateMap).
 //
 // Each guard carries an `expected` string: what bridge/src/read-json.ts prints when a file fails it (DocGuard).
-import { PLAN_VERIFICATION_RECORD_SCHEMA, isJsonObject } from "./types.ts";
+import { PLAN_VERIFICATION_RECORD_SCHEMA, isJsonObject, isMeasuredCode } from "./types.ts";
 import type { JsonObject, PlanVerificationRecord } from "./types.ts";
 import { isStringArray } from "../bridge/src/json-util.ts";
 import type { VariableComposedColor } from "../bridge/src/doc-types.ts";
@@ -219,6 +219,7 @@ const MEASURED_EXTRAS: ReadonlyArray<readonly [key: string, ok: (x: unknown) => 
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) — the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} — read as build: unknown"],
+  ["code", isMeasuredCode, "the measured code {files: {path: hash}, changed?: [path]} — read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block

@@ -15,8 +15,8 @@ import { stepsSha256 } from "./probe-steps.ts";
 import { MEASURED_PHASES, TERMINAL_PHASES } from "./verify-run.ts";
 import type { VerifyStatusV2 } from "./verify-run.ts";
 import { shellArg } from "./cli-args.ts";
-import { bindMeasured, codeChanged, measuredText, stampEvidence } from "./report-freshness.ts";
-import type { MeasuredReason } from "./report-freshness.ts";
+import { bindMeasured, codeChanged, codeText, measuredText, stampEvidence } from "./report-freshness.ts";
+import type { CodeReason, MeasuredReason } from "./report-freshness.ts";
 import { isJsonObject } from "./types.ts";
 import { CANONICAL_MATCHED_BY, idSuffix, isSharedEdges, normText } from "./probe-match.ts";
 import type { MatchedBy } from "./probe-match.ts";
@@ -322,7 +322,10 @@ const LIMITS = [
  *  round's report (the one about to be overwritten, or --against), for a coverage comparison only. */
 export interface CompareOptions {
   interactions?: InteractionEvidence[] | null; components?: MeasuredComponent[] | null; expectationSha256?: string; measuredSha256?: string;
-  artifactCheck?: ArtifactCheck[] | null; code?: CodeInputs; against?: { file: string; report: VerifyReport } | null;
+  artifactCheck?: ArtifactCheck[] | null;
+  /** the code that was measured (report-freshness.ts stamp), and why it is not the code on disk now — integrity reasons */
+  code?: CodeInputs; codeReasons?: CodeReason[];
+  against?: { file: string; report: VerifyReport } | null;
   /** what readableMeasured() dropped from the measured file (malformed optional extras) — reported, never judged */
   inputNotes?: string[] | null;
   /** readableMeasured() dropped a malformed measured.behaviour — report.behaviour says so (not "no block") */
@@ -471,7 +474,7 @@ const NEVER_MEASURED_HEADLINE_MIN = 2;
 const MEASURED_TOP_KEYS = {
   measuredAt: true, renderer: true, viewport: true, theme: true, artifacts: true, expectationSha256: true, mode: true, reason: true,
   nodes: true, components: true, interactions: true, consoleErrors: true, notMeasured: true, componentsMissing: true, probe: true,
-  frame: true, frames: true, navigation: true, matchedByCensus: true, notes: true, runId: true, build: true,
+  frame: true, frames: true, navigation: true, matchedByCensus: true, notes: true, runId: true, build: true, code: true,
   tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true,
 } as const satisfies Record<keyof VerifyMeasured, true>;
 // (a hand-written probe's top-level `navEvents` object is its page-wide navigation log — the canonical key is
@@ -1621,7 +1624,7 @@ function componentsAbsentOf(g: Pick<Graded, "comps" | "bySet">): Pick<Graded, "c
   }
   return { componentsAbsent };
 }
-/** the run's integrity (another or no expectation, an unfinished run, another measured file) — ranked first in the verdict */
+/** the run's integrity (another or no expectation, other code, an unfinished run, another measured file) — ranked first in the verdict */
 function runIntegrity(cx: CompareCtx): Pick<Graded, "st" | "integrity" | "measuredRun"> {
   const { measured, opts } = cx;
   const st = opts.status && opts.status.status !== "v1" ? opts.status.status : null;
@@ -1637,6 +1640,8 @@ function runIntegrity(cx: CompareCtx): Pick<Graded, "st" | "integrity" | "measur
   let otherMeasured: MeasuredReason | undefined;
   if (otherExp) integrity.push(`${measuredText(otherExp)} — re-measure`);
   if (noExp) integrity.push(`${measuredText(noExp)} — nothing ties these numbers to this design; re-measure with the shipped probe`);
+  // the code on disk is not (or cannot be shown to be) the code these numbers were read from
+  for (const r of opts.codeReasons ?? []) integrity.push(codeText(r));
   // a measured file that names its run, beside no status of that run (none found, a v1 file, another run's) —
   // nothing recorded it as that run's (the probe's status write was refused, or another run has started since).
   // Only when compare looked for one (opts.status null or set; undefined = an in-process caller that passed none).

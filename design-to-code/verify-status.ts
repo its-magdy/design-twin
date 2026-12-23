@@ -6,10 +6,11 @@
 import path from "node:path";
 import fs from "node:fs";
 import { anyJson, readJson } from "../bridge/src/read-json.ts";
-import { isJsonObject } from "./types.ts";
+import { isCodeHashes, isJsonObject, isMeasuredCode } from "./types.ts";
 import { runCacheDir } from "./run-cache.ts";
 import { setBaseOf, setFile } from "./verify-sets.ts";
 import { scriptCmd, shellArg } from "./cli-args.ts";
+import type { MeasuredCode } from "./types.ts";
 import type { ProcessStamp } from "../bridge/src/file-lock.ts";
 
 export const STATUS_SCHEMA = "designtwin/verify-status@2";
@@ -37,6 +38,11 @@ export interface VerifyStatusV2 {
   expectationSha256?: string;
   measuredSha256?: string;
   evidenceSha256?: string;
+  /** the code a measured file written by hand was measured with (measured-code.ts) — of the file measuredSha256 names. The
+   *  probe's files carry their own (measured.code) */
+  code?: MeasuredCode;
+  /** the hashes of that code at the run's first `measuring`: what `code` is checked against once the file is recorded */
+  codeBefore?: MeasuredCode["files"];
   /** file names --publish copied into the verify directory */
   published?: string[];
   /** a probe's own run (started without --run): the process that started it and when — so a run its probe left open
@@ -66,6 +72,7 @@ export function isVerifyStatusV2(x: unknown): x is VerifyStatusV2 {
   return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number"
     && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator")
     && optStr(x.expectationSha256) && optStr(x.measuredSha256) && optStr(x.evidenceSha256)
+    && (x.code === undefined || isMeasuredCode(x.code)) && (x.codeBefore === undefined || isCodeHashes(x.codeBefore))
     && (x.published === undefined || (Array.isArray(x.published) && x.published.every((p) => typeof p === "string")))
     && (x.ownRun === undefined || isOwnRunStamp(x.ownRun)) && (x.probeFailures === undefined || isFailureCount(x.probeFailures))
     && (x.replaced === undefined || isReplacedRun(x.replaced));
@@ -80,11 +87,12 @@ export function readStatusFile(file: string): VerifyStatusV2 | "v1" | null {
   const r = readJson(file, anyJson);
   if (!("doc" in r)) return null;
   if (isVerifyStatusV2(r.doc)) return r.doc;
-  // a malformed ownRun is ignored (read as a run nobody's probe owns), a malformed probeFailures as none counted, a
+  // malformed code hashes are read as none recorded, a malformed ownRun is ignored (read as a run nobody's probe owns), a malformed probeFailures as none counted, a
   // malformed replaced as no run replaced — never the whole status
-  if (isJsonObject(r.doc) && (r.doc.ownRun !== undefined || r.doc.probeFailures !== undefined || r.doc.replaced !== undefined)) {
-    const { ownRun, probeFailures, replaced, ...rest } = r.doc;
-    const kept = { ...rest, ...(isOwnRunStamp(ownRun) ? { ownRun } : {}), ...(isFailureCount(probeFailures) ? { probeFailures } : {}), ...(isReplacedRun(replaced) ? { replaced } : {}) };
+  if (isJsonObject(r.doc) && (r.doc.ownRun !== undefined || r.doc.code !== undefined || r.doc.codeBefore !== undefined || r.doc.probeFailures !== undefined || r.doc.replaced !== undefined)) {
+    const { ownRun, probeFailures, replaced, code, codeBefore, ...rest } = r.doc;
+    const kept = { ...rest, ...(isOwnRunStamp(ownRun) ? { ownRun } : {}), ...(isFailureCount(probeFailures) ? { probeFailures } : {}), ...(isReplacedRun(replaced) ? { replaced } : {}),
+      ...(isMeasuredCode(code) ? { code } : {}), ...(isCodeHashes(codeBefore) ? { codeBefore } : {}) };
     if (isVerifyStatusV2(kept)) return kept;
   }
   return isJsonObject(r.doc) && r.doc.schema === undefined && typeof r.doc.phase === "string" ? "v1" : null;

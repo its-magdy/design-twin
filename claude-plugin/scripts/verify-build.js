@@ -230,6 +230,8 @@ function visibility(roots) {
 
 // design-to-code/types.ts
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
+var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
+var isMeasuredCode = (x) => isJsonObject(x) && isCodeHashes(x.files) && (x.changed === void 0 || Array.isArray(x.changed) && x.changed.every((f) => typeof f === "string"));
 var PASSING_VERDICTS = ["pass", "pass-with-deviations"];
 function isPassingVerdict(v) {
   return typeof v === "string" && PASSING_VERDICTS.includes(v);
@@ -355,14 +357,14 @@ function mapModules(plan) {
   return out;
 }
 function planCodeFiles(plan, cwd) {
-  const listed2 = isUnknownArray(plan.files) ? plan.files.map(String) : [];
-  const seen = new Set(listed2.map((f) => path.posix.normalize(f.trim().split("\\").join("/"))));
+  const listed3 = isUnknownArray(plan.files) ? plan.files.map(String) : [];
+  const seen = new Set(listed3.map((f) => path.posix.normalize(f.trim().split("\\").join("/"))));
   const extra = /* @__PURE__ */ new Set();
   for (const m of mapModules(plan)) {
     const rel = mappedModulePath(m, cwd);
     if (rel !== null && !seen.has(rel)) extra.add(rel);
   }
-  return [...listed2, ...[...extra].sort()];
+  return [...listed3, ...[...extra].sort()];
 }
 function planCodeSkipped(plan, cwd) {
   const out = /* @__PURE__ */ new Set();
@@ -530,6 +532,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
+  ["code", isMeasuredCode, "the measured code {files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -1454,7 +1457,7 @@ var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeo
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
 function isVerifyStatusV2(x) {
-  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
+  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeHashes(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
 }
 isVerifyStatusV2.expected = "a verify status @2 {schema, screen, runId, rev, phase, detail, at, by}";
 var liveStatusFile = (base) => path7.join(runCacheDir(path7.dirname(base)), setFile(path7.basename(base), "status"));
@@ -1462,9 +1465,16 @@ function readStatusFile(file) {
   const r = readJson(file, anyJson);
   if (!("doc" in r)) return null;
   if (isVerifyStatusV2(r.doc)) return r.doc;
-  if (isJsonObject(r.doc) && (r.doc.ownRun !== void 0 || r.doc.probeFailures !== void 0 || r.doc.replaced !== void 0)) {
-    const { ownRun, probeFailures, replaced, ...rest } = r.doc;
-    const kept = { ...rest, ...isOwnRunStamp(ownRun) ? { ownRun } : {}, ...isFailureCount(probeFailures) ? { probeFailures } : {}, ...isReplacedRun(replaced) ? { replaced } : {} };
+  if (isJsonObject(r.doc) && (r.doc.ownRun !== void 0 || r.doc.code !== void 0 || r.doc.codeBefore !== void 0 || r.doc.probeFailures !== void 0 || r.doc.replaced !== void 0)) {
+    const { ownRun, probeFailures, replaced, code, codeBefore, ...rest } = r.doc;
+    const kept = {
+      ...rest,
+      ...isOwnRunStamp(ownRun) ? { ownRun } : {},
+      ...isFailureCount(probeFailures) ? { probeFailures } : {},
+      ...isReplacedRun(replaced) ? { replaced } : {},
+      ...isMeasuredCode(code) ? { code } : {},
+      ...isCodeHashes(codeBefore) ? { codeBefore } : {}
+    };
     if (isVerifyStatusV2(kept)) return kept;
   }
   return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
@@ -3218,6 +3228,7 @@ function reportInputs(report) {
     waiversSha256: isJsonObject(i.waivers) ? str(i.waivers.sha256) : null
   };
 }
+var listed = (files) => `${files.slice(0, 6).join(", ")}${files.length > 6 ? `, +${files.length - 6} more` : ""}`;
 var WAIVERS_CHANGED = "waivers changed since the last compare \u2014 re-run --compare (with --plan <plan.json> when several plans describe the frame)";
 function staleText(rel, r) {
   switch (r.kind) {
@@ -3230,12 +3241,22 @@ function staleText(rel, r) {
     case "expectation-changed":
       return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) \u2014 re-run --compare`;
     case "no-code":
-      return `${rel} does not record which code it measured (inputs.code) \u2014 re-run ${scriptCmd("verify-screen")} --compare from the project root, where design/plan/ lists this screen's files`;
+      return `${rel} does not record which code it measured (inputs.code) \u2014 re-measure the screen from the project root, where design/plan/ lists this screen's files, then --compare`;
     case "code-changed":
-      return `${rel} measured different code \u2014 changed since: ${r.files.slice(0, 6).join(", ")}${r.files.length > 6 ? `, +${r.files.length - 6} more` : ""} \u2014 re-run --compare`;
+      return `${rel} measured different code \u2014 changed since: ${listed(r.files)} \u2014 re-measure the screen, then --compare (comparing the old measurements again cannot verify it)`;
     case "waivers-changed":
       return `${rel}: ${WAIVERS_CHANGED} (the plan's waivers[]/descopes[] are not the ones the report applied)`;
   }
+}
+function bindCode(measured, plan, hash) {
+  if (!measured) return [{ kind: "code-unrecorded", plan: plan.file }];
+  const out = [];
+  const was = measured.files, dropped = Object.keys(was).filter((f) => !Object.hasOwn(plan.now, f));
+  const now = { ...plan.now, ...hash(dropped) };
+  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was, f) || was[f] !== now[f]).map((f) => !Object.hasOwn(was, f) ? `${f} (not recorded when measured)` : now[f] === null ? `${f} (missing)` : f);
+  if (differ.length) out.push({ kind: "code-differs", files: differ });
+  if (measured.changed?.length) out.push({ kind: "code-moved", files: measured.changed });
+  return out;
 }
 function reportFreshness(root, o = {}) {
   const git = o.git ?? systemGit;
@@ -3251,8 +3272,14 @@ function reportFreshness(root, o = {}) {
     }
   }
   return {
-    stamp(p) {
-      return p.plan.files ? { code: { plan: p.file, files: codeNow(p.plan), gitHead: git.head(root) } } : {};
+    stamp(p, measured) {
+      if (!p.plan.files) return { reasons: [] };
+      const now = codeNow(p.plan);
+      const code = (files) => ({ plan: p.file, files, gitHead: git.head(root) });
+      if (measured.staticOnly) return { code: code(now), reasons: [] };
+      const reasons = bindCode(measured.code, { file: p.file, now }, (files) => fileHashes(files, root, o.cached));
+      const was = measured.code?.files;
+      return was ? { code: code(Object.fromEntries(Object.keys(now).flatMap((f) => Object.hasOwn(was, f) ? [[f, was[f] ?? null]] : []))), reasons } : { reasons };
     },
     judge(rel, inputs, now) {
       const out = [];
@@ -3657,7 +3684,7 @@ function rootOfPlan(file, fallback) {
   return fallback || process.cwd();
 }
 var REPORT_SCHEMA_V2 = "designtwin/verify-report@2";
-var listed = (xs) => `${xs.slice(0, 6).join(", ")}${xs.length > 6 ? `, +${xs.length - 6} more` : ""}`;
+var listed2 = (xs) => `${xs.slice(0, 6).join(", ")}${xs.length > 6 ? `, +${xs.length - 6} more` : ""}`;
 function planStatus(root, o = {}) {
   const codeHashes = (plan) => fileHashes(planCodeFiles(plan || {}, root), root, o.cached);
   function codeDiff(plan, recorded) {
@@ -3749,13 +3776,13 @@ function planStatus(root, o = {}) {
         break;
       case "stale":
         hookState = "stale";
-        hookWhy = [`file(s) changed since the hook passed: ${listed(h.changed)}`];
+        hookWhy = [`file(s) changed since the hook passed: ${listed2(h.changed)}`];
         break;
       case "passed":
         break;
     }
     const unhashed = "unhashed" in h ? h.unhashed : [];
-    const unhashedWhy = unhashed.length ? [`hook: not hashed by the hook's last check (its record predates hashing of mapped modules), so not a change: ${listed(unhashed)} \u2014 the hook's next check of this plan records it; until then an edit to it does not reopen the plan (\`verify-build <plan>\` re-checks now)`] : [];
+    const unhashedWhy = unhashed.length ? [`hook: not hashed by the hook's last check (its record predates hashing of mapped modules), so not a change: ${listed2(unhashed)} \u2014 the hook's next check of this plan records it; until then an edit to it does not reopen the plan (\`verify-build <plan>\` re-checks now)`] : [];
     const reportWhy = rv.reasons.map((r) => (hookState ? "report: " : "") + r);
     if (rv.status === "failed") return { status: "failed", reasons: notes.concat(reportWhy, hookWhy.map((x) => "hook: " + x), unhashedWhy), reports: found };
     if (hookState) return { status: hookState, reasons: notes.concat(hookWhy, reportWhy, unhashedWhy), reports: found };
@@ -4286,12 +4313,12 @@ function deviationConflicts(plan) {
 function checkPlan({ plan, file }, cwd, opts) {
   const o = opts || {};
   const blocking = [], warnings = [];
-  const listed2 = plan.files || [];
-  const absent = listed2.filter((f) => !fs20.existsSync(path19.join(cwd, f)));
-  if (!listed2.length) warnings.push("`files` is empty \u2014 list every file this build created or changed; the literal and import checks only read the files named there, so nothing was checked");
+  const listed3 = plan.files || [];
+  const absent = listed3.filter((f) => !fs20.existsSync(path19.join(cwd, f)));
+  if (!listed3.length) warnings.push("`files` is empty \u2014 list every file this build created or changed; the literal and import checks only read the files named there, so nothing was checked");
   if (absent.length) warnings.push(`file(s) listed in \`files\` not found on disk: ${absent.join(", ")} \u2014 fix the path(s) (relative to the project root) or remove entries for files that were not written`);
   let built = null;
-  const graph = () => built || (built = o.graph ? o.graph() : planGraph(cwd, listed2));
+  const graph = () => built || (built = o.graph ? o.graph() : planGraph(cwd, listed3));
   const g = graph();
   const isFileNow = (rel) => {
     try {
@@ -4300,7 +4327,7 @@ function checkPlan({ plan, file }, cwd, opts) {
       return false;
     }
   };
-  const byFile = listed2.filter(isFileNow).map((rel) => g.cached(rel) !== void 0 && g.byRel.get(rel) || { rel, text: fs20.readFileSync(path19.join(cwd, rel), "utf8") });
+  const byFile = listed3.filter(isFileNow).map((rel) => g.cached(rel) !== void 0 && g.byRel.get(rel) || { rel, text: fs20.readFileSync(path19.join(cwd, rel), "utf8") });
   const code = codeOf(byFile);
   const source = code.map((f) => f.text).join("\n");
   const allowed = new Set((plan.allowedLiterals || []).filter((a) => a && a.reason && a.value !== void 0).map((a) => String(a.value).toLowerCase()));
@@ -4358,9 +4385,9 @@ function checkPlan({ plan, file }, cwd, opts) {
     const hit = hits.find((e) => kindsCompatible(e.utility, row.kind) && !isAllowed(row, e.literal) && !definedOnly(e.literal, dimTokensOf(n)));
     if (hit) warnings.push(`arbitrary value ${hit.utility ? `${hit.utility}-${hit.literal}` : hit.literal} in built code, but the plan resolved ${String(row.value)} (${row.kind}) to token '${String(row.codeToken)}' \u2014 use the token (or add it to allowedLiterals with a reason)`);
   }
-  const sharedByFile = () => graph().files.filter((f) => !listed2.includes(f.rel));
+  const sharedByFile = () => graph().files.filter((f) => !listed3.includes(f.rel));
   let reach = null;
-  const reachable = () => reach || (reach = graph().reachable(listed2));
+  const reachable = () => reach || (reach = graph().reachable(listed3));
   const mapped = loadMapKeys(cwd);
   const seenModule = /* @__PURE__ */ new Set();
   for (const row of plan.components || []) {
@@ -4398,7 +4425,7 @@ function checkPlan({ plan, file }, cwd, opts) {
     const optOut = plan.tagging;
     const reason = optOut && optOut.off === true && typeof optOut.reason === "string" ? optOut.reason.trim() : "";
     if (optOut && optOut.off === true && !reason) warnings.push("`tagging.off` is set with no `reason` \u2014 the opt-out is ignored until it says why this project cannot carry data-dt-node tags");
-    if (!reason && listed2.length) {
+    if (!reason && listed3.length) {
       const tagged = tagCoverageOf(plan, exp, [...code, ...codeOf(sharedByFile())]);
       if (tagged.anchored > 0) {
         tagCoverage = { tagged: tagged.tagged, anchored: tagged.anchored };
