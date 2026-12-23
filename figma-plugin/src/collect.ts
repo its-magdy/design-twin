@@ -5,7 +5,7 @@ import type {
   IrNode, ScreenExport, Manifest, Measurement as IrMeasurement, DevResource as IrDevResource, Paint as IrPaint,
   PageSettings, PrototypeFlow, LayersDoc, LayersDocLayer, LayersDocIndexRow,
 } from "../../bridge/src/doc-types.ts";
-import { safe, errMsg, exportedAt, nonEmpty, isList, round } from "./util";
+import { safe, errMsg, exportedAt, nonEmpty, isList, readOr, round } from "./util";
 // Figma URLs carry `123-456`, the API wants `123:456`. bridge/src/node-id.ts is "the ONE place that knows
 // what a node id looks like and how it hides in a Figma URL" — esbuild inlines that dependency-free
 // module into the plugin bundle exactly as it does pages-layout.ts, so the plugin uses the SAME parser
@@ -87,6 +87,7 @@ async function serializeWithRefs(node: SceneNode, underHidden?: boolean): Promis
   // A root that is only a stub still gets its picture when Figma can render it: the one thing left to look at.
   const [ref, dev, modes] = await Promise.all([rootRead(tree, "reference image", () => collectReference(node)), rootRead(tree, "dev resources", () => devResources(node)),
     tree.unreadable === undefined ? rootRead(tree, "effective variable modes (`resolvedModes`)", () => resolvedModes(node)) : undefined]);
+  checkCancelled(); // a cancel during the render above: with this the last root, nothing after it would ask
   if (modes) tree.resolvedModes = modes;
   return { tree, ...ifDefined("ref", ref || undefined), ...ifDefined("dev", dev || undefined) };
 }
@@ -117,10 +118,11 @@ function hiddenAncestor(node: BaseNode): boolean {
 // exports as usual, but none of its graphics is rendered (`assetSkipped:"hidden"`) and Figma may render
 // its reference blank — the root itself carries no flag for an ancestor, so the pull says so.
 async function rootTree(r: Run, node: SceneNode): Promise<IrNode | null> {
-  const self = "visible" in node && node.visible === false;
-  const underHidden = hiddenAncestor(node);
+  // Guarded: a layer Figma will not read is serialize()'s to report, as a stub, never a reason to fail here.
+  const self = readOr(() => "visible" in node && node.visible === false, false);
+  const underHidden = readOr(() => hiddenAncestor(node), false);
   if (self || underHidden) {
-    r.warn("'" + node.name + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") +
+    r.warn("'" + readOr(() => node.name, "(unnamed)") + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") +
       " — its graphics are not exported (assetSkipped:\"hidden\") and its reference image may be blank");
   }
   const { tree, ref, dev } = await serializeWithRefs(node, underHidden);
@@ -144,6 +146,7 @@ async function screenResult(r: Run, title: string, fileBase: string, nodes: IrNo
   // The variable dump runs first: a lookup that first fails there warns into the run, and the manifest is a
   // snapshot of the run's warnings — taken before the dump, it would miss them.
   const variables = await dumpVariables();
+  checkCancelled(); // the last point before the doc is delivered
   const screen: ScreenResult["screen"] = { exportedAt: exportedAt(), screen: title, nodes, manifest: manifestOf(r) };
   const page = origin && origin.page;
   if (page) { screen.page = page.name; screen.pageId = page.id; }
@@ -478,12 +481,16 @@ function resolvePages(wanted: ReadonlyArray<string>, all: ReadonlyArray<PageNode
 const CSS_AUTO_NODE_CAP = 60;
 // Counts only far enough to answer "is this subtree at or under the cap?" — the exact size of a big
 // tree is never wanted, and walking to find it is the cost this gate exists to avoid.
+// A subtree that cannot be counted is not small: the walk itself then meets the layer that throws, and keeps a stub for it.
 function subtreeIsSmall(node: BaseNode): boolean {
+  return readOr(() => countsUpTo(node, CSS_AUTO_NODE_CAP), false);
+}
+function countsUpTo(node: BaseNode, cap: number): boolean {
   let count = 0;
   const stack: BaseNode[] = [node];
   while (stack.length) {
     const n = stack.pop();
-    if (++count > CSS_AUTO_NODE_CAP) return false;
+    if (++count > cap) return false;
     if (n && "children" in n && isList<BaseNode>(n.children)) {
       for (const c of n.children) stack.push(c);
     }
@@ -603,9 +610,10 @@ async function collectSelectionTree(opts?: CollectOpts): Promise<ScreenResult> {
   }
   // Nothing of the selection could be read: a failed read, never an export (it would replace a good one on disk).
   if (nodes.length && nodes.every((n) => n.unreadable !== undefined)) throw unreadableRoot(nodes);
+  const name = nodes[0] ? nodes[0].name : first.name; // off the tree: a layer removed during the walk throws on `name`
   // A selection is always on the current page by construction, so no walk is needed — but the id of
   // the FIRST selected node is what the file is named after, so that is the one recorded.
-  return screenResult(r, sel.length === 1 ? first.name : "selection", first.name, nodes, { page: figma.currentPage, nodeId: first.id });
+  return screenResult(r, sel.length === 1 ? name : "selection", name, nodes, { page: figma.currentPage, nodeId: first.id });
 }
 
 // Walk up to the owning PAGE node (a read by id files its screen, and reads its measurements, under it).
@@ -635,7 +643,7 @@ async function collectNodeTree(rawId: string, opts?: CollectOpts): Promise<Scree
   const tree = await rootTree(r, node as SceneNode);
   if (!tree) throw new Error("Node " + nodeId + " is hidden or not exportable.");
   if (tree.unreadable !== undefined) throw unreadableRoot([tree]);
-  return screenResult(r, node.name, node.name, [tree], { page: pageOf(node), nodeId });
+  return screenResult(r, tree.name, tree.name, [tree], { page: pageOf(node), nodeId });
 }
 
 // On-demand visual reference for ONE node — the cheap, single-node twin of the whole-frame reference
@@ -972,8 +980,9 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
     }
     const frames: SceneNode[] = [];
     for (const nd of children) {
-      if (TOP_LEVEL_TYPES.has(nd.type)) frames.push(nd);
-      else if (nd.visible !== false) r.warn("top-level " + nd.type + " '" + nd.name + "' on page '" + page.name + "' not exported (unhandled top-level type)");
+      const type = readOr<string | null>(() => nd.type, null); // null: unreadable, so it goes to the walk, which keeps a stub for it
+      if (type === null || TOP_LEVEL_TYPES.has(type)) frames.push(nd);
+      else if (readOr(() => nd.visible !== false, true)) r.warn("top-level " + type + " '" + readOr(() => nd.name, "(unnamed)") + "' on page '" + page.name + "' not exported (unhandled top-level type)");
     }
     for (const f of frames) {
       // Second safe abort point: between TOP-LEVEL frames. One frame's serializeWithRefs is the unit

@@ -526,8 +526,16 @@ function formatNoise(n, parent) {
   return out;
 }
 var hasNoise = (e) => formatNoise(e.node, e.parent) !== e.node;
+var cellLost = (n) => (n.tableCells || []).some((row) => row.some((c) => c.unreadable !== void 0));
+function readCells(a, b) {
+  if (!cellLost(a) && !cellLost(b)) return [a, b];
+  const at = (c) => `${c.row},${c.col}`;
+  const lost = new Set([a, b].flatMap((n) => (n.tableCells || []).flat().filter((c) => c.unreadable !== void 0).map(at)));
+  const keep = (n) => ({ ...n, tableCells: (n.tableCells || []).map((row) => row.filter((c) => !lost.has(at(c)))).filter((row) => row.length) });
+  return [keep(a), keep(b)];
+}
 function nodeFields(old, neu, raw = false) {
-  const before = raw ? old.node : formatNoise(old.node, old.parent), after = raw ? neu.node : formatNoise(neu.node, neu.parent);
+  const [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
   const fields = [];
   const noProps = before.propsUnreadable || after.propsUnreadable;
   for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -561,6 +569,7 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   const lostIn = (idx, has) => [...idx.values()].filter((e) => has(e.node)).map((e) => ({ id: String(e.node.id), name: e.node.name }));
   const stub = (n) => n.unreadable !== void 0;
   const stubsNew = lostIn(B, stub), stubsOld = lostIn(A, stub), noPropsAny = [...new Map([...lostIn(A, (n) => !!n.propsUnreadable), ...lostIn(B, (n) => !!n.propsUnreadable)].map((l) => [l.id, l])).values()];
+  const cellsAny = [...new Map([...lostIn(A, cellLost), ...lostIn(B, cellLost)].map((l) => [l.id, l])).values()];
   const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
   const underStub = (idx, e) => {
     for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
@@ -600,6 +609,7 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
   if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) \u2014 ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
+  if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
@@ -870,6 +880,7 @@ var paintToken = (p) => {
 };
 function paintOver(base, n) {
   if (n.type === "TEXT") return base;
+  if (n.unreadable !== void 0) return { ...base, complex: true, token: null };
   const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
   const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
@@ -905,7 +916,7 @@ function overlaps(a, b) {
   if (!a || !b || typeof a.x !== "number" || typeof a.y !== "number" || typeof b.x !== "number" || typeof b.y !== "number") return true;
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
-var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && Array.isArray(n.fills) && n.fills.length > 0;
+var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && (n.unreadable !== void 0 || Array.isArray(n.fills) && n.fills.length > 0);
 function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];

@@ -79,6 +79,7 @@ var paintToken = (p) => {
 };
 function paintOver(base, n) {
   if (n.type === "TEXT") return base;
+  if (n.unreadable !== void 0) return { ...base, complex: true, token: null };
   const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
   const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
@@ -109,6 +110,11 @@ function paintedOver(under, layers, tokenColor) {
   let color = under, complex = false, painted = false;
   for (const n of layers) {
     if (n.type === "TEXT") continue;
+    if (n.unreadable !== void 0) {
+      complex = true;
+      painted = true;
+      continue;
+    }
     const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
     const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
     const lt = !fills.length && nodeTok && tokenColor ? tokenColor(nodeTok) : null;
@@ -142,7 +148,7 @@ function overlaps(a, b) {
   if (!a || !b || typeof a.x !== "number" || typeof a.y !== "number" || typeof b.x !== "number" || typeof b.y !== "number") return true;
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
-var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && Array.isArray(n.fills) && n.fills.length > 0;
+var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && (n.unreadable !== void 0 || Array.isArray(n.fills) && n.fills.length > 0);
 function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];

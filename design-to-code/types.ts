@@ -449,6 +449,8 @@ export type PlanComponentMatch =
   | { by: "ambiguous"; candidates: MatchCandidate[] };
 export type CodeUsageValue = string | number | boolean;
 export type CodeUsageWarningCode = "unmapped-variant-value" | "uncovered-prop" | "ambiguous-prop" | "prop-value-mismatch" | "conflicting-code-prop" | "no-slot-name" | "no-code-target" | "ambiguous-variant-override"
+  // the instance's props could not be read (IrNode.propsUnreadable): nothing about them is translated
+  | "props-unreadable"
   // the write direction (code-usage.ts figmaUsageOf): a code value two Figma options map to; an instance prop (a slot) not written
   | "ambiguous-variant-value" | "slot-not-written";
 export interface CodeUsageWarning { code: CodeUsageWarningCode; message: string; prop?: string }
@@ -480,6 +482,8 @@ export interface PlanComponentRow {
   /** present on a mapped row: the translated usage, or null when no code target could be named (see codeUsageWarnings) */
   codeUsage?: CodeUsage | null;
   codeUsageWarnings?: CodeUsageWarning[];
+  /** Figma could not read the instance's properties: `props` is unknown, not empty, and `codeUsage` is null */
+  propsUnreadable?: true;
   /** a person's answer: the module that renders it (`null`/absent: not decided, or new) */
   mapModule?: string | null;
   verdict?: PlanComponentVerdict | null;

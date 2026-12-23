@@ -5,6 +5,7 @@
 //
 // The generic key loops below compare WHATEVER a document or node carries, named field or not; they
 // read through types.ts `bag()` (the interfaces there name SOME keys and have no string index).
+import type { TableCell } from "../bridge/src/doc-types.ts";
 import type { Box, DiffCategory, DiffNodeRef, FieldDiff, IrNode, ScreenDiff, ScreenDoc } from "./types.ts";
 import { bag } from "./types.ts";
 import { manifestOf, screenRoots } from "./export-shape.ts";
@@ -103,8 +104,19 @@ function formatNoise(n: IrNode, parent: IrNode | null): IrNode {
 }
 const hasNoise = (e: IndexEntry): boolean => formatNoise(e.node, e.parent) !== e.node;
 
+const cellLost = (n: IrNode): boolean => (n.tableCells || []).some((row) => row.some((c) => c.unreadable !== undefined));
+// Two versions of a table, less every cell that either side could not read: by its row and column, so the others still
+// line up. The cell is named in the warnings instead.
+function readCells(a: IrNode, b: IrNode): [IrNode, IrNode] {
+  if (!cellLost(a) && !cellLost(b)) return [a, b];
+  const at = (c: TableCell): string => `${c.row},${c.col}`;
+  const lost = new Set([a, b].flatMap((n) => (n.tableCells || []).flat().filter((c) => c.unreadable !== undefined).map(at)));
+  const keep = (n: IrNode): IrNode => ({ ...n, tableCells: (n.tableCells || []).map((row) => row.filter((c) => !lost.has(at(c)))).filter((row) => row.length) });
+  return [keep(a), keep(b)];
+}
+
 function nodeFields(old: IndexEntry, neu: IndexEntry, raw = false): FieldDiff[] {
-  const before = raw ? old.node : formatNoise(old.node, old.parent), after = raw ? neu.node : formatNoise(neu.node, neu.parent);
+  const [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
   const fields: FieldDiff[] = [];
   const noProps = before.propsUnreadable || after.propsUnreadable; // unknown on one side: no property is known to have changed
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -141,6 +153,7 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   const lostIn = (idx: Map<string, IndexEntry>, has: (n: IrNode) => boolean): Array<{ id: string; name: string }> => [...idx.values()].filter((e) => has(e.node)).map((e) => ({ id: String(e.node.id), name: e.node.name }));
   const stub = (n: IrNode): boolean => n.unreadable !== undefined;
   const stubsNew = lostIn(B, stub), stubsOld = lostIn(A, stub), noPropsAny = [...new Map([...lostIn(A, (n) => !!n.propsUnreadable), ...lostIn(B, (n) => !!n.propsUnreadable)].map((l) => [l.id, l])).values()];
+  const cellsAny = [...new Map([...lostIn(A, cellLost), ...lostIn(B, cellLost)].map((l) => [l.id, l])).values()];
   const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
   const underStub = (idx: Map<string, IndexEntry>, e: IndexEntry): boolean => {
     for (let p: string | null | undefined = e.parentId; p !== null && p !== undefined; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
@@ -177,6 +190,7 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) — anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
   if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) — ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) — ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
+  if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) — not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };

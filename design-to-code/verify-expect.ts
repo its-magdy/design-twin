@@ -6,6 +6,7 @@
 import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { walkWithHidden } from "./visible-tree.ts";
+import { unreadableIn } from "../bridge/src/unreadable.ts";
 import type { WalkContext } from "./visible-tree.ts";
 import { sameSvg } from "../bridge/src/svg-normalize.ts";
 import { assetGeometry, assetIdentity, exportContentSha256 } from "./content-hash.ts";
@@ -865,9 +866,11 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   if (n.id && bx.seen.has(n.id)) return;
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
-  // A stub (Figma could not read the layer): a row that states nothing, which --compare never counts as measured.
-  if (n.unreadable !== undefined) {
-    bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: n.unreadable, ...ifDefined("frameId", w.frameId), ancestorIds });
+  // A stub (Figma could not read the layer), or a table with such cells: a row that states nothing, which --compare never
+  // counts as measured.
+  const lost = unreadableIn([{ ...n, children: [] }]).layers[0];
+  if (lost) {
+    bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: lost.cells ? `${lost.cells} of its cells: ${lost.why}` : lost.why, ...ifDefined("frameId", w.frameId), ancestorIds });
     return;
   }
   const planPlaceholder = !!n.id && bx.plan.isPlaceholder(n.id);

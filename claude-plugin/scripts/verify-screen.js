@@ -1021,6 +1021,22 @@ import fs9 from "node:fs";
 import path8 from "node:path";
 
 // bridge/src/unreadable.ts
+function unreadableIn(roots) {
+  const out = { layers: [], props: [] };
+  const visit = (n, under) => {
+    if (!n || typeof n !== "object") return;
+    const hidden = under || !!n.hidden;
+    if (n.unreadable !== void 0) out.layers.push({ id: n.id, name: n.name, why: n.unreadable, hidden });
+    if (n.propsUnreadable) out.props.push({ id: n.id, name: n.name, hidden });
+    if (Array.isArray(n.tableCells)) {
+      const lost = n.tableCells.reduce((all, row) => all.concat(row.map((c) => c.unreadable).filter((w) => w !== void 0)), []);
+      if (lost[0] !== void 0) out.layers.push({ id: n.id, name: n.name, why: lost[0], hidden, cells: lost.length });
+    }
+    if (Array.isArray(n.children)) for (const c of n.children) visit(c, hidden);
+  };
+  for (const r of roots) visit(r, false);
+  return out;
+}
 function namedLayers(list, max = 5) {
   return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
 }
@@ -4410,6 +4426,7 @@ var paintToken = (p) => {
 };
 function paintOver(base, n) {
   if (n.type === "TEXT") return base;
+  if (n.unreadable !== void 0) return { ...base, complex: true, token: null };
   const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
   const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
@@ -4445,7 +4462,7 @@ function overlaps(a, b) {
   if (!a || !b || typeof a.x !== "number" || typeof a.y !== "number" || typeof b.x !== "number" || typeof b.y !== "number") return true;
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
-var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && Array.isArray(n.fills) && n.fills.length > 0;
+var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && (n.unreadable !== void 0 || Array.isArray(n.fills) && n.fills.length > 0);
 function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];
@@ -5232,8 +5249,9 @@ function visibleNode(bx, w, n, c) {
   if (n.id && bx.seen.has(n.id)) return;
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
-  if (n.unreadable !== void 0) {
-    bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: n.unreadable, ...ifDefined("frameId", w.frameId), ancestorIds });
+  const lost = unreadableIn([{ ...n, children: [] }]).layers[0];
+  if (lost) {
+    bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: lost.cells ? `${lost.cells} of its cells: ${lost.why}` : lost.why, ...ifDefined("frameId", w.frameId), ancestorIds });
     return;
   }
   const planPlaceholder = !!n.id && bx.plan.isPlaceholder(n.id);

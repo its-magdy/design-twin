@@ -78,6 +78,7 @@ import { nodeArtefacts } from "./node-artefacts.ts";
 import { designSystemFiles } from "./design-system-dir.ts";
 import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 import { codeUsageOf } from "./code-usage.ts";
+import type { CodeUsageResult } from "./code-usage.ts";
 import { CODE_MAP_FILE, codeMapProblem, codeTokensOf, iconUsageOf, isCodeMap, joinToken, type CodeMap, type JoinContext } from "./code-joins.ts";
 
 const USAGE = [
@@ -308,7 +309,12 @@ function mapKeysOf(map: CodeConnectMap): Map<string, MapKeyEntry> {
 
 // A visible instance as the plan lists it: keys are `null` (not absent) when the export has none, no
 // screen label (one screen), and the instance it sits inside.
-interface SkeletonInstance extends MatchInstance { key: string | null; setKey: string | null; insideInstance: string | null }
+interface SkeletonInstance extends MatchInstance { key: string | null; setKey: string | null; insideInstance: string | null; propsUnreadable?: true }
+
+// A mapped instance whose props Figma could not read: no usage and no module, since a variantOverride of the entry may
+// hold for the values nobody saw. The component it maps to is still on the row (`mapped`).
+const unknownUsage = (entry: MapEntry): CodeUsageResult => ({ usage: null, warnings: [{ code: "props-unreadable",
+  message: `'${entry.figma.name}': Figma could not read this instance's properties (its component set has errors), so its code props${entry.variantOverrides?.length ? " and which variantOverride holds" : ""} are unknown: read them off the reference image, or fix the set and pull again` }] });
 
 function buildComponents(doc: ScreenDoc | null | undefined, catalog: ComponentsCatalog | null | undefined, library: ComponentsCatalog | null | undefined, mapKeys: Map<string, MapKeyEntry>, codeMap?: CodeMap | null): PlanComponentRow[] {
   const insts: SkeletonInstance[] = [];
@@ -325,6 +331,7 @@ function buildComponents(doc: ScreenDoc | null | undefined, catalog: ComponentsC
       variant: parseVariant(n.component) || parseVariant(mc.variant),
       props: n.props && typeof n.props === "object" ? n.props : {},
       insideInstance: ctx.insideInstance || null,
+      ...ifDefined("propsUnreadable", n.propsUnreadable),
     });
   });
   const catKeys = new Map<string, ComponentsCatalog["components"][number]>();
@@ -348,7 +355,7 @@ function buildComponents(doc: ScreenDoc | null | undefined, catalog: ComponentsC
     const mapped = [i.key, i.setKey].map((x) => x && mapKeys.get(x)).find(Boolean) || null;
     // the map entry read for this instance (code-usage.ts): its module — a variantOverride's when one holds — fills mapModule
     // …else the code map's icons (code-joins.ts): the component map, which can translate props, always wins
-    const translated = mapped ? codeUsageOf(mapped.entry, i) : codeMap ? iconUsageOf(i, codeMap) : null;
+    const translated = mapped && i.propsUnreadable ? unknownUsage(mapped.entry) : mapped ? codeUsageOf(mapped.entry, i) : codeMap ? iconUsageOf(i, codeMap) : null;
     const row: PlanComponentRow = {
       nodeId: i.nodeId,
       name: i.name,
@@ -363,6 +370,7 @@ function buildComponents(doc: ScreenDoc | null | undefined, catalog: ComponentsC
       mapModule: translated?.usage?.module ?? "",
       verdict: null,
     };
+    if (i.propsUnreadable) row.propsUnreadable = true;
     if (i.insideInstance) row.insideInstance = i.insideInstance;
     return row;
   });
@@ -701,7 +709,7 @@ export function main(argv: string[]): number {
   const c = fresh.counts;
   const lost = unreadableIn(screenRoots(doc)), lostLayers = lost.layers.filter((l) => !l.hidden), lostProps = lost.props.filter((p) => !p.hidden);
   if (lostLayers.length) console.error(`plan-skeleton: warn  the export is PARTIAL: Figma could not read ${lostLayers.length} layer(s) (${namedLayers(lostLayers)}) — their tokens and components are not in this plan; fix them in Figma and pull again`);
-  if (lostProps.length) console.error(`plan-skeleton: warn  ${lostProps.length} instance(s) have no readable props (${namedLayers(lostProps)}) — props and codeUsage on their rows are not the design's`);
+  if (lostProps.length) console.error(`plan-skeleton: warn  ${lostProps.length} instance(s) have no readable props (${namedLayers(lostProps)}) — their rows are marked propsUnreadable and have no codeUsage`);
   if (out && !fs.existsSync(out)) {
     const why = newPlanProblem(out, nodeId, indexRow?.name ?? exp?.screen ?? root?.name ?? "");
     if (why) { console.error(`plan-skeleton: ${why} — nothing written`); return 2; }
@@ -752,7 +760,7 @@ export function main(argv: string[]): number {
   return 0;
 }
 
-export { skeleton, merge, seed, bindingsOf, buildTokens, buildComponents, USAGE };
+export { skeleton, mapKeysOf, merge, seed, bindingsOf, buildTokens, buildComponents, USAGE };
 
 // exitCode, not exit(): exit() would cut a large plan off mid-write when stdout is a pipe.
 if (import.meta.main) runCli(main, { name: "plan-skeleton" }); // exitCode, never exit(): every printed line drains first (proc.ts)

@@ -120,6 +120,40 @@ export const cases: Case[] = [{
     ok("…and beside a layer that reads, it is a stub", two.screen.nodes.length === 2 && two.screen.nodes[0]?.unreadable === "boom" && two.screen.nodes[1]?.unreadable === undefined);
   },
 }, {
+  name: "[UNREADABLE] the reads around the walk do not fail the pull either",
+  async run() {
+    // css not asked for: collectNode first counts the subtree to decide whether to read it
+    const w1 = world();
+    w1.scene.nodes["un:81"] = frame("un:81", "Screen", [throwing(frame("un:82", "Broken", []), ["children"], "children boom"), text("un:83", "After")]);
+    const auto = await settle(w1.api.collectNode("un:81"));
+    ok(`a layer whose children throw is a stub on a default pull too (${auto.err?.message ?? "ok"})`, auto.v?.screen.nodes[0]?.children?.map((k) => k.unreadable ?? k.text).join() === "children boom,After");
+
+    const w2 = world();
+    w2.figma.root.children = [pageOf([throwing({ id: "un:84" }, ["type", "name", "visible"], "gone"), frame("un:85", "Good", [])])];
+    const page = await settle(w2.api.collectFull({ allPages: true, css: false }));
+    ok(`a top-level layer with no readable type is a stub on its page (${page.err?.message ?? "ok"})`, page.v?.layersDoc.layers.map((l) => l.id + ":" + (l.tree.unreadable ?? "read")).join() === "un:84:gone,un:85:read");
+
+    const w3 = world({ selection: [throwing(frame("un:86", "Broken", []), ["visible"], "visible boom"), frame("un:87", "Good", [])] });
+    const sel = await settle(w3.api.collectSelection({ css: false }));
+    ok(`…and so is a selected one whose visibility throws (${sel.err?.message ?? "ok"})`, sel.v?.screen.nodes.map((n) => n.unreadable ?? "read").join() === "visible boom,read");
+
+    // removed while its reference image renders: everything was read, only the name is gone
+    const fading = frame("un:88", "Fading", []);
+    fading.exportAsync = async () => { throwing(fading, ["name"], "gone"); return png(); };
+    const w4 = world({ selection: [fading] });
+    const faded = await settle(w4.api.collectSelection({ css: false }));
+    ok(`a layer removed after it was read keeps the name it was read with (${faded.err?.message ?? "ok"})`, faded.v?.screen.screen === "Fading");
+  },
+}, {
+  name: "[UNREADABLE] a cancel during the last render still fails the read",
+  async run() {
+    const { api, scene, figma } = world();
+    const handler = must(figma.ui.onmessage, "figma.ui.onmessage");
+    scene.nodes["un:91"] = { ...frame("un:91", "Screen", []), exportAsync: async () => { await handler({ type: "cancel" }); return png(); } };
+    const r = await settle(api.serializeRun(() => api.collectNode("un:91", { css: false }), { source: "ui", label: "un-d" }));
+    ok(`nothing is delivered (${r.err?.message ?? "it resolved"})`, r.v === null && r.err?.message === "export cancelled by the designer in Figma");
+  },
+}, {
   name: "[UNREADABLE] a table keeps a stub per cell it could not read",
   async run() {
     const { api, scene } = world();

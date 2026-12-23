@@ -142,6 +142,7 @@ var paintToken = (p) => {
 };
 function paintOver(base, n) {
   if (n.type === "TEXT") return base;
+  if (n.unreadable !== void 0) return { ...base, complex: true, token: null };
   const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
   const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
@@ -177,7 +178,7 @@ function overlaps(a, b) {
   if (!a || !b || typeof a.x !== "number" || typeof a.y !== "number" || typeof b.x !== "number" || typeof b.y !== "number") return true;
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
-var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && Array.isArray(n.fills) && n.fills.length > 0;
+var paintsSurface = (n) => !hiddenSelf(n) && n.type !== "TEXT" && !isIconInk(n) && (n.unreadable !== void 0 || Array.isArray(n.fills) && n.fills.length > 0);
 function beneathOf(parent, kids, i) {
   const child = kids[i];
   if (!child) return [];
@@ -2865,6 +2866,10 @@ function mapKeysOf(map) {
   }
   return keys;
 }
+var unknownUsage = (entry) => ({ usage: null, warnings: [{
+  code: "props-unreadable",
+  message: `'${entry.figma.name}': Figma could not read this instance's properties (its component set has errors), so its code props${entry.variantOverrides?.length ? " and which variantOverride holds" : ""} are unknown: read them off the reference image, or fix the set and pull again`
+}] });
 function buildComponents(doc, catalog, library, mapKeys, codeMap) {
   const insts = [];
   walkNodes2(doc, (n, ctx) => {
@@ -2879,7 +2884,8 @@ function buildComponents(doc, catalog, library, mapKeys, codeMap) {
       remote: mc.remote === true,
       variant: parseVariant(n.component) || parseVariant(mc.variant),
       props: n.props && typeof n.props === "object" ? n.props : {},
-      insideInstance: ctx.insideInstance || null
+      insideInstance: ctx.insideInstance || null,
+      ...ifDefined("propsUnreadable", n.propsUnreadable)
     });
   });
   const catKeys = /* @__PURE__ */ new Map();
@@ -2896,7 +2902,7 @@ function buildComponents(doc, catalog, library, mapKeys, codeMap) {
       match = { by: r.evidence || "name+signature", ...ifDefined("id", r.match.id), ...ifDefined("key", r.match.key), name: r.match.name, confirmed: false };
     } else if (r && verdict === "ambiguous") match = { by: "ambiguous", candidates: r.candidates || [] };
     const mapped = [i.key, i.setKey].map((x) => x && mapKeys.get(x)).find(Boolean) || null;
-    const translated = mapped ? codeUsageOf(mapped.entry, i) : codeMap ? iconUsageOf(i, codeMap) : null;
+    const translated = mapped && i.propsUnreadable ? unknownUsage(mapped.entry) : mapped ? codeUsageOf(mapped.entry, i) : codeMap ? iconUsageOf(i, codeMap) : null;
     const row = {
       nodeId: i.nodeId,
       name: i.name,
@@ -2911,6 +2917,7 @@ function buildComponents(doc, catalog, library, mapKeys, codeMap) {
       mapModule: translated?.usage?.module ?? "",
       verdict: null
     };
+    if (i.propsUnreadable) row.propsUnreadable = true;
     if (i.insideInstance) row.insideInstance = i.insideInstance;
     return row;
   });
@@ -3205,7 +3212,7 @@ function main(argv) {
   const c = fresh.counts;
   const lost = unreadableIn(screenRoots(doc)), lostLayers = lost.layers.filter((l) => !l.hidden), lostProps = lost.props.filter((p) => !p.hidden);
   if (lostLayers.length) console.error(`plan-skeleton: warn  the export is PARTIAL: Figma could not read ${lostLayers.length} layer(s) (${namedLayers(lostLayers)}) \u2014 their tokens and components are not in this plan; fix them in Figma and pull again`);
-  if (lostProps.length) console.error(`plan-skeleton: warn  ${lostProps.length} instance(s) have no readable props (${namedLayers(lostProps)}) \u2014 props and codeUsage on their rows are not the design's`);
+  if (lostProps.length) console.error(`plan-skeleton: warn  ${lostProps.length} instance(s) have no readable props (${namedLayers(lostProps)}) \u2014 their rows are marked propsUnreadable and have no codeUsage`);
   if (out && !fs13.existsSync(out)) {
     const why = newPlanProblem(out, nodeId, indexRow?.name ?? exp?.screen ?? root?.name ?? "");
     if (why) {
@@ -3268,6 +3275,7 @@ export {
   buildComponents,
   buildTokens,
   main,
+  mapKeysOf,
   merge,
   seed,
   skeleton

@@ -269,6 +269,13 @@
   function isList(v) {
     return Array.isArray(v);
   }
+  function readOr(read, lost) {
+    try {
+      return read();
+    } catch (e) {
+      return lost;
+    }
+  }
   function numProp(node, key) {
     const v = node[key];
     return typeof v === "number" ? v : void 0;
@@ -6622,13 +6629,6 @@
     }
     return out.length ? out : void 0;
   }
-  function readOr(read, lost) {
-    try {
-      return read();
-    } catch (e) {
-      return lost;
-    }
-  }
   function nodeRef(node) {
     return readOr(() => node.name, "(unnamed)") + " (" + readOr(() => node.id, "unknown id") + ")";
   }
@@ -7553,6 +7553,7 @@
       rootRead(tree, "dev resources", () => devResources(node)),
       tree.unreadable === void 0 ? rootRead(tree, "effective variable modes (`resolvedModes`)", () => resolvedModes(node)) : void 0
     ]);
+    checkCancelled();
     if (modes) tree.resolvedModes = modes;
     return { tree, ...ifDefined("ref", ref2 || void 0), ...ifDefined("dev", dev || void 0) };
   }
@@ -7572,10 +7573,10 @@
     return false;
   }
   async function rootTree(r, node) {
-    const self = "visible" in node && node.visible === false;
-    const underHidden = hiddenAncestor(node);
+    const self = readOr(() => "visible" in node && node.visible === false, false);
+    const underHidden = readOr(() => hiddenAncestor(node), false);
     if (self || underHidden) {
-      r.warn("'" + node.name + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") + ' \u2014 its graphics are not exported (assetSkipped:"hidden") and its reference image may be blank');
+      r.warn("'" + readOr(() => node.name, "(unnamed)") + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") + ' \u2014 its graphics are not exported (assetSkipped:"hidden") and its reference image may be blank');
     }
     const { tree, ref: ref2, dev } = await serializeWithRefs(node, underHidden);
     if (!tree) return null;
@@ -7585,6 +7586,7 @@
   }
   async function screenResult(r, title, fileBase, nodes, origin) {
     const variables = await dumpVariables();
+    checkCancelled();
     const screen = { exportedAt: exportedAt(), screen: title, nodes, manifest: manifestOf(r) };
     const page = origin && origin.page;
     if (page) {
@@ -7839,11 +7841,14 @@
   }
   var CSS_AUTO_NODE_CAP = 60;
   function subtreeIsSmall(node) {
+    return readOr(() => countsUpTo(node, CSS_AUTO_NODE_CAP), false);
+  }
+  function countsUpTo(node, cap) {
     let count2 = 0;
     const stack = [node];
     while (stack.length) {
       const n = stack.pop();
-      if (++count2 > CSS_AUTO_NODE_CAP) return false;
+      if (++count2 > cap) return false;
       if (n && "children" in n && isList(n.children)) {
         for (const c of n.children) stack.push(c);
       }
@@ -7924,7 +7929,8 @@
       if (tree) nodes.push(tree);
     }
     if (nodes.length && nodes.every((n) => n.unreadable !== void 0)) throw unreadableRoot(nodes);
-    return screenResult(r, sel.length === 1 ? first2.name : "selection", first2.name, nodes, { page: figma.currentPage, nodeId: first2.id });
+    const name = nodes[0] ? nodes[0].name : first2.name;
+    return screenResult(r, sel.length === 1 ? name : "selection", name, nodes, { page: figma.currentPage, nodeId: first2.id });
   }
   function pageOf(node) {
     let n = node;
@@ -7943,7 +7949,7 @@
     const tree = await rootTree(r, node);
     if (!tree) throw new Error("Node " + nodeId + " is hidden or not exportable.");
     if (tree.unreadable !== void 0) throw unreadableRoot([tree]);
-    return screenResult(r, node.name, node.name, [tree], { page: pageOf(node), nodeId });
+    return screenResult(r, tree.name, tree.name, [tree], { page: pageOf(node), nodeId });
   }
   async function collectScreenshot(rawId, opts) {
     return withAllInstanceChildren(() => collectScreenshotOf(rawId, opts));
@@ -8141,8 +8147,9 @@
       }
       const frames = [];
       for (const nd of children) {
-        if (TOP_LEVEL_TYPES.has(nd.type)) frames.push(nd);
-        else if (nd.visible !== false) r.warn("top-level " + nd.type + " '" + nd.name + "' on page '" + page.name + "' not exported (unhandled top-level type)");
+        const type = readOr(() => nd.type, null);
+        if (type === null || TOP_LEVEL_TYPES.has(type)) frames.push(nd);
+        else if (readOr(() => nd.visible !== false, true)) r.warn("top-level " + type + " '" + readOr(() => nd.name, "(unnamed)") + "' on page '" + page.name + "' not exported (unhandled top-level type)");
       }
       for (const f of frames) {
         checkCancelled();

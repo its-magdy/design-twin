@@ -6,7 +6,7 @@ import type {
   Annotation as IrAnnotation, ExportSetting as IrExportSetting, Overlay as IrOverlay,
   TransformModifier as IrTransformModifier,
 } from "../../bridge/src/doc-types.ts";
-import { round, lower, propName, rgbaToHex, nonEmpty, putNonEmpty, xy, numProp, isList, errMsg } from "./util";
+import { round, lower, propName, rgbaToHex, nonEmpty, putNonEmpty, xy, numProp, isList, errMsg, readOr } from "./util";
 import { run } from "./run";
 import { layout, GRID_SELF, simplifyGrids } from "./layout";
 import { simplifyFills } from "./paint";
@@ -165,12 +165,6 @@ function modifiersOf(node: TransformGroupNode): IrTransformModifier[] | undefine
     out.push(o);
   }
   return out.length ? out : undefined;
-}
-
-// One guarded read of a node: its value, or `lost` when Figma throws. A node removed while the walk runs throws on
-// every property but its id.
-function readOr<T>(read: () => T, lost: T): T {
-  try { return read(); } catch (e) { return lost; }
 }
 
 /** "<name> (<id>)", however little of the node can be read: how a warning names it. */
