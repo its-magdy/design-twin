@@ -150,8 +150,10 @@ export function write(token: string, file: string = tokenPath()): string {
 
 /** Save a freshly minted token only when none is saved: answers the token the file holds afterwards, `token` or the one
  *  another process saved first (two first runs at once, a `dtwin token rotate` in between). The whole file is linked
- *  into place, which fails when the name is taken, so there is no moment between a check and the write. Throws when it
- *  cannot be saved, a saved file that is there but unreadable included. */
+ *  into place, which fails when the name is taken, so there is no moment between a check and the write. Only over an
+ *  empty file, or on a filesystem without hard links, is it a check and then a replace: two writers can both pass the
+ *  check, the last one stays, and a server holding the other token moves to it (bridge-holder.ts dropIfRevoked).
+ *  Throws when it cannot be saved, a saved file that is there but unreadable included. */
 export function writeFirst(token: string, file: string = tokenPath()): string {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = file + tmpSuffix();
