@@ -106,7 +106,12 @@ function whole(n: BaseNode): Record<string, unknown> {
     out.push(under(x, ALL));
     for (const k of REST) if (!(x === n && (k === "x" || k === "y"))) { let v: unknown; try { v = getF(x, k); } catch { v = null; } if (v !== undefined) out.push(k, meaning(v)); }
     // An instance's values and swaps (a set's own definitions are read with its variants).
-    if (x.type === "INSTANCE") { const p = x.componentProperties; out.push(Object.keys(p).map((k) => { const v = p[k]; return [k, v ? v.value : null]; })); }
+    // Figma throws on them when its component set has errors: the rest of it still counts.
+    if (x.type === "INSTANCE") {
+      let p: ComponentProperties | null;
+      try { p = x.componentProperties; } catch { p = null; }
+      out.push(p && Object.keys(p).map((k) => { const v = (p)[k]; return [k, v ? v.value : null]; }));
+    }
   }
   return all;
 }

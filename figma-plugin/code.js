@@ -19105,8 +19105,13 @@
         if (v !== void 0) out.push(k, meaning(v));
       }
       if (x.type === "INSTANCE") {
-        const p = x.componentProperties;
-        out.push(Object.keys(p).map((k) => {
+        let p;
+        try {
+          p = x.componentProperties;
+        } catch {
+          p = null;
+        }
+        out.push(p && Object.keys(p).map((k) => {
           const v = p[k];
           return [k, v ? v.value : null];
         }));

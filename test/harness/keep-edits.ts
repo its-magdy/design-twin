@@ -620,4 +620,20 @@ export const cases: Case[] = [{
     ok(`[GUARD] applied at the first press (${kids(named(w, "K")).map((n) => n.name).join()}; ${String(r.error)})`,
       r.ok && w.posted.slice(from).filter((m) => m.type === "review").length === 1 && kids(named(w, "Dest"))[0]?.name === "K" && kids(named(w, "K")).map((n) => n.name).join() === "A,New" && !w.alive().some((n) => n.name === "Source"));
   },
+}, {
+  name: "Apply: a delete is compared though Figma cannot read the properties of an instance in it (#285)",
+  async run() {
+    const w = await reviewed();
+    const seed = await send(w, [{ op: "createTree", tree: { name: "Old", handle: "o", children: [{ component: "Button", props: { Label: "Go" } }, { text: "x", name: "In" }] } }]);
+    await w.send({ type: "set-review-writes", on: true });
+    const inst = kids(named(w, "Old"))[0];
+    if (!inst) throw new Error("no instance: " + String(seed.error));
+    Object.defineProperty(inst, "componentProperties", { configurable: true, get: () => { throw new Error("in get_componentProperties: Component set for node has existing errors"); } });
+    const { reply, card } = await carded(w, [{ op: "delete", nodeId: String(seed.applied[0]?.handles?.o) }]);
+    named(w, "In").characters = "Keep me";
+    await press(w, card, "apply");
+    ok(`[COMPARE] the text written beside it is seen (${String(stateOf(w)?.note)})`, named(w, "Old").removed !== true && /'Old' changed/.test(stateOf(w)?.note ?? ""));
+    await press(w, card, "reject");
+    await reply;
+  },
 }];
