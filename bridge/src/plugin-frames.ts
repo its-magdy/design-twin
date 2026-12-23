@@ -26,7 +26,8 @@ export type BridgeFrame = CommandFrame | CancelFrame;
 //   - the port the plugin DIALLED, checked against the one the bridge listens on: a listener on one port cannot pass
 //     the exchange on to the real bridge on another;
 //   - `at`, when the plugin dialled (wall clock, ms), which the bridge checks against when it started listening: a
-//     listener cannot accept the plugin, give the port up, and pass that socket on to a bridge that starts there next.
+//     listener cannot accept the plugin, give the port up, and pass that socket on to a bridge that starts there next
+//     (to within the clocks' rounding, 2 ms: server-core.ts DIAL_SLACK_MS).
 //     The third way to share a port — one listener on 127.0.0.1, another on [::1] — is shut by the bridge holding both;
 //   - the plugin proves first: a web page may dial the bridge, and gets no MAC to test token guesses against.
 // The plugin's side is figma-plugin/src/bridge-auth.ts, the bridge's server-core.ts.

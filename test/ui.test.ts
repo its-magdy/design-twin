@@ -83,12 +83,9 @@ function boot(o: { crypto?: unknown } = {}) {
   ctx.window = ctx; // the script assigns window.onmessage / window.onerror
   vm.runInNewContext(script, ctx);
   const msg = (m: PluginMsg) => ctx.onmessage?.({ data: { pluginMessage: m } });
-  // Runs everything due but the handshake's own time limit, which only expire() lets pass.
-  const runTimers = () => { const due = timers.filter((t) => t.ms !== HANDSHAKE_MS); for (const t of due) timers.splice(timers.indexOf(t), 1); for (const t of due) t.fn?.(); };
-  const expire = () => { for (const t of timers.filter((x) => x.ms === HANDSHAKE_MS)) { const fn = t.fn; t.fn = null; fn?.(); } };
-  return { el, sockets, posted, timers, msg, runTimers, expire, urls, last: () => must(sockets[sockets.length - 1], "last socket") };
+  const runTimers = () => { const due = timers.splice(0); for (const t of due) t.fn?.(); };
+  return { el, sockets, posted, timers, msg, runTimers, urls, last: () => must(sockets[sockets.length - 1], "last socket") };
 }
-const HANDSHAKE_MS = 6000;
 // The bridge's side of the handshake, in node:crypto: a socket that opens, one that is challenged too, and one whose
 // bridge proves `token` (openIt: what every check below that is not about the handshake wants).
 const NS = "ab".repeat(32);
@@ -153,7 +150,7 @@ check("…and stays up while the walk goes on at its usual pace, that port inclu
   const ports: number[] = [];
   let kept = true;
   for (let i = 0; i < 6; i++) {
-    const due = w.timers.filter((t) => t.fn && t.ms !== HANDSHAKE_MS);
+    const due = w.timers.filter((t) => t.fn);
     w.runTimers(); ports.push(portOf(w.last()));
     kept = kept && due.length === 1 && due[0]?.ms === PLUGIN_REDIAL_MS && w.el("pill").textContent === "token rejected";
     if (portOf(w.last()) === 8787) rejectIt(w.last()); else closeIt(w.last(), 1006);
@@ -193,7 +190,7 @@ check("a bridge that WAS connected and went away → 'waiting', worded as normal
   const w = boot(); w.msg({ type: "token", token: "t" }); openIt(w.last()); closeIt(w.last(), 1000);
   return w.el("pill").textContent === "waiting" && w.el("bridge").className === "" && /reconnects by itself/.test(w.el("bridge").textContent);
 })());
-check("saving a new token after a rejection reconnects at once, not after the 15s retry", (() => {
+check("saving a new token after a rejection reconnects at once, not at the next redial", (() => {
   const w = boot(); w.msg({ type: "token", token: "stale" }); rejectIt(w.last());
   const before = w.sockets.length;
   w.el("token").value = "fresh"; w.el("save-token").onclick?.();
@@ -246,26 +243,27 @@ check("while the handshake is still going, what the main thread says of the file
   const w = boot(); w.msg({ type: "token", token: "s3cr3t" }); const s = w.last(); stage(s);
   return s.readyState === 1 && gaveNothing(w, s) && w.el("pill").textContent !== "connected";
 }));
-check("one that opens and never answers → dropped when the handshake's time is up, 'not answering' (it may be a busy dtwin), and the walk goes on", (() => {
-  const w = boot(); w.msg({ type: "token", token: "s3cr3t" }); const s = w.last(); rawOpen(s); w.expire();
-  const said = w.el("pill").textContent === "not answering" && w.el("bridge").className === "" && gaveNothing(w, s);
-  w.runTimers();
-  return said && portOf(w.last()) === 8788;
-})());
-check("a port that takes the socket and stalls does not hold the walk up: every other port is dialled again within one walk, and the first to prove itself wins", (() => {
-  const w = boot(); w.msg({ type: "token", token: "t" }); const stalled = w.last(); challenge(stalled);
+check("one that opens and never answers holds nothing up: the walk keeps its pace, and that port gets a fresh dial on its next turn (whoever took the first may be gone)", (() => {
+  const w = boot(); w.msg({ type: "token", token: "s3cr3t" }); const stalled = w.last(); rawOpen(stalled);
   const waits: Array<number | undefined> = [];
   const ports: number[] = [];
-  for (let i = 0; i < 5; i++) {
-    const n = w.sockets.length;
-    waits.push(w.timers.find((t) => t.fn && t.ms !== HANDSHAKE_MS)?.ms);
+  for (let i = 0; i < 3; i++) {
+    waits.push(w.timers.find((t) => t.fn)?.ms);
     w.runTimers();
-    ports.push(w.sockets.length > n ? portOf(w.last()) : 0); // 0: its turn, and it is still being tried
-    if (w.sockets.length > n && i < 4) closeIt(w.last(), 1006);
+    ports.push(portOf(w.last()));
+    if (i < 2) closeIt(w.last(), 1006);
   }
-  openIt(w.last());
-  return waits.every((ms) => ms === PLUGIN_REDIAL_MS) && ports.join() === "8788,8789,0,8788,8789"
-    && w.el("pill").textContent === "connected" && stalled.readyState === 3 && !w.timers.some((t) => t.fn);
+  const said = w.el("pill").textContent === "not answering" && w.el("bridge").className === "" && stalled.readyState === 3 && gaveNothing(w, stalled);
+  openIt(w.last(), "s3cr3t");
+  return said && waits.every((ms) => ms === PLUGIN_REDIAL_MS) && ports.join() === "8788,8789,8787" && w.last() !== stalled
+    && w.el("pill").textContent === "connected" && !w.timers.some((t) => t.fn);
+})());
+check("'not running' is said once EVERY port has been tried, not after three failures on fewer", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); closeIt(w.last(), 1006); w.runTimers(); closeIt(w.last(), 1006); w.runTimers();
+  const third = w.last(); w.runTimers(); closeIt(w.last(), 1006); // 8787 again, while 8789 has not answered yet
+  const early = w.el("pill").textContent;
+  closeIt(third, 1006);
+  return portOf(third) === 8789 && early === "connecting…" && w.el("pill").textContent === "not running";
 })());
 check("…and a slow bridge that proves itself while another port is being dialled is taken, that dial dropped", (() => {
   const w = boot(); w.msg({ type: "token", token: "t" }); const slow = w.last(); challenge(slow); w.runTimers();
@@ -275,9 +273,10 @@ check("…and a slow bridge that proves itself while another port is being diall
   say(slow, { id: "r-1", cmd: "ping", args: {} });
   return taken && w.posted.some((p) => p.type === "bridge" && p.id === "r-1");
 })());
-check("a dial that never opens is dropped the same way, and blames nobody", (() => {
-  const w = boot(); w.msg({ type: "token", token: "t" }); w.expire(); w.runTimers();
-  return portOf(w.last()) === 8788 && w.el("pill").textContent === "connecting…";
+check("a dial that never opens is given up the same way, and blames nobody", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); const first = w.last();
+  for (let i = 0; i < 3; i++) w.runTimers();
+  return first.readyState === 3 && portOf(w.last()) === 8787 && w.el("pill").textContent === "connecting…";
 })());
 check("a bridge that gives up on the handshake (1013, 4408, 4409) → 'not answering', no accusation, still said once the other ports are tried", [1013, 4408, 4409].every((code) => {
   const w = boot(); w.msg({ type: "token", token: "t" }); challenge(w.last()); closeIt(w.last(), code);

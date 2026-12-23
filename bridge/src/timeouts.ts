@@ -69,7 +69,7 @@ export const PLUGIN_REDIAL_MS = 1000;
 // three ports, so it reaches this bridge's port up to one full walk (3 × PLUGIN_REDIAL_MS) after the
 // first; that plus a margin for its `hello` covers every window that is redialling normally, for 3.5 s
 // on an unaddressed one-shot command. The walk does not wait for a dial (ui.template.html connect): one that is slow to
-// be refused (about 2 s on Windows), or a port that takes the socket and stalls, does not lengthen it. A window Figma
+// be refused (about 2 s on Windows), or a port that takes the socket and stalls, does not lengthen it, and is dialled afresh on every walk. A window Figma
 // throttles in the background can still land later.
 // Counted from the moment the bridge went from no plugin to one, and restarted when a plugin leaves while
 // others stay (it is probably redialling), so a bridge whose plugins have been connected for longer (a
