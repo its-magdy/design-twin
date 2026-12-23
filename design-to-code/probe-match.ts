@@ -406,6 +406,7 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
     if (from !== "border" && (align === "inside" || align === "outside" || align === "center")) styles.strokeAlign = align;
   }
   // optional keys — only when the page read them
+  if (raw.styles.placeholderSource === "none") styles.placeholderSource = "none";
   const pb = raw.styles.paintedBy;
   if (isPaintedBy(pb)) styles.paintedBy = pb;
   const tt = raw.styles.textTransform;
@@ -420,7 +421,6 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
     ...(raw.textFrom !== undefined ? { textFrom: raw.textFrom } : {}),
     ...(raw.textFromMixed ? { textFromMixed: true } : {}),
     ...(raw.fillSource !== undefined ? { fillSource: raw.fillSource } : {}),
-    ...(raw.placeholderSource !== undefined ? { placeholderSource: raw.placeholderSource } : {}),
     styles,
     ...(Object.keys(unmeasured).length ? { unmeasured } : {}),
     ...(match.matchedBy === "position" ? { note: "matched by position (±2px) — low confidence; tag it with data-dt-node" }

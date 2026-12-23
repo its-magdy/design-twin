@@ -558,7 +558,7 @@ const g18Nodes: VerifySpec[] = [
   { nodeId: "80:15", name: "Uniform Cell", type: "FRAME", borderWidth: 1 },
   ...[...g18Icons, ...g18Inner].map(([n]): VerifySpec => ({ nodeId: `80:${n}`, name: `Icon ${n}`, type: "INSTANCE", asset: true, assetIdentity: { files: ["assets/up.svg"], ids: ["s:none"] } })),
   { nodeId: "80:80", name: "New Total", type: "TEXT", text: "14", x: 300 },
-  ...["97", "98", "99"].map((n): VerifySpec => ({ nodeId: `80:${n}`, name: `Hint ${n}`, type: "TEXT", placeholder: true, placeholderText: `Hint ${n}`, placeholderColor: "#767680ff" })),
+  ...["97", "98", "99", "9a"].map((n): VerifySpec => ({ nodeId: `80:${n}`, name: `Hint ${n}`, type: "TEXT", placeholder: true, placeholderText: `Hint ${n}`, placeholderColor: "#767680ff" })),
 ];
 const g18Exp = path.join(tmp, "Crew_Table__80_1.expected.json");
 fs.writeFileSync(g18Exp, JSON.stringify({ frame: { nodeId: "80:1", name: "Crew Table", w: 600, h: 900 }, nodes: g18Nodes }));
@@ -586,7 +586,7 @@ fs.writeFileSync(g18Html, `<!doctype html><style>body{margin:0}table{border-spac
 <table class="c"><caption style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Crew</caption><colgroup><col><col></colgroup><thead><tr>${td("j1")}<th>n</th></tr></thead><tbody><tr>${td("j2")}<td>m</td></tr></tbody></table>
 <table class="c"><caption>Crew</caption><tr>${td("k1")}${td("k2")}</tr></table>
 <style>.ph{color:#fff}.ph::placeholder{color:#a0a0a0;opacity:1}</style>
-<input class="ph" type="date" data-dt-node="80:97" placeholder="Hint 97"><input class="ph" data-dt-node="80:98" placeholder="Hint 98"><input class="ph" type="month" data-dt-node="80:99" placeholder="Hint 99">
+<input class="ph" type="date" data-dt-node="80:97" placeholder="Hint 97"><input class="ph" data-dt-node="80:98" placeholder="Hint 98"><input class="ph" type="month" data-dt-node="80:99" placeholder="Hint 99"><input class="ph" type="date" data-dt-node="80:9a">
 <table class="c" id="hv"><tr>${td("95")}<td>next</td></tr></table>
 ${g18Icons.map(([n, style, wrap]) => `<span style="display:inline-block;${wrap}"><svg data-dt-node="80:${n}" width="16" height="16" viewBox="0 0 16 16" style="${style}"><path d="M2 5L8 11L14 5" stroke="#000"/></svg></span>`).join("")}
 ${g18Inner.map(([n, inner]) => `<svg data-dt-node="80:${n}" width="16" height="16" viewBox="0 0 16 16">${inner}</svg>`).join("")}
@@ -617,9 +617,9 @@ check("…a table that stops collapsing under the pointer: the hovered cell shar
 const turnedIcons = [...g18Icons, ...g18Inner].map(([n]) => n).filter((n) => { const a = styleOf(node(m18, `80:${n}`), "assetIdentity"); return isJsonObject(a) && a.turned === true; });
 check(`a turned or mirrored icon says so (transform, rotate, scale, on its wrapper, on a group inside it, in 3D); one moved, scaled, turned back again, flipped in depth or drawn with a transform attribute does not (got ${turnedIcons.join(" ")})`,
   JSON.stringify(turnedIcons) === JSON.stringify(["32", "33", "34", "35", "37", "44", "45", "47", "83", "87"]));
-check("a date or month input never shows its placeholder: no ::placeholder colour (not the filled-in value's), with the reason; a text input's is read",
-  ["97", "99"].every((n) => { const d = node(m18, `80:${n}`); return styleOf(d, "placeholderColor") === null && d?.placeholderSource === "none" && /never shows its placeholder/.test((d.unmeasured || {}).placeholderColor || ""); })
-  && styleOf(node(m18, "80:98"), "placeholderColor") === "rgb(160, 160, 160)" && node(m18, "80:98")?.placeholderSource === undefined);
+check("a date or month input never shows a placeholder, with the attribute or without: no ::placeholder colour (not the filled-in value's), with the reason; a text input's is read",
+  ["97", "99", "9a"].every((n) => { const d = node(m18, `80:${n}`); return styleOf(d, "placeholderColor") === null && d !== undefined && styleOf(d, "placeholderSource") === "none" && /never shows a placeholder/.test((d.unmeasured || {}).placeholderColor || ""); })
+  && styleOf(node(m18, "80:98"), "placeholderColor") === "rgb(160, 160, 160)" && styleOf(node(m18, "80:98"), "placeholderSource") === undefined);
 check("a word only on an element tagged as another layer → notMeasured naming that element", node(m18, "80:80") === undefined
   && (m18?.notMeasured || []).some((n) => isJsonObject(n) && n.nodeId === "80:80" && typeof n.why === "string" && /only on an element tagged as another node \(data-dt-node="5:5"/.test(n.why)));
 

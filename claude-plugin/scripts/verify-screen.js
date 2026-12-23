@@ -5534,8 +5534,7 @@ var KNOWN_NODE_KEYS = /* @__PURE__ */ new Set([
   "unmeasured",
   "textFrom",
   "textFromMixed",
-  "fillSource",
-  "placeholderSource"
+  "fillSource"
 ]);
 var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   // every key a probe is told to send (verify-shared.ts STYLE_KEYS), and the optional ones it may add:
@@ -5549,6 +5548,8 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   // a TEXT's computed text-transform; who paints a transparent element (optional keys)
   "textTransform",
   "paintedBy",
+  // the control never shows a ::placeholder (an optional key)
+  "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges",
   // free text, never read for a judgement — tolerated on either level
@@ -6469,13 +6470,13 @@ function checkProperties(cx, n) {
       });
       continue;
     }
-    if (p.key === "placeholderColor" && n.m.placeholderSource === "none") {
+    if (p.key === "placeholderColor" && n.got.placeholderSource === "none" && n.got.placeholderColor === null) {
       cx.unverifiable.push({
         nodeId: n.spec.nodeId,
         name: n.spec.name,
         field: s.label,
         expected: want,
-        why: `${n.m.unmeasured?.placeholderColor ?? "this control never shows its placeholder"} \u2014 check the hint's colour by eye`
+        why: `${n.um.placeholderColor ?? "this control never shows a placeholder"} \u2014 check the hint's colour by eye`
       });
       continue;
     }

@@ -42,7 +42,7 @@ import type { CompareKind, Expectation, Property, PropertyShape, Rule } from "./
 // Two sets: a measured node's OWN keys (beside `styles`) and the keys INSIDE `styles` — a `styles.states`
 // block is a misplaced key (unknown, with a hint), never read; the flat form (no `styles`) carries both on the node.
 const KNOWN_NODE_KEYS = new Set([
-  "nodeId", "styles", "states", "matchedBy", "note", "notes", "selector", "selectorCount", "unmeasured", "textFrom", "textFromMixed", "fillSource", "placeholderSource",
+  "nodeId", "styles", "states", "matchedBy", "note", "notes", "selector", "selectorCount", "unmeasured", "textFrom", "textFromMixed", "fillSource",
 ]);
 const KNOWN_STYLE_KEYS = new Set([
   // every key a probe is told to send (verify-shared.ts STYLE_KEYS), and the optional ones it may add:
@@ -51,6 +51,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "strokeFrom", "strokeAlign",
   // a TEXT's computed text-transform; who paints a transparent element (optional keys)
   "textTransform", "paintedBy",
+  // the control never shows a ::placeholder (an optional key)
+  "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges",
   // free text, never read for a judgement — tolerated on either level
@@ -1038,9 +1040,10 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
       continue;
     }
     // A control that never shows a ::placeholder (an <input type="date">): the colour of the hint on screen is not readable here.
-    if (p.key === "placeholderColor" && n.m.placeholderSource === "none") {
+    // (its null, in the state measured: a date input that turns into a text one on focus shows a placeholder there)
+    if (p.key === "placeholderColor" && n.got.placeholderSource === "none" && n.got.placeholderColor === null) {
       cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: s.label, expected: want,
-        why: `${n.m.unmeasured?.placeholderColor ?? "this control never shows its placeholder"} — check the hint's colour by eye` });
+        why: `${n.um.placeholderColor ?? "this control never shows a placeholder"} — check the hint's colour by eye` });
       continue;
     }
     const a: At = { cx, n, p, s, r: readShape(n, s) };

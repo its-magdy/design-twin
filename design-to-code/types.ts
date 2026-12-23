@@ -863,6 +863,8 @@ export interface MeasuredStyles {
   text?: string | null;
   placeholderText?: string | null;
   placeholderColor?: string | null;
+  /** "none": the control never shows a ::placeholder (an <input type="date">), so its placeholderColor is null and unverifiable */
+  placeholderSource?: "none";
   /** computed `text-transform` (inherited) of a TEXT item — optional, not a required style key */
   textTransform?: string | null;
   /** when the element's own background is transparent, the ancestor (or same-box child) that paints it */
@@ -901,8 +903,6 @@ export interface MeasuredNode extends MeasuredStyles {
   textFromMixed?: boolean;
   /** where `fill` was read from */
   fillSource?: "svg" | "background" | "img" | "css";
-  /** "none": the control never shows a ::placeholder (an <input type="date">), so placeholderColor is null and unverifiable */
-  placeholderSource?: "none";
 }
 export interface MeasuredComponent { setName?: string; name?: string; nodeId?: string; present?: boolean; detail?: string; note?: string }
 /** What an interaction visibly did — recorded by whoever drove it, never inferred from `detail`. */
