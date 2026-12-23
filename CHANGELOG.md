@@ -38,6 +38,14 @@ list of merged PRs.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
 
+### Security
+
+- The check an SVG drawing passes before Figma imports it is stricter:
+  - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
+    refused. What patterns, masks, clips and markers repeat is limited too.
+  - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
+    and entities XML does not define. The message says what to change.
+
 ## [0.3.1] - 2026-12-22
 
 ### Fixed
