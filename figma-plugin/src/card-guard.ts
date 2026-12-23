@@ -23,7 +23,9 @@ export interface Guarded { key: string; op: number; who: string; on: object | nu
 export class ShownChanged extends Error {
   /** every field that read other than expected then, as `loose` names them (none: a layer order) */
   readonly fields: readonly string[];
-  constructor(message: string, fields: readonly string[] = []) { super(message); this.fields = fields; }
+  /** the op whose layer it is */
+  readonly op: number | undefined;
+  constructor(message: string, fields: readonly string[] = [], op?: number) { super(message); this.fields = fields; this.op = op; }
 }
 /** The field of a reading Figma refused. */
 export const UNREADABLE = "?";
@@ -150,11 +152,18 @@ export function swapped(then: Reading | undefined, now: Reading | undefined): st
 }
 /** Before the batch removes any layer: no instance in one was swapped since the card. Awaits, so stillGoing follows it. */
 export async function stillMains(): Promise<void> {
-  for (const e of (held || []).filter((x) => !!x.ids && !!x.readMains)) {
-    const now = e.gone() || !e.readMains ? {} : await e.readMains();
-    const fields = swapped(e.mains, now).map((k) => e.key + "\n" + k).filter((k) => !loose.has(k));
-    if (fields.length) throw new ShownChanged(e.who + " changed while the write was being applied", fields);
-  }
+  // All read together: one wait, however many layers go, and every swap named at once (a rerun then leaves out all of them).
+  const going = (held || []).filter((e) => !!e.ids && !!e.readMains && !e.gone());
+  const now = await Promise.all(going.map((e) => (e.readMains ? e.readMains() : Promise.resolve({}))));
+  const fields: string[] = [];
+  let first: Held | null = null;
+  going.forEach((e, i) => {
+    const own = swapped(e.mains, now[i]).map((k) => e.key + "\n" + k).filter((k) => !loose.has(k));
+    if (own.length && !first) first = e;
+    fields.push(...own);
+  });
+  const e = first as Held | null;
+  if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields, e.op);
 }
 /** A layer was moved: what is around what is looked up again. */
 export function layersMoved(): void { near = null; }

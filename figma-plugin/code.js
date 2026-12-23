@@ -10715,9 +10715,10 @@
 
   // src/card-guard.ts
   var ShownChanged = class extends Error {
-    constructor(message, fields2 = []) {
+    constructor(message, fields2 = [], op) {
       super(message);
       this.fields = fields2;
+      this.op = op;
     }
   };
   var UNREADABLE = "?";
@@ -10844,11 +10845,17 @@
     return then && now ? Object.keys(then).filter((k) => now[k] !== void 0 && now[k] !== then[k]) : [];
   }
   async function stillMains() {
-    for (const e of (held || []).filter((x) => !!x.ids && !!x.readMains)) {
-      const now = e.gone() || !e.readMains ? {} : await e.readMains();
-      const fields2 = swapped(e.mains, now).map((k) => e.key + "\n" + k).filter((k) => !loose.has(k));
-      if (fields2.length) throw new ShownChanged(e.who + " changed while the write was being applied", fields2);
-    }
+    const going = (held || []).filter((e2) => !!e2.ids && !!e2.readMains && !e2.gone());
+    const now = await Promise.all(going.map((e2) => e2.readMains ? e2.readMains() : Promise.resolve({})));
+    const fields2 = [];
+    let first2 = null;
+    going.forEach((e2, i) => {
+      const own4 = swapped(e2.mains, now[i]).map((k) => e2.key + "\n" + k).filter((k) => !loose.has(k));
+      if (own4.length && !first2) first2 = e2;
+      fields2.push(...own4);
+    });
+    const e = first2;
+    if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields2, e.op);
   }
   function layersMoved() {
     near2 = null;
@@ -20646,9 +20653,9 @@
     try {
       await stillMains();
     } catch (e) {
-      const at3 = list.findIndex((_o, i) => structure.deletes.has(i) || [trees.targets.get(i)].some((t) => !!t && !!t.update));
-      const op = list[Math.max(0, at3)];
-      if (op) return fail(Math.max(0, at3), op, e);
+      const at3 = e instanceof ShownChanged && e.op !== void 0 ? e.op : 0;
+      const op = list[at3];
+      if (op) return fail(at3, op, e);
       throw e;
     }
     for (const [i, t] of structure.deletes) {

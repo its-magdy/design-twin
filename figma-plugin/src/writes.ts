@@ -944,9 +944,9 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   }
   // A swap of an instance in a layer about to go is read with an await: before the checks below, which make none.
   try { await stillMains(); } catch (e) {
-    const at = list.findIndex((_o, i) => structure.deletes.has(i) || [trees.targets.get(i)].some((t) => !!t && !!t.update));
-    const op = list[Math.max(0, at)];
-    if (op) return fail(Math.max(0, at), op, e);
+    const at = e instanceof ShownChanged && e.op !== undefined ? e.op : 0;
+    const op = list[at];
+    if (op) return fail(at, op, e);
     throw e;
   }
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails

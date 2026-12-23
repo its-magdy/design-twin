@@ -978,4 +978,30 @@ export const cases: Case[] = [{
       await reply;
     }
   },
+}, {
+  name: "Apply: a main component's change that swaps an instance nested in many frames about to go: one more run, not one each (#285)",
+  async run() {
+    {
+      const w = await reviewed();
+      const rows = Array.from({ length: 60 }, (_, i) => "Old" + i);
+      // (At most 50 ops in a batch: the rows are a keyed re-send's.)
+      const list = (names: string[]): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children: names.map((name) => ({ name, children: [{ name: "Inst" }] })) } });
+      const seed = await send(w, [list(["Keep", ...rows]), { op: "createTree", tree: { name: "S", children: [{ text: "One", name: "T", handle: "t" }] } }]);
+      const t = named(w, "T");
+      for (const inst of w.alive().filter((n) => n.name === "Inst")) {
+        inst.type = "INSTANCE";
+        inst.overrides = [];
+        // The main of each follows what the first op changes, as a nested instance's does.
+        inst.getMainComponentAsync = async () => ({ id: t.characters === "Two" ? "m:2" : "m:1", type: "COMPONENT" });
+      }
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card } = await carded(w, [{ op: "patch", nodeId: String(seed.applied[1]?.handles?.t), set: { styles: { text: "Body" }, text: "Two" } }, list(["Keep"])]);
+      let runs = 0;
+      w.hooks.onStyle = async () => { runs++; };
+      await press(w, card, "apply");
+      w.hooks.onStyle = undefined;
+      const r = await reply;
+      ok(`[GUARD] 60 such frames: ${runs} runs (${String(r.error)})`, r.ok && runs === 2 && kids(named(w, "K")).length === 1);
+    }
+  },
 }];
