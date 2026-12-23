@@ -9717,6 +9717,7 @@ function compareMain(files, flags, USAGE) {
   const rep = compare(run.expectation, run.measured, run.options);
   write(false, run.set.outBase, rep, reportToMarkdown(rep));
   console.error(rep.headline);
+  for (const r of rep.integrity) console.error(`unverified  ${r}`);
   console.error(probeLine(rep));
   console.error(rep.behaviour.headline);
   console.error(rep.visual.headline);

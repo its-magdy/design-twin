@@ -51,10 +51,10 @@ function project() {
     measuredAt: new Date(Date.UTC(2026, 9, 26, 1, n.measured++)).toISOString(), renderer: "test", viewport: "100x100", artifacts: [`design/verify/${S}.png`],
     expectationSha256: sha256Hex(fs.readFileSync(path.join(root, EXP))), nodes: [{ nodeId: "1:1", styles: { x: 0, y: 0, width: 100, height: 100 } }], components: [], interactions: [], ...extra });
   const run = (...args: string[]) => verifyScreen(args, { cwd: root });
-  const compare = (...args: string[]): VerifyReport & { exit: number | null } => {
+  const compare = (...args: string[]): VerifyReport & { exit: number | null; stderr: string } => {
     const r = run("--compare", EXP, MEAS, ...args);
     if (r.status === 2) console.log(r.stderr);
-    return { ...readFixture(path.join(root, REP), isVerifyReport), exit: r.status };
+    return { ...readFixture(path.join(root, REP), isVerifyReport), exit: r.status, stderr: r.stderr };
   };
   /** the plan's computed status, the Stop hook having passed the code as it is now */
   const status = () => {
@@ -82,6 +82,7 @@ console.log("the steps of #280 — measure, edit, --compare the same measured fi
   const again = p.compare();
   check(`--compare again on the same measured file: incomplete, exit 1, an integrity reason naming the file, still unverified (got ${again.verdict} / ${p.status().status}: ${integrity(again)})`,
     again.exit === 1 && again.verdict === "incomplete" && again.integrity?.length === 1 && integrity(again).startsWith("the code changed since it was measured: src/A.tsx — re-measure") && p.status().status === "unverified");
+  check("…and the terminal says it too, with what to do", /^unverified {2}the code changed since it was measured: src\/A\.tsx — re-measure/m.test(again.stderr) && !/^unverified/m.test(first.stderr));
   check("…the report records the code that was measured, not the code on disk", again.inputs?.code?.files["src/A.tsx"] === sha256Hex("export const A = 1;\n").slice(0, 16));
   p.measure();
   const re = p.compare();
