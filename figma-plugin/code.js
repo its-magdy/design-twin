@@ -8642,7 +8642,7 @@
             const inMain = !comp && r.component !== void 0;
             const props = r.properties;
             const rows = props ? props.edits.map((e) => ({ field: "property '" + e.name + "'", from: e.from, to: e.to })) : [];
-            const tail = [r.removes ? "removes " + plural2(r.removes, "layer") : void 0, ...props ? props.deletes.map((n) => "deletes the property '" + n + "'").concat(props.keeps) : [], comp || inMain ? followTail(r) : void 0].filter((t) => t !== void 0).join("; ");
+            const tail = [r.removes ? "removes " + plural2(r.removes, "layer") : void 0, ...props ? props.deletes.map((n) => "deletes the property '" + n + "'") : [], comp || inMain ? followTail(r) : void 0, ...props ? props.keeps : []].filter((t) => t !== void 0).join("; ");
             lines.push({ head: (comp ? "Updates component '" : inMain ? "Main component '" + String(r.component) + "': updates '" : "Updates '") + r.updates + "' in place", rows, ...tail ? { tail } : {}, ops: [i] });
             return;
           }
@@ -12699,7 +12699,7 @@
   var sameJson = (a, b) => JSON.stringify(a === void 0 ? null : a) === JSON.stringify(b === void 0 ? null : b);
   var defsChange = (p) => p.add.length > 0 || p.edit.length > 0 || p.remove.length > 0;
   var shownDefault = (v) => typeof v === "string" ? quoted2(v) : String(v);
-  function renamedDef(name, type, kept, held2, declared) {
+  function renamedDef(name, type, kept, held2, taken) {
     let found = null;
     for (const k of kept) {
       for (const f of PROP_REF_FIELDS) {
@@ -12707,7 +12707,7 @@
         const key = refsNow(k.ref)[f];
         if (key === void 0) continue;
         const h = held2.get(key);
-        if (!h || h.type !== type || declared(h.name) || found && found !== h) return null;
+        if (!h || h.type !== type || taken(h) || found && found !== h) return null;
         found = h;
       }
     }
@@ -12745,7 +12745,7 @@
     const mine = /* @__PURE__ */ new Set();
     for (const [name, d] of before) {
       const rec = ids.get(name);
-      const known = rec ? [...held2.values()].filter((h) => propId(h.key) === rec.id)[0] : byName2(name) || (said2.has(name) ? renamedDef(name, d.type, kept, held2, (n) => said2.has(n) || before.has(n)) || void 0 : void 0);
+      const known = rec ? [...held2.values()].filter((h) => propId(h.key) === rec.id)[0] : byName2(name) || (said2.has(name) ? renamedDef(name, d.type, kept, held2, (x) => said2.has(x.name) || before.has(x.name) || spoken.has(propId(x.key)) || mine.has(x.key)) || void 0 : void 0);
       if (!known) continue;
       if (said2.has(name)) {
         mine.add(known.key);

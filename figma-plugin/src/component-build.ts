@@ -189,7 +189,7 @@ const shownDefault = (v: string | boolean): string => (typeof v === "string" ? q
 /** The property `name` of the last spec, when the designer renamed it, when no write recorded its id (keyed-store.ts
  *  PROPS_DATA): every layer the last spec wired to it that is still wired follows one property neither
  *  spec has. A guess, so nothing is deleted by it. */
-function renamedDef(name: string, type: PropDefType, kept: readonly KeptLayer[], held: ReadonlyMap<string, HeldDef>, declared: (n: string) => boolean): HeldDef | null {
+function renamedDef(name: string, type: PropDefType, kept: readonly KeptLayer[], held: ReadonlyMap<string, HeldDef>, taken: (h: HeldDef) => boolean): HeldDef | null {
   let found: HeldDef | null = null;
   for (const k of kept) {
     for (const f of PROP_REF_FIELDS) {
@@ -197,7 +197,7 @@ function renamedDef(name: string, type: PropDefType, kept: readonly KeptLayer[],
       const key = refsNow(k.ref)[f];
       if (key === undefined) continue;
       const h = held.get(key);
-      if (!h || h.type !== type || declared(h.name) || (found && found !== h)) return null;
+      if (!h || h.type !== type || taken(h) || (found && found !== h)) return null;
       found = h;
     }
   }
@@ -238,7 +238,7 @@ export function planDefs(owner: Owner, last: TreeNodeSpec, spec: TreeNodeSpec, k
   for (const [name, d] of before) {
     const rec = ids.get(name);
     const known = rec ? [...held.values()].filter((h) => propId(h.key) === rec.id)[0]
-      : byName(name) || (said.has(name) ? renamedDef(name, d.type, kept, held, (n) => said.has(n) || before.has(n)) || undefined : undefined);
+      : byName(name) || (said.has(name) ? renamedDef(name, d.type, kept, held, (x) => said.has(x.name) || before.has(x.name) || spoken.has(propId(x.key)) || mine.has(x.key)) || undefined : undefined);
     if (!known) continue;
     if (said.has(name)) {
       mine.add(known.key);

@@ -811,7 +811,7 @@ export const cases: Case[] = [{
     const { reply, card } = await carded(w, [comp("New", false)]);
     const text = JSON.stringify(card);
     ok("[KEEP] the card shows the designer's default beside the new one, and the property that goes", text.includes("property 'Label'") && text.includes("“Designer”") && text.includes("“New”") && text.includes("deletes the property 'Hint'"));
-    ok("[KEEP] …and what stays", text.includes("keeps the default false") && text.includes("'Mine'") && text.includes("was added in Figma, and stays"));
+    ok("[KEEP] …and what stays", text.includes("keeps the default false") && text.includes("'Mine'") && text.includes("was added in Figma, and stays") && text.indexOf("nothing uses it yet") > 0 && text.indexOf("nothing uses it yet") < text.indexOf("keeps the default false"));
     await press(w, card, "apply");
     const r = await reply;
     ok("[KEEP] …and Apply does just that", r.ok && key("Mine") !== "" && key("Hint") === "" && (c.componentPropertyDefinitions as Record<string, { defaultValue: unknown }>)[key("On")]?.defaultValue === false);

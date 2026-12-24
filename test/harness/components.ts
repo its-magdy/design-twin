@@ -446,6 +446,20 @@ export const cases: Case[] = [
       }
       {
         const { w, c, edit, add, key } = await start();
+        const x = (d: string): WriteOp => comp("Go", { props: { X: { type: "TEXT", default: d } }, body: "Body" });
+        const wired = (d: string): WriteOp => { const o = x(d) as unknown as { tree: { children: Array<Record<string, unknown>> } }; o.tree.children.push({ name: "XL", text: d, propRefs: { characters: "X" } }); return o as unknown as WriteOp; };
+        await write(w, [wired("x")]);
+        del(c, key("Label"));
+        const theirs = add("Label", "TEXT", "Theirs");
+        bind(child(c, "L"), theirs);
+        await write(w, [wired("x")]);
+        const caption = edit(theirs, { name: "Caption" });
+        bind(child(c, "L"), caption);
+        for (const d of ["x", "y"]) { del(c, key("X")); bind(child(c, "XL"), caption); await write(w, [wired(d)]); }
+        ok("[COMPONENTS] #322 a property recorded under one name is never taken for another one's, renamed", defsOf(c)[caption]?.defaultValue === "Theirs" && keyOf(defsOf(c), "X") !== undefined);
+      }
+      {
+        const { w, c, edit, add, key } = await start();
         del(c, key("Label"));
         const theirs = add("Label", "TEXT", "Theirs");
         const same1 = await write(w, [comp("Go")]);
