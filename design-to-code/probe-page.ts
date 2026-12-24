@@ -44,6 +44,12 @@ export interface ElemFlags {
   inert: boolean;
   /** it or an ancestor has opacity 0 */
   opacity0: boolean;
+  /** an ancestor that clips has no size, so nothing of this element shows (a collapsed `height: 0; overflow: hidden` box) */
+  clipped: boolean;
+  /** it is such a box itself: its text does not show (its own border still may) */
+  collapsed: boolean;
+  /** a form control at opacity 0 over a drawn one (the native <input> of a custom checkbox): it is there and it works */
+  overlay?: true;
   /** inside [aria-hidden="true"] — recorded, never a reason to reject (decorative ≠ invisible) */
   ariaHidden: boolean;
 }
@@ -127,6 +133,38 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     return v !== null && mappedIds.has(v) ? null : v;
   };
   const depthOf = (el: PageElement): number => { let d = 0; for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) d++; return el === document.body ? 0 : d + 1; };
+  // Does a box clip everything in it away: overflow that is not visible on an axis where its padding box has no size? <html>
+  // and <body> give their overflow to the viewport; an inline box or a table row does not clip.
+  const css = (e: PageElement, prop: string): string => getComputedStyle(e).getPropertyValue(prop).trim();
+  const memo = new Map<PageElement, boolean>();
+  const emptyClip = (e: PageElement): boolean => {
+    const known = memo.get(e);
+    if (known !== undefined) return known;
+    const zero = e !== document.body && e !== document.documentElement && (e.clientWidth === 0 || e.clientHeight === 0)
+      && /^(block|flow-root|flex|grid|list-item|table-cell|inline-(block|flex|grid))$/.test(css(e, "display"))
+      && ((e.clientWidth === 0 && css(e, "overflow-x") !== "visible") || (e.clientHeight === 0 && css(e, "overflow-y") !== "visible"))
+      && !(parseFloat(css(e, "overflow-clip-margin").replace(/^[a-z-]+\s+/, "")) > 0);
+    memo.set(e, zero);
+    return zero;
+  };
+  // a containing block for fixed (and absolute) descendants (CSS Transforms, Filter Effects, Containment)
+  const holds = (e: PageElement): boolean => ["transform", "translate", "rotate", "scale", "perspective", "filter", "backdrop-filter"].some((k) => { const v = css(e, k); return v !== "" && v !== "none"; })
+    || /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(css(e, "will-change")) || /\b(layout|paint|strict|content)\b/.test(css(e, "contain"));
+  // up the flat tree along the containing blocks: an absolute or fixed element escapes the boxes that do not hold it, and one
+  // in the top layer (a modal dialog, an open popover) escapes them all
+  const clippedAway = (el: PageElement): boolean => {
+    let pos = css(el, "position");
+    if (el.matches(":modal, :popover-open")) return false;
+    for (let p = dt.parent(el); p; p = dt.parent(p)) {
+      if (css(p, "display") === "contents") continue;
+      const own = css(p, "position");
+      if ((pos === "fixed" && !holds(p)) || (pos === "absolute" && own === "static" && !holds(p))) continue;
+      if (emptyClip(p)) return true;
+      if (p.matches(":modal, :popover-open")) return false;
+      pos = own;
+    }
+    return false;
+  };
   const cand = (el: PageElement, withRange: boolean): Candidate => {
     const r = el.getBoundingClientRect();
     let rangeRect: Rect | null = null;
@@ -136,6 +174,7 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     const tagged: string[] = [];
     for (let p = el.parentElement; p; p = p.parentElement) { const v = tagOf(p); if (v !== null) tagged.push(v); }
     const box = el.getClientRects().length > 0;
+    const opacity0 = box && !el.checkVisibility({ opacityProperty: true });
     return {
       path: pathOf(el),
       tag: el.tagName.toLowerCase(),
@@ -149,7 +188,10 @@ export function collectCandidates(input: CollectInput): CollectOutput {
         zeroSize: r.width === 0 || r.height === 0,
         inClosedDialog: el.closest("dialog:not([open])") !== null,
         inert: el.closest("[inert]") !== null,
-        opacity0: box && !el.checkVisibility({ opacityProperty: true }),
+        opacity0,
+        clipped: box && clippedAway(el),
+        collapsed: box && emptyClip(el),
+        ...(opacity0 && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && el.parentElement?.checkVisibility({ opacityProperty: true }) ? { overlay: true as const } : {}),
         ariaHidden: el.closest('[aria-hidden="true"]') !== null,
       },
       taggedAncestors: tagged,
@@ -677,7 +719,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     // Boxes CSS does not transform (a plain inline element, `display: contents`, a table column) are passed over. An inline
     // <svg> can also be turned from inside, by CSS on a <g> or a shape; a `transform` ATTRIBUTE there is part of the drawing
     // (its identity holds it), not a turn.
-    const turned = (root: PageElement): boolean => {
+    // How far, in degrees — the larger of what the picture's x and its y axis turn by, so a flip is 180; null when upright.
+    const turned = (root: PageElement): number | null => {
       type M3 = number[]; // 3×3, row by row
       const mul = (a: M3, b: M3): M3 => [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => [0, 1, 2].reduce((s, k) => s + (a[r * 3 + k] ?? 0) * (b[k * 3 + c] ?? 0), 0)));
       const own = (s: PageStyle, drawn = false): M3 => {
@@ -706,7 +749,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       /** in SVG, not HTML (inside a <foreignObject>): transformed although its display is `inline` */
       const inSvg = (p: PageElement): boolean => { const o = p.closest("svg, foreignObject"); return o !== null && (o === p || o.tagName.toLowerCase() === "svg"); };
       const drawn = (p: PageElement): boolean => p !== root && p.hasAttribute("transform") && root.contains(p);
-      const seen = (e: PageElement): boolean => {
+      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]: M3): number => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 1800 / Math.PI) / 10;
+      const seen = (e: PageElement): number | null => {
         let all: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p: PageElement | null = e; p; p = dt.parent(p)) {
           const s = getComputedStyle(p), display = s.getPropertyValue("display").trim();
@@ -716,17 +760,18 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           if (p !== e && (inSvg(p) || s.getPropertyValue("transform-style").trim() !== "preserve-3d")) all = all.map((v, i) => (i > 5 ? 0 : v));
           all = mul(own(s, drawn(p)), all);
         }
-        return isTurn(all);
+        return isTurn(all) ? degrees(all) : null;
       };
       if (root.tagName.toLowerCase() !== "svg") return seen(root);
       const parts = Array.from(root.querySelectorAll(`g, a, svg, foreignObject, image, ${SHAPES}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
       if (!parts.some((p) => isTurn(own(getComputedStyle(p), drawn(p))))) return seen(root);
-      return parts.some((p) => p.matches(`image, ${SHAPES}`) && p.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && seen(p));
+      const by = parts.filter((p) => p.matches(`image, ${SHAPES}`) && p.checkVisibility({ visibilityProperty: true, opacityProperty: true })).flatMap((p) => { const d = seen(p); return d === null ? [] : [d]; });
+      return by.length ? Math.max(...by) : null;
     };
     // what draws an exported asset's node: the raw source, which the probe turns into an identity outside the page
     const assetOf = (): PValue => {
       const of = (e: PageElement): PValue => {
-        const t = turned(e) ? { turned: true } : {};
+        const by = turned(e), t = by !== null ? { turned: true, turnedBy: by } : {};
         return e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "", ...t } : { from: "img", src: e.currentSrc || e.src || "", ...t };
       };
       if (tag === "img" || tag === "svg") return of(el);
@@ -861,6 +906,14 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     }
     return res;
   });
+}
+
+// ---------------------------------------------------------------- the page's web fonts
+/** In the page: every @font-face it declares and whether its file loaded. SELF-CONTAINED. */
+export function declaredFonts(_arg: null): Array<{ family: string; status: string }> {
+  const out: Array<{ family: string; status: string }> = [];
+  if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status }); });
+  return out;
 }
 
 // ---------------------------------------------------------------- owner hover

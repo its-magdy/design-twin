@@ -185,8 +185,8 @@ What it prints, and why each part matters:
   build is never graded on layers the designer switched off.
 - **`notComparable`** lists design values the method cannot compare, each with the reason — a gap
   that is auto-layout slack (a `space-between`/`space-evenly`/`space-around` row, a row whose child
-  fills the main axis, fewer than two laid-out children). They are stated so nobody mistakes them for
-  passes.
+  fills the main axis, fewer than two laid-out children), or a shadow, a gradient, a dashed stroke,
+  italics or an underline. They are stated so nobody mistakes them for passes: check those by eye.
 - **Positions are frame-relative** — the file's `coordinates` field says exactly how to measure them.
 - It is byte-deterministic, and it says so when it **replaces** an existing expectation that differed,
   naming any `.measured.json`/`.report.json` beside it that is now stale. Every report records the

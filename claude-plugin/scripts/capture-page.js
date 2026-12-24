@@ -1798,6 +1798,7 @@ function measureElements(input) {
         return o !== null && (o === p || o.tagName.toLowerCase() === "svg");
       };
       const drawn = (p) => p !== root && p.hasAttribute("transform") && root.contains(p);
+      const degrees = ([xx = 1, xy2 = 0, , yx = 0, yy = 1]) => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy2, yy))) * 1800 / Math.PI) / 10;
       const seen = (e) => {
         let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p = e; p; p = dt.parent(p)) {
@@ -1806,16 +1807,20 @@ function measureElements(input) {
           if (p !== e && (inSvg(p) || s.getPropertyValue("transform-style").trim() !== "preserve-3d")) all = all.map((v, i) => i > 5 ? 0 : v);
           all = mul(own2(s, drawn(p)), all);
         }
-        return isTurn(all);
+        return isTurn(all) ? degrees(all) : null;
       };
       if (root.tagName.toLowerCase() !== "svg") return seen(root);
       const parts = Array.from(root.querySelectorAll(`g, a, svg, foreignObject, image, ${SHAPES2}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
       if (!parts.some((p) => isTurn(own2(getComputedStyle(p), drawn(p))))) return seen(root);
-      return parts.some((p) => p.matches(`image, ${SHAPES2}`) && p.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && seen(p));
+      const by = parts.filter((p) => p.matches(`image, ${SHAPES2}`) && p.checkVisibility({ visibilityProperty: true, opacityProperty: true })).flatMap((p) => {
+        const d = seen(p);
+        return d === null ? [] : [d];
+      });
+      return by.length ? Math.max(...by) : null;
     };
     const assetOf = () => {
       const of = (e) => {
-        const t = turned(e) ? { turned: true } : {};
+        const by = turned(e), t = by !== null ? { turned: true, turnedBy: by } : {};
         return e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "", ...t } : { from: "img", src: e.currentSrc || e.src || "", ...t };
       };
       if (tag === "img" || tag === "svg") return of(el);
@@ -6342,6 +6347,14 @@ ${usage}`;
 // design-to-code/probe-fonts.ts
 async function renderedFamilies(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
+  for (const [p, fonts] of await platformFonts(context, page, paths)) {
+    const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+  }
+  return out;
+}
+async function platformFonts(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
   if (!paths.length) return out;
   const s = await context.newCDPSession(page);
   try {
@@ -6353,8 +6366,7 @@ async function renderedFamilies(context, page, paths) {
         const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
         if (!q.nodeId) continue;
         const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
-        const best = [...f.fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-        if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+        out.set(p, f.fonts);
       } catch {
       }
     }

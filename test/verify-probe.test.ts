@@ -24,6 +24,7 @@ import { check, report } from "./assert.ts";
 import { buildPool, census, chooseMatch, claimOnce, isMatch, resolveFrame, shapeNode } from "../design-to-code/probe-match.ts";
 import * as PM from "../design-to-code/probe-match.ts";
 import * as PP from "../design-to-code/probe-page.ts";
+import { fontNotDrawn, type PlatformFont } from "../design-to-code/probe-fonts.ts";
 import * as VP from "../design-to-code/verify-probe.ts";
 import * as SG from "../design-to-code/screen-gate.ts";
 import type { Match, MatchPool, NoMatch, ResolvedFrame } from "../design-to-code/probe-match.ts";
@@ -959,7 +960,7 @@ module.exports = { chromium: { async launch() { return { version: () => "1.0", c
 
 // ---------------------------------------------------------------- matching
 console.log("verify-probe — the fixed matching order:");
-const VISIBLE: ElemFlags = { box: true, visible: true, zeroSize: false, inClosedDialog: false, inert: false, opacity0: false, ariaHidden: false };
+const VISIBLE: ElemFlags = { box: true, visible: true, zeroSize: false, inClosedDialog: false, inert: false, opacity0: false, clipped: false, collapsed: false, ariaHidden: false };
 let order = 0;
 const cand = (p: Partial<Omit<Candidate, "flags">> & { flags?: Partial<ElemFlags> } = {}): Candidate => {
   const { flags, ...rest } = p;
@@ -974,6 +975,30 @@ const spec = (s: Partial<VerifySpec> & { nodeId: string }): VerifySpec => ({ nam
 const matched = (m: Match | NoMatch): Match | null => (isMatch(m) ? m : null);
 const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
 
+{
+  // a tagged element that is rendered but does not show: its own spec's reason, never the one it is measured on
+  const own = (flags: Partial<ElemFlags>, sp: Partial<VerifySpec> = {}): Match | NoMatch => { const s = spec({ nodeId: "10:5", ...sp }); return chooseMatch(s, pool([s], { tagged: [cand({ dt: "10:5", flags })] }), { position: false }); };
+  t("[shows] opacity 0, a collapsed ancestor, a TEXT's own collapsed box → not measured, saying why", () => /none showing \(1 opacity 0\)/.test(whyOf(own({ opacity0: true }))) && /collapsed box/.test(whyOf(own({ clipped: true }))) && /collapsed box/.test(whyOf(own({ collapsed: true }))));
+  t("[shows] a frame's own collapsed box may still draw its border: measured", () => isMatch(own({ collapsed: true }, { type: "FRAME" })));
+  t("[shows] drawn in a hover state, at opacity 0 in the design, or under such a layer: measured", () => ([{ drawnState: "hover" }, { opacity: 0 }, { unseen: true }] as const).every((o) => isMatch(own({ opacity0: true, clipped: true }, o))));
+  t("[shows] a native control at opacity 0 over a drawn one: measured", () => isMatch(own({ opacity0: true, overlay: true }, { type: "INSTANCE" })));
+  const two = spec({ nodeId: "10:5" }), faint = cand({ dt: "10:5", flags: { opacity0: true } }), clear = cand({ dt: "10:5" });
+  t("[shows] of two copies the one that shows is measured", () => { const m = chooseMatch(two, pool([two], { tagged: [faint, clear] }), { position: false }); return isMatch(m) && m.path === clear.path; });
+  const label = spec({ nodeId: "10:6", text: "Edit", drawnState: "hover", ancestorIds: ["10:5"] });
+  t("[shows] a tag at opacity 0 still places the hover-only text in it", () => isMatch(chooseMatch(label, pool([label], { tagged: [faint], text: { Edit: { exact: [cand({ flags: { opacity0: true }, taggedAncestors: ["10:5"] }), cand()], caseless: [] } } }), { position: false })));
+}
+{
+  // is a text drawn with the font its CSS names first? (probe-fonts.ts fontNotDrawn)
+  const at = (familyName: string, isCustomFont = false, glyphCount = 5): PlatformFont => ({ familyName, postScriptName: familyName, isCustomFont, glyphCount });
+  const face = (status: string, family = '"Kelp Sans"'): { family: string; status: string } => ({ family, status });
+  const why = (faces: Array<{ family: string; status: string }>, ...drawn: PlatformFont[]): string | null => fontNotDrawn("Kelp Sans", faces, drawn)?.why ?? null;
+  t("[font] a web font that loaded is the family, whatever the file calls itself", () => why([face("loaded")], at("Inner Name", true)) === null);
+  t("[font] its file did not load → failed, a later web font of the stack included", () => why([face("error")], at("Arial")) === "failed" && why([face("error"), face("loaded", "Moss")], at("Moss", true)) === "failed" && why([face("error"), face("loaded")], at("Arial")) === "failed");
+  t("[font] still loading; declared nowhere", () => why([face("loading")], at("Arial")) === "loading" && why([], at("Arial")) === "missing" && why([face("loaded", "Moss")], at("Moss", true)) === "missing");
+  t("[font] characters the loaded font does not hold (an arrow, another script), or a subset never asked for: no fault", () => why([face("loaded"), face("unloaded")], at("Apple Symbols")) === null);
+  t("[font] installed here (its name spelled another way too), partly drawn with it, or nothing drawn", () => why([], at("KelpSans")) === null && why([face("error")], at("Kelp Sans")) === null && why([], at("Arial", false, 9), at("Kelp Sans", false, 1)) === null && why([face("error")]) === null);
+  t("[font] Linux's stand-in for Arial is Arial", () => fontNotDrawn("Arial", [], [at("Liberation Sans")]) === null && fontNotDrawn("Arial", [], [at("DejaVu Sans")])?.why === "missing");
+}
 {
   // the same words in the sidebar button, the page title and a CLOSED dialog's heading
   const s = spec({ nodeId: "10:3", text: "Shift Planner", x: 24 });
@@ -1390,7 +1415,7 @@ console.log("verify-probe — --position matching:");
   interface FakeEl {
     tagName: string; parentElement: FakeEl | null; children: FakeEl[]; childNodes: never[];
     getBoundingClientRect(): { x: number; y: number; width: number; height: number };
-    getClientRects(): unknown[]; getAttribute(): null; checkVisibility(): boolean; closest(): null;
+    getClientRects(): unknown[]; getAttribute(): null; checkVisibility(): boolean; closest(): null; matches(): boolean; clientWidth: number; clientHeight: number;
     contains(o: FakeEl): boolean; querySelectorAll(): FakeEl[];
   }
   const descendants = (e: FakeEl): FakeEl[] => e.children.flatMap((c) => [c, ...descendants(c)]);
@@ -1398,7 +1423,7 @@ console.log("verify-probe — --position matching:");
     const el: FakeEl = {
       tagName: tag, parentElement: null, children: kids, childNodes: [],
       getBoundingClientRect: () => { reads++; return { x: box.x, y: box.y - SCROLL_Y, width: box.w, height: box.h }; },
-      getClientRects: () => [{}], getAttribute: () => null, checkVisibility: () => true, closest: () => null,
+      getClientRects: () => [{}], getAttribute: () => null, checkVisibility: () => true, closest: () => null, matches: () => false, clientWidth: box.w, clientHeight: box.h,
       contains: (o) => o === el || descendants(el).includes(o),
       querySelectorAll: () => descendants(el),
     };
@@ -1416,7 +1441,7 @@ console.log("verify-probe — --position matching:");
   const offH = mk("P", { x: 300, y: 20, w: 50, h: 47 });
   const body = mk("BODY", { x: 0, y: 0, w: 1000, h: 2000 }, [outer, near2, exact, offX, offY, offW, offH]);
   const html = mk("HTML", { x: 0, y: 0, w: 1000, h: 2000 }, [body]);
-  Object.assign(globalThis, { document: { body, documentElement: html, querySelectorAll: () => [] }, scrollX: 0, scrollY: SCROLL_Y, innerWidth: 1000, innerHeight: 800 });
+  Object.assign(globalThis, { document: { body, documentElement: html, querySelectorAll: () => [] }, getComputedStyle: () => ({ getPropertyValue: () => "" }), scrollX: 0, scrollY: SCROLL_Y, innerWidth: 1000, innerHeight: 800 });
   const run = (positions: Array<{ nodeId: string; x: number; y: number; w: number; h: number }>): CollectOutput["positions"] | null => {
     reads = 0;
     try { return PP.collectCandidates({ frames: [], texts: [], positions }).positions; } catch { return null; }
@@ -2647,6 +2672,7 @@ t("behaviourLine: --behaviour off says so; a run lists fail/warn/pass/not-run, a
     checkVisibility(o?: { visibilityProperty?: boolean; opacityProperty?: boolean }): boolean {
       return this.css.display !== "none" && !(o?.visibilityProperty && (this.css.visibility ?? "visible") !== "visible") && !(o?.opacityProperty && this.css.opacity === "0");
     }
+    matches(_sel: string): boolean { return false; }
     contains(o: FakeEl): boolean { for (let p: FakeEl | null = o; p; p = p.parentElement) if (p === this) return true; return false; }
     querySelectorAll(sel: string): FakeEl[] {
       const out: FakeEl[] = [];

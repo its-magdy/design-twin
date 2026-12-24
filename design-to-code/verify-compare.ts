@@ -29,7 +29,7 @@ import type {
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
 import {
-  ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, num, oneStepColour, pctText, r2,
+  ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, normFamily, num, oneStepColour, pctText, r2,
 } from "./verify-shared.ts";
 import type { CompareKind, Expectation, Property, PropertyShape, Rule } from "./verify-shared.ts";
 
@@ -55,6 +55,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges",
+  // the family a text is drawn with when it is not the one its stack names first (an optional key)
+  "fontDrawn",
   // free text, never read for a judgement — tolerated on either level
   "note", "notes",
 ]);
@@ -293,6 +295,19 @@ const CONTAINER_TYPES = new Set<string>(["FRAME", "INSTANCE", "COMPONENT", "GROU
 const PIXEL_TAGS = new Set(["img", "picture", "canvas", "object", "embed"]);
 const isContainer = (got: MeasuredStyles): boolean => !!((got.tag && CONTAINER_TAGS.has(String(got.tag).toLowerCase())) || (Array.isArray(got.padding) && got.padding.some((v) => (cssPx(v) ?? 0) > 0)));
 
+/** Glyphs a build adds beside a label as an icon — arrows, carets, shapes, dingbats, emoji, an icon font's private-use
+ *  characters — and no part of its words. A sign that changes what the words say ("%", "°", "€", ":", "*") is not one. */
+const ICON_GLYPH = /[\p{Co}\u2190-\u21ff\u2300-\u23ff\u2500-\u2775\u2794-\u27bf\u27f0-\u297f\u2b00-\u2bff\u22ee\u22ef\u203a\u2039\u00bb\u00ab\ufe0e\ufe0f\u200d\u{1f000}-\u{1faff}\s]/gu;
+/** Is `extra`, what the build shows after the designed words, only icon glyphs? A "+" or "×" is one after a word (an add or
+ *  a close button), never after a number or a single letter ("25+", "A+"). */
+const isIconText = (words: string, extra: string): boolean => {
+  const rest = extra.replace(ICON_GLYPH, "");
+  return rest === "" || (/^[+\u00d7]$/.test(rest) && /\p{L}{2}$/u.test(words.trimEnd()));
+};
+/** A wrong file turned by less than this many degrees is still the wrong picture (a slip, not an arrow turned to point
+ *  another way). */
+const SMALL_TURN = 5;
+
 const LIMITS = [
   "::before/::after content and any other pseudo-element are invisible to a computed-style probe; the export cannot say which layers a build draws that way, " +
     "so they are compared only if the probe reports them under the node's id.",
@@ -302,7 +317,7 @@ const LIMITS = [
   "A rotation applied with the CSS `rotate` property reads `transform: none` (Tailwind v4 `rotate-180`) — read `rotate` too before calling a rotation missing.",
   "An icon drawn by an <img> (or <canvas>, <object>) has no readable fill: the SVG inside is a separate document, so its fill is listed under `unverifiable` — compare the asset file instead.",
   "Asset identity is by content: a rendered file that matches the node's exported asset is verified and one that matches ANOTHER exported asset is a delta. Anything else is listed under `unverifiable`, never passed and never failed: " +
-    "a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched, and an exported file (the right one too) turned by a CSS rotation or flip must be looked at. An SVG's colour is not part of its identity.",
+    "a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched, and an exported file (the right one too) turned by a CSS rotation or flip must be looked at (a wrong one turned by less than 5° is still a delta). An SVG's colour is not part of its identity.",
   "Numbers are read as px: a number or a px string (\"20px\"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; " +
     "so is a value CSS cannot produce (a negative gap, padding or size).",
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
@@ -547,6 +562,8 @@ interface CompareCtx extends MeasuredIndex {
   fieldsChecked: number; assetsVerified: number; assetsWrong: number; assetsUnplaced: number; nodesMeasured: number; nodesMatchedByComponentPath: number; fieldsReportedNull: number;
   matchedByCensus: Record<string, number>; typographyOn: Map<string, string>; matchKind: Map<string, string>; matchCapOf: Map<string, DeltaSeverity>;
   absentGaps: Set<string>; placementGaps: Map<string, { absent: boolean; why: string }>; undrawnStates: Array<{ spec: VerifySpec; state: string }>;
+  /** texts whose first CSS family is not the one drawn, by family (fontAsDrawn) */
+  fontsNotDrawn: Map<string, { spec: VerifySpec; label: string; want: JsonValue; drawn: string; why: "loading" | "missing"; more: number }>;
   paintedVia: Array<{ nodeId: string; how: string }>; lineBoxWhyOf: Map<string, string>;
   gap: (spec: VerifySpec, field: string, why: string, absent?: boolean) => number;
   push: (spec: VerifySpec, field: string, severity: DeltaSeverity, bad: Bad, extra?: Partial<VerifyDelta>) => number;
@@ -636,6 +653,7 @@ interface Graded {
 export function compare(expectation: Expectation, measured: VerifyMeasured | null | undefined, opts?: CompareOptions | null): VerifyReportV2 {
   const cx = compareCtx(expectation, measured || {}, opts || {});
   for (const spec of cx.specs) compareSpec(cx, spec);
+  fontsNotDrawnRows(cx);
   const { pageNotes, rootF, pageOverflow } = pageOverflowOf(cx);
   typographyNotes(cx);
   const { measuredIdsNotInExpectation } = idsNotInExpectation(cx);
@@ -784,7 +802,7 @@ function compareCtx(expectation: Expectation, measured: VerifyMeasured, opts: Co
   const unused: VerifyReportV2["waivers"]["unused"] = [];
   return {
     expectation, measured, opts, hiddenSet, legacy, specs, specById: new Map(specs.map((s) => [String(s.nodeId), s])), frameOf, byId, duplicateNodeIds, unknownKeys, keysSeen, expectedIds, viaSharedPath, probeWhy, deltas, notMeasured, fieldsNotMeasured, unverifiable, census,
-      tally, fieldsChecked, assetsVerified: 0, assetsWrong: 0, assetsUnplaced: 0, nodesMeasured, nodesMatchedByComponentPath, fieldsReportedNull, matchedByCensus, typographyOn, matchKind, matchCapOf, absentGaps, placementGaps, undrawnStates, paintedVia, lineBoxWhyOf, gap,
+      tally, fieldsChecked, assetsVerified: 0, assetsWrong: 0, assetsUnplaced: 0, nodesMeasured, nodesMatchedByComponentPath, fieldsReportedNull, matchedByCensus, typographyOn, matchKind, matchCapOf, absentGaps, placementGaps, undrawnStates, fontsNotDrawn: new Map(), paintedVia, lineBoxWhyOf, gap,
       push, plan, folded, probeFrames, multiFrame, frameMeasured, builtTexts, inputNotes, reopened, unused,
   };
 }
@@ -1097,6 +1115,28 @@ function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: n
   }
   return unknown ? "unknown" : "ok";
 }
+/** The stack names the design's family first: is the text drawn with it? A web font that did not load is a delta (every
+ *  visitor sees the fallback); one the page does not declare and this machine lacks may be a system font of another
+ *  platform, so it is unverifiable — one row per family, however many texts use it. */
+function fontAsDrawn(cx: CompareCtx, n: NodeCtx, s: PropertyShape, want: JsonValue): void {
+  const fd: unknown = n.got.fontDrawn;
+  if (!isJsonObject(fd) || typeof fd.family !== "string") return;
+  if (fd.why === "failed") {
+    cx.push(n.spec, s.label, "medium", { want, got: fd.family, delta: null }, { note: "the CSS names the designed font first, but its @font-face file did not load, so the text is drawn with another", ...matchedByOf(n) });
+    return;
+  }
+  if (fd.why !== "loading" && fd.why !== "missing") return;
+  cx.fieldsChecked--; // the stack is right; what is drawn is not known to be
+  const key = `${normFamily(want)}\u0000${fd.family}\u0000${fd.why}`, row = cx.fontsNotDrawn.get(key);
+  if (row) row.more++;
+  else cx.fontsNotDrawn.set(key, { spec: n.spec, label: s.label, want, drawn: fd.family, why: fd.why, more: 0 });
+}
+/** the fonts not drawn (fontAsDrawn), one unverifiable row per family */
+function fontsNotDrawnRows(cx: CompareCtx): void {
+  for (const f of cx.fontsNotDrawn.values()) cx.unverifiable.push({ nodeId: f.spec.nodeId, name: f.spec.name, field: f.label, expected: f.want,
+    why: `the CSS names it first, but this text${f.more ? ` and ${f.more} more` : ""} ${f.more ? "are" : "is"} drawn with ${f.drawn}: ${f.why === "loading" ? "the web font was still loading when measured — measure again"
+      : "the page declares no @font-face for it (did its font stylesheet load?) and the machine that measured has no such font — load the font, or check on one that has it"}` });
+}
 /** The comparers, one per kind: each counts what it checks and pushes its deltas. */
 const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted) => void>> = {
   /** one value against one (the stroke and radius as CSS draws them, a background through its painter) */
@@ -1134,7 +1174,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       }
     }
     const bad = compareField(p, s, want, have);
-    if (!bad) return;
+    if (!bad) { if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want); return; }
     const axis = s.spec === "width" ? "w" : s.spec === "height" ? "h" : null;
     // a hug box whose design stroke takes layout space, built with a ring (no layout space): short by the stroke on both sides
     let layoutNote: string | undefined;
@@ -1236,8 +1276,9 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // Turned by CSS, the content cannot tell what the picture looks like. The right file: the export already holds the
     // node's own rotation or flip (serialize.ts bakeTransform), so another turn draws an up arrow pointing down — unless
     // the drawing is symmetric, or it is an image fill's source file, which holds none. Another file: a down arrow turned
-    // half way round IS the up arrow.
-    if (got.turned === true) {
+    // half way round IS the up arrow — but one turned by a degree or two is not, unless the designer turned the layer so.
+    const slight = !right && num(got.turnedBy) && got.turnedBy < SMALL_TURN && spec.assetIdentity.turned !== true;
+    if (got.turned === true && !slight) {
       unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, so it may not look as designed: check it by eye against the design`
         : `draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
       return;
@@ -1245,7 +1286,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     cx.fieldsChecked++;
     if (right || other === undefined) { cx.assetsVerified++; return; }
     cx.assetsWrong++;
-    cx.push(spec, s.label, "high", { want: files[0] ?? null, got: other, delta: null }, { ...(src ? { note: `rendered from${src}` } : {}), ...matchedByOf(n) });
+    cx.push(spec, s.label, "high", { want: files[0] ?? null, got: other, delta: null }, { ...(src || slight ? { note: [src && `rendered from${src}`, slight && `turned ${String(got.turnedBy)}° by CSS, too little to make it the designed picture`].filter(Boolean).join("; ") } : {}), ...matchedByOf(n) });
   },
 };
 /** the copy compare: the RENDERED strings, their whitespace, case and space kinds, and a non-breaking space in the design's */
@@ -1285,9 +1326,9 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
     // the same once a non-breaking space collapses like any space (looseCollapse), so the difference is the width of a
     // gap holding a non-breaking space, which HTML does not collapse — a real change, never low
     const nbspGap = gc === "wider" || (!wsOnly && !spaceKind && !caseOnly && looseCollapse(rt.want).toLowerCase() === looseCollapse(rt.have).toLowerCase());
-    // "Name▲": the designed string plus glyphs that are not letters or digits (a sort caret,
-    // an icon font) — the copy is intact; name the extra glyphs rather than calling it a copy bug.
-    const extraGlyphs = !wsOnly && !spaceKind && !caseOnly && !nbspGap && g.startsWith(w) && !/[\p{L}\p{N}]/u.test(g.slice(w.length));
+    // "Name▲": the designed string plus icon glyphs (a sort caret, an icon font) — the copy is intact; name the
+    // extra glyphs rather than calling it a copy bug. "25%" for "25" is another value: a copy change.
+    const extraGlyphs = !wsOnly && !spaceKind && !caseOnly && !nbspGap && g.startsWith(w) && isIconText(w, g.slice(w.length));
     // the design repeats this string in >=3 sibling rows (placeholder copy). Low ONLY when the build's
     // texts in those rows differ from each other (real data); one wrong string in every row stays high.
     const rowTexts = spec.repeatedText && spec.repeatedTextGroup ? builtTexts.get(spec.repeatedTextGroup) : undefined;

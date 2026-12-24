@@ -128,15 +128,30 @@ export function buildPool(collect: CollectOutput, specs: VerifySpec[], expectedI
 /** Would a person see this element as the text's owner? (aria-hidden is NOT a reason: decorative ≠ invisible.) */
 export function textUsable(c: Candidate, spec: VerifySpec): boolean {
   const f = c.flags;
-  return f.box && f.visible && !f.zeroSize && !f.inClosedDialog && !f.inert && (!f.opacity0 || spec.drawnState !== undefined);
+  return f.box && f.visible && !f.zeroSize && !f.inClosedDialog && !f.inert && (spec.drawnState !== undefined || !(f.opacity0 || f.clipped || f.collapsed));
 }
 const tagVisible = (c: Candidate): boolean => c.flags.box && c.flags.visible && !c.flags.inClosedDialog;
+/** Tagged and rendered, and a person sees it: not at opacity 0, nor in a collapsed box that clips. Asked of a spec's OWN
+ *  element only (tagVisible still places the text in it). A layer drawn in a state may show only in that state, and one the
+ *  design does not show either (spec.unseen) is right as it is. */
+export const shows = (c: Candidate, spec: Pick<VerifySpec, "type" | "drawnState" | "unseen" | "opacity">): boolean => tagVisible(c)
+  && (spec.drawnState !== undefined || spec.unseen === true || spec.opacity === 0 || !fadedOrClipped(c, spec));
+const fadedOrClipped = (c: Candidate, spec: Pick<VerifySpec, "type">): boolean =>
+  (c.flags.opacity0 && c.flags.overlay !== true) || c.flags.clipped || (spec.type === "TEXT" && c.flags.collapsed);
+/** The specs whose tagged element is there but does not show — what an entrance fade looks like before it ran, so the probe
+ *  gives these a moment (verify-probe.ts). */
+export const notShowing = (specs: readonly VerifySpec[], tagged: readonly Candidate[]): string[] => {
+  const byTag = new Map<string, Candidate[]>();
+  for (const c of tagged) if (c.dt !== null && tagVisible(c)) getOrInit(byTag, c.dt, () => []).push(c);
+  return specs.filter((s) => { const hits = byTag.get(s.nodeId); return hits !== undefined && !hits.some((c) => shows(c, s)); }).map((s) => s.nodeId);
+};
 const hiddenWhy = (cs: Candidate[]): string => {
   const n = (p: (c: Candidate) => boolean): number => cs.filter(p).length;
   const parts = [
     [n((c) => c.flags.inClosedDialog), "in a closed <dialog>"], [n((c) => !c.flags.box), "not rendered (display:none)"],
     [n((c) => c.flags.box && !c.flags.visible), "visibility hidden"], [n((c) => c.flags.inert), "inert"],
     [n((c) => c.flags.zeroSize), "0×0"], [n((c) => c.flags.opacity0), "opacity 0"],
+    [n((c) => c.flags.clipped || c.flags.collapsed), "in a collapsed box that clips it (no height or width, overflow hidden)"],
   ] as const;
   return parts.filter(([k]) => k > 0).map(([k, w]) => `${k} ${w}`).join(", ");
 };
@@ -159,13 +174,13 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
   // the frame root itself
   if (frame && id === frame.nodeId) {
     const hits = pool.byTag.get(id) || [];
-    return { nodeId: id, matchedBy: frame.via === "tag" ? "tag" : "frame", selector: frame.selector, ...(frame.via === "tag" ? { selectorCount: hits.length } : {}), path: frame.path, cand: hits.find(tagVisible) ?? null };
+    return { nodeId: id, matchedBy: frame.via === "tag" ? "tag" : "frame", selector: frame.selector, ...(frame.via === "tag" ? { selectorCount: hits.length } : {}), path: frame.path, cand: hits.find((c) => shows(c, spec)) ?? hits.find(tagVisible) ?? null };
   }
 
   // 1. tag
   const hits = pool.byTag.get(id) || [];
   if (hits.length) {
-    const vis = hits.find(tagVisible) ?? (spec.drawnState !== undefined ? hits.find((c) => c.flags.box && !c.flags.inClosedDialog) : undefined);
+    const vis = hits.find((c) => shows(c, spec)) ?? (spec.drawnState !== undefined ? hits.find((c) => c.flags.box && !c.flags.inClosedDialog) : undefined);
     if (vis) return { nodeId: id, matchedBy: "tag", selector: vis.mapped ? vis.path : attrSelector(id), selectorCount: hits.length, path: vis.path, cand: vis };
     // Hover-only content that is display:none at rest (`hidden group-hover:flex`): measured through a hover of
     // its nearest visible tagged ancestor (the row it appears on), never rejected as hidden.
@@ -176,13 +191,13 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
         if (anc) return { nodeId: id, matchedBy: "tag", selector: first.mapped ? first.path : attrSelector(id), selectorCount: hits.length, path: first.path, cand: first, hoverVia: anc.path };
       }
     }
-    return { nodeId: id, why: `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none rendered (${hiddenWhy(hits)})` };
+    return { nodeId: id, why: `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})` };
   }
 
   // 2. tag-shared-path
   const sfx = idSuffix(id);
   if (sfx !== null) {
-    const shared = (pool.bySuffix.get(sfx) || []).filter(tagVisible);
+    const shared = (pool.bySuffix.get(sfx) || []).filter((c) => shows(c, spec));
     const only = shared.length === 1 ? shared[0] : undefined;
     if (only && only.dt !== null) return { nodeId: id, matchedBy: "tag-shared-path", selector: attrSelector(only.dt), selectorCount: 1, path: only.path, cand: only };
   }
@@ -192,7 +207,7 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
   // that node's, never this one's. Exactly one visible element; several → not measured (no guess).
   const aliases = [...new Set(spec.aliases || [])].filter((a) => a !== id && !pool.expectedIds.has(a));
   if (aliases.length) {
-    const hitsA = aliases.flatMap((a) => (pool.byTag.get(a) || []).filter(tagVisible));
+    const hitsA = aliases.flatMap((a) => (pool.byTag.get(a) || []).filter((c) => shows(c, spec)));
     const onlyA = hitsA.length === 1 ? hitsA[0] : undefined;
     if (onlyA && onlyA.dt !== null) return { nodeId: id, matchedBy: "tag-alias", selector: attrSelector(onlyA.dt), selectorCount: 1, path: onlyA.path, cand: onlyA };
     if (hitsA.length > 1) {
@@ -380,7 +395,7 @@ export async function identifyAssets(nodes: Iterable<MeasuredNode>, read: (url: 
   const settle = async (styles: MeasuredStyles | undefined): Promise<void> => {
     const raw = styles?.assetIdentity;
     if (!styles || !raw) return;
-    const turned = raw.turned === true ? { turned: true as const } : {};
+    const turned = raw.turned === true ? { turned: true as const, ...(typeof raw.turnedBy === "number" ? { turnedBy: raw.turnedBy } : {}) } : {};
     if (raw.from === "svg") { const id = svgIdentity(String(raw.markup ?? "")); styles.assetIdentity = { from: "svg", ...(id !== null ? { id } : { why: NO_DRAWING }), ...turned }; return; }
     if (raw.from !== "img") return;
     const src = String(raw.src ?? "");

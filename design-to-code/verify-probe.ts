@@ -55,11 +55,11 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { renderedFamilies } from "./probe-fonts.ts";
-import { collectCandidates, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
+import { fontNotDrawn, platformFonts, renderedFamilies } from "./probe-fonts.ts";
+import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
-import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, specText } from "./probe-match.ts";
+import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
 import { STYLE_KEYS, normFamily } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
@@ -126,6 +126,8 @@ function gitState(dir: string, git: Git = systemGit): { gitHead: string | null; 
 
 // ---------------------------------------------------------------- readiness + navigation
 const QUIET_MS = 500, QUIET_CAP_MS = 10_000, POLL_MS = 100;
+/** How long a tagged layer that does not show yet is waited for (an entrance animation), and how often it is looked at. */
+const APPEAR_MS = 2_000, APPEAR_POLL_MS = 250;
 
 /** What a Playwright error during measurement means: the document was replaced (a reload → re-run), the
  *  browser/page is gone (a crash → exit 4, never read as a reload), or something else — a timeout included (the
@@ -707,7 +709,16 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const navsAtReach = log.docLoads;
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
-    const collected: CollectOutput = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...(o.tags ? { pathTags: o.tags.list } : {}) });
+    const collect = (): Promise<CollectOutput> => page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...(o.tags ? { pathTags: o.tags.list } : {}) });
+    let collected = await collect();
+    // a tagged layer at opacity 0 or in a collapsed box may be about to appear (an entrance fade the quiet window does not
+    // see: it changes no element): waited for, then left to finish, before it is called hidden
+    const unshown = notShowing(specs, collected.tagged).length;
+    if (unshown) {
+      let left = unshown;
+      for (const until = Date.now() + APPEAR_MS; left && Date.now() < until;) { await sleep(APPEAR_POLL_MS); collected = await collect(); left = notShowing(specs, collected.tagged).length; }
+      if (left < unshown) { await sleep(QUIET_MS); collected = await collect(); }
+    }
     if (o.tags && collected.pathTags) o.tags.result = { found: collected.pathTags.found, missing: collected.pathTags.missing };
     // the page's own tags (its attributes): the foreign-tag census and the behaviour units' fingerprint read those
     const domTagged = collected.pathTags ? collected.pathTags.domTagged : collected.tagged;
@@ -831,6 +842,16 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
     }
+    // the stack may name the design's font first and the text still be drawn with the next one (its file did not load)
+    else {
+      const texts = matches.flatMap(({ spec, m }) => {
+        const st = nodes.get(spec.nodeId)?.styles;
+        return spec.type === "TEXT" && isMatch(m) && st && spec.fontFamily !== undefined && typeof st.fontFamily === "string" && normFamily(st.fontFamily) === normFamily(spec.fontFamily) ? [{ st, family: spec.fontFamily, path: m.path }] : [];
+      });
+      const drawn = texts.length ? await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]) : new Map<string, never[]>();
+      const faces = drawn.size ? await page.evaluate(declaredFonts, null) : [];
+      for (const t of texts) { const d = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? []); if (d) t.st.fontDrawn = d; }
+    }
     // Each <img> by the bytes the browser painted (its own response), never a second request for its URL.
     await identifyAssets(nodes.values(), (url) => paintedBytes(page, url));
 
@@ -846,7 +867,9 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const components: MeasuredComponent[] = [];
     for (const i of exp.instances || []) {
       if (hiddenIds.has(i.nodeId)) continue;
-      if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible)) components.push({ nodeId: i.nodeId, ...(i.setName !== undefined ? { setName: i.setName } : {}) });
+      // (an instance at opacity 0 or in a collapsed box is not there for anybody — as its own spec is judged)
+      const own = specs.find((s) => s.nodeId === i.nodeId);
+      if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible && (own === undefined || c.flags.inClosedDialog || shows(c, own)))) components.push({ nodeId: i.nodeId, ...(i.setName !== undefined ? { setName: i.setName } : {}) });
     }
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n): n is string => typeof n === "string");
     return {
