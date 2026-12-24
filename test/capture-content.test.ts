@@ -9,7 +9,8 @@ import { check, report } from "./assert.ts";
 import { decodePng, encodePng } from "../bridge/src/png.ts";
 import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { ImageBudget, captureWidth, summaryLine, type WidthResult } from "../design-to-code/capture-page.ts";
-import { launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
+import { showAlone } from "../design-to-code/probe-capture.ts";
+import { INIT_SCRIPT, launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -62,6 +63,28 @@ async function cases(browser: Browser): Promise<void> {
       check(`…and its own opacity is on the layer only, not in the picture as well (${JSON.stringify(faded?.at(5, 5))})`, node(r, "svg#faded")?.n.opacity === 0.5 && same(faded?.at(5, 5), [255, 0, 0, 255]));
     }
 
+    {
+      const blue = `<svg width="40" height="40"><rect width="40" height="40" fill="#0000ff"/></svg>`;
+      const r = await capture(`<div class="w">${blue.replace("<svg", '<svg id="plain" data-dt-alone="app"')}<b style="visibility:visible!important">Badge</b></div><div class="w">${blue.replace("<svg", '<svg id="over"')}<svg class="top" style="opacity:1!important" width="9" height="9"><rect width="9" height="9" fill="#ff0000"/></svg></div>`,
+        ".w { position: relative; height: 40px; } svg { display: block; } b, .top { position: absolute; left: 0; top: 0; background: #f00; }");
+      check("…an overlay whose own style says visible (or opaque) !important is not in it either", ["plain", "over"].every((id) => same(pixels(r, node(r, "svg#" + id))?.at(2, 2), [0, 0, 255, 255])) && texts(r).includes("Badge"));
+      const g = await capture(`<div id="g">Text</div>`, `#g { width: 40px; height: 40px; color: #ff0000; background: linear-gradient(currentColor, currentColor), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/%3E"); }`);
+      check(`…a gradient of the text's colour stays in a background's picture, whose text is hidden (${JSON.stringify(pixels(g, node(g, "div#g"))?.at(30, 35))})`, same(pixels(g, node(g, "div#g"))?.at(30, 35), [255, 0, 0, 255]) && g.stats.dropped.gradient === undefined);
+      const pg = await browser.newPage();
+      try {
+        await pg.addInitScript({ content: INIT_SCRIPT });
+        await pg.setContent(`<svg id="s" data-dt-alone="app" style="opacity:.5"></svg><b style="visibility:visible!important">B</b><i>I</i>`);
+        await pg.evaluate(INIT_SCRIPT);
+        const at = String(await pg.evaluate("window.__dt.paths()(document.getElementById('s'))"));
+        const state = "document.body.innerHTML + '|' + document.adoptedStyleSheets.length";
+        const before = await pg.evaluate(state);
+        await pg.evaluate(showAlone, { path: at, alone: true });
+        const during = await pg.evaluate(state);
+        await pg.evaluate(showAlone, { path: at, alone: false });
+        check("…and after it the page is as it was: styles, attributes, sheets", during !== before && (await pg.evaluate(state)) === before);
+      } finally { await pg.close(); }
+    }
+
     console.log("collapsed content:");
     {
       const r = await capture(
@@ -73,6 +96,11 @@ async function cases(browser: Browser): Promise<void> {
       check(`height: 0 with overflow hidden: its content is not captured, and counted as skipped (${JSON.stringify([texts(r), r.skipped])})`, !texts(r).includes("Folded answer") && texts(r).includes("Next question") && (r.skipped.collapsed ?? 0) >= 1);
       check("…nor that of a zero-width one", !texts(r).includes("Zero width"));
       check("…but what its box does not clip still is: an absolute child placed by an ancestor outside it, and content of a zero-height box that does not clip", near(text(r, "Open menu")?.y ?? undefined, 200) && texts(r).includes("Overflows"));
+    }
+
+    {
+      const r = await capture(`<div style="height:0;overflow:hidden"><div style="opacity:0"><p style="position:fixed;top:60px">Faded</p></div><p style="position:fixed;top:90px">Fixed</p></div>`);
+      check(`…never one inside something at opacity 0 (${JSON.stringify(texts(r))})`, same(texts(r), ["Fixed"]));
     }
 
     console.log("closed <details>:");
@@ -99,6 +127,14 @@ async function cases(browser: Browser): Promise<void> {
       check(`…in an auto-layout parent the button keeps its box, its text centred in it (${JSON.stringify(text(r, "In row")?.up?.n.box)})`, near(inFrame("In row"), 18) && text(r, "In row")?.up?.n.box?.h === 60);
       const left = text(r, "Left");
       check(`text-align does not move a flex container's text (${JSON.stringify(left?.n)})`, left?.n.autoResize === "width_and_height" && left.up?.n.layout?.justifyContent === undefined);
+    }
+
+    {
+      const two = (style: string): string => `<div style="width:200px;height:100px;${style}">First<br>Second one</div>`;
+      const r = await capture(two("display:grid;place-items:center") + two("display:flex;align-items:center;justify-content:center") + two("display:flex;justify-content:flex-end;text-align:center") + two(""));
+      const got = all(r).filter((p) => p.n.text === "First\nSecond one").map((p) => ({ x: p.n.x, w: p.n.box?.w ?? 0, j: p.up?.n.layout?.justifyContent }));
+      check(`several lines placed as one item keep their place across too, those of a plain block their width (${JSON.stringify(got)})`,
+        got.length === 4 && got.slice(0, 3).every((g) => g.w < 100) && (got[0]?.x ?? 0) > 50 && got[1]?.j === "center" && (got[2]?.x ?? 0) > 110 && got[3]?.w === 200);
     }
 
     console.log("shadow roots:");
@@ -131,6 +167,14 @@ async function cases(browser: Browser): Promise<void> {
       check(`a page that grows as it is scrolled ends: it is not chased, and the report says so (${JSON.stringify(feed.notes)})`, texts(feed).length < 6 && feed.notes.some((n) => /grew/.test(n)));
     }
 
+    {
+      const mounts = `<script>new IntersectionObserver((es, o) => { for (const e of es) if (e.isIntersecting) e.target.textContent = "Mounted"; }).observe(document.getElementById("m"));</script>`;
+      const snap = await capture(`<div class="s" style="height:4200px"><div style="height:1100px"></div><p id="m">Waiting</p></div><div class="s" style="height:600px"></div>${mounts}`, "html { scroll-snap-type: y mandatory; } .s { scroll-snap-align: start; }");
+      check(`a page that snaps to its sections is still scrolled through (${JSON.stringify([texts(snap), snap.notes])})`, same(texts(snap), ["Mounted"]) && snap.notes.length === 0);
+      const stuck = await capture(`<div style="height:3000px"></div><script>addEventListener("scroll", () => scrollTo(0, 0));</script>`);
+      check(`…one that cannot be scrolled through is noted (${JSON.stringify(stuck.notes)})`, stuck.notes.some((n) => /could only be scrolled through to \d+ px/.test(n)));
+    }
+
     console.log("smaller losses:");
     {
       const r = await capture(
@@ -146,6 +190,8 @@ async function cases(browser: Browser): Promise<void> {
       const r = await capture(`<textarea style="width:200px;height:120px;font:16px/24px Arial">First line\nSecond  line\n\nFourth</textarea><input value="One line">`);
       const p = text(r, "First line\nSecond  line\n\nFourth");
       check(`a textarea keeps its lines, from the top (${JSON.stringify([texts(r), p?.n.font?.valign])})`, p !== undefined && p.n.font?.valign === undefined && p.n.truncate === undefined);
+      const blank = await capture(`<textarea id="b" placeholder="Hint"></textarea><textarea id="n">Last\n</textarea><textarea placeholder="Shown hint"></textarea><script>document.getElementById("b").value = "   ";</script>`);
+      check(`…its value as it is: spaces are not its placeholder, a last line break stays (${JSON.stringify(texts(blank))})`, same(texts(blank), ["Last\n", "Shown hint"]));
       check("…an input is one line, centred, as before", text(r, "One line")?.n.font?.valign === "center");
     }
     {

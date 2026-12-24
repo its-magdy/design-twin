@@ -245,6 +245,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   const hasLook = (el: CapEl): boolean => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
   const padded = (el: CapEl): boolean => el.padding.some((p) => p > 0);
 
+  /** Where text-align puts a line, the writing direction read into start and end. */
+  const alignOf = (f: CapFont): "left" | "center" | "right" | "justified" => {
+    const rtl = f.direction === "rtl", a = f.textAlign;
+    return a === "center" || a === "-webkit-center" ? "center" : a === "right" || a === "-webkit-right" || (a === "end" && !rtl) || (a === "start" && rtl) ? "right" : a === "justify" ? "justified" : "left";
+  };
   const fontOf = (f: CapFont, at: string): TreeFont => {
     const style = fontStyleName(f.weight, f.italic);
     if (Math.round(f.weight) % 100 !== 0) approx("font-weight", at);
@@ -255,10 +260,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (color) out.color = color;
     if (f.lineHeight !== null && f.lineHeight > 0) out.lineHeight = { unit: "px", value: r2(f.lineHeight) };
     if (f.letterSpacing) out.letterSpacing = { unit: "px", value: r2(f.letterSpacing) };
-    const rtl = f.direction === "rtl";
-    const a = f.textAlign;
-    const align = a === "center" || a === "-webkit-center" ? "center" : a === "right" || a === "-webkit-right" || (a === "end" && !rtl) || (a === "start" && rtl) ? "right" : a === "justify" ? "justified" : null;
-    if (align) out.align = align;
+    const align = alignOf(f);
+    if (align && align !== "left") out.align = align;
     if (f.textTransform === "uppercase") out.case = "upper";
     else if (f.textTransform === "lowercase") out.case = "lower";
     else if (f.textTransform === "capitalize") out.case = "title";
@@ -486,11 +489,17 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   };
   /** The box of an element's own text: `box` (its element's, or its frame's content box), or the text's lines within it when
    *  the box is taller (or shorter) than they are and the page did not draw them from its top — a button and a table cell
-   *  centre them, a grid places them. */
+   *  centre them, a grid places them. Several lines that do not start (or centre, or end) where text-align puts them in the
+   *  box are an item placed in it, as wide as they are. */
   const linesBox = (t: CapText, box: CapRect): CapRect => {
     // a bigger inline child makes the text's box taller than its lines: that box is the lines then
     const lines = t.mixed && t.font.lineHeight !== null && t.rect.h > t.font.lineHeight * Math.max(1, t.lines) ? t.rect : runBox(t);
-    return Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5 ? { x: box.x, y: lines.y, w: box.w, h: lines.h } : box;
+    const down = Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5;
+    const align = t.lines > 1 && t.cut === undefined ? alignOf(t.font) : null;
+    const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
+    const across = Math.abs(off) > 1.5 && lines.w < box.w - 1.5;
+    if (!down && !across) return box;
+    return { x: across ? lines.x : box.x, y: down ? lines.y : box.y, w: across ? Math.ceil(lines.w) : box.w, h: down ? lines.h : box.h };
   };
   /** It is written as a TEXT, not a frame (nodeOf's test): it shows its text only, from its own top. */
   const asText = (el: CapEl): boolean => el.text !== null && !hasLook(el) && !padded(el) && !el.media && (el.display === "inline" || linesBox(el.text, el.rect) === el.rect);
@@ -647,7 +656,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.text && lay.layout && self.flex && !el.text.control) {
       const cb = contentBox(el), lb = linesBox(el.text, cb);
       const wide = el.text.lines > 1 || el.text.cut !== undefined || (!row && aligned(el.text.font));
-      const item: CapText = { ...el.text, rect: { x: wide ? cb.x : el.text.rect.x, y: lb.y, w: wide ? cb.w : el.text.rect.w, h: Math.min(lb.h, runBox(el.text).h) }, font: { ...el.text.font, lineHeight: null } };
+      const item: CapText = { ...el.text, rect: { x: wide ? lb.x : el.text.rect.x, y: lb.y, w: wide ? lb.w : el.text.rect.w, h: Math.min(lb.h, runBox(el.text).h) }, font: { ...el.text.font, lineHeight: null } };
       if (!reproduces(el, lay.layout, [item], self.flex, strokesIn)) {
         approx(lay.grid ? "grid" : "flex", at);
         lay = none;

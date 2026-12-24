@@ -256,9 +256,9 @@ export interface PageWindow {
   __dtProbeDoc?: string;
   /** hideChildren's undo list (probe-capture.ts): per element hidden for a screenshot, the style attribute of every
    *  element it changed as it was (null: none) */
-  /** the element a capture's screenshot is taking alone (probe-capture.ts showAlone): its style attribute, and the sheet
-   *  that hides the rest with the roots it was adopted into */
-  __dtAlone?: { el: PageElement; style: string | null; sheet: PageSheet; roots: Array<{ adoptedStyleSheets: PageSheet[] }> };
+  /** the element a capture's screenshot is taking alone (probe-capture.ts showAlone): the attribute it is marked by,
+   *  the style attribute of every element changed, and the sheet that hides the rest with the roots it was adopted into */
+  __dtAlone?: { el: PageElement; mark: string; styles: Array<[PageElement, string | null]>; sheet: PageSheet; roots: Array<{ adoptedStyleSheets: PageSheet[] }> };
   __dtHidden?: WeakMap<PageElement, Array<[PageElement, string | null]>>;
   scrollTo(opts: { top: number; left: number; behavior: string }): void;
 }

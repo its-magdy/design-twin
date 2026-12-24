@@ -227,7 +227,7 @@ async function settle(page: Page, url: string, ready: string | null, timeout: nu
   // half of what is left of --timeout), and lazy images load now
   const capMs = Math.min(SCROLL_CAP_MS, left() / 2);
   const s = await within(page.evaluate(scrollThrough, { capMs }).catch(() => null), deadline, `scrolling through the page (${timeout} ms)`);
-  if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and was scrolled to ${s.reached} px in ${Math.round(capMs / 1000)} s: content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
+  if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and could only be scrolled through to ${s.reached} px (at most ${Math.round(capMs / 1000)} s): content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
   if (s && s.grew > 1) notes.push(`the page grew by ${Math.round(s.grew)} px when it was scrolled: content it only shows when scrolled to may be missing from what was added`);
   const end = Math.min(deadline, Date.now() + IMAGE_WAIT_MS);
   const eager = async (): Promise<number> => await within(page.evaluate(eagerImages), deadline, `making the page's images load (${timeout} ms)`);
@@ -509,7 +509,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         el.text = { kind: "text", text: e.text.drawn ?? (str(s.text) || ""), rect: e.text.rect, lines: e.text.lines, font: fontOf(e), ...(e.text.mixed ? { mixed: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n").trimEnd() : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
+      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {
         let k: Kept | null = null, from: CapImage["from"] = "source";

@@ -363,7 +363,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (tag === "input" || tag === "textarea" || tag === "select") {
       const c = dt.controlText(e);
       if (c !== null && "text" in c && c.text.trim()) control = { text: c.text, placeholder: false, multiline: tag === "textarea" };
-      else if (e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true, multiline: tag === "textarea" };
+      else if (!(c !== null && "text" in c && c.text !== "") && e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true, multiline: tag === "textarea" };
     }
     const dropped: string[] = [];
     if (drawsShadow(get("box-shadow"))) dropped.push("shadow");
@@ -405,14 +405,17 @@ export function walkCapture(input: WalkInput): WalkOutput {
   /** The descendants of a clipping box its clip does not reach: placed by something outside it (an absolute element whose
    *  offsetParent is further out, a fixed one no transform in between holds). */
   const escaping = (box: PageElement, from: { children: ArrayLike<PageElement> }): PageElement[] => Array.from(from.children).flatMap((c) => {
-    const pos = getComputedStyle(c).getPropertyValue("position").trim();
+    const s = getComputedStyle(c);
+    // nothing shows inside these, wherever it is placed (visit would stop here too)
+    if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return [];
+    const pos = s.getPropertyValue("position").trim();
     let out = false;
     if (pos === "absolute") out = !!c.offsetParent && c.offsetParent !== box && !box.contains(c.offsetParent);
     else if (pos === "fixed") {
       out = true;
       for (let p: PageElement | null = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
     }
-    return out ? [c] : [...escaping(box, c), ...(c.shadowRoot ? escaping(box, c.shadowRoot) : [])];
+    return out ? [c] : closed(c) || skipsContent(c) ? [] : [...escaping(box, c), ...(c.shadowRoot ? escaping(box, c.shadowRoot) : [])];
   });
 
   // ---- text cut off with an ellipsis
@@ -711,6 +714,9 @@ export function hideChildren(arg: { path: string; hide: boolean }): boolean {
   };
   const cs = getComputedStyle(el);
   for (const prop of ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "background-color", "box-shadow"]) set(el, prop, cs.getPropertyValue(prop));
+  const image = cs.getPropertyValue("background-image");
+  // computed, a gradient's currentColor is its colour already; set as computed, it no longer follows the text's
+  if (/gradient\(/.test(image)) set(el, "background-image", image.replace(/currentcolor/gi, cs.getPropertyValue("color")));
   for (const prop of ["color", "-webkit-text-fill-color", "-webkit-text-stroke-color", "text-decoration-color", "text-emphasis-color"]) set(el, prop, "transparent");
   set(el, "text-shadow", "none");
   // every descendant, not only the children: one that says visibility: visible itself would show through a hidden parent;
@@ -736,16 +742,23 @@ export async function scrollThrough(arg: { capMs: number }): Promise<{ height: n
   const heightNow = (): number => Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
   const height = heightNow(), view = Math.max(1, innerHeight);
   if (height <= view + 1) return { height, reached: height, grew: 0 };
-  const box = document.scrollingElement || de;
-  const x = scrollX, y = scrollY, end = Date.now() + arg.capMs;
+  // a page whose <body> is the scroller, not the document
+  const box = de.scrollHeight <= view + 1 && document.body ? document.body : document.scrollingElement || de;
+  // no snapping meanwhile: it would jump over what lies between two snap points
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync("html,body{scroll-snap-type:none!important}");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const x = box.scrollLeft, y = box.scrollTop, end = Date.now() + arg.capMs;
   // two frames: the observers run in the first, what they changed is laid out in the second (a stalled frame is not waited for)
   const frames = (): Promise<void> => new Promise((done) => { setTimeout(done, 200); requestAnimationFrame(() => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
   let reached = 0;
-  for (let top = 0; reached < height && Date.now() < end; top += Math.ceil(view / 2)) {
+  for (let top = 0; top < height && reached < height && Date.now() < end; top += Math.ceil(view / 2)) {
     box.scrollTo({ left: x, top, behavior: "instant" });
     await frames();
-    reached = Math.min(height, top + view);
+    // where it really is: a page that moves the scroll itself may have jumped past a part, or not moved
+    if (box.scrollTop <= reached + 1) reached = Math.min(height, Math.max(reached, Math.ceil(box.scrollTop) + view));
   }
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
   box.scrollTo({ left: x, top: y, behavior: "instant" });
   await frames();
   return { height, reached, grew: Math.max(0, heightNow() - height) };
@@ -760,33 +773,51 @@ export async function scrollThrough(arg: { capMs: number }): Promise<{ height: n
 export function showAlone(arg: { path: string; alone: boolean }): boolean {
   const el = window.__dt.find(arg.path);
   if (!el) return false;
-  const MARK = "data-dt-alone";
   const was = window.__dtAlone;
   if (was) {
     for (const r of was.roots) r.adoptedStyleSheets = r.adoptedStyleSheets.filter((s) => s !== was.sheet);
-    was.el.removeAttribute(MARK);
-    // set first, then removed: see hideChildren
-    was.el.setAttribute("style", was.style === null ? "" : was.style);
-    if (was.style === null) was.el.removeAttribute("style");
+    was.el.removeAttribute(was.mark);
+    for (const [e, style] of was.styles) {
+      // set first, then removed: see hideChildren
+      e.setAttribute("style", style === null ? "" : style);
+      if (style === null) e.removeAttribute("style");
+    }
     delete window.__dtAlone;
   }
   if (!arg.alone) return true;
+  // an attribute no page has
+  const mark = "data-dt-alone-" + Math.random().toString(36).slice(2);
   const sheet = new CSSStyleSheet();
-  const other = `:not([${MARK}]):not([${MARK}] *)`;
+  const other = `:not([${mark}]):not([${mark}] *)`;
   // h|*: HTML only. What a <use> draws is matched as if it stood outside any <svg>, so `:not(svg *)` would not spare it
   sheet.replaceSync(`@namespace h "http://www.w3.org/1999/xhtml";h|*${other}:not(svg *){visibility:hidden!important;opacity:1!important}` +
     `svg${other}:not(svg *){visibility:visible!important;opacity:0!important}` +
-    `html:not([${MARK}]),body:not([${MARK}]){background:none!important}`);
+    `html:not([${mark}]),body:not([${mark}]){background:none!important}`);
   const roots: Array<{ adoptedStyleSheets: PageSheet[] }> = [document];
+  const all: PageElement[] = [];
   const inside = (r: { querySelectorAll(s: string): ArrayLike<PageElement> }): void => {
-    for (const e of Array.from(r.querySelectorAll("*"))) if (e.shadowRoot) { roots.push(e.shadowRoot); inside(e.shadowRoot); }
+    for (const e of Array.from(r.querySelectorAll("*"))) { all.push(e); if (e.shadowRoot) { roots.push(e.shadowRoot); inside(e.shadowRoot); } }
   };
   inside(document);
   // registered before anything changes: a throw part way is still undone
-  window.__dtAlone = { el, style: el.getAttribute("style"), sheet, roots };
+  const styles: Array<[PageElement, string | null]> = [[el, el.getAttribute("style")]];
+  window.__dtAlone = { el, mark, styles, sheet, roots };
   for (const r of roots) r.adoptedStyleSheets = [...r.adoptedStyleSheets, sheet];
-  el.setAttribute(MARK, "");
+  el.setAttribute(mark, "");
   el.style.setProperty("visibility", "visible", "important");
   el.style.setProperty("opacity", "1", "important");
+  // what a sheet cannot override (an inline !important, one in a cascade layer): read first, then set on the element itself
+  const still = all.filter((e) => {
+    if (el.contains(e)) return false;
+    const svg = e.closest("svg");
+    if (svg && svg !== e) return false;
+    const s = getComputedStyle(e);
+    return svg ? parseFloat(s.getPropertyValue("opacity")) !== 0 : s.getPropertyValue("visibility").trim() === "visible";
+  });
+  for (const e of still) {
+    styles.push([e, e.getAttribute("style")]);
+    if (e.tagName.toLowerCase() === "svg") e.style.setProperty("opacity", "0", "important");
+    else e.style.setProperty("visibility", "hidden", "important");
+  }
   return true;
 }

@@ -911,7 +911,7 @@ function walkCapture(input) {
     if (tag === "input" || tag === "textarea" || tag === "select") {
       const c = dt.controlText(e);
       if (c !== null && "text" in c && c.text.trim()) control = { text: c.text, placeholder: false, multiline: tag === "textarea" };
-      else if (e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true, multiline: tag === "textarea" };
+      else if (!(c !== null && "text" in c && c.text !== "") && e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true, multiline: tag === "textarea" };
     }
     const dropped = [];
     if (drawsShadow(get("box-shadow"))) dropped.push("shadow");
@@ -964,14 +964,16 @@ function walkCapture(input) {
   };
   const closed = (e) => e.tagName.toLowerCase() === "details" && e.open === false;
   const escaping = (box, from) => Array.from(from.children).flatMap((c) => {
-    const pos = getComputedStyle(c).getPropertyValue("position").trim();
+    const s = getComputedStyle(c);
+    if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return [];
+    const pos = s.getPropertyValue("position").trim();
     let out = false;
     if (pos === "absolute") out = !!c.offsetParent && c.offsetParent !== box && !box.contains(c.offsetParent);
     else if (pos === "fixed") {
       out = true;
       for (let p = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
     }
-    return out ? [c] : [...escaping(box, c), ...c.shadowRoot ? escaping(box, c.shadowRoot) : []];
+    return out ? [c] : closed(c) || skipsContent(c) ? [] : [...escaping(box, c), ...c.shadowRoot ? escaping(box, c.shadowRoot) : []];
   });
   const cutAfter = (e) => {
     const s = getComputedStyle(e);
@@ -1291,6 +1293,8 @@ function hideChildren(arg) {
   };
   const cs = getComputedStyle(el);
   for (const prop of ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "background-color", "box-shadow"]) set(el, prop, cs.getPropertyValue(prop));
+  const image = cs.getPropertyValue("background-image");
+  if (/gradient\(/.test(image)) set(el, "background-image", image.replace(/currentcolor/gi, cs.getPropertyValue("color")));
   for (const prop of ["color", "-webkit-text-fill-color", "-webkit-text-stroke-color", "text-decoration-color", "text-emphasis-color"]) set(el, prop, "transparent");
   set(el, "text-shadow", "none");
   const hideAll = (p) => {
@@ -1309,8 +1313,11 @@ async function scrollThrough(arg) {
   const heightNow = () => Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
   const height = heightNow(), view = Math.max(1, innerHeight);
   if (height <= view + 1) return { height, reached: height, grew: 0 };
-  const box = document.scrollingElement || de;
-  const x = scrollX, y = scrollY, end = Date.now() + arg.capMs;
+  const box = de.scrollHeight <= view + 1 && document.body ? document.body : document.scrollingElement || de;
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync("html,body{scroll-snap-type:none!important}");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const x = box.scrollLeft, y = box.scrollTop, end = Date.now() + arg.capMs;
   const frames = () => new Promise((done) => {
     setTimeout(done, 200);
     requestAnimationFrame(() => {
@@ -1320,11 +1327,12 @@ async function scrollThrough(arg) {
     });
   });
   let reached = 0;
-  for (let top = 0; reached < height && Date.now() < end; top += Math.ceil(view / 2)) {
+  for (let top = 0; top < height && reached < height && Date.now() < end; top += Math.ceil(view / 2)) {
     box.scrollTo({ left: x, top, behavior: "instant" });
     await frames();
-    reached = Math.min(height, top + view);
+    if (box.scrollTop <= reached + 1) reached = Math.min(height, Math.max(reached, Math.ceil(box.scrollTop) + view));
   }
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
   box.scrollTo({ left: x, top: y, behavior: "instant" });
   await frames();
   return { height, reached, grew: Math.max(0, heightNow() - height) };
@@ -1332,32 +1340,51 @@ async function scrollThrough(arg) {
 function showAlone(arg) {
   const el = window.__dt.find(arg.path);
   if (!el) return false;
-  const MARK = "data-dt-alone";
   const was = window.__dtAlone;
   if (was) {
     for (const r of was.roots) r.adoptedStyleSheets = r.adoptedStyleSheets.filter((s) => s !== was.sheet);
-    was.el.removeAttribute(MARK);
-    was.el.setAttribute("style", was.style === null ? "" : was.style);
-    if (was.style === null) was.el.removeAttribute("style");
+    was.el.removeAttribute(was.mark);
+    for (const [e, style] of was.styles) {
+      e.setAttribute("style", style === null ? "" : style);
+      if (style === null) e.removeAttribute("style");
+    }
     delete window.__dtAlone;
   }
   if (!arg.alone) return true;
+  const mark = "data-dt-alone-" + Math.random().toString(36).slice(2);
   const sheet = new CSSStyleSheet();
-  const other = `:not([${MARK}]):not([${MARK}] *)`;
-  sheet.replaceSync(`@namespace h "http://www.w3.org/1999/xhtml";h|*${other}:not(svg *){visibility:hidden!important;opacity:1!important}svg${other}:not(svg *){visibility:visible!important;opacity:0!important}html:not([${MARK}]),body:not([${MARK}]){background:none!important}`);
+  const other = `:not([${mark}]):not([${mark}] *)`;
+  sheet.replaceSync(`@namespace h "http://www.w3.org/1999/xhtml";h|*${other}:not(svg *){visibility:hidden!important;opacity:1!important}svg${other}:not(svg *){visibility:visible!important;opacity:0!important}html:not([${mark}]),body:not([${mark}]){background:none!important}`);
   const roots = [document];
+  const all = [];
   const inside = (r) => {
-    for (const e of Array.from(r.querySelectorAll("*"))) if (e.shadowRoot) {
-      roots.push(e.shadowRoot);
-      inside(e.shadowRoot);
+    for (const e of Array.from(r.querySelectorAll("*"))) {
+      all.push(e);
+      if (e.shadowRoot) {
+        roots.push(e.shadowRoot);
+        inside(e.shadowRoot);
+      }
     }
   };
   inside(document);
-  window.__dtAlone = { el, style: el.getAttribute("style"), sheet, roots };
+  const styles = [[el, el.getAttribute("style")]];
+  window.__dtAlone = { el, mark, styles, sheet, roots };
   for (const r of roots) r.adoptedStyleSheets = [...r.adoptedStyleSheets, sheet];
-  el.setAttribute(MARK, "");
+  el.setAttribute(mark, "");
   el.style.setProperty("visibility", "visible", "important");
   el.style.setProperty("opacity", "1", "important");
+  const still = all.filter((e) => {
+    if (el.contains(e)) return false;
+    const svg = e.closest("svg");
+    if (svg && svg !== e) return false;
+    const s = getComputedStyle(e);
+    return svg ? parseFloat(s.getPropertyValue("opacity")) !== 0 : s.getPropertyValue("visibility").trim() === "visible";
+  });
+  for (const e of still) {
+    styles.push([e, e.getAttribute("style")]);
+    if (e.tagName.toLowerCase() === "svg") e.style.setProperty("opacity", "0", "important");
+    else e.style.setProperty("visibility", "hidden", "important");
+  }
   return true;
 }
 
@@ -5110,6 +5137,10 @@ function captureSpec(doc) {
   };
   const hasLook = (el) => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
   const padded = (el) => el.padding.some((p) => p > 0);
+  const alignOf = (f) => {
+    const rtl = f.direction === "rtl", a = f.textAlign;
+    return a === "center" || a === "-webkit-center" ? "center" : a === "right" || a === "-webkit-right" || a === "end" && !rtl || a === "start" && rtl ? "right" : a === "justify" ? "justified" : "left";
+  };
   const fontOf2 = (f, at2) => {
     const style = fontStyleName(f.weight, f.italic);
     if (Math.round(f.weight) % 100 !== 0) approx("font-weight", at2);
@@ -5123,10 +5154,8 @@ function captureSpec(doc) {
     if (color) out.color = color;
     if (f.lineHeight !== null && f.lineHeight > 0) out.lineHeight = { unit: "px", value: r2(f.lineHeight) };
     if (f.letterSpacing) out.letterSpacing = { unit: "px", value: r2(f.letterSpacing) };
-    const rtl = f.direction === "rtl";
-    const a = f.textAlign;
-    const align = a === "center" || a === "-webkit-center" ? "center" : a === "right" || a === "-webkit-right" || a === "end" && !rtl || a === "start" && rtl ? "right" : a === "justify" ? "justified" : null;
-    if (align) out.align = align;
+    const align = alignOf(f);
+    if (align && align !== "left") out.align = align;
     if (f.textTransform === "uppercase") out.case = "upper";
     else if (f.textTransform === "lowercase") out.case = "lower";
     else if (f.textTransform === "capitalize") out.case = "title";
@@ -5347,7 +5376,12 @@ function captureSpec(doc) {
   };
   const linesBox = (t, box) => {
     const lines = t.mixed && t.font.lineHeight !== null && t.rect.h > t.font.lineHeight * Math.max(1, t.lines) ? t.rect : runBox(t);
-    return Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5 ? { x: box.x, y: lines.y, w: box.w, h: lines.h } : box;
+    const down = Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5;
+    const align = t.lines > 1 && t.cut === void 0 ? alignOf(t.font) : null;
+    const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
+    const across = Math.abs(off) > 1.5 && lines.w < box.w - 1.5;
+    if (!down && !across) return box;
+    return { x: across ? lines.x : box.x, y: down ? lines.y : box.y, w: across ? Math.ceil(lines.w) : box.w, h: down ? lines.h : box.h };
   };
   const asText = (el) => el.text !== null && !hasLook(el) && !padded(el) && !el.media && (el.display === "inline" || linesBox(el.text, el.rect) === el.rect);
   const innerOf = (el, l, strokesIn) => {
@@ -5488,7 +5522,7 @@ function captureSpec(doc) {
     if (el.text && lay.layout && self.flex && !el.text.control) {
       const cb = contentBox(el), lb = linesBox(el.text, cb);
       const wide = el.text.lines > 1 || el.text.cut !== void 0 || !row && aligned(el.text.font);
-      const item = { ...el.text, rect: { x: wide ? cb.x : el.text.rect.x, y: lb.y, w: wide ? cb.w : el.text.rect.w, h: Math.min(lb.h, runBox(el.text).h) }, font: { ...el.text.font, lineHeight: null } };
+      const item = { ...el.text, rect: { x: wide ? lb.x : el.text.rect.x, y: lb.y, w: wide ? lb.w : el.text.rect.w, h: Math.min(lb.h, runBox(el.text).h) }, font: { ...el.text.font, lineHeight: null } };
       if (!reproduces(el, lay.layout, [item], self.flex, strokesIn)) {
         approx(lay.grid ? "grid" : "flex", at2);
         lay = none;
@@ -6670,7 +6704,7 @@ async function settle(page, url, ready, timeout) {
   }
   const capMs = Math.min(SCROLL_CAP_MS, left() / 2);
   const s = await within(page.evaluate(scrollThrough, { capMs }).catch(() => null), deadline, `scrolling through the page (${timeout} ms)`);
-  if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and was scrolled to ${s.reached} px in ${Math.round(capMs / 1e3)} s: content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
+  if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and could only be scrolled through to ${s.reached} px (at most ${Math.round(capMs / 1e3)} s): content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
   if (s && s.grew > 1) notes.push(`the page grew by ${Math.round(s.grew)} px when it was scrolled: content it only shows when scrolled to may be missing from what was added`);
   const end = Math.min(deadline, Date.now() + IMAGE_WAIT_MS);
   const eager = async () => await within(page.evaluate(eagerImages), deadline, `making the page's images load (${timeout} ms)`);
@@ -6964,7 +6998,7 @@ async function captureWidth(browser, width, o) {
         el.text = { kind: "text", text: e.text.drawn ?? (str2(s.text) || ""), rect: e.text.rect, lines: e.text.lines, font: fontOf2(e), ...e.text.mixed ? { mixed: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {} };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n").trimEnd() : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
+      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
       if (e.media) {
         let k = null, from = "source";
         if (e.media === "img") {
