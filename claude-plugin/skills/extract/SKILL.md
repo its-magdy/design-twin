@@ -130,7 +130,8 @@ what changed since the plugin started — created / deleted / changed nodes (wit
 names. Re-pull as usual, not just what it names, when the reply has `dropped: true` (records missed, or the plugin
 restarted since that cursor) or `omitted` (MCP cut it to fit: some entries are not in it), and for a page that is
 marked `partial` or missing from `watching.pages` (only pages that have been the current page since the plugin
-started are watched; `partial` means since after your cursor).
+started are watched; `partial` means since after your cursor). Library styles are never in it: re-pull after the
+designer accepts library updates.
 
 Two narrower pulls worth knowing: `dtwin pull --design-system` gets tokens/styles/components with **no**
 page walk and no assets (~15–40 s on a real file; progress shows only for clients that send a progress

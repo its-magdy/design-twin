@@ -38,6 +38,9 @@ list of merged PRs.
 
 ### Fixed
 
+- `dtwin changes` (MCP: `figma_get_changes`) no longer lists a library's styles as created. Figma announces every one as
+  it loads, which on a large file filled the feed with hundreds of entries seconds after the plugin started and could
+  push real edits out of it. The file's own styles are listed as before. Update the Figma plugin.
 - A mistyped argument to an MCP tool is refused by name, before anything runs. `figma_write {ops, dry_run: true}` was
   applied for real, because the unknown argument was dropped; `figma_export_full {pages: […]}` exported the current page.
   A field no op has is refused too, `dryRun` inside an op included. `figma_write` also reads `ops` sent as a JSON string.

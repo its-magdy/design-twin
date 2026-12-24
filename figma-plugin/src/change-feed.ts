@@ -29,6 +29,8 @@ function nextSeq(): number {
 let evictedThrough = 0;
 let startedAt = "";
 const watched: Watched[] = [];
+// Library styles seen (stable ids): a delete's event has no style to ask, so one of these is known by its id alone.
+const libraryStyles = new Set<string>();
 
 /** `read()`, or undefined when it throws (a removed node) or is not a string. */
 function str(read: () => unknown): string | undefined {
@@ -153,6 +155,26 @@ function onNodeChanges(event: unknown, w: Watched): void {
   }
 }
 
+/** Whether a style event is about a library's style, not one of this file's own. The first plugin run after a file loads
+ *  gets a STYLE_CREATE for every library style in use (918 in one batch on a large file, measured live), which is no edit.
+ *  Four of those carried a style (`remote` true) and 914 carried none, all with origin REMOTE. A collaborator's edit is
+ *  REMOTE too, so `origin` alone does not tell: a create with a readable style goes by `remote`, and only a REMOTE create
+ *  with no style to read counts as a library's. A collaborator's own create without one was never seen; it would be
+ *  left out until the style's next edit. (The create dialog sends LOCAL creates with no style: the file's own.) */
+function isLibraryStyle(id: string, type: ChangeType, style: unknown, origin: unknown): boolean {
+  let library = libraryStyles.has(id);
+  if (type === "delete") {
+    libraryStyles.delete(id);
+    return library;
+  }
+  let remote: unknown;
+  try { remote = isRecord(style) ? style.remote : undefined; } catch (e) { /* unreadable: as good as no style */ }
+  if (typeof remote === "boolean") library = remote;
+  else if (type === "create" && origin === "REMOTE") library = true;
+  if (library) libraryStyles.add(id); else libraryStyles.delete(id);
+  return library;
+}
+
 function onStyleChanges(event: unknown): void {
   try {
     if (!isRecord(event) || !Array.isArray(event.styleChanges)) return;
@@ -163,8 +185,10 @@ function onStyleChanges(event: unknown): void {
       const type = typeOf(STYLE_TYPES, c.type);
       if (type === undefined || typeof c.id !== "string") continue;
       // The event id's suffix changes on every event for the same style; the part through the comma (the style's own id) stays.
-      const rec: ChangeRecord = { seq: 0, at, kind: "style", type, id: stableStyleId(c.id) };
+      const id = stableStyleId(c.id);
       const style = c.style;
+      if (isLibraryStyle(id, type, style, c.origin)) continue;
+      const rec: ChangeRecord = { seq: 0, at, kind: "style", type, id };
       if (isRecord(style) && type !== "delete") {
         const name = str(() => style.name);
         if (name !== undefined) rec.name = name;
