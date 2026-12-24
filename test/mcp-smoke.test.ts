@@ -455,8 +455,9 @@ void (async () => {
         // A mode or interactions: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
         ? { steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: o.op, affects: { instances: 2 } }] : [])) }
         : a.ops[0]?.op === "setFill"
-        // A legacy setFill: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
-        ? { steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: "setFill" as const, affects: { instances: 2 } }] : [])) }
+        // A legacy setFill: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact). "k:1" is
+        // locked (creates.ts designImpact's `locked`).
+        ? { ...(a.ops[0].nodeId === "k:1" ? { locked: { count: 1, layers: [{ id: "k:1", name: "Badge", inside: "Header" }] } } : {}), steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: "setFill" as const, affects: { instances: 2 } }] : [])) }
         : a.ops[0]?.op === "createVariables"
         // A create table's plan: which names it would make and which the file has (figma-plugin/src/creates.ts createImpact).
         ? { steps: [{ index: 0, op: "createVariables", plan: { create: ["collection 'Tokens'", "color/bg"], update: [] } }, { index: 1, op: "createStyles", plan: { create: [], update: ["Card"] } }] }
@@ -614,6 +615,11 @@ void (async () => {
     const dryMainFill = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "setFill", nodeId: "c:2", color: "#ff0000" }] } }))) as WritePreview;
     ok(`[REVIEW] …a legacy setFill asks the plugin, and one of a main component's layer waits as the same patch does (${String(dryMainFill.waitReason)})`,
       editsPlugin.commands("writeImpact").length === asksFill + 1 && dryMainFill.wouldWait === true && /other layers follow/.test(dryMainFill.waitReason ?? ""));
+    const dryLocked = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "setFill", nodeId: "k:1", color: "#ff0000" }] } }))) as WritePreview & { locked?: string };
+    ok(`[REVIEW] …and one of a locked layer waits, the dry run naming it as the card does (${String(dryLocked.waitReason)}; ${String(dryLocked.locked)})`,
+      dryLocked.wouldWait === true && dryLocked.waitReason === "it changes 1 locked layer" && dryLocked.locked === "Changes 1 locked layer: 'Badge' (inside the locked 'Header')");
+    const dryFree = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "setFill", nodeId: "k:2", color: "#ff0000" }] } }))) as WritePreview & { locked?: string };
+    ok("[REVIEW] …a reply that names none (no locked layer, or a plugin built before this) is no wait", dryFree.wouldWait === false && dryFree.locked === undefined);
     // Every op that may edit a source asks the plugin (WRITE_OPS `source`): modes and interactions too.
     const back = [{ trigger: "on_click", actions: [{ type: "back" }] }];
     for (const op of [{ op: "setVariableMode", collection: "Theme", mode: "Dark" }, { op: "clearVariableMode", collection: "Theme" }, { op: "setReactions", reactions: back }]) {

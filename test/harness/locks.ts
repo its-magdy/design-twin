@@ -1,0 +1,326 @@
+// The designer's locks (figma-plugin/src/locks.ts, docs/write-plane-spec.md decision 27): nothing new goes into a locked
+// layer; a change of a locked layer's own values waits for the designer whatever "Review each change first" says (clear in
+// every world here) and is named; a rule skips locked matches; a keyed re-send keeps to the same; and a lock put on while
+// the card is up, or while the batch runs, is never written through. Each write is checked against its dry run.
+import type { WriteImpactReply, WriteOp, WriteOpName, WriteResult } from "../../bridge/src/commands.ts";
+import { lineText } from "../../bridge/src/review-card.ts";
+import { ok } from "../assert.ts";
+import type { FakeNode, PostedMessage } from "../fake-figma.ts";
+import type { Case } from "./helpers.ts";
+import { treeWorld } from "./writes.ts";
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+const isImpact = (v: unknown): v is WriteImpactReply => isObj(v) && Array.isArray(v.steps);
+const id = (n: FakeNode | undefined): string => String(n?.id);
+const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? [];
+const names = (n: FakeNode | undefined): string => kids(n).map((k) => String(k.name)).join(",");
+
+const THEME = { id: "VariableCollectionId:8:1", name: "Theme", key: "theme", remote: false, defaultModeId: "8:0", modes: [{ modeId: "8:0", name: "Light" }, { modeId: "8:1", name: "Dark" }], variableIds: [] };
+type Kind = "createFrame" | "createText" | "createComponent" | "createSection";
+
+/** The designer's "Panel" (locked) holding "Title" and "Row"; "Open" holding "Free", "Note" and a locked "Pin"; "Area" (a
+ *  locked section) and "Zone" (an unlocked one). */
+async function world(reviewer: "approves" | "real" = "approves", kit = false) {
+  const w = await treeWorld({ kit, extra: { reviewer, clientStorage: { reviewWrites: false }, collections: { [THEME.id]: THEME } } });
+  await (w.figma.loadFontAsync as (f: unknown) => Promise<void>)({ family: "Inter", style: "Regular" });
+  const make = (kind: Kind, name: string, into?: FakeNode): FakeNode => {
+    const create = w.figma[kind];
+    if (typeof create !== "function") throw new Error("fake: no figma." + kind);
+    const n = create();
+    n.name = name;
+    n.explicitVariableModes = {};
+    n.setExplicitVariableModeForCollection = (c: { id: string }, m: string) => { n.explicitVariableModes = { [c.id]: m }; };
+    n.clearExplicitVariableModeForCollection = () => { n.explicitVariableModes = {}; };
+    if (into) (into.appendChild as (c: FakeNode) => void)(n);
+    return n;
+  };
+  const panel = make("createFrame", "Panel"), title = make("createText", "Title", panel), row = make("createFrame", "Row", panel);
+  title.characters = "old";
+  const open = make("createFrame", "Open"), free = make("createFrame", "Free", open), note = make("createText", "Note", open), pin = make("createFrame", "Pin", open);
+  const area = make("createSection", "Area"), zone = make("createSection", "Zone");
+  for (const n of [panel, pin, area]) n.locked = true;
+  return { ...w, make, n: { panel, title, row, open, free, note, pin, area, zone } };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+const cards = (w: World): PostedMessage[] => w.posted.filter((m) => m.type === "review");
+const linesOf = (c: PostedMessage | undefined): string[] => (c?.lines ?? []).map((l) => lineText({ ...l, ops: [] }));
+const write = (w: World, ops: WriteOp[]): Promise<WriteResult> => w.api.applyWrites(ops.map((o) => ({ ...o })));
+async function impact(w: World, ops: WriteOp[]): Promise<WriteImpactReply> {
+  const posted = await w.send({ type: "bridge", id: "imp" + w.posted.length, cmd: "writeImpact", args: { ops } });
+  const r = [...posted].reverse().find((m) => m.type === "bridge-result");
+  const result: unknown = r && r.ok ? r.result : null;
+  if (!isImpact(result)) throw new Error("no writeImpact reply: " + JSON.stringify(r));
+  return result;
+}
+/** The write and its dry run: the card it put up (if any), and what the dry run named and refused. */
+async function both(w: World, ops: WriteOp[]) {
+  const dry = await impact(w, ops);
+  const from = cards(w).length;
+  const r = await write(w, ops);
+  const card = cards(w)[from];
+  return { r, card, lines: linesOf(card), dryLocked: dry.locked, dryProblem: dry.steps.map((s) => s.problem).filter((p) => p !== undefined).join("; ") };
+}
+async function tick(until: () => boolean): Promise<void> { for (let i = 0; i < 200 && !until(); i++) await new Promise((r) => setTimeout(r, 0)); }
+/** Send `ops`, wait for the card, do `meanwhile`, then Apply: the reply, or null when the card came back anew instead. */
+async function whileUp(w: World, ops: WriteOp[], meanwhile: () => void) {
+  const from = cards(w).length;
+  const reply = write(w, ops);
+  await tick(() => cards(w).length > from);
+  const first = cards(w)[from];
+  meanwhile();
+  void w.send({ type: "review-answer", id: String(first?.id), action: "apply" });
+  let r: WriteResult | null = null;
+  void reply.then((x) => { r = x; });
+  await tick(() => r !== null || cards(w).length > from + 1);
+  const again = cards(w)[from + 1];
+  const answer = async (action: "apply" | "reject"): Promise<WriteResult> => { void w.send({ type: "review-answer", id: String(again?.id), action }); return reply; };
+  return { first, again, r: r as WriteResult | null, answer };
+}
+const ON_CLICK_BACK = [{ trigger: "on_click", actions: [{ type: "back" }] }];
+/** The root a keyed createTree built. */
+const builtRoot = (w: World, r: WriteResult): FakeNode => { const n = w.made.find((m) => m.id === r.applied[0]?.id); if (!n) throw new Error("nothing built: " + String(r.error)); return n; };
+const byName = (n: FakeNode | undefined, name: string): FakeNode | undefined => kids(n).find((k) => k.name === name);
+
+type Sets = Extract<WriteOpName, "patch" | "setFill" | "setText" | "setReactions" | "setVariableMode" | "clearVariableMode">;
+/** Each op that sets a layer's own values, and what shows it did. */
+const SETS: { [K in Sets]: { op(n: FakeNode): WriteOp; on: "title" | "row"; seen(n: FakeNode): unknown } } = {
+  patch: { on: "row", op: (n) => ({ op: "patch", nodeId: id(n), set: { opacity: 0.5 } }), seen: (n) => n.opacity },
+  setFill: { on: "row", op: (n) => ({ op: "setFill", nodeId: id(n), color: "#ff0000" }), seen: (n) => n.fills },
+  setText: { on: "title", op: (n) => ({ op: "setText", nodeId: id(n), text: "new" }), seen: (n) => n.characters },
+  setReactions: { on: "row", op: (n) => ({ op: "setReactions", nodeId: id(n), reactions: ON_CLICK_BACK }), seen: (n) => n.reactions },
+  setVariableMode: { on: "row", op: (n) => ({ op: "setVariableMode", nodeId: id(n), collection: "Theme", mode: "Dark" }), seen: (n) => n.explicitVariableModes },
+  clearVariableMode: { on: "row", op: (n) => ({ op: "clearVariableMode", nodeId: id(n), collection: "Theme" }), seen: (n) => n.explicitVariableModes },
+};
+const seen = (k: Sets, n: FakeNode): string => JSON.stringify(SETS[k].seen(n));
+
+export const cases: Case[] = [{
+  name: "a new layer into a locked parent or section is refused before anything runs, in the dry run too",
+  async run() {
+    const w = await world();
+    const { panel, row, open } = w.n;
+    const first: WriteOp = { op: "patch", nodeId: id(w.n.free), set: { opacity: 0.5 } };
+    for (const [op, says] of [
+      [{ op: "createFrame", name: "New", parentId: id(panel) }, /parent 'Panel' \([^)]+\) is locked: the designer locked it, so a write puts nothing into it/],
+      [{ op: "createText", text: "New", parentId: id(row) }, /parent 'Row' \([^)]+\) is inside the locked layer 'Panel'/],
+      [{ op: "createTree", tree: { name: "New" }, section: "Area" }, /section 'Area' \([^)]+\) is locked/],
+    ] as Array<[WriteOp, RegExp]>) {
+      const made = w.made.length;
+      const x = await both(w, [first, op]);
+      ok(`[LOCK] ${op.op} into it: refused whole, nothing made or changed (got ${x.r.error ?? "ok"})`, !x.r.ok && x.r.failedAt === 1 && says.test(String(x.r.error)) && w.made.length === made && w.n.free.opacity === 1 && !x.card);
+      ok(`[LOCK] …the dry run refuses it in the same words (got ${x.dryProblem})`, says.test(x.dryProblem));
+    }
+    const fine = await both(w, [{ op: "createFrame", name: "In", parentId: id(open) }, { op: "createTree", tree: { name: "There" }, section: "Zone" }, { op: "createTree", tree: { name: "Fresh" }, section: "New area", createSection: true }]);
+    ok(`[LOCK] an unlocked parent (holding a locked layer), an unlocked section and one still to be made take them (got ${fine.r.error ?? "ok"}, dry: ${fine.dryProblem})`, fine.r.ok && !fine.card && fine.dryProblem === "" && fine.dryLocked === undefined);
+  },
+}, {
+  name: "a new layer whose parent or section is locked while the batch runs is not put into it",
+  async run() {
+    for (const [what, op, lock] of [
+      ["parent", (w: World): WriteOp => ({ op: "createText", text: "New", parentId: id(w.n.open) }), (w: World): FakeNode => w.n.open],
+      ["section", (): WriteOp => ({ op: "createTree", tree: { name: "New" }, section: "Zone" }), (w: World): FakeNode => w.n.zone],
+    ] as const) {
+      const w = await world();
+      w.hooks.onReactions = async () => { lock(w).locked = true; };
+      const before = names(lock(w));
+      const r = await write(w, [{ op: "setReactions", nodeId: id(w.n.free), reactions: ON_CLICK_BACK }, op(w)]);
+      ok(`[LOCK] a ${what} locked meanwhile: the batch fails and is put back (got ${r.error ?? "ok"})`, !r.ok && /is locked: the designer locked it/.test(String(r.error)) && r.applied.length === 0 && names(lock(w)) === before && JSON.stringify(w.n.free.reactions) === "[]");
+    }
+  },
+}, {
+  name: "every op that sets a locked layer's values waits, named, with the box clear; the dry run says the same",
+  async run() {
+    for (const k of Object.keys(SETS) as Sets[]) {
+      const w = await world();
+      const n = w.n[SETS[k].on];
+      if (k === "clearVariableMode") n.explicitVariableModes = { [THEME.id]: "8:1" };
+      const was = seen(k, n);
+      const x = await both(w, [SETS[k].op(n)]);
+      ok(`[LOCK] ${k}: a card, though the box is clear (why: ${String(x.card?.why)})`, x.card?.why === "it changes 1 locked layer");
+      ok(`[LOCK] …its first line names the layer and the one it is locked through (got ${String(x.lines[0])})`, x.lines[0] === `Changes 1 locked layer: '${String(n.name)}' (inside the locked 'Panel')` && x.lines.length === 2);
+      ok("[LOCK] …approved, it applies", x.r.ok && seen(k, n) !== was);
+      ok(`[LOCK] …the dry run names it (got ${JSON.stringify(x.dryLocked)})`, x.dryLocked?.count === 1 && x.dryLocked.layers[0]?.id === id(n) && x.dryLocked.layers[0].inside === "Panel");
+    }
+    const w = await world();
+    const own = await write(w, [{ op: "createTree", tree: { name: "Mine" } }]);
+    const mine = builtRoot(w, own);
+    mine.locked = true;
+    const x = await both(w, [{ op: "patch", nodeId: id(mine), set: { opacity: 0.5 } }]);
+    ok(`[LOCK] the same for a layer this session made (got ${String(x.lines[0])})`, x.lines[0] === "Changes 1 locked layer: 'Mine'" && x.r.ok);
+    const flow = await both(w, [{ op: "setFlowStart", nodeId: id(w.n.panel), name: "Main" }, { op: "clearFlowStart", nodeId: id(w.n.panel) }]);
+    ok(`[LOCK] a flow start on a locked frame changes the page: no card (got ${flow.r.error ?? "ok"})`, flow.r.ok && !flow.card && flow.dryLocked === undefined);
+    const loose = await both(w, [{ op: "patch", nodeId: id(w.n.free), set: { opacity: 0.5 } }]);
+    ok("[LOCK] an unlocked layer beside a locked one does not wait", loose.r.ok && !loose.card && loose.dryLocked === undefined);
+  },
+}, {
+  name: "one line for the whole batch: each layer once, the names capped, Show me on those layers",
+  async run() {
+    const w = await world();
+    const many = Array.from({ length: 7 }, (_, i) => { const n = w.make("createFrame", "Lock " + i); n.locked = true; return n; });
+    const x = await both(w, [...many, many[0] as FakeNode, w.n.free].map((n) => ({ op: "patch" as const, nodeId: id(n), set: { opacity: 0.5 } })));
+    ok(`[LOCK] seven, two ops on one of them (got ${String(x.lines[0])})`, x.lines[0] === "Changes 7 locked layers: 'Lock 0', 'Lock 1', 'Lock 2', 'Lock 3', 'Lock 4' and 2 more" && x.lines.filter((l) => /locked/.test(l)).length === 1);
+    ok("[LOCK] …Show me holds the seven", x.card?.lines?.[0]?.show?.n === 7);
+    ok("[LOCK] …the dry run counts the same", x.dryLocked?.count === 7 && x.dryLocked.layers.length === 5);
+  },
+}, {
+  name: "a layer locked or unlocked while the card is up: the card is shown anew, and only what it names is changed",
+  async run() {
+    for (const k of Object.keys(SETS) as Sets[]) {
+      const w = await world("real");
+      const target = SETS[k].on === "title" ? w.n.note : w.n.free;
+      if (k === "clearVariableMode") target.explicitVariableModes = { [THEME.id]: "8:1" };
+      const was = seen(k, target);
+      // The locked "Row" makes the batch wait; the other layer is unlocked when the card goes up.
+      const x = await whileUp(w, [{ op: "patch", nodeId: id(w.n.row), set: { opacity: 0.4 } }, SETS[k].op(target)], () => { w.n.open.locked = true; });
+      ok(`[LOCK] ${k}: Apply on the old card changes nothing (got ${x.r ? JSON.stringify(x.r) : "a new card"})`, x.r === null && seen(k, target) === was && w.n.row.opacity === 1);
+      ok(`[LOCK] …the new card names both (got ${String(linesOf(x.again)[0])})`, linesOf(x.again)[0] === `Changes 2 locked layers: 'Row' (inside the locked 'Panel'), '${String(target.name)}' (inside the locked 'Open')`);
+      const r = await x.answer("apply");
+      ok("[LOCK] …applied from it, both change", r.ok && seen(k, target) !== was && w.n.row.opacity === 0.4);
+    }
+    const w = await world("real");
+    const x = await whileUp(w, [{ op: "patch", nodeId: id(w.n.row), set: { opacity: 0.4 } }, { op: "patch", nodeId: id(w.n.pin), set: { opacity: 0.4 } }], () => { w.n.pin.locked = false; });
+    ok(`[LOCK] unlocked meanwhile: a new card that no longer names it (got ${String(linesOf(x.again)[0])})`, x.r === null && linesOf(x.again)[0] === "Changes 1 locked layer: 'Row' (inside the locked 'Panel')");
+    await x.answer("reject");
+    // …and as the approved batch runs: put back, and the card is shown anew with it.
+    const v = await world();
+    let first = true;
+    v.hooks.onReactions = async () => { if (first) v.n.open.locked = true; first = false; };
+    const r = await write(v, [{ op: "setReactions", nodeId: id(v.n.row), reactions: ON_CLICK_BACK }, { op: "patch", nodeId: id(v.n.free), set: { opacity: 0.4 } }]);
+    ok(`[LOCK] locked as the approved batch runs: a second card names it before it changes (got ${JSON.stringify(cards(v).map((c) => linesOf(c)[0]))})`, r.ok && cards(v).length === 2 && linesOf(cards(v)[1])[0] === "Changes 2 locked layers: 'Row' (inside the locked 'Panel'), 'Free' (inside the locked 'Open')" && v.n.free.opacity === 0.4);
+  },
+}, {
+  name: "a batch that needed no review and meets a lock made while it runs fails and is put back",
+  async run() {
+    for (const k of Object.keys(SETS) as Sets[]) {
+      const w = await world();
+      const target = SETS[k].on === "title" ? w.n.note : w.n.free;
+      if (k === "clearVariableMode") target.explicitVariableModes = { [THEME.id]: "8:1" };
+      const was = seen(k, target);
+      let first = true;
+      w.hooks.onReactions = async () => { if (first) w.n.open.locked = true; first = false; };
+      const r = await write(w, [{ op: "setReactions", nodeId: id(w.n.zone), reactions: ON_CLICK_BACK }, SETS[k].op(target)]);
+      ok(`[LOCK] ${k}: not written through (got ${r.error ?? "ok"})`, !r.ok && r.failedAt === 1 && /was locked while the write was being applied/.test(String(r.error)) && seen(k, target) === was);
+      ok("[LOCK] …what had run is put back, and no card went up", r.applied.length === 0 && r.restored?.length === 1 && JSON.stringify(w.n.zone.reactions) === "[]" && cards(w).length === 0);
+    }
+  },
+}, {
+  name: "a layer locked between two steps of its own patch keeps nothing of it",
+  async run() {
+    const w = await world("approves", true);
+    w.n.note.characters = "Note";
+    w.hooks.onStyle = async () => { w.n.open.locked = true; };
+    const r = await write(w, [{ op: "patch", nodeId: id(w.n.note), set: { styles: { text: "Body" }, name: "Renamed" } }]);
+    ok(`[LOCK] locked while its text style is set: put back whole (got ${r.error ?? "ok"})`, !r.ok && /was locked while the write was being applied/.test(String(r.error)) && r.applied.length === 0 && w.n.note.name === "Note" && w.n.note.textStyleId === "");
+  },
+}, {
+  name: "a rule skips locked matches and says which; the counts and the token are of what will change",
+  async run() {
+    const w = await world();
+    const RULE: WriteOp = { op: "patchWhere", where: { name: "Row*" }, set: { opacity: 0.5 } };
+    const a = w.make("createFrame", "Row A"), b = w.make("createFrame", "Row B");
+    const dry = (await impact(w, [RULE])).steps[0]?.match;
+    ok(`[LOCK] the dry run: two will change, one is skipped by name (got ${JSON.stringify(dry)})`, dry?.total === 2 && /^2\./.test(dry.token) && dry.samples.every((s) => s.name !== "Row") && dry.locked?.count === 1 && dry.locked.layers[0]?.name === "Row" && dry.locked.layers[0].inside === "Panel");
+    const x = await both(w, [{ ...RULE, ...(dry ? { token: dry.token } : {}) }]);
+    ok(`[LOCK] the card says it too, and nothing locked is changed (got ${JSON.stringify(x.lines)})`, x.lines.length === 1 && x.lines[0] === "2 layers matching name 'Row*': opacity 100% → 50% — on 'Page 1' (2); skips 1 locked layer: 'Row' (inside the locked 'Panel')" && !/locked/.test(String(x.card?.why)));
+    ok(`[LOCK] …and so does the reply (got ${JSON.stringify(x.r)})`, x.r.ok && x.r.applied[0]?.matched === 2 && x.r.applied[0].skippedLocked?.count === 1 && x.r.applied[0].skippedLocked.layers[0]?.id === id(w.n.row) && w.n.row.opacity === 1 && a.opacity === 0.5 && b.opacity === 0.5);
+    const ONLY: WriteOp = { op: "patchWhere", where: { name: "Row" }, set: { opacity: 0.5 } };
+    const all = await both(w, [ONLY]);
+    ok(`[LOCK] all of them locked: refused, as no match is, naming them (got ${all.r.error ?? "ok"})`, !all.r.ok && !all.card && /matches only locked layers on the current page, so it skips 1 locked layer: 'Row' \(inside the locked 'Panel'\): nothing to change/.test(String(all.r.error)));
+    const none = (await impact(w, [ONLY])).steps[0];
+    ok("[LOCK] …the dry run shows 0 matches and the skipped one, as it shows no match", none?.problem === undefined && none?.match?.total === 0 && none.match.locked?.count === 1);
+  },
+}, {
+  name: "a rule's match locked or unlocked while the card is up, or as the batch runs, is never patched unseen",
+  async run() {
+    const RULE: WriteOp = { op: "patchWhere", where: { name: "Row*" }, set: { opacity: 0.5 } };
+    for (const [what, change] of [["locked", (a: FakeNode) => { a.locked = true; }], ["unlocked", (_a: FakeNode, w: World) => { w.n.panel.locked = false; }]] as const) {
+      const w = await world("real");
+      const a = w.make("createFrame", "Row A"), b = w.make("createFrame", "Row B");
+      const x = await whileUp(w, [RULE], () => { change(a, w); });
+      ok(`[LOCK] one ${what} meanwhile: refused whole (got ${x.r?.error ?? "ok or a new card"})`, x.r?.ok === false && /not the ones the card showed/.test(String(x.r.error)) && [a, b, w.n.row].every((n) => n.opacity === 1));
+    }
+    const w = await world();
+    const a = w.make("createFrame", "Row A"), b = w.make("createFrame", "Row B");
+    w.hooks.onReactions = async () => { b.locked = true; };
+    const r = await write(w, [{ op: "setReactions", nodeId: id(w.n.free), reactions: ON_CLICK_BACK }, RULE]);
+    ok(`[LOCK] one locked as the batch runs: all of it is put back (got ${r.error ?? "ok"})`, !r.ok && /'Row B' \([^)]+\) was locked while/.test(String(r.error)) && a.opacity === 1 && b.opacity === 1 && JSON.stringify(w.n.free.reactions) === "[]");
+  },
+}, {
+  name: "a keyed re-send: updating a locked layer waits, named; adding, reordering or removing around a lock is refused",
+  async run() {
+    const tree = (o: { radius?: number; children?: Array<Record<string, unknown>> } = {}): WriteOp => ({ op: "createTree", tree: { key: "home", name: "Home", children: [{ name: "Bar", handle: "bar", radius: o.radius ?? 2, children: o.children ?? [{ name: "One", handle: "one" }, { name: "Two", handle: "two" }] }, { name: "Foot", handle: "foot" }] } });
+    const start = async (lock: "Bar" | "One" | "Home"): Promise<{ w: World; root: FakeNode; bar: FakeNode }> => {
+      const w = await world();
+      const root = builtRoot(w, await write(w, [tree()]));
+      const bar = byName(root, "Bar") as FakeNode;
+      const n = lock === "Home" ? root : lock === "Bar" ? bar : byName(bar, "One");
+      if (n) n.locked = true;
+      return { w, root, bar };
+    };
+    const s = await start("Bar");
+    const same = await both(s.w, [tree()]);
+    ok("[LOCK] the same spec again changes nothing: no card", same.r.ok && !same.card && same.dryLocked === undefined && same.r.applied[0]?.unchanged === true);
+    const up = await both(s.w, [tree({ radius: 9 })]);
+    ok(`[LOCK] an update of it waits, named, and applies (got ${JSON.stringify(up.lines)}, ${up.r.error ?? "ok"})`, up.lines[0] === "Changes 1 locked layer: 'Bar'" && up.r.ok && s.bar.cornerRadius === 9 && up.dryLocked?.count === 1 && up.dryLocked.layers[0]?.id === id(s.bar) && up.dryProblem === "");
+    for (const [what, lock, children, says] of [
+      ["a child added inside it", "Bar", [{ name: "One", handle: "one" }, { name: "Two", handle: "two" }, { name: "Three" }], /the spec adds or reorders layers, and the frame 'Bar' \([^)]+\) is locked/],
+      ["its children reordered", "Bar", [{ name: "Two", handle: "two" }, { name: "One", handle: "one" }], /the spec adds or reorders layers, and the frame 'Bar' \([^)]+\) is locked/],
+      ["the same inside a locked root", "Home", [{ name: "Two", handle: "two" }, { name: "One", handle: "one" }], /the frame 'Bar' \([^)]+\) is inside the locked layer 'Home'/],
+      ["a locked layer dropped", "One", [{ name: "Two", handle: "two" }], /'One' \([^)]+\) is no longer in the spec, but it is locked/],
+      ["a layer inside a locked one dropped", "Bar", [{ name: "Two", handle: "two" }], /'One' \([^)]+\) is no longer in the spec, but it is inside the locked layer 'Bar'/],
+    ] as Array<[string, "Bar" | "One" | "Home", Array<Record<string, unknown>>, RegExp]>) {
+      const t = await start(lock);
+      const x = await both(t.w, [{ op: "patch", nodeId: id(t.w.n.free), set: { opacity: 0.5 } }, tree({ children })]);
+      ok(`[LOCK] ${what}: refused before anything runs (got ${x.r.error ?? "ok"})`, !x.r.ok && !x.card && x.r.failedAt === 1 && says.test(String(x.r.error)) && names(t.bar) === "One,Two" && t.w.n.free.opacity === 1);
+      ok(`[LOCK] …the dry run too (got ${x.dryProblem})`, says.test(x.dryProblem));
+    }
+    const held = await start("One");
+    const gone = await both(held.w, [{ op: "createTree", tree: { key: "home", name: "Home", children: [{ name: "Foot", handle: "foot" }] } }]);
+    ok(`[LOCK] a layer that holds a locked one dropped: refused (got ${gone.r.error ?? "ok"})`, !gone.r.ok && /'Bar' \([^)]+\) is no longer in the spec, but it holds the locked layer 'One'/.test(String(gone.r.error)) && /holds the locked layer 'One'/.test(gone.dryProblem));
+    const moved = await start("One");
+    const order = await both(moved.w, [tree({ children: [{ name: "Two", handle: "two" }, { name: "One", handle: "one" }] })]);
+    ok(`[LOCK] a locked child that changes place in an unlocked frame is a change of it: waits, named (got ${JSON.stringify(order.lines)})`, order.r.ok && order.lines[0] === "Changes 1 locked layer: 'One'" && names(moved.bar) === "Two,One" && order.dryLocked?.count === 1);
+  },
+}, {
+  name: "a keyed re-send that meets a lock made while it ran fails and is put back",
+  async run() {
+    const tree = (radius: number, extra: Array<Record<string, unknown>> = [], keep = true): WriteOp => ({ op: "createTree", tree: { key: "home", name: "Home", children: [{ name: "Bar", handle: "bar", radius }, ...(keep ? [{ name: "Foot", handle: "foot" }] : []), ...extra] } });
+    for (const [what, op, lock, says] of [
+      ["an updated layer", tree(9), "Bar", /'Bar' \([^)]+\) was locked while the write was being applied/],
+      ["the frame a layer is added to", tree(2, [{ name: "New" }]), "Home", /the frame 'Home' \([^)]+\) is locked/],
+      ["a layer to be removed", tree(2, [], false), "Foot", /'Foot' \([^)]+\) is to be removed .*it is locked/],
+    ] as Array<[string, WriteOp, string, RegExp]>) {
+      const w = await world();
+      const root = builtRoot(w, await write(w, [tree(2)]));
+      w.hooks.onReactions = async () => { const n = lock === "Home" ? root : byName(root, lock); if (n) n.locked = true; };
+      const r = await write(w, [{ op: "setReactions", nodeId: id(w.n.free), reactions: ON_CLICK_BACK }, op]);
+      ok(`[LOCK] ${what} (got ${r.error ?? "ok"})`, !r.ok && says.test(String(r.error)) && names(root) === "Bar,Foot" && byName(root, "Bar")?.cornerRadius === 2 && JSON.stringify(w.n.free.reactions) === "[]");
+    }
+  },
+}, {
+  name: "a component re-send: its definitions are a change of it when it is locked; its card counts the locked instances",
+  async run() {
+    const comp = (label: string, radius = 2): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Tag", radius, props: { Label: { type: "TEXT", default: label } }, children: [{ name: "Text", text: label, propRefs: { characters: "Label" } }] } });
+    const w = await world();
+    const root = builtRoot(w, await write(w, [comp("A")]));
+    const copies = Array.from({ length: 4 }, () => (root.createInstance as () => FakeNode)());
+    for (const c of copies.slice(0, 3)) c.locked = true;
+    const follow = await both(w, [comp("A", 8)]);
+    ok(`[LOCK] three of four instances locked: said, never refused nor named as changed (got ${JSON.stringify(follow.lines)})`, follow.r.ok && follow.lines.length === 1 && /4 layers follow, 3 of them locked$/.test(String(follow.lines[0])) && !/locked/.test(String(follow.card?.why)) && follow.dryLocked === undefined);
+    root.locked = true;
+    const defs = await both(w, [comp("B", 8)]);
+    ok(`[LOCK] a property's default on the locked component: it is named (got ${JSON.stringify(defs.lines)}, ${defs.r.error ?? "ok"})`, defs.r.ok && defs.lines[0] === "Changes 1 locked layer: 'Tag'" && /it changes 1 locked layer/.test(String(defs.card?.why)) && defs.dryLocked?.count === 1);
+    const patched = await both(w, [{ op: "patch", nodeId: id(root), set: { radius: 3 } }]);
+    root.locked = false;
+    const extra = (on: boolean): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Chip", props: { Label: { type: "TEXT", default: "A" }, ...(on ? { Extra: { type: "BOOLEAN", default: true } } : {}) }, children: [{ name: "Text", text: "A", propRefs: { characters: "Label" } }] } });
+    const chip = builtRoot(w, await write(w, [extra(true)]));
+    const from = cards(w).length;
+    let first = true;
+    w.hooks.onReactions = async () => { if (first) chip.locked = true; first = false; };
+    const drop = await write(w, [extra(false), { op: "setReactions", nodeId: id(w.n.free), reactions: ON_CLICK_BACK }]);
+    const heads = cards(w).slice(from).map((c) => linesOf(c)[0]);
+    ok(`[LOCK] locked before a dropped property goes, the last step of the batch: a second card names it first (got ${JSON.stringify(heads)}, ${drop.error ?? "ok"})`, drop.ok && heads.length === 2 && !/locked/.test(String(heads[0])) && heads[1] === "Changes 1 locked layer: 'Chip'");
+    root.locked = true;
+    ok(`[LOCK] a patch of the component says both (got ${JSON.stringify(patched.lines)})`, patched.r.ok && patched.lines[0] === "Changes 1 locked layer: 'Tag'" && /4 layers follow, 3 of them locked$/.test(String(patched.lines[1])));
+  },
+}];

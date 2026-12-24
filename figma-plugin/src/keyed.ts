@@ -17,6 +17,9 @@
 // The nodes the new spec drops (and the ones built anew) are removed only once the whole batch has landed, with the
 // batch's deletes (writes.ts): a removed node cannot be brought back. Before anything runs, a node to be removed that
 // holds a layer this key did not build (the designer's own) refuses the batch: a re-send removes only what it built.
+// A lock of the designer's is kept as every other write keeps it (locks.ts): one on a node to be removed, or on a layer in
+// it, refuses the batch, and so does one around a frame that gains or reorders a child (lockProblems); a locked node whose
+// own values change waits for the designer, named (updatedNodes).
 //
 // A component spec (a COMPONENT or COMPONENT_SET root) is keyed by its name (component-build.ts): the one local component
 // of that name a write made is its earlier result. A set's variants pair by handle, name, then order (tree-diff.ts), so a
@@ -40,7 +43,7 @@ import { carriedFrom, carryOver, type Carried } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
-import { arrangeVariants, componentReply, existingComponent, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
+import { arrangeVariants, componentReply, defsChange, existingComponent, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
 import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
@@ -48,6 +51,8 @@ import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
 import { idLike } from "../../bridge/src/place-spec.ts";
 import { followersOf, mainComponentOf } from "./sources";
+import { intoLocked, lockedAround, refuseIntoLocked, stillUnlocked } from "./locks";
+import { layersTaken } from "./session";
 
 /** A createTree op that updates the result its key names. */
 export interface KeyedUpdate {
@@ -279,20 +284,14 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       const f = foreignIn(r, key);
       if (f) bad(what + ": " + label(r) + " is no longer in the spec, but it holds " + label(f) + ", which this " + (comp ? "component's spec" : "key") + " did not build; move that layer out, or keep the node in the spec");
     }
+    for (const m of lockProblems(plan)) bad(what + ": " + m);
     // A component: its definitions and its layers' wiring planned first, so a patch never writes a field that stays bound
     // to a property (its text or visibility follows the property's default instead; Figma refuses the write).
     const owner = root;
     const defs = comp && owner.type !== "FRAME" ? planDefs(owner, t.spec, t.refs, bad) : null;
     if (defs) {
       defs.wiring = planWiring(defs, plan.kept);
-      const bound = new Map(defs.wiring.map((w) => [w.ref, w.stays] as const));
-      for (const u of plan.updates) {
-        const stays = bound.get(u.ref);
-        if (!u.set || !stays) continue;
-        if (stays.indexOf("characters") >= 0) delete u.set.text;
-        if (stays.indexOf("visible") >= 0) delete u.set.hidden;
-        if (!Object.keys(u.set).length) u.set = null;
-      }
+      leaveBound(plan, defs);
       // Each text is held across the earlier texts' font loads and its own (node-lookup.ts): gone, it is missing, never read.
       for (const n of textsFollowing(defs)) {
         if (goneFrom(n, bad, "node", what + ": ")) continue;
@@ -335,12 +334,69 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
   return { problems };
 }
 
+/** Take out of `plan` the text and visibility of each layer that stays bound to a property: they follow its default. */
+function leaveBound(plan: Plan<SceneNode>, defs: DefsPlan): void {
+  const bound = new Map(defs.wiring.map((w) => [w.ref, w.stays] as const));
+  for (const u of plan.updates) {
+    const stays = bound.get(u.ref);
+    if (!u.set || !stays) continue;
+    if (stays.indexOf("characters") >= 0) delete u.set.text;
+    if (stays.indexOf("visible") >= 0) delete u.set.hidden;
+    if (!Object.keys(u.set).length) u.set = null;
+  }
+}
+
+/** What a planned update may not do for the designer's locks, in the file as it is now: remove a locked node or one that
+ *  holds a locked layer, and add or reorder a child in a locked frame. Each node once. */
+export function lockProblems(plan: Plan<SceneNode>): string[] {
+  const out: string[] = [];
+  for (const [n, as] of [...plan.removals.map((r) => [r, "is no longer in the spec"] as const), ...plan.builds.map((b) => [b.replaces, "is built anew (" + (b.why || "it changed") + ")"] as const)]) {
+    const wrong = n && inDocument(n) ? lockedRemoval(n) : null;
+    if (n && wrong !== null) out.push(label(n) + " " + as + ", but " + wrong + ": the designer locked it, so a write removes nothing there (keep it as it is in the spec, or unlock it in Figma first)");
+  }
+  const said = new Set<string>();
+  for (const p of [...plan.builds.map((b) => b.parent), ...plan.orders.map((o) => o.parent)]) {
+    if (said.has(p.id) || !inDocument(p)) continue;
+    said.add(p.id);
+    const wrong = intoLocked(p, "the frame");
+    if (wrong !== null) out.push("the spec adds or reorders layers, and " + wrong);
+  }
+  return out;
+}
+/** Why `n` may not be removed for a lock: on it or around it, or on a layer below it (an instance as one). Null: none. */
+function lockedRemoval(n: SceneNode): string | null {
+  const lock = lockedAround(n);
+  if (lock) return lock.id === n.id ? "it is locked" : "it is inside the locked layer " + label(lock);
+  const below = layersTaken(n).filter((x) => "locked" in x && x.locked)[0];
+  return below ? "it holds the locked layer " + label(below) : null;
+}
+
+/** The kept children that change place among a frame's spec children: their order now and in the new spec. */
+export function movedIn(o: ChildOrder<SceneNode>): SceneNode[] {
+  const kept: SceneNode[] = [];
+  for (const e of o.order) if ("ref" in e) kept.push(e.ref);
+  const now = "children" in o.parent ? o.parent.children.filter((c) => kept.indexOf(c) >= 0) : [];
+  return kept.filter((n, i) => now[i] !== n);
+}
+/** The nodes of the file whose own values a planned update sets, each once: the kept ones whose fields change or that
+ *  change place, and in a component the ones it wires and the component itself when its definitions change. */
+export function updatedNodes(plan: Plan<SceneNode>, defs?: DefsPlan | null): SceneNode[] {
+  const out = new Set<SceneNode>();
+  if (defs && defsChange(defs)) out.add(defs.owner);
+  for (const u of plan.updates) if (u.set || u.extras.length || u.font) out.add(u.ref);
+  for (const o of plan.orders) for (const n of movedIn(o)) out.add(n);
+  if (defs) for (const w of defs.wiring) if (w.unwire.length || w.wire.length) out.add(w.ref);
+  return [...out].filter(inDocument);
+}
+
 /** Throws when a node an update is about to remove now holds a layer its key did not build (one an op of the same batch,
  *  or the designer, put there since the batch was checked): it is run on every removal before the first one. */
 export function checkRemoval(u: KeyedUpdate, n: SceneNode): void {
   if (!inDocument(n)) return; // gone already: nothing of it is removed (writes.ts), and it is never read
   const f = foreignIn(n, u.key);
   if (f) throw new Error(label(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label(f) + ", which that key did not build; nothing was removed");
+  const lock = lockedRemoval(n);
+  if (lock !== null) throw new Error(label(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but " + lock + ": the designer locked it, so nothing was removed (unlock it in Figma first)");
 }
 
 /** The ids of every node of the file an update changes, builds in or reorders (its root included). */
@@ -362,13 +418,7 @@ export function touchedBy(u: KeyedUpdate): Set<string> {
 export function changedBy(plan: Plan<SceneNode>, key: string): string[] {
   const out: string[] = [];
   for (const u of plan.updates) out.push(u.ref.id);
-  for (const o of plan.orders) {
-    // The kept children's order now and in the new spec: one that moves among them is moved.
-    const kept: SceneNode[] = [];
-    for (const e of o.order) if ("ref" in e) kept.push(e.ref);
-    const now = (o.parent as FrameNode).children.filter((c) => kept.indexOf(c) >= 0);
-    kept.forEach((n, i) => { if (now[i] !== n) out.push(n.id); });
-  }
+  for (const o of plan.orders) for (const n of movedIn(o)) out.push(n.id);
   const gone = (x: SceneNode): void => {
     if (x.removed) return;
     if (keyBuilt(x, key)) out.push(x.id);
@@ -396,8 +446,11 @@ export function mainsChangedBy(plan: Plan<SceneNode>): Array<ComponentNode | Com
 
 /** The dry run's half for a keyed re-send (the `writeImpact` command): for each createTree whose key (or component
  *  name) the file has a result for, how many of the existing layers it would change — planned against the spec as sent,
- *  this session's own left out, and the instances that follow when the result sits in a main component. Reads only. */
-export async function keyedImpact(ops: readonly WriteOp[], own: (id: string) => boolean, warn: (m: string) => void): Promise<WriteImpactStep[]> {
+ *  this session's own left out, and the instances that follow when the result sits in a main component. `updates` gets
+ *  the nodes whose values it sets (which of them are locked is the caller's to say), and a lock the write would refuse is
+ *  the step's problem. A `bind: true` spec is bound only as the write runs, so its real plan can differ from this one:
+ *  every node it keeps is taken as set, and nothing is called refused. Reads only. */
+export async function keyedImpact(ops: readonly WriteOp[], own: (id: string) => boolean, warn: (m: string) => void, updates: (n: SceneNode) => void): Promise<WriteImpactStep[]> {
   const steps: WriteImpactStep[] = [];
   for (const [index, op] of ops.entries()) {
     if (op.op !== "createTree" || !isObj(op.tree)) continue;
@@ -417,12 +470,18 @@ export async function keyedImpact(ops: readonly WriteOp[], own: (id: string) => 
       if (!old) continue;
       const ids = new Set<string>();
       const plan = planUpdate(old, checked.expanded);
+      plan.removals = plan.removals.filter((r) => !legacyIn(r, key)); // left in place (resolveKeyed)
+      const defs = comp && root.type !== "FRAME" ? planDefs(root, checked.expanded, null, () => {}) : null;
+      if (defs) { defs.wiring = planWiring(defs, plan.kept); leaveBound(plan, defs); }
+      const locks = op.bind === true ? [] : lockProblems(plan);
+      for (const n of updatedNodes(plan, defs)) updates(n);
+      if (op.bind === true) for (const k of plan.kept) updates(k.ref);
       for (const id of changedBy(plan, key)) if (!own(id)) ids.add(id);
       // A component spec's own instances are counted by its step (component-build.ts componentImpact).
       const mains = comp ? [] : mainsChangedBy(plan);
       const follows = new Set<string>();
       for (const c of mains) for (const id of await followersOf({ component: c }, warn)) follows.add(id);
-      steps.push({ index, op: op.op, changedLayers: ids.size, ...(mains.length ? { affects: { instances: follows.size } } : {}) });
+      steps.push({ index, op: op.op, changedLayers: ids.size, ...(locks.length ? { problem: locks.join("; ") } : {}), ...(mains.length ? { affects: { instances: follows.size } } : {}) });
     } catch {
       // Not counted: the write itself reports what is wrong with it.
     }
@@ -472,6 +531,7 @@ const EXTRA_LABELS: Readonly<Record<string, string>> = { clipsContent: "clipping
 function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[], only: readonly ExtraField[], variables: ReadonlyMap<string, Variable>, changes: Change[]): void {
   const todo = only.filter((f) => fields.indexOf(f) >= 0);
   if (!todo.length) return;
+  stillUnlocked(n);
   // Each field it sets goes back only while it is what this left (kept.ts); `was` as each is set, `after` once all are.
   const w = watch(n);
   const kept: string[] = [];
@@ -552,6 +612,7 @@ async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () 
   still();
   consent();
   stillAsShown(n);
+  stillUnlocked(n);
   const w = watch(n);
   for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (k in n) addField(w, n, k, "alignment");
   // Its box follows the text.
@@ -710,8 +771,11 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     // Checked, not taken as it is: every step before this one said what it left, so anything else is the designer's (a word
     // typed in a layer about to go, while an earlier style was set).
     stillAsShown(b.parent);
+    // Refused before the batch ran when it was locked (lockProblems): locked since, it takes no child.
+    const into = (): void => { consent(); if (inDocument(b.parent)) refuseIntoLocked(b.parent, "the frame"); };
+    into();
     const beside = inDocument(b.parent) ? (b.parent as FrameNode).children.slice() : [];
-    const n = await buildSubtree(b.spec, b.parent as FrameNode | ComponentNode | ComponentSetNode, made, consent, changes);
+    const n = await buildSubtree(b.spec, b.parent as FrameNode | ComponentNode | ComponentSetNode, made, into, changes);
     // On the list before it is stamped: a stamp that throws removes it with the batch. Every node it made goes back, not
     // only its top one: a layer the designer moved out of it since is the batch's too (tree.ts discard).
     const mine = madeNodes(made, from);
@@ -749,7 +813,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const k of plan.kept) stillInDocument(k.ref);
   checkMade(made);
   const replaced = plan.builds.map((b) => b.replaces);
-  for (const o of plan.orders) { consent(); stillAsShown(o.parent); applyOrder(o, built, replaced, allowed, changes); asLeft(o.parent); }
+  for (const o of plan.orders) { consent(); stillAsShown(o.parent); refuseIntoLocked(o.parent, "the frame"); for (const n of movedIn(o)) stillUnlocked(n); applyOrder(o, built, replaced, allowed, changes); asLeft(o.parent); }
   if (plan.stamps.length) {
     consent();
     restamp(plan.stamps, key, changes);

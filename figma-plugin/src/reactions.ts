@@ -32,6 +32,7 @@ import { checkReactions, DEFAULT_DURATION, DEFAULT_EASING, isReactionList, type 
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { keptSentence, watch } from "./kept";
 import { backFrom, flowAdded, stillAsShown } from "./card-guard";
+import { stillUnlocked } from "./locks";
 import { goneFrom, inDocument, nodeById, noNode, removedWith, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 import { errMsg } from "./util";
@@ -361,6 +362,7 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
   const w = watch(node);
   w.add({ key: "reactions", label: "prototype interactions", read: () => plain(node.reactions) });
   stillAsShown(node);
+  stillUnlocked(node);
   try { await node.setReactionsAsync(plain(t.reactions) as Reaction[]); } catch (e) {
     if (!inDocument(node)) throw new Error(noNode(node.id));
     throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));

@@ -11,7 +11,9 @@ import { countLayers } from "../../bridge/src/review-policy.ts";
 import { followersOf, followersOfMany, mainComponentOf, mainsTaken, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
 import type { TreeTarget } from "./tree";
 import { Canvas, landing, pageHolding } from "./places";
-import { changedBy, mainsChangedBy, removalCount } from "./keyed";
+import { changedBy, mainsChangedBy, removalCount, updatedNodes } from "./keyed";
+import { lockedAround, lockedAs } from "./locks";
+import type { LockedLayer } from "../../bridge/src/lock-spec.ts";
 import type { PatchTarget } from "./patch";
 import type { RuleTarget } from "./rules";
 import type { ModeTarget } from "./variable-modes";
@@ -66,6 +68,8 @@ export interface BatchReads {
   /** existing layers the batch changes, each once, the ones this plugin session created left out */
   layers: number;
   sourceEdits: number;
+  /** the locked layers it changes the values of, each once, in op order (this session's own too) */
+  locked: LockedLayer[];
   /** pages or lookups that could not be read: a count may be low */
   warnings: string[];
 }
@@ -204,6 +208,9 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
   const warn = (m: string): void => { if (warnings.indexOf(m) < 0) warnings.push(m); };
   const ops: OpLayers[] = [];
   const nameOf = variableNames();
+  const locked = new Map<string, LockedLayer>();
+  /** A layer whose own values an op sets: when it is locked, the batch waits and the card names it. */
+  const sets = (n: BaseNode): void => { const l = locked.has(n.id) ? null : lockedAround(n); if (l) locked.set(n.id, lockedAs(n, l)); };
   // Where each new tree lands is planned on one canvas, in batch order, so a later op lands beside the earlier ones (places.ts):
   // the trees they land, and what they move, make or resize on a page or in a section (deletes run last: not counted).
   const canvas = new Canvas();
@@ -227,16 +234,19 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     let counted: string[] | undefined;
     // Each source it follows adds its followers (a move between two main components follows both), each once.
     const followed = new Set<string>();
+    const lockedFollowers = new Set<string>();
     const add = (f: Set<string>): void => {
       source = true;
       for (const id of f) { if (followed.has(id)) continue; followed.add(id); ids.push(id); if (counted) counted.push(id); }
       // Every follower, this session's own included: the line says what uses the source, as the dry run and Show me
       // do. Only the batch's layer count (`layers`, below) leaves this session's layers out.
       read.follows = followed.size;
+      const locks = [...lockedFollowers].filter((id) => followed.has(id)).length;
+      if (locks) read.followsLocked = locks;
     };
     // What could not be read of them is said on the op's own line: a count of what was found is not "nothing uses it yet".
     const unread = (m: string): void => { read.followsUnread = true; warn(m); };
-    const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, unread)); };
+    const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, unread, lockedFollowers)); };
     // Whether the op's source question (WRITE_OPS `source`) was answered: a read that fails before it makes the batch wait.
     let answered = WRITE_OPS[op.op].source === "never";
     /** The main components the op changes: named on the card, their followers counted, the batch made to wait. */
@@ -255,7 +265,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
       const holding = componentHolding(node.parent);
       await followMains(holding ? [holding] : []);
       answered = false; // until what it takes is read too
-      const o = await mainsTaken(node, t.deletes.values(), t.moves, unread);
+      const o = await mainsTaken(node, t.deletes.values(), t.moves, unread, lockedFollowers);
       answered = true;
       if (o.mains.length) add(o.follows);
       if (o.mains.length) read.component = [...(holding ? [holding] : []), ...o.mains].map((c) => c.name).join("' and '");
@@ -265,6 +275,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
         case "patch": {
           const p = t.patches.get(i);
           if (!p) break;
+          sets(p.node);
           read.name = p.node.name;
           ids.push(p.node.id);
           await followMainOf(p.node);
@@ -282,6 +293,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           if (!r) break;
           read.matched = r.match.total;
           read.pages = r.match.pages;
+          if (r.match.locked) read.skipped = r.match.locked;
           for (const id of r.ids) ids.push(id);
           const set = r.matches[0] ? (r.matches[0].set as Record<string, unknown>) : {};
           const old: Record<string, unknown> = {};
@@ -307,6 +319,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
         case "setText": {
           const n = op.nodeId ? await nodeById(op.nodeId) : null;
           if (!n || n.type === "PAGE" || n.type === "DOCUMENT") break;
+          sets(n);
           read.name = n.name;
           ids.push(n.id);
           await followMainOf(n);
@@ -317,7 +330,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
         case "setVariableMode":
         case "clearVariableMode": {
           const m = t.modes.get(i);
-          if (m) { read.name = m.node.name; ids.push(m.node.id); await followMainOf(m.node); }
+          if (m) { sets(m.node); read.name = m.node.name; ids.push(m.node.id); await followMainOf(m.node); }
           break;
         }
         // The layer (or frame) it changes, what it has now, and the destinations by the names the file has.
@@ -329,7 +342,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           read.name = p.node.name;
           ids.push(p.node.id);
           // An instance has its main component's interactions; a flow is its page's, which no instance reads.
-          if (p.kind === "reactions") { await followMainOf(p.node); read.old = { prototype: p.node.reactions.length }; read.destinations = p.destNames.slice(); }
+          if (p.kind === "reactions") { sets(p.node); await followMainOf(p.node); read.old = { prototype: p.node.reactions.length }; read.destinations = p.destNames.slice(); }
           else read.old = { flow: p.was };
           break;
         }
@@ -360,6 +373,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           const tt = t.trees.get(i);
           if (!tt) break;
           if (tt.update) {
+            for (const n of updatedNodes(tt.update.plan, tt.update.component && tt.update.component.defs)) sets(n);
             read.updates = tt.update.root.name;
             const removes = removalCount(tt.update);
             if (removes) read.removes = removes;
@@ -493,7 +507,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     if ((op.op === "createFrame" || op.op === "createText") && !o.counted) return;
     for (const id of o.counted || o.ids) changed.push(id);
   });
-  return { ops, layers: countLayers(changed, createdThisSession), sourceEdits: ops.filter((o) => o.source).length, warnings };
+  return { ops, layers: countLayers(changed, createdThisSession), sourceEdits: ops.filter((o) => o.source).length, locked: [...locked.values()], warnings };
 }
 
 /** Select the nodes of `ids` that are on the first page holding one of them (the current page when it holds any),

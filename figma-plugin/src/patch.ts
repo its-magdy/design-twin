@@ -34,6 +34,7 @@ import { boundEffect } from "./effect-of";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
 import { addField, addPlace, addSize, addStyled, boundId, coordTo, fieldTo, keptSentence, quoted, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
+import { stillUnlocked } from "./locks";
 import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
@@ -881,7 +882,7 @@ async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): P
   const n = t.node;
   // Around every await: what is set so far is the patch's own, and after it only what the await itself sets (`moved`).
   const leave = (): void => { asLeft(n); if (kept) kept.settle(); };
-  const back = (moved: readonly string[] = []): void => { consent(); if (kept) kept.settle(moved); backFrom(n, moved.indexOf("font") >= 0 ? moved.concat("size") : moved); };
+  const back = (moved: readonly string[] = []): void => { consent(); if (kept) kept.settle(moved); backFrom(n, moved.indexOf("font") >= 0 ? moved.concat("size") : moved); stillUnlocked(n); };
   const { set } = t;
   const tok = set.tokens || {};
   if (t.props && n.type === "INSTANCE") {
@@ -1083,6 +1084,7 @@ export async function applyPatch(t: PatchTarget, consent: () => void, allowed: (
   try {
     // The designer can have typed at any await above: what the card showed is still there, or nothing is set.
     stillAsShown(t.node);
+    stillUnlocked(t.node);
     // The node checked again after the text-style await, before the fields after it are set.
     await setFields(t, holding(t.node, consent), kept);
     asLeft(t.node);

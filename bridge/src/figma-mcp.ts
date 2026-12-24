@@ -160,6 +160,7 @@ import { inputIndex, loadSeedTokens, MAX_WRITE_OPS, seededPreview, seededReply }
 import { imagePreview, loadImageFiles } from "./image-file.ts";
 import { loadSvgFiles, svgPreview } from "./svg-file.ts";
 import { reviewDecision } from "./review-policy.ts";
+import { lockedLine } from "./lock-spec.ts";
 import type { SeedRecord } from "./seed-file.ts";
 import { installOf } from "./install-layout.ts";
 import { exportRoot, readComponentCatalog } from "./export-reader.ts";
@@ -872,6 +873,8 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     }
   }
   const review = settings.review;
+  // The locked layers the batch changes, as the plugin found them (one built before this names none, and waits for none).
+  const locked = impact.reply && impact.reply.locked;
   const wait = review ? (() => {
     // A source edit (WRITE_OPS `source`): a variable or style edit, any op the plugin counted followers for (a layer in a
     // main component, a component re-sent in place, deleted or swapped away), a create table that changes a variable or style the file has (the
@@ -902,7 +905,7 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     });
     // A bulk change by rule always waits, whatever it matches.
     const bulkByRule = ops.some((o) => o.op === "patchWhere");
-    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
+    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, lockedLayers: locked ? locked.count : 0, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
   })() : null;
   const sourceNote = impact.asked
     ? impact.reply
@@ -919,6 +922,7 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     ...counted(steps, "deletes"),
     invalid: steps.filter((s) => "invalid" in s).length,
     ...(steps.some((s) => s.refusedByFile !== undefined) ? { refusedByFile: steps.filter((s) => s.refusedByFile !== undefined).length } : {}),
+    ...(locked ? { locked: lockedLine(locked) } : {}),
     steps,
     editsAllowed,
     ...(editsAllowed === false ? { wouldRefuse: EDITS_OFF_MESSAGE } : {}),
@@ -948,12 +952,13 @@ async function readImpact(ops: WriteOp[], a: { client?: string | undefined } | u
   // A component spec asks too: only the file knows whether it makes the component or updates the one it has.
   // So does a `bind: true` spec: only the file knows what its values bind to.
   // So does a keyed spec: only the file knows which of its layers a re-send changes (the review's count).
+  // So does one that lands in a section: only the file knows whether the designer locked it.
   // So does a rule: only the file knows what it matches.
   // So does every other op that may be a source edit (WRITE_OPS `source`): only the file knows whether its layer is in a
   // main component, whether a layer may go, and what a delete or a swap takes. A new layer on the page is in none.
   const asks = (o: WriteOp): boolean => {
     if (o.op === "patchWhere") return true;
-    if (o.op === "createTree") return componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string");
+    if (o.op === "createTree") return componentRootOf(o.tree) !== null || o.bind === true || (!!o.tree && typeof o.tree.key === "string") || o.section !== undefined;
     if (o.op === "createFrame" || o.op === "createText") return !!o.parentId;
     return WRITE_OPS[o.op].source !== "never";
   };
