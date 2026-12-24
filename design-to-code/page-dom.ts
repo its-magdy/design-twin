@@ -30,6 +30,9 @@ export interface PageNode {
   nodeValue: string | null;
   textContent: string | null;
   childNodes: ArrayLike<PageNode>;
+  /** the page capture's run of text: whether two text nodes adjoin (probe-capture.ts) */
+  nextSibling?: PageNode | null;
+  previousSibling?: PageNode | null;
   /** the slot a slotted node is shown in (the flat tree a click's event path follows) */
   assignedSlot?: PageElement | null;
 }
@@ -41,6 +44,7 @@ export interface PageShadowRoot {
   children: ArrayLike<PageElement>;
   childNodes: ArrayLike<PageNode>;
   elementFromPoint?(x: number, y: number): PageElement | null;
+  querySelectorAll(selector: string): PageList<PageElement>;
   /** the probe's hiding sheet is adopted into each open shadow root inside the container */
   adoptedStyleSheets: PageSheet[];
 }
@@ -64,6 +68,12 @@ export interface PageElement extends PageNode {
   complete?: boolean;
   /** a <slot>'s assigned elements (HTMLSlotElement.assignedElements) */
   assignedElements?(): PageElement[];
+  /** …and its assigned nodes, text included (HTMLSlotElement.assignedNodes) */
+  assignedNodes?(): PageNode[];
+  /** a <details>'s state (HTMLDetailsElement.open) */
+  open?: boolean;
+  /** the element an absolutely placed one is placed by (HTMLElement.offsetParent; null when fixed) */
+  offsetParent?: PageElement | null;
   /** an <input>'s type (lower case; "text" when absent or unknown) */
   type?: string;
   /** a <select>'s multiple / size: either makes it a list box showing every option */
@@ -117,11 +127,17 @@ export interface PageRange {
   /** the page capture's Range over a run of sibling nodes (probe-capture.ts) */
   setStartBefore(node: PageNode): void;
   setEndAfter(node: PageNode): void;
+  /** …and over part of a text node */
+  setStart(node: PageNode, offset: number): void;
+  setEnd(node: PageNode, offset: number): void;
   getBoundingClientRect(): PageRect;
   getClientRects(): ArrayLike<PageRect>;
 }
 export interface PageCanvasContext {
   fillStyle: string;
+  /** a list marker's width (probe-capture.ts) */
+  font: string;
+  measureText(text: string): { width: number };
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;
   getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> };
@@ -131,6 +147,8 @@ export interface PageDocument {
   body: PageElement | null;
   documentElement: PageElement;
   activeElement: PageElement | null;
+  /** what scrolls the page (probe-capture.ts scrollThrough) */
+  scrollingElement?: PageElement | null;
   /** the probe's own constructed sheet */
   adoptedStyleSheets: PageSheet[];
   compatMode: string;
@@ -239,6 +257,9 @@ export interface PageWindow {
   __dtProbeDoc?: string;
   /** hideChildren's undo list (probe-capture.ts): per element hidden for a screenshot, the style attribute of every
    *  element it changed as it was (null: none) */
+  /** the element a capture's screenshot is taking alone (probe-capture.ts showAlone): the attribute it is marked by,
+   *  the style attribute of every element changed, and the sheet that hides the rest with the roots it was adopted into */
+  __dtAlone?: { el: PageElement; mark: string; styles: Array<[PageElement, string | null]>; sheet: PageSheet; roots: Array<{ adoptedStyleSheets: PageSheet[] }> };
   __dtHidden?: WeakMap<PageElement, Array<[PageElement, string | null]>>;
   scrollTo(opts: { top: number; left: number; behavior: string }): void;
 }

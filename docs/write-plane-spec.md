@@ -78,7 +78,9 @@ prototype, their own product. The route is mechanical, so the model types none o
 As built (steps 1 and 2): `claude-plugin/scripts/capture-page.js` (`design-to-code/capture-page.ts`) opens a page URL
 in the project's own Playwright chromium, resolved and launched as the verify probe does (`probe-browser.ts`), at one
 or several `--width`s, each in a fresh context with the probe's init script; it waits for the load, the fonts, an
-optional `--ready` selector and a quiet DOM, and captures the whole document's height (or one `--root` element). A
+optional `--ready` selector, scrolls through the document once (half a viewport at a time, over the height it had at the
+start, at most 10 s: content shown on scroll is there, and a feed that keeps growing is noted, not chased), waits for a
+quiet DOM, and captures the whole document's height (or one `--root` element). A
 walker (`probe-capture.ts`) reads which elements show and their layout facts; the probe's reader (`measureElements`)
 every visual value; CDP says which font family Chromium drew each text with. The pure converter (`capture-spec.ts`)
 maps flex to auto-layout (a reversed direction reverses the children, stretch and grow become `alignSelf` and
@@ -88,17 +90,22 @@ against where the page put the children (gap, padding, justify, alignment, Figma
 does not reproduce them — a margin, `margin: auto`, a grid row taller than its items, a reversed flex wrapping onto
 several lines — is not written, its children keeping their x/y (counted as approximated); block flow to a frame whose children keep
 their x/y, absolute children of an auto-layout frame to `absolute: true`, an element of inline text to one TEXT
-(inline styles flattened, counted) and text beside blocks to a TEXT per run; borders and rings to strokes, radius,
+(inline styles flattened, counted) and text beside blocks to a TEXT per run (two when it starts beside an inline icon and
+wraps below it), a list marker to a TEXT beside its item, a textarea to its lines, text cut off with an ellipsis to a
+truncated TEXT; text its box does not draw from the top (a button, a table cell, a grid's `place-items`) to a frame of the
+box with the TEXT at its line's place; borders and rings to strokes, radius,
 opacity and clipping as they are; an element with no paint and one child of its box collapses into it. A weight is
 named by Figma's common style names (400 italic is "Italic"); a font the file lacks is refused by the plugin's own
 check, which lists every missing font with the closest the file has, and is never swapped. Pictures the page loaded
 are saved as they are when Figma takes them, anything else (WebP, AVIF, SVG, an inline `<svg>`, a `<canvas>`) as a
-PNG of that element, under `design/capture/images/<sha256>.<ext>`, and painted by `file`. Each spec must pass the tree
+PNG of that element alone (everything else hidden for the shot, transparent where it draws nothing), under `design/capture/images/<sha256>.<ext>`, and painted by `file`. What the page has but does not show is
+skipped and counted: `display: none`, a collapsed box that clips, a closed `<details>`, `content-visibility: hidden`; open
+shadow roots and their slots are read as they show. Each spec must pass the tree
 spec's own check before anything is written; one over 500 nodes or 40 levels, or pictures over all widths (one batch) past the
 32 MB batch cap, is refused (capture part of the page with `--root`). Its root is keyed `capture:<name>@<width>`, so
 a re-capture sent again updates the screen in place. The report (`<name>.capture.json`) lists every font up front and
-counts, with sample paths, what was dropped (shadows, gradients, pseudo-element content, transforms, filters: not
-captured; CSS shadows are not mapped to a node's `effects` yet) or approximated, and the ops to send (several widths: one batch, all or nothing).
+counts, with sample paths, what was dropped (shadows, gradients, pseudo-element content, transforms, filters, list markers
+that are pictures: not captured; CSS shadows are not mapped to a node's `effects` yet) or approximated (the summary line has the totals), and the ops to send (several widths: one batch, all or nothing).
 3. Values that equal a variable or style in the file are bound to it, and an element the component map
    names arrives as an instance. The component map is used in the write direction: a code component and
    its props resolve to the Figma component and its property values.

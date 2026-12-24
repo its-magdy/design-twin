@@ -38,6 +38,18 @@ list of merged PRs.
 
 ### Fixed
 
+- `capture-page` no longer loses, doubles or moves content without saying so:
+  - A picture saved as a screenshot (an SVG, a canvas, a WebP or AVIF image) shows that element alone. Text over it is
+    captured once, as text, and what lies behind it is left out: the picture is transparent where it draws nothing.
+  - Content that does not show is left out: a collapsed box (`height: 0; overflow: hidden`), a closed `<details>`,
+    `content-visibility: hidden`.
+  - Text a button, a table cell or a grid centres stays where the page draws it, instead of moving to the top.
+  - Text directly in a shadow root, or slotted into one, is captured.
+  - The page is scrolled through once before it is read, so content it shows only when scrolled to is there. A page that
+    grows while it is scrolled, or is too long to finish, is noted in the report.
+  - List markers, a textarea's line breaks, every background image of an element and text cut off with an ellipsis are
+    kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
+  - The summary line says how much was skipped, dropped and approximated at each width.
 - The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
   - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
     one at the bottom.
