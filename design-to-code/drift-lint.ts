@@ -34,7 +34,7 @@ import { loadCatalogSet, unionCatalog, catalogSetLine, type CatalogSource } from
 import { runCli } from "./proc.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
-import { propsByBase, type PropsByBase } from "./map-props.ts";
+import { keysOfBase, propsByBase, sameKeysOfBase, type PropsByBase } from "./map-props.ts";
 
 /** A catalog read beside the named one (components.library.json, libraries/<dir>/components.json, a --catalog). */
 export interface ExtraCatalog { file: string; catalog: ComponentsCatalog }
@@ -93,10 +93,11 @@ function checkExtraFreshness(x: ExtraCatalog, push: Push, warnings: DriftFinding
 }
 
 // Index a props object by base name (Figma's "#id" suffix stripped), warning on — and recording —
-// any two distinct keys that collapse to the same base so callers skip order-dependent errors on it.
-function indexPropsByBase<T>(rawProps: Record<string, T> | undefined, subject: string, push: Push, warnings: DriftFinding[], mapKey: string): PropsByBase<T> {
+// any two distinct keys that collapse to the same base so callers skip order-dependent errors on it. A base
+// `byKey` holds is compared by the whole keys instead: nothing is skipped, so nothing is warned.
+function indexPropsByBase<T>(rawProps: Record<string, T> | undefined, subject: string, push: Push, warnings: DriftFinding[], mapKey: string, byKey: (base: string) => boolean): PropsByBase<T> {
   const idx = propsByBase(rawProps);
-  for (const c of idx.collisions) push(warnings, "ambiguous-prop", `${subject} has two props with base name '${c.base}' ('${c.first}', '${c.second}') — comparison skipped`, { mapKey, prop: c.base });
+  for (const c of idx.collisions) if (!byKey(c.base)) push(warnings, "ambiguous-prop", `${subject} has two props with base name '${c.base}' ('${c.first}', '${c.second}') — comparison skipped`, { mapKey, prop: c.base });
   return idx;
 }
 
@@ -168,16 +169,27 @@ function driftLint(map: CodeConnectMap | null | undefined, catalog: ComponentsCa
 
     // Prop comparison — strip Figma's #id suffix on both sides so the two conventions line up. If two
     // distinct keys collapse to the same base name, surface it (never silently shadow one away) and
-    // record the base so we DON'T emit an order-dependent kind/enum error on an ambiguous prop.
-    const { props: catProps, ambiguous: catAmbiguous } = indexPropsByBase<ComponentPropDef>(comp.props, `component '${comp.name}'`, push, warnings, mapKey);
-    const { props: mapProps, ambiguous: mapAmbiguous } = indexPropsByBase<PropMap>(e.props, `map entry '${mapKey}'`, push, warnings, mapKey);
+    // record the base so we DON'T emit an order-dependent kind/enum error on an ambiguous prop — unless the map
+    // and the component have the very same whole keys of that name: then each is compared with its own.
+    const wholeKeys = (base: string): boolean => sameKeysOfBase(e.props, comp.props, base);
+    const { props: catProps, ambiguous: catAmbiguous } = indexPropsByBase<ComponentPropDef>(comp.props, `component '${comp.name}'`, push, warnings, mapKey, wholeKeys);
+    const { props: mapProps, ambiguous: mapAmbiguous } = indexPropsByBase<PropMap>(e.props, `map entry '${mapKey}'`, push, warnings, mapKey, wholeKeys);
 
     for (const [pn, mp] of Object.entries(mapProps)) if (!(pn in catProps)) push(errors, "stale-prop", `'${mapKey}'.props.${mp.orig} does not exist on the Figma component`, { mapKey, prop: pn });
     for (const [pn, cp] of Object.entries(catProps)) if (!(pn in mapProps)) push(warnings, "uncovered-prop", `'${mapKey}': Figma prop '${cp.orig}' (${cp.value.type}) is not mapped`, { mapKey, prop: pn });
 
-    for (const [pn, mp] of Object.entries(mapProps)) {
-      const cp = catProps[pn]; if (!cp || catAmbiguous.has(pn) || mapAmbiguous.has(pn)) continue; // ambiguous base (either side) -> already warned, don't emit order-dependent errors
-      const prop = mp.value, def = cp.value;
+    const pairs: Array<{ pn: string; mp: { orig: string; value: PropMap }; def: ComponentPropDef }> = [];
+    for (const [base, mp] of Object.entries(mapProps)) {
+      const cp = catProps[base]; if (!cp) continue;
+      if (!catAmbiguous.has(base) && !mapAmbiguous.has(base)) { pairs.push({ pn: base, mp, def: cp.value }); continue; }
+      if (!wholeKeys(base)) continue; // ambiguous base (either side) -> already warned, don't emit order-dependent errors
+      for (const k of keysOfBase(e.props, base)) {
+        const value = e.props?.[k], def = comp.props?.[k];
+        if (value && def) pairs.push({ pn: k, mp: { orig: k, value }, def });
+      }
+    }
+    for (const { pn, mp, def } of pairs) {
+      const prop = mp.value;
       const kind = prop.kind, expected = TYPE_TO_KIND[def.type];
       if (expected && kind && kind !== expected) { push(errors, "kind-mismatch", `'${mapKey}'.props.${mp.orig}: map kind '${kind}' but Figma type is ${def.type} (expected '${expected}')`, { mapKey, prop: pn }); continue; }
       if (prop.kind === "enum") {

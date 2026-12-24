@@ -18,7 +18,7 @@ import {
 import { bag, isJsonObject } from "../design-to-code/types.ts";
 import { isComponentsCatalog, isTokensDoc } from "../design-to-code/doc-guards.ts";
 import { readJsonOrNull } from "../bridge/src/read-json.ts";
-import type { CodeConnectMap, ComponentPropDef, ComponentsCatalog, DesignSystemDoc, DriftFinding, TokensDoc } from "../design-to-code/types.ts";
+import type { CodeConnectMap, ComponentPropDef, ComponentsCatalog, DesignSystemDoc, DriftFinding, MapEntry, PropMap, TokensDoc } from "../design-to-code/types.ts";
 import type { GetComponentResult } from "../design-to-code/get-component.ts";
 import type { DtcgGroup } from "../design-to-code/tokens.ts";
 import { errCode, errMsg, firstLine } from "../bridge/src/errmsg.ts";
@@ -492,6 +492,25 @@ const collMap = codeMap({ K: { figma: { key: "K", name: "Btn" }, props: { Size: 
 const collA = catalog([{ key: "K", name: "B", type: "COMPONENT", props: { "Size": { type: "VARIANT", options: ["a"] }, "Size#2": { type: "BOOLEAN" } } }]);
 const collB = catalog([{ key: "K", name: "B", type: "COMPONENT", props: { "Size#2": { type: "BOOLEAN" }, "Size": { type: "VARIANT", options: ["a"] } } }]);
 check("[drift] colliding catalog base -> ambiguous warn, order-independent, no kind-mismatch", driftLint(collMap, collA).errors.every((e) => e.code !== "kind-mismatch") && driftLint(collMap, collB).errors.every((e) => e.code !== "kind-mismatch") && driftLint(collMap, collA).warnings.some((w) => w.code === "ambiguous-prop"));
+
+console.log("drift — two properties of one name:");
+{
+  type Props = NonNullable<ComponentsCatalog["components"][number]["props"]>;
+  const lint = (props: MapEntry["props"], def: Props) => {
+    const r = driftLint(codeMap({ K: { figma: { key: "K", name: "Btn" }, ...(props ? { props } : {}) } }), catalog([{ key: "K", name: "Btn", type: "COMPONENT_SET", props: def }]));
+    return [...r.errors, ...r.warnings].filter((f) => f.prop !== undefined).map((f) => `${f.code}:${String(f.prop)}`).join(" ");
+  };
+  const axis: PropMap = { kind: "enum", codeProp: "state", values: { On: "on" } }, text: PropMap = { kind: "string", codeProp: "caption" };
+  const figmaAxis: Props[string] = { key: "State", type: "VARIANT", options: ["On"] }, figmaText: Props[string] = { key: "State#4:0", type: "TEXT" };
+  const both: Props = { State: figmaAxis, "State#4:0": figmaText };
+  check("[same-name] both mapped by their whole keys: clean, in any order", lint({ State: axis, "State#4:0": text }, both) === "" && lint({ "State#4:0": text, State: axis }, both) === "");
+  check("[same-name] each is compared with its own: a wrong kind is reported on its key", lint({ State: axis, "State#4:0": { kind: "boolean", codeProp: "caption" } }, both) === "kind-mismatch:State#4:0" && lint({ State: text, "State#4:0": text }, both) === "kind-mismatch:State");
+  check("[same-name] …and so are the options", lint({ State: { kind: "enum", codeProp: "state", values: { Gone: "gone" } }, "State#4:0": text }, both) === "unknown-variant-value:State unmapped-variant-value:State");
+  check("[same-name] only one of the pair in the map: warned, not compared", lint({ State: text }, both) === "ambiguous-prop:State" && lint({ "State#4:0": axis }, both) === "ambiguous-prop:State");
+  check("[same-name] only one of the pair in Figma: warned, not compared", lint({ State: text, "State#4:0": text }, { State: figmaAxis }) === "ambiguous-prop:State");
+  check("[same-name] another key than the map's: warned on both sides, not compared", lint({ State: text, "State#9:9": text }, both) === "ambiguous-prop:State ambiguous-prop:State");
+  check("[same-name] no clash: an #id on one side still joins by the name", lint({ "State#1:0": axis }, { State: figmaAxis }) === "" && lint({ State: axis }, { "State#1:0": figmaText }) === "kind-mismatch:State");
+}
 
 console.log("validator — uncovered rules:");
 check("[map-valid] invalid status rejected", !ok({ version: 1, components: { K: { figma: { name: "B" }, code: { module: "m", export: "E" }, status: "bogus" } } }));

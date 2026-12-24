@@ -293,6 +293,11 @@ list of merged PRs.
   - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
     10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
+- A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
+  when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
+  compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
+  leave the property out. A text, boolean or swap the map lists under a whole key (`State#4:0`) is now always written
+  under that key, so it no longer lands on another property called `State`.
 
 ## [0.3.1] - 2026-12-22
 

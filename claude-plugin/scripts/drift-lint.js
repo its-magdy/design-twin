@@ -1227,6 +1227,11 @@ function propsByBase(raw) {
   }
   return { props, collisions, ambiguous: new Set(collisions.map((c) => c.base)) };
 }
+var keysOfBase = (raw, base) => Object.keys(raw || {}).filter((k) => propBase(k) === base).sort();
+function sameKeysOfBase(a, b, base) {
+  const ka = keysOfBase(a, base), kb = keysOfBase(b, base);
+  return ka.length > 1 && ka.length === kb.length && ka.every((k, i) => k === kb[i]);
+}
 
 // design-to-code/drift-lint.ts
 var DEFAULT_MAX_AGE_MS = STALE_MS;
@@ -1261,9 +1266,9 @@ function checkExtraFreshness(x, push, warnings, opts) {
   if (problem) push(warnings, "unknown-freshness", `${x.file} has ${problem === "missing" ? "no `exportedAt` timestamp" : `an unparseable \`exportedAt\` ('${exportedAt}')`} \u2014 map entries resolved in it may be stale.`, { ...ifDefined("exportedAt", exportedAt) });
   else if (typeof ageMs === "number" && ageMs > maxAgeMs) push(warnings, "stale-snapshot", `${x.file} was exported ${(ageMs / 36e5).toFixed(1)}h ago (max-age ${(maxAgeMs / 36e5).toFixed(1)}h) \u2014 map entries resolved in it are checked against that snapshot.`, { ...ifDefined("exportedAt", exportedAt), ageMs, maxAgeMs });
 }
-function indexPropsByBase(rawProps, subject, push, warnings, mapKey) {
+function indexPropsByBase(rawProps, subject, push, warnings, mapKey, byKey) {
   const idx = propsByBase(rawProps);
-  for (const c of idx.collisions) push(warnings, "ambiguous-prop", `${subject} has two props with base name '${c.base}' ('${c.first}', '${c.second}') \u2014 comparison skipped`, { mapKey, prop: c.base });
+  for (const c of idx.collisions) if (!byKey(c.base)) push(warnings, "ambiguous-prop", `${subject} has two props with base name '${c.base}' ('${c.first}', '${c.second}') \u2014 comparison skipped`, { mapKey, prop: c.base });
   return idx;
 }
 function driftLint(map, catalog, opts) {
@@ -1320,14 +1325,27 @@ function driftLint(map, catalog, opts) {
     if (f.name && comp.name && f.name !== comp.name) {
       push(warnings, "stale-name", `map entry '${mapKey}' remembers name '${f.name}' but component is now '${comp.name}' (rename \u2014 refresh advisory metadata)`, { mapKey, from: f.name, to: comp.name });
     }
-    const { props: catProps, ambiguous: catAmbiguous } = indexPropsByBase(comp.props, `component '${comp.name}'`, push, warnings, mapKey);
-    const { props: mapProps, ambiguous: mapAmbiguous } = indexPropsByBase(e.props, `map entry '${mapKey}'`, push, warnings, mapKey);
+    const wholeKeys = (base) => sameKeysOfBase(e.props, comp.props, base);
+    const { props: catProps, ambiguous: catAmbiguous } = indexPropsByBase(comp.props, `component '${comp.name}'`, push, warnings, mapKey, wholeKeys);
+    const { props: mapProps, ambiguous: mapAmbiguous } = indexPropsByBase(e.props, `map entry '${mapKey}'`, push, warnings, mapKey, wholeKeys);
     for (const [pn, mp] of Object.entries(mapProps)) if (!(pn in catProps)) push(errors, "stale-prop", `'${mapKey}'.props.${mp.orig} does not exist on the Figma component`, { mapKey, prop: pn });
     for (const [pn, cp] of Object.entries(catProps)) if (!(pn in mapProps)) push(warnings, "uncovered-prop", `'${mapKey}': Figma prop '${cp.orig}' (${cp.value.type}) is not mapped`, { mapKey, prop: pn });
-    for (const [pn, mp] of Object.entries(mapProps)) {
-      const cp = catProps[pn];
-      if (!cp || catAmbiguous.has(pn) || mapAmbiguous.has(pn)) continue;
-      const prop = mp.value, def = cp.value;
+    const pairs = [];
+    for (const [base, mp] of Object.entries(mapProps)) {
+      const cp = catProps[base];
+      if (!cp) continue;
+      if (!catAmbiguous.has(base) && !mapAmbiguous.has(base)) {
+        pairs.push({ pn: base, mp, def: cp.value });
+        continue;
+      }
+      if (!wholeKeys(base)) continue;
+      for (const k of keysOfBase(e.props, base)) {
+        const value = e.props?.[k], def = comp.props?.[k];
+        if (value && def) pairs.push({ pn: k, mp: { orig: k, value }, def });
+      }
+    }
+    for (const { pn, mp, def } of pairs) {
+      const prop = mp.value;
       const kind = prop.kind, expected = TYPE_TO_KIND[def.type];
       if (expected && kind && kind !== expected) {
         push(errors, "kind-mismatch", `'${mapKey}'.props.${mp.orig}: map kind '${kind}' but Figma type is ${def.type} (expected '${expected}')`, { mapKey, prop: pn });
