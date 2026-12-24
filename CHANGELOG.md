@@ -11,6 +11,15 @@ list of merged PRs.
 
 ### Security
 
+- The Figma plugin and the bridge now prove to each other that they hold the bridge token before anything else is said.
+  The plugin never sends the token, and it runs no command and sends nothing about your file until the bridge has
+  proved itself. **Update `dtwin` and the plugin together**, then restart dtwin (`dtwin --stop`, and Claude Code): the
+  new plugin does not connect to an older dtwin and says "update dtwin". The new dtwin still accepts plugins up to 0.3.1
+  until 0.5.0.
+- The bridge takes its port on `[::1]` as well as `127.0.0.1`, and reports the port as in use when another program has
+  either.
+- Connections that never finish the handshake can no longer keep the plugin from connecting: a new one replaces the
+  oldest one waiting.
 - Every agent write that changes a main component, or a layer inside one or inside a component set, now waits for your
   Apply, even with "Review each change first" clear, whichever operation makes the change. The card names the component
   and how many layers follow, and a dry run reports the same. "Allow edits" is still required for any write. Update the
@@ -21,6 +30,11 @@ list of merged PRs.
   `forget`, an MCP server's tool calls say to run `dtwin token rotate`; it never goes back to the deleted token or makes
   a new one by itself. A token set with `FIGMA_BRIDGE_TOKEN` or a token file works as before.
 - A first run that finds a token another process has saved in the meantime uses it, instead of replacing it.
+
+### Changed
+
+- The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
+  old, and another program on dtwin's port. It goes on trying the other ports meanwhile.
 
 ### Fixed
 
