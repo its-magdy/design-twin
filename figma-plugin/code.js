@@ -16550,6 +16550,7 @@
       if (n && base2.indexOf(n) >= 0) fresh.push(n);
     }
     const want = base2.filter((c) => fresh.indexOf(c) < 0);
+    const places = placeOf(o, want, built, replaced);
     let next = want.length;
     for (let k = o.order.length - 1; k >= 0; k--) {
       const e = o.order[k];
@@ -16566,12 +16567,60 @@
         const p = o.order[j];
         if (p && "ref" in p) after = want.indexOf(p.ref);
       }
-      const old = replaced[e.build];
+      const old = places.get(n);
       const was = old ? want.indexOf(old) : -1;
       if (was > after && was < next) next = was;
       want.splice(next, 0, n);
     }
     return { want, moves: /* @__PURE__ */ new Set([...moved, ...fresh]) };
+  }
+  function placeOf(o, want, built, replaced) {
+    const out = /* @__PURE__ */ new Map();
+    const olds = /* @__PURE__ */ new Set();
+    for (const e of o.order) {
+      const old = "build" in e ? replaced[e.build] : null;
+      if (old) olds.add(old);
+    }
+    if (!olds.size) return out;
+    let from = -1;
+    let run2 = [];
+    const close = (to) => {
+      const free = want.slice(from + 1, to).filter((c) => olds.has(c));
+      const own4 = run2.filter((r) => free.indexOf(r.old) >= 0);
+      const places = free.filter((c) => own4.some((r) => r.old === c));
+      own4.forEach((r, i) => {
+        out.set(r.n, places[i]);
+      });
+      let last3 = -1;
+      run2.forEach((r, i) => {
+        const mine = out.get(r.n);
+        if (mine) {
+          last3 = free.indexOf(mine);
+          return;
+        }
+        const after = run2.slice(i + 1).map((x) => out.get(x.n)).filter((x) => !!x)[0];
+        const c = free[last3 + 1];
+        if (c && c !== after) {
+          out.set(r.n, c);
+          last3++;
+        }
+      });
+      run2 = [];
+    };
+    for (const e of o.order) {
+      if ("ref" in e) {
+        const at3 = want.indexOf(e.ref);
+        if (at3 >= 0) {
+          close(at3);
+          from = at3;
+        }
+        continue;
+      }
+      const n = built[e.build], old = replaced[e.build];
+      if (n && old) run2.push({ n, old });
+    }
+    close(want.length);
+    return out;
   }
   function updatedNodes(plan, defs) {
     const out = /* @__PURE__ */ new Set();

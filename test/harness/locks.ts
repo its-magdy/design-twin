@@ -377,7 +377,7 @@ export const cases: Case[] = [{
     const A: Kid = { name: "A", handle: "a" }, B: Kid = { name: "B", handle: "b" }, C: Kid = { name: "C", handle: "c" }, N: Kid = { name: "N", handle: "n" };
     const asText = (k: Kid): Kid => ({ ...k, text: "new" });
     const tree = (children: Kid[]): WriteOp => ({ op: "createTree", tree: { key: "home", name: "Home", children } });
-    for (const [what, children, after, note] of [
+    for (const [what, children, after, note, first] of [
       ["one before it built anew", [asText(A), B, C], "A,B,Note,C", 2],
       ["the first and the last built anew", [asText(A), B, asText(C)], "A,B,C", null],
       ["one added first", [N, A, B, C], "N,A,B,C", null],
@@ -385,10 +385,13 @@ export const cases: Case[] = [{
       ["one added right after it", [A, B, N, C], "A,B,Note,N,C", 2],
       ["one built anew and put after it", [B, asText(A), C], "B,A,C", null],
       ["one before it dropped, one added last", [B, C, N], "B,C,N", null],
+      ["both beside the designer's own built anew and swapped", [B, asText(C), asText(A)], "B,C,Note,A", 2, [B, A, C]],
+      ["two built anew, and swapped around it", [asText(C), asText(A), B], "C,Note,A,B", 1, [A, C, B]],
+      ["two built anew, and swapped around it and a kept one", [asText(C), B, asText(A)], "C,Note,B,A", 1],
       ["one added before the designer's own layer", [N, A, B, C], "N,A,Note,B,C", 1],
-    ] as Array<[string, Kid[], string, number | null]>) {
+    ] as Array<[string, Kid[], string, number | null, Kid[]?]>) {
       const w = await world();
-      const root = builtRoot(w, await write(w, [tree([A, B, C])]));
+      const root = builtRoot(w, await write(w, [tree(first ?? [A, B, C])]));
       const b = byName(root, "B") as FakeNode;
       b.locked = true;
       const insert = root.insertChild as (i: number, n: FakeNode) => void;

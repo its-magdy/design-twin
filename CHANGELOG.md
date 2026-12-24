@@ -57,6 +57,7 @@ list of merged PRs.
   - Nothing new is put into a locked layer or section, and sending a screen or component again no longer adds, reorders or
     removes layers inside one.
   - Sending a screen again with a layer added or rebuilt moves none of the layers around it, locked or not.
+    Two layers rebuilt and swapped take each other's places, so your own layer between them stays between them.
   - A change by rule (`patchWhere`) skips locked layers and says how many and which.
   - The card of a main component change says how many of the instances that follow are locked.
   - A layer you lock while the card is up, or while the write runs, is not changed unseen.

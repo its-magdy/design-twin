@@ -386,13 +386,14 @@ function keptOrder(o: ChildOrder<SceneNode>): { base: SceneNode[]; moved: SceneN
 }
 /** The kept children that change place among a frame's spec children. */
 export const movedIn = (o: ChildOrder<SceneNode>): SceneNode[] => keptOrder(o).moved;
-/** keptOrder with the nodes the update built (each in the frame already) in their places: one built anew beside the node
- *  it replaces, while that is in the new order; else right before the next spec child, or last. */
+/** keptOrder with the nodes the update built (each in the frame already) in their places: one built anew where a node
+ *  the update replaces is (placeOf), else right before the next spec child, or last. */
 function orderWith(o: ChildOrder<SceneNode>, built: readonly SceneNode[], replaced: ReadonlyArray<SceneNode | null>): { want: SceneNode[]; moves: Set<SceneNode> } {
   const { base, moved } = keptOrder(o);
   const fresh: SceneNode[] = [];
   for (const e of o.order) { const n = "build" in e ? built[e.build] : undefined; if (n && base.indexOf(n) >= 0) fresh.push(n); }
   const want = base.filter((c) => fresh.indexOf(c) < 0);
+  const places = placeOf(o, want, built, replaced);
   let next = want.length; // where the spec child after this one is
   for (let k = o.order.length - 1; k >= 0; k--) {
     const e = o.order[k];
@@ -402,12 +403,46 @@ function orderWith(o: ChildOrder<SceneNode>, built: readonly SceneNode[], replac
     if (!n || fresh.indexOf(n) < 0) continue;
     let after = -1; // the kept child before it
     for (let j = k - 1; j >= 0 && after < 0; j--) { const p = o.order[j]; if (p && "ref" in p) after = want.indexOf(p.ref); }
-    const old = replaced[e.build];
+    const old = places.get(n);
     const was = old ? want.indexOf(old) : -1;
     if (was > after && was < next) next = was;
     want.splice(next, 0, n);
   }
   return { want, moves: new Set([...moved, ...fresh]) };
+}
+/** For each node built anew, the replaced node whose place in `want` it takes. Between two kept children the replaced
+ *  nodes' places are shared out in spec order, as the kept children's are (keptOrder), so two that swap leave a layer
+ *  of the designer's between them where it was. A node whose own old one is there comes before one from elsewhere, which
+ *  gets a place left over between its neighbours, if there is one. */
+function placeOf(o: ChildOrder<SceneNode>, want: readonly SceneNode[], built: readonly SceneNode[], replaced: ReadonlyArray<SceneNode | null>): Map<SceneNode, SceneNode> {
+  const out = new Map<SceneNode, SceneNode>();
+  const olds = new Set<SceneNode>();
+  for (const e of o.order) { const old = "build" in e ? replaced[e.build] : null; if (old) olds.add(old); }
+  if (!olds.size) return out;
+  let from = -1; // the kept child before the run
+  let run: Array<{ n: SceneNode; old: SceneNode }> = [];
+  const close = (to: number): void => {
+    const free = want.slice(from + 1, to).filter((c) => olds.has(c));
+    const own = run.filter((r) => free.indexOf(r.old) >= 0);
+    const places = free.filter((c) => own.some((r) => r.old === c));
+    own.forEach((r, i) => { out.set(r.n, places[i] as SceneNode); });
+    let last = -1; // the place in `free` the run has reached
+    run.forEach((r, i) => {
+      const mine = out.get(r.n);
+      if (mine) { last = free.indexOf(mine); return; }
+      const after = run.slice(i + 1).map((x) => out.get(x.n)).filter((x): x is SceneNode => !!x)[0];
+      const c = free[last + 1];
+      if (c && c !== after) { out.set(r.n, c); last++; }
+    });
+    run = [];
+  };
+  for (const e of o.order) {
+    if ("ref" in e) { const at = want.indexOf(e.ref); if (at >= 0) { close(at); from = at; } continue; }
+    const n = built[e.build], old = replaced[e.build];
+    if (n && old) run.push({ n, old });
+  }
+  close(want.length);
+  return out;
 }
 /** The nodes of the file whose own values a planned update sets, each once: the kept ones whose fields change or that
  *  change place, and in a component the ones it wires and the component itself when its definitions change. */
