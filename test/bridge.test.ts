@@ -398,7 +398,15 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
     "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [arrow, check] }),
   });
   ok("[seed-batch] an entry the map already has for another node keeps that node, and the run says so",
-    taken.map.CheckIcon?.nodeId === "9:8" && taken.map.CheckIcon.import === "@/ui" && taken.warnings.length === 1 && /1 mapping\(s\) left out, .*CheckIcon \(1:2, /.test(taken.warnings[0] ?? ""));
+    taken.map.CheckIcon?.nodeId === "9:8" && taken.map.CheckIcon.import === "@/ui" && taken.map.CheckIcon.source === undefined && taken.map.ArrowIcon?.source === arrow.source && taken.warnings.length === 1 && /1 mapping\(s\) left out, .*CheckIcon \(1:2, /.test(taken.warnings[0] ?? ""));
+
+  const allTaken = batchSeed("batch-all-taken", {
+    "design/components.json": json({ CheckIcon: { nodeId: "9:8" } }),
+    "i.figma.batch.ts": batchTemplate,
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [check] }),
+  });
+  ok("[seed-batch] when every mapping is left out so, the run does not claim it found no Code Connect",
+    allTaken.warnings.length === 1 && !allTaken.stderr.includes("no Code Connect mappings found") && JSON.stringify(allTaken.map) === '{"CheckIcon":{"nodeId":"9:8"}}');
 
   const broken = batchSeed("batch-broken", {
     "card.figma.ts": tpl("Card", "9-9", "Card.tsx"),
@@ -449,12 +457,13 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
     "no-node.figma.ts": "// url=https://www.figma.com/design/ABC/File\n// component=Chip\nimport figma from 'figma'\n",
     "split.tsx": `${imp}figma.connect\n  (Tag, TAG_URL, {})\n`,
     "tag.figma.tsx": `import figma, {\n  html,\n} from "@figma/code-connect/react"\nconst codeProperties = 1; figma.connect(Tag, TAG_URL)\n`,
+    "Named.swift": "struct TagFigmaConnect: FigmaConnect {\n  let figmaNodeUrl = tagUrl\n}\n",
     "Tag.swift": "import Figma\nstruct Tag_doc: FigmaConnect {\n  let component = Tag.self\n  let figmaNodeUrl = tagUrl\n}\n",
     "Tag.figma.kt": "import com.figma.code.connect.FigmaConnect\n@FigmaConnect(url = TAG_URL)\nclass TagDoc\n",
   });
   ok("[seed-warn] each Code Connect file nothing was read from is named, and the readable one is not",
     unread.map.Button?.nodeId === "1:2" && unread.warnings.length === 1
-    && /warning: 6 Code Connect file\(s\) not understood/.test(unread.warnings[0] ?? "") && ["variable.tsx", "split.tsx", "tag.figma.tsx", "no-node.figma.ts", "Tag.swift", "Tag.figma.kt"].every((f) => unread.warnings[0]?.includes(f))
+    && /warning: 7 Code Connect file\(s\) not understood/.test(unread.warnings[0] ?? "") && ["variable.tsx", "split.tsx", "tag.figma.tsx", "Named.swift", "no-node.figma.ts", "Tag.swift", "Tag.figma.kt"].every((f) => unread.warnings[0]?.includes(f))
     && !unread.warnings[0]?.includes("ok.figma.tsx"));
 
   const quiet = batchSeed("not-code-connect", {
@@ -477,6 +486,8 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
     "multiline.ts": `export const doc = \`\n${imp}figma.connect(Tag, TAG_URL)\n\`\n`,
     "Doc.swift": 'let help = "Usage: FigmaConnect"\n// struct Tag: FigmaConnect {\n',
     "Doc.kt": "// @FigmaConnect(url = TAG_URL)\n",
+    "Long.swift": 'let help = """\nstruct TagDoc: FigmaConnect {\n"""\n',
+    "Long.kt": 'val help = """\n@FigmaConnect(url = TAG_URL)\n"""\n/*\n@FigmaConnect(url = TAG_URL)\n*/\n',
   });
   ok("[seed-warn] text, comments and Figma Make's property files raise no warning", !mentions.warnings.length && Object.keys(mentions.map).join() === "Button");
 

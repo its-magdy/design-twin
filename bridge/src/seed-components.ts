@@ -55,19 +55,23 @@ const FIGMA_IMPORT_RE = /^[ \t]*(?:import\b[^"'\n]*|\}[ \t]*from[ \t]*|(?:const|
 const KOTLIN_RE = /^[ \t]*@FigmaConnect[ \t]*\(/m;
 const SWIFT_TYPE_RE = /^[ \t]*(?:(?:public|internal|private|fileprivate|final)[ \t]+)*(?:struct|class|enum|extension)[ \t]+\w/;
 
-/** `struct X: FigmaConnect` on one line. */
+/** The same for Swift and Kotlin, whose long strings are in triple quotes. */
+const NOT_NATIVE_CODE_RE = /"""[\s\S]*?(?:"""|$)|\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g;
+
+/** `struct X: FigmaConnect` on one line; the wrapper's own name may hold the word too (`struct TagFigmaConnect: …`). */
 function isSwiftConnect(line: string): boolean {
-  const at = line.indexOf("FigmaConnect");
-  if (at < 0) return false;
-  const head = line.slice(0, at), colon = head.indexOf(":");
-  return colon > 0 && !head.includes("{") && SWIFT_TYPE_RE.test(head.slice(0, colon));
+  const colon = line.indexOf(":");
+  return colon > 0 && SWIFT_TYPE_RE.test(line.slice(0, colon)) && /\bFigmaConnect\b/.test(line.slice(colon + 1).split("{", 1)[0] ?? "");
 }
 
 /** True when a file no mapping came out of is Code Connect all the same, so the run has to say it was not understood.
  *  Stricter than the gate in run(): code that only mentions Code Connect or links to a Figma layer is no such file. */
 function isCodeConnect(name: string, text: string): boolean {
-  if (/\.kts?$/.test(name)) return KOTLIN_RE.test(text);
-  if (name.endsWith(".swift")) return text.includes("FigmaConnect") && text.split("\n").some(isSwiftConnect);
+  if (/\.(?:swift|kts?)$/.test(name)) {
+    if (!text.includes("FigmaConnect")) return false;
+    const native = text.replace(NOT_NATIVE_CODE_RE, "");
+    return name.endsWith(".swift") ? native.split("\n").some(isSwiftConnect) : KOTLIN_RE.test(native);
+  }
   // a template is known by its name (a batch template has another one: readBatchFile reads it), a call by itself
   const template = /\.figma(?:\.template)?\.[tj]sx?$/.test(name);
   if (!template && !text.includes("figma.connect")) return false;
@@ -251,7 +255,12 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
       if (!name) { unnamed.push(`${rel} (${nodeId ?? mp.url})`); continue; }
       if (!nodeId) badId.push(`${rel} (${name})`);
       else if (!nodeOf.has(name)) nodeOf.set(name, nodeId);
-      else if (nodeOf.get(name) !== nodeId) collided.push(`${name} (${nodeId}, in ${rel})`);
+      else if (nodeOf.get(name) !== nodeId) {
+        collided.push(`${name} (${nodeId}, in ${rel})`);
+        // it is another component's: nothing of it may fill that one's row. (The older forms always filled a missing
+        // `source` this way, and their output stays as it was.)
+        if (BATCH_EXT.test(f)) continue;
+      }
       found.push({ name, identifier: mp.identifier, nodeId, source: mp.source || rel });
     }
   }
@@ -270,7 +279,7 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   }
   for (const w of warnings) console.error(`[seed-components] warning: ${w}`);
 
-  if (!found.length) {
+  if (!found.length && !collided.length) {
     console.error("[seed-components] no Code Connect mappings found under " + path.resolve(codeRoot) + ".");
     console.error("[seed-components] (looked for `// url=`+`// component=` templates, `figma.connect(...)`, `@FigmaConnect`, and `.figma.batch.json` files.)");
     exitCli(0);
