@@ -264,6 +264,7 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   expectPosition(x, ctx.frame);
   expectOpacity(x);
   expectDrawnState(x, ctx.inheritedState);
+  expectUncompared(x);
 
   // The token NAME, carried through for the report. A mismatch whose spec value is bound to a token is
   // a token bug, not a number bug, and that distinction is what tells a reader where to look.
@@ -533,6 +534,44 @@ function expectOpacity({ n, spec }: NodeSpecCtx): void {
   else if (spec.text !== undefined || spec.placeholderText !== undefined || spec.color !== undefined || spec.backgroundColor !== undefined || spec.fill !== undefined || spec.borderColor !== undefined || spec.decorated)
     spec.opacity = 1;
 }
+/** what the design draws and no check looks at — effects, any paint but a layer's first solid, a dashed stroke, italics, a
+ *  text decoration — listed, so a build without it never reads as checked. An exported asset's file already holds its own.
+ *  (Field names share no first word with a compared field: a delta on that one is never read as excluded — excludedNow.) */
+function expectUncompared({ n, skip, paints }: NodeSpecCtx): void {
+  if (n.asset) return;
+  const byEye = (what: string): string => `${what} not compared — check it by eye against the design`;
+  for (const e of Array.isArray(n.effects) ? n.effects : []) {
+    if (!e || !e.type) continue;
+    const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
+    skip(e.type.replace(/_/g, " "), shadow ? `${e.offset?.x ?? 0} ${e.offset?.y ?? 0} ${e.radius ?? 0} ${e.spread ?? 0} ${e.color ?? ""}`.trim() : "radius" in e && num(e.radius) ? e.radius : null,
+      byEye(shadow ? "a shadow (box-shadow, text-shadow, filter) is" : "this effect is"));
+  }
+  const listPaint = (p: Paint, on: string, stacked: boolean): void => {
+    if (p.type === "gradient") skip(`gradient ${on}`, (p.stops ?? []).map((s) => s.color).join(" → ") || null, byEye(`a gradient (a build may draw it as one flat colour) is`));
+    else if (p.type !== "solid") skip(`${p.type} ${on}`, null, byEye(`a ${p.type} ${on} is`));
+    else if (stacked) skip(`stacked ${on}`, p.color, byEye(`a solid on top of another ${on} is`));
+  };
+  const shown = paints.filter((p) => p && p.visible !== false);
+  const first = shown.findIndex((p) => p.type === "solid");
+  shown.forEach((p, i) => { listPaint(p, "fill", i !== first); });
+  const st = n.strokes;
+  if (st && typeof st === "object") {
+    for (const p of Array.isArray(st.paints) ? st.paints : []) if (p && p.visible !== false) listPaint(p, "stroke", true);
+    if (Array.isArray(st.colors)) for (const c of st.colors.slice(1)) skip("stacked stroke", c, byEye("a solid on top of another stroke is"));
+    if (Array.isArray(st.dash) && st.dash.some((d) => d > 0)) skip("dashed stroke", st.dash, byEye("a dash pattern (a build may draw a solid border) is"));
+  }
+  if (n.type !== "TEXT") return;
+  // a mixed text's gradients, images and stacks are on its runs: each kind once, with every run's value
+  const onRuns = new Set<string>();
+  for (const r of Array.isArray(n.runs) ? n.runs : []) for (const [i, p] of (r && Array.isArray(r.fills) ? r.fills : []).filter((f) => f && f.visible !== false).entries()) {
+    const key = JSON.stringify(p);
+    if (!onRuns.has(key) && !paints.some((q) => JSON.stringify(q) === key)) { onRuns.add(key); listPaint(p, "fill", i > 0); }
+  }
+  // the node's font is its first run's: a run in the middle may carry the slant or the line on its own
+  const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
+  if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
+  for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));
+}
 /** the interaction state the node is drawn in — its own, else the one it inherits from an ancestor */
 function expectDrawnState({ n, spec }: NodeSpecCtx, inheritedState: InheritedState | undefined): void {
   const own = drawnStateOf(n);
@@ -712,6 +751,10 @@ export function buildExpectation(docs: ExpectInput[], opts?: ExpectOptions | nul
   return { ...expectationOf(bx, docs, plan, referenceImage), ...ifDefined("assetIds", assetIds) };
 }
 
+/** Did the designer tilt this asset — by anything but quarter turns and flips? Only then can another file turned by a few
+ *  degrees be the same picture. */
+const tilted = ({ sourceTransform: t }: IrNode): boolean => !!t && (!!t.skew || !!t.transform3d || Math.abs((t.rotation ?? 0) - Math.round((t.rotation ?? 0) / 90) * 90) > 0.01);
+
 /** The export's assets as the expectation sees them: an asset node's accepted identities — its file, and an image fill's
  *  source file, from the manifest and read off the files themselves — and every exported file by identity, so --compare
  *  can tell a swapped asset from an unknown one. null without a manifest. */
@@ -732,7 +775,7 @@ function assetIdentities(opts: ExpectOptions | null | undefined): ExpectBuild["a
       // the same drawing, re-exported with Figma's noise, is the same asset: bridge dedup keeps such twins as separate files
       const drawings = files.flatMap((f) => { const d = read(f).drawing; return d === null ? [] : [d]; });
       const twins = [...listed, ...assets.others].filter((p) => { const d = read(p).drawing; return d !== null && drawings.some((w) => sameSvg(w, d)); });
-      return { files, ids: [...new Set([...files, ...twins].map((f) => idOf(f) ?? ""))] };
+      return { files, ids: [...new Set([...files, ...twins].map((f) => idOf(f) ?? ""))], ...(tilted(n) ? { turned: true as const } : {}) };
     },
     known: () => {
       const known: Record<string, string> = {};
@@ -811,7 +854,7 @@ function rootReference(doc: ExpectInput["doc"], root: IrNode): string | undefine
 /** one root's walk: its frame, the drawn states and visible ancestors handed down, and the fixed children */
 interface RootWalk {
   frame: Partial<VerifyFrame>; frameId: string | undefined; sourceFile: string | undefined;
-  stateOf: WeakMap<IrNode, InheritedState>; chainOf: WeakMap<IrNode, string[]>; fixedNodes: WeakSet<IrNode>;
+  stateOf: WeakMap<IrNode, InheritedState>; chainOf: WeakMap<IrNode, string[]>; fixedNodes: WeakSet<IrNode>; unseenNodes: WeakSet<IrNode>;
 }
 /** one screen root: indexed by its file, its frame recorded, and every node under it walked (hiddenNode / visibleNode) */
 function readRoot(bx: ExpectBuild, root: IrNode, exp: ScreenExport | null, sourceFile: string | undefined, fileIds: Set<string>, reference: string | undefined): void {
@@ -834,7 +877,7 @@ function readRoot(bx: ExpectBuild, root: IrNode, exp: ScreenExport | null, sourc
     chainOf: new WeakMap<IrNode, string[]>(),
     // a frame's fixed children (pinned while scrolling) and everything inside them. Figma keeps them "on
     // top of scrolling children" (plugin typings, numberOfFixedChildren) — the LAST N of children[], which is bottom-to-top.
-    fixedNodes: new WeakSet<IrNode>(),
+    fixedNodes: new WeakSet<IrNode>(), unseenNodes: new WeakSet<IrNode>(),
   };
   bx.roots.push(root);
   walkWithHidden(root, (n, c) => {
@@ -857,7 +900,7 @@ function hiddenNode(bx: ExpectBuild, n: IrNode, c: WalkContext): void {
 /** a visible node: its spec row (when it carries a checkable value), the values excluded by method, its instance row
  *  and its designed interactions */
 function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): void {
-  const { stateOf, chainOf, fixedNodes } = w;
+  const { stateOf, chainOf, fixedNodes, unseenNodes } = w;
   const inherited = c.parent ? stateOf.get(c.parent) : undefined;
   // Every ancestor of a visible node is visible (hidden is inherited), so this is the visible chain,
   // nearest first. The probe scopes a text match to a tagged ancestor with it; compare ignores it.
@@ -885,6 +928,9 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   const sibs = par && Array.isArray(par.children) ? par.children : [];
   const nFixed = par && typeof par.fixedChildren === "number" ? par.fixedChildren : 0;
   if (par && (fixedNodes.has(par) || (nFixed > 0 && sibs.indexOf(n) >= sibs.length - nFixed))) { fixedNodes.add(n); spec.fixed = true; }
+  // a layer the design itself does not show (opacity 0, or inside a clipping box of no size): the build need not either
+  if ((c.parent && unseenNodes.has(c.parent)) || n.opacity === 0) { unseenNodes.add(n); spec.unseen = true; }
+  else if (n.clip === true && n.box && (n.box.w < 1 || n.box.h < 1)) unseenNodes.add(n);
   if (spec.drawnState) stateOf.set(n, inherited || { state: spec.drawnState, why: spec.drawnStateWhy || "", from: n.name || n.id, fromId: n.id });
   // an image layer states no colour, so its file alone earns it a row — a row with nothing else, unmatched, is not "not measured"
   const worth = checkable(spec), identity = bx.assets?.of(n);
