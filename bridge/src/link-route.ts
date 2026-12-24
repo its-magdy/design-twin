@@ -13,19 +13,20 @@
 //   - else (no name in the link, or a branch link: whose name it carries is not documented) it is read as before.
 // A bare id carries no file, and gets the route unchanged.
 import type { ClientRow } from "./server-core.ts";
-import type { Route } from "./route.ts";
+import type { Route, Sent } from "./route.ts";
 import { linkFile } from "./node-id.ts";
 import { matchTarget } from "./presence.ts";
 import { runPlugin } from "./hints.ts";
 
-const letters = (s: string): string => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-const ascii = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const words = (s: string, apart: RegExp): string => s.normalize("NFKC").toLowerCase().split(apart).filter((w) => w !== "").join("-");
+const letters = (s: string): string => words(s, /[^\p{L}\p{N}]+/u);
+const ascii = (s: string): string => words(s, /[^a-z0-9]+/);
 
-/** Whether a link's file name can be this file's. The link spells everything but letters and digits as "-", so only those
- *  are compared; a link that lost the non-Latin ones, or the end of a long name, still counts. */
+/** Whether a link's file name is this file's. The link spells what is not a letter or digit as "-", so the words are
+ *  compared, in order; a link that kept only the Latin letters still counts. */
 export function sameFileName(inLink: string, file: string): boolean {
-  const a = letters(inLink), b = letters(file);
-  return a === b || (a !== "" && a === ascii(file)) || (a.length >= 20 && b.startsWith(a));
+  const a = letters(inLink);
+  return a === letters(file) || (a !== "" && a === ascii(file));
 }
 
 /** `route`, with every request bound to the file `link` points at; `route` itself when `link` names no file. */
@@ -55,7 +56,7 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
   return {
     ...route,
     async request(cmd, args, o = {}) {
-      const to = async (target: string) => {
+      const to = async (target: string, retry = true): Promise<Sent<typeof cmd>> => {
         let sent;
         try {
           sent = await route.request(cmd, args, { ...o, target });
@@ -63,6 +64,9 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
           if (o.signal?.aborted) throw e;
           const now = await route.listClients();
           if (now.length && now.every(other)) throw wrongFile(now);
+          // Its window redialled in between: the same file, on a new connection.
+          const again = retry ? pick(now) : null;
+          if (again !== null && again !== target) return to(again, false);
           throw e;
         }
         // A target also matches part of a file NAME, and a name can hold a key.
@@ -82,7 +86,13 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
       if (hit !== null) return to(hit);
       if (rows.length && rows.every(other)) {
         // Asked for by key, the route waits for a window that is a redial behind. Without keys there is nothing to wait on.
-        if (rows.every((c) => !c.fileKey)) throw wrongFile(rows);
+        if (rows.every((c) => !c.fileKey)) {
+          const [only, ...more] = rows;
+          // A connection keeps the name the file had when it opened: ask the plugin what it is called now.
+          const now = only && !more.length ? (await route.request("whoami", {}, { target: only.connId, signal: o.signal })).reply.file : null;
+          if (!only || !now || name === null || !sameFileName(name, now)) throw wrongFile(rows);
+          return route.request(cmd, args, { ...o, target: only.connId });
+        }
         return to(key);
       }
       let sent;

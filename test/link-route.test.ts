@@ -28,21 +28,25 @@ console.log("\nlinkFile — the file a link points at:");
 
 /** A route over `rows` that answers as server-core would: the target's client, or the refusal. `later` connects when a request is sent. */
 function fake(rows: ClientRow[], ...later: ClientRow[][]) {
-  const connects: Array<string | null | undefined> = [];
+  const connects: Array<string | null | undefined> = [], asked: string[] = [];
   const targets: Array<string | null | undefined> = [];
+  /** `now`: what whoami says the file is called; `redial`: the connection that replaces every other when a request is sent. */
+  const world: { now?: string; redial?: ClientRow } = {};
   const base: Route = {
     connect: async (target) => { connects.push(target); return { waitedMs: 0 }; },
     listClients: async () => [...rows],
     connectionInfo: async () => { throw new Error("not used"); },
-    request: (async (_cmd: string, _args: unknown, o: RouteRequest = {}) => {
+    request: (async (cmd: string, _args: unknown, o: RouteRequest = {}) => {
       targets.push(o.target);
+      asked.push(cmd);
       rows.push(...(later.shift() ?? []));
+      if (world.redial) { rows.splice(0, rows.length, world.redial); delete world.redial; }
       const hit = matchTarget(rows, o.target);
       if (hit.length !== 1) throw new Error(hit.length ? "say which one" : "no connected Figma file matches");
-      return { reply: { ok: true }, client: hit[0] ?? null };
+      return { reply: { ok: true, file: cmd === "whoami" ? world.now ?? hit[0]?.file : undefined }, client: hit[0] ?? null };
     }) as Route["request"],
   };
-  return { base, targets, connects };
+  return Object.assign(world, { base, targets, connects, asked });
 }
 async function ask(f: ReturnType<typeof fake>, link: string | null, target?: string): Promise<string> {
   try { return (await routeForLink(f.base, link).request("ping", {}, { target })).client?.file ?? "?"; } catch (e) { return e instanceof Error ? e.message : String(e); }
@@ -76,14 +80,20 @@ console.log("\nrouteForLink — no file reports its key (an ordinary import of t
   check("of several, the one of that name is picked without --client", await ask(fake([old, plainApp]), LINK) === "App");
   const wrong = fake([old]);
   const said = await ask(wrong, LINK);
-  check("only another file is connected: refused before anything is sent, naming both and the bare id", said.includes('"App" (AAA111)') && said.includes('"Old"') && /pass the bare id/.test(said) && wrong.targets.length === 0);
+  check("only another file is connected: refused with nothing read, naming both and the bare id", said.includes('"App" (AAA111)') && said.includes('"Old"') && /pass the bare id/.test(said) && wrong.asked.join() === "whoami");
   check("…also when it connects only after the look", (await ask(fake([], [old]), LINK)).includes('"Old"'));
   check("a renamed file: --client says it is the one", await ask(fake([old]), LINK, "Old") === "Old");
   check("a name the link kept no letter of decides nothing", await ask(fake([old]), "https://www.figma.com/design/AAA111/----?node-id=1-2") === "Old");
+  const renamed = fake([old]);
+  renamed.now = "App";
+  check("the file was renamed after it connected: its new link is read", await ask(renamed, LINK) === "Old" && renamed.targets.join() === "c3,c3");
+  const moved = fake([plainApp]);
+  moved.redial = clientRow({ connId: "c9", file: "App", fileKey: null });
+  check("its window redials between the look and the request: read on the new connection", await ask(moved, LINK) === "App" && moved.targets.join() === "c6,c9");
   check("two files of that name: asked which", await ask(fake([plainApp, clientRow({ connId: "c7", file: "App", fileKey: null })]), LINK) === "say which one");
-  const same: Array<[string, string]> = [["My-App--v2-", "My App (v2)"], ["my-app", "My App"], ["Caf%C3%A9-Menu", "Café Menu"], ["Menu", "Menu ✨"], ["App-", "App تطبيق"], ["A-very-long-file-name-that-was", "A very long file name that was cut"]];
+  const same: Array<[string, string]> = [["My-App--v2-", "My App (v2)"], ["my-app", "My App"], ["Caf%C3%A9-Menu", "Café Menu"], ["Menu", "Menu ✨"], ["App-", "App تطبيق"], ["Bob-s-file", "Bob's file"]];
   check("the link's spelling of a name is that name", same.every(([slug, file]) => sameFileName(linkFile(`https://www.figma.com/design/AAA111/${slug}?node-id=1-2`)?.name ?? "", file)));
-  check("a copy, a prefix and another name are not", ![["App", "App (Copy)"], ["App", "Application"], ["Kit", "App"], ["---", "App"]].some(([a, b]) => sameFileName(a ?? "", b ?? "")));
+  check("a copy, a prefix and another name are not", ![["App", "App (Copy)"], ["App", "Application"], ["A-B", "AB"], ["Quarterly-Design-Review", "Quarterly Design Review Archive"], ["Kit", "App"], ["---", "App"]].some(([a, b]) => sameFileName(a ?? "", b ?? "")));
 }
 
 console.log("\nrouteForLink — what reads as before:");
