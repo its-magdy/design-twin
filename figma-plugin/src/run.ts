@@ -128,6 +128,9 @@ export class Run {
   readonly varName = memoName((id) => figma.variables.getVariableByIdAsync(id), (id) =>
     this.warn("variable metadata unavailable for '" + id + "' — token names unavailable; raw alias IDs retained where supported"));
   readonly styleName = memoName((id) => figma.getStyleByIdAsync(id));
+  /** The names an instance's or component's properties are emitted under (util.ts propNames), by its id: what the layers in
+   *  it that a property drives say in `propRefs` (instance-refs.ts). */
+  readonly propNamesOf = new Map<string, Map<string, string>>();
   /** Prototype destinations. */
   readonly nodeName = memoName((id) => figma.getNodeByIdAsync(id));
   /** Variable collections, read to turn a node's pinned variable-mode ids into human names (theming). A file has a
@@ -144,6 +147,23 @@ export class Run {
         }
       });
   readonly collection = this.collections.obj;
+  /** The collection names seen to be two collections' in this run (variables.ts resolveModeMap; the walk's root first, so
+   *  what its effective modes show holds for every layer below). */
+  readonly sharedModeNames = new Set<string>();
+  /** How many of the file's own collections have each name, read once per run: what makes a mode's plain name ambiguous
+   *  (variables.ts resolveModeMap) must be the same answer on every node. Empty when they cannot be listed. */
+  localCollectionNames(): Promise<Map<string, number>> {
+    if (!this.localNames) this.localNames = this.readLocalNames();
+    return this.localNames;
+  }
+  private localNames: Promise<Map<string, number>> | undefined;
+  private async readLocalNames(): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    try {
+      for (const c of await figma.variables.getLocalVariableCollectionsAsync()) out.set(c.name, (out.get(c.name) || 0) + 1);
+    } catch (e) { /* not listed: only the collections named together are told apart */ }
+    return out;
+  }
   /** Every collection id this run looked up — how dumpVariables finds a library EXTENDED collection a frame pins. */
   readonly collectionIds = (): string[] => this.collections.ids();
   /** Annotation category id -> label, read once per run: one call returns the file's whole list, so the in-flight

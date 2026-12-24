@@ -1,7 +1,7 @@
 // Rendering nodes to assets: vector/icon -> SVG, image-fill -> PNG, whole-frame reference PNG,
 // and Dev-Mode resource links.
 import type { Geometry, DevResource as IrDevResource, AssetFormat, AssetKind } from "../../bridge/src/doc-types.ts";
-import { fitName, MAX_ASSET_NAME, safe, toBase64, errMsg, round, normalizeSvgText } from "./util";
+import { fitName, MAX_ASSET_NAME, safe, toBase64, errMsg, round, normalizeSvgText, lower, readOr } from "./util";
 import { type Asset, run } from "./run";
 import { checkCancelled, progress } from "./progress";
 
@@ -207,13 +207,21 @@ function paints(v: unknown): ReadonlyArray<Paint> | null {
 // `fills` is passed in rather than re-read: collectAsset already paid for that getter (see the note
 // there — every read crosses the sandbox bridge and materializes fresh paint wrappers).
 function hasVisiblePaint(node: SceneNode, fills: ReadonlyArray<Paint> | null): boolean {
-  if (fills && fills.some((p) => p.visible !== false)) return true;
+  const shows = (p: Paint): boolean => p.visible !== false && p.opacity !== 0;
+  if (fills && fills.some(shows)) return true;
   const s = paints("strokes" in node ? node.strokes : undefined);
-  return !!s && s.some((p) => p.visible !== false);
+  return !!s && s.some(shows);
 }
 function hasArea(node: SceneNode): boolean {
   if (!("width" in node) || typeof node.width !== "number" || typeof node.height !== "number") return true; // unknown -> don't skip
   return node.width > 0 && node.height > 0;
+}
+// Is the node, or a layer it is in, at 0% opacity? Asked only once a render failed: it walks up to the page.
+function fadedOut(node: SceneNode): boolean {
+  return readOr(() => {
+    for (let n: BaseNode | null = node; n && n.type !== "PAGE"; n = n.parent) if ("opacity" in n && n.opacity === 0) return true;
+    return false;
+  }, false);
 }
 // The pre-check: VECTOR-ish leaves need area AND a visible paint; an icon CONTAINER only area (it paints
 // nothing itself — its children do). One definition for the hidden and the visible path.
@@ -234,6 +242,9 @@ function geometryOf(node: SceneNode): Geometry | undefined {
   if (!fills.length && !strokes.length) return undefined;
   const out: Geometry = {};
   if (fills.length) out.fills = fills;
+  // A path's holes depend on its winding rule: one per path, only when some path has another than SVG's default.
+  const rules = ("fillGeometry" in node && node.fillGeometry ? node.fillGeometry : []).filter((p) => p && typeof p.data === "string" && !!p.data).map((p) => lower(p.windingRule || "NONZERO"));
+  if (rules.some((w) => w !== "nonzero")) out.fillRules = rules;
   if (strokes.length) out.strokes = strokes;
   if ("width" in node && typeof node.width === "number") { out.w = round(node.width); out.h = round(node.height); }
   return out;
@@ -256,7 +267,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
   // must NOT be flattened — doing so silently drops its text/buttons/nested layout and their tokens.
   // The image itself is already carried in the node's `fills`, so keep the structure and recurse;
   // only rasterize when there are no children to lose. (Mirrors the `iconLike` no-text guard below.)
-  const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false) && !(kids && kids.length > 0);
+  const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false && f.opacity !== 0) && !(kids && kids.length > 0);
   // exportAsync flattens the WHOLE subtree into one SVG, so only treat a container as an icon/asset
   // when it's genuinely graphic: name matches AND it's icon-sized AND has no text descendant.
   // `findOne` (PluginAPI.findOne on ChildrenMixin) is real and typed on every ICON_CONTAINER_TYPES
@@ -348,10 +359,18 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     // VECTOR leaves only: an icon CONTAINER's fillGeometry is its OWN background rectangle
     // (GeometryMixin sits on the frame mixins), never its children's paths — so a failed container
     // recovered as a filled `M0 0 L16 0 …` square. That is a real failure, counted and warned below.
-    const geo = isVector ? geometryOf(node) : undefined;
+    const geo = isVector ? readOr(() => geometryOf(node), undefined) : undefined;
     if (geo) {
       stats.assetsGeometry++;
       return { geometry: geo };
+    }
+    // Figma renders nothing at 0% opacity (an icon that fades in on hover, say) and throws. No file is lost there: a
+    // container's own layers are serialized next, each with its outlines (seen live), so the paths are all kept.
+    if (fadedOut(node)) {
+      stats.assetsSkippedInvisible++;
+      // A vector with no outlines either has nothing left to be drawn from once it fades in: said, though nothing shows now.
+      if (isVector) r.warnKind("at 0% opacity, so Figma gave no file for it, and it has no outlines to stand in", node.name + " (" + node.id + ")");
+      return undefined;
     }
     stats.assetsFailed++;
     r.warnKind("asset export failed (no geometry to fall back on)", node.name + " (" + node.id + "): " + reason);
@@ -363,6 +382,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
       // so overhanging content isn't clipped out of the raster. (Verified: developers.figma.com ExportSettings.)
       const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true });
       if (!bytes || !bytes.length) {
+        if (fadedOut(node)) { stats.assetsSkippedInvisible++; return undefined; } // as for a throw below
         stats.assetsFailed++;
         r.warnKind("image asset export empty", node.name + " (" + node.id + ")");
         return undefined;
@@ -370,6 +390,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
       return { path: register({ id: node.id, name: node.name, format: "png", base64: toBase64(bytes) }) };
     }
   } catch (e) {
+    if (fadedOut(node)) { stats.assetsSkippedInvisible++; return undefined; } // as above; the image itself is in `fills`
     stats.assetsFailed++;
     r.warnKind("image asset export failed", node.name + " (" + node.id + "): " + errMsg(e));
   }

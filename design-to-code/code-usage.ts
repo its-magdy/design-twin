@@ -4,7 +4,7 @@
 // so a builder never reads a value the map did not give. drift-lint checks the map against the catalog (shape); this
 // reads the map for one instance (use), with the same warning codes where the two say the same thing.
 import type { CodeUsage, CodeUsageValue, CodeUsageWarning, ComponentPropValues, MapEntry, PropMap } from "./types.ts";
-import { propsByBase, type PropsByBase } from "./map-props.ts";
+import { propBase, propsByBase, type PropsByBase } from "./map-props.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
 
 /** Stubs from map-bootstrap carry "TODO: import path": no code target yet. */
@@ -15,11 +15,17 @@ export interface CodeUsageResult { usage: CodeUsage | null; warnings: CodeUsageW
 
 // The module and export this instance renders: a variantOverride whose whole `when` holds, else the entry's own.
 // Overrides that hold and name different targets are a tie this module does not break.
-function resolveTarget(entry: MapEntry, instance: PropsByBase<CodeUsageValue>, warn: (w: CodeUsageWarning) => void): Pick<CodeUsage, "module" | "export" | "targets"> | null {
+function resolveTarget(entry: MapEntry, instance: PropsByBase<CodeUsageValue>, given: Readonly<Record<string, CodeUsageValue>>, warn: (w: CodeUsageWarning) => void): Pick<CodeUsage, "module" | "export" | "targets"> | null {
   const values = instance.props;
   const holds = (entry.variantOverrides || []).filter((o) => {
-    const when = Object.entries(propsByBase(o.when).props);
-    return when.length > 0 && when.every(([base, w]) => !instance.ambiguous.has(base) && values[base] !== undefined && String(values[base].value) === w.value);
+    // every condition, by the property of that very key first (a variant axis beside a text property of its name), then by
+    // the only one of that name
+    const when = Object.entries(o.when);
+    return when.length > 0 && when.every(([key, want]) => {
+      if (Object.hasOwn(given, key)) return String(given[key]) === want;
+      const base = propBase(key);
+      return !instance.ambiguous.has(base) && values[base] !== undefined && String(values[base].value) === want;
+    });
   });
   const distinct = new Map(holds.map((o) => [`${o.code.module}\0${o.code.export}`, o.code]));
   if (distinct.size > 1) {
@@ -42,18 +48,30 @@ function codeUsageOf(entry: MapEntry, instance: InstanceProps): CodeUsageResult 
   const mapIdx = propsByBase<PropMap>(entry.props);
   // Figma lists variant axes in `props` too; `variant` covers an instance whose props were not exported.
   const instIdx = propsByBase<CodeUsageValue>({ ...(instance.variant || {}), ...(instance.props || {}) });
-  for (const c of [...mapIdx.collisions, ...instIdx.collisions]) warn({ code: "ambiguous-prop", prop: c.base, message: `'${name}' has two props with base name '${c.base}' ('${c.first}', '${c.second}'): not translated` });
+  // Two properties of one base name are told apart by their whole keys, when the map has each one's.
+  const given: Record<string, CodeUsageValue> = { ...(instance.variant || {}), ...(instance.props || {}) };
+  const exact = (base: string): string[] | null => {
+    const keys = Object.keys(given).filter((k) => propBase(k) === base);
+    return keys.length > 0 && keys.every((k) => entry.props !== undefined && Object.hasOwn(entry.props, k)) ? keys : null;
+  };
+  for (const c of [...mapIdx.collisions, ...instIdx.collisions]) if (!exact(c.base)) warn({ code: "ambiguous-prop", prop: c.base, message: `'${name}' has two props with base name '${c.base}' ('${c.first}', '${c.second}'): not translated` });
 
-  const target = resolveTarget(entry, instIdx, warn);
+  const target = resolveTarget(entry, instIdx, given, warn);
   type Assigned = Map<string, Array<{ figma: string; value: CodeUsageValue }>>;
   const assigned: Assigned = new Map(), assignedSlots: Assigned = new Map();
   const assign = (to: Assigned, key: string, figma: string, value: CodeUsageValue): void => { to.set(key, [...(to.get(key) ?? []), { figma, value }]); };
   const mismatch = (p: string, kind: string, value: CodeUsageValue): void =>
     warn({ code: "prop-value-mismatch", prop: p, message: `'${name}'.${p} is mapped as ${kind} but this instance's value is ${JSON.stringify(value)}: not translated` });
 
+  const rows: Array<{ base: string; inst: { value: CodeUsageValue }; mapped: { value: PropMap } | undefined }> = [];
   for (const [base, inst] of Object.entries(instIdx.props)) {
-    if (mapIdx.ambiguous.has(base) || instIdx.ambiguous.has(base)) continue; // warned above
-    const mapped = mapIdx.props[base];
+    if (!mapIdx.ambiguous.has(base) && !instIdx.ambiguous.has(base)) { rows.push({ base, inst, mapped: mapIdx.props[base] }); continue; }
+    for (const k of exact(base) || []) { // none: warned above
+      const value = given[k], p = entry.props?.[k];
+      if (value !== undefined && p !== undefined) rows.push({ base: k, inst: { value }, mapped: { value: p } });
+    }
+  }
+  for (const { base, inst, mapped } of rows) {
     if (!mapped) { warn({ code: "uncovered-prop", prop: base, message: `'${name}': Figma prop '${base}' is not mapped: its value ${JSON.stringify(inst.value)} is not translated` }); continue; }
     const p = mapped.value, value = inst.value;
     let out: CodeUsageValue;

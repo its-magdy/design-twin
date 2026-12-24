@@ -291,6 +291,7 @@ export function reuseHiddenAssets(roots: readonly IrNode[] | null | undefined, o
     n.asset = file;
     n.assetFrom = t.node.id;
     delete n.assetSkipped;
+    delete n.ownSize; // as on any asset leaf: the file is drawn turned
     moveTransform(n);
   };
 

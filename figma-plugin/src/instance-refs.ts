@@ -4,7 +4,7 @@
 // without an import cycle.
 import type { IrNode, MainComponentRef, InstanceOverride } from "../../bridge/src/doc-types.ts";
 import { OVERRIDE_CAP } from "../../bridge/src/instance-overrides.ts";
-import { propName, nonEmpty } from "./util";
+import { propName, propNames, nonEmpty, readOr } from "./util";
 import { run } from "./run";
 
 // INSTANCE -> its main component, resolved via getMainComponentAsync (mainComponent itself is
@@ -44,9 +44,25 @@ export function componentPropRefs(node: SceneNode): IrNode["propRefs"] {
   const out: NonNullable<IrNode["propRefs"]> = {};
   for (const k of PROP_REF_KEYS) {
     const ref = refs[k];
-    if (ref) out[k] = propName(ref);
+    if (ref) out[k] = ownerNames(node).get(ref) || propName(ref);
   }
   return nonEmpty(out);
+}
+
+// The names of the properties of the instance or component `node` is in (the nearest above it), as that owner's own `props`
+// or catalog entry says them. A property set that cannot be read names nothing: the display name stands.
+function ownerNames(node: SceneNode): Map<string, string> {
+  let up: BaseNode | null = readOr(() => node.parent, null);
+  while (up && up.type !== "INSTANCE" && up.type !== "COMPONENT" && up.type !== "COMPONENT_SET") up = up.parent;
+  if (!up) return new Map();
+  const owner = up.type === "COMPONENT" && up.parent && up.parent.type === "COMPONENT_SET" ? up.parent : up; // a variant's are its set's
+  const memo = run().propNamesOf;
+  let names = memo.get(owner.id);
+  if (!names) {
+    names = propNames(readOr(() => Object.keys((owner.type === "INSTANCE" ? owner.componentProperties : owner.type === "COMPONENT" || owner.type === "COMPONENT_SET" ? owner.componentPropertyDefinitions : null) || {}), []));
+    memo.set(owner.id, names);
+  }
+  return names;
 }
 
 // Instance overrides — the fields directly changed on an instance vs its main component, cut to

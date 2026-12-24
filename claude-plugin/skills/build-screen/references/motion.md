@@ -21,7 +21,7 @@ ones too). A node animates when it has `manualTracks`, `animations` or an applie
 | `reactions[].trigger` + `actions[].navigation` (`navigate`/`overlay`/`swap`/`change_to`/`scroll_to`) | when it runs and what it moves to: route change, modal/sheet, variant swap | profile (routing, overlays) |
 | `overlay` on the destination frame | the sheet/modal's position, scrim, close-on-outside-click | profile |
 | `flows[]` (top level) | the prototype's entry points: candidate routes, not animation | — |
-| `motion.timelines[] {id, duration}` (`--motion` only) | the timeline(s) the node belongs to, `duration` in seconds: membership only, static nodes carry it too — build nothing from it alone | profile **Motion** |
+| `motion.timelines[] {id, duration}` (`--motion` only) | the top-level frame's timeline(s), `duration` in seconds, on the root of the export only (every layer in it shares them), and on a layer whose own list differs — build nothing from it alone | profile **Motion** |
 | `motion.manualTracks[FIELD] {base, keyframes[{t, value, easing}]}` | a keyframed property: `t` is the timeline position in **seconds**, `value` the field's absolute value there, `easing` that keyframe's curve; `base` can differ from the static value (rule 3) | profile **Motion** |
 | `motion.animations[FIELD] {base, duration, tracks[{op?, keyframes}]}` | a timeline-animated property; each track's `op` says how its keyframes combine with `base` (below) | profile **Motion** |
 | `motion.styles[]` | an applied animation style (`name`, `duration`, `timelineOffset`, `props`): reuse the project's matching preset if it has one | profile **Motion** |

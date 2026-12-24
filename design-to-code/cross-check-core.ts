@@ -45,6 +45,7 @@ import type {
 } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
+import { modeFor, sharedCollectionName } from "../bridge/src/mode-names.ts";
 import { alnumKey, getOrInit } from "./map-util.ts";
 
 export const SEVERITY_ORDER: Record<Severity, number> = { blocker: 0, warning: 1, info: 2 };
@@ -972,7 +973,7 @@ function singleModeExport(cc: CrossCheckCtx, screenColls: VariableCollection[]):
     multiModeColls.push(c);
   }
   for (const c of multiModeColls) {
-    const seen = resolvedModes.get(c.name);
+    const seen = (c.key === undefined ? undefined : resolvedModes.get(sharedCollectionName(c.name, c.key))) ?? resolvedModes.get(c.name);
     if (!seen || !seen.size) continue;
     const only = seen.size === 1 ? [...seen][0] : undefined; // a Set<string>: set exactly when size is 1
     if (only !== undefined && c.modes.length > 1) {
@@ -1178,9 +1179,9 @@ function mixedModeBindings(screens: CrossCheckScreen[], variables: TokensDoc | n
           const v = defs.get(name);
           if (!v || v.type !== "COLOR") continue;
           const c = collOf(v);
-          const mode = c ? rm[c.name] : undefined;
+          const mode = c ? modeFor(rm, c.name, c.key) : undefined;
           if (!c || c.modes.length < 2 || mode === undefined) continue;
-          const u = getOrInit(use, c.name, () => ({ coll: c, mode, count: 0, tokens: [], nodes: [], samples: [] }));
+          const u = getOrInit(use, c.key ?? c.name, () => ({ coll: c, mode, count: 0, tokens: [], nodes: [], samples: [] }));
           u.count++;
           if (!u.tokens.includes(name) && u.tokens.length < 20) u.tokens.push(name);
           if (!u.nodes.includes(n.id) && u.nodes.length < 8) u.nodes.push(n.id);
