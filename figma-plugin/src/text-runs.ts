@@ -41,6 +41,8 @@ export interface RunDeps {
   /** the fonts of the runs without a text style were loaded with the batch (a tree spec's always are; a patch's unless
    *  a variable edit earlier in the batch left them to apply time): no await for them here */
   loaded: boolean;
+  /** called right before each await (a patch's: card-guard.ts asLeft) */
+  leaving?(): void;
   /** how an error names the runs ("set.runs" for a patch; "runs" when absent) */
   runsAt?: string;
 }
@@ -103,6 +105,7 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
   for (const { run, start, end } of placed) {
     if (run.textStyle === undefined) continue;
     const style = d.textStyle(run.textStyle);
+    if (d.leaving) d.leaving();
     await t.setRangeTextStyleIdAsync(start, end, style.id);
     d.still();
   }
@@ -117,6 +120,7 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
         const font: FontName = { family: style.fontName.family, style: f.weight };
         const key = font.family + "|" + font.style;
         if (!loadedHere.has(key)) {
+          if (d.leaving) d.leaving();
           const failed = await figma.loadFontAsync(font).then(() => false, () => true);
           d.still();
           if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
@@ -142,6 +146,7 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
         if (axis !== null) throw new Error(axis);
         const key = font.family + "|" + font.style;
         if (!d.loaded && !loadedHere.has(key)) {
+          if (d.leaving) d.leaving();
           const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
           d.still();
           if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");

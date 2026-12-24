@@ -111,6 +111,8 @@ export function countPropertySteps(changes: Change[]): void { steps.calls = 0; s
 function propertyCalled(): void { steps.calls++; steps.after = false; steps.mark = steps.changes ? steps.changes.length : 0; }
 /** The batch changed the file in a way its change list does not hold (a node removed, a delete). */
 export function fileChanged(): void { if (steps.calls) steps.after = true; }
+/** How many property calls the batch has made so far. */
+export const propertyCalls = (): number => steps.calls;
 /** How many Undos take the batch back: one per property call, and one more when the file changed after the last. */
 export function propertyUndoSteps(): number {
   if (!steps.calls) return 1;

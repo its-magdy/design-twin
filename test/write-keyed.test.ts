@@ -186,8 +186,17 @@ console.log("\nthe plan of a re-send:");
   at(s5, 0).font = { size: 32 };
   at(s5, 2).component = "Link";
   const p5 = planUpdate(old(base), s5);
-  check("a text's font, an instance's component: built anew, replacing the old node",
-    p5.builds.length === 2 && p5.builds.every((b) => b.replaces !== null) && p5.builds.map((b) => b.replaces).join() === "root/title,root/btn" && p5.updates.length === 0);
+  const f5 = p5.updates.find((u) => u.ref === "root/title");
+  check("an instance's component: built anew, replacing the old node", p5.builds.length === 1 && p5.builds[0]?.replaces === "root/btn" && p5.builds[0].why === "its component changed");
+  check("a text's font: set in place, nothing else of it", p5.updates.length === 1 && f5?.set === null && f5.fields.join() === "font" && JSON.stringify(f5.font) === JSON.stringify({ from: { size: 24 }, to: { size: 32 } }));
+  const s5c = clone(base);
+  at(s5c, 0).font = { size: 24, color: "#ff0000" };
+  const c5 = planUpdate(old(base), s5c).updates[0];
+  check("a font's colour: the fill, the font left alone", c5?.font === undefined && c5?.fields.join() === "fills" && JSON.stringify(c5.set?.fills) === JSON.stringify([{ type: "solid", color: "#ff0000" }]));
+  const ran: TreeNodeSpec = { key: "r", children: [{ name: "T", font: { size: 12 }, runs: [{ text: "a" }, { text: "b", font: { size: 20 } }] }] };
+  const ran2 = clone(ran);
+  at(ran2, 0).font = { size: 14 };
+  check("the font under a text's runs: built anew (each run is set over it)", planUpdate(old(ran), ran2).builds[0]?.why === "the font of a text with runs changed");
   const s6 = clone(base);
   s6.children = [{ name: "Title", handle: "title" }, ...kidsOf(base).slice(1).map(clone)];
   check("a text that became a frame: built anew", planUpdate(old(base), s6).builds[0]?.replaces === "root/title");
@@ -251,6 +260,71 @@ console.log("\nthe plan of a re-send:");
   const narrow: TreeNodeSpec = { key: "s", layout: { mode: "absolute", width: 200 } };
   check("a dropped size axis goes back to a new frame's 100 (the other takes its new size)", JSON.stringify(planUpdate(old(tall), narrow).updates[0]?.set) === JSON.stringify({ box: { w: 200, h: 100 } }));
   check("a dropped `hug` sizes the axis to the spec's box again", JSON.stringify(pf?.set) === JSON.stringify({ box: { w: 300 }, widthMode: "fixed" }) && pf?.fields.join() === "box,widthMode");
+}
+
+console.log("\nwhich child is which (#285):");
+{
+  /** An old result whose children are named by their place, `edited` ones changed by hand since. */
+  const list = (kids: TreeNodeSpec[], edited: number[] = []): OldNode<string> => {
+    const o = old({ key: "l", children: kids });
+    o.children.forEach((c, i) => { c.ref = "#" + i; if (edited.includes(i)) c.edited = true; });
+    return o;
+  };
+  const plan = (was: TreeNodeSpec[], now: TreeNodeSpec[], edited: number[] = []) => {
+    const p = planUpdate(list(was, edited), { key: "l", children: now });
+    // Each new child's old one ("new" for one that is built).
+    const is = now.map((n) => { const k = p.kept.find((x) => x.spec === n); return k ? k.ref : "new"; });
+    return { ...p, is: is.join() };
+  };
+  const t = (text: string, more: Partial<TreeNodeSpec> = {}): TreeNodeSpec => ({ text, ...more });
+  const row = (title: string, price: string): TreeNodeSpec => ({ name: "Row", layout: { display: "flex" }, children: [t(title, { name: "Title", font: { size: 16 } }), t(price, { name: "Price" })] });
+  const rows = [row("Coffee", "$3"), row("Green tea", "$4"), row("Cocoa", "$5")];
+  const drop = plan(rows, rows.slice(1).map(clone));
+  check(`the first of three same-named rows dropped: the other two are kept as they are, only it is removed (${drop.is})`,
+    drop.is === "#1,#2" && drop.removals.join() === "#0" && drop.updates.length + drop.builds.length + drop.stamps.length === 0);
+  const unnamed = plan([t("Email"), t("Password"), t("Sign in")], [t("Password"), t("Sign in")]);
+  check(`the first of three unnamed texts dropped: likewise (${unnamed.is})`, unnamed.is === "#1,#2" && unnamed.removals.join() === "#0" && unnamed.updates.length === 0);
+  const added = plan([t("Email"), t("Password")], [t("Name"), t("Email"), t("Password")]);
+  check(`one added before two others: only it is built (${added.is})`, added.is === "new,#0,#1" && added.updates.length + added.removals.length === 0);
+  const both = plan(rows, [row("Green tea, large", "$6"), row("Cocoa", "$5")]);
+  check(`one dropped and its neighbour changed: the neighbour is known by its words (${both.is})`, both.is === "#1,#2" && both.removals.join() === "#0" && both.builds.length === 0);
+  const swapped = plan([t("Save"), t("Cancel")], [t("Cancel"), t("Save")]);
+  check(`two unnamed texts swapped: reordered, neither rewritten (${swapped.is})`, swapped.is === "#1,#0" && swapped.updates.length === 0 && swapped.orders.length === 1);
+  const moved = plan([t("Total due"), t("Notes")], [t("Notes"), t("Total due today")]);
+  check(`one moved and changed at once: still the same one (${moved.is})`, moved.is === "#1,#0" && moved.updates.map((u) => u.ref).join() === "#0");
+  const alone = plan([t("Hello")], [t("Goodbye")], [0]);
+  check(`the only text, all its words new: the same one, said to be by its place when the designer changed it`, alone.is === "#0" && alone.unsure.length === 0 && alone.byPlace.map((x) => x.ref + "@" + x.path).join() === "#0@tree.children[0]");
+  check("…and without a word when they did not", plan([t("Hello")], [t("Goodbye")]).byPlace.length === 0);
+  const guess = plan([t("Email"), t("Phone")], [t("Address")]);
+  check(`two texts become one with other words, neither changed by hand: the first is taken (${guess.is})`, guess.is === "#0" && guess.unsure.length === 0);
+  const wrong = plan([t("Email"), t("Phone")], [t("Address")], [1]);
+  check(`…one of them changed by hand: unsure, both named (${JSON.stringify(wrong.unsure)})`, JSON.stringify(wrong.unsure) === JSON.stringify([{ path: "tree.children[0]", refs: ["#0", "#1"] }]));
+  const two = plan([t("Email"), t("Phone")], [t("Address"), t("Country")], [0]);
+  check(`two texts with all their words new, one changed by hand: unsure of it (${JSON.stringify(two.unsure)})`, two.unsure.length === 1 && two.unsure[0]?.refs.join() === "#0");
+  const alike = [t("Item"), t("Item"), t("Item")];
+  const oneLess = plan(alike, alike.slice(1).map(clone), [2]);
+  check(`one of three identical texts dropped: the one the designer changed is not the one to go (${oneLess.is})`, oneLess.is.includes("#2") && !oneLess.removals.includes("#2") && oneLess.unsure.length === 0);
+  const tooFew = plan(alike, alike.slice(2).map(clone), [0, 2]);
+  check("…two dropped, two changed by hand: unsure which goes", tooFew.unsure.length === 1 && tooFew.unsure[0]?.refs.length === 3);
+  const third = plan(alike, [t("Item"), t("Item"), t("Item, new")], [1]);
+  check(`one of three identical texts changed: each keeps its place (${third.is})`, third.is === "#0,#1,#2" && third.unsure.length === 0);
+  const boxes = plan([{ fills: [{ type: "solid", color: "#ff0000" }], box: { w: 10, h: 10 } }, { fills: [{ type: "solid", color: "#0000ff" }], box: { w: 10, h: 10 } }], [{ fills: [{ type: "solid", color: "#0000ff" }], box: { w: 10, h: 12 } }]);
+  check(`frames without a word: known by their fields (${boxes.is})`, boxes.is === "#1");
+  const many = Array.from({ length: 300 }, (_, i) => row("Item " + i, "$" + i));
+  const t0 = performance.now();
+  const less = plan(many, many.slice(1).map((r, i) => (i === 100 ? row("Item 101 changed", "$7") : clone(r))));
+  check(`300 rows, the first dropped and one changed: 299 kept, in good time (${Math.round(performance.now() - t0)} ms)`, less.removals.join() === "#0" && less.builds.length === 0 && performance.now() - t0 < 3000);
+  const long = Array.from({ length: 201 }, (_, i) => t(`item number ${i} for the report`));
+  const turned = plan(long, long.map((x) => t(x.text + " revised")).reverse(), [0]);
+  check(`201 texts turned round and reworded, one changed by hand: unsure of it (${turned.unsure.length})`, turned.unsure.some((u) => u.refs.includes("#0")));
+  const inPlace = plan(long, long.map((x) => t(x.text + " revised")), [0, 7, 200]);
+  check(`…reworded where they are: each kept (${inPlace.unsure.length} unsure)`, inPlace.unsure.length === 0 && inPlace.updates.length === 201 && inPlace.is.startsWith("#0,#1,"));
+  // The two steps an unsure re-send is told to take.
+  const named = [t("Email", { handle: "email" }), t("Phone", { handle: "phone" })];
+  const step = plan([t("Email"), t("Phone")], named, [1]);
+  check("handles added to the same spec: nothing changes but what is stored", step.is === "#0,#1" && step.updates.length + step.builds.length + step.removals.length + step.unsure.length === 0 && step.stamps.length === 2);
+  const after = plan(named, [t("Address", { handle: "phone" })], [1]);
+  check("…then the handle says which", after.is === "#1" && after.unsure.length === 0 && after.removals.join() === "#0");
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

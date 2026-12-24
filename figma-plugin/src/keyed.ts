@@ -32,13 +32,17 @@ import type { AppliedWrite, WriteImpactStep, WriteOp } from "../../bridge/src/co
 import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type Plan } from "../../bridge/src/tree-diff.ts";
-import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
+import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { ID_DATA, keyBuilt, ownership, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
-import { applyPatch, resolvePatchNode, type PatchTarget } from "./patch";
+import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
+import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
+import { carriedFrom, carryOver, type Carried } from "./hand-edits";
+import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, existingComponent, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
-import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
 import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
@@ -54,6 +58,8 @@ export interface KeyedUpdate {
   plan: Plan<SceneNode>;
   /** the resolved patch of each update that has one, by its index in `plan.updates` */
   patches: Map<number, PatchTarget>;
+  /** what each text built anew takes over from the one it replaces, by its index in `plan.builds` (hand-edits.ts) */
+  carried: Map<number, Carried>;
   /** nodes the new spec drops that are left in place: stamped by a build that recorded no node ids (keyed-store.ts) */
   notRemoved?: SceneNode[];
 }
@@ -241,6 +247,20 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     if (!old) { bad(what + ": the spec stored on its result " + label(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again")); continue; }
     const plan = planUpdate(old, t.spec);
     const before = problems.length;
+    // A child that could be either of two layers, one of them changed by hand: going on could put that edit on the wrong
+    // one, or drop it. Refused, with the way to say which is which.
+    for (const u of plan.unsure) {
+      bad(u.path + (u.refs.length > 1 ? " could be any of " + u.refs.slice(0, 3).map(label).join(", ") + (u.refs.length > 3 ? " and " + (u.refs.length - 3) + " more" : "") : " shares only its place with " + u.refs.map(label).join("")) +
+        ", and the designer changed " + (u.refs.length > 1 ? "one of them" : "it") + " by hand, so the update could put their edit on the wrong layer; send the spec sent last time again with a `handle` on each of these layers (it changes nothing), then send this one with the same handles");
+    }
+    const carried = new Map<number, Carried>();
+    for (const [i, b] of plan.builds.entries()) {
+      const from = b.replaces;
+      if (!from || from.type !== "TEXT" || nodeKind(b.spec) !== "TEXT" || !b.was) continue;
+      const c = carriedFrom(from, b.was, b.spec);
+      if (c && "problem" in c) bad(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
+      else if (c) carried.set(i, c);
+    }
     // A node stamped by a build that recorded no node ids cannot be told from a copy the designer made of it (a copy
     // carries the stamp): it is never removed. Dropped from the spec, it stays where it is and the reply says so
     // (`notRemoved`); built anew, the op is refused rather than leave the old one beside the new.
@@ -284,6 +304,17 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
         }
       }
     }
+    // A text whose font is set in place: the fonts it has now, as setting one of its fields needs them (the new one is
+    // loaded with the spec's).
+    for (const u of plan.updates) {
+      if (!u.font || u.ref.type !== "TEXT" || goneFrom(u.ref, bad, "node", u.path + ": ")) continue;
+      const fonts = await fontsToKeep(u.ref);
+      for (const f of fonts) {
+        const m = await loadFont(f);
+        if (goneFrom(u.ref, bad, "node", u.path + ": ")) break;
+        if (m) bad(u.path + " (" + label(u.ref) + "): it uses the " + m + ", so it cannot be changed");
+      }
+    }
     const patches = new Map<number, PatchTarget>();
     for (const [i, u] of plan.updates.entries()) {
       if (!u.set) continue;
@@ -299,7 +330,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }
-    if (problems.length === before) t.update = { key, root, plan, patches, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
+    if (problems.length === before) t.update = { key, root, plan, patches, carried, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
   }
   return { problems };
 }
@@ -430,12 +461,7 @@ export const PLACE_FIELDS: readonly ExtraField[] = ["absolute", "grow", "alignSe
 const BEFORE_FIELDS: readonly ExtraField[] = [...PLACE_FIELDS, "clip"];
 const AFTER_FIELDS: readonly ExtraField[] = ["sizeLimits", "strokesInLayout", "x", "y"];
 
-/** The variable a number field of `n` is bound to (its id), or null. */
-function boundTo(n: SceneNode, k: string): string | null {
-  const bv: unknown = "boundVariables" in n ? n.boundVariables : undefined;
-  const a: unknown = isObj(bv) ? bv[k] : undefined;
-  return isObj(a) && typeof a.id === "string" ? a.id : null;
-}
+const EXTRA_LABELS: Readonly<Record<string, string>> = { clipsContent: "clipping", minWidth: "size limits", maxWidth: "size limits", minHeight: "size limits", maxHeight: "size limits", strokesIncludedInLayout: "strokes in the layout", x: "position", y: "position" };
 
 /**
  * Set the direct fields `fields` (those of `only`) of a kept node from its new spec. Its Change is on `changes` before
@@ -446,42 +472,49 @@ function boundTo(n: SceneNode, k: string): string | null {
 function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[], only: readonly ExtraField[], variables: ReadonlyMap<string, Variable>, changes: Change[]): void {
   const todo = only.filter((f) => fields.indexOf(f) >= 0);
   if (!todo.length) return;
-  const kept: Array<[string, unknown]> = [];
+  // Each field it sets goes back only while it is what this left (kept.ts); `was` as each is set, `after` once all are.
+  const w = watch(n);
+  const kept: string[] = [];
   const limits = todo.indexOf("sizeLimits") >= 0;
-  const bound: Array<[(typeof LIMITS)[number], string | null]> = limits ? LIMITS.map((k) => [k, boundTo(n, k)]) : [];
   // A limit can grow or shrink the node: its size and how it is decided are put back after the limits.
-  const size = limits ? { w: n.width, h: n.height, sizing: (["layoutSizingHorizontal", "layoutSizingVertical"] as const).map((k) => [k, k in n ? Reflect.get(n, k) : undefined] as const) } : null;
+  if (limits) { for (const k of LIMITS) if (k in n) addField(w, n, k, "size limits"); addSize(w, n); }
   changes.push({
     applied: { id: n.id },
     kind: "updated node",
     what: "the place, clipping or size limits of " + label(n),
     on: n,
-    async restore(allowed) {
+    async restore(allowed, _ours, pass = newRestorePass()) {
+      w.decide(pass);
       // A clip already back (the patch after it put it back first: patch.ts clipWas) is left as it is. Every other field
       // is set even when equal: a size limit set raw unbinds its variable, which the binding below then puts back.
-      for (const [k, v] of kept.slice().reverse()) if (k !== "clipsContent" || Reflect.get(n, k) !== v) Reflect.set(n, k, v);
-      if (size) {
-        if ((n.width !== size.w || n.height !== size.h) && "resize" in n) n.resize(size.w, size.h);
-        for (const [k, v] of size.sizing) if (v !== undefined && Reflect.get(n, k) !== v) Reflect.set(n, k, v);
+      for (const k of kept.slice().reverse()) if (!w.kept(k) && (k !== "clipsContent" || Reflect.get(n, k) !== fieldTo(w, k))) Reflect.set(n, k, fieldTo(w, k));
+      if (limits) {
+        const to = sizeTo(w, n);
+        if ((n.width !== to.width || n.height !== to.height) && "resize" in n) n.resize(to.width, to.height);
+        for (const k of ["width", "height"] as const) { const v = sizingTo(w, k); if (v !== undefined && Reflect.get(n, sizingField(k)) !== v) Reflect.set(n, sizingField(k), v); }
       }
       // Each variable looked up is an await: the node removed meanwhile has nothing left to bind back, and its fields
       // throw (node-lookup.ts stillToRestore: the batch's put-back says the change went with it).
-      for (const [k, id] of bound) {
-        if (boundTo(n, k) === id) continue;
+      for (const k of limits ? LIMITS : []) {
+        if (!w.has(k) || w.kept(k)) continue;
+        const id = (w.to(k) as Field).bound;
+        if (boundId(n, k) === id) continue;
         const v = id ? await figma.variables.getVariableByIdAsync(id) : null;
         stillToRestore(n);
         if (id && !allowed()) throw new RestoreStopped("'Allow edits' was turned off");
         n.setBoundVariable(k, v);
       }
+      const parts = w.finish(pass);
+      return parts.length ? keptSentence(label(n), parts) : undefined;
     },
   });
   const put = (k: string, v: unknown): void => {
     if (!(k in n)) return;
-    const was: unknown = Reflect.get(n, k);
-    if (was === v) return;
+    if (Reflect.get(n, k) === v) return;
+    addField(w, n, k, EXTRA_LABELS[k] || "place in the auto-layout");
     // Recorded once it is set: a setter that throws changed nothing to put back.
     if (!Reflect.set(n, k, v)) throw new Error("cannot set " + k);
-    kept.push([k, was]);
+    kept.push(k);
   };
   const parent = n.parent;
   const onPage = !parent || parent.type === "PAGE";
@@ -498,11 +531,65 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
       for (const k of LIMITS) {
         const ref = s.tokens && s.tokens[k];
         const v = ref !== undefined ? variables.get(ref) : undefined;
-        if (v && boundTo(n, k) !== v.id) n.setBoundVariable(k, v);
+        if (v && boundId(n, k) !== v.id) n.setBoundVariable(k, v);
       }
     } else if (f === "strokesInLayout") put("strokesIncludedInLayout", s.strokesInLayout === true);
     else if ((f === "x" || f === "y") && s[f] !== undefined && (onPage || !inFlex || s.absolute === true)) put(f, s[f]);
   }
+  w.settle();
+}
+
+const ALIGN_H = { left: "LEFT", center: "CENTER", right: "RIGHT", justified: "JUSTIFIED" } as const;
+/**
+ * Set what differs between two of a spec's fonts on a kept text (tree-diff.ts `font`), and nothing else of it: the words,
+ * the colour and any formatting the designer gave it by hand stay, unless it is the very field that changes. A field the
+ * new font leaves out goes back to a new text's. The text's own fonts were loaded with the batch (resolveKeyed), and the
+ * new one's (resolveTreeOps).
+ */
+async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () => void, changes: Change[]): Promise<void> {
+  const still = (): void => stillInDocument(n);
+  const kept = await keepText(n, still);
+  still();
+  consent();
+  stillAsShown(n);
+  const w = watch(n);
+  for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (k in n) addField(w, n, k, "alignment");
+  // Its box follows the text.
+  addSize(w, n);
+  const back = restoring(n, kept);
+  changes.push({
+    applied: { id: n.id }, kind: "updated node", what: "the font of " + label(n), on: n,
+    async restore(allowed, ours, pass = newRestorePass()) {
+      w.decide(pass);
+      const text = await back(allowed, ours, pass);
+      stillToRestore(n);
+      for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (w.has(k) && !w.kept(k) && n[k] !== fieldTo(w, k)) Reflect.set(n, k, fieldTo(w, k));
+      const size = sizeTo(w, n);
+      if (n.width !== size.width || n.height !== size.height) {
+        const auto = n.textAutoResize; // a resize fixes the box
+        n.resize(size.width, size.height);
+        if (n.textAutoResize !== auto) n.textAutoResize = auto;
+      }
+      const parts = w.finish(pass);
+      return joined([...(text ? [text] : []), ...(parts.length ? [keptSentence(label(n), parts)] : [])]);
+    },
+  });
+  const differs = (k: keyof TreeFont): boolean => JSON.stringify(from[k]) !== JSON.stringify(to[k]);
+  if (differs("family") || differs("weight") || differs("variationSettings")) {
+    const { family, weight } = fontOf(to);
+    const vs = to.variationSettings;
+    n.fontName = vs && Object.keys(vs).length ? { family, style: weight, variationSettings: vs } : { family, style: weight };
+  }
+  if (differs("size")) n.fontSize = to.size !== undefined ? to.size : 12;
+  if (differs("lineHeight")) n.lineHeight = to.lineHeight ? LINE_HEIGHT(to.lineHeight) : { unit: "AUTO" };
+  if (differs("letterSpacing")) n.letterSpacing = to.letterSpacing ? LETTER_SPACING(to.letterSpacing) : { unit: "PERCENT", value: 0 };
+  if (differs("case")) n.textCase = to.case ? TEXT_CASE(to.case) : "ORIGINAL";
+  if (differs("decoration")) n.textDecoration = to.decoration ? DECORATION(to.decoration) : "NONE";
+  if (differs("align")) n.textAlignHorizontal = ALIGN_H[to.align || "left"];
+  if (differs("valign")) n.textAlignVertical = to.valign === "center" ? "CENTER" : to.valign === "bottom" ? "BOTTOM" : "TOP";
+  kept.settle();
+  w.settle();
+  asLeft(n);
 }
 
 /** Whether `n` is one of `parent`'s children now. A removed node is no one's (and Figma throws on reading any field of
@@ -540,16 +627,29 @@ function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], repla
   const want = was.slice();
   slots.forEach((slot, k) => { const n = seq[k]; if (n) want[slot] = n; });
   const putBack = (): void => { arrange(parent, was.filter((c) => childOf(c, parent))); };
+  // Put back only while the layers are in the order this left them: one the designer gave them since stays, and is said.
+  let left: readonly SceneNode[] | null = null;
+  const reordered = (): boolean => {
+    if (!left) return false;
+    const now = parent.children.filter((c) => (left || []).indexOf(c) >= 0);
+    const then = left.filter((c) => now.indexOf(c) >= 0);
+    return now.some((c, i) => c !== then[i]);
+  };
   const change: Change = {
     applied: { id: parent.id },
     kind: "reordered frame",
     what: "the order of the layers in " + label(parent),
     on: parent,
-    restore: putBack,
+    restore() {
+      if (reordered()) return keptSentence(label(parent), ["layer order"]);
+      putBack();
+      return undefined;
+    },
   };
   changes.push(change);
   try {
     arrange(parent, want);
+    left = parent.children.slice();
   } catch (e) {
     if (allowed()) {
       try { putBack(); changes.splice(changes.indexOf(change), 1); } catch { /* the batch's restore tries again and reports it */ }
@@ -583,23 +683,34 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   const { plan, key } = u;
   const changed: NonNullable<AppliedWrite["changed"]> = [];
   // A component: every reference that goes away is unwired before the patches (so they can write those fields).
+  if (u.component) stillAsShown(u.root);
   const unwired = u.component ? unwireGoing(u.component.defs, consent, changes) : [];
+  if (u.component) asLeft(u.root);
   for (const [i, up] of plan.updates.entries()) {
     const p = u.patches.get(i);
     stillInDocument(up.ref);
     // The clip as it was goes to the patch too: its put-back comes before this one's (the Changes go back last first),
     // and the patch's paints and effects must go back over the old clip (patch.ts clipWas).
     if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
-    if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); }
+    // What the card showed of it is still there; after that, only what this update left between its own steps.
+    stillAsShown(up.ref);
+    if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
+    // The font before the patch: a text style the patch sets replaces it.
+    if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
-    if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); }
+    if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
     changed.push({ id: up.ref.id, ...(up.spec.handle !== undefined ? { handle: up.spec.handle } : {}), fields: up.fields });
   }
   const made = newMade(t.refs, t.clones);
   const built: SceneNode[] = [];
-  for (const b of plan.builds) {
+  for (const w of plan.byPlace) if (inDocument(w.ref)) t.landed.push(w.path + ": " + label(w.ref) + " was taken for this child by its place alone (they share no words), and keeps what the designer changed on it by hand that the spec does not set; if it is another layer, give it a `handle`");
+  for (const [i, b] of plan.builds.entries()) {
     consent();
     const from = madeFrom(made);
+    // Checked, not taken as it is: every step before this one said what it left, so anything else is the designer's (a word
+    // typed in a layer about to go, while an earlier style was set).
+    stillAsShown(b.parent);
+    const beside = inDocument(b.parent) ? (b.parent as FrameNode).children.slice() : [];
     const n = await buildSubtree(b.spec, b.parent as FrameNode | ComponentNode | ComponentSetNode, made, consent, changes);
     // On the list before it is stamped: a stamp that throws removes it with the batch. Every node it made goes back, not
     // only its top one: a layer the designer moved out of it since is the batch's too (tree.ts discard).
@@ -607,6 +718,26 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     const owns = [n, ...mine];
     changes.push({ applied: { id: n.id }, kind: "created node", what: "the new node " + label(n), on: n, made: true, owns, restore(_allowed, ours) { takeBack(owns, ours); } });
     stampAll(made, key, from.pairs);
+    // Its text styles were awaited: the layers beside it are still in the order the reorder below starts from (and the frame
+    // as this update left it). Checked once the new node is on the list, so it goes back with the batch.
+    if (guarded() && inDocument(b.parent)) {
+      const now = (b.parent as FrameNode).children.filter((c) => beside.indexOf(c) >= 0);
+      if (beside.filter((c) => now.indexOf(c) >= 0).some((c, k) => c !== now[k])) throw new ShownChanged(label(b.parent) + " changed while the write was being applied");
+      backFrom(b.parent, ["order", "order " + b.parent.id, "+"]);
+    }
+    // What the designer had changed by hand on the text this one replaces, and the new spec does not change, goes with it.
+    const c = u.carried.get(i);
+    const old = b.replaces;
+    if (c && old && old.type === "TEXT" && n.type === "TEXT") {
+      // Only the new text changes here: the old one, and everything beside it, is still as this update left it.
+      const still = (): void => { stillInDocument(old); stillInDocument(n); consent(); if (inDocument(b.parent)) backFrom(b.parent, [n.id]); };
+      still();
+      await carryOver(old, n, c, still);
+      still();
+      const kept = [...(c.words !== undefined ? ["the words " + quoted(c.words)] : []), ...(c.colour ? ["the colour"] : []), ...(c.name !== undefined ? ["the name"] : [])];
+      t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + (kept.length > 1 ? kept.slice(0, -1).join(", ") + " and " + kept[kept.length - 1] : kept.join("")) + " the designer had given it by hand" : "") +
+        (c.font ? (kept.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
+    }
     built.push(n);
   }
   // The builds were the op's last awaits (a reorder never awaits, nor does its put-back): every node it holds is checked once
@@ -618,7 +749,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   for (const k of plan.kept) stillInDocument(k.ref);
   checkMade(made);
   const replaced = plan.builds.map((b) => b.replaces);
-  for (const o of plan.orders) { consent(); applyOrder(o, built, replaced, allowed, changes); }
+  for (const o of plan.orders) { consent(); stillAsShown(o.parent); applyOrder(o, built, replaced, allowed, changes); asLeft(o.parent); }
   if (plan.stamps.length) {
     consent();
     restamp(plan.stamps, key, changes);
@@ -641,9 +772,14 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
         if (root.width !== size.w || root.height !== size.h) root.resize(size.w, size.h);
         if (sizing) { root.layoutSizingHorizontal = sizing.h; root.layoutSizingVertical = sizing.v; }
       } });
+      stillAsShown(root);
       arrangeVariants(root, t.spec, built.filter((n): n is ComponentNode => n.type === "COMPONENT" && n.parent === root));
+      asLeft(root);
     }
+    // A definition's new default is every wired layer's, those about to go included.
+    stillAsShown(root);
     const synced = syncComponent(u.component.defs, unwired, made.pairs, consent, changes);
+    asLeft(root);
     props = synced.props;
     rewired = synced.rewired;
   }

@@ -553,7 +553,10 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   (`bridge/src/review-card.ts`, over what `review-reads.ts` reads of the file), Show me (select and zoom: no undo
   step), Details (the dry run's sentences), Apply, Reject with a reason, and for a source edit or a large batch
   Preview on canvas → Keep / Put back (a preview is visible to everyone in the file; one that is put back leaves two
-  undo entries; one left up when the plugin closes cannot be put back). The ticket is the plugin's: a write that
+  undo entries; one left up when the plugin closes cannot be put back). A put-back restores only what still is as the
+  write left it and names the rest (`figma-plugin/src/kept.ts`; a text part by part, `text-merge.ts`). Apply and Preview
+  compare what the batch would overwrite with what the card was made from (`review-compare.ts`), and make the card anew
+  under the same ticket when it changed. The ticket is the plugin's: a write that
   waits answers its bridge request `{pending, ticket}` after a hold under the MCP client's 60 s call timeout
   (`REVIEW_HOLD_MS`, 45 s), and `figma_write {ticket}` (`writeTicket`) waits again or, with `cancel`, withdraws it.
   Finished outcomes stay in the plugin a while, so an MCP server restart loses nothing. A card ends when the designer

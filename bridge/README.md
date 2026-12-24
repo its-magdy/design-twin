@@ -1288,14 +1288,21 @@ node's own spec fields on every node it builds, and the root's id under the key 
 same key comes back and the result is still in the file, it is updated instead of a second one being built:
 
 - each node is matched to the one built from the spec sent last time — by `handle`, then by a `name` unique among its
-  siblings on both sides, then in order (two named nodes pair only when the names are the same);
+  siblings on both sides, then by an identical spec, then by what the two have in common (their words, or their fields
+  when neither has any), in order (two named nodes pair only when the names are the same). So a child dropped or added
+  leaves its same-named and unnamed siblings as they are. A child that could be either of two layers, one of which the
+  designer changed by hand, refuses the batch rather than put their edit on the wrong one; the error says how to tell them
+  apart (the last spec again with a `handle` on each, then the new one);
 - a matched node keeps its id, and only the fields that differ from the spec sent last time are set (through the same
-  code as `patch`, plus `x`/`y`, `absolute`, `grow`, `alignSelf`, `clip`, `sizeLimits` and `strokesInLayout`), so
+  code as `patch`, plus `x`/`y`, `absolute`, `grow`, `alignSelf`, `clip`, `sizeLimits` and `strokesInLayout`, and a plain text's `font`), so
   whatever the designer changed by hand in the meantime stays unless the new spec changes that field; a field the new
   spec drops goes back to what a fresh build leaves it at (no fills on a frame, opacity 1, no auto-layout, …);
 - a node the new spec adds is built in its frame; one it drops is removed; one that changed type or component, or whose
-  change cannot be made in place (a text's `font`, `truncate`, `maxLines` or sizing mode, a dropped text style, an
-  instance's dropped property, name or size), is built anew in the old one's place, which is removed;
+  change cannot be made in place (a text's `runs` or the `font` under them, `truncate`, `maxLines` or sizing mode, a dropped text style, an
+  instance's dropped property, name or size), is built anew in the old one's place, which is removed. A text built anew
+  takes over the words, colour and name the designer gave the old one by hand, unless the new spec changes them, and
+  `warnings` says so (and says when a font they set by hand is not kept); new `runs` over words they edited, or new words
+  over a text they coloured in part, are refused;
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place.
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
@@ -1631,8 +1638,9 @@ The card lists the batch in plain words with old → new values ("30 layers: rad
 #3b82f6 → #16a34a — 40 layers follow"), says why it waited, and has **Show me** per line, **Details** (the dry run's
 sentences), **Apply**, and **Reject** with an optional reason. For a source edit or a large batch it also offers
 **Preview on canvas**: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
-**Put back** restores it (that leaves two undo entries; a section side the designer resized while the preview was up keeps
-their size, which ends the review, and the window and the agent's reply both say so); a preview left up when the plugin window closes cannot be put
+**Put back** restores it (that leaves two undo entries). It restores only what still is as the preview left it: words, a
+colour, a width, a section side or anything else the designer changed while the preview was up stays as they made it, which
+ends the review, and the window and the agent's reply both name what was kept; a preview left up when the plugin window closes cannot be put
 back. A dry run reports `wouldWait` and `waitReason` (and `waitingTicket` if another write is waiting).
 
 **How the call waits — a ticket.** A call holds at most 45 s, counted from when the call arrives (reading its files and
@@ -1663,6 +1671,9 @@ If the designer has not answered by then, it returns:
 How a card ends:
 
 - **Apply** (or **Keep** on a preview) runs the batch as usual (one Cmd-Z step), resolved again against the file as it is then.
+  The file is compared with what the card was made from first: if a value the batch would overwrite (or a layer it would
+  remove) changed while the card was up, nothing runs. The same card, same ticket, shows the values the file has now,
+  names what changed and waits again; the agent just keeps asking. **Preview on canvas** compares the same way.
 - **Reject** refuses it with nothing changed. The error carries the reason the designer typed (up to 500 characters):
 
   > The designer rejected this write in the Design Twin plugin window. Nothing in the file was changed. Their reason: "…"
