@@ -349,6 +349,10 @@ export interface ClientRow {
   identified: boolean;
   pluginVersion: string | null;
   pluginStale: string | null;
+  /** On a request's outcome only, and only when the file was renamed before the answer landed: the name it had when the
+   *  request was sent. The answer is that file's, so a pasted link's check of who answered (link-route.ts) goes by it;
+   *  `file` is the name it has now. */
+  routedAs?: string;
 }
 
 /** connectionInfo(): the socket half of `whoami`. */
@@ -1192,8 +1196,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
       return Promise.reject(e);
     }
     const conn = client;
-    // The name this request was routed by. The answer is that file's even if it is renamed before it lands, so a pasted
-    // link's check of who answered (link-route.ts) must not read the new name as another file.
+    // The name this request is routed by (ClientRow.routedAs).
     const routedAs = conn.file;
     const id = "r" + nonce + "-" + ++seq;
     // The budget and the stall check are pending-requests.ts's (BUDGET, STALL); what each says when it runs out is here.
@@ -1235,7 +1238,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
       // runtime kept: the one assertion below is that hand-off, not a guess about the plugin.
       const bad = replyShapeError(cmd, result);
       if (bad) throw new Error(`plugin replied with an unexpected shape for ${cmd}: ${bad}`);
-      return { reply: result as Commands[C]["reply"], client: { ...describe(conn), file: routedAs ?? conn.file } };
+      return { reply: result as Commands[C]["reply"], client: { ...describe(conn), ...(routedAs !== null && routedAs !== conn.file ? { routedAs } : {}) } };
     });
   }
 

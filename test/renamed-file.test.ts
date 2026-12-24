@@ -102,7 +102,7 @@ console.log("\nthe bridge, with two files open:");
   const read = async (o: { target?: string; link?: string }): Promise<string> => {
     try {
       const sent = await routeForLink(route, o.link ? `https://www.figma.com/design/AAA111/${o.link}?node-id=1-2` : null).request("ping", {}, { target: o.target, timeoutMs: 5000 });
-      return `${sent.client?.connId} ${sent.reply.file}`;
+      return `${sent.client?.connId} ${sent.reply.file}${sent.client?.file === sent.reply.file ? "" : ` (client says ${sent.client?.file})`}`;
     } catch (e) { return e instanceof Error ? e.message : String(e); }
   };
   const listed = (): string => bridge.listClients().map((c) => `${c.connId} ${c.file}`).join();
@@ -128,7 +128,7 @@ console.log("\nthe bridge, with two files open:");
   for (let i = 0; i < 400 && first.p.commands("ping").length < asked + 1; i++) await sleep(5);
   await first.rename("Leaflet");
   answer();
-  check("renamed while a linked read runs: the answer is still the linked file's", await slow === "c1 Leaflet");
+  check("renamed while a linked read runs: the answer is still the linked file's, under its new name", await slow === "c1 Leaflet");
   check("…and the listing has the new name", listed() === "c1 Leaflet,c2 App");
 
   first.p.close();

@@ -37,7 +37,9 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
   // A name of which the link kept no letter ("----") says nothing.
   const name = file.name !== null && letters(file.name) !== "" ? file.name : null;
   const otherKey = (c: ClientRow): boolean => !!c.fileKey && c.fileKey !== key;
-  const otherName = (c: ClientRow): boolean => !c.fileKey && !!c.file && name !== null && !sameFileName(name, c.file);
+  // Who answered is told by the name the request was sent to: a rename while it ran is not another file.
+  const nameOf = (c: ClientRow): string | null => c.routedAs ?? c.file;
+  const otherName = (c: ClientRow): boolean => { const f = nameOf(c); return !c.fileKey && !!f && name !== null && !sameFileName(name, f); };
   const other = (c: ClientRow): boolean => otherKey(c) || otherName(c);
   const sameName = (c: ClientRow): boolean => !c.fileKey && !!c.file && name !== null && sameFileName(name, c.file);
 
