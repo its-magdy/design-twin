@@ -152,7 +152,7 @@ export interface PageDocument {
   /** the probe's own constructed sheet */
   adoptedStyleSheets: PageSheet[];
   compatMode: string;
-  fonts: { ready: Promise<unknown>; forEach(cb: (f: { family: string; status: string }) => void): void };
+  fonts: { ready: Promise<unknown>; forEach(cb: (f: { family: string; status: string; unicodeRange: string; weight: string }) => void): void };
   elementFromPoint(x: number, y: number): PageElement | null;
   /** the hit stack at a point */
   elementsFromPoint(x: number, y: number): PageElement[];

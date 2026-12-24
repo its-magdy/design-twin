@@ -360,20 +360,46 @@ var STAND_INS = {
   times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"],
   couriernew: ["liberationmono", "cousine", "courier"]
 };
-function fontNotDrawn(family, faces, drawn) {
-  const best = [...drawn].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-  if (!best || !best.familyName) return null;
-  const want = plain(family);
+var GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
+var covers = (f, cp) => !f.unicodeRange || f.unicodeRange.split(",").some((r) => {
+  const m = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(r), from = m?.[1];
+  return from !== void 0 && cp >= parseInt(from.replace(/\?/g, "0"), 16) && cp <= parseInt(m?.[2] ?? from.replace(/\?/g, "f"), 16);
+});
+function facesOfWeight(faces, weight) {
+  if (weight === null) return faces;
+  const range = (f) => {
+    const [a = 400, b = a] = (f.weight ?? "400").split(/\s+/).map((v) => v === "normal" ? 400 : v === "bold" ? 700 : Number(v));
+    return [Math.min(a, b), Math.max(a, b)];
+  };
+  const rank = (f) => {
+    const [lo, hi] = range(f);
+    if (weight >= lo && weight <= hi) return 0;
+    if (lo > weight) return weight >= 400 && weight <= 500 && lo <= 500 ? lo - weight : (weight > 500 ? 0 : 2e3) + lo - weight;
+    return (weight > 500 ? 2e3 : 1e3) + weight - hi;
+  };
+  const best = Math.min(...faces.map(rank));
+  return faces.filter((f) => rank(f) === best);
+}
+function fontNotDrawn(family, faces, drawn, text, weight = null) {
+  const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
+  const want = plain(family), css = normFamily(family) ?? "";
+  if (!fonts.length || GENERIC.test(css)) return null;
   const named = (d) => {
     const got = plain(d.familyName);
     return got !== "" && (got.startsWith(want) || want.startsWith(got) || (STAND_INS[want] ?? []).includes(got));
   };
-  if (drawn.some(named)) return null;
-  const own = faces.filter((f) => normFamily(f.family) === normFamily(family)), is = (s) => own.some((f) => f.status === s);
-  if (drawn.some((d) => d.isCustomFont) && (own.length === 0 || is("loaded"))) return own.length === 0 ? { family: best.familyName, why: "missing" } : null;
-  if (is("error")) return { family: best.familyName, why: "failed" };
-  if (is("loading")) return { family: best.familyName, why: "loading" };
-  return own.length ? null : { family: best.familyName, why: "missing" };
+  const others = fonts.filter((d) => !named(d));
+  if (!others.length) return null;
+  const chars = [...new Set(text)].filter((c) => c.trim() !== "").map((c) => c.codePointAt(0) ?? 0);
+  const own = facesOfWeight(faces.filter((f) => normFamily(f.family) === css), weight);
+  const has = (status, cp) => own.some((f) => f.status === status && covers(f, cp));
+  const by = [...new Set(others.map((d) => d.familyName))].join(", ");
+  if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
+  if (others.length < fonts.length) return null;
+  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : { family: by, why: "missing" };
+  if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
+  if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
+  return own.length ? null : { family: by, why: "missing" };
 }
 
 // design-to-code/probe-page.ts
@@ -411,7 +437,7 @@ function collectCandidates(input) {
   const emptyClip = (e) => {
     const known = memo.get(e);
     if (known !== void 0) return known;
-    const zero = e !== document.body && e !== document.documentElement && (e.clientWidth === 0 || e.clientHeight === 0) && /^(block|flow-root|flex|grid|list-item|table-cell|inline-(block|flex|grid))$/.test(css(e, "display")) && (e.clientWidth === 0 && css(e, "overflow-x") !== "visible" || e.clientHeight === 0 && css(e, "overflow-y") !== "visible") && !(parseFloat(css(e, "overflow-clip-margin").replace(/^[a-z-]+\s+/, "")) > 0);
+    const zero = e !== document.body && e !== document.documentElement && (e.clientWidth === 0 || e.clientHeight === 0) && /^(block|flow-root|flex|grid|list-item|table-cell|inline-(block|flex|grid))$/.test(css(e, "display")) && (e.clientWidth === 0 && css(e, "overflow-x") !== "visible" || e.clientHeight === 0 && css(e, "overflow-y") !== "visible") && !(css(e, "overflow-x") === "clip" && css(e, "overflow-y") === "clip" && parseFloat(css(e, "overflow-clip-margin").replace(/^[a-z-]+\s+/, "")) > 0);
     memo.set(e, zero);
     return zero;
   };
@@ -419,18 +445,39 @@ function collectCandidates(input) {
     const v = css(e, k);
     return v !== "" && v !== "none";
   }) || /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(css(e, "will-change")) || /\b(layout|paint|strict|content)\b/.test(css(e, "contain"));
+  const inTopLayer = (e) => e.matches(":modal, :popover-open");
   const clippedAway = (el) => {
     let pos = css(el, "position");
-    if (el.matches(":modal, :popover-open")) return false;
+    if (inTopLayer(el)) return false;
     for (let p = dt.parent(el); p; p = dt.parent(p)) {
       if (css(p, "display") === "contents") continue;
       const own = css(p, "position");
-      if (pos === "fixed" && !holds(p) || pos === "absolute" && own === "static" && !holds(p)) continue;
-      if (emptyClip(p)) return true;
-      if (p.matches(":modal, :popover-open")) return false;
-      pos = own;
+      if (!(pos === "fixed" && !holds(p) || pos === "absolute" && own === "static" && !holds(p))) {
+        if (emptyClip(p)) return true;
+        pos = own;
+      }
+      if (inTopLayer(p)) return false;
     }
     return false;
+  };
+  const faint = (el) => {
+    for (let p = el; p; p = dt.parent(p)) {
+      if (css(p, "display") !== "contents" && Number(css(p, "opacity")) === 0 && css(p, "opacity") !== "") return true;
+      if (inTopLayer(p)) return false;
+    }
+    return false;
+  };
+  const overlays = (el) => {
+    const parent = el.parentElement;
+    if (!parent || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || faint(parent)) return false;
+    const r = el.getBoundingClientRect();
+    const meets = (e) => {
+      const q2 = e.getBoundingClientRect();
+      return q2.width > 0 && q2.height > 0 && q2.x < r.right && q2.right > r.x && q2.y < r.bottom && q2.bottom > r.y;
+    };
+    if (Array.from(parent.querySelectorAll("*")).some((e) => e !== el && meets(e) && dt.visible(e) && !faint(e))) return true;
+    const q = parent.getBoundingClientRect();
+    return Math.abs(q.width - r.width) <= 8 && Math.abs(q.height - r.height) <= 8 && (alphaOf2(css(parent, "background-color")) > 0 || !/^(none)?$/.test(css(parent, "background-image")) || parseFloat(css(parent, "border-top-width")) > 0 && alphaOf2(css(parent, "border-top-color")) > 0);
   };
   const cand = (el, withRange) => {
     const r = el.getBoundingClientRect();
@@ -447,7 +494,7 @@ function collectCandidates(input) {
       if (v !== null) tagged2.push(v);
     }
     const box = el.getClientRects().length > 0;
-    const opacity0 = box && !el.checkVisibility({ opacityProperty: true });
+    const opacity0 = box && faint(el);
     return {
       path: pathOf(el),
       tag: el.tagName.toLowerCase(),
@@ -464,7 +511,7 @@ function collectCandidates(input) {
         opacity0,
         clipped: box && clippedAway(el),
         collapsed: box && emptyClip(el),
-        ...opacity0 && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && el.parentElement?.checkVisibility({ opacityProperty: true }) ? { overlay: true } : {},
+        ...opacity0 && overlays(el) ? { overlay: true } : {},
         ariaHidden: el.closest('[aria-hidden="true"]') !== null
       },
       taggedAncestors: tagged2,
@@ -972,7 +1019,7 @@ function measureElements(input) {
         return o !== null && (o === p || o.tagName.toLowerCase() === "svg");
       };
       const drawn = (p) => p !== root && p.hasAttribute("transform") && root.contains(p);
-      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]) => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 1800 / Math.PI) / 10;
+      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]) => Math.floor(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18e3 / Math.PI + 1e-4) / 100;
       const seen = (e) => {
         let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p = e; p; p = dt.parent(p)) {
@@ -1184,7 +1231,7 @@ function measureElements(input) {
 function declaredFonts(_arg) {
   const out = [];
   if (document.fonts) document.fonts.forEach((f) => {
-    out.push({ family: f.family, status: f.status });
+    out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight });
   });
   return out;
 }
@@ -2080,6 +2127,7 @@ var hiddenWhy = (cs) => {
   ];
   return parts.filter(([k]) => k > 0).map(([k, w]) => `${k} ${w}`).join(", ");
 };
+var hiddenTag = (id, hits) => `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})`;
 function frameOfSpec(spec, pool) {
   const id = spec.frameId ?? pool.primaryFrameId;
   return { id, frame: id === null ? null : pool.frames.get(id) ?? null };
@@ -2090,7 +2138,8 @@ function chooseMatch(spec, pool, opts) {
   if (frameId !== null && frame === null) return { nodeId: id, why: `frame ${frameId} not rendered (no data-dt-node="${frameId}" and no element of its size that paints)` };
   if (frame && id === frame.nodeId) {
     const hits2 = pool.byTag.get(id) || [];
-    return { nodeId: id, matchedBy: frame.via === "tag" ? "tag" : "frame", selector: frame.selector, ...frame.via === "tag" ? { selectorCount: hits2.length } : {}, path: frame.path, cand: hits2.find((c) => shows(c, spec)) ?? hits2.find(tagVisible) ?? null };
+    if (frame.via === "tag" && hits2.some(tagVisible) && !hits2.some((c) => shows(c, spec))) return { nodeId: id, why: hiddenTag(id, hits2) };
+    return { nodeId: id, matchedBy: frame.via === "tag" ? "tag" : "frame", selector: frame.selector, ...frame.via === "tag" ? { selectorCount: hits2.length } : {}, path: frame.path, cand: hits2.find((c) => shows(c, spec)) ?? null };
   }
   const hits = pool.byTag.get(id) || [];
   if (hits.length) {
@@ -2103,7 +2152,7 @@ function chooseMatch(spec, pool, opts) {
         if (anc) return { nodeId: id, matchedBy: "tag", selector: first.mapped ? first.path : attrSelector(id), selectorCount: hits.length, path: first.path, cand: first, hoverVia: anc.path };
       }
     }
-    return { nodeId: id, why: `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})` };
+    return { nodeId: id, why: hiddenTag(id, hits) };
   }
   const sfx = idSuffix(id);
   if (sfx !== null) {
@@ -3386,8 +3435,8 @@ function ownMark(_arg) {
     if (!e || e === ctl || ctl.contains(e) || css(e, "visibility") !== "visible" || !plainBox(e)) continue;
     const r = e.getBoundingClientRect();
     const hugs = e.contains(ctl) && r.x >= c.x - 8 && r.y >= c.y - 8 && r.right <= c.right + 8 && r.bottom <= c.bottom + 8;
-    const covers = r.x <= x0 + 1 && r.y <= y0 + 1 && r.right >= x1 - 1 && r.bottom >= y1 - 1 && plainFill(e);
-    if (hugs || covers) {
+    const covers2 = r.x <= x0 + 1 && r.y <= y0 + 1 && r.right >= x1 - 1 && r.bottom >= y1 - 1 && plainFill(e);
+    if (hugs || covers2) {
       e.setAttribute("data-dt-own-keep", "");
       keep++;
     }
@@ -5080,7 +5129,7 @@ function scrimRead(_arg) {
   const br = box ? box.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0, right: 0, bottom: 0 };
   const dist = (x, y) => Math.hypot(Math.max(br.x - x, 0, x - br.right), Math.max(br.y - y, 0, y - br.bottom));
   const CONTROL = 'a[href], button, input, select, textarea, summary, label, [role=button i], [role=link i], [role=menuitem i], [role=option i], [role=checkbox i], [role=tab i], [onclick], [tabindex]:not([tabindex^="-"])';
-  const covers = (e) => {
+  const covers2 = (e) => {
     const r = e.getBoundingClientRect();
     return Math.max(0, Math.min(r.right, vw) - Math.max(r.x, 0)) * Math.max(0, Math.min(r.bottom, vh) - Math.max(r.y, 0)) >= 0.9 * vw * vh;
   };
@@ -5127,7 +5176,7 @@ function scrimRead(_arg) {
         safe2 = false;
         break;
       }
-      if (!covers(e) || !layered(e)) {
+      if (!covers2(e) || !layered(e)) {
         safe2 = false;
         break;
       }
@@ -8810,6 +8859,10 @@ async function pass(page, log, o) {
         if (r) {
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
           if (shaped.styles) nameEdges(shaped.styles, found);
+          if (shaped.styles && !o.tags && spec.type === "TEXT") {
+            await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep7(APPEAR_MS, void 0, { ref: false })]);
+            await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
+          }
           node.states = { [state]: { styles: shaped.styles || {}, ...shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {} } };
         }
       } catch (e) {
@@ -8836,18 +8889,10 @@ async function pass(page, log, o) {
         }
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks \u2014 as the capture wrote them`);
-    } else {
-      const texts2 = matches.flatMap(({ spec, m }) => {
-        const st = nodes.get(spec.nodeId)?.styles;
-        return spec.type === "TEXT" && isMatch(m) && st && spec.fontFamily !== void 0 && typeof st.fontFamily === "string" && normFamily(st.fontFamily) === normFamily(spec.fontFamily) ? [{ st, family: spec.fontFamily, path: m.path }] : [];
-      });
-      const drawn = texts2.length ? await platformFonts(page.context(), page, [...new Set(texts2.map((t) => t.path))]) : /* @__PURE__ */ new Map();
-      const faces = drawn.size ? await page.evaluate(declaredFonts, null) : [];
-      for (const t of texts2) {
-        const d = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? []);
-        if (d) t.st.fontDrawn = d;
-      }
-    }
+    } else await readFontsDrawn(page, matches.flatMap(({ spec, m }) => {
+      const st = nodes.get(spec.nodeId)?.styles;
+      return st && isMatch(m) ? [{ spec, path: m.path, styles: st }] : [];
+    }));
     await identifyAssets(nodes.values(), (url) => paintedBytes(page, url));
     const png = await page.screenshot({ animations: "disabled", caret: "hide" });
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
@@ -8881,6 +8926,13 @@ async function pass(page, log, o) {
     if (errorKind(e) === "navigated") throw new NavigatedError(firstLine(e));
     throw e;
   }
+}
+async function readFontsDrawn(page, items) {
+  const texts = items.flatMap(({ spec, path: p, styles }) => spec.type === "TEXT" && spec.fontFamily !== void 0 && typeof styles.fontFamily === "string" && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []);
+  if (!texts.length) return;
+  const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
+  const faces = await page.evaluate(declaredFonts, null);
+  for (const t of texts) t.styles.fontDrawn = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], typeof t.styles.text === "string" ? t.styles.text : "", normWeight(t.styles.fontWeight));
 }
 async function hoverDrawnState(page, spec, m, own, byTag) {
   const oh = ownerHover(spec, m, byTag);

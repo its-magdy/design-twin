@@ -143,27 +143,50 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     const zero = e !== document.body && e !== document.documentElement && (e.clientWidth === 0 || e.clientHeight === 0)
       && /^(block|flow-root|flex|grid|list-item|table-cell|inline-(block|flex|grid))$/.test(css(e, "display"))
       && ((e.clientWidth === 0 && css(e, "overflow-x") !== "visible") || (e.clientHeight === 0 && css(e, "overflow-y") !== "visible"))
-      && !(parseFloat(css(e, "overflow-clip-margin").replace(/^[a-z-]+\s+/, "")) > 0);
+      // (overflow-clip-margin paints past the box, with `clip` on both axes only)
+      && !(css(e, "overflow-x") === "clip" && css(e, "overflow-y") === "clip" && parseFloat(css(e, "overflow-clip-margin").replace(/^[a-z-]+\s+/, "")) > 0);
     memo.set(e, zero);
     return zero;
   };
   // a containing block for fixed (and absolute) descendants (CSS Transforms, Filter Effects, Containment)
   const holds = (e: PageElement): boolean => ["transform", "translate", "rotate", "scale", "perspective", "filter", "backdrop-filter"].some((k) => { const v = css(e, k); return v !== "" && v !== "none"; })
     || /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(css(e, "will-change")) || /\b(layout|paint|strict|content)\b/.test(css(e, "contain"));
+  const inTopLayer = (e: PageElement): boolean => e.matches(":modal, :popover-open");
   // up the flat tree along the containing blocks: an absolute or fixed element escapes the boxes that do not hold it, and one
   // in the top layer (a modal dialog, an open popover) escapes them all
   const clippedAway = (el: PageElement): boolean => {
     let pos = css(el, "position");
-    if (el.matches(":modal, :popover-open")) return false;
+    if (inTopLayer(el)) return false;
     for (let p = dt.parent(el); p; p = dt.parent(p)) {
       if (css(p, "display") === "contents") continue;
       const own = css(p, "position");
-      if ((pos === "fixed" && !holds(p)) || (pos === "absolute" && own === "static" && !holds(p))) continue;
-      if (emptyClip(p)) return true;
-      if (p.matches(":modal, :popover-open")) return false;
-      pos = own;
+      if (!((pos === "fixed" && !holds(p)) || (pos === "absolute" && own === "static" && !holds(p)))) {
+        if (emptyClip(p)) return true;
+        pos = own;
+      }
+      if (inTopLayer(p)) return false;
     }
     return false;
+  };
+  // opacity 0 on it or above it — up to the top layer, which is painted outside every box it sits in
+  const faint = (el: PageElement): boolean => {
+    for (let p: PageElement | null = el; p; p = dt.parent(p)) {
+      if (css(p, "display") !== "contents" && Number(css(p, "opacity")) === 0 && css(p, "opacity") !== "") return true;
+      if (inTopLayer(p)) return false;
+    }
+    return false;
+  };
+  // is a form control at opacity 0 laid over what is drawn for it: a visible element beside it that its box meets, or its
+  // parent's own border or background, about its size
+  const overlays = (el: PageElement): boolean => {
+    const parent = el.parentElement;
+    if (!parent || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || faint(parent)) return false;
+    const r = el.getBoundingClientRect();
+    const meets = (e: PageElement): boolean => { const q = e.getBoundingClientRect(); return q.width > 0 && q.height > 0 && q.x < r.right && q.right > r.x && q.y < r.bottom && q.bottom > r.y; };
+    if (Array.from(parent.querySelectorAll("*")).some((e) => e !== el && meets(e) && dt.visible(e) && !faint(e))) return true;
+    const q = parent.getBoundingClientRect();
+    return Math.abs(q.width - r.width) <= 8 && Math.abs(q.height - r.height) <= 8
+      && (alphaOf(css(parent, "background-color")) > 0 || !/^(none)?$/.test(css(parent, "background-image")) || (parseFloat(css(parent, "border-top-width")) > 0 && alphaOf(css(parent, "border-top-color")) > 0));
   };
   const cand = (el: PageElement, withRange: boolean): Candidate => {
     const r = el.getBoundingClientRect();
@@ -174,7 +197,7 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     const tagged: string[] = [];
     for (let p = el.parentElement; p; p = p.parentElement) { const v = tagOf(p); if (v !== null) tagged.push(v); }
     const box = el.getClientRects().length > 0;
-    const opacity0 = box && !el.checkVisibility({ opacityProperty: true });
+    const opacity0 = box && faint(el);
     return {
       path: pathOf(el),
       tag: el.tagName.toLowerCase(),
@@ -191,7 +214,7 @@ export function collectCandidates(input: CollectInput): CollectOutput {
         opacity0,
         clipped: box && clippedAway(el),
         collapsed: box && emptyClip(el),
-        ...(opacity0 && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && el.parentElement?.checkVisibility({ opacityProperty: true }) ? { overlay: true as const } : {}),
+        ...(opacity0 && overlays(el) ? { overlay: true as const } : {}),
         ariaHidden: el.closest('[aria-hidden="true"]') !== null,
       },
       taggedAncestors: tagged,
@@ -749,7 +772,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       /** in SVG, not HTML (inside a <foreignObject>): transformed although its display is `inline` */
       const inSvg = (p: PageElement): boolean => { const o = p.closest("svg, foreignObject"); return o !== null && (o === p || o.tagName.toLowerCase() === "svg"); };
       const drawn = (p: PageElement): boolean => p !== root && p.hasAttribute("transform") && root.contains(p);
-      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]: M3): number => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 1800 / Math.PI) / 10;
+      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]: M3): number => Math.floor(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18000 / Math.PI + 0.0001) / 100;
       const seen = (e: PageElement): number | null => {
         let all: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p: PageElement | null = e; p; p = dt.parent(p)) {
@@ -909,10 +932,10 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
 }
 
 // ---------------------------------------------------------------- the page's web fonts
-/** In the page: every @font-face it declares and whether its file loaded. SELF-CONTAINED. */
-export function declaredFonts(_arg: null): Array<{ family: string; status: string }> {
-  const out: Array<{ family: string; status: string }> = [];
-  if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status }); });
+/** In the page: every @font-face it declares, the characters it is for and whether its file loaded. SELF-CONTAINED. */
+export function declaredFonts(_arg: null): Array<{ family: string; status: string; unicodeRange: string; weight: string }> {
+  const out: Array<{ family: string; status: string; unicodeRange: string; weight: string }> = [];
+  if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight }); });
   return out;
 }
 

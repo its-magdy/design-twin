@@ -561,6 +561,12 @@ function expectUncompared({ n, skip, paints }: NodeSpecCtx): void {
     if (Array.isArray(st.dash) && st.dash.some((d) => d > 0)) skip("dashed stroke", st.dash, byEye("a dash pattern (a build may draw a solid border) is"));
   }
   if (n.type !== "TEXT") return;
+  // a mixed text's gradients, images and stacks are on its runs: each kind once, with every run's value
+  const onRuns = new Set<string>();
+  for (const r of Array.isArray(n.runs) ? n.runs : []) for (const [i, p] of (r && Array.isArray(r.fills) ? r.fills : []).filter((f) => f && f.visible !== false).entries()) {
+    const key = JSON.stringify(p);
+    if (!onRuns.has(key) && !paints.some((q) => JSON.stringify(q) === key)) { onRuns.add(key); listPaint(p, "fill", i > 0); }
+  }
   // the node's font is its first run's: a run in the middle may carry the slant or the line on its own
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));

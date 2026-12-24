@@ -51,20 +51,51 @@ const STAND_INS: Readonly<Record<string, readonly string[]>> = {
   arial: ["liberationsans", "arimo", "helvetica"], helvetica: ["liberationsans", "arimo", "arial", "nimbussans", "texgyreheros"],
   timesnewroman: ["liberationserif", "tinos", "times"], times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"], couriernew: ["liberationmono", "cousine", "courier"],
 };
+/** CSS's own family names: the platform picks the font, so whichever it draws is right. */
+const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
+/** One @font-face of the page (FontFace): its family, the characters it is for, and whether its file loaded. */
+export interface DeclaredFace { family: string; status: string; unicodeRange?: string; weight?: string }
+/** is a character in a face's unicode-range ("U+0-FF, U+131, U+4??"; absent: every character) */
+const covers = (f: DeclaredFace, cp: number): boolean => !f.unicodeRange || f.unicodeRange.split(",").some((r) => {
+  const m = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(r), from = m?.[1];
+  return from !== undefined && cp >= parseInt(from.replace(/\?/g, "0"), 16) && cp <= parseInt(m?.[2] ?? from.replace(/\?/g, "f"), 16);
+});
+/** The faces CSS picks for a weight (CSS Fonts 4 §5.2: a face whose range holds it, else the nearest — for 400–500 up to 500
+ *  first, then lighter, then bolder; lighter first below 400, bolder first above 500). A failed face is still the one picked. */
+function facesOfWeight(faces: readonly DeclaredFace[], weight: number | null): readonly DeclaredFace[] {
+  if (weight === null) return faces;
+  const range = (f: DeclaredFace): [number, number] => { const [a = 400, b = a] = (f.weight ?? "400").split(/\s+/).map((v) => (v === "normal" ? 400 : v === "bold" ? 700 : Number(v))); return [Math.min(a, b), Math.max(a, b)]; };
+  // how far down the order a face is: 0 when its range holds the weight
+  const rank = (f: DeclaredFace): number => {
+    const [lo, hi] = range(f);
+    if (weight >= lo && weight <= hi) return 0;
+    if (lo > weight) return weight >= 400 && weight <= 500 && lo <= 500 ? lo - weight : (weight > 500 ? 0 : 2000) + lo - weight;
+    return (weight > 500 ? 2000 : 1000) + weight - hi;
+  };
+  const best = Math.min(...faces.map(rank));
+  return faces.filter((f) => rank(f) === best);
+}
 /** Is a text whose CSS names `family` first drawn with another font, and why? null: it is drawn with it, or nothing says it is
  *  not — a face that loaded, or was never asked for, but holds none of these characters (an arrow, another script) is no
  *  fault of the page. `faces`: the page's @font-face rules (document.fonts). A web font's own name in the file need not be the
- *  CSS one, so only its being a web font counts. */
-export function fontNotDrawn(family: string, faces: ReadonlyArray<{ family: string; status: string }>, drawn: readonly PlatformFont[]): FontDrawn | null {
-  const best = [...drawn].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-  if (!best || !best.familyName) return null;
-  const want = plain(family);
+ *  CSS one, so only its being a web font counts. `weight`: the text's computed font-weight. */
+export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], drawn: readonly PlatformFont[], text: string, weight: number | null = null): FontDrawn | null {
+  const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
+  const want = plain(family), css = normFamily(family) ?? "";
+  if (!fonts.length || GENERIC.test(css)) return null;
   const named = (d: PlatformFont): boolean => { const got = plain(d.familyName); return got !== "" && (got.startsWith(want) || want.startsWith(got) || (STAND_INS[want] ?? []).includes(got)); };
-  if (drawn.some(named)) return null;
-  const own = faces.filter((f) => normFamily(f.family) === normFamily(family)), is = (s: string): boolean => own.some((f) => f.status === s);
-  // a web font drew it: this family's, unless none of its faces loaded (then a later family of the stack)
-  if (drawn.some((d) => d.isCustomFont) && (own.length === 0 || is("loaded"))) return own.length === 0 ? { family: best.familyName, why: "missing" } : null;
-  if (is("error")) return { family: best.familyName, why: "failed" };
-  if (is("loading")) return { family: best.familyName, why: "loading" };
-  return own.length ? null : { family: best.familyName, why: "missing" };
+  const others = fonts.filter((d) => !named(d));
+  if (!others.length) return null;
+  const chars = [...new Set(text)].filter((c) => c.trim() !== "").map((c) => c.codePointAt(0) ?? 0);
+  const own = facesOfWeight(faces.filter((f) => normFamily(f.family) === css), weight);
+  const has = (status: string, cp: number): boolean => own.some((f) => f.status === status && covers(f, cp));
+  const by = [...new Set(others.map((d) => d.familyName))].join(", ");
+  // characters only a face that did not load is for: they are drawn with something else, whatever draws the rest
+  if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
+  if (others.length < fonts.length) return null;
+  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : { family: by, why: "missing" };
+  // no web font drew any of it: the face of this weight or style failed although another loaded
+  if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
+  if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
+  return own.length ? null : { family: by, why: "missing" };
 }

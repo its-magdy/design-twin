@@ -1798,7 +1798,7 @@ function measureElements(input) {
         return o !== null && (o === p || o.tagName.toLowerCase() === "svg");
       };
       const drawn = (p) => p !== root && p.hasAttribute("transform") && root.contains(p);
-      const degrees = ([xx = 1, xy2 = 0, , yx = 0, yy = 1]) => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy2, yy))) * 1800 / Math.PI) / 10;
+      const degrees = ([xx = 1, xy2 = 0, , yx = 0, yy = 1]) => Math.floor(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy2, yy))) * 18e3 / Math.PI + 1e-4) / 100;
       const seen = (e) => {
         let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p = e; p; p = dt.parent(p)) {

@@ -42,13 +42,18 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-24T00:00:00Z", sc
     text("60:7", "Sort"),
     { type: "FRAME", name: "Ghost", id: "60:8", box: { w: 100, h: 20 }, opacity: 0, fills: [{ type: "solid", color: "#ddeeff" }], children: [text("60:9", "Later")] },
     text("60:10", "Gauge", SOLO),
+    { type: "FRAME", name: "Row", id: "60:11", box: { w: 400, h: 20 }, props: { State: "Hover" }, fills: [{ type: "solid", color: "#eeeeee" }], children: [
+      { ...text("60:12", "Buoy"), font: { ...font(FAMILY), weight: "Bold", weightValue: 700 } }] },
+    { type: "RECTANGLE", name: "Tick", id: "60:13", box: { w: 16, h: 16, x: 300, y: 0 } },
   ] }] }));
 fs.writeFileSync(screen.replace(/\.json$/, ".assets.json"), JSON.stringify({ files: [{ file: "assets/up.svg", node: "60:6" }] }));
 
 // ---- the builds
-interface Build { view?: string; font?: string; panel?: string; title?: string; number?: string; icon?: string; turn?: string; wrap?: string; sort?: string; note?: string; script?: string; early?: string }
+interface Build { bold?: string; tick?: string; view?: string; font?: string; panel?: string; title?: string; number?: string; icon?: string; turn?: string; wrap?: string; sort?: string; note?: string; script?: string; early?: string }
 const page = (b: Build): string => `<!doctype html><meta charset="utf-8"><style>
 @font-face{font-family:"${FAMILY}";src:url(${b.font ?? "/kelp.ttf"})}
+@font-face{font-family:"${FAMILY}";font-weight:700;src:url(${b.bold ?? "/kelp.ttf"})}
+.row:hover{background:#eee}.row:hover p{font-weight:700}
 body{margin:0}p{margin:0;font:400 16px/20px "${FAMILY}",Arial,sans-serif;color:#112233}
 </style><div data-dt-node="60:1" style="width:400px;height:300px;background:#fff">
 <p data-dt-node="60:2" style="${b.title ?? ""}">High water</p>
@@ -58,15 +63,26 @@ body{margin:0}p{margin:0;font:400 16px/20px "${FAMILY}",Arial,sans-serif;color:#
 <p data-dt-node="60:7">${b.sort ?? "Sort"}</p>
 <div data-dt-node="60:8" style="width:100px;height:20px;background:#def;opacity:0"><p data-dt-node="60:9">Later</p></div>
 <p data-dt-node="60:10" style="font-family:'${SOLO}',Arial">Gauge</p>
+<div class="row" data-dt-node="60:11" style="width:400px;height:20px"><p data-dt-node="60:12">Buoy</p></div>
+<label style="position:absolute;left:300px;top:0;width:16px;height:16px"><input type="checkbox" data-dt-node="60:13" style="position:absolute;inset:0;width:16px;height:16px;margin:0;opacity:0">${b.tick ?? '<span style="display:block;width:16px;height:16px;background:#112233"></span>'}</label>
 </div>${b.script ? `<script>${b.script}</script>` : ""}`;
 const BUILDS: Record<string, Build> = {
   right: { sort: "Sort<span>▲</span>" },
+  // (`fades` starts only when the probe has looked at the panel once, so that first look always sees it hidden)
   // right pages that look odd: a panel that escapes a collapsed box, one that fades in late, one inside a scroller
   escapes: { wrap: "height:0;overflow:hidden", panel: "position:absolute;top:20px;left:0" },
-  fades: { wrap: "opacity:0;transition:none", script: "setTimeout(() => { document.querySelector('[data-dt-node=\"60:3\"]').parentElement.style.opacity = 1; }, 1500)" },
+  fades: { wrap: "opacity:0;transition:none", script: "const e = document.querySelector('[data-dt-node=\"60:3\"]'), g = e.getClientRects; let t; e.getClientRects = function () { t ??= setTimeout(() => { e.parentElement.style.opacity = 1; }, 900); return g.call(this); };" },
   // (a window lower than the panel: it comes into view only when the page is scrolled)
   scrolled: { view: "400x16", wrap: "opacity:0", script: "new IntersectionObserver((es, o) => { for (const e of es) if (e.isIntersecting) { e.target.style.opacity = 1; o.disconnect(); } }).observe(document.querySelector('[data-dt-node=\"60:3\"]').parentElement)" },
   bodyless: { script: "document.body.style.cssText='margin:0;height:0;overflow-x:hidden'" },
+  // painted in the top layer: neither the opacity nor the collapsed box around it reaches it
+  popover: { wrap: "opacity:0;height:0;overflow:hidden;transform:translateX(0)", panel: "border:0;padding:0;margin:0;inset:20px auto auto 0", script: "const e = document.querySelector('[data-dt-node=\"60:3\"]'); e.popover = 'manual'; e.showPopover(); e.firstElementChild.style.cssText = 'position:fixed;top:20px;left:0;width:400px'" },
+  rootFaded: { script: "document.querySelector('[data-dt-node=\"60:1\"]').style.opacity = 0" },
+  clipMargin: { wrap: "height:0;overflow:hidden;overflow-clip-margin:10px" },
+  subset: { font: "/kelp.ttf);unicode-range:U+0-31,U+33-7E}@font-face{font-family:'Kelp Sans';src:url(/gone.ttf);unicode-range:U+32}@font-face{font-family:Reef;src:url(/kelp.ttf", title: "font-family:'Kelp Sans',Reef", number: "<span style=\"font-family:'Kelp Sans',Reef\">25</span>" },
+  slip499: { icon: "cross.svg", turn: "rotate:4.99deg" },
+  boldGone: { bold: "/gone.ttf" },
+  bareTick: { tick: "" },
   faded: { wrap: "opacity:0" },
   collapsed: { wrap: "height:0;overflow:hidden" },
   collapsedText: { title: "height:0;overflow:hidden" },
@@ -126,7 +142,15 @@ const delta = (v: string, id: string, field: string): Row | undefined => of(v).d
 
 check("the right page: only the sort caret, low; layers the design itself has at opacity 0 are measured", clean("right", 1) && delta("right", "60:7", "text")?.severity === "low");
 check("an absolute panel in a collapsed box shows (that box does not hold it), and so does everything in a <body> of no height", clean("escapes") && clean("bodyless"));
-check("a panel that appears 1.5 s after the page went quiet is waited for", clean("fades"));
+check("a panel that appears 0.9 s after the probe first saw it hidden is waited for", clean("fades"));
+check("an open popover, and a fixed text in it, show although the box around them is at opacity 0 and collapsed", clean("popover"));
+check("the frame's own root at opacity 0: it and everything in it not measured", missing("rootFaded") === "60:1 60:10 60:13 60:2 60:3 60:4 60:5 60:7");
+check("overflow-clip-margin does not open an overflow:hidden box", missing("clipMargin") === "60:3 60:4");
+check(`a web font whose file for one character failed, beside one that loaded: a delta on the text that has it, only there (${of("subset").deltas.map((d) => d.nodeId).join(" ")})`,
+  of("subset").deltas.map((d) => `${d.nodeId} ${d.field}`).join() === "60:5 font-family");
+check("a wrong icon turned by 4.99°: still a high delta", delta("slip499", "60:6", "asset identity")?.severity === "high");
+check("a web font that fails only in the hover state the layer is drawn in: a delta on it, measured hovered", of("boldGone").deltas.map((d) => `${d.nodeId} ${d.field}`).join() === "60:12 font-family");
+check("a native checkbox at opacity 0 with nothing drawn for it: not measured (over a drawn one it is measured: every right page here)", missing("bareTick") === "60:13");
 check("a panel that shows once it was scrolled to is scrolled to", clean("scrolled"));
 check("tagged layers under opacity 0: not measured, the reason says so", missing("faded") === "60:3 60:4" && of("faded").notMeasured.every((n) => /none showing .*opacity 0/.test(n.why)) && of("faded").verdict !== "pass");
 check("tagged layers under a collapsed box that clips: not measured, the reason says so", missing("collapsed") === "60:3 60:4" && of("collapsed").notMeasured.every((n) => /collapsed box/.test(n.why)) && of("collapsed").verdict !== "pass");

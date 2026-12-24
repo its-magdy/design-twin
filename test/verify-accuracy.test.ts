@@ -45,6 +45,7 @@ console.log("Design values nothing compares are listed:");
     text("8:5", "Named slant", "a", { ...TXT, weight: "Bold Italic" }),
     text("8:6", "Mixed", "abc", TXT, { runs: [run(0, 1, {}), run(1, 2, { decoration: "strikethrough" }), run(2, 3, { fontStyle: "italic" })] as NonNullable<NodeInput["runs"]> }),
     box("8:7", { fills: [solid("#ffffff"), solid("#00000010")], strokes: { paints: [{ type: "gradient", kind: "GRADIENT_LINEAR" }], weight: 2 } }),
+    text("8:11", "Run gradient", "abc", TXT, { runs: [run(0, 1, {}), { ...run(1, 3, {}), fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: "#ff0000" }] }] }] as NonNullable<NodeInput["runs"]> }),
     // right as it is: one solid, one solid border, an exported file (its shadow and gradient are in the file)
     box("8:8", { fills: [solid("#ffffff")], strokes: { colors: ["#333333"], weight: 1 } }),
     text("8:9", "Plain", "a", TXT, { fills: [solid("#333333")] }),
@@ -58,6 +59,7 @@ console.log("Design values nothing compares are listed:");
   is("[uncompared] italics and an underline", "8:4", "italic=italic; text decoration=underline");
   is("[uncompared] italics only the style's name states", "8:5", "italic=italic");
   is("[uncompared] a run in the middle", "8:6", "italic=italic; text decoration=strikethrough");
+  is("[uncompared] a gradient on one run", "8:11", "gradient fill=#ff0000");
   is("[uncompared] a second solid and a gradient border", "8:7", "stacked fill=#00000010; gradient stroke=null");
   check("[uncompared] a plain box, a plain text and an exported file list nothing", ["8:8", "8:9", "8:10"].every((id) => listed(id) === ""));
   const was: VerifyDelta = { severity: "high", nodeId: "8:7", name: "8:7", field: "background", expected: "#ffffffff", actual: "#000000ff" };

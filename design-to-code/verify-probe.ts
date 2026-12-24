@@ -62,12 +62,12 @@ import { scrollThrough } from "./probe-capture.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
 import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
-import { STYLE_KEYS, normFamily } from "./verify-shared.ts";
+import { STYLE_KEYS, normFamily, normWeight } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
 import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { isJsonObject } from "./types.ts";
-import type { BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
+import type { BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
   VerifySpec } from "./types.ts";
 import { describeStep, parseSteps, stepsSha256 } from "./probe-steps.ts";
 import { drivable, driveInteractions, raf2, readPageOverflow, submitGuard } from "./probe-drive.ts";
@@ -820,6 +820,11 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
           // nulls stay (with their reasons): a value the probe could not read in the state is not the resting one
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
           if (shaped.styles) nameEdges(shaped.styles, found);
+          if (shaped.styles && !o.tags && spec.type === "TEXT") {
+            // (a font only this state asks for starts to load now)
+            await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep(APPEAR_MS, undefined, { ref: false })]);
+            await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
+          }
           node.states = { [state]: { styles: shaped.styles || {}, ...(shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {}) } };
         }
       } catch (e) {
@@ -847,15 +852,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
     }
     // the stack may name the design's font first and the text still be drawn with the next one (its file did not load)
-    else {
-      const texts = matches.flatMap(({ spec, m }) => {
-        const st = nodes.get(spec.nodeId)?.styles;
-        return spec.type === "TEXT" && isMatch(m) && st && spec.fontFamily !== undefined && typeof st.fontFamily === "string" && normFamily(st.fontFamily) === normFamily(spec.fontFamily) ? [{ st, family: spec.fontFamily, path: m.path }] : [];
-      });
-      const drawn = texts.length ? await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]) : new Map<string, never[]>();
-      const faces = drawn.size ? await page.evaluate(declaredFonts, null) : [];
-      for (const t of texts) { const d = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? []); if (d) t.st.fontDrawn = d; }
-    }
+    else await readFontsDrawn(page, matches.flatMap(({ spec, m }) => { const st = nodes.get(spec.nodeId)?.styles; return st && isMatch(m) ? [{ spec, path: m.path, styles: st }] : []; }));
     // Each <img> by the bytes the browser painted (its own response), never a second request for its URL.
     await identifyAssets(nodes.values(), (url) => paintedBytes(page, url));
 
@@ -895,6 +892,17 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     if (errorKind(e) === "navigated") throw new NavigatedError(firstLine(e));
     throw e;
   }
+}
+
+/** Say on each text's styles (fontDrawn) when it is not drawn with the design's font although its CSS names that first — null
+ *  when it is, so a state's own reading replaces the resting one. */
+async function readFontsDrawn(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles }>): Promise<void> {
+  const texts = items.flatMap(({ spec, path: p, styles }) => (spec.type === "TEXT" && spec.fontFamily !== undefined && typeof styles.fontFamily === "string"
+    && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []));
+  if (!texts.length) return;
+  const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
+  const faces = await page.evaluate(declaredFonts, null);
+  for (const t of texts) t.styles.fontDrawn = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], typeof t.styles.text === "string" ? t.styles.text : "", normWeight(t.styles.fontWeight));
 }
 
 /** hover for a drawn hover state. A spec whose state is its owner's (drawnStateFrom — a control in a row drawn

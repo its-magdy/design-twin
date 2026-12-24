@@ -24,6 +24,7 @@ import { check, report } from "./assert.ts";
 import { buildPool, census, chooseMatch, claimOnce, isMatch, resolveFrame, shapeNode } from "../design-to-code/probe-match.ts";
 import * as PM from "../design-to-code/probe-match.ts";
 import * as PP from "../design-to-code/probe-page.ts";
+import type * as PF from "../design-to-code/probe-fonts.ts";
 import { fontNotDrawn, type PlatformFont } from "../design-to-code/probe-fonts.ts";
 import * as VP from "../design-to-code/verify-probe.ts";
 import * as SG from "../design-to-code/screen-gate.ts";
@@ -991,13 +992,21 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
   // is a text drawn with the font its CSS names first? (probe-fonts.ts fontNotDrawn)
   const at = (familyName: string, isCustomFont = false, glyphCount = 5): PlatformFont => ({ familyName, postScriptName: familyName, isCustomFont, glyphCount });
   const face = (status: string, family = '"Kelp Sans"'): { family: string; status: string } => ({ family, status });
-  const why = (faces: Array<{ family: string; status: string }>, ...drawn: PlatformFont[]): string | null => fontNotDrawn("Kelp Sans", faces, drawn)?.why ?? null;
+  const why = (faces: PF.DeclaredFace[], ...drawn: PlatformFont[]): string | null => fontNotDrawn("Kelp Sans", faces, drawn, "AB")?.why ?? null;
   t("[font] a web font that loaded is the family, whatever the file calls itself", () => why([face("loaded")], at("Inner Name", true)) === null);
   t("[font] its file did not load → failed, a later web font of the stack included", () => why([face("error")], at("Arial")) === "failed" && why([face("error"), face("loaded", "Moss")], at("Moss", true)) === "failed" && why([face("error"), face("loaded")], at("Arial")) === "failed");
+  const part = (status: string, unicodeRange: string): PF.DeclaredFace => ({ ...face(status), unicodeRange });
+  t("[font] the subset for one of its characters failed, the rest loaded → failed; a failed subset for other characters is no fault", () => why([part("loaded", "U+41"), part("error", "U+42")], at("Inner", true, 1), at("Moss", true, 1)) === "failed"
+    && why([part("loaded", "U+0-7F"), part("error", "U+4??")], at("Inner", true)) === null && why([part("loaded", "U+30-39"), part("error", "U+4??")], at("Arial")) === null);
+  const heavy = (status: string, weight: string): PF.DeclaredFace => ({ ...face(status), weight });
+  const at400 = (w: number, ...faces: PF.DeclaredFace[]): string | null => fontNotDrawn("Kelp Sans", faces, [at("Inner", true, 1), at("Moss", true, 1)], "AB", w)?.why ?? null;
+  t("[font] the face of the text's own weight decides (the nearest when there is none), not another weight's that loaded or failed", () => at400(400, heavy("error", "400"), heavy("loaded", "700")) === "failed" && at400(400, heavy("loaded", "normal"), heavy("error", "bold")) === null
+    && at400(400, heavy("error", "500"), heavy("loaded", "300")) === "failed" && at400(600, heavy("error", "700"), heavy("loaded", "500")) === "failed" && at400(300, heavy("error", "200"), heavy("loaded", "400")) === "failed" && at400(450, heavy("loaded", "100 900"), heavy("error", "500")) === null);
+  t("[font] a generic family is whatever the platform draws", () => ["system-ui", "sans-serif", "-apple-system", "ui-monospace"].every((f) => fontNotDrawn(f, [], [at(".SF NS")], "A") === null));
   t("[font] still loading; declared nowhere", () => why([face("loading")], at("Arial")) === "loading" && why([], at("Arial")) === "missing" && why([face("loaded", "Moss")], at("Moss", true)) === "missing");
   t("[font] characters the loaded font does not hold (an arrow, another script), or a subset never asked for: no fault", () => why([face("loaded"), face("unloaded")], at("Apple Symbols")) === null);
   t("[font] installed here (its name spelled another way too), partly drawn with it, or nothing drawn", () => why([], at("KelpSans")) === null && why([face("error")], at("Kelp Sans")) === null && why([], at("Arial", false, 9), at("Kelp Sans", false, 1)) === null && why([face("error")]) === null);
-  t("[font] Linux's stand-in for Arial is Arial", () => fontNotDrawn("Arial", [], [at("Liberation Sans")]) === null && fontNotDrawn("Arial", [], [at("DejaVu Sans")])?.why === "missing");
+  t("[font] Linux's stand-in for Arial is Arial", () => fontNotDrawn("Arial", [], [at("Liberation Sans")], "A") === null && fontNotDrawn("Arial", [], [at("DejaVu Sans")], "A")?.why === "missing");
 }
 {
   // the same words in the sidebar button, the page title and a CLOSED dialog's heading

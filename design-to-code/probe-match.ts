@@ -156,6 +156,8 @@ const hiddenWhy = (cs: Candidate[]): string => {
   return parts.filter(([k]) => k > 0).map(([k, w]) => `${k} ${w}`).join(", ");
 };
 
+const hiddenTag = (id: string, hits: Candidate[]): string => `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})`;
+
 /** The frame a spec belongs to (its frameId, else the first frame). */
 export function frameOfSpec(spec: VerifySpec, pool: MatchPool): { id: string | null; frame: ResolvedFrame | null } {
   const id = spec.frameId ?? pool.primaryFrameId;
@@ -174,7 +176,8 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
   // the frame root itself
   if (frame && id === frame.nodeId) {
     const hits = pool.byTag.get(id) || [];
-    return { nodeId: id, matchedBy: frame.via === "tag" ? "tag" : "frame", selector: frame.selector, ...(frame.via === "tag" ? { selectorCount: hits.length } : {}), path: frame.path, cand: hits.find((c) => shows(c, spec)) ?? hits.find(tagVisible) ?? null };
+    if (frame.via === "tag" && hits.some(tagVisible) && !hits.some((c) => shows(c, spec))) return { nodeId: id, why: hiddenTag(id, hits) };
+    return { nodeId: id, matchedBy: frame.via === "tag" ? "tag" : "frame", selector: frame.selector, ...(frame.via === "tag" ? { selectorCount: hits.length } : {}), path: frame.path, cand: hits.find((c) => shows(c, spec)) ?? null };
   }
 
   // 1. tag
@@ -191,7 +194,7 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
         if (anc) return { nodeId: id, matchedBy: "tag", selector: first.mapped ? first.path : attrSelector(id), selectorCount: hits.length, path: first.path, cand: first, hoverVia: anc.path };
       }
     }
-    return { nodeId: id, why: `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})` };
+    return { nodeId: id, why: hiddenTag(id, hits) };
   }
 
   // 2. tag-shared-path

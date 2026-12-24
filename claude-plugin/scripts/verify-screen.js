@@ -5199,6 +5199,14 @@ function expectUncompared({ n, skip, paints }) {
     if (Array.isArray(st.dash) && st.dash.some((d) => d > 0)) skip("dashed stroke", st.dash, byEye("a dash pattern (a build may draw a solid border) is"));
   }
   if (n.type !== "TEXT") return;
+  const onRuns = /* @__PURE__ */ new Set();
+  for (const r of Array.isArray(n.runs) ? n.runs : []) for (const [i, p] of (r && Array.isArray(r.fills) ? r.fills : []).filter((f) => f && f.visible !== false).entries()) {
+    const key = JSON.stringify(p);
+    if (!onRuns.has(key) && !paints.some((q) => JSON.stringify(q) === key)) {
+      onRuns.add(key);
+      listPaint(p, "fill", i > 0);
+    }
+  }
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
   for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));

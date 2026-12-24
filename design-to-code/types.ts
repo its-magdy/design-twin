@@ -888,7 +888,7 @@ export interface MeasuredStyles {
   tag?: string | null;
   textBox?: { x?: number | null; w?: number | null } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
-  fontDrawn?: FontDrawn;
+  fontDrawn?: FontDrawn | null;
   /** getComputedStyle(el).display */
   display?: string | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
