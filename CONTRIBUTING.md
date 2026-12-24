@@ -66,7 +66,9 @@ to re-bundle `claude-plugin/scripts/`.
   own, derived from the root one at pack time (`bridge/pack.ts`), and the release installs the packed tarball from it
   before publishing (`bridge/verify-pack.ts`). A weekly `bun audit` (`.github/workflows/audit.yml`, not a required
   check) fails when a locked version has a known advisory; Dependabot's security updates cannot update `bun.lock`.
-  Run `bun audit fix`, which stays within the declared ranges and the 7 days, and open a pull request with the lockfile.
+  To fix one, run `bun audit fix` and open a pull request. The 7 days do not hold that command back: it only marks a
+  younger version "newer than --minimum-release-age", so look at those before taking them, and check the diff for a
+  changed pin in a `package.json`.
 
 ## Commits and pull requests
 

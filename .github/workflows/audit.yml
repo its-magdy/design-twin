@@ -5,9 +5,10 @@ name: audit
 # security updates do not work here: GitHub starts them as `npm_and_yarn`, which cannot update bun.lock. Not a required
 # check: an advisory can be published at any time, about code no pull request touched.
 #
-# When it fails: `bun audit fix` moves the flagged packages within the declared ranges and bunfig.toml's 7-day age, then
-# open a pull request with the new bun.lock. An advisory that has no fix yet and does not apply can be named here with
-# `--ignore=GHSA-…` and a comment saying why.
+# When it fails: `bun audit fix` moves the flagged packages within the declared ranges (it can also bump an exact pin in a
+# package.json). It does NOT hold back a version younger than bunfig.toml's 7 days, it only marks it "newer than
+# --minimum-release-age": look at such a version before taking it, or wait. Then open a pull request with the diff. An
+# advisory that has no fix yet and does not apply can be named here with `--ignore=GHSA-…` and a comment saying why.
 on:
   schedule:
     # Mondays, off the hour (GitHub delays or drops scheduled runs at busy times)
