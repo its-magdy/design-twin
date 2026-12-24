@@ -236,10 +236,12 @@ export const cases: Case[] = [{
     w.events.styleChanges([styleEvent("STYLE_CREATE", "0a", 1, own)]);
     const start = (await changes(w)).cursor;
     const lib = (i: number): FakeNode => ({ type: "TEXT", name: "Library/" + i, id: "S:f" + i + ",1:" + i, key: "f" + i, remote: true });
-    // more loads than the ring holds: recorded, they would evict the file's own change
-    w.events.styleChanges(Array.from({ length: CHANGE_FEED_CAP + 5 }, (_, i) => styleEvent("STYLE_CREATE", "f" + i, i, lib(i))));
+    // more loads than the ring holds: recorded, they would evict the file's own change. As Figma sends them on a fresh
+    // load: one batch, all REMOTE, a style on a few and none on the rest.
+    w.events.styleChanges(Array.from({ length: CHANGE_FEED_CAP + 5 }, (_, i) => styleEvent("STYLE_CREATE", "f" + i, i, i < 4 ? lib(i) : undefined, undefined, "REMOTE")));
+    ok("the load records nothing, with a style on the event or without", (await changes(w)).cursor === start);
     w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "f1", 90, lib(1), ["name"])]);
-    w.events.styleChanges([styleEvent("STYLE_DELETE", "f1", 91)]);
+    w.events.styleChanges([styleEvent("STYLE_DELETE", "f1", 91), styleEvent("STYLE_DELETE", "f9", 92)]);
     const r = await changes(w);
     ok("only the file's own style is in the feed", r.changes.map((x) => x.id).join() === "S:0a,");
     ok("…and the cursor did not move, nothing dropped", r.cursor === start && r.dropped === false);
@@ -248,6 +250,14 @@ export const cases: Case[] = [{
     const after = (await changes(w, { since: r.cursor })).changes;
     ok("a collaborator's new style (origin REMOTE, not a library's) and an own delete are recorded",
       after.map((x) => x.type + " " + x.id + " " + x.origin).join() === "create S:0b, remote,delete S:0a, local");
+    // the create dialog's own events: LOCAL, and the style is already gone when they arrive
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "0c", 4), styleEvent("STYLE_PROPERTY_CHANGE", "0c", 4, undefined, ["name"]), styleEvent("STYLE_DELETE", "0c", 4)]);
+    // an id first seen without a style, then as the file's own
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "0d", 5, undefined, undefined, "REMOTE")]);
+    w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "0d", 6, { ...own, name: "Late", id: "S:0d,", key: "0d" }, ["paint"], "REMOTE")]);
+    const last = (await changes(w, { since: r.cursor + 2 })).changes;
+    ok("a local create with no style is recorded; an id that turns out to be the file's own is from then on",
+      last.map((x) => x.type + " " + x.id).join() === "create S:0c,,change S:0c,,delete S:0c,,change S:0d,");
   },
 }, {
   name: "defensive: a removed node in a change batch, junk entries and junk batches never throw and never record junk",

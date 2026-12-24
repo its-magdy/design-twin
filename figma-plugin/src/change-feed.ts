@@ -155,15 +155,20 @@ function onNodeChanges(event: unknown, w: Watched): void {
   }
 }
 
-/** Whether a style event is about a library's style, not one of this file's own. Figma sends a STYLE_CREATE for every
- *  library style as it loads (918 in the first seconds on a large file, seen live), which is no edit. `origin` does not
- *  tell: REMOTE there means a collaborator. A style that does not say (it throws) counts as the file's own. */
-function isLibraryStyle(id: string, type: ChangeType, style: unknown): boolean {
-  if (type === "delete" || !isRecord(style)) return libraryStyles.has(id);
-  let remote: unknown;
-  try { remote = style.remote; } catch (e) { return libraryStyles.has(id); }
-  if (remote === true) libraryStyles.add(id); else libraryStyles.delete(id);
-  return remote === true;
+/** Whether a style event is about a library's style, not one of this file's own. The first plugin run after a file loads
+ *  gets a STYLE_CREATE for every library style in use (918 in one batch on a large file, measured live), which is no edit.
+ *  Four of those carried a style (`remote` true) and 914 carried none, all with origin REMOTE. A collaborator's edit is
+ *  REMOTE too, so `origin` alone does not tell: a create with a readable style goes by `remote`, and only a REMOTE create
+ *  with no style at all counts as a library's. (The create dialog sends LOCAL creates with no style: the file's own.) */
+function isLibraryStyle(id: string, type: ChangeType, style: unknown, origin: unknown): boolean {
+  let library = libraryStyles.has(id);
+  if (type !== "delete") {
+    if (isRecord(style)) {
+      try { library = style.remote === true; } catch (e) { /* it does not say: what is known of the id stands */ }
+    } else if (type === "create" && origin === "REMOTE") library = true;
+  }
+  if (library) libraryStyles.add(id); else libraryStyles.delete(id);
+  return library;
 }
 
 function onStyleChanges(event: unknown): void {
@@ -178,7 +183,7 @@ function onStyleChanges(event: unknown): void {
       // The event id's suffix changes on every event for the same style; the part through the comma (the style's own id) stays.
       const id = stableStyleId(c.id);
       const style = c.style;
-      if (isLibraryStyle(id, type, style)) continue;
+      if (isLibraryStyle(id, type, style, c.origin)) continue;
       const rec: ChangeRecord = { seq: 0, at, kind: "style", type, id };
       if (isRecord(style) && type !== "delete") {
         const name = str(() => style.name);

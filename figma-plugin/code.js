@@ -19356,17 +19356,19 @@
     } catch (e) {
     }
   }
-  function isLibraryStyle(id, type, style) {
-    if (type === "delete" || !isRecord(style)) return libraryStyles.has(id);
-    let remote;
-    try {
-      remote = style.remote;
-    } catch (e) {
-      return libraryStyles.has(id);
+  function isLibraryStyle(id, type, style, origin) {
+    let library = libraryStyles.has(id);
+    if (type !== "delete") {
+      if (isRecord(style)) {
+        try {
+          library = style.remote === true;
+        } catch (e) {
+        }
+      } else if (type === "create" && origin === "REMOTE") library = true;
     }
-    if (remote === true) libraryStyles.add(id);
+    if (library) libraryStyles.add(id);
     else libraryStyles.delete(id);
-    return remote === true;
+    return library;
   }
   function onStyleChanges(event) {
     try {
@@ -19379,7 +19381,7 @@
         if (type === void 0 || typeof c.id !== "string") continue;
         const id = stableStyleId(c.id);
         const style = c.style;
-        if (isLibraryStyle(id, type, style)) continue;
+        if (isLibraryStyle(id, type, style, c.origin)) continue;
         const rec = { seq: 0, at: at3, kind: "style", type, id };
         if (isRecord(style) && type !== "delete") {
           const name = str3(() => style.name);
