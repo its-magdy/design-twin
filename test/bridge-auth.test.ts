@@ -195,7 +195,7 @@ console.log("not the bridge:");
 }
 /** The same port, one after the other: a listener takes the first socket `dial` opens, gives the port up, and passes that
  *  socket on to the bridge that starts there next (`run`). A dial that
- *  lands while a bridge is still starting is refused the same way. False when this OS does not let the port change hands with a socket open. */
+ *  lands while a bridge is still starting can be refused the same way. False when this OS does not let the port change hands with a socket open. */
 async function dialledTooEarly<T>(dial: (port: number) => T, run: (dialled: T, bridge: ReturnType<typeof core.createBridge>) => Promise<void>, done: (dialled: T) => void): Promise<boolean> {
   const held: net.Socket[] = [];
   const squatter = net.createServer((s) => { s.pause(); s.on("error", () => {}); held.push(s); });

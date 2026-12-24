@@ -96,8 +96,8 @@ export interface FakePlugin {
 
 /** The closes with which the bridge refuses a socket it has not registered (server-core.ts CLOSE_*): a wrong token, no
  *  handshake in time, a dial from before it was listening, too many waiting. The one from before it was listening is met
- *  by a plugin that races a starting CLI: the bridge listens on 127.0.0.1, then on ::1, and only then notes when it was
- *  listening, so a dial that lands in between is refused as too early. */
+ *  by a plugin that races a starting CLI: the bridge listens on 127.0.0.1, then on ::1 (if there is one), and only then notes when it was
+ *  listening, so a dial that lands in between can be refused as too early. */
 const REFUSED: readonly number[] = [4401, 4408, 4409, 1013];
 
 const isFailure = (a: unknown): a is Failure => typeof a === "object" && a !== null && "failure" in a && typeof a.failure === "string";
