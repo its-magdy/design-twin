@@ -1277,6 +1277,8 @@ console.log("input fields: border on an inner frame:");
   const stack = low([part("a", "#000000"), part("b", "#ffffff80", { fills: [solid("#000000"), solid("#ffffff80")] })]);
   check("[runs] stacked solids are measured together (#808080, 3.95:1), not by the top one", stack.length === 1 && Math.abs((stack[0]?.ratio ?? 0) - 3.95) < 0.05 && /#808080/.test(stack[0]?.message ?? ""));
   check("[runs] an export from before runs[].fills: a part with no colour stated is not guessed", low([part("a", "#000000"), part("b")]).length === 0 && eye([part("a", "#000000"), part("b")]).length === 0);
+  const grey = (fills?: Runs[number]["fills"]): Runs => [part("Big", "#888888", {}, 32), part("small", "#888888", fills ? { fills } : {})];
+  check("[runs] a paint hidden under a solid makes no second colour", low(grey([solid("#000000"), solid("#888888")])).length === 0 && low(grey()).length === 0);
   // one colour in several formats: word for word what the same text without runs gives
   const bare = (n: NodeInput) => { const { runs: _, ...rest } = n; return rest as NodeInput; };
   const same = (n: NodeInput): boolean => ["low-contrast", "contrast-manual"].every((c) => JSON.stringify(codes(on(n), c as "low-contrast")) === JSON.stringify(codes(on(bare(n)), c as "low-contrast")));

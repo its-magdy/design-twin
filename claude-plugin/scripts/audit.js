@@ -526,7 +526,7 @@ function drawnRuns(n) {
     const font = r.font || {};
     const paint = paintOf(font, r.fills);
     if (!paint.byEye && !paint.solids.length && font.color) continue;
-    out.push({ text: r.text, font, tokens: r.tokens || {}, ...paint, key: r.fills?.length ? JSON.stringify(r.fills) : colorKey(font.color) ?? "" });
+    out.push({ text: r.text, font, tokens: r.tokens || {}, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
   }
   return out;
 }
@@ -1053,7 +1053,7 @@ function tokenBindings(n) {
   const paints = (list, field) => {
     for (const p of Array.isArray(list) ? list : []) {
       add(p?.tokens, field);
-      if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens, field);
+      if (p?.type === "gradient") for (const s of Array.isArray(p.stops) ? p.stops : []) add(s?.tokens, field);
     }
   };
   add(n.tokens);
@@ -1713,9 +1713,10 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
         const bgToken = ctx.backdrop.token;
         if (n.type !== "TEXT" || !bgToken) return;
         const own = n.tokens && (n.tokens.fills || n.tokens.textRangeFills) || (n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean);
-        for (const { fg } of runTokens(n) ?? [{ fg: own }]) {
+        for (const { fg, font } of runTokens(n) ?? [{ fg: own, font: void 0 }]) {
           if (!fg || typeof fg !== "string") continue;
-          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name }));
+          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0 }));
+          pair.required = Math.max(pair.required, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST);
           if (pair.nodes.length < 4 && !pair.nodes.includes(n.id)) pair.nodes.push(n.id);
         }
       });
@@ -1729,7 +1730,7 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
       const bg = resolve(p.bg, mode);
       if (!fg || !bg) continue;
       const r = contrastRatio(fg.a < 1 ? compositeOver(fg, bg) : fg, bg);
-      if (r >= MIN_CONTRAST) continue;
+      if (r >= p.required) continue;
       failures.push({ mode, fg: p.fg, bg: p.bg, ratio: Number(r.toFixed(2)), nodes: p.nodes, sample: p.sample });
     }
   }
@@ -1758,7 +1759,7 @@ function textToken(n) {
 }
 function runTokens(n) {
   const runs = n.type === "TEXT" ? colouredRuns(n) : null;
-  return runs && runs.flatMap((r) => {
+  return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => {
     const t = r.tokens.fills, fg = Array.isArray(t) && t.length === 1 ? t[0] : t;
     return typeof fg === "string" && fg && !r.byEye && r.solids.length === 1 ? [{ fg, font: r.font }] : [];
   });
@@ -1775,7 +1776,7 @@ function colourBindings(n) {
     add(r?.tokens?.fills);
     for (const p of Array.isArray(r?.fills) ? r.fills : []) {
       add(p?.tokens?.color);
-      if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens?.color);
+      if (p?.type === "gradient") for (const s of Array.isArray(p.stops) ? p.stops : []) add(s?.tokens?.color);
     }
   }
   return out;

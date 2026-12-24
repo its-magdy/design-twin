@@ -347,9 +347,11 @@ function expectFont({ n, spec, skip }: NodeSpecCtx): void {
   if (!runs) { if (colour) spec.color = normColor(colour); return; }
   // in several colours: the element's one colour is compared with the first part that shows, the others' are listed (a
   // gradient or image on a part: expectUncompared)
-  const first = colour ? normColor(colour) : null;
+  // (one solid only: `font.color` of a gradient or a stack is the top solid, not what shows)
+  const one = runs[0] && !runs[0].byEye && runs[0].solids.length === 1;
+  const first = one && colour ? normColor(colour) : null;
   if (first !== null) { spec.color = first; spec.colorOf = runs[0]?.text ?? ""; }
-  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length).map((r) => normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
+  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
   if (later.length) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
 /** the solid fill that shows (a vector's fill, a box's background, a TEXT's colour) and whether other paint decorates it */

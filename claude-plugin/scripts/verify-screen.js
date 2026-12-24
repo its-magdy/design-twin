@@ -4906,7 +4906,7 @@ function drawnRuns(n) {
     const font = r.font || {};
     const paint = paintOf(font, r.fills);
     if (!paint.byEye && !paint.solids.length && font.color) continue;
-    out.push({ text: r.text, font, tokens: r.tokens || {}, ...paint, key: r.fills?.length ? JSON.stringify(r.fills) : colorKey(font.color) ?? "" });
+    out.push({ text: r.text, font, tokens: r.tokens || {}, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
   }
   return out;
 }
@@ -5118,12 +5118,13 @@ function expectFont({ n, spec, skip }) {
     if (colour) spec.color = normColor(colour);
     return;
   }
-  const first = colour ? normColor(colour) : null;
+  const one = runs[0] && !runs[0].byEye && runs[0].solids.length === 1;
+  const first = one && colour ? normColor(colour) : null;
   if (first !== null) {
     spec.color = first;
     spec.colorOf = runs[0]?.text ?? "";
   }
-  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length).map((r) => normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
+  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
   if (later.length) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} \u2014 ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
 function expectPaint({ n, spec, paints }) {

@@ -446,7 +446,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     const first = owners[0];
     return first ? { owner: first, mixed } : null;
   };
-  /** the element whose own text starts with `words` (or is their start), the first in document order; null = none does */
+  /** the shown element whose own text starts with `words` (or is their start), the first in document order; null = none does */
   const holderOf = (el: PageElement, words: string): PageElement | null => {
     const flat = (t: string): string => t.replace(/\s+/g, " ").trim().toLowerCase();
     const want = flat(words), kids = Array.from(el.children);
@@ -454,7 +454,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       const child = n.nodeType === 3 ? undefined : kids.find((c) => (c as PageNode) === n);
       const t = n.nodeType === 3 ? flat(n.nodeValue || "") : "";
       if (t && (t.startsWith(want) || want.startsWith(t))) return el;
-      const found = child ? holderOf(child, words) : null;
+      const found = child && dt.visible(child) ? holderOf(child, words) : null;
       if (found) return found;
     }
     return null;

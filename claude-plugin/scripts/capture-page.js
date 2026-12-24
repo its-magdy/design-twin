@@ -1528,7 +1528,7 @@ function measureElements(input) {
       const child = n.nodeType === 3 ? void 0 : kids.find((c) => c === n);
       const t = n.nodeType === 3 ? flat(n.nodeValue || "") : "";
       if (t && (t.startsWith(want) || want.startsWith(t))) return el;
-      const found = child ? holderOf(child, words) : null;
+      const found = child && dt.visible(child) ? holderOf(child, words) : null;
       if (found) return found;
     }
     return null;

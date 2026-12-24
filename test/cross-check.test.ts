@@ -1172,6 +1172,7 @@ console.log("cross-check — each colour of a text in several colours is read:")
       { name: "Main", collection: "Theme", key: "a2", type: "COLOR", values: { Dark: "#ffffff", Light: "#121319" } },
       { name: "Dim", collection: "Theme", key: "a3", type: "COLOR", values: { Dark: "#3a3a40", Light: "#121319" } },
       { name: "Pale", collection: "Theme", key: "a4", type: "COLOR", values: { Dark: "#e0e0e0", Light: "#eeeeee" } },
+      { name: "Mid", collection: "Theme", key: "a5", type: "COLOR", values: { Dark: "#888888", Light: "#888888" } },
       { name: "Kit/Glow", collection: "Kit", key: "b1", type: "COLOR", values: { Light: "#1d1b20", Dark: "#e6e0e9" } },
     ],
   });
@@ -1190,6 +1191,12 @@ console.log("cross-check — each colour of a text in several colours is read:")
   ok("[runs] one token over several formats is judged as before", rows(go([part("a", "#3a3a40", "Dim"), part("b", "#3a3a40", "Dim")], ["Dim"])).length === 1);
   ok("[runs] a token under other paint on its run is no pair (what shows is not that token)",
     rows(go([part("a", "#ffffff", "Main"), part("b", "#3a3a40", "Dim", { fills: [{ type: "solid", color: "#3a3a40", tokens: { color: "Dim" } }, { type: "gradient", kind: "GRADIENT_LINEAR" }] })], ["Main", "Dim"])).length === 0);
+  const at = (t: string, color: string, token: string, size: number) => part(t, color, token, { font: { family: "Inter", size, color } });
+  const greys = (size: number) => derived(go([part("a", "#ffffff", "Main"), at("b", "#888888", "Mid", size)], ["Main", "Mid"], { Theme: "Dark" }));
+  ok("[runs] a large part needs 3:1 in a mode nobody drew, a small one 4.5:1", greys(32) === "" && greys(14) === "Mid");
+  ok("[runs] one failing token on a large and a small part: the row has the small one's 4.5:1", rows(go([at("a", "#3a3a40", "Dim", 32), at("b", "#3a3a40", "Dim", 14), part("c", "#ffffff", "Main")], ["Dim", "Main"]))[0]?.required === 4.5);
+  const oddStops: unknown = [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: {} }];
+  ok("[runs] gradient stops that are no list are read as none, not a crash", rows(go([part("a", "#ffffff", "Main"), part("b", undefined as unknown as string, undefined, { fills: oddStops as NonNullable<Runs[number]["fills"]> })], [])).length === 0);
   const stop = go([part("a", "#ffffff", "Main"), { text: "b", font: { family: "Inter", size: 14 }, fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: "#1d1b20", tokens: { color: "Kit/Glow" } }] }] }], []);
   ok("[runs] a variable bound on a run's gradient stop counts for the mixed modes", stop.findings.find((f) => f.code === "mixed-mode-bindings")?.nodeId === "2:1");
   const paint = go([part("a", "#ffffff", "Main"), part("b", "#1d1b20", undefined, { fills: [{ type: "image" }, { type: "solid", color: "#1d1b2080", tokens: { color: "Kit/Glow" } }] })], []);

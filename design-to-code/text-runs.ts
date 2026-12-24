@@ -1,6 +1,6 @@
 // The parts of a mixed-format text (`runs[]`), read one way by the audit, cross-check and verify. On such a text the
 // node's own `font` is its FIRST run's (figma-plugin/src/text.ts), so its colour says nothing about the rest.
-import { colorKey, parseHex } from "./color.ts";
+import { formatHex, parseHex } from "./color.ts";
 import type { Rgba } from "./color.ts";
 import type { FontSpec, IrNode, Paint, TokenMap } from "./types.ts";
 
@@ -13,7 +13,7 @@ export interface DrawnRun {
   solids: Rgba[];
   /** a gradient, an image or a blended colour shows: no one colour can be worked out */
   byEye: boolean;
-  /** what tells one run's paint from another's */
+  /** what tells one run's paint from another's, as it shows (a paint hidden under a solid is no difference) */
   key: string;
 }
 
@@ -43,7 +43,7 @@ export function drawnRuns(n: IrNode): DrawnRun[] {
     const font = r.font || {};
     const paint = paintOf(font, r.fills);
     if (!paint.byEye && !paint.solids.length && font.color) continue; // transparent
-    out.push({ text: r.text, font, tokens: r.tokens || {}, ...paint, key: r.fills?.length ? JSON.stringify(r.fills) : colorKey(font.color) ?? "" });
+    out.push({ text: r.text, font, tokens: r.tokens || {}, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
   }
   return out;
 }
@@ -54,7 +54,7 @@ export function colouredRuns(n: IrNode): DrawnRun[] | null {
   return new Set(runs.map((r) => r.key)).size > 1 ? runs : null;
 }
 
-/** The colour of a text's first words: its first run that shows, else its own font's (spaces before them have one too). */
+/** The stated colour of a text's first words: its first run that shows, else its own font's (spaces before them have one too). */
 export function firstColour(n: IrNode): string | undefined {
   const first = drawnRuns(n)[0];
   return (first ? first.font : n.font)?.color;
