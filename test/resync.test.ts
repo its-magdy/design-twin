@@ -164,7 +164,12 @@ console.log("\nvariables.json: a hygiene line a later pull fixed:");
 
   const two = { M: "#000000", N: "#111111" }, dead = { M: { aliasOf: "V:9" } };
   check("a colour whose collection this pull could not resolve keeps its raw-value line", is(lines([[V("a", "k1", { values: two })], [raw("a")]], [[V("b", "k1", { values: two, collection: undefined })], [], "B"]), [raw("b")]));
-  check("…unless it is an alias now", !lines([[V("a", "k1", { values: two })], [raw("a")]], [[V("a", "k1", { values: { M: { aliasOf: "z" }, N: { aliasOf: "z" } }, collection: undefined })], [], "B"]).includes("semantic"));
+  const inTheme = (modes: string[], next: Vars) => { const c = tokens({ collections: [{ name: "Theme", key: "c1", modes }], variables: [V("a", "k1", { collectionKey: "c1" })] });
+    return JSON.stringify(mergeVariablesDoc(mergeVariablesDoc(null, { ...c, hygiene: [raw("a")] }, { screen: "A" }).doc, { ...tokens({ variables: next }), hygiene: [] }, { screen: "B" }).doc.hygiene); };
+  check("…the collection's modes count, not the values the record has", [[V("z", "k2")], [V("a", "k1", { collection: undefined })]].every((next) => is(inTheme(["Day", "Night"], next), [raw("a")])));
+  check("…so in a one-mode collection the line is not this variable's", is(inTheme(["Day"], [V("z", "k2")]), []));
+  check("a malformed extension in the file on disk does not stop a pull", is(JSON.stringify(pull({ variables: [{ ...V("a", "k1"), extensions: [null] }], hygiene: ["file line"] }, [V("z", "k2")], []).hygiene), ["file line"]));
+  check("a colour that is an alias now drops its raw-value line, even with its collection unresolved", !lines([[V("a", "k1", { values: two })], [raw("a")]], [[V("a", "k1", { values: { M: { aliasOf: "z" }, N: { aliasOf: "z" } }, collection: undefined })], [], "B"]).includes("semantic"));
   check("other screens' raw colours and broken aliases stay too", is(lines([[V("a", "k1", { values: two }), V("c", "k2", { values: { M: { composed: { color: { aliasOf: "V:9" }, opacity: 50 } } } })], [raw("a"), broken("c")]], [[V("z", "k3")], [], "B"]), [raw("a"), broken("c")]));
   const brand = (values: object) => ({ extensions: [{ collection: "Brand", collectionKey: "x", values, overrides: ["M"] }] });
   check("a broken alias in a brand this pull did not read stays, under the variable's new name", is(lines([[V("a", "k1", brand(dead))], [all("a"), broken("a")]], [[V("b", "k1", fixed)], [], "B"]), [broken("b")]));

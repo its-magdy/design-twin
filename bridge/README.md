@@ -558,7 +558,7 @@ Three consequences worth knowing:
   differently the newest wins and the disagreement is recorded under `_conflicts` and in `hygiene`. A new name, scopes
   or description is taken from the newest pull too, and an alias from another screen follows the new name.
   A `hygiene` line about a variable goes once a later pull reads that variable without the problem. It stays while the
-  problem is in something that pull did not read: another screen's variable, or a library brand.
+  problem is in something that pull did not read: another screen's variable, or a library brand whose values are still in this file.
   It holds only the variables bound by the pulled nodes — to find the variable behind a library colour,
   look it up on the library catalog: `bun --no-install --no-env-file <scripts>/tokens.js <library>/tokens.json --lookup <hex>` (`ffbc1c`, or a quoted `'#ffbc1c'`:
   an unquoted `#` starts a shell comment). `<scripts>` is the Claude Code plugin's `scripts/` folder:

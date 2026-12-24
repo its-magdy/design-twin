@@ -120,7 +120,7 @@ list of merged PRs.
     two pulls used `--no-assets`. A warning names them, since a redrawn one would not show. A
     layer pulled on its own from inside another frame gets a warning with its old and new position instead.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
-  warning about something that pull did not read stays: another screen's variable, or a library brand.
+  warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
 

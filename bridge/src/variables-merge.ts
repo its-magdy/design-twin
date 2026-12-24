@@ -158,8 +158,9 @@ const aliasTargets = (values: ModeValues | undefined): string[] => Object.values
 /** The earlier hygiene lines that still hold, each under its variable's present name. A pull that read a variable again
  *  says itself what is wrong with it, so an earlier line stays only where a record that pull could not judge still shows
  *  the problem: a variable it did not carry, a colour whose collection it could not resolve (so not how many modes it
- *  has), a library brand it did not read. `merged` is a variable's record after the merge. */
-function linesStillHeld(lines: readonly string[], before: readonly Variable[], next: readonly Variable[], merged: (v: Variable) => Variable | undefined): string[] {
+ *  has), a library brand it did not read. `merged` is a variable's record after the merge, `modesOf` its collection's modes. */
+function linesStillHeld(lines: readonly string[], before: readonly Variable[], next: readonly Variable[],
+  merged: (v: Variable) => Variable | undefined, modesOf: (v: Variable) => readonly string[] | undefined): string[] {
   const keyOf = (problem: Problem, name: string, target = ""): string => JSON.stringify([problem, name, target]);
   const read = new Map(next.map((v) => [varId(v), v]));
   const held = new Map<string, Set<string>>(); // a problem the records show -> the present names of the variables that have it
@@ -171,9 +172,9 @@ function linesStillHeld(lines: readonly string[], before: readonly Variable[], n
       held.set(key, names.add(after?.name ?? v.name));
     };
     if (!now && Array.isArray(v.scopes) && v.scopes.includes("ALL_SCOPES")) show("scopes");
-    if ((!now || now.collection === undefined) && last.type === "COLOR" && Object.keys(last.values ?? {}).length > 1 && !aliasTargets(last.values).length) show("raw");
+    if ((!now || now.collection === undefined) && last.type === "COLOR" && modesOf(after ?? v)?.length !== 1 && !aliasTargets(last.values).length) show("raw");
     const brands = !now || (now.extensions === undefined && after?.extensions !== undefined) ? v.extensions : undefined;
-    for (const values of [now ? undefined : v.values, ...(Array.isArray(brands) ? brands : []).map((x) => x.values)]) for (const target of aliasTargets(values)) show("alias", target);
+    for (const values of [now ? undefined : v.values, ...(Array.isArray(brands) ? brands : []).map((x) => (isRecord(x) ? x.values : undefined))]) for (const target of aliasTargets(values)) show("alias", target);
   }
   return lines.flatMap((line) => {
     const text = String(line);
@@ -277,7 +278,7 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
   const hygiene: string[] = [];
   const seenHy = new Set<string>();
   const held = linesStillHeld(Array.isArray(prev.hygiene) ? prev.hygiene : [], prevVariables, Array.isArray(nextDoc.variables) ? nextDoc.variables : [],
-    (v) => variables[varIndex.get(varId(v)) ?? -1]);
+    (v) => variables[varIndex.get(varId(v)) ?? -1], (v) => collections[collIndex.get(collId({ key: v.collectionKey, name: v.collection })) ?? -1]?.modes);
   for (const h of held.concat(Array.isArray(nextDoc.hygiene) ? nextDoc.hygiene : [])) {
     const s = String(h);
     if (seenHy.has(s)) continue;
