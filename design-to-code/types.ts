@@ -1405,7 +1405,8 @@ export interface TokensDiff {
   /** human labels (collection / name (key …) when the name is ambiguous) */
   added: string[];
   removed: string[];
-  changed: Array<{ name: string; collection?: string; key?: string; modes: Array<{ mode: string; before: string | undefined; after: string | undefined }> }>;
+  /** `modes`: the values that changed; `fields`: what else did (name, collection, scopes, code syntax, description, …) */
+  changed: Array<{ name: string; collection?: string; key?: string; modes: Array<{ mode: string; before: string | undefined; after: string | undefined }>; fields: FieldDiff[] }>;
   collections: FieldDiff[];
 }
 export interface CatalogBrief { key?: string; id?: string; name: string; type?: "COMPONENT" | "COMPONENT_SET" }

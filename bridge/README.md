@@ -540,7 +540,8 @@ Three consequences worth knowing:
   pulling screen B never deletes screen A's tokens — replacing the file would leave A's theme
   unresolvable, silently, while the build still rendered from the raw hex beside every binding. The raw
   per-pull slice is kept verbatim as the screen's `.vars.json`. When two screens resolve one variable
-  differently the newest wins and the disagreement is recorded under `_conflicts` and in `hygiene`.
+  differently the newest wins and the disagreement is recorded under `_conflicts` and in `hygiene`. A new name, scopes
+  or description is taken from the newest pull too.
   It holds only the variables bound by the pulled nodes — to find the variable behind a library colour,
   look it up on the library catalog: `bun --no-install --no-env-file <scripts>/tokens.js <library>/tokens.json --lookup <hex>` (`ffbc1c`, or a quoted `'#ffbc1c'`:
   an unquoted `#` starts a shell comment). `<scripts>` is the Claude Code plugin's `scripts/` folder:

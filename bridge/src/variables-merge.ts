@@ -183,11 +183,10 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
       continue;
     }
     if (sameValue(before, v)) {
-      // Same token, same resolution — keep the richer record rather than the newer one, so a slice
-      // that happened to read fewer scopes cannot strip fields an earlier slice captured.
-      // `extensions` is the exception: a read that has them is the current one, and a read without them
-      // (a later screen that never pinned that library brand) must not wipe them.
-      variables[at] = Object.assign({}, v, before, v.extensions ? { extensions: v.extensions } : {});
+      // Same token, same resolution: the newer read wins field by field, so a rename or new scopes get here. A field
+      // it does not carry stays: a slice that read fewer cannot strip what an earlier one captured (`extensions` of a
+      // later screen that never pinned that library brand).
+      variables[at] = Object.assign({}, before, v);
       stats.kept++;
       continue;
     }

@@ -50,7 +50,8 @@ decisions:** `codeToken`/`verdict`/`decision` per token, `mapModule`/`verdict` p
 `deviations[]` as `{nodeId, field, designed, built, reason}` (record a deviation you already know about when you
 build it, with its reason — the verifier never writes one; a `field: "reference"` row says the reference PNG is
 only a stand-in there, e.g. an illustration you do not reproduce, and `--compare` shows that on the visual line without
-waiving a delta), `allowedLiterals[]` when needed, and `verification` (step 5). Re-running it merges; filled fields survive. `--seed-from <plan>` (repeatable) pre-fills still-empty rows from
+waiving a delta), `allowedLiterals[]` when needed, and `verification` (step 5). Re-running it merges; filled fields survive, except what the design no longer supports: a `hidden-only` token whose layer is now shown is open
+again, an instance swapped for another component loses the old one's answers (stderr names it), and a `mapModule` that came from the map follows the map. `--seed-from <plan>` (repeatable) pre-fills still-empty rows from
 a sibling screen's plan when the token (same key and value) or component (same set key) is the same
 thing; seeded rows carry `seededFrom` — review them, they are never overwritten once filled. The `Stop` hook checks the
 built code against this file, so it must exist before step 3. **On a large export, filling in

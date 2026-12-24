@@ -189,8 +189,8 @@ writes the real path here, not there).
    Nodes are matched by id, so a rename reads as a rename. Nested values are reported by leaf
    (`fills[0].stops[2].color`), a variant swap is one change on the instance (its regenerated
    sublayers are counted, not listed), and "asset bytes" means the icon was re-drawn in place. Nodes that only moved because something
-   above them changed are counted, not listed — that is the layout doing its job, not a change to
-   make. Give the user the list grouped as the file groups it (changed / added / removed / reordered,
+   above them changed, or because the whole frame was moved on the canvas, are counted, not listed — that is the layout doing its job, not a change to
+   make. A warning that one side was pulled with `--no-assets` means a redrawn icon would not show: re-pull without it to compare them. Give the user the list grouped as the file groups it (changed / added / removed / reordered,
    and token values), say which items you intend to apply, and flag any that look unintended (a
    detached instance, a token binding replaced by a raw hex, a whole section removed). "Nothing
    changed" is a complete and useful answer — stop there.
@@ -223,6 +223,10 @@ writes the real path here, not there).
        native stack) or update the project's theme
        file, whichever the project uses. A token that was *removed or renamed* leaves stale
        `tokens[]` rows in every plan that resolved to it — list those plans; don't fix only this one.
+     - *token renamed, or its scopes or details changed* (the token diff's own section; a renamed collection is under
+       "Collections / modes") — no value changed. A rename changes the names the token source is generated with: re-run it,
+       then update the code that uses the old name, or keep the code's name and tell the user. Scopes and descriptions
+       need no code change.
      - *text / typography / paint / layout / shape field* — convert with the profile, reuse the
        plan's existing token decisions, and add a row to `tokens[]` only for a value that is
        genuinely new. A new value with no token is **MISSING**, exactly as in build-screen: set
@@ -237,7 +241,9 @@ writes the real path here, not there).
        before deleting.
      - *hidden toggled* — a hidden layer is a conditional state, not a deletion; make it conditional.
      - *reordered* — move the elements; check focus/tab order still follows the visual order.
-   - **Keep the plan true:** update `files[]` and `anchors{}` if files or sections were added, moved
+   - **Keep the plan true:** when layers were shown, instances swapped or their props changed, re-run plan-skeleton into the
+     plan (`--out <plan.json>`): it keeps your answers, empties the ones about a component that is gone (it names them) and
+     reopens a token that is no longer hidden — decide those again. Update `files[]` and `anchors{}` if files or sections were added, moved
      or removed, and append the applied
      changes to a `syncs[]` array (`{date, summary, diff:["design/changes/<screen>.md", "design/changes/<screen>-shared.md"]}`) so the next
      sync — and the next reader — can see what happened.

@@ -597,14 +597,14 @@ function fieldDiffs(key, before, after, category) {
 }
 function index(doc) {
   const out = /* @__PURE__ */ new Map();
-  const walk = (node, parent, trail) => {
+  const walk = (node, parent, trail, canvas) => {
     if (!node || typeof node !== "object" || node.id === void 0) return;
     const here = [...trail, node.name || node.type || node.id];
     const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)) });
-    for (const k of kids) walk(k, node, here);
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas });
+    for (const k of kids) walk(k, node, here, node.type === "GROUP" ? canvas : null);
   };
-  for (const r of screenRoots(doc)) walk(r, null, []);
+  for (const r of screenRoots(doc)) walk(r, null, [], r.absolute ? null : r);
   return out;
 }
 var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
@@ -654,12 +654,30 @@ function readCells(a, b) {
   };
   return [keep(a), keep(b)];
 }
+function movedWithCanvas(old, neu, key) {
+  if (!old.canvas || !neu.canvas) return false;
+  const off = (e, root) => (e.node[key] ?? 0) - (root[key] ?? 0);
+  return Math.abs(off(old, old.canvas) - off(neu, neu.canvas)) <= 0.02;
+}
+var ASSET_KEYS = /* @__PURE__ */ new Set(["asset", "assetFrom", "assetSkipped", "geometry"]);
+var VECTORS = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "LINE", "POLYGON", "ELLIPSE"]);
+var hasGraphic = (n) => n.asset !== void 0 || n.geometry !== void 0;
+var skippedBeside = (a, b) => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type));
+var assetUnknown = (a, b) => skippedBeside(a, b) || skippedBeside(b, a);
+var bareTransform = (n) => {
+  const { sourceTransform, ...rest } = n;
+  return { ...rest, ...sourceTransform };
+};
 function nodeFields(old, neu, raw = false) {
-  const [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
+  let [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
+  const noAsset = assetUnknown(before, after);
+  if (noAsset) [before, after] = [bareTransform(before), bareTransform(after)];
   const fields = [];
   const noProps = before.propsUnreadable || after.propsUnreadable;
   for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (noProps && (key === "props" || key === "propTokens" || key === "propsUnreadable")) continue;
+    if (noAsset && ASSET_KEYS.has(key)) continue;
+    if ((key === "x" || key === "y") && movedWithCanvas(old, neu, key)) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
   }
@@ -690,6 +708,10 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   const stub = (n) => n.unreadable !== void 0;
   const stubsNew = lostIn(B, stub), stubsOld = lostIn(A, stub), noPropsAny = [...new Map([...lostIn(A, (n) => !!n.propsUnreadable), ...lostIn(B, (n) => !!n.propsUnreadable)].map((l) => [l.id, l])).values()];
   const cellsAny = [...new Map([...lostIn(A, cellLost), ...lostIn(B, cellLost)].map((l) => [l.id, l])).values()];
+  const noAssets = [...B].flatMap(([id, b]) => {
+    const a = A.get(id);
+    return a && assetUnknown(a.node, b.node) && (hasGraphic(a.node) || hasGraphic(b.node)) ? [{ id, name: b.node.name }] : [];
+  });
   const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
   const underStub = (idx, e) => {
     for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
@@ -731,6 +753,7 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
+  if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
 }

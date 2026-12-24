@@ -485,14 +485,14 @@ function fieldDiffs(key, before, after, category) {
 }
 function index(doc) {
   const out = /* @__PURE__ */ new Map();
-  const walk2 = (node, parent, trail) => {
+  const walk2 = (node, parent, trail, canvas) => {
     if (!node || typeof node !== "object" || node.id === void 0) return;
     const here = [...trail, node.name || node.type || node.id];
     const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)) });
-    for (const k of kids) walk2(k, node, here);
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas });
+    for (const k of kids) walk2(k, node, here, node.type === "GROUP" ? canvas : null);
   };
-  for (const r of screenRoots(doc)) walk2(r, null, []);
+  for (const r of screenRoots(doc)) walk2(r, null, [], r.absolute ? null : r);
   return out;
 }
 var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
@@ -542,12 +542,30 @@ function readCells(a, b) {
   };
   return [keep(a), keep(b)];
 }
+function movedWithCanvas(old, neu, key) {
+  if (!old.canvas || !neu.canvas) return false;
+  const off = (e, root) => (e.node[key] ?? 0) - (root[key] ?? 0);
+  return Math.abs(off(old, old.canvas) - off(neu, neu.canvas)) <= 0.02;
+}
+var ASSET_KEYS = /* @__PURE__ */ new Set(["asset", "assetFrom", "assetSkipped", "geometry"]);
+var VECTORS = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "LINE", "POLYGON", "ELLIPSE"]);
+var hasGraphic = (n) => n.asset !== void 0 || n.geometry !== void 0;
+var skippedBeside = (a, b) => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type));
+var assetUnknown = (a, b) => skippedBeside(a, b) || skippedBeside(b, a);
+var bareTransform = (n) => {
+  const { sourceTransform, ...rest } = n;
+  return { ...rest, ...sourceTransform };
+};
 function nodeFields(old, neu, raw = false) {
-  const [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
+  let [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
+  const noAsset = assetUnknown(before, after);
+  if (noAsset) [before, after] = [bareTransform(before), bareTransform(after)];
   const fields = [];
   const noProps = before.propsUnreadable || after.propsUnreadable;
   for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (noProps && (key === "props" || key === "propTokens" || key === "propsUnreadable")) continue;
+    if (noAsset && ASSET_KEYS.has(key)) continue;
+    if ((key === "x" || key === "y") && movedWithCanvas(old, neu, key)) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
   }
@@ -578,6 +596,10 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   const stub = (n) => n.unreadable !== void 0;
   const stubsNew = lostIn(B, stub), stubsOld = lostIn(A, stub), noPropsAny = [...new Map([...lostIn(A, (n) => !!n.propsUnreadable), ...lostIn(B, (n) => !!n.propsUnreadable)].map((l) => [l.id, l])).values()];
   const cellsAny = [...new Map([...lostIn(A, cellLost), ...lostIn(B, cellLost)].map((l) => [l.id, l])).values()];
+  const noAssets = [...B].flatMap(([id, b]) => {
+    const a = A.get(id);
+    return a && assetUnknown(a.node, b.node) && (hasGraphic(a.node) || hasGraphic(b.node)) ? [{ id, name: b.node.name }] : [];
+  });
   const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
   const underStub = (idx, e) => {
     for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
@@ -619,6 +641,7 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
+  if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
 }
@@ -1242,6 +1265,8 @@ var COMPONENTS = "components.json";
 var LIBRARY_FILE_NAMES = [TOKENS2, ...STYLE_KINDS.map((row) => row.file), COMPONENTS, HYGIENE2, INDEX2];
 
 // design-to-code/design-diff.ts
+var TOKEN_IGNORED = /* @__PURE__ */ new Set(["values", "extensions", "key", "collection", "collectionKey", "tier", "remote", "publish"]);
+var readThrough = (v, names) => !isJsonObject(v) ? v : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "aliasOf" && typeof x === "string" ? names.get(x) ?? x : readThrough(x, names)]));
 function diffTokens(oldDoc, newDoc) {
   const idOf = (v) => typeof v.key === "string" && v.key ? "k:" + v.key : "n:" + JSON.stringify([v.collection || "", v.name]);
   const keyed = (doc) => new Map((doc.variables || []).map((v) => [idOf(v), v]));
@@ -1276,20 +1301,37 @@ function diffTokens(oldDoc, newDoc) {
   };
   const added = [...B].filter(([k]) => !pairs.has(k)).map(([, v]) => label(v));
   const removed = [...A].filter(([k]) => !pairedA.has(k)).map(([, v]) => label(v));
+  const count = (m, name) => [...m.values()].filter((v) => v.name === name).length;
+  const renamed = /* @__PURE__ */ new Map();
+  for (const [k, pk] of pairs) {
+    const a = A.get(pk)?.name, b = B.get(k)?.name;
+    if (a !== void 0 && b !== void 0 && a !== b && count(A, a) === 1 && count(B, b) === 1) renamed.set(a, b);
+  }
+  const newCollection = new Map((newDoc.collections || []).flatMap((c) => c.key ? [[c.key, c.name]] : []));
+  const renamedCollections = new Set((oldDoc.collections || []).flatMap((c) => {
+    const n = c.key ? newCollection.get(c.key) : void 0;
+    return n !== void 0 && n !== c.name ? [JSON.stringify([c.name, n])] : [];
+  }));
   const changed = [];
   for (const [k, b] of B) {
     const pk = pairs.get(k);
     const a = pk !== void 0 ? A.get(pk) : null;
     if (!a) continue;
-    const valuesOf = (v) => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${o.extension.collection} / ${o.mode}`, o.value])) });
+    const valuesOf = (v) => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${newCollection.get(o.extension.collectionKey ?? "") ?? o.extension.collection} / ${o.mode}`, o.value])) });
     const av = valuesOf(a), bv = valuesOf(b);
-    const modes = [.../* @__PURE__ */ new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]));
-    if (modes.length) changed.push({ name: label(b), ...ifDefined("collection", b.collection), ...ifDefined("key", b.key), modes: modes.map((m) => ({ mode: m, before: brief(av[m]), after: brief(bv[m]) })) });
+    const modes = [.../* @__PURE__ */ new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]) && !same(readThrough(av[m], renamed), bv[m]));
+    const fields = [];
+    if (a.collection !== b.collection && !renamedCollections.has(JSON.stringify([a.collection, b.collection]))) fields.push(...fieldDiffs("collection", a.collection, b.collection, "tokens"));
+    const scopesOf = (v) => v.scopes && [...v.scopes].sort().join(", ");
+    for (const key of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (!TOKEN_IGNORED.has(key)) fields.push(...key === "scopes" ? fieldDiffs(key, scopesOf(a), scopesOf(b), "tokens") : fieldDiffs(key, bag(a)[key], bag(b)[key], "tokens"));
+    }
+    if (modes.length || fields.length) changed.push({ name: label(b), ...ifDefined("collection", b.collection), ...ifDefined("key", b.key), modes: modes.map((m) => ({ mode: m, before: brief(av[m]), after: brief(bv[m]) })), fields });
   }
   const collNames = /* @__PURE__ */ new Map();
   for (const c of [...oldDoc.collections || [], ...newDoc.collections || []]) collNames.set(c.name, (collNames.get(c.name) || /* @__PURE__ */ new Set()).add(c.key || c.name));
   const colLabel = (c) => (collNames.get(c.name)?.size ?? 0) > 1 && c.key ? `${c.name} (key ${String(c.key).slice(0, 8)}\u2026)` : c.name;
-  const cols = (doc) => new Map((doc.collections || []).map((c) => [c.key ? "k:" + c.key : "n:" + c.name, { label: colLabel(c), v: { modes: c.modes, ...ifDefined("default", c.default) } }]));
+  const cols = (doc) => new Map((doc.collections || []).map((c) => [c.key ? "k:" + c.key : "n:" + c.name, { label: colLabel(c), v: { name: c.name, modes: c.modes, ...ifDefined("default", c.default), ...ifDefined("hiddenFromPublishing", c.hiddenFromPublishing) } }]));
   const CA = cols(oldDoc), CB = cols(newDoc), collections = [];
   for (const [id, e] of new Map([...CA, ...CB])) collections.push(...fieldDiffs(e.label, CA.get(id)?.v, CB.get(id)?.v, "collection"));
   return { kind: "tokens", summary: { added: added.length, removed: removed.length, changed: changed.length + (collections.length ? 1 : 0) }, warnings: [], added, removed, changed, collections };
@@ -1375,7 +1417,9 @@ function markdown(d, label) {
   }
   const line = (f) => `  - \`${f.field}\`: ${f.before === void 0 ? "\u2014" : f.before} \u2192 ${f.after === void 0 ? "\u2014" : f.after}`;
   if (d.kind === "tokens") {
-    if (d.changed.length) L.push("## Token values changed", ...d.changed.map((c) => `- \`${c.name}\` \u2014 ${c.modes.map((m) => `${m.mode}: ${m.before} \u2192 ${m.after}`).join("; ")}`), "");
+    const values = d.changed.filter((c) => c.modes.length), facts = d.changed.filter((c) => c.fields.length);
+    if (values.length) L.push("## Token values changed", ...values.map((c) => `- \`${c.name}\` \u2014 ${c.modes.map((m) => `${m.mode}: ${m.before} \u2192 ${m.after}`).join("; ")}`), "");
+    if (facts.length) L.push("## Tokens renamed, or their scopes or other details changed", ...facts.map((c) => `- \`${c.name}\` \u2014 ${c.fields.map((f) => `${f.field}: ${f.before ?? "\u2014"} \u2192 ${f.after ?? "\u2014"}`).join("; ")}`), "");
     if (d.collections.length) L.push("## Collections / modes changed", ...d.collections.map(line), "");
     if (d.added.length) L.push("## Tokens added", ...d.added.map((n) => `- \`${n}\``), "");
     if (d.removed.length) L.push("## Tokens removed", ...d.removed.map((n) => `- \`${n}\``), "");
