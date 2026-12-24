@@ -21,6 +21,8 @@ const TEMPLATE_EXT = /\.figma\.batch\.[tj]s$/;
 const CODE_NAME = /^[A-Za-z_$][\w$.]*$/;
 /** How many bad entries a message names before it only counts the rest. */
 const NAMED = 3;
+/** Said when only the template is wrong. */
+const READ = "; the entries were read without it";
 
 /** `identifier` is the code component; `name` tells entries that share one apart (icons drawn by one `Icon`). */
 export interface BatchMapping { url: string; identifier?: string | undefined; name?: string | undefined; source?: string | undefined }
@@ -62,11 +64,11 @@ export function readBatchFile(file: string): { mappings: BatchMapping[]; problem
 
     let header: ReturnType<typeof templateHeader> = {};
     const templateFile = text(group.templateFile);
-    if (!templateFile) problems.push(`${at}"templateFile" is missing`);
-    else if (!TEMPLATE_EXT.test(templateFile)) problems.push(`${at}"templateFile" must end in .figma.batch.ts or .figma.batch.js: ${templateFile}`);
+    if (!templateFile) problems.push(`${at}"templateFile" is missing${READ}`);
+    else if (!TEMPLATE_EXT.test(templateFile)) problems.push(`${at}"templateFile" must end in .figma.batch.ts or .figma.batch.js: ${templateFile}${READ}`);
     else {
       try { header = templateHeader(fs.readFileSync(path.resolve(path.dirname(file), templateFile), "utf8")); }
-      catch (e) { problems.push(`${at}the template ${templateFile} could not be read (${message(e)})`); }
+      catch (e) { problems.push(`${at}the template ${templateFile} could not be read (${message(e)})${READ}`); }
     }
 
     if (!isUnknownArray(group.components) || !group.components.length) { problems.push(`${at}"components" must be a list with at least one entry`); return; }
@@ -79,14 +81,14 @@ export function readBatchFile(file: string): { mappings: BatchMapping[]; problem
         bad.push(label ? `"${label}"` : `entry ${i + 1}`);
         return;
       }
-      const wrong = (["component", "source"] as const).filter((k) => entry[k] && typeof entry[k] !== "string");
+      const wrong = (["component", "source"] as const).filter((k) => entry[k] != null && typeof entry[k] !== "string");
       if (wrong.length) notText.push(`entry ${i + 1} (${wrong.join(", ")})`);
       const component = text(entry.component);
       const own = codeName(entry.componentName) ?? codeName(entry.name);
       mappings.push({
         url,
         identifier: component ?? header.component ?? own,
-        name: component ?? own ?? header.component,
+        name: component ?? own ?? (header.component && (text(entry.name) ?? header.component)),
         source: text(entry.source) ?? header.source,
       });
     });

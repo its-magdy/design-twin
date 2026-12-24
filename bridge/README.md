@@ -336,8 +336,8 @@ A batch entry's component is its `component`, else the `// component=` line of i
 `componentName` or `name`; `source` is found the same way, in the entry and then the template. Entries
 that share the template's component are filed under their own `componentName` or `name` until an export
 names them. A broken entry is left out and the others are still read. The run warns about that, about a
-batch file that is not valid JSON or lacks its template, about two Figma components with one name (only
-the first is kept), and about any other Code Connect file it could not understand (a Figma link kept in
+batch file that is not valid JSON or lacks its template, about two Figma components with one name (the
+first, or the one already in `components.json`, is kept), and about any other Code Connect file it could not understand (a Figma link kept in
 a variable, for example).
 
 In a clone of this repo the same script

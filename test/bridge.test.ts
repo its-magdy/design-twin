@@ -362,13 +362,13 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
     "cc/b.figma.batch.ts": `// component=Badge\n${batchTemplate}`,
     "cc/a.figma.batch.json": json([
       { templateFile: "./a.figma.batch.ts", components: [{ url: link("1-1"), componentName: "IconA" }, { url: link("1-2"), componentName: "IconB", source: "src/b.tsx" }] },
-      { templateFile: "./b.figma.batch.ts", components: [{ url: link("1-3"), name: "Dot" }, { url: link("1-4"), name: "Ring" }] },
+      { templateFile: "./b.figma.batch.ts", components: [{ url: link("1-3"), name: "Dot" }, { url: link("1-4"), name: "Badge / Ring" }] },
     ]),
   });
   ok("[seed-batch] source and component shared by all entries come from the template's header; an entry's own wins",
     !lifted.warnings.length && lifted.map.IconA?.source === "src/icons.tsx" && lifted.map.IconB?.source === "src/b.tsx"
     && lifted.map.Dot?.nodeId === "1:3" && lifted.map.Dot.component === "Badge" && lifted.map.Dot.source === "cc/a.figma.batch.json");
-  ok("[seed-batch] entries that share the template's component each keep their own row", lifted.map.Ring?.nodeId === "1:4" && lifted.map.Ring.component === "Badge" && !lifted.map.Badge);
+  ok("[seed-batch] entries that share the template's component each keep their own row", lifted.map["Badge / Ring"]?.nodeId === "1:4" && lifted.map["Badge / Ring"].component === "Badge" && !lifted.map.Badge);
 
   const partly = batchSeed("batch-partly", {
     "i.figma.batch.ts": batchTemplate,
@@ -380,10 +380,10 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
 
   const notText = batchSeed("batch-not-text", {
     "i.figma.batch.ts": batchTemplate,
-    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [check, { ...arrow, component: 42, source: [] }] }),
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [check, { ...arrow, component: 42, source: [] }, { ...button, component: 0, source: false }, { url: link("3-3"), name: "Nil", component: null, source: null }] }),
   });
   ok("[seed-batch] a component or source that is not text is reported, and the entry still read",
-    notText.map.ArrowIcon?.nodeId === "1:1" && notText.warnings.length === 1 && (notText.warnings[0] ?? "").includes("entry 2 (component, source)"));
+    notText.map.ArrowIcon?.nodeId === "1:1" && notText.warnings.length === 1 && (notText.warnings[0] ?? "").endsWith("entry 2 (component, source), entry 3 (component, source)"));
 
   const clash = batchSeed("batch-clash", {
     "i.figma.batch.ts": `// component=Icon\n${batchTemplate}`,
@@ -391,6 +391,14 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
   });
   ok("[seed-batch] a second node under one name is reported, not dropped silently; the same node twice is not",
     clash.map.Icon?.nodeId === "1:1" && clash.warnings.length === 1 && /1 mapping\(s\) left out, .*Icon \(1:2, in i\.figma\.batch\.json\)/.test(clash.warnings[0] ?? ""));
+
+  const taken = batchSeed("batch-taken", {
+    "design/components.json": json({ CheckIcon: { component: "CheckIcon", nodeId: "9:8", import: "@/ui" }, ArrowIcon: { nodeId: "1-1" } }),
+    "i.figma.batch.ts": batchTemplate,
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [arrow, check] }),
+  });
+  ok("[seed-batch] an entry the map already has for another node keeps that node, and the run says so",
+    taken.map.CheckIcon?.nodeId === "9:8" && taken.map.CheckIcon.import === "@/ui" && taken.warnings.length === 1 && /1 mapping\(s\) left out, .*CheckIcon \(1:2, /.test(taken.warnings[0] ?? ""));
 
   const broken = batchSeed("batch-broken", {
     "card.figma.ts": tpl("Card", "9-9", "Card.tsx"),
@@ -409,7 +417,7 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
     && said("c", 'group 1: expected an object') && said("c", 'group 2: "components" must be a list') && said("c", 'group 3: "components" must be a list')
     && said("g", "expected an object"));
   ok("[seed-batch] a missing or misnamed template is reported, and the entries are read all the same",
-    said("d", "./gone.figma.batch.ts could not be read") && said("e", '"templateFile" is missing') && said("f", "must end in .figma.batch.ts")
+    said("d", "./gone.figma.batch.ts could not be read") && said("e", '"templateFile" is missing; the entries were read without it') && said("f", "must end in .figma.batch.ts")
     && broken.map.ArrowIcon?.nodeId === "1:1" && broken.map.CheckIcon?.nodeId === "1:2" && broken.map.Button?.nodeId === "2:1");
 
   const onlyBroken = batchSeed("batch-only-broken", { "a.figma.batch.json": "{" });
@@ -439,12 +447,14 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
     "ok.figma.tsx": `${imp}figma.connect(Button, "${link("1-2")}", {})\n`,
     "variable.tsx": `${imp}figma.connect(Tag, TAG_URL, {})\n`,
     "no-node.figma.ts": "// url=https://www.figma.com/design/ABC/File\n// component=Chip\nimport figma from 'figma'\n",
+    "split.tsx": `${imp}figma.connect\n  (Tag, TAG_URL, {})\n`,
+    "tag.figma.tsx": `import figma, {\n  html,\n} from "@figma/code-connect/react"\nconst codeProperties = 1; figma.connect(Tag, TAG_URL)\n`,
     "Tag.swift": "import Figma\nstruct Tag_doc: FigmaConnect {\n  let component = Tag.self\n  let figmaNodeUrl = tagUrl\n}\n",
     "Tag.figma.kt": "import com.figma.code.connect.FigmaConnect\n@FigmaConnect(url = TAG_URL)\nclass TagDoc\n",
   });
   ok("[seed-warn] each Code Connect file nothing was read from is named, and the readable one is not",
     unread.map.Button?.nodeId === "1:2" && unread.warnings.length === 1
-    && /warning: 4 Code Connect file\(s\) not understood/.test(unread.warnings[0] ?? "") && ["variable.tsx", "no-node.figma.ts", "Tag.swift", "Tag.figma.kt"].every((f) => unread.warnings[0]?.includes(f))
+    && /warning: 6 Code Connect file\(s\) not understood/.test(unread.warnings[0] ?? "") && ["variable.tsx", "split.tsx", "tag.figma.tsx", "no-node.figma.ts", "Tag.swift", "Tag.figma.kt"].every((f) => unread.warnings[0]?.includes(f))
     && !unread.warnings[0]?.includes("ok.figma.tsx"));
 
   const quiet = batchSeed("not-code-connect", {
@@ -463,7 +473,8 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
     "ok.figma.tsx": `${imp}figma.connect(Button, "${link("1-2")}", {})\n`,
     "guide.ts": "export const guide = 'Use figma.connect(Button, url) with \"@figma/code-connect\"';\n",
     "make.figma.ts": "import figma from 'figma'\nexport const codeProperties = {}\n",
-    "commented.ts": `${imp}// figma.connect(Tag, TAG_URL)\n`,
+    "commented.ts": `${imp}// figma.connect(Tag, TAG_URL)\nconst x = 1 // figma.connect(Tag, TAG_URL)\n/* figma.connect(Tag, TAG_URL) */\n`,
+    "multiline.ts": `export const doc = \`\n${imp}figma.connect(Tag, TAG_URL)\n\`\n`,
     "Doc.swift": 'let help = "Usage: FigmaConnect"\n// struct Tag: FigmaConnect {\n',
     "Doc.kt": "// @FigmaConnect(url = TAG_URL)\n",
   });
@@ -477,6 +488,8 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
   const big = batchSeed("big-files", {
     "blank.ts": `${"\n".repeat(400000)}export const a = 1;\n`,
     "Colons.swift": `let s = "${":".repeat(400000)} FigmaConnect"\n`,
+    "Long.swift": `struct ${"A".repeat(400000)}FigmaConnect {\n`,
+    "open.ts": `figma.connect ${"/* \\` ' ".repeat(60000)}\n`,
     "spaces.figma.ts": `import figma from 'figma'\n${" ".repeat(400000)}figma.connect\n`,
     "calls.ts": `${imp}const s = "${"figma.connect ".repeat(30000)}"\n`,
   });

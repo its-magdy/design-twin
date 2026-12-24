@@ -45,29 +45,40 @@ const NATIVE_COMP_RE = /component\s*=\s*([A-Za-z0-9_]+)\s*(?:\.self|::class)/g;
 /** How many files (or mappings) a warning lists before it only counts the rest. */
 const LISTED = 10;
 
-// Every pattern below is anchored to a line start: isCodeConnect sees each source file of the project, and an unanchored
-// one goes back over the rest of a long line (or a run of blank ones) from every place it could start.
+// isCodeConnect sees each source file of the project, so no pattern below may go back over a long line, or a run of
+// blank ones, from every place it could start.
+/** Comments and string literals; one that never closes runs to the end of the file (a plain string: of its line). */
+const NOT_CODE_RE = /\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*|`(?:\\[\s\S]|[^`\\])*(?:`|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?/g;
+const FIGMA_MODULE_RE = /^["'](?:@figma\/code-connect(?:\/[^"']*)?|figma)["']$/;
 /** An import (or require) of Figma's Code Connect module; a `}` line ends an import written over several lines. */
-const FIGMA_IMPORT_RE = /^[ \t]*(?:import\b[^"'\n]*|\}[ \t]*from[ \t]*|(?:const|let|var)\b[^"'\n]*\brequire\([ \t]*)["'](?:@figma\/code-connect(?:\/[^"'\n]*)?|figma)["']/m;
-const CONNECT_CALL_RE = /^(?![ \t]*(?:\/\/|\/\*|\*)).*\bfigma\.connect[ \t]*\(/m;
+const FIGMA_IMPORT_RE = /^[ \t]*(?:import\b[^"'\n]*|\}[ \t]*from[ \t]*|(?:const|let|var)\b[^"'\n]*\brequire\([ \t]*)["'][^"'\n]+["']/m;
 const KOTLIN_RE = /^[ \t]*@FigmaConnect[ \t]*\(/m;
-const SWIFT_TYPE_RE = /^[ \t]*(?:(?:public|internal|private|fileprivate|final)[ \t]+)*(?:struct|class|enum|extension)[ \t]+\w+[^:{]*:[^{]*$/;
+const SWIFT_TYPE_RE = /^[ \t]*(?:(?:public|internal|private|fileprivate|final)[ \t]+)*(?:struct|class|enum|extension)[ \t]+\w/;
+
+/** `struct X: FigmaConnect` on one line. */
+function isSwiftConnect(line: string): boolean {
+  const at = line.indexOf("FigmaConnect");
+  if (at < 0) return false;
+  const head = line.slice(0, at), colon = head.indexOf(":");
+  return colon > 0 && !head.includes("{") && SWIFT_TYPE_RE.test(head.slice(0, colon));
+}
 
 /** True when a file no mapping came out of is Code Connect all the same, so the run has to say it was not understood.
  *  Stricter than the gate in run(): code that only mentions Code Connect or links to a Figma layer is no such file. */
 function isCodeConnect(name: string, text: string): boolean {
   if (/\.kts?$/.test(name)) return KOTLIN_RE.test(text);
-  if (name.endsWith(".swift")) {
-    return text.includes("FigmaConnect") && text.split("\n").some((l) => { const at = l.indexOf("FigmaConnect"); return at > 0 && SWIFT_TYPE_RE.test(l.slice(0, at)); });
-  }
+  if (name.endsWith(".swift")) return text.includes("FigmaConnect") && text.split("\n").some(isSwiftConnect);
   // a template is known by its name (a batch template has another one: readBatchFile reads it), a call by itself
-  if (/\.figma(?:\.template)?\.[tj]sx?$/.test(name)) {
-    const header = templateHeader(text);
-    if (header.url) return true;
-    if (text.includes("codeProperties")) return false; // Figma Make's property definitions: Figma's CLI skips them too
-    if (header.component || header.source || FIGMA_IMPORT_RE.test(text)) return true;
-  }
-  return text.includes("figma.connect") && FIGMA_IMPORT_RE.test(text) && CONNECT_CALL_RE.test(text);
+  const template = /\.figma(?:\.template)?\.[tj]sx?$/.test(name);
+  if (!template && !text.includes("figma.connect")) return false;
+  const header = template ? templateHeader(text) : {};
+  if (header.url) return true;
+  // the code alone: the only strings left are the names of Figma's own modules, for the import
+  const code = text.replace(NOT_CODE_RE, (s) => (FIGMA_MODULE_RE.test(s) ? s : ""));
+  const imported = FIGMA_IMPORT_RE.test(code);
+  if (imported && /\bfigma\.connect\s*\(/.test(code)) return true;
+  // Figma Make's property definitions are named like templates; Figma's CLI skips them too
+  return template && !text.includes("codeProperties") && (imported || !!header.component || !!header.source);
 }
 
 function walk(dir: string, hits: string[]): void {
@@ -195,6 +206,15 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   const { idToName, problem } = loadIdToName(outDir);
   if (problem) console.error(`[seed-components] warning: ${problem} — node-id-only mappings cannot be named`);
 
+  const outPath = path.join(outDir, "components.json");
+  // Null-prototype: this map is keyed by UNTRUSTED component names. On a plain object a component
+  // named "__proto__" (or "constructor"/"toString") resolves to an inherited Object.prototype member,
+  // so the entry looks like it already exists — it is silently dropped from components.json AND the
+  // `cur.x = ...` backfills below land on Object.prototype, after which every OTHER entry's
+  // `=== undefined` check is false and its source/nodeId are never filled either. Object.assign onto
+  // a null-prototype target turns those names back into ordinary own keys. JSON.stringify is unaffected.
+  const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), loadJson(outPath) || {});
+
   const files: string[] = [];
   walk(codeRoot, files);
   // Batch files last: the merge is first-come, so an entry another file already gave keeps what that file said.
@@ -204,7 +224,11 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   const unnamed: string[] = [];
   const badId: string[] = [];
   const collided: string[] = [];
-  const nodeOf = new Map<string, string>(); // the node each name was first found for
+  const nodeOf = new Map<string, string>(); // the node each name has: components.json's own, else the first found
+  for (const [name, entry] of Object.entries(existing)) {
+    const id = typeof entry?.nodeId === "string" ? parseNodeId(entry.nodeId) : undefined;
+    if (id) nodeOf.set(name, id);
+  }
 
   const found: Array<{ name: string; identifier: string | undefined; nodeId: string | undefined; source: string }> = [];
   for (const f of ordered) {
@@ -241,7 +265,7 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   }
   if (badId.length) warnings.push(`${badId.length} mapping(s) without a nodeId, since the node-id in their link is not a valid one: ${list(badId)}`);
   if (collided.length) {
-    warnings.push(`${collided.length} mapping(s) left out, since another Figma component already has their name: ${list(collided)}` +
+    warnings.push(`${collided.length} mapping(s) left out, since another Figma component already has their name, here or in ${outPath}: ${list(collided)}` +
       (idToName.size ? "" : ". Export the design system first, so each one gets its own name"));
   }
   for (const w of warnings) console.error(`[seed-components] warning: ${w}`);
@@ -252,14 +276,6 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
     exitCli(0);
   }
 
-  const outPath = path.join(outDir, "components.json");
-  // Null-prototype: this map is keyed by UNTRUSTED component names. On a plain object a component
-  // named "__proto__" (or "constructor"/"toString") resolves to an inherited Object.prototype member,
-  // so the entry looks like it already exists — it is silently dropped from components.json AND the
-  // `cur.x = ...` backfills below land on Object.prototype, after which every OTHER entry's
-  // `=== undefined` check is false and its source/nodeId are never filled either. Object.assign onto
-  // a null-prototype target turns those names back into ordinary own keys. JSON.stringify is unaffected.
-  const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), loadJson(outPath) || {});
   let added = 0, filled = 0;
   for (const m of found) {
     const cur = existing[m.name];
