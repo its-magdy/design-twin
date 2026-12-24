@@ -334,6 +334,65 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  name: "a layer of a re-sent design, moved while the batch ran into a frame the re-send drops: refused, never lost (#349)",
+  async run() {
+    const box = { w: 10, h: 10 };
+    const gone = { name: "Gone", handle: "g", box, children: [{ name: "Inside", box }] };
+    const also = { name: "Also gone", handle: "a", box };
+    const keep = { name: "Kept", handle: "k", box };
+    const stays = { name: "Stays", handle: "s", box };
+    const K = (children: unknown[]): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children } }) as WriteOp;
+    const first = K([gone, also, keep, stays, { text: "Old", name: "T", handle: "t" }]);
+    const added = { name: "New", handle: "n", box, children: [{ name: "New child", box }] };
+    const again = K([keep, stays, { text: "Old", name: "T", handle: "t" }, added]);
+    type Into = "Gone" | "Inside" | "Stays";
+    const run = async (o: { resend?: WriteOp; what?: string; into?: Into; more?: (id: (name: string) => string) => WriteOp[]; review?: boolean }) => {
+      const w = await designerWorld();
+      const seed = await write(w, [first, { op: "createTree", tree: { name: "Else", children: [{ text: "x", handle: "x" }] } }, { op: "createTree", tree: { name: "Scratch" } }]);
+      if (!seed.ok) throw new Error(String(seed.error));
+      const of = (name: string): FakeNode | undefined => w.alive().find((n) => n.name === name);
+      const id = (name: string): string => String(of(name)?.id);
+      const before = w.alive().map((n) => String(n.id)).sort();
+      let on = false;
+      w.hooks.onStyle = async () => {
+        if (on) return;
+        on = true;
+        if (o.what === undefined) return;
+        const n = of(o.what), f = of(o.into ?? "Gone");
+        if (!n || !f) throw new Error("nothing to move");
+        (f.appendChild as (c: FakeNode) => void)(n);
+      };
+      const r = await write(w, [o.resend ?? again, { op: "patch", nodeId: seed.applied[1]?.handles?.x ?? "?", set: { styles: { text: "Body" } } }, ...(o.more ? o.more(id) : [])]);
+      w.hooks.onStyle = undefined;
+      if (!on) throw new Error("the edit never ran");
+      return { r, has: (name: string) => !!of(name), same: w.alive().map((n) => String(n.id)).sort().join() === before.join() };
+    };
+    const refused = (x: Awaited<ReturnType<typeof run>>, holds: string): boolean => x.r.ok === false && x.r.failedAt === 0 && x.r.applied.length === 0 && x.same
+      && new RegExp("is to be removed .*but it now holds '" + holds + "' .*moved into it while the batch ran; nothing was removed").test(x.r.error ?? "");
+    for (const [what, into] of [["New", "Gone"], ["New", "Inside"], ["New child", "Gone"], ["Kept", "Gone"], ["Kept", "Inside"]] as Array<[string, Into]>) {
+      const x = await run({ what, into });
+      ok(`[RESEND-RACE] '${what}' into '${into}': refused before anything is removed, all put back (${x.r.error ?? "ok"})`, refused(x, what));
+    }
+    const del = await run({ what: "New", more: (id) => [{ op: "delete", nodeId: id("Scratch") }] });
+    ok(`[RESEND-RACE] …and no delete of the batch ran either (${del.r.error ?? "ok"})`, refused(del, "New") && del.has("Scratch"));
+    // Built anew (a frame that is now a text): the old one goes as a dropped one does.
+    const anew = K([{ text: "now a text", name: "Gone", handle: "g" }, also, keep, stays, { text: "Old", name: "T", handle: "t" }, added]);
+    const swapped = await run({ resend: anew, what: "Kept", into: "Inside" });
+    ok(`[RESEND-RACE] into a frame that is built anew: refused too (${swapped.r.error ?? "ok"})`, refused(swapped, "Kept"));
+    // What the new design really drops still goes.
+    for (const [name, o, left] of [
+      ["nothing moved", {}, []],
+      ["the new layer moved into a frame that stays", { what: "New", into: "Stays" }, []],
+      ["one dropped layer moved into the other", { what: "Also gone", into: "Gone" }, []],
+      ["a layer of the dropped frame moved within it", { what: "Inside", into: "Gone" }, []],
+      ["a layer moved out of the dropped frame", { what: "Inside", into: "Stays" }, ["Inside"]],
+    ] as Array<[string, { what?: string; into?: Into }, string[]]>) {
+      const x = await run(o);
+      ok(`[RESEND-RACE] ${name}: the re-send lands and drops what the design dropped (${x.r.error ?? "ok"})`,
+        x.r.ok === true && !x.has("Gone") && !x.has("Also gone") && x.has("Inside") === left.includes("Inside") && x.has("New") && x.has("New child") && x.has("Kept") && x.has("Stays"));
+    }
+  },
+}, {
   name: "a layer another op changed, moved into a frame the batch deletes while it ran: refused, never lost and reported as changed (#306)",
   async run() {
     for (const [what, op] of [

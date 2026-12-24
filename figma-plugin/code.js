@@ -16692,6 +16692,8 @@
         legacy.push(r);
         return false;
       });
+      const goes = /* @__PURE__ */ new Set();
+      for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
       for (const b of plan.builds) {
         if (!b.replaces) continue;
         const f = foreignIn(b.replaces, key);
@@ -16741,7 +16743,7 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, carried, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
+      if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
     }
     return { problems };
   }
@@ -16873,6 +16875,8 @@
     if (!inDocument(n)) return;
     const f = foreignIn(n, u.key);
     if (f) throw new Error(label7(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label7(f) + ", which that key did not build; nothing was removed");
+    const moved = layersTaken(n).filter((x) => !u.goes.has(x.id))[0];
+    if (moved) throw new Error(label7(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label7(moved) + ", moved into it while the batch ran; nothing was removed \u2014 move that layer out if it is still there, and send the batch again");
     const lock = lockedRemoval(n);
     if (lock !== null) throw new Error(label7(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but " + lock + ": the designer locked it, so nothing was removed (unlock it in Figma first)");
   }
@@ -16963,8 +16967,11 @@
     return n;
   }
   function removalsOf(u) {
-    const out = u.plan.removals.slice();
-    for (const b of u.plan.builds) if (b.replaces) out.push(b.replaces);
+    return goingOf(u.plan);
+  }
+  function goingOf(plan) {
+    const out = plan.removals.slice();
+    for (const b of plan.builds) if (b.replaces) out.push(b.replaces);
     return out;
   }
   var ALIGN_SELF = { min: "MIN", center: "CENTER", max: "MAX", stretch: "STRETCH" };

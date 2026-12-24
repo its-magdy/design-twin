@@ -1027,7 +1027,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     try { checkDeleteLimit(structure.deletes.values()); } catch (e) { return fail(firstDelete, firstDeleteOp, e); }
   }
   // …and so is every node a keyed re-send removes (the result it updates still in the document, and each node it removes
-  // still holding only what its key built), before any delete runs. Nothing awaits from here to the last removal.
+  // still holding only what it held when the update was planned), before any delete runs. Nothing awaits from here to the last removal.
   for (const [i, t] of trees.targets) {
     const op = list[i];
     if (!op || !t.update) continue;

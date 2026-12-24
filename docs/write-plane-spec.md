@@ -380,7 +380,9 @@ screens.
     builds into, the same way, so it never builds into one that has gone; once its last await is done it checks every
     node it made or keeps, so it never lands or reports a layer that went meanwhile. A keyed re-send's removals run
     after the batch's last awaits (the orphan counts) and are checked again right before the first one: a layer the
-    designer put in a node about to go refuses them. The resolve before the first op holds nodes across awaits too (a
+    designer put in a node about to go refuses them. So does one of the key's own layers (just built, or kept) that was in
+    no node to be removed when the update was planned (`KeyedUpdate.goes`, #349): it would go too, and the reply would
+    still list it. The resolve before the first op holds nodes across awaits too (a
     page load, a font load); one gone by then is refused as missing with the rest. (A removed node's handle reads only
     its `id`, `removed` and `type`; Figma throws on reading anything else, so the check comes first.) An op that fails
     partway puts back what it already did, a keyed re-send's reorder included, so a refusal that says nothing changed is

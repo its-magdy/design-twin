@@ -81,6 +81,9 @@ list of merged PRs.
   it runs. It is refused before anything is deleted, and its other changes are put back. `replaceWithInstance` does the
   same. A layer the batch made or changed that you move into one about to go is no longer lost while the reply says
   it was made. Update the Figma plugin.
+- Sending a design again no longer loses a layer you move, while the write runs, into a frame the new design drops. The
+  write is refused before anything is removed and its changes are put back. Before, a new or kept layer went with the
+  frame while the reply said the write succeeded. Update the Figma plugin.
 - A pull no longer loses what earlier pulls into the same directory wrote:
   - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
     disk but `pages/index.json` no longer listed them.
