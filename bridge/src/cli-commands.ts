@@ -409,8 +409,9 @@ export const VERB_ROWS = [
       "  one: its parentId), or its page with --page. dropped:true means records were missed (the feed keeps the\n" +
       "  last 1000, or the cursor is from an earlier plugin session): re-pull what you depend on.\n\n" +
       "  Limits: only pages that have been the current page since the plugin started are watched (watching.pages),\n" +
-      "  nothing before it started is known, a delete names only the removed top node (not its children, and not\n" +
-      "  its own name), and a style is identified by the stable part of Figma's event id.\n\n" +
+      "  nothing before it started is known, a library's styles are left out, a delete names only the\n" +
+      "  removed top node (not its children, and not its own name), and a style is identified by the stable part of\n" +
+      "  Figma's event id.\n\n" +
       "  --since <cursor>   only the records after an earlier call's cursor\n" +
       "  --client <file>    WHICH connected Figma file, when more than one is open",
   },
