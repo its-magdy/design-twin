@@ -1077,6 +1077,13 @@ export function writeOpError(o: unknown, i: number): string | null {
     opt(o, "createSection", isBool, "a boolean", `${at}.createSection`),
   ]);
   if (typeErr !== null) return typeErr;
+  // The sizes Figma refuses, said before anything runs (0 is "not given", as the plugin reads it).
+  const sizeErr = first([
+    ...["width", "height"].map((k) => opt(o, k, (v) => v === 0 || (isNum(v) && v >= 0.01), "0.01 or more", `${at}.${k}`)),
+    opt(o, "fontSize", (v) => v === 0 || (isNum(v) && v >= 1), "1 or more", `${at}.fontSize`),
+    opt(o, "padding", (v) => Array.isArray(v) && v.every((n) => isNum(n) && n >= 0), "four numbers of 0 or more", `${at}.padding`),
+  ]);
+  if (sizeErr !== null) return sizeErr;
   // A spec path is read by figma_write (spec-file.ts), which hands the plugin the spec itself: one that arrives here
   // came round the MCP server.
   if (o.treeFile !== undefined) return `\`${at}.treeFile\`: a spec path is read by figma_write on the MCP server; send the spec itself as \`tree\``;

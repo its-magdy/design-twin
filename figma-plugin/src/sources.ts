@@ -36,6 +36,7 @@ import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
 import { changesBefore } from "./patch";
+import { replaceProblem } from "./reactions";
 import { componentHolding, layerNodesDeletedWith, layersDeletedWith, mainsAmong, movedComponents, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 
 /** A setVariable whose variable, modes and values resolved. */
@@ -856,6 +857,8 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
           steps.push({ index, op: op.op, affects: { instances: 0 } });
           continue;
         }
+        const fixed = nd && op.op === "setReactions" ? replaceProblem(nd) : null; // as the write refuses it
+        if (fixed !== null) { steps.push({ index, op: op.op, problem: fixed }); continue; }
         const c = nd ? componentOf(nd) : null;
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)
         const lib = libraryComponentProblem(nd);

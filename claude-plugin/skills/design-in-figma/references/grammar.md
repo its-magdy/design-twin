@@ -504,7 +504,7 @@ local one is made beside it.
 - A row of `createVariables`: `[name, type, …values]`, `type` one of `color`, `number`, `string`, `boolean`, then one
   value per entry of `modes`, in order (one value and no `modes` for a one-mode collection). A value is as in
   `setVariable`; `{aliasOf}` names a row of the same table (before or after), a row of an earlier table of the batch, or
-  a variable the file has. Same type only; a loop is refused; a variable's type cannot change. A new variable takes
+  a variable the file has. Figma refuses a name with `.`, `{` or `}`, an empty part (`a//b`, `/a`) or a part that starts with `$`: group with `/`. Same type only; a loop is refused; a variable's type cannot change. A new variable takes
   its first value in an existing mode the table leaves out.
 - A row of `createStyles`: `{name, kind, set}`, `set` as in `setStyle` for that kind, without `name`. A paint bound to a
   variable is `{type: "solid", tokens: {color}}`. A new text style starts as Inter Regular.
@@ -595,6 +595,8 @@ second call. `setReactions {nodeId, reactions}` sets what a layer does in a prot
   {mass, stiffness, damping, initialVelocity}`). An instant change has no `transition`.
 - When a page with no flow gets its first connection, Figma starts a flow on its own ("Flow 1", at the layer's
   screen); the reply names it as `flowAdded`, `setFlowStart` renames it, and it goes back with a batch that fails.
+- A layer that has a drag interaction now is refused whole: Figma lets no plugin put a drag back, so the user changes it
+  in Figma's Prototype panel.
 - Not written yet, each refused by name: `on_drag` (Figma refuses it from a plugin), actions that set a variable or a variable mode, `conditional`, media actions
   and media triggers. A frame's overlay settings (`overlay`: position, background, close on click outside) are
   read-only to plugins, so they stay as the designer set them in Figma's Prototype panel.
@@ -643,8 +645,10 @@ It takes over what matches:
   kind). A paired text whose content differs is carried over: through its text property when the component wires it
   to one, otherwise as an override on the instance's own text. A paired layer shown or hidden unlike the component's
   is carried over the same way (its boolean property, or an override).
+- the layer itself: hidden, its opacity, and its prototype links.
 - what has no counterpart is lost with the layer: a layer where the component has none or one of another kind, a
-  nested instance whose texts differ. Its own fills, strokes, effects and layout give way to the component's.
+  nested instance whose texts differ, links on the layers inside it, links to it from other layers, a flow it starts (a hidden frame's is not listed by Figma, so it is only said to be possible),
+  and links of its own that start on drag or go to a layer the batch removes. Its own fills, strokes, effects and layout give way to the component's.
 
 The dry run (with a plugin connected) gives each swap `swap: {component, variant?, carried, lost, resized?, existing}`:
 show the user what is carried over and what is lost before sending it. The layers are removed after every instance has
