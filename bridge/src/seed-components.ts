@@ -26,7 +26,7 @@ import { ID, parseNodeId } from "./node-id.ts";
 import { ifDefined, isRecord, nullProto } from "./json-util.ts";
 import { exportInDesignDir, readComponentCatalog } from "./export-reader.ts";
 import { writeJsonLike } from "./json-file.ts";
-import { BATCH_EXT, readBatchFile } from "./code-connect-batch.ts";
+import { BATCH_EXT, readBatchFile, templateHeader } from "./code-connect-batch.ts";
 import { exitCli, runCli } from "./stdio.ts";
 import { SEED_HELP } from "./verbs.ts"; // the one help text, shared with `dtwin seed --help`
 
@@ -45,13 +45,29 @@ const NATIVE_COMP_RE = /component\s*=\s*([A-Za-z0-9_]+)\s*(?:\.self|::class)/g;
 /** How many files (or mappings) a warning lists before it only counts the rest. */
 const LISTED = 10;
 
+// Every pattern below is anchored to a line start: isCodeConnect sees each source file of the project, and an unanchored
+// one goes back over the rest of a long line (or a run of blank ones) from every place it could start.
+/** An import (or require) of Figma's Code Connect module; a `}` line ends an import written over several lines. */
+const FIGMA_IMPORT_RE = /^[ \t]*(?:import\b[^"'\n]*|\}[ \t]*from[ \t]*|(?:const|let|var)\b[^"'\n]*\brequire\([ \t]*)["'](?:@figma\/code-connect(?:\/[^"'\n]*)?|figma)["']/m;
+const CONNECT_CALL_RE = /^(?![ \t]*(?:\/\/|\/\*|\*)).*\bfigma\.connect[ \t]*\(/m;
+const KOTLIN_RE = /^[ \t]*@FigmaConnect[ \t]*\(/m;
+const SWIFT_TYPE_RE = /^[ \t]*(?:(?:public|internal|private|fileprivate|final)[ \t]+)*(?:struct|class|enum|extension)[ \t]+\w+[^:{]*:[^{]*$/;
+
 /** True when a file no mapping came out of is Code Connect all the same, so the run has to say it was not understood.
  *  Stricter than the gate in run(): code that only mentions Code Connect or links to a Figma layer is no such file. */
 function isCodeConnect(name: string, text: string): boolean {
-  if (/\.(swift|kts?)$/.test(name)) return /@FigmaConnect\s*\(|:[^{\n]*\bFigmaConnect\b/.test(text);
-  if (!/["'](?:@figma\/code-connect[^"']*|figma)["']|^\s*\/\/\s*(?:url|component|source)=/m.test(text)) return false;
+  if (/\.kts?$/.test(name)) return KOTLIN_RE.test(text);
+  if (name.endsWith(".swift")) {
+    return text.includes("FigmaConnect") && text.split("\n").some((l) => { const at = l.indexOf("FigmaConnect"); return at > 0 && SWIFT_TYPE_RE.test(l.slice(0, at)); });
+  }
   // a template is known by its name (a batch template has another one: readBatchFile reads it), a call by itself
-  return /\.figma(?:\.template)?\.[tj]sx?$/.test(name) || /figma\.connect\s*\(/.test(text);
+  if (/\.figma(?:\.template)?\.[tj]sx?$/.test(name)) {
+    const header = templateHeader(text);
+    if (header.url) return true;
+    if (text.includes("codeProperties")) return false; // Figma Make's property definitions: Figma's CLI skips them too
+    if (header.component || header.source || FIGMA_IMPORT_RE.test(text)) return true;
+  }
+  return text.includes("figma.connect") && FIGMA_IMPORT_RE.test(text) && CONNECT_CALL_RE.test(text);
 }
 
 function walk(dir: string, hits: string[]): void {
@@ -70,7 +86,8 @@ function walk(dir: string, hits: string[]): void {
 /** One Code Connect mapping found in a source file. */
 // `| undefined`: an optional regex capture (JS_CONNECT_RE's identifier) or a `(match || [])[1]` read is
 // assigned straight in; every reader tests these fields for truthiness, so undefined and absent read alike.
-interface Mapping { identifier?: string | undefined; url: string; source?: string | undefined }
+// `name` is what the entry is filed under when the export does not name the node (default: the identifier).
+interface Mapping { identifier?: string | undefined; name?: string | undefined; url: string; source?: string | undefined }
 
 // Extract { identifier?, url, source? } mappings from one file's text, across all three shapes.
 function extractMappings(text: string): Mapping[] {
@@ -185,6 +202,9 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   const warnings: string[] = [];
   const notUnderstood: string[] = [];
   const unnamed: string[] = [];
+  const badId: string[] = [];
+  const collided: string[] = [];
+  const nodeOf = new Map<string, string>(); // the node each name was first found for
 
   const found: Array<{ name: string; identifier: string | undefined; nodeId: string | undefined; source: string }> = [];
   for (const f of ordered) {
@@ -203,8 +223,11 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
     }
     for (const mp of mappings) {
       const nodeId = parseNodeId(mp.url);
-      const name = (nodeId && idToName.get(nodeId)) || mp.identifier;
+      const name = (nodeId && idToName.get(nodeId)) || mp.name || mp.identifier;
       if (!name) { unnamed.push(`${rel} (${nodeId ?? mp.url})`); continue; }
+      if (!nodeId) badId.push(`${rel} (${name})`);
+      else if (!nodeOf.has(name)) nodeOf.set(name, nodeId);
+      else if (nodeOf.get(name) !== nodeId) collided.push(`${name} (${nodeId}, in ${rel})`);
       found.push({ name, identifier: mp.identifier, nodeId, source: mp.source || rel });
     }
   }
@@ -215,6 +238,11 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   }
   if (unnamed.length) {
     warnings.push(`${unnamed.length} mapping(s) skipped, with no component name in the file or in the export: ${list(unnamed)}`);
+  }
+  if (badId.length) warnings.push(`${badId.length} mapping(s) without a nodeId, since the node-id in their link is not a valid one: ${list(badId)}`);
+  if (collided.length) {
+    warnings.push(`${collided.length} mapping(s) left out, since another Figma component already has their name: ${list(collided)}` +
+      (idToName.size ? "" : ". Export the design system first, so each one gets its own name"));
   }
   for (const w of warnings) console.error(`[seed-components] warning: ${w}`);
 

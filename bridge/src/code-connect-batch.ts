@@ -22,24 +22,30 @@ const CODE_NAME = /^[A-Za-z_$][\w$.]*$/;
 /** How many bad entries a message names before it only counts the rest. */
 const NAMED = 3;
 
-export interface BatchMapping { url: string; identifier?: string | undefined; source?: string | undefined }
+/** `identifier` is the code component; `name` tells entries that share one apart (icons drawn by one `Icon`). */
+export interface BatchMapping { url: string; identifier?: string | undefined; name?: string | undefined; source?: string | undefined }
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const codeName = (v: unknown): string | undefined => { const s = text(v); return s && CODE_NAME.test(s) ? s : undefined; };
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** `// component=` and `// source=` in the comment block a template starts with. */
-function templateHeader(template: string): { component?: string; source?: string } {
-  const out: { component?: string; source?: string } = {};
+/** The `// url=`, `// component=` and `// source=` lines of the comment block a template starts with, read as Figma's CLI
+ *  does: the key in any case, the value to the end of the line. */
+export function templateHeader(template: string): { url?: string; component?: string; source?: string } {
+  const out: { url?: string; component?: string; source?: string } = {};
   for (const line of template.replace(/^\uFEFF/, "").split("\n")) {
     const l = line.trim();
     if (l && !l.startsWith("//")) break;
-    const m = l.match(/^\/\/\s*(component|source)=(.*)$/);
+    const m = l.match(/^\/\/\s*(\w+)=(.+)$/);
+    const key = m?.[1]?.toLowerCase();
     const value = text(m?.[2]);
-    if (value) out[m?.[1] === "component" ? "component" : "source"] = value;
+    if (value && (key === "url" || key === "component" || key === "source")) out[key] = value;
   }
   return out;
 }
+
+/** "a, b, c and 4 more" */
+const some = (items: string[]): string => items.slice(0, NAMED).join(", ") + (items.length > NAMED ? ` and ${items.length - NAMED} more` : "");
 
 export function readBatchFile(file: string): { mappings: BatchMapping[]; problems: string[] } {
   const mappings: BatchMapping[] = [];
@@ -65,6 +71,7 @@ export function readBatchFile(file: string): { mappings: BatchMapping[]; problem
 
     if (!isUnknownArray(group.components) || !group.components.length) { problems.push(`${at}"components" must be a list with at least one entry`); return; }
     const bad: string[] = [];
+    const notText: string[] = [];
     group.components.forEach((entry, i) => {
       const url = isRecord(entry) ? text(entry.url) : undefined;
       if (!isRecord(entry) || !url || !url.includes("node-id=") || !parseNodeId(url)) {
@@ -72,16 +79,21 @@ export function readBatchFile(file: string): { mappings: BatchMapping[]; problem
         bad.push(label ? `"${label}"` : `entry ${i + 1}`);
         return;
       }
+      const wrong = (["component", "source"] as const).filter((k) => entry[k] && typeof entry[k] !== "string");
+      if (wrong.length) notText.push(`entry ${i + 1} (${wrong.join(", ")})`);
+      const component = text(entry.component);
+      const own = codeName(entry.componentName) ?? codeName(entry.name);
       mappings.push({
         url,
-        identifier: text(entry.component) ?? header.component ?? codeName(entry.componentName) ?? codeName(entry.name),
+        identifier: component ?? header.component ?? own,
+        name: component ?? own ?? header.component,
         source: text(entry.source) ?? header.source,
       });
     });
     if (bad.length) {
-      const more = bad.length > NAMED ? ` and ${bad.length - NAMED} more` : "";
-      problems.push(`${at}${bad.length} of ${group.components.length} entries skipped, with no "url" that has a node-id: ${bad.slice(0, NAMED).join(", ")}${more}`);
+      problems.push(`${at}${bad.length} of ${group.components.length} entries skipped, with no "url" that has a node-id: ${some(bad)}`);
     }
+    if (notText.length) problems.push(`${at}"component" and "source" must be text, so these were ignored: ${some(notText)}`);
   });
   return { mappings, problems };
 }
