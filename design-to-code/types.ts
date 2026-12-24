@@ -759,7 +759,7 @@ export interface VerifySpec {
   asset?: true;
   /** the files this exported asset may be built from (its own, and an image fill's source) and their identities (content-hash.ts) */
   assetIdentity?: { files: string[]; ids: string[];
-    /** the designer turned or flipped the layer (its file holds that): another file turned a little may be the same picture */
+    /** the designer tilted the layer, by more than quarter turns and flips (its file holds that): another file turned a little may be the same picture */
     turned?: true };
   /** the row exists only for its asset identity: no matching element leaves it unverified, not "not measured" */
   assetOnly?: true;

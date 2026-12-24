@@ -751,6 +751,10 @@ export function buildExpectation(docs: ExpectInput[], opts?: ExpectOptions | nul
   return { ...expectationOf(bx, docs, plan, referenceImage), ...ifDefined("assetIds", assetIds) };
 }
 
+/** Did the designer tilt this asset — by anything but quarter turns and flips? Only then can another file turned by a few
+ *  degrees be the same picture. */
+const tilted = ({ sourceTransform: t }: IrNode): boolean => !!t && (!!t.skew || !!t.transform3d || Math.abs((t.rotation ?? 0) - Math.round((t.rotation ?? 0) / 90) * 90) > 0.01);
+
 /** The export's assets as the expectation sees them: an asset node's accepted identities — its file, and an image fill's
  *  source file, from the manifest and read off the files themselves — and every exported file by identity, so --compare
  *  can tell a swapped asset from an unknown one. null without a manifest. */
@@ -771,7 +775,7 @@ function assetIdentities(opts: ExpectOptions | null | undefined): ExpectBuild["a
       // the same drawing, re-exported with Figma's noise, is the same asset: bridge dedup keeps such twins as separate files
       const drawings = files.flatMap((f) => { const d = read(f).drawing; return d === null ? [] : [d]; });
       const twins = [...listed, ...assets.others].filter((p) => { const d = read(p).drawing; return d !== null && drawings.some((w) => sameSvg(w, d)); });
-      return { files, ids: [...new Set([...files, ...twins].map((f) => idOf(f) ?? ""))], ...(n.sourceTransform ? { turned: true as const } : {}) };
+      return { files, ids: [...new Set([...files, ...twins].map((f) => idOf(f) ?? ""))], ...(tilted(n) ? { turned: true as const } : {}) };
     },
     known: () => {
       const known: Record<string, string> = {};

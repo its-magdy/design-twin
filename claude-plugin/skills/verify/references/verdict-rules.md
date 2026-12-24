@@ -197,7 +197,7 @@ counts `verified`, `wrong` and `unverified`.
   down). It can also be right: a drawing that looks the same turned, or an image fill's source file.
 - Another file of this export (its `assets/`, other screens' too): a high `asset identity` delta naming both files —
   unless a CSS rotation or flip leaves it turned (a down arrow drawn as the up arrow): then `unverifiable`, compare it by eye.
-  Turned by less than 5° it is still the wrong file, and high (not when the designer turned the layer too).
+  Turned by less than 5° it is still the wrong file, and high (not when the designer tilted the layer; a flip or a quarter turn is no tilt).
 - Anything else is `unverifiable`, never passed and never failed, with its reason: a re-encoded or optimised image, an SVG
   rewritten by an optimiser, a `<use>` sprite, a CSS background or mask, an image whose bytes cannot be read back, a native
   or hand-written measurement. A placeholder image from elsewhere lands here too — read these rows.

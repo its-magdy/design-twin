@@ -1276,7 +1276,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // Turned by CSS, the content cannot tell what the picture looks like. The right file: the export already holds the
     // node's own rotation or flip (serialize.ts bakeTransform), so another turn draws an up arrow pointing down — unless
     // the drawing is symmetric, or it is an image fill's source file, which holds none. Another file: a down arrow turned
-    // half way round IS the up arrow — but one turned by a degree or two is not, unless the designer turned the layer so.
+    // half way round IS the up arrow — but one turned by a degree or two is not, unless the designer tilted the layer.
     const slight = !right && num(got.turnedBy) && got.turnedBy < SMALL_TURN && spec.assetIdentity.turned !== true;
     if (got.turned === true && !slight) {
       unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, so it may not look as designed: check it by eye against the design`

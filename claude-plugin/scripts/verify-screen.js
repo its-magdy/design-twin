@@ -5322,6 +5322,7 @@ function buildExpectation(docs, opts) {
   const referenceImage = firstReferenceImage(bx, opts);
   return { ...expectationOf(bx, docs, plan, referenceImage), ...ifDefined("assetIds", assetIds) };
 }
+var tilted = ({ sourceTransform: t }) => !!t && (!!t.skew || !!t.transform3d || Math.abs((t.rotation ?? 0) - Math.round((t.rotation ?? 0) / 90) * 90) > 0.01);
 function assetIdentities(opts) {
   const assets = opts?.assets;
   if (!assets) return null;
@@ -5350,7 +5351,7 @@ function assetIdentities(opts) {
         const d = read2(p).drawing;
         return d !== null && drawings.some((w) => sameSvg(w, d));
       });
-      return { files, ids: [...new Set([...files, ...twins].map((f) => idOf(f) ?? ""))], ...n.sourceTransform ? { turned: true } : {} };
+      return { files, ids: [...new Set([...files, ...twins].map((f) => idOf(f) ?? ""))], ...tilted(n) ? { turned: true } : {} };
     },
     known: () => {
       const known = {};
