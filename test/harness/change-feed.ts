@@ -229,6 +229,27 @@ export const cases: Case[] = [{
     ok("a delete: id and origin only", del?.type === "delete" && del.origin === "remote" && del.name === undefined && del.styleType === undefined);
   },
 }, {
+  name: "a library's styles are not the file's: their loads, changes and deletes record nothing and push nothing out",
+  async run() {
+    const { w } = file();
+    const own: FakeNode = { type: "PAINT", name: "Own/Accent", id: "S:0a,", key: "0a", remote: false };
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "0a", 1, own)]);
+    const start = (await changes(w)).cursor;
+    const lib = (i: number): FakeNode => ({ type: "TEXT", name: "Library/" + i, id: "S:f" + i + ",1:" + i, key: "f" + i, remote: true });
+    // more loads than the ring holds: recorded, they would evict the file's own change
+    w.events.styleChanges(Array.from({ length: CHANGE_FEED_CAP + 5 }, (_, i) => styleEvent("STYLE_CREATE", "f" + i, i, lib(i))));
+    w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "f1", 90, lib(1), ["name"])]);
+    w.events.styleChanges([styleEvent("STYLE_DELETE", "f1", 91)]);
+    const r = await changes(w);
+    ok("only the file's own style is in the feed", r.changes.map((x) => x.id).join() === "S:0a,");
+    ok("…and the cursor did not move, nothing dropped", r.cursor === start && r.dropped === false);
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "0b", 2, { ...own, name: "Theirs", id: "S:0b,", key: "0b" }, undefined, "REMOTE")]);
+    w.events.styleChanges([styleEvent("STYLE_DELETE", "0a", 3)]);
+    const after = (await changes(w, { since: r.cursor })).changes;
+    ok("a collaborator's new style (origin REMOTE, not a library's) and an own delete are recorded",
+      after.map((x) => x.type + " " + x.id + " " + x.origin).join() === "create S:0b, remote,delete S:0a, local");
+  },
+}, {
   name: "defensive: a removed node in a change batch, junk entries and junk batches never throw and never record junk",
   async run() {
     const { w, home, frame } = file();

@@ -24,6 +24,9 @@ list of merged PRs.
 
 ### Fixed
 
+- `dtwin changes` (MCP: `figma_get_changes`) no longer lists a library's styles as created. Figma announces every one as
+  it loads, which on a large file filled the feed with hundreds of entries seconds after the plugin started and could
+  push real edits out of it. The file's own styles are listed as before. Update the Figma plugin.
 - The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
   - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
     one at the bottom.

@@ -29,6 +29,8 @@ function nextSeq(): number {
 let evictedThrough = 0;
 let startedAt = "";
 const watched: Watched[] = [];
+// Library styles seen (stable ids): a delete's event has no style to ask, so one of these is known by its id alone.
+const libraryStyles = new Set<string>();
 
 /** `read()`, or undefined when it throws (a removed node) or is not a string. */
 function str(read: () => unknown): string | undefined {
@@ -153,6 +155,17 @@ function onNodeChanges(event: unknown, w: Watched): void {
   }
 }
 
+/** Whether a style event is about a library's style, not one of this file's own. Figma sends a STYLE_CREATE for every
+ *  library style as it loads (918 in the first seconds on a large file, seen live), which is no edit. `origin` does not
+ *  tell: REMOTE there means a collaborator. A style that does not say (it throws) counts as the file's own. */
+function isLibraryStyle(id: string, type: ChangeType, style: unknown): boolean {
+  if (type === "delete" || !isRecord(style)) return libraryStyles.has(id);
+  let remote: unknown;
+  try { remote = style.remote; } catch (e) { return libraryStyles.has(id); }
+  if (remote === true) libraryStyles.add(id); else libraryStyles.delete(id);
+  return remote === true;
+}
+
 function onStyleChanges(event: unknown): void {
   try {
     if (!isRecord(event) || !Array.isArray(event.styleChanges)) return;
@@ -163,8 +176,10 @@ function onStyleChanges(event: unknown): void {
       const type = typeOf(STYLE_TYPES, c.type);
       if (type === undefined || typeof c.id !== "string") continue;
       // The event id's suffix changes on every event for the same style; the part through the comma (the style's own id) stays.
-      const rec: ChangeRecord = { seq: 0, at, kind: "style", type, id: stableStyleId(c.id) };
+      const id = stableStyleId(c.id);
       const style = c.style;
+      if (isLibraryStyle(id, type, style)) continue;
+      const rec: ChangeRecord = { seq: 0, at, kind: "style", type, id };
       if (isRecord(style) && type !== "delete") {
         const name = str(() => style.name);
         if (name !== undefined) rec.name = name;

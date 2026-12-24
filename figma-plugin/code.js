@@ -19242,6 +19242,7 @@
   var evictedThrough = 0;
   var startedAt = "";
   var watched = [];
+  var libraryStyles = /* @__PURE__ */ new Set();
   function str3(read) {
     try {
       const v = read();
@@ -19355,6 +19356,18 @@
     } catch (e) {
     }
   }
+  function isLibraryStyle(id, type, style) {
+    if (type === "delete" || !isRecord(style)) return libraryStyles.has(id);
+    let remote;
+    try {
+      remote = style.remote;
+    } catch (e) {
+      return libraryStyles.has(id);
+    }
+    if (remote === true) libraryStyles.add(id);
+    else libraryStyles.delete(id);
+    return remote === true;
+  }
   function onStyleChanges(event) {
     try {
       if (!isRecord(event) || !Array.isArray(event.styleChanges)) return;
@@ -19364,8 +19377,10 @@
         if (!isRecord(c)) continue;
         const type = typeOf(STYLE_TYPES, c.type);
         if (type === void 0 || typeof c.id !== "string") continue;
-        const rec = { seq: 0, at: at3, kind: "style", type, id: stableStyleId(c.id) };
+        const id = stableStyleId(c.id);
         const style = c.style;
+        if (isLibraryStyle(id, type, style)) continue;
+        const rec = { seq: 0, at: at3, kind: "style", type, id };
         if (isRecord(style) && type !== "delete") {
           const name = str3(() => style.name);
           if (name !== void 0) rec.name = name;
