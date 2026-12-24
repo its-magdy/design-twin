@@ -289,6 +289,7 @@ export const cases: Case[] = [{
     ok("while it exists: listed as created, asked twice, and nothing is added", styles(made).created.map((x) => x.id).join() === "S:aa,"
       && (await changes(w)).cursor === made.cursor && made.changes.length === 1);
     off(st);
+    ok("a cursor nobody was given is dropped, though this very call's record takes that number", (await changes(w, { since: made.cursor + 1 })).dropped === true);
     const r = await changes(w);
     ok("undone: no longer created; it came and went", styles(r).created.length === 0 && styles(r).deleted.length === 0 && styles(r).transient === 1);
     const later = await changes(w, { since: made.cursor });
@@ -296,8 +297,6 @@ export const cases: Case[] = [{
       && later.cursor === made.cursor + 1 && later.dropped === false && styles(later).deleted.map((x) => x.id).join() === "S:aa,");
     ok("…with a time, and no origin, which nobody told", !isNaN(Date.parse(later.changes[0]?.at ?? "")) && later.changes[0]?.origin === undefined);
     ok("asked again: not added twice", (await changes(w)).cursor === later.cursor);
-    const ahead = await changes(w, { since: later.cursor + 1 });
-    ok("a cursor nobody was given: dropped", ahead.dropped === true);
     // Redo with no event, then a real delete, all between two calls: the event is kept, whatever the check said before
     w.events.styleChanges([styleEvent("STYLE_DELETE", "aa", 2)]);
     const real = await changes(w, { since: later.cursor });
