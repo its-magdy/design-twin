@@ -744,7 +744,7 @@ function textChecks(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): voi
 // WCAG 1.4.11 asks 3:1 between a control's visual boundary and the colour ADJACENT to it — the colour
 // around the control, not its own inside (W3C Understanding 1.4.11: a white-inside input with a dark border on
 // a white page is judged border vs page). So: a stroked layer that is (or sits within 3 levels of) an input,
-// select or toggle, its stroke over the backdrop vs the backdrop. The backdrop is what lies ABOVE the control's
+// select or toggle, its stroke as it renders vs the backdrop. The backdrop is what lies ABOVE the control's
 // outermost layer in that window — kits put the fill on the instance and the border on an inner frame, and the
 // control's own fill is never the adjacent colour. The fills from that layer down to the stroked one reaching 3:1
 // against the backdrop already mark the boundary (no finding); visible text inside does not. A disabled variant
@@ -770,15 +770,19 @@ function boundaryCheck(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): 
   const back = inside[0]?.backdrop ?? w.backdrop;
   if (back.complex) return;
   // Layer opacity: the control's own layers fade its stroke; the layers around it fade the stroke and the backdrop alike.
-  const own = inside.reduce((o, f) => o * layerOpacity(f.node), 1);
   const around = frames.slice(0, frames.length - 1 - outer);
-  const opacity = around.reduce((o, f) => o * layerOpacity(f.node), own);
+  const opacity = frames.reduce((o, f) => o * layerOpacity(f.node), 1);
   if (opacity <= 0) return; // renders nothing
   const base = back.color || WHITE;
   const behind = throughLayers(base, around);
   if (behind.complex) return;
   const against = (c: Rgba): number => contrastRatio(throughLayers(c, around).color, behind.color);
-  const ratio = against(over({ ...sc, a: sc.a * own }, base));
+  // The stroke as one more paint of its layer: an inside one lies over the layer's own fills, any other over what is
+  // under the layer.
+  const under = strokes?.align === "inside" ? node.fills ?? [] : [];
+  const ink = paintedInside(base, [...inside.slice(0, -1), { node: { ...node, fills: [...under, { type: "solid", color: hex }] }, beneath: w.beneath }]);
+  if (!ink || ink.complex) return;
+  const ratio = against(ink.color);
   if (ratio >= 3) return;
   // a gradient / image left uncovered in there makes the rescue unknown: not judged (cross-check's rule too)
   const painted = paintedInside(base, inside);

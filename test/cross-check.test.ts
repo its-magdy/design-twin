@@ -1105,6 +1105,11 @@ console.log("cross-check — several design-system variables under one name:");
   const near = [fl("Gap/1", "Spacing", "k-24", 24), fl("gap-1", "Legacy", "k-16", 16)];
   ok("[same-name] a respelled variable is compared with itself by key", !has(run(fl("Gap 1", "Spacing", "k-24", 24), near), "token-name-collision"));
   ok("[same-name] …and a near name with another value is still a blocker", sev(run(fl("Gap 1", "Spacing", "new", 12), near), "token-name-collision") === "blocker");
+  const renamed = [fl("Gap!", "Spacing", "k-24", 24), fl("Gap", "Spacing", "k-16", 16)];
+  ok("[same-name] renamed in the design system, its old name now another value: still a blocker (a build by name takes 16)", sev(run(fl("Gap", "Spacing", "k-24", 24), renamed), "token-name-collision") === "blocker");
+  const kit = { name: "Kit", key: "kit", modes: ["Mode 1"], default: "Mode 1" };
+  const guide = (ds: Array<ReturnType<typeof fl>>) => get(crossCheck({ screens: [{ ...screen("S", []), vars: tokens({ collections: [kit], variables: [fl("Gap", "Kit", "n", 24)] }) }], tokens: tokens({ collections: [], variables: ds }) }), "foreign-token-library").message;
+  ok("[same-name] mapping by name is not called safe when another variable of that name differs", !/Mapping by NAME is safe/.test(guide([right, other])) && /1 of the 1 share their name/.test(guide([right, other])) && /Mapping by NAME is safe for the 1:/.test(guide([right])));
 }
 
 console.log("cross-check — the collections are this screen's own:");
@@ -1123,6 +1128,8 @@ console.log("cross-check — the collections are this screen's own:");
   ok("[own-collections] no slice beside the screen: narrowed by the merge's record", !has(run({}, { sliceSources: sources("T") }), "foreign-token-library"));
   ok("[own-collections] …which still reports a library this screen binds", has(run({}, { sliceSources: sources("S") }), "foreign-token-library"));
   ok("[own-collections] nothing says whose it is: reported, and the message says so", /may be another screen's/.test(get(run({}), "foreign-token-library").message));
+  const older = crossCheck({ screens: [{ ...screen("S", []), vars: tokens({ collections: [theirs], variables: [b] }) }, { ...screen("T", []), vars: { variables: [] } }], tokens: DS_TOKENS });
+  ok("[own-collections] a second screen's slice without a collections list does not hide the first one's", has(older, "foreign-token-library"));
 }
 
 console.log("cross-check — every place a token is bound counts as use:");
@@ -1145,6 +1152,8 @@ console.log("cross-check — every place a token is bound counts as use:");
     ok(`[usage] bound on ${where} → used: a blocker citing the layer`, f.severity === "blocker" && f.usedAt?.[0]?.nodeId === "2:1");
   }
   ok("[usage] bound only on a hidden layer is still unused", sev(run({ hidden: true, effects: [{ type: "drop_shadow", tokens: { radius: T } }] }), "token-name-collision") === "warning");
+  const holes: unknown = { type: "FRAME", id: "2:1", fills: [null], effects: [null], layoutGrids: [null], runs: [null], strokes: { paints: [null] } };
+  ok("[usage] a null entry in a list is skipped, not a crash", !!crossCheck({ screens: [screen("S", [holes as NodeInput])], variables: vars, tokens: DS_TOKENS }).summary);
   const once = get(run({ tokens: { fills: T }, fills: [{ type: "solid", color: "#000", tokens: { color: T } }] }), "token-name-collision");
   ok("[usage] one binding written twice is cited once", once.usedAt?.length === 1);
 }

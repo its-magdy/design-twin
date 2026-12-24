@@ -234,8 +234,8 @@ function tokenBindings(n: IrNode): Array<[string, string]> {
   };
   const paints = (list: readonly Paint[] | undefined, field: string): void => {
     for (const p of list || []) {
-      add(p.tokens, field);
-      if (p.type === "gradient") for (const s of p.stops || []) add(s.tokens, field);
+      add(p?.tokens, field);
+      if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens, field);
     }
   };
   add(n.tokens);
@@ -243,9 +243,9 @@ function tokenBindings(n: IrNode): Array<[string, string]> {
   add(n.textTokens);
   paints(n.fills, "fills");
   paints(n.strokes?.paints, "strokes");
-  for (const r of Array.isArray(n.runs) ? n.runs : []) { add(r.tokens); paints(r.fills, "fills"); }
-  for (const e of Array.isArray(n.effects) ? n.effects : []) add(e.tokens, "effects");
-  for (const g of Array.isArray(n.layoutGrids) ? n.layoutGrids : []) add(g.tokens, "layoutGrids");
+  for (const r of Array.isArray(n.runs) ? n.runs : []) { add(r?.tokens); paints(r?.fills, "fills"); }
+  for (const e of Array.isArray(n.effects) ? n.effects : []) add(e?.tokens, "effects");
+  for (const g of Array.isArray(n.layoutGrids) ? n.layoutGrids : []) add(g?.tokens, "layoutGrids");
   return out;
 }
 
@@ -299,22 +299,22 @@ function screenUsage(screens: CrossCheckScreen[]): ScreenUsage {
 // pulled, so read whole it reports another screen's library as this one's.
 function screenCollections({ screens, variables }: CrossCheckCtx, { varScope, screenVars }: ScreenVars): VariableCollection[] {
   const union = (variables && variables.collections) || [];
-  if (varScope === "own") {
-    const out: VariableCollection[] = [];
-    const listed = screens.every((s) => s.vars && Array.isArray(s.vars.collections));
-    if (listed) {
-      for (const c of screens.flatMap((s) => (s.vars && s.vars.collections) || [])) {
-        if (!out.some((x) => (x.key || c.key ? x.key === c.key : x.name === c.name))) out.push(c);
-      }
-      return out;
+  if (varScope === "union") return union;
+  const of = (vars: readonly Variable[]): VariableCollection[] => {
+    const keys = new Set<string>(), names = new Set<string>();
+    for (const v of vars) for (const at of v ? [v, ...(v.extensions || [])] : []) {
+      if (at.collectionKey) keys.add(at.collectionKey);
+      else if (at.collection) names.add(at.collection);
     }
-  } else if (varScope === "union") return union;
-  const keys = new Set<string>(), names = new Set<string>();
-  for (const v of screenVars) for (const at of [v, ...(v.extensions || [])]) {
-    if (at.collectionKey) keys.add(at.collectionKey);
-    else if (at.collection) names.add(at.collection);
+    return union.filter((c) => (c.key !== undefined && keys.has(c.key)) || names.has(c.name));
+  };
+  if (varScope !== "own") return of(screenVars);
+  const out: VariableCollection[] = [];
+  // a slice that lists no collections (an older pull): those its variables belong to
+  for (const c of screens.flatMap((s) => s.vars?.collections ?? of(s.vars?.variables ?? []))) {
+    if (!out.some((x) => (x.key || c.key ? x.key === c.key : x.name === c.name))) out.push(c);
   }
-  return union.filter((c) => (c.key !== undefined && keys.has(c.key)) || names.has(c.name));
+  return out;
 }
 
 function collectionProvenance(cc: CrossCheckCtx, sv: ScreenVars): Provenance {
@@ -500,7 +500,7 @@ function foreignNameMap(cc: CrossCheckCtx, { dsCollByKey, screenColls, foreignPa
     const screenKeys = new Set(screenColls.map((c) => c.key).filter((k): k is string => !!k));
     const sharedNames = new Set(screenColls.filter((c) => c.key && dsCollByKey.has(c.key) && foreignNames.has(c.name)).map((c) => c.name));
     const nameMap = { agree: 0, differ: 0, undecidable: 0, absent: 0 };
-    let ambiguous = 0;
+    let ambiguous = 0, shared = 0; // shared: agree, but another design-system variable of that name does not
     const seen = new Set<string>();
     for (const v of screenVars) {
       if (!v || !v.name || !v.collection) continue;
@@ -514,7 +514,7 @@ function foreignNameMap(cc: CrossCheckCtx, { dsCollByKey, screenColls, foreignPa
       const twins = dsVarsByName.get(v.name);
       if (!twins) { nameMap.absent++; continue; }
       const r = compareToDesignSystem(v, twins).same;
-      if (r === true) nameMap.agree++; else if (r === false) nameMap.differ++; else nameMap.undecidable++;
+      if (r === true) { nameMap.agree++; if (twins.some((t) => sameResolution(v, t) === false)) shared++; } else if (r === false) nameMap.differ++; else nameMap.undecidable++;
     }
     const n = seen.size;
     let offline = "";
@@ -523,8 +523,11 @@ function foreignNameMap(cc: CrossCheckCtx, { dsCollByKey, screenColls, foreignPa
         `Offline check (no Figma needed): of the ${n} variables in those collections, ${nameMap.agree} have a design-system variable of the same name ` +
         `resolving the same in every shared mode, ${nameMap.differ} resolve differently (listed as token-name-collision), ${nameMap.undecidable} cannot be compared ` +
         `(no shared mode), ${nameMap.absent} have no same-name variable. ` +
-        (nameMap.differ === 0 && nameMap.agree > 0
-          ? `Mapping by NAME is safe for the ${nameMap.agree}: the screen's own .vars.json is the ground truth for names and values. `
+        (nameMap.differ === 0 && nameMap.agree > shared
+          ? `Mapping by NAME is safe for ${shared ? nameMap.agree - shared : `the ${nameMap.agree}`}: the screen's own .vars.json is the ground truth for names and values. `
+          : "") +
+        (shared
+          ? `${shared} of the ${nameMap.agree} share their name with another design-system variable that resolves differently: map those by collection AND name, and check the value. `
           : "") +
         (nameMap.agree === 0 && nameMap.absent === n
           ? `None of them exists here by name — this is not the screen's library; pull the one it uses. `

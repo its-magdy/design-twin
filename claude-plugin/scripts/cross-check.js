@@ -1945,8 +1945,8 @@ function tokenBindings(n) {
   };
   const paints = (list, field) => {
     for (const p of list || []) {
-      add(p.tokens, field);
-      if (p.type === "gradient") for (const s of p.stops || []) add(s.tokens, field);
+      add(p?.tokens, field);
+      if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens, field);
     }
   };
   add(n.tokens);
@@ -1955,11 +1955,11 @@ function tokenBindings(n) {
   paints(n.fills, "fills");
   paints(n.strokes?.paints, "strokes");
   for (const r of Array.isArray(n.runs) ? n.runs : []) {
-    add(r.tokens);
-    paints(r.fills, "fills");
+    add(r?.tokens);
+    paints(r?.fills, "fills");
   }
-  for (const e of Array.isArray(n.effects) ? n.effects : []) add(e.tokens, "effects");
-  for (const g of Array.isArray(n.layoutGrids) ? n.layoutGrids : []) add(g.tokens, "layoutGrids");
+  for (const e of Array.isArray(n.effects) ? n.effects : []) add(e?.tokens, "effects");
+  for (const g of Array.isArray(n.layoutGrids) ? n.layoutGrids : []) add(g?.tokens, "layoutGrids");
   return out;
 }
 function screenUsage(screens) {
@@ -1999,22 +1999,21 @@ function screenUsage(screens) {
 }
 function screenCollections({ screens, variables }, { varScope, screenVars }) {
   const union = variables && variables.collections || [];
-  if (varScope === "own") {
-    const out = [];
-    const listed = screens.every((s) => s.vars && Array.isArray(s.vars.collections));
-    if (listed) {
-      for (const c of screens.flatMap((s) => s.vars && s.vars.collections || [])) {
-        if (!out.some((x) => x.key || c.key ? x.key === c.key : x.name === c.name)) out.push(c);
-      }
-      return out;
+  if (varScope === "union") return union;
+  const of = (vars) => {
+    const keys = /* @__PURE__ */ new Set(), names = /* @__PURE__ */ new Set();
+    for (const v of vars) for (const at of v ? [v, ...v.extensions || []] : []) {
+      if (at.collectionKey) keys.add(at.collectionKey);
+      else if (at.collection) names.add(at.collection);
     }
-  } else if (varScope === "union") return union;
-  const keys = /* @__PURE__ */ new Set(), names = /* @__PURE__ */ new Set();
-  for (const v of screenVars) for (const at of [v, ...v.extensions || []]) {
-    if (at.collectionKey) keys.add(at.collectionKey);
-    else if (at.collection) names.add(at.collection);
+    return union.filter((c) => c.key !== void 0 && keys.has(c.key) || names.has(c.name));
+  };
+  if (varScope !== "own") return of(screenVars);
+  const out = [];
+  for (const c of screens.flatMap((s) => s.vars?.collections ?? of(s.vars?.variables ?? []))) {
+    if (!out.some((x) => x.key || c.key ? x.key === c.key : x.name === c.name)) out.push(c);
   }
-  return union.filter((c) => c.key !== void 0 && keys.has(c.key) || names.has(c.name));
+  return out;
 }
 function collectionProvenance(cc, sv) {
   const { input, tokens, findings, notChecked, push, LIST_LIBRARIES, EXPORT_LIBRARY } = cc;
@@ -2137,7 +2136,7 @@ function foreignNameMap(cc, { dsCollByKey, screenColls, foreignPatch }, { screen
     const screenKeys = new Set(screenColls.map((c) => c.key).filter((k) => !!k));
     const sharedNames = new Set(screenColls.filter((c) => c.key && dsCollByKey.has(c.key) && foreignNames.has(c.name)).map((c) => c.name));
     const nameMap = { agree: 0, differ: 0, undecidable: 0, absent: 0 };
-    let ambiguous = 0;
+    let ambiguous = 0, shared = 0;
     const seen = /* @__PURE__ */ new Set();
     for (const v of screenVars) {
       if (!v || !v.name || !v.collection) continue;
@@ -2153,14 +2152,16 @@ function foreignNameMap(cc, { dsCollByKey, screenColls, foreignPatch }, { screen
         continue;
       }
       const r = compareToDesignSystem(v, twins).same;
-      if (r === true) nameMap.agree++;
-      else if (r === false) nameMap.differ++;
+      if (r === true) {
+        nameMap.agree++;
+        if (twins.some((t) => sameResolution(v, t) === false)) shared++;
+      } else if (r === false) nameMap.differ++;
       else nameMap.undecidable++;
     }
     const n = seen.size;
     let offline = "";
     if (n) {
-      offline = `Offline check (no Figma needed): of the ${n} variables in those collections, ${nameMap.agree} have a design-system variable of the same name resolving the same in every shared mode, ${nameMap.differ} resolve differently (listed as token-name-collision), ${nameMap.undecidable} cannot be compared (no shared mode), ${nameMap.absent} have no same-name variable. ` + (nameMap.differ === 0 && nameMap.agree > 0 ? `Mapping by NAME is safe for the ${nameMap.agree}: the screen's own .vars.json is the ground truth for names and values. ` : "") + (nameMap.agree === 0 && nameMap.absent === n ? `None of them exists here by name \u2014 this is not the screen's library; pull the one it uses. ` : "") + (ambiguous ? `(${ambiguous} of them come from a collection whose name a design-system collection also has \u2014 this export predates collection keys on variables; re-pull to tell them apart.) ` : "");
+      offline = `Offline check (no Figma needed): of the ${n} variables in those collections, ${nameMap.agree} have a design-system variable of the same name resolving the same in every shared mode, ${nameMap.differ} resolve differently (listed as token-name-collision), ${nameMap.undecidable} cannot be compared (no shared mode), ${nameMap.absent} have no same-name variable. ` + (nameMap.differ === 0 && nameMap.agree > shared ? `Mapping by NAME is safe for ${shared ? nameMap.agree - shared : `the ${nameMap.agree}`}: the screen's own .vars.json is the ground truth for names and values. ` : "") + (shared ? `${shared} of the ${nameMap.agree} share their name with another design-system variable that resolves differently: map those by collection AND name, and check the value. ` : "") + (nameMap.agree === 0 && nameMap.absent === n ? `None of them exists here by name \u2014 this is not the screen's library; pull the one it uses. ` : "") + (ambiguous ? `(${ambiguous} of them come from a collection whose name a design-system collection also has \u2014 this export predates collection keys on variables; re-pull to tell them apart.) ` : "");
     }
     const f = findings[fp.at];
     if (f) {
