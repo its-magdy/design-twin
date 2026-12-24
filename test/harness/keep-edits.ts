@@ -817,6 +817,27 @@ export const cases: Case[] = [{
     ok("[KEEP] …and Apply does just that", r.ok && key("Mine") !== "" && key("Hint") === "" && (c.componentPropertyDefinitions as Record<string, { defaultValue: unknown }>)[key("On")]?.defaultValue === false);
   },
 }, {
+  name: "Apply: a locked layer bound to a property while the write that sets it is starting keeps its text (#322)",
+  async run() {
+    const w = await reviewed();
+    const pill = (t: string, size: number): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", children: [{ name: "L", text: t }, { name: "Z", text: "z", font: { size } }] } });
+    await send(w, [pill("One", 12)]);
+    await send(w, [{ op: "createTree", tree: { name: "Side", children: [{ name: "Extra", text: "One" }] } }]);
+    const c = named(w, "Pill"), l = named(w, "L"), extra = named(w, "Extra"), z = named(w, "Z");
+    const mine = String(call(c, "addComponentProperty", "Mine", "TEXT", "One"));
+    l.componentPropertyReferences = { characters: mine };
+    call(c, "appendChild", extra);
+    const { reply, card } = await carded(w, [pill("Two", 20)]);
+    // As the batch sets a sibling's font, before it gets to the property.
+    let size: unknown = z.fontSize, done = false;
+    Object.defineProperty(z, "fontSize", { configurable: true, enumerable: true, get: () => size, set: (v: unknown) => { size = v; if (!done) { done = true; extra.componentPropertyReferences = { characters: mine }; extra.locked = true; } } });
+    void press(w, card, "apply");
+    let r: WriteResult | undefined;
+    void reply.then((x) => { r = x; });
+    await tick(() => r !== undefined || showing(w, card) !== String(card.id));
+    ok("[KEEP] the locked layer keeps its text: the write stops, or is shown again", done && extra.characters === "One" && !(r && r.ok));
+  },
+}, {
   name: "Apply: something Figma moves that the check does not know is put back and run again, the designer's edits still seen (#285)",
   async run() {
     for (const edit of [false, true]) {

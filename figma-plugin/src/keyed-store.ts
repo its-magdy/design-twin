@@ -15,10 +15,11 @@ export const SPEC_DATA = "dtwin.spec";
  *  original's, not the copy's. */
 export const ID_DATA = "dtwin.id";
 /** On a component a write made: the id of each property its spec declares, by the spec's name for it (JSON). A property's
- *  key is its name and its id ("Label#12:0"), and a rename in Figma changes the name alone. */
+ *  key is its name and its id ("Label#12:0"), and a rename in Figma changes the name alone. A property the designer
+ *  made and the spec took over has "" for its id: a spec that drops it does not delete it. */
 export const PROPS_DATA = "dtwin.props";
 export const propId = (key: string): string => key.slice(key.lastIndexOf("#") + 1);
-export const propIdData = (keys: ReadonlyMap<string, string>): string => (keys.size ? JSON.stringify([...keys].map(([name, key]) => [name, propId(key)])) : "");
+export const propIdData = (keys: ReadonlyMap<string, string>, theirs: ReadonlySet<string> = new Set<string>()): string => (keys.size ? JSON.stringify([...keys].map(([name, key]) => [name, theirs.has(name) ? "" : propId(key)])) : "");
 /** The recorded ids, or null when there is no record (a component an earlier build made). */
 export function readPropIds(n: BaseNode): Map<string, string> | null {
   let v: unknown;

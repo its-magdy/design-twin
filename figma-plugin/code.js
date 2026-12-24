@@ -9966,7 +9966,7 @@
   var ID_DATA = "dtwin.id";
   var PROPS_DATA = "dtwin.props";
   var propId = (key) => key.slice(key.lastIndexOf("#") + 1);
-  var propIdData = (keys) => keys.size ? JSON.stringify([...keys].map(([name, key]) => [name, propId(key)])) : "";
+  var propIdData = (keys, theirs = /* @__PURE__ */ new Set()) => keys.size ? JSON.stringify([...keys].map(([name, key]) => [name, theirs.has(name) ? "" : propId(key)])) : "";
   function readPropIds(n) {
     let v;
     try {
@@ -12733,7 +12733,7 @@
       if (!d || d.type === "VARIANT") continue;
       held2.set(key, { key, name: bareName(key), type: d.type, defaultValue: d.defaultValue, ...d.preferredValues ? { preferredValues: d.preferredValues } : {} });
     }
-    const plan = { owner, keys: /* @__PURE__ */ new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [], sets: [] };
+    const plan = { owner, keys: /* @__PURE__ */ new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [], theirs: /* @__PURE__ */ new Set(), sets: [] };
     const at3 = (name) => "property '" + name + "' of " + label3(owner);
     const ids = readPropIds(owner) || /* @__PURE__ */ new Map();
     const recorded = new Set(ids.values());
@@ -12745,6 +12745,7 @@
     const mine = /* @__PURE__ */ new Set();
     for (const [name, d] of before) {
       const id = ids.get(name);
+      if (id === "") continue;
       const known = id !== void 0 ? [...held2.values()].filter((h) => propId(h.key) === id)[0] : byName2(name) || (said2.has(name) ? renamedDef(name, d.type, kept, held2, (n) => said2.has(n) || before.has(n)) || void 0 : void 0);
       if (!known) continue;
       if (said2.has(name)) {
@@ -12762,6 +12763,7 @@
       const h = renamed ? held2.get(renamed.key) : byName2(d.name);
       if (!h) continue;
       if (renamed) plan.remove.splice(plan.remove.indexOf(renamed), 1);
+      else plan.theirs.add(d.name);
       mine.add(h.key);
       have.set(d.name, h);
     }
@@ -12848,7 +12850,7 @@
           else if (u.set.text !== void 0) want(key, u.set.text);
         }
         const other = rebound("characters");
-        if (other !== void 0 && u.set.text !== void 0) left(u.ref, "text", other);
+        if (other !== void 0 && u.set.text !== void 0) left(u.ref, "text", other, ["text"]);
         delete u.set.text;
         delete u.set.runs;
       }
@@ -12856,7 +12858,7 @@
         const key = byHand("visible");
         if (key !== void 0 && u.set.hidden !== void 0) want(key, u.set.hidden !== true);
         const other = rebound("visible");
-        if (other !== void 0 && u.set.hidden !== void 0) left(u.ref, "visibility", other);
+        if (other !== void 0 && u.set.hidden !== void 0) left(u.ref, "visibility", other, ["hidden"]);
         delete u.set.hidden;
       }
       if (!Object.keys(u.set).length) u.set = null;
@@ -12987,7 +12989,7 @@
     const changed = /* @__PURE__ */ new Map();
     const keys = new Map(p.keys);
     const recordIds = (of) => {
-      const ids = propIdData(of), had = owner.getPluginData(PROPS_DATA);
+      const ids = propIdData(of, p.theirs), had = owner.getPluginData(PROPS_DATA);
       if (ids === had) return;
       consent2();
       changes.push({ applied: {}, kind: "stored spec", what: "the property ids stored on " + label3(owner), restore() {
@@ -13009,7 +13011,10 @@
     }
     for (const e of p.edit) {
       consent2();
-      for (const n of e.layers || []) stillUnlocked(n);
+      for (const n of e.layers ? followersIn(owner, e.key) : []) {
+        if ((e.layers || []).indexOf(n) < 0) throw new ShownChanged(label3(n) + " was bound to the property '" + e.name + "' while the write was being applied");
+        stillUnlocked(n);
+      }
       const key = owner.editComponentProperty(e.key, e.next);
       changes.push({ applied: { id: owner.id }, kind: "edited property", what: "the property '" + e.name + "' of " + label3(owner), on: owner, restore() {
         owner.editComponentProperty(key, e.was);

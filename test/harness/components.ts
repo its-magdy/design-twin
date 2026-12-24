@@ -439,6 +439,20 @@ export const cases: Case[] = [
         ok("[COMPONENTS] #322 a layer the designer bound to another property stays bound to it", r.ok && refsOf(child(c, "L")).characters === mine);
         const next = await write(w, [comp("New")]);
         ok("[COMPONENTS] #322 …and a new default that does not show there is said", next.ok && defsOf(c)[mine]?.defaultValue === "Go" && warned(next).includes("the new text of 'L'"));
+        const l = child(c, "L");
+        if (l) l.componentPropertyReferences = {};
+        const retry = await write(w, [comp("New")]);
+        ok("[COMPONENTS] #322 …and the same spec sets it once the layer is unbound", retry.ok && l?.characters === "New");
+      }
+      {
+        const { w, c, add, key } = await start();
+        del(c, key("Label"));
+        const theirs = add("Label", "TEXT", "Theirs");
+        const same1 = await write(w, [comp("Go")]);
+        ok("[COMPONENTS] #322 a property deleted and made again by hand under its name keeps the designer's default", same1.ok && defsOf(c)[theirs]?.defaultValue === "Theirs" && Object.keys(defsOf(c)).filter((k) => k.startsWith("Label#")).length === 1);
+        const next = await write(w, [comp("New")]);
+        const drop = await write(w, [comp("New", { drop: true })]);
+        ok("[COMPONENTS] #322 …takes one the new spec changes, and is not deleted when the spec drops it", next.ok && drop.ok && defsOf(c)[theirs]?.defaultValue === "New" && rowOf(drop).propsRemoved === undefined);
       }
       {
         const { w, c, add } = await start();

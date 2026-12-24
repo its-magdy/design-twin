@@ -34,6 +34,7 @@ import type { Change } from "./write-batch";
 import { goneFrom, inDocument, noNode } from "./node-lookup";
 import { stillUnlocked } from "./locks";
 import { quoted } from "./kept";
+import { ShownChanged } from "./card-guard";
 
 export type Owner = ComponentNode | ComponentSetNode;
 const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
@@ -171,6 +172,8 @@ export interface DefsPlan {
   wiring: WiringStep[];
   /** what the designer changed by hand on the definitions that this re-send leaves, a sentence each */
   keeps: string[];
+  /** the names it has for properties the designer made and the spec took over: a spec that drops one leaves it */
+  theirs: Set<string>;
   /** the layers whose text or visibility it sets through a property the designer bound them to (leaveBound) */
   sets: SceneNode[];
 }
@@ -218,7 +221,7 @@ export function planDefs(owner: Owner, last: TreeNodeSpec, spec: TreeNodeSpec, k
     if (!d || d.type === "VARIANT") continue;
     held.set(key, { key, name: bareName(key), type: d.type, defaultValue: d.defaultValue, ...(d.preferredValues ? { preferredValues: d.preferredValues } : {}) });
   }
-  const plan: DefsPlan = { owner, keys: new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [], sets: [] };
+  const plan: DefsPlan = { owner, keys: new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [], theirs: new Set(), sets: [] };
   const at = (name: string): string => "property '" + name + "' of " + label(owner);
   // Which definition of the file is the last spec's: the one with the id the write that made it recorded, whatever name it
   // has now. With no record of it (an earlier build's, say), the one with its name.
@@ -233,6 +236,7 @@ export function planDefs(owner: Owner, last: TreeNodeSpec, spec: TreeNodeSpec, k
   const mine = new Set<string>(); // the keys that are the spec's, the last one's or this one's
   for (const [name, d] of before) {
     const id = ids.get(name);
+    if (id === "") continue; // the designer's own, taken over: below, while the spec has it
     const known = id !== undefined ? [...held.values()].filter((h) => propId(h.key) === id)[0]
       : byName(name) || (said.has(name) ? renamedDef(name, d.type, kept, held, (n) => said.has(n) || before.has(n)) || undefined : undefined);
     if (!known) continue;
@@ -250,6 +254,7 @@ export function planDefs(owner: Owner, last: TreeNodeSpec, spec: TreeNodeSpec, k
     const h = renamed ? held.get(renamed.key) : byName(d.name);
     if (!h) continue;
     if (renamed) plan.remove.splice(plan.remove.indexOf(renamed), 1);
+    else plan.theirs.add(d.name);
     mine.add(h.key);
     have.set(d.name, h);
   }
@@ -330,7 +335,7 @@ export function leaveBound(plan: Plan<SceneNode>, defs: DefsPlan): void {
         else if (u.set.text !== undefined) want(key, u.set.text);
       }
       const other = rebound("characters");
-      if (other !== undefined && u.set.text !== undefined) left(u.ref, "text", other);
+      if (other !== undefined && u.set.text !== undefined) left(u.ref, "text", other, ["text"]);
       delete u.set.text;
       delete u.set.runs;
     }
@@ -338,7 +343,7 @@ export function leaveBound(plan: Plan<SceneNode>, defs: DefsPlan): void {
       const key = byHand("visible");
       if (key !== undefined && u.set.hidden !== undefined) want(key, u.set.hidden !== true);
       const other = rebound("visible");
-      if (other !== undefined && u.set.hidden !== undefined) left(u.ref, "visibility", other);
+      if (other !== undefined && u.set.hidden !== undefined) left(u.ref, "visibility", other, ["hidden"]);
       delete u.set.hidden;
     }
     if (!Object.keys(u.set).length) u.set = null;
@@ -475,7 +480,7 @@ export function syncComponent(p: DefsPlan, unwired: readonly SceneNode[], built:
   const keys = new Map(p.keys);
   // Which property is the spec's, for the next send (planDefs): the ones it has, before the first property call.
   const recordIds = (of: ReadonlyMap<string, string>): void => {
-    const ids = propIdData(of), had = owner.getPluginData(PROPS_DATA);
+    const ids = propIdData(of, p.theirs), had = owner.getPluginData(PROPS_DATA);
     if (ids === had) return;
     consent();
     changes.push({ applied: {}, kind: "stored spec", what: "the property ids stored on " + label(owner), restore() { if (!owner.removed) owner.setPluginData(PROPS_DATA, had); } });
@@ -493,7 +498,11 @@ export function syncComponent(p: DefsPlan, unwired: readonly SceneNode[], built:
   }
   for (const e of p.edit) {
     consent();
-    for (const n of e.layers || []) stillUnlocked(n);
+    // Set for these layers alone: one bound to it since the batch was planned would change with them.
+    for (const n of e.layers ? followersIn(owner, e.key) : []) {
+      if ((e.layers || []).indexOf(n) < 0) throw new ShownChanged(label(n) + " was bound to the property '" + e.name + "' while the write was being applied");
+      stillUnlocked(n);
+    }
     const key = owner.editComponentProperty(e.key, e.next);
     changes.push({ applied: { id: owner.id }, kind: "edited property", what: "the property '" + e.name + "' of " + label(owner), on: owner, restore() { owner.editComponentProperty(key, e.was); } });
     propertyCalled();
