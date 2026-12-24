@@ -63,6 +63,18 @@ list of merged PRs.
   - A layer you lock while the card is up, or while the write runs, is not changed unseen.
 - `setReactions` on a layer that has a drag interaction is refused before anything runs, in the dry run too, since Figma would not let the
   plugin put the drag back.
+- A pull no longer loses what earlier pulls into the same directory wrote:
+  - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
+    disk but `pages/index.json` no longer listed them.
+  - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
+    get their own, on later pulls too. Before, the second page's index replaced the first's.
+  - Two pulls at once take turns writing, so neither loses index rows or variables.
+  - A `variables.json` or index that is not valid JSON, such as one with merge conflict markers, is kept as
+    `<file>.broken` and rebuilt from the files beside it, with a warning. Before, it was silently started again.
+  - A pull of one page keeps the library variables that earlier pulls of the same file found.
+- A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
+  first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
+  result carries the same lines in `wrote.warnings`.
 - `capture-page` no longer loses, doubles or moves content without saying so:
   - A picture saved as a screenshot (an SVG, a canvas, a WebP or AVIF image) shows that element alone. Text over it is
     captured once, as text, and what lies behind it is left out: the picture is transparent where it draws nothing.

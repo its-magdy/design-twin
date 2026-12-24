@@ -179,10 +179,12 @@ layer list).
   the disambiguating suffix on `dir`.
 - Flow: find the Figma PAGE you want → open its `index` (its `layers[]`: names/ids, each with a
   `file` pointer) → read ONLY that layer's file.
-- **A page walk rewrites the root.** `--page`/`--all-pages` replace `pageDirs[]` and `layers[]` with that walk's
-  pages only; a page an earlier walk exported keeps its own `pages/<dir>/index.json` and files, listed by the root no
-  longer. The shipped scripts (resolve-screen, audit, cross-check, verify) read the root and every page index on disk;
-  when a screen you expect is missing from the root, look for its page's own index before re-pulling. The root's
+- **A page walk merges into the root.** `--page`/`--all-pages` rewrite the rows of the layers they export and keep every
+  other row whose file is on disk: other pages', and screens of the same page pulled with `--node`. Each row's
+  `exportedAt` is its own. A screen that has left the page in Figma leaves the index; its file stays, and the pull says so
+  (`STALE:`). An export from dtwin 0.3.1 or earlier may still have a root that lists its last walk only. The shipped
+  scripts (resolve-screen, audit, cross-check, verify) read the root and every page index on disk; when a screen you
+  expect is missing from the root, look for its page's own index before re-pulling. The root's
   `flows` (prototype flow starts) are that walk's pages' only; each page index keeps its own page's in `flows`, which
   flow-map merges — it names a page whose flows an older export lost and leaves its screens out of `unreached`.
 - **Both `index` and `file` are already relative to the export dir.** The path to open is
@@ -193,7 +195,8 @@ layer list).
   trailing space) files under `__Team_space_`, a frame whose name ends in a space gains a trailing
   `_`, and pages literally named `---` or `-` turn up more often than you would expect. The names in the INDEX are the
   real ones; the directory and file names are a filesystem artefact. Two more consequences: distinct
-  names that fold alike get a `_2` suffix rather than sharing a directory, and page identity is
+  names that fold alike (or differ only by case) get a `_2` suffix rather than sharing a directory, on every later pull
+  too, and page identity is
   `pageId`, never the page name (Figma places no uniqueness constraint on page names).
   Asset filenames keep the hyphen — it is the commonest character in an icon name — so they read
   `arrow-down.svg`, not `arrow_down.svg`.
