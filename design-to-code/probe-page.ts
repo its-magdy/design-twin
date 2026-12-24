@@ -185,7 +185,10 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     const meets = (e: PageElement): boolean => { const q = e.getBoundingClientRect(); return q.width > 0 && q.height > 0 && q.x < r.right && q.right > r.x && q.y < r.bottom && q.bottom > r.y; };
     const generated = (e: PageElement): boolean => ["::before", "::after"].some((ps) => {
       const s = getComputedStyle(e, ps), v = (k: string): string => s.getPropertyValue(k).trim();
-      return !/^(none|normal)?$/.test(v("content")) && v("display") !== "none" && v("visibility") === "visible" && Number(v("opacity")) !== 0;
+      return !/^(none|normal)?$/.test(v("content")) && v("display") !== "none" && v("visibility") === "visible" && Number(v("opacity")) !== 0
+        // it draws something: characters or an image, a background, a border, a shadow
+        && (!/^(["'])\s*\1$/.test(v("content")) || alphaOf(v("background-color")) > 0 || !/^(none)?$/.test(v("background-image")) || !/^(none)?$/.test(v("box-shadow"))
+          || ["top", "right", "bottom", "left"].some((k) => parseFloat(v(`border-${k}-width`)) > 0 && alphaOf(v(`border-${k}-color`)) > 0));
     });
     if (generated(parent) || Array.from(parent.querySelectorAll("*")).some((e) => e !== el && dt.visible(e) && !faint(e) && (meets(e) || generated(e)))) return true;
     const q = parent.getBoundingClientRect();
@@ -776,7 +779,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       /** in SVG, not HTML (inside a <foreignObject>): transformed although its display is `inline` */
       const inSvg = (p: PageElement): boolean => { const o = p.closest("svg, foreignObject"); return o !== null && (o === p || o.tagName.toLowerCase() === "svg"); };
       const drawn = (p: PageElement): boolean => p !== root && p.hasAttribute("transform") && root.contains(p);
-      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]: M3): number => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18000 / Math.PI) / 100;
+      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]: M3): number => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 180000 / Math.PI) / 1000;
       const seen = (e: PageElement): number | null => {
         let all: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p: PageElement | null = e; p; p = dt.parent(p)) {
@@ -936,12 +939,20 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
 }
 
 // ---------------------------------------------------------------- the page's web fonts
-/** In the page: every @font-face it declares (what it is for, whether its file loaded), and the computed font-style of the
- *  element at each path. SELF-CONTAINED. */
-export function declaredFonts(paths: string[]): { faces: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }>; styles: string[] } {
+/** characters of one element and the font its CSS asks for them */
+export interface TextPiece { text: string; family: string; weight: string; style: string }
+/** In the page: every @font-face it declares (what it is for, whether its file loaded), and the text at each path piece by piece: the
+ *  characters each element there holds itself, with the font it asks for them. SELF-CONTAINED. */
+export function declaredFonts(paths: string[]): { faces: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }>; runs: TextPiece[][] } {
   const out: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }> = [];
   if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style }); });
-  return { faces: out, styles: paths.map((p) => { const e = window.__dt.find(p); return e ? getComputedStyle(e).getPropertyValue("font-style").trim() : "normal"; }) };
+  return { faces: out, runs: paths.map((p) => {
+    const el = window.__dt.find(p);
+    return !el ? [] : [el, ...Array.from(el.querySelectorAll("*"))].flatMap((e) => {
+      const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? c.text : "", s = getComputedStyle(e);
+      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
+    });
+  }) };
 }
 
 // ---------------------------------------------------------------- owner hover

@@ -901,8 +901,13 @@ async function readFontsDrawn(page: Page, items: ReadonlyArray<{ spec: VerifySpe
     && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []));
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
-  const { faces, styles } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
-  for (const [i, t] of texts.entries()) t.styles.fontDrawn = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], typeof t.styles.text === "string" ? t.styles.text : "", normWeight(t.styles.fontWeight), styles[i]);
+  const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  for (const [i, t] of texts.entries()) {
+    // each piece asks for its own weight and slant (an <i> in an upright text); a piece in another family is not the design's font
+    const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family))
+      .flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
+    t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
+  }
 }
 
 /** hover for a drawn hover state. A spec whose state is its owner's (drawnStateFrom — a control in a row drawn

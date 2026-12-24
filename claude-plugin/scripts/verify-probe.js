@@ -481,7 +481,7 @@ function collectCandidates(input) {
     };
     const generated = (e) => ["::before", "::after"].some((ps) => {
       const s = getComputedStyle(e, ps), v = (k) => s.getPropertyValue(k).trim();
-      return !/^(none|normal)?$/.test(v("content")) && v("display") !== "none" && v("visibility") === "visible" && Number(v("opacity")) !== 0;
+      return !/^(none|normal)?$/.test(v("content")) && v("display") !== "none" && v("visibility") === "visible" && Number(v("opacity")) !== 0 && (!/^(["'])\s*\1$/.test(v("content")) || alphaOf2(v("background-color")) > 0 || !/^(none)?$/.test(v("background-image")) || !/^(none)?$/.test(v("box-shadow")) || ["top", "right", "bottom", "left"].some((k) => parseFloat(v(`border-${k}-width`)) > 0 && alphaOf2(v(`border-${k}-color`)) > 0));
     });
     if (generated(parent) || Array.from(parent.querySelectorAll("*")).some((e) => e !== el && dt.visible(e) && !faint(e) && (meets(e) || generated(e)))) return true;
     const q = parent.getBoundingClientRect();
@@ -1027,7 +1027,7 @@ function measureElements(input) {
         return o !== null && (o === p || o.tagName.toLowerCase() === "svg");
       };
       const drawn = (p) => p !== root && p.hasAttribute("transform") && root.contains(p);
-      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]) => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18e3 / Math.PI) / 100;
+      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]) => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18e4 / Math.PI) / 1e3;
       const seen = (e) => {
         let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p = e; p; p = dt.parent(p)) {
@@ -1241,9 +1241,12 @@ function declaredFonts(paths) {
   if (document.fonts) document.fonts.forEach((f) => {
     out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style });
   });
-  return { faces: out, styles: paths.map((p) => {
-    const e = window.__dt.find(p);
-    return e ? getComputedStyle(e).getPropertyValue("font-style").trim() : "normal";
+  return { faces: out, runs: paths.map((p) => {
+    const el = window.__dt.find(p);
+    return !el ? [] : [el, ...Array.from(el.querySelectorAll("*"))].flatMap((e) => {
+      const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? c.text : "", s = getComputedStyle(e);
+      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
+    });
   }) };
 }
 function freeHoverPoint(arg) {
@@ -8942,11 +8945,14 @@ async function pass(page, log, o) {
   }
 }
 async function readFontsDrawn(page, items) {
-  const texts = items.flatMap(({ spec, path: p, styles: styles2 }) => spec.type === "TEXT" && spec.fontFamily !== void 0 && typeof styles2.fontFamily === "string" && normFamily(styles2.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles: styles2 }] : []);
+  const texts = items.flatMap(({ spec, path: p, styles }) => spec.type === "TEXT" && spec.fontFamily !== void 0 && typeof styles.fontFamily === "string" && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []);
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
-  const { faces, styles } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
-  for (const [i, t] of texts.entries()) t.styles.fontDrawn = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], typeof t.styles.text === "string" ? t.styles.text : "", normWeight(t.styles.fontWeight), styles[i]);
+  const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  for (const [i, t] of texts.entries()) {
+    const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family)).flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
+    t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
+  }
 }
 async function hoverDrawnState(page, spec, m, own, byTag) {
   const oh = ownerHover(spec, m, byTag);

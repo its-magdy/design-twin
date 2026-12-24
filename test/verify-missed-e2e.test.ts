@@ -83,6 +83,11 @@ const BUILDS: Record<string, Build> = {
   slip499: { icon: "cross.svg", turn: "rotate:4.99deg" },
   boldGone: { bold: "/gone.ttf" },
   bareTick: { tick: "" },
+  slip4996: { icon: "cross.svg", turn: "rotate:4.996deg" },
+  // a label that generates a box which draws nothing
+  emptyTick: { tick: "<style>label::after{content:'';position:absolute;inset:0}</style>" },
+  // the slanted face of one word in an upright text did not load
+  slant: { font: "/kelp.ttf)}@font-face{font-family:'Kelp Sans';font-style:italic;src:url(/gone.ttf", number: "<i>2</i>5" },
   five: { icon: "cross.svg", turn: "transform:rotate(5deg)" },
   drawnTick: { tick: "<style>label::after{content:'';position:absolute;inset:0;background:#112233}</style>" },
   // the <body> is the scroller, lower than the window
@@ -152,9 +157,10 @@ check("the frame's own root at opacity 0: it and everything in it not measured",
 check("overflow-clip-margin does not open an overflow:hidden box", missing("clipMargin") === "60:3 60:4");
 check(`a web font whose file for one character failed, beside one that loaded: a delta on the text that has it, only there (${of("subset").deltas.map((d) => d.nodeId).join(" ")})`,
   of("subset").deltas.map((d) => `${d.nodeId} ${d.field}`).join() === "60:5 font-family");
-check("a wrong icon turned by 4.99°: still a high delta", delta("slip499", "60:6", "asset identity")?.severity === "high");
+check("a wrong icon turned by 4.99°: still a high delta", ["slip499", "slip4996"].every((v) => delta(v, "60:6", "asset identity")?.severity === "high"));
 check("a web font that fails only in the hover state the layer is drawn in: a delta on it, measured hovered", of("boldGone").deltas.map((d) => `${d.nodeId} ${d.field}`).join() === "60:12 font-family");
-check("a native checkbox at opacity 0 with nothing drawn for it: not measured (over a drawn one it is measured: every right page here)", missing("bareTick") === "60:13");
+check("a slanted word whose italic face did not load, in an upright text: a delta on that text only", of("slant").deltas.map((d) => `${d.nodeId} ${d.field}`).join() === "60:5 font-family");
+check("a native checkbox at opacity 0 with nothing drawn for it: not measured (over a drawn one it is measured: every right page here)", missing("bareTick") === "60:13" && missing("emptyTick") === "60:13");
 check("a panel that shows once it was scrolled to is scrolled to (the document, or a low <body> that scrolls)", clean("scrolled") && clean("bodyScroll"));
 check("a native checkbox over a box its label generates (::after): measured", clean("drawnTick"));
 check("tagged layers under opacity 0: not measured, the reason says so", missing("faded") === "60:3 60:4" && of("faded").notMeasured.every((n) => /none showing .*opacity 0/.test(n.why)) && of("faded").verdict !== "pass");
