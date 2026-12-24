@@ -2270,4 +2270,65 @@ await (async () => {
   check("[extended] lint: says which attribute the overrides need", lintTokens(brandDs).some((w) => /extended collection 'Brand' overrides 2 value\(s\) under \[data-theme-brand="<mode>"\]/.test(w)));
 }
 
+// ---- #354: brands (extended collections) that share a name are told apart by key; every other catalog's output is unchanged
+{
+  const K1 = "aaaa1111".padEnd(40, "0"), K2 = "bbbb2222".padEnd(40, "0");
+  type Brand = { name: string; key?: string };
+  const A = { name: "Brand", key: K1 }, B = { name: "Brand", key: K2 };
+  const coll = (b: Brand) => ({ name: b.name, ...(b.key ? { key: b.key } : {}), modes: ["Sun", "Night"], default: "Sun", theming: true, extended: true as const, parent: "Base", root: "Base" });
+  const view = (b: Brand, sun: number | { aliasOf: string }) => ({ collection: b.name, ...(b.key ? { collectionKey: b.key } : {}), values: { Sun: sun, Night: 2 }, overrides: ["Sun"] });
+  const num = (name: string, extensions: Array<ReturnType<typeof view>>) => ({ name, type: "FLOAT" as const, collection: "Base", collectionKey: "KB", tier: "primitive" as const, key: "k-" + name, values: { Light: 1, Dark: 2 }, extensions });
+  const base = { name: "Base", key: "KB", modes: ["Light", "Dark"], default: "Light", theming: true };
+  const two = (a: Brand, b: Brand, order: Brand[] = [a, b]) => tokens({ collections: [base, ...order.map(coll)], variables: [
+    num("level", [view(a, 5), view(b, 9)]), num("use", [view(a, { aliasOf: "level" }), view(b, { aliasOf: "level" })]), num("only", [view(b, 7)])] });
+  const ds = two(A, B), L1 = `Brand (${K1})`, L2 = `Brand (${K2})`;
+  const json = (x: unknown): string => JSON.stringify(x).replace(/\{"value":(\d+),"unit":"px"\}/g, "$1"); // a length as its number
+  const overridesOf = (d: typeof ds, name: string) => json(toDTCG(d)[name]).match(/"extensionOverrides":(\{.*?\}\}\})/)?.[1];
+  check("[same-name brands] DTCG: each brand's override is there, under its name and key",
+    overridesOf(ds, "level") === JSON.stringify({ [L1]: { modes: { Sun: 5 } }, [L2]: { modes: { Sun: 9 } } }));
+  const contents = (d: typeof ds, modifier: string): string => {
+    const r = toResolver(d), ref = r.resolver.modifiers?.[modifier]?.contexts.Sun?.[0]?.$ref;
+    return ref + " " + Object.entries(ref ? r.files[ref] ?? {} : {}).map(([k, t]) => k + "=" + json((t as { $value?: unknown }).$value)).join();
+  };
+  check("[same-name brands] resolver: each brand's file holds its own overrides, and only its own",
+    contents(ds, L1) === 'tokens/brand-aaaa1111.sun.json level=5,use="{level}"' && contents(ds, L2) === 'tokens/brand-bbbb2222.sun.json level=9,use="{level}",only=7');
+  check("[same-name brands] resolver: the modifier says which collection it is",
+    JSON.stringify(toResolver(ds).resolver.modifiers?.[L2]?.$extensions) === JSON.stringify({ "figma.com": { collection: "Brand", collectionKey: K2, defaultMode: "none" } }));
+  const rn = (d: typeof ds): string => toNative(d, "react-native").text;
+  const native = (d: typeof ds, type: string): string => rn(d).split(`export const ${type}: `)[1]?.split("};")[0]?.replace(/\s+/g, "").replace(/^[^=]*=/, "") ?? "(none)";
+  check("[same-name brands] native: each brand's type has its own values, an alias read in that brand, and no token of the other",
+    native(ds, "brandAaaa1111Tokens") === "{sun:{level:5,use:5,},night:{level:2,use:2,}," && native(ds, "brandBbbb2222Tokens") === "{sun:{level:9,use:9,only:7,},night:{level:2,use:2,only:2,},");
+  const flipped = two(A, B, [B, A]);
+  check("[same-name brands] the names do not depend on the order the export lists the brands in",
+    native(flipped, "brandBbbb2222Tokens") === native(ds, "brandBbbb2222Tokens") && contents(flipped, L2) === contents(ds, L2));
+  check("[same-name brands] CSS: one block per brand, each with its value",
+    /\[data-theme-brand-aaaa1111="Sun"\] \{\n  --level: 5px;/.test(toCSS(ds)) && /\[data-theme-brand-bbbb2222="Sun"\] \{\n  --level: 9px;/.test(toCSS(ds)));
+  const clash = (d: typeof ds) => lintTokens(d).filter((w) => w.startsWith("several extended collections are named"));
+  check("[same-name brands] one warning names both", clash(ds).length === 1 && !!clash(ds)[0]?.includes(L1) && !!clash(ds)[0]?.includes(L2) && !/no key/.test(clash(ds)[0] ?? ""));
+  check("[same-name brands] without keys they cannot be told apart, and the warning says so",
+    /no key in this export/.test(clash(two({ name: "Brand" }, { name: "Brand" }))[0] ?? "") && /no key in this export/.test(clash(two(A, { name: "Brand" }))[0] ?? ""));
+
+  // The other side: names that do not clash carry no key anywhere.
+  const other = two({ name: "Acme", key: K1 }, { name: "Zed", key: K2 });
+  check("[other brands] DTCG, resolver and native names are the plain names",
+    overridesOf(other, "level") === '{"Acme":{"modes":{"Sun":5}},"Zed":{"modes":{"Sun":9}}}' &&
+    contents(other, "Acme") === 'tokens/acme.sun.json level=5,use="{level}"' && contents(other, "Zed") === 'tokens/zed.sun.json level=9,use="{level}",only=7' &&
+    JSON.stringify(toResolver(other).resolver.modifiers?.Zed?.$extensions) === '{"figma.com":{"collection":"Zed","defaultMode":"none"}}' &&
+    native(other, "acmeTokens") === "{sun:{level:5,use:5,},night:{level:2,use:2,}," && native(other, "zedTokens") === "{sun:{level:9,use:9,only:7,},night:{level:2,use:2,only:2,}," && clash(other).length === 0);
+  const single = tokens({ collections: [base, coll(A)], variables: [num("level", [view({ name: "Brand" }, 5)])] });
+  check("[other brands] one brand whose key only the collection carries is still that brand, under its plain name",
+    overridesOf(single, "level") === '{"Brand":{"modes":{"Sun":5}}}' && contents(single, "Brand") === "tokens/brand.sun.json level=5" && native(single, "brandTokens") === "{sun:{level:5,},night:{level:2,}," && clash(single).length === 0);
+
+  // A brand named like the collection it extends, with the same mode names: the parent's type keeps the parent's values.
+  const like = tokens({ collections: [base, { ...coll({ name: "Base", key: K1 }), modes: ["Light", "Dark"], default: "Light" }],
+    variables: [{ ...num("level", []), extensions: [{ collection: "Base", collectionKey: K1, values: { Light: 5, Dark: 2 }, overrides: ["Light"] }] }] });
+  check("[brand named like its parent] native: the parent's type has the base value, the brand's its override",
+    native(like, "baseTokens") === "{light:{level:1,},dark:{level:2,}," && native(like, "baseTokens2") === "{light:{level:5,},dark:{level:2,},");
+  // Two plain collections of one name are not brands: their native types stay as they were.
+  const spacing = (name: string, key: string, values: Record<string, number>) => ({ name, type: "FLOAT" as const, collection: "Spacing", collectionKey: key, tier: "primitive" as const, key: "k-" + name, values });
+  const plain = tokens({ collections: [{ name: "Spacing", key: "p1", modes: ["M"], default: "M", theming: false }, { name: "Spacing", key: "p2", modes: ["D", "T"], default: "D", theming: false }],
+    variables: [spacing("a", "p1", { M: 1 }), spacing("b", "p2", { D: 1, T: 3 })] });
+  check("[no brands] native types of two plain collections with one name are unchanged", native(plain, "spacingTokens2") === "{d:{a:1,b:1,},t:{a:1,b:3,}," && clash(plain).length === 0);
+}
+
 report();

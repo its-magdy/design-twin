@@ -838,6 +838,40 @@ function extensionOverrides(v) {
 function extensionRow(v, e) {
   return { name: v.name, type: v.type, tier: v.tier, collection: e.collection, values: e.values, ...e.collectionKey ? { collectionKey: e.collectionKey } : {}, ...v.key ? { key: v.key } : {} };
 }
+function brandsOf(source) {
+  const byName = /* @__PURE__ */ new Map();
+  const at = (name) => {
+    const known = byName.get(name);
+    if (known) return known;
+    const fresh = { keys: /* @__PURE__ */ new Set(), keylessCollections: 0, keylessView: false };
+    byName.set(name, fresh);
+    return fresh;
+  };
+  for (const c of source?.collections || []) {
+    if (!c || c.extended !== true) continue;
+    if (c.key) at(c.name).keys.add(c.key);
+    else at(c.name).keylessCollections++;
+  }
+  for (const v of source?.variables || []) for (const e of v?.extensions || []) {
+    if (e.collectionKey) at(e.collection).keys.add(e.collectionKey);
+    else at(e.collection).keylessView = true;
+  }
+  const shared = (name) => {
+    const b = byName.get(name);
+    return !!b && b.keys.size + b.keylessCollections > 1;
+  };
+  const label = (name, key) => key && shared(name) ? sharedCollectionName(name, key) : name;
+  return {
+    label,
+    shared,
+    owns: (c, e) => e.collection === c.name && (!shared(c.name) || (e.collectionKey || "") === (c.key || "")),
+    clashes: [...byName].filter(([name]) => shared(name)).map(([name, b]) => ({
+      name,
+      labels: [...b.keys].sort().map((k) => sharedCollectionName(name, k)),
+      keyless: b.keylessCollections > 0 || b.keylessView
+    }))
+  };
+}
 function extensionValue(v, req) {
   for (const e of v.extensions || []) {
     const want = modeFor(req.byCollection, e.collection, e.collectionKey);
@@ -1332,15 +1366,21 @@ function model(designSystem, warnings, opts) {
   const collections = designSystem && designSystem.collections || [];
   const vars = designSystem && designSystem.variables || [];
   const resolver = variableResolver(designSystem);
+  const brands = brandsOf(designSystem);
   const typeNames = /* @__PURE__ */ new Set();
   const out = [];
   for (const c of collections) {
-    const mine = vars.filter((v) => v.collection === c.name || (v.extensions || []).some((e) => e.collection === c.name));
+    const brand = c.extended === true, twin = brand && brands.shared(c.name);
+    const namesake = collections.some((o) => o.name === c.name && o.extended === true !== brand);
+    const keyed = (v) => !!v.collectionKey && collections.some((o) => o.name === c.name && o.key === v.collectionKey);
+    const own = (v) => v.collection === c.name && (!(namesake || twin) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
+    const mine = vars.filter((v) => own(v) || (brand || !namesake) && (v.extensions || []).some((e) => brands.owns(c, e)));
     const modeNames = (c.modes && c.modes.length ? c.modes : [...new Set(mine.flatMap((v) => Object.keys(v.values || {})))]).map(String);
     const [firstModeName, ...otherModeNames] = modeNames;
     if (!mine.length || firstModeName === void 0) continue;
-    let type = `${pascal([c.name])}Tokens`;
-    for (let n = 2; typeNames.has(type); n++) type = `${pascal([c.name])}Tokens${n}`;
+    const typeBase = pascal(twin && c.key ? [c.name, keyTag(c.key) ?? ""] : [c.name]);
+    let type = `${typeBase}Tokens`;
+    for (let n = 2; typeNames.has(type); n++) type = `${typeBase}Tokens${n}`;
     typeNames.add(type);
     const ids = /* @__PURE__ */ new Set();
     const fields = [];
@@ -1357,7 +1397,8 @@ function model(designSystem, warnings, opts) {
       const values = nullProto();
       let ok = true;
       for (const m of modeNames) {
-        const req = { mode: m, byCollection: { [c.name]: m } };
+        const byCollection = !brand && namesake ? {} : { [brands.label(c.name, c.key)]: m };
+        const req = { mode: m, byCollection };
         const r = literal(resolver, v, req);
         if (r === void 0 || kind === "color" && !normHex(r)) {
           ok = false;
@@ -1441,7 +1482,7 @@ function model(designSystem, warnings, opts) {
     };
     const modes = [modeOf(firstModeName), ...otherModeNames.map(modeOf)];
     const defMode = modes.find((m) => m.name === String(c.default)) ?? modes[0];
-    out.push({ name: c.name, type, modes, default: defMode.name, defaultId: defMode.id, fields });
+    out.push({ name: brands.label(c.name, brand ? c.key : void 0), type, modes, default: defMode.name, defaultId: defMode.id, fields });
   }
   return out;
 }
@@ -2592,6 +2633,7 @@ function buildTree(designSystem, warn, opts, pick, withExtensions, plan) {
   const ds = designSystem || {};
   const { colorProfile } = ds;
   plan = plan || dtcgPlan(designSystem);
+  const brands = brandsOf(designSystem);
   const ref = (referrer) => (name) => {
     const t = aliasTargetId(plan, name, referrer, warn);
     return t ? "{" + t.id.split(DTCG_SEP).join(".") + "}" : dtcgRef(name);
@@ -2704,7 +2746,7 @@ function buildTree(designSystem, warn, opts, pick, withExtensions, plan) {
       const dv2 = dtcgValue(webNumber(v, value2), colorProfile, dimension, aliasRef);
       if (dv2 === null) continue;
       const overrides = ext.extensionOverrides ??= nullProto();
-      const layer = overrides[extension.collection] ??= { modes: nullProto() };
+      const layer = overrides[brands.label(extension.collection, extension.collectionKey)] ??= { modes: nullProto() };
       layer.modes[mode] = dv2;
       const o = dtcgOpacity(value2, aliasRef);
       if (o !== void 0) (layer.modeOpacity ??= nullProto())[mode] = o;
@@ -3117,9 +3159,12 @@ function toResolver(designSystem, warnings, opts) {
     modifiers[modName] = { description: `${label} mode`, contexts, default: def, $extensions: { "figma.com": { collection: collName || null, defaultMode: def } } };
     modifierRefs.push({ $ref: `#/modifiers/${ptrEsc(modName)}` });
   }
+  const brands = brandsOf(ds);
   for (const c of collections) {
     if (!c || c.extended !== true) continue;
-    const label = String(c.name);
+    const name = String(c.name), shared = brands.shared(name);
+    const label = brands.label(name, c.key);
+    const fileBase = fileSlug(shared && c.key ? `${name}-${keyTag(c.key)}` : name, "tokens");
     let off = "none";
     for (let n = 2; (c.modes || []).includes(off); n++) off = "none-" + n;
     const contexts = nullProto();
@@ -3127,21 +3172,21 @@ function toResolver(designSystem, warnings, opts) {
     let overridden = 0;
     for (const m of c.modes || []) {
       const tree = buildTree(ds, warn, opts, (v) => {
-        const hit = extensionOverrides(v).find((o) => o.extension.collection === c.name && o.mode === m);
+        const hit = extensionOverrides(v).find((o) => brands.owns(c, o.extension) && o.mode === m);
         return hit ? hit.value : SKIP;
       }, false, plan);
       if (!Object.keys(tree).length) {
         contexts[m] = [];
         continue;
       }
-      const file = reserveFile(`${fileSlug(label, "tokens")}.${fileSlug(m, "mode")}`, ".json", `extended collection '${label}' mode '${m}'`);
+      const file = reserveFile(`${fileBase}.${fileSlug(m, "mode")}`, ".json", `extended collection '${label}' mode '${m}'`);
       files[file] = tree;
       contexts[m] = [{ $ref: file }];
       overridden += 1;
     }
     if (!overridden) continue;
     const modName = reserveKey(label, "modifier");
-    modifiers[modName] = { description: `${label} overrides (extended collection)`, contexts, default: off, $extensions: { "figma.com": { collection: label, defaultMode: off } } };
+    modifiers[modName] = { description: `${label} overrides (extended collection)`, contexts, default: off, $extensions: { "figma.com": { collection: name, ...ifDefined("collectionKey", shared && c.key ? c.key : void 0), defaultMode: off } } };
     modifierRefs.push({ $ref: `#/modifiers/${ptrEsc(modName)}` });
   }
   for (const r of modifierRefs) resolutionOrder.push(r);
@@ -3181,6 +3226,9 @@ function lintNames(designSystem, opts, warnings) {
   }))));
   const files = cssFilesOf(opts);
   const inCss = files.join("/") || "the CSS";
+  for (const b of brandsOf(designSystem).clashes) {
+    warnings.push(`several extended collections are named '${b.name}': each is told apart by its key (${b.labels.map((l) => `'${l}'`).join(", ") || "none has one"})` + (b.keyless ? " \u2014 but one of them has no key in this export, so its values may be mixed with another's: pull again, or give them different names in Figma" : ""));
+  }
   warnings.push(...planModeScopes(designSystem).warnings);
   const names = new Set(vars.map((v) => segs(v.name).join(".")).filter(Boolean));
   for (const v of vars) for (const m of Object.keys(v.values || {})) {

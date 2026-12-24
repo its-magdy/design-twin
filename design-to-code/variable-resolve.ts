@@ -38,7 +38,7 @@
 // into ONE colour: each half resolved by the same rules, the opacity applied by color.ts composeAlpha.
 import type { Variable, VariableCollection, VariableExtension, VariableValue } from "./types.ts";
 import { isAlias, isComposed, NUMERIC_TEXT } from "./doc-guards.ts";
-import { modeFor } from "../bridge/src/mode-names.ts";
+import { modeFor, sharedCollectionName } from "../bridge/src/mode-names.ts";
 import { parseHex, formatHex, composeAlpha, type Rgba } from "./color.ts";
 
 /** What a resolver reads: a token catalog (tokens.json, variables.json, a .vars.json slice) or any list of variables. */
@@ -100,6 +100,42 @@ function extensionOverrides(v: Variable): Array<{ extension: VariableExtension; 
 /** `v` as an extended collection holds it: a row of that collection, for what is planned per collection. */
 function extensionRow(v: Variable, e: VariableExtension): Variable {
   return { name: v.name, type: v.type, tier: v.tier, collection: e.collection, values: e.values, ...(e.collectionKey ? { collectionKey: e.collectionKey } : {}), ...(v.key ? { key: v.key } : {}) };
+}
+/** What tells a catalog's brands (extended collections) apart. Names repeat, keys do not. */
+export interface Brands {
+  /** what a generated file calls the brand: its name, or "<name> (<key>)" (as resolvedModes does) when another brand has that name */
+  label(name: string, key?: string): string;
+  /** whether another brand has this name */
+  shared(name: string): boolean;
+  /** whether `e` is the extended collection `c`'s view of its variable */
+  owns(c: VariableCollection, e: VariableExtension): boolean;
+  /** one entry per name several brands have; keyless = one of them has no key, so its values cannot be told from the others' */
+  clashes: Array<{ name: string; labels: string[]; keyless: boolean }>;
+}
+function brandsOf(source: VariableSource | null | undefined): Brands {
+  const byName = new Map<string, { keys: Set<string>; keylessCollections: number; keylessView: boolean }>();
+  const at = (name: string) => {
+    const known = byName.get(name);
+    if (known) return known;
+    const fresh = { keys: new Set<string>(), keylessCollections: 0, keylessView: false };
+    byName.set(name, fresh);
+    return fresh;
+  };
+  for (const c of source?.collections || []) {
+    if (!c || c.extended !== true) continue;
+    if (c.key) at(c.name).keys.add(c.key); else at(c.name).keylessCollections++;
+  }
+  for (const v of source?.variables || []) for (const e of v?.extensions || []) {
+    if (e.collectionKey) at(e.collection).keys.add(e.collectionKey); else at(e.collection).keylessView = true;
+  }
+  const shared = (name: string): boolean => { const b = byName.get(name); return !!b && b.keys.size + b.keylessCollections > 1; };
+  const label = (name: string, key?: string): string => (key && shared(name) ? sharedCollectionName(name, key) : name);
+  return {
+    label, shared,
+    owns: (c, e) => e.collection === c.name && (!shared(c.name) || (e.collectionKey || "") === (c.key || "")),
+    clashes: [...byName].filter(([name]) => shared(name)).map(([name, b]) => ({
+      name, labels: [...b.keys].sort().map((k) => sharedCollectionName(name, k)), keyless: b.keylessCollections > 0 || b.keylessView })),
+  };
 }
 // The extension the request names a mode for, and that mode's value (exact, else differing only in case).
 function extensionValue(v: Variable, req: ModeRequest): { mode: string; raw: VariableValue } | undefined {
@@ -267,4 +303,4 @@ function variableResolver(input: VariableSource | null | undefined | ReadonlyArr
   };
 }
 
-export { variableResolver, defaultModeName, baseValue, readColour, extensionOverrides, extensionRow };
+export { variableResolver, defaultModeName, baseValue, readColour, extensionOverrides, extensionRow, brandsOf };
