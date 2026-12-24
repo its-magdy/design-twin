@@ -21,7 +21,7 @@ import { WAIVERS_CHANGED, reportFreshness, staleText } from "./report-freshness.
 import type { CachedBytes } from "./report-freshness.ts";
 import { isJsonObject, isPassingVerdict } from "./types.ts";
 import type { Plan, PlanComputedStatus, PlanLifecycle } from "./types.ts";
-import { locateExport, locateReports } from "./verify-locate.ts";
+import { locateExport, locateReports, missingExport } from "./verify-locate.ts";
 import type { ExportHit, LocateCache, ReportRef } from "./verify-locate.ts";
 
 // ---------------------------------------------------------------- what a person sets
@@ -137,6 +137,12 @@ export function planStatus(root: string, o: { cached?: CachedBytes | undefined; 
 
   const reports = (plan: Plan, planFile?: string, exp?: ExportHit | null): ReportRef[] => locateReports(plan, planFile, root, exp, o.locate);
 
+  /** why the plan's screen has no export to read though the index files it, in staleText's words; null: it has, or none is known */
+  const exportGone = (exp: ExportHit | null): string | null => {
+    const missing = missingExport(exp, root);
+    return missing && staleText("", { kind: "export-missing", ...missing });
+  };
+
   // What the verify report(s) say about the plan, on their own: failed | unverified | static-only | verified |
   // verified-with-deviations, never with empty reasons. A stale passing report (report-freshness judge) reads as
   // unverified, with its first reason. The plan's verification facts and own report are verification-evidence.ts's.
@@ -161,9 +167,15 @@ export function planStatus(root: string, o: { cached?: CachedBytes | undefined; 
     // a failure the build caused either
     const notPass = found.filter((r) => !isPassingVerdict(r.verdict));
     if (notPass.length) return { status: "unverified", reasons: notPass.map((r) => said(r) + (r.headline && r.integrity?.length ? ` — ${r.integrity.join("; ")}` : "")) };
+    // the design is the file the index names, and there is none to read: an older export of it says nothing
+    const gone = exportGone(exp);
+    if (gone !== null) return { status: "unverified", reasons: [gone] };
     for (const r of found) {
       const stale = fresh.judge(r.rel, r.inputs, { plan, planFile, exportDoc: exp ? exp.doc : null,
-        exportOf: (x) => locateExport({ file: x.file, ...ifDefined("nodeId", x.nodeId) }, undefined, root, o.locate)?.doc ?? null })[0];
+        exportOf: (x) => {
+          const hit = locateExport({ file: x.file, ...ifDefined("nodeId", x.nodeId) }, undefined, root, o.locate), missing = missingExport(hit, root);
+          return missing ? { missing } : hit && { doc: hit.doc };
+        } })[0];
       if (stale !== undefined) return { status: "unverified", reasons: [staleText(r.rel, stale)] };
     }
     // every report judges the status; the commit named is the own report's (verification-evidence.ts OWN REPORT), else
@@ -198,6 +210,9 @@ export function planStatus(root: string, o: { cached?: CachedBytes | undefined; 
     const unhashedWhy = unhashed.length ? [`hook: not hashed by the hook's last check (its record predates hashing of mapped modules), so not a change: ` +
       `${listed(unhashed)} — the hook's next check of this plan records it; until then an edit to it does not reopen the plan ` +
       `(\`verify-build <plan>\` re-checks now)`] : [];
+    // unverified for another reason (no report yet): the export is missing all the same, and is pulled first
+    const gone = rv.status === "unverified" ? exportGone(exp) : null;
+    if (gone !== null && !rv.reasons.includes(gone)) rv.reasons.unshift(gone);
     const reportWhy = rv.reasons.map((r) => (hookState ? "report: " : "") + r);
     if (rv.status === "failed") return { status: "failed", reasons: notes.concat(reportWhy, hookWhy.map((x) => "hook: " + x), unhashedWhy), reports: found };
     if (hookState) return { status: hookState, reasons: notes.concat(hookWhy, reportWhy, unhashedWhy), reports: found };

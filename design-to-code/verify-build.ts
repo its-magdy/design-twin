@@ -69,10 +69,11 @@ import { requiredCustomProps } from "./token-naming.ts";
 import { parsePlanText, recordedEdits, updatePlan } from "./plan-record.ts";
 import { lifecycleOf, planStatus, rootOfPlan, storedComputed } from "./plan-status.ts";
 import type { StatusResult } from "./plan-status.ts";
-import { locateCache, locateExport, locateReports, type LocateCache } from "./verify-locate.ts";
+import { locateCache, locateExport, locateReports, missingExport, type LocateCache } from "./verify-locate.ts";
 import { isPlanFile, nodeArtefacts, planNode, readPlan } from "./node-artefacts.ts";
 import type { BadPlan, PlanFile } from "./node-artefacts.ts";
 import type { ExportHit, ReportRef } from "./verify-locate.ts";
+import { staleText } from "./report-freshness.ts";
 import { exitFlushed, runCli } from "./proc.ts";
 import { LEGACY_MAP_FILE, MAP_FILE, PLAN_DIR, TARGET_FILE, listPlans } from "../bridge/src/project-layout.ts";
 import { parseSetName, setBaseOf } from "./verify-sets.ts";
@@ -286,10 +287,10 @@ const isWebProfile = (p: string | null): boolean => !!p && /^web(-|$)/i.test(p);
 // An anchored visible node is TAGGED when its id appears as a string literal in any scanned file (the
 // attribute value itself, or an entry of a lookup table the attribute reads: `data-dt-node={IDS.row}`).
 // Anchored = its own anchor maps it to code (mapModule/file/symbol; `omitted` is not built, so not
-// counted); visible = drawn by the export (all anchored ids when the export cannot be found).
+// counted); visible = drawn by the export (all anchored ids when the export cannot be found or read).
 function tagCoverageOf(plan: Plan, exp: ExportHit | null, files: FileText[]): { tagged: number; anchored: number; attribute: boolean; untagged: string[] } {
   const anchors: Record<string, PlanAnchor> = plan.anchors || {};
-  const vis = exp ? visibility(screenRoots(exp.doc)).visible : null;
+  const vis = exp?.doc ? visibility(screenRoots(exp.doc)).visible : null;
   const ids = Object.keys(anchors).filter((id) => { const a = anchors[id]; return anchored(a) && !(a && typeof a.omitted === "string" && a.omitted.trim()) && (!vis || vis.has(id)); });
   const attribute = files.some((f) => f.text.includes("data-dt-node"));
   // verify reads data-dt-node only: with the attribute nowhere, an id in some other attribute tags nothing.
@@ -470,6 +471,9 @@ function checkPlan({ plan, file }: PlanFile, cwd: string, opts?: CheckPlanOption
   const exp = o.export === undefined ? locateExport(plan, file, cwd) : o.export;
   if (!exp) {
     warnings.push(`could not find this plan's screen export (no \`file\`/\`nodeId\` header, and no node id in its name) — the anchor check did not run; the plan-skeleton script writes the header`);
+  } else if (exp.doc === null) {
+    const missing = missingExport(exp, cwd);
+    if (missing) warnings.push(`${staleText("", { kind: "export-missing", ...missing })}; the anchor check did not run`);
   } else {
     if (exp.staleFile) {
       const now = path.relative(cwd, exp.file).split(path.sep).join("/");
