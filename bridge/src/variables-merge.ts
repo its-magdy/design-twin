@@ -34,9 +34,9 @@
 // screenPaths() writes each slice BESIDE its screen, as pages/<Page>/<Screen>__<id>.vars.json (see
 // design/README.md's template), not into a top-level variables/ directory.
 import type {
-  VariableCollection, Variable, SliceEntry, ValueConflict, SameNameConflict, VariableConflict, VariablesDoc,
+  VariableCollection, Variable, SliceEntry, ValueConflict, SameNameConflict, VariableConflict, VariablesDoc, VariableValue,
 } from "./doc-types.ts";
-import { ifDefined, isUnknownArray } from "./json-util.ts";
+import { ifDefined, isRecord, isUnknownArray } from "./json-util.ts";
 
 /** The pull a slice came from: its screen stem, its screen file, and (optionally) when it was read. */
 export interface SliceInput {
@@ -125,12 +125,26 @@ export function renamedVariables(older: readonly Variable[], newer: readonly Var
   for (const v of older) { const n = v && v.key ? now.get(v.key) : undefined; if (n !== undefined && n !== v.name && uses.get(v.name) === 1) out.set(v.name, n); }
   return out;
 }
-/** `x` (a value, or a whole record) with every `aliasOf` in it read through `names`, at any depth: a composed colour's
- *  halves and an extension's values too. */
-export function renameAliases<T>(x: T, names: ReadonlyMap<string, string>): T {
-  if (!names.size) return x;
-  return JSON.parse(JSON.stringify(x), (k: string, v: unknown) => k === "aliasOf" && typeof v === "string" ? names.get(v) ?? v : v) as T;
+type ModeValues = Variable["values"];
+/** Every mode's value with its alias (a composed colour's halves too) read through `names`. */
+export function renameAliases(values: ModeValues, names: ReadonlyMap<string, string>): ModeValues {
+  if (!names.size) return values;
+  const read = <T,>(x: T): T => isRecord(x) && typeof x.aliasOf === "string" ? { ...x, aliasOf: names.get(x.aliasOf) ?? x.aliasOf } : x;
+  const readValue = (v: VariableValue): VariableValue => {
+    if (typeof v !== "object" || !("composed" in v)) return read(v);
+    const c = v.composed;
+    return { composed: { ...c, color: read(c.color), opacity: read(c.opacity) } as typeof c };
+  };
+  return Object.fromEntries(Object.entries(values).map(([mode, v]) => [mode, readValue(v)]));
 }
+const followRenames = (v: Variable, names: ReadonlyMap<string, string>): Variable => !names.size || !v ? v : { ...v,
+  ...(v.values ? { values: renameAliases(v.values, names) } : {}),
+  ...(v.extensions ? { extensions: v.extensions.map((x) => ({ ...x, values: renameAliases(x.values, names) })) } : {}) };
+/** `v` with what its read can miss taken from the earlier record: a collection it could not resolve, and the private mark,
+ *  which a consuming file cannot see. */
+const withUnseen = (v: Variable, before: Variable): Variable => Object.assign({}, v,
+  v.collection === undefined ? { ...ifDefined("collection", before.collection), ...ifDefined("collectionKey", before.collectionKey) } : {},
+  v.remote ? ifDefined("hiddenFromPublishing", before.hiddenFromPublishing) : {});
 
 export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | undefined, slice?: SliceInput): MergeResult {
   const nextDoc: VariablesDoc = next || {};
@@ -187,7 +201,7 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
     const id = varId(v);
     if (varIndex.has(id)) continue;
     varIndex.set(id, variables.length);
-    variables.push(renameAliases(v, renamed));
+    variables.push(followRenames(v, renamed));
   }
   const stats: MergeStats = { added: 0, updated: 0, kept: 0, conflicts: [], collections: collections.length, first: false };
   for (const v of Array.isArray(nextDoc.variables) ? nextDoc.variables : []) {
@@ -203,14 +217,9 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
     }
     if (sameValue(before, v)) {
       // Same token, same resolution: the newer record wins whole, so a rename, new scopes and a cleared description (an
-      // empty field is not written) all get here. Kept from the earlier one is only what a read can miss: a collection
-      // it could not resolve, the `extensions` of a library brand this screen never pinned, and the private mark, which
-      // a consuming file cannot see.
-      variables[at] = Object.assign({}, v, {
-        ...(v.collection === undefined ? { ...ifDefined("collection", before.collection), ...ifDefined("collectionKey", before.collectionKey) } : {}),
-        ...(v.extensions === undefined ? ifDefined("extensions", before.extensions) : {}),
-        ...(v.remote ? ifDefined("hiddenFromPublishing", before.hiddenFromPublishing) : {}),
-      });
+      // empty field is not written) all get here. Kept from the earlier one is only what a read can miss (withUnseen, and
+      // the `extensions` of a library brand this screen never pinned).
+      variables[at] = Object.assign(withUnseen(v, before), v.extensions === undefined ? ifDefined("extensions", before.extensions) : {});
       stats.kept++;
       continue;
     }
@@ -222,7 +231,7 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
       now: v.values,
       ...ifDefined("from", slice && slice.screen),
     });
-    variables[at] = v;
+    variables[at] = withUnseen(v, before); // not the `extensions`: the values they inherit are the old ones
     stats.updated++;
   }
 

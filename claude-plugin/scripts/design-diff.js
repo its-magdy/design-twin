@@ -34,6 +34,9 @@ function looksLikeExportDir(dir) {
 }
 
 // bridge/src/json-util.ts
+function isRecord(x) {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
 function isStringArray(x) {
   return Array.isArray(x) && x.every((v) => typeof v === "string");
 }
@@ -645,7 +648,7 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   const onPage = (doc, n) => "tree" in doc || n.x === n.box?.x && n.y === n.box?.y;
   for (const [id, b] of B) {
     const a = A.get(id);
-    if (!a || a.canvas !== a.node || b.canvas !== b.node || a.node.x === b.node.x && a.node.y === b.node.y || onPage(oldDoc, a.node) && onPage(newDoc, b.node)) continue;
+    if (!a || stubIds.has(id) || a.canvas !== a.node || b.canvas !== b.node || a.node.x === b.node.x && a.node.y === b.node.y || onPage(oldDoc, a.node) && onPage(newDoc, b.node)) continue;
     warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
   }
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
@@ -1015,9 +1018,15 @@ function renamedVariables(older, newer) {
   }
   return out;
 }
-function renameAliases(x, names) {
-  if (!names.size) return x;
-  return JSON.parse(JSON.stringify(x), (k, v) => k === "aliasOf" && typeof v === "string" ? names.get(v) ?? v : v);
+function renameAliases(values, names) {
+  if (!names.size) return values;
+  const read = (x) => isRecord(x) && typeof x.aliasOf === "string" ? { ...x, aliasOf: names.get(x.aliasOf) ?? x.aliasOf } : x;
+  const readValue = (v) => {
+    if (typeof v !== "object" || !("composed" in v)) return read(v);
+    const c = v.composed;
+    return { composed: { ...c, color: read(c.color), opacity: read(c.opacity) } };
+  };
+  return Object.fromEntries(Object.entries(values).map(([mode, v]) => [mode, readValue(v)]));
 }
 
 // design-to-code/map-util.ts

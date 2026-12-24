@@ -130,6 +130,8 @@ console.log("\ntoken diff: names, scopes and the rest:");
   const a = (name: string, more = {}) => ({ name, key: "k1", type: "COLOR" as const, values: { M: "#000000" }, ...more });
   const kept = slice([a("new")], slice([a("a"), uses]).doc);
   check("a variable another screen carried still finds the renamed one", JSON.stringify(kept.doc.variables?.[1]).split('"aliasOf":"new"').length === 3 && !JSON.stringify(kept.doc.variables).includes('"aliasOf":"a"'));
+  check("a mode that is itself called aliasOf keeps its text", slice([a("new")], slice([a("a"), { name: "s", key: "k4", type: "STRING", values: { aliasOf: "a" } }]).doc).doc.variables?.[1]?.values.aliasOf === "a");
+  check("a changed value keeps an unresolved collection and the private mark, not outdated extensions", (() => { const d = slice([a("a", { remote: true, values: { M: "#ffffff" } })], slice([a("a", { collection: "Theme", hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.collection === "Theme" && d.hiddenFromPublishing === true && d.extensions === undefined; })());
   check("a pull that did not see an extension, or a private mark, does not clear it", (() => { const d = slice([a("a", { remote: true })], slice([a("a", { hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.hiddenFromPublishing === true && d.extensions?.length === 1; })());
 }
 
@@ -145,6 +147,8 @@ console.log("\nscreen diff: a frame moved on the canvas:");
   const nested = (x: number) => screen([], { x, box: box(400, 300, 1000 + x, 0) });
   const held = diffScreens(nested(10), nested(40));
   check("a layer pulled on its own out of another frame: its move is said, since nothing shows what holds it", held.changed.length === 0 && held.warnings.length === 1 && /Home \(1:1\).*10, 0 → 40, 0/.test(held.warnings[0] ?? "") && moved.warnings.length === 0);
+  const lost = screenExport([{ type: "FRAME", id: "1:1", name: "Home", unreadable: "boom" }]);
+  check("…but not of one that could not be read", !diffScreens(nested(10), lost).warnings.some((w) => /itself moved/.test(w)));
   const group = (dx: number, childX: number) => screen([{ type: "TEXT", id: "2:1", name: "T", text: "Hi", x: dx + childX, y: 5, box: box(20, 10, dx + childX, 5) }], { type: "GROUP", x: dx, box: box(400, 300, dx, 0) });
   check("a moved group: its layers' x/y are canvas coordinates too", diffScreens(group(0, 10), group(500, 10)).changed.length === 0);
   check("…but a layer moved inside the group is a change", diffScreens(group(0, 10), group(500, 30)).changed[0]?.id === "2:1");

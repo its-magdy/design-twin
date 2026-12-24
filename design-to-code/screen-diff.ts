@@ -228,7 +228,7 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   const onPage = (doc: ScreenDoc, n: IrNode): boolean => "tree" in doc || (n.x === n.box?.x && n.y === n.box?.y);
   for (const [id, b] of B) {
     const a = A.get(id);
-    if (!a || a.canvas !== a.node || b.canvas !== b.node || (a.node.x === b.node.x && a.node.y === b.node.y) || (onPage(oldDoc, a.node) && onPage(newDoc, b.node))) continue;
+    if (!a || stubIds.has(id) || a.canvas !== a.node || b.canvas !== b.node || (a.node.x === b.node.x && a.node.y === b.node.y) || (onPage(oldDoc, a.node) && onPage(newDoc, b.node))) continue;
     warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} → ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
   }
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
