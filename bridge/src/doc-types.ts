@@ -839,10 +839,13 @@ export interface IndexRow {
 export interface PageDirEntry { page: string; pageId?: string; dir: string; index: string; layers: number }
 /** pages/<dir>/index.json. `flows`: the page's prototype flow starts as its walk read them (empty: none); absent on a
  *  page index written before page indexes carried them, or created by a single-screen pull (its flows were not read).
- *  `pageSettings` (empty: the default canvas) and `measurements` (absent too when the walk did not read them) likewise. */
-export interface PageIndex { page: string; pageId?: string; flows?: PrototypeFlow[]; pageSettings?: PageSettings[]; measurements?: Measurement[]; layers: IndexRow[] }
+ *  `pageSettings` (empty: the default canvas) and `measurements` (absent too when the walk did not read them) likewise.
+ *  `walk`: when, and from which file, the walk that wrote those lists read the page; a single-screen pull leaves it. */
+export interface PageIndex { page: string; pageId?: string; walk?: PageEntryStamp; flows?: PrototypeFlow[]; pageSettings?: PageSettings[]; measurements?: Measurement[]; layers: IndexRow[] }
 export interface PrototypeFlow { page: string; pageId: string; nodeId: string; name: string }
 export interface PageSettings extends PageEntryStamp { page: string; pageId: string; background?: Paint[]; prototypeBackground?: Paint[] }
+/** One page a walk read. `measurements`: its redlines were read too (asked for, and Figma gave them). */
+export interface PageRead { page: string; pageId: string; measurements?: true }
 /** pages/index.json (pages-layout.ts meta + mergeRootIndex). `layers` is absent on the oldest exports. */
 export interface PagesRootIndex {
   pageDirs: PageDirEntry[];
@@ -851,6 +854,8 @@ export interface PagesRootIndex {
   scope?: "all-pages" | "page" | "current-page";
   page?: string;
   pages?: string[];
+  /** the pages the walk read, also those with no layers; not one that failed to load. Absent on older exports */
+  pagesRead?: PageRead[];
   flows?: PrototypeFlow[];
   pageSettings?: PageSettings[];
   measurements?: Measurement[];

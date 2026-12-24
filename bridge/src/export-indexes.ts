@@ -68,9 +68,9 @@ export interface PriorIndexes {
  * Every row comes with a date, because a walk's row had none before it carried `exportedAt`: the root's stamp when the
  * root listed it, else the time its file was written.
  *
- * `pageSettings` and `measurements` are put together the same way: a page's from its page index, when that carries the
- * list, else from the root (an export from before page indexes did, a page with no layers). An entry of such an export has
- * the root's date and file, since that root held one walk's entries only.
+ * `pageSettings` and `measurements` are put together from both, the last read of a page deciding: an entry goes when a
+ * page index says its page was walked since (`walk`), so a pull stopped before the root brings nothing back. An entry of
+ * an export from before entries were dated has the root's date and file, since that root held one walk's entries only.
  */
 export function readPriorIndexes(exportDir: string): PriorIndexes {
   const broken = new Map<string, string>();
@@ -123,14 +123,20 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     return doc && n ? [{ page: doc.page, pageId: doc.pageId, dir, index: `pages/${dir}/index.json`, layers: n }] : [];
   });
   const lists: Partial<Record<PageList, unknown[]>> = {};
+  const docs = [...pages.values()];
+  const walks = docs.flatMap((doc): Array<Record<string, unknown>> => (doc && isRecord(doc.walk) ? [{ ...doc.walk, page: doc.page, pageId: doc.pageId }] : []));
+  const when = (x: Record<string, unknown>): string => str(x.exportedAt) ?? "";
+  const ofOnePage = (x: Record<string, unknown>, e: Record<string, unknown>): boolean => onePage(x, e) && sameFigmaFile(x, { ...asRow(e), page: str(x.page) });
+  // each read of a page once, however many entries it left
+  const readsOf = (list: Array<Record<string, unknown>>): Array<Record<string, unknown>> =>
+    [...new Map(list.map((x) => [JSON.stringify([x.page, x.pageId, x.exportedAt, x.sourceFile, x.sourceFileKey]), x])).values()];
   for (const list of PAGE_LISTS) {
-    const holders = [...pages.values()].filter((doc) => doc && Array.isArray(doc[list]));
-    const heldBy = (e: Record<string, unknown>) => (x: unknown): boolean =>
-      isRecord(x) && onePage(x, e) && sameFigmaFile(x, { ...asRow(e), page: str(x.page) });
-    const own = holders.flatMap((doc) => entriesOf(doc, list));
-    const rest = entriesOf(onDisk, list)
-      .map((e) => (str(e.exportedAt) ? e : { ...e, ...ifDefined("exportedAt", rootStamp ?? undefined), ...ifDefined("sourceFile", str(onDisk?.sourceFile) ?? undefined), ...ifDefined("sourceFileKey", str(onDisk?.sourceFileKey) ?? undefined) }))
-      .filter((e) => !holders.some((doc) => rowsOf(doc).some(heldBy(e)) || entriesOf(doc, list).some(heldBy(e))));
+    const inPages = docs.flatMap((doc) => entriesOf(doc, list));
+    const inRoot = entriesOf(onDisk, list)
+      .map((e) => (str(e.exportedAt) ? e : { ...e, ...ifDefined("exportedAt", rootStamp ?? undefined), ...ifDefined("sourceFile", str(onDisk?.sourceFile) ?? undefined), ...ifDefined("sourceFileKey", str(onDisk?.sourceFileKey) ?? undefined) }));
+    const read = readsOf([...walks, ...inPages]), readAny = readsOf([...read, ...inRoot]);
+    const own = inPages.filter((e) => !readAny.some((x) => when(x) > when(e) && ofOnePage(x, e)));
+    const rest = inRoot.filter((e) => !read.some((x) => when(x) >= when(e) && ofOnePage(x, e)));
     if (own.length || rest.length) lists[list] = [...own, ...rest];
   }
   const { pageSettings: _s, measurements: _m, ...rootFields } = onDisk ?? {};
@@ -264,17 +270,13 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
     return true;
   };
 
-  // The pages the walk read, by identity; `unidentified`: the names it gives beyond those, each a page with no layers and
-  // nothing else to say which one it is.
-  const readPages: Array<{ page?: unknown; pageId?: unknown }> = [...walkedPages];
-  for (const e of [...(built.meta.pageSettings ?? []), ...(built.meta.measurements ?? []), ...(built.meta.flows ?? [])]) if (!readPages.some((p) => onePage(p, e))) readPages.push(e);
-  const unidentified = [...(doc.pages ?? (doc.page ? [doc.page] : []))];
-  for (const p of readPages) { const i = unidentified.findIndex((n) => n === p.page); if (i >= 0) unidentified.splice(i, 1); }
+  // The pages the walk read. A plugin from before `pagesRead` names no page that has no layers: its entries stay, dated.
+  const readPages: Array<{ page?: unknown; pageId?: unknown }> = [...walkedPages, ...(doc.pagesRead ?? []), ...(doc.pageSettings ?? [])];
   // An entry of pageSettings / measurements stays unless the walk read its page, or its page is not in the file any more.
   const keepsEntry = (e: Record<string, unknown>): boolean => {
     if (!sameFigmaFile(e, { ...source, page: str(e.page), pageId: str(e.pageId) })) return true;
     if (readPages.some((p) => onePage(p, e))) return false;
-    return cut || !(doc.scope === "all-pages" || unidentified.some((n) => n === e.page));
+    return cut || doc.scope !== "all-pages";
   };
   const keptEntries = (from: unknown, own?: unknown): Partial<Record<PageList, unknown[]>> => {
     const out: Partial<Record<PageList, unknown[]>> = {};

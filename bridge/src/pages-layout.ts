@@ -42,7 +42,7 @@ export interface PageLayout {
    */
   meta: PagesRootIndex;
   layerFiles: Array<PageLayoutFile<LayerFile>>;
-  /** One per page: where its index.json lands, and what goes in it (`{page, pageId?, flows, pageSettings, measurements?, layers}`). `flows` is the
+  /** One per page: where its index.json lands, and what goes in it (`{page, pageId?, walk, flows, pageSettings, measurements?, layers}`). `flows` is the
    *  page's prototype flow starts, always written (empty when it has none): the root index's `flows` are replaced by
    *  the next walk's, and a page index is where an earlier walk's page keeps its own (export-reader.ts merges them).
    *  `pageSettings` is written the same way, `measurements` only when the walk read them; those two the bridge merges
@@ -302,7 +302,8 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
   // the index row carries the file's key too (mergeScreenIndex tells two files of one name apart by it)
   const rowSrc = doc.sourceFile ? { sourceFile: doc.sourceFile, ...(doc.sourceFileKey ? { sourceFileKey: doc.sourceFileKey } : {}) } : {};
   // Stamped like a row, and for the same reason: a later walk of other pages keeps them in the root index.
-  const stamped = <T extends PageEntryStamp>(list: T[]): T[] => list.map((e) => ({ ...e, ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc }));
+  const walk: PageEntryStamp = { ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc };
+  const stamped = <T extends PageEntryStamp>(list: T[]): T[] => list.map((e) => ({ ...e, ...walk }));
   if (Array.isArray(rest.pageSettings)) rest.pageSettings = stamped(rest.pageSettings);
   if (Array.isArray(rest.measurements)) rest.measurements = stamped(rest.measurements);
   const join = (...parts: string[]): string => ["pages"].concat(parts).join(sep);
@@ -380,12 +381,12 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
   // page's id; a pre-pageId bucket matches on the name).
   const ofPage = <T extends { page: string; pageId: string }>(list: T[] | undefined, b: PageBucket): T[] =>
     (Array.isArray(list) ? list : []).filter((e) => (b.pageId ? e.pageId === b.pageId : !e.pageId && e.page === b.page));
-  // An empty list says "none", so a page whose redlines were not asked for, or could not be read (collect.ts), has no list.
-  const manifest = doc.manifest || { reads: [], warnings: [] };
-  const asked = Array.isArray(rest.measurements) || (manifest.reads || []).indexOf("measurements") >= 0;
-  const measurementsOf = (b: PageBucket): Measurement[] | undefined =>
-    asked && !(manifest.warnings || []).some((w) => w.indexOf("measurements unavailable for page '" + b.page + "': ") === 0) ? ofPage(rest.measurements, b) : undefined;
-  const indexFiles: Array<PageLayoutFile<PageIndex>> = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), flows: ofPage(rest.flows, b), pageSettings: ofPage(rest.pageSettings, b), ...ifDefined("measurements", measurementsOf(b)), layers: b.entries } }));
+  // An empty list says "none", so a page whose redlines were not read (collect.ts pagesRead) has no list.
+  const measurementsOf = (b: PageBucket): Measurement[] | undefined => {
+    const list = ofPage(rest.measurements, b);
+    return list.length || ofPage(rest.pagesRead, b).some((p) => p.measurements === true) ? list : undefined;
+  };
+  const indexFiles: Array<PageLayoutFile<PageIndex>> = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), walk, flows: ofPage(rest.flows, b), pageSettings: ofPage(rest.pageSettings, b), ...ifDefined("measurements", measurementsOf(b)), layers: b.entries } }));
   // `pages`/`byPage` stay BUILD STATE, deliberately not returned: the same page list is already public
   // as meta.pageDirs (dir + index + layer count), and returning a second view of it invited each writer
   // to pick a different one — three shapes to keep in sync for one list. Writers mkdir from pageDirs.

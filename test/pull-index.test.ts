@@ -117,17 +117,19 @@ const redline = (p: { page: string; pageId: string }, text: string) => ({ ...p, 
 const colours = (dir: string, rel?: string): string => entries(dir, "pageSettings", rel).map((e) => `${e.pageId}=${e.background?.[0]?.color}`).sort().join();
 const texts = (dir: string, rel?: string): string => entries(dir, "measurements", rel).map((e) => `${e.pageId}=${e.text}`).sort().join();
 const NOV = "2026-11-01T00:00:00.000Z", DEC = "2026-12-01T00:00:00.000Z";
-const HOME_IX = "pages/Home/index.json", READS = { manifest: { reads: ["measurements"] } };
+const HOME_IX = "pages/Home/index.json";
+/** The walk read these pages, redlines included. */
+const readAll = (...pages: Array<{ page: string; pageId: string }>) => ({ pagesRead: pages.map((p) => ({ ...p, measurements: true as const })) });
 const dash: Frame = { id: "10:1", name: "Dashboard" }, prof: Frame = { id: "20:1", name: "Profile", ...PREFS };
 /** Page Home with a dark canvas and one redline, pulled in November. */
 const homeWalk = (dir: string, o: WalkOpts = {}): void => {
-  walk(dir, [dash], { at: NOV, ...READS, ...o, doc: { page: "Home", pageSettings: [canvas(HOME, "#111111")], measurements: [redline(HOME, "16")], ...o.doc } });
+  walk(dir, [dash], { at: NOV, ...o, doc: { page: "Home", pageSettings: [canvas(HOME, "#111111")], measurements: [redline(HOME, "16")], ...o.doc } });
 };
 
 await group("canvas backgrounds and measurements of pages pulled earlier:", () => {
   const dir = tmp("lists");
   homeWalk(dir);
-  walk(dir, [prof], { ...READS, doc: { page: "Settings", pageSettings: [canvas(PREFS, "#222222")], measurements: [redline(PREFS, "24")] } });
+  walk(dir, [prof], { doc: { page: "Settings", pageSettings: [canvas(PREFS, "#222222")], measurements: [redline(PREFS, "24")] } });
   check(`another page's walk keeps the first page's background in the root (got ${colours(dir)})`, colours(dir) === "1:1=#111111,2:1=#222222");
   check(`…and its measurements (got ${texts(dir)})`, texts(dir) === "1:1=16,2:1=24");
   check("…each page's own index has its own", colours(dir, HOME_IX) === "1:1=#111111" && texts(dir, HOME_IX) === "1:1=16" && colours(dir, "pages/Settings/index.json") === "2:1=#222222");
@@ -138,18 +140,18 @@ await group("canvas backgrounds and measurements of pages pulled earlier:", () =
   walk(dir, [prof], { doc: { page: "Settings" } });
   check(`a background put back to the default goes, the other page's stays (got ${colours(dir)})`, colours(dir) === "1:1=#111111" && JSON.stringify(read(dir, "pages/Settings/index.json").pageSettings) === "[]");
   check("measurements this walk did not ask for go from its page, and its index has no list", texts(dir) === "1:1=16" && !("measurements" in read(dir, "pages/Settings/index.json")));
-  walk(dir, [dash], { ...READS, doc: { page: "Home", pageSettings: [canvas(HOME, "#333333")] } });
+  walk(dir, [dash], { doc: { page: "Home", ...readAll(HOME), pageSettings: [canvas(HOME, "#333333")] } });
   check("a changed background replaces the earlier one", colours(dir) === "1:1=#333333" && colours(dir, HOME_IX) === "1:1=#333333");
   check("removed measurements go: the page's list is empty, not absent", texts(dir) === "" && JSON.stringify(read(dir, HOME_IX).measurements) === "[]");
-  walk(dir, [dash], { manifest: { reads: ["measurements"], warnings: ["measurements unavailable for page 'Home': no"] }, doc: { page: "Home" } });
-  check("measurements that could not be read are not written as none", !("measurements" in read(dir, HOME_IX)));
+  walk(dir, [dash, { ...prof, page: "Home" }], { doc: { pages: ["Home", "Home"], pagesRead: [HOME, { page: "Home", pageId: "2:1", measurements: true }] } });
+  check("measurements that could not be read are not written as none, those of a page of the same name are", !("measurements" in read(dir, HOME_IX)) && JSON.stringify(read(dir, "pages/Home_2/index.json").measurements) === "[]");
 });
 
 await group("…a page renamed, emptied, deleted or not readable:", () => {
   const renamed = tmp("lists-renamed");
   homeWalk(renamed);
   const START = { page: "Start", pageId: HOME.pageId };
-  walk(renamed, [{ ...dash, ...START }], { ...READS, doc: { page: "Start", pageSettings: [canvas(START, "#444444")] } });
+  walk(renamed, [{ ...dash, ...START }], { doc: { page: "Start", pageSettings: [canvas(START, "#444444")] } });
   walk(renamed, [prof], { doc: { page: "Settings" } });
   check(`a page renamed in Figma has one background, the new one (got ${colours(renamed)})`, colours(renamed) === "1:1=#444444" && texts(renamed) === "" && entries(renamed, "pageSettings")[0]?.page === "Start");
 
@@ -159,12 +161,14 @@ await group("…a page renamed, emptied, deleted or not readable:", () => {
   walk(blank, [], { doc: { page: "Blank", pageSettings: [canvas(EMPTY, "#555555")] } });
   walk(blank, [prof], { doc: { page: "Settings" } });
   check(`a page with no layers keeps its background (got ${colours(blank)})`, colours(blank) === "1:1=#111111,7:1=#555555");
-  walk(blank, [], { doc: { page: "Blank" } });
+  walk(blank, [], { doc: { page: "Blank", pagesRead: [EMPTY] } });
   check("…until it is walked again without one", colours(blank) === "1:1=#111111");
   walk(blank, [], { doc: { page: "Home" }, manifest: { warnings: ["page 'Home' failed to load: timeout"] } });
   check("a page that failed to load keeps what it had", colours(blank) === "1:1=#111111" && texts(blank) === "1:1=16");
-  walk(blank, [], { doc: { page: "Home" } });
-  check("a page emptied in Figma loses it, in its own index too", colours(blank) === "" && texts(blank) === "" && colours(blank, HOME_IX) === "");
+  walk(blank, [], { doc: { page: "Home", pagesRead: [{ page: "Home", pageId: "9:9" }] } });
+  check("an empty page of the same name is not taken for it", colours(blank) === "1:1=#111111" && texts(blank) === "1:1=16");
+  walk(blank, [], { doc: { pages: ["Start", "Settings"], pagesRead: [{ ...HOME, page: "Start" }] }, manifest: { warnings: ["page 'Settings' failed to load: timeout"] } });
+  check("a page emptied (and renamed) in Figma loses it, in its own index too, though another page failed", colours(blank) === "" && texts(blank) === "" && colours(blank, HOME_IX) === "");
 
   const twins = tmp("lists-twins"), TWIN = { page: "Home", pageId: "8:1" };
   homeWalk(twins);
@@ -191,11 +195,39 @@ await group("…two Figma files, older exports and damaged indexes:", () => {
   const old = tmp("lists-old");
   homeWalk(old);
   const strip = (rel: string, change: (doc: Record<string, unknown>) => void): void => { const doc = read(old, rel); change(doc); fs.writeFileSync(path.join(old, rel), JSON.stringify(doc)); };
-  strip(HOME_IX, (d) => { delete d.pageSettings; delete d.measurements; delete d.flows; });
+  strip(HOME_IX, (d) => { delete d.pageSettings; delete d.measurements; delete d.flows; delete d.walk; });
   strip("pages/index.json", (d) => { d.pageSettings = [canvas(HOME, "#111111")]; d.measurements = [redline(HOME, "16")]; });
   walk(old, [], { doc: { page: "Blank" } });
   check("an older export's entries are kept, under the date of the walk that wrote them", colours(old) === "1:1=#111111" && texts(old) === "1:1=16" && entries(old, "pageSettings")[0]?.exportedAt === NOV && entries(old, "measurements")[0]?.sourceFile === "Product");
   check("a kept background does not make that page's lost flow starts read as none", readExportIndex(old).flowsUnknownPages.map((p) => p.pageId).join() === "1:1");
+
+  // a pull stopped after its page index, before the root
+  const cut = tmp("lists-cut");
+  homeWalk(cut);
+  const rootWas = fs.readFileSync(path.join(cut, "pages/index.json"));
+  walk(cut, [dash], { doc: { page: "Home" } });
+  fs.writeFileSync(path.join(cut, "pages/index.json"), rootWas);
+  pull(cut, prof);
+  check("a pull that stopped before the root brings no old entry back", colours(cut) === "" && texts(cut) === "");
+  const half = tmp("lists-half");
+  homeWalk(half);
+  const homeWas = fs.readFileSync(path.join(half, HOME_IX));
+  walk(half, [{ ...dash, page: "Start" }], { doc: { page: "Start", pageSettings: [canvas({ ...HOME, page: "Start" }, "#444444")] } });
+  fs.writeFileSync(path.join(half, HOME_IX), homeWas);
+  pull(half, prof);
+  check(`…nor after a rename (got ${colours(half)})`, colours(half) === "1:1=#444444" && texts(half) === "");
+
+  // no file keys: both files' pages share one directory
+  const keyless = tmp("lists-keyless");
+  homeWalk(keyless);
+  walk(keyless, [], { file: "Brand", doc: { page: "Home", pageSettings: [canvas(HOME, "#666666")], measurements: [redline(HOME, "9")] } });
+  pull(keyless, { id: "90:1", name: "Kit" }, { file: "Brand" });
+  walk(keyless, [prof], { doc: { page: "Settings" } });
+  check(`a single-screen pull of one file does not drop its page's entries (got ${colours(keyless)})`, colours(keyless) === "1:1=#111111,1:1=#666666" && texts(keyless) === "1:1=16,1:1=9");
+
+  fs.writeFileSync(path.join(half, "pages/Start/index.json"), "<<<<<<< HEAD");
+  pull(half, { ...prof, id: "20:3" });
+  check(`the root's newer entry is not dropped for the page's older directory (got ${colours(half)})`, colours(half) === "1:1=#444444");
 
   const torn = tmp("lists-broken");
   homeWalk(torn);

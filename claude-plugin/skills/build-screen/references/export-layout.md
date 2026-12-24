@@ -191,7 +191,7 @@ layer list).
   without an entry has Figma's default) and `measurements` (with `--measurements`) hold every pulled page's entries, each
   with its `pageId` and its own `exportedAt`. Pulling a page again replaces its entries: a pull without `--measurements`
   leaves it none. Each page index has its own page's; there, no `measurements` list means they were not read, an empty one
-  that there are none.
+  that there are none. Its `walk` says when that was. The root's `pagesRead` names the pages of the last walk alone.
 - **Both `index` and `file` are already relative to the export dir.** The path to open is
   `design/export/<pointer>` — do NOT prepend `pages/<dir>/` a second time, and do not reassemble
   either path from `dir` (that only works on the CLI layout, not the browser-download one).
