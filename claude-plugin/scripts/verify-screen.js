@@ -3418,10 +3418,10 @@ function isScreenExport(x) {
 function isLayerFile(x) {
   return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
 }
-function isScreenDoc(x) {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
+var isScreenDoc = /* @__PURE__ */ Object.assign(
+  (x) => isScreenExport(x) || isLayerFile(x) || isIrNode(x),
+  { expected: "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}" }
+);
 
 // bridge/src/export-reader.ts
 var PAGES = "pages";
@@ -3543,7 +3543,7 @@ function readExportIndex(exportRoot) {
       if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
       return;
     }
-    const newer = (k) => fromRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : !(overRoot.has(k) && Number.isNaN(dateOf(row))) && pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
     const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
     if (!conflicts.length) {
       keep(row, false);

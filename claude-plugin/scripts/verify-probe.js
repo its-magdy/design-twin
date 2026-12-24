@@ -6841,21 +6841,6 @@ var STYLE_KIND_ROWS = {
 var STYLE_KINDS = Object.values(STYLE_KIND_ROWS);
 var DESIGN_SYSTEM_FILE_NAMES = [TOKENS, ...STYLE_KINDS.map((row) => row.file), COMPONENTS_LOCAL, COMPONENTS_LIBRARY, HYGIENE, MANIFEST];
 
-// bridge/src/screen-shape.ts
-function isIrNode(x) {
-  return isRecord(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
-}
-function isScreenExport(x) {
-  return isRecord(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
-}
-function isLayerFile(x) {
-  return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
-}
-function isScreenDoc(x) {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
-
 // bridge/src/export-reader.ts
 function resolveInside(base, rel, within = base) {
   const root = path5.resolve(within), file = path5.resolve(base, ...rel.split("/"));

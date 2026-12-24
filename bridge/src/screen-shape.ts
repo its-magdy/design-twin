@@ -23,8 +23,7 @@ export function isLayerFile(x: unknown): x is LayerFile {
   return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
 }
 
-/** Any of the three screen shapes. */
-export function isScreenDoc(x: unknown): x is ScreenExport | LayerFile | IrNode {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[…]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, …}";
+/** Any of the three screen shapes. (Marked pure so a bundle that never asks it drops it.) */
+export const isScreenDoc = /* @__PURE__ */ Object.assign(
+  (x: unknown): x is ScreenExport | LayerFile | IrNode => isScreenExport(x) || isLayerFile(x) || isIrNode(x),
+  { expected: "a screen export: {nodes:[…]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, …}" });

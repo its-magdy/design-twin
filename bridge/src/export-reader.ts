@@ -236,7 +236,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const files = new Set<string>();
   const fromRoot = new Set<IndexRow>();
   const leftOut: IndexRow[] = []; // rows dropped beside another row of their screen
-  const overRoot = new Set<IndexRow>(); // page index rows that replaced a root row: an undated one never does, so it does not replace these either
+  const overRoot = new Set<IndexRow>(); // page index rows that replaced a root row: what takes their place must be able to take the root's
   // when the row's screen file was last written; -1 when it cannot be read (it loses to any row whose file is there)
   const written = new Map<IndexRow, number>();
   const writtenAt = (row: IndexRow): number => {
@@ -272,7 +272,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     const candidates = [...(byId.get(row.id) ?? []), ...(hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : [])];
     if (isRoot) { if (!candidates.some((k) => sameScreen(row, k))) keep(row, true); return; }
     const newer = (k: IndexRow): boolean =>
-      fromRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : !(overRoot.has(k) && Number.isNaN(dateOf(row))) && pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+      fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
     const conflicts = candidates.filter((k) => (newer(k) ? sameScreen(k, row) : sameScreen(row, k)));
     if (!conflicts.length) { keep(row, false); return; }
     if (conflicts.some((k) => !newer(k))) { if (hasFile(row)) leftOut.push(row); return; }

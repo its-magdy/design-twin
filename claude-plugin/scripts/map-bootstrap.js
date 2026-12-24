@@ -488,10 +488,10 @@ function isScreenExport(x) {
 function isLayerFile(x) {
   return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
 }
-function isScreenDoc(x) {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
+var isScreenDoc = /* @__PURE__ */ Object.assign(
+  (x) => isScreenExport(x) || isLayerFile(x) || isIrNode(x),
+  { expected: "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}" }
+);
 
 // design-to-code/export-shape.ts
 function screenRoots(doc) {

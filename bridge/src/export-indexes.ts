@@ -92,7 +92,8 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     if (t === undefined) { try { t = fs.statSync(path.join(exportDir, file)).mtimeMs; } catch { t = -1; } written.set(file, t); }
     return t;
   };
-  const guessed = new Set<unknown>(); // rows whose date is not their own
+  const guessed = new Set<unknown>(); // rows dated by their file alone: nothing else says when they were pulled
+  const overRoot = new Set<unknown>(); // rows that took the place of one the root lists
   const pulled = (row: unknown): { at: string | undefined; written: number } =>
     ({ at: isRecord(row) && !guessed.has(row) ? str(row.exportedAt) ?? undefined : undefined, written: writtenAt(fileOf(row)) });
   const dated = (row: unknown): unknown => {
@@ -101,7 +102,7 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     const at = rootStamp && listed.has(file) ? rootStamp : t >= 0 ? new Date(t).toISOString() : null;
     if (!at) return row;
     const out = { ...row, exportedAt: at };
-    guessed.add(out);
+    if (at !== rootStamp || !listed.has(file)) guessed.add(out);
     return out;
   };
 
@@ -118,7 +119,16 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
   const add = (row: unknown): void => {
     const id = isRecord(row) ? row.id : undefined;
     const same = (at.get(id) ?? []).find((i) => { const k = rows[i]; return isRecord(k) && isRecord(row) && (sameScreenRow(k, asRow(row)) || sameScreenRow(row, asRow(k))); });
-    if (same !== undefined) { if (pulledLater(pulled(row), pulled(rows[same]))) rows[same] = row; return; }
+    if (same !== undefined) {
+      const was = rows[same];
+      // as export-reader.ts reads them: a row dated by its file alone gives way to the root's, whatever that file's time
+      const weak = (r: unknown): boolean => guessed.has(r), firm = (r: unknown): boolean => !weak(r) && writtenAt(fileOf(r)) >= 0 && (listed.has(fileOf(r)) || overRoot.has(r));
+      if (firm(was) && weak(row) ? false : (firm(row) && weak(was)) || pulledLater(pulled(row), pulled(was))) {
+        if (listed.has(fileOf(was)) || overRoot.has(was)) overRoot.add(row);
+        rows[same] = row;
+      }
+      return;
+    }
     at.set(id, [...(at.get(id) ?? []), rows.length]);
     rows.push(row);
   };

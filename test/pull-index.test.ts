@@ -615,6 +615,35 @@ await group("a root index behind its page index", () => {
   }));
   check(`three pulls of one screen, one undated: the latest in any order, and after another screen's pull (got ${winners.join(" ")})`, winners.every((w) => w === "Third>Third"));
 
+  // two page renames behind the root, the newest export cut short: it is named, whichever directory is read first (#342)
+  for (const ds of [["Alpha", "Beta", "Gamma"], ["Alpha", "Gamma", "Beta"]] as const) {
+    const at = (i: number, when: string) => one("Tray", when, { page: ds[i] ?? "", pageId: "1:1" });
+    const cut = setup(at(0, OLD_AT), (d) => {
+      at(1, NEW_AT)(d);
+      const kept = fs.readFileSync(path.join(d, "pages", ds[1], "index.json"));
+      at(2, LATER)(d);
+      fs.writeFileSync(path.join(d, "pages", ds[1], "index.json"), kept);
+    });
+    const last = `pages/${ds[2]}/Tray__10_1.json`;
+    fs.writeFileSync(path.join(cut.dir, last), "{");
+    const r = [read1(cut.project, { nodeId: "10:1" }), read1(cut.project, { file: `design/export/pages/${ds[0]}/Tray__10_1.json`, nodeId: "10:1" })];
+    check(`three pulls, the newest (page ${ds[2]}) cut short: named, no older one judged (got ${JSON.stringify(r)})`, r.every((x) => x.file === last && !x.read));
+  }
+  // a dtwin 0.3.1 page directory copied in (its rows undated, its files new) beside the root's own, dated row
+  for (const [old, now] of [["Alpha", "Zeta"], ["Zeta", "Alpha"]] as const) {
+    const dir = tmp("legacy-copy");
+    pull(dir, { id: "10:1", name: "Now", page: now, pageId: "1:1" }, { at: OLD_AT });
+    const file = `pages/${old}/Was__10_1.json`;
+    fs.mkdirSync(path.join(dir, "pages", old));
+    fs.writeFileSync(path.join(dir, file), JSON.stringify({ name: "Was", id: "10:1", tree: { id: "10:1", type: "FRAME", name: "Was" } }));
+    fs.writeFileSync(path.join(dir, "pages", old, "index.json"), JSON.stringify({ page: old, pageId: "1:1", layers: [{ id: "10:1", name: "Was", page: old, pageId: "1:1", file, sourceFile: "Product" }] }));
+    fs.utimesSync(path.join(dir, "pages", now, "Now__10_1.json"), new Date(1000), new Date(1000));
+    const name = (): string => readExportIndex(dir).rows.filter((r) => r.id === "10:1").map((r) => r.name).join();
+    const before = name();
+    pull(dir, { id: "20:1", name: "Other", ...PREFS }, { at: LATER });
+    check(`an undated page directory (${old}) copied in: the root's row stays, also after another screen's pull (got ${before}>${name()})`, before === "Now" && name() === "Now");
+  }
+
   // prototype flow starts are merged the same way
   const flow = (nodeId: string, name: string) => ({ ...HOME, nodeId, name });
   const flowing = (at: string, flows: NonNullable<LayersDoc["flows"]>) => (d: string): void => { walk(d, [{ id: "10:1", name: "Tray" }], { at, doc: { flows } }); };
