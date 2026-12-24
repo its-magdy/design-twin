@@ -197,6 +197,9 @@ list of merged PRs.
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
+- `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
+  without a word. It also warns about what it could not use: a batch file or entry that is broken, another Code Connect
+  file it could not understand, and a mapping it left out (no component name, or a name another component has).
 - The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
   the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
 - The visual-verifier's guard reads more of what a shell command runs:

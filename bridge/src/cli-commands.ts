@@ -272,16 +272,17 @@ export const OUTLINE_HELP =
 export const SEED_HELP =
   "dtwin seed [codeRoot] [outDir] [--dry-run]\n\n" +
   "  Pre-populate <outDir>/components.json from the Code Connect files already in your codebase —\n" +
-  "  template files (`// url=` + `// component=` headers), `figma.connect(...)` calls, and\n" +
-  "  `@FigmaConnect` (SwiftUI/Compose). It only reads source files: no bridge, no plugin, no token,\n" +
-  "  never the network.\n\n" +
+  "  template files (`// url=` + `// component=` headers), `figma.connect(...)` calls,\n" +
+  "  `@FigmaConnect` (SwiftUI/Compose) and batch files (`.figma.batch.json`). It only reads source\n" +
+  "  files: no bridge, no plugin, no token, never the network.\n\n" +
   "  codeRoot   where to look (default .); node_modules, .git, dist, build and the like are skipped\n" +
   "  outDir     where components.json lives (default design)\n" +
   "  --dry-run  scan and report what it would add; write nothing\n\n" +
   "  Merges fill-missing-only: an existing entry's hand-authored fields are never overwritten. A\n" +
   "  mapping that carries only a node id is named through <outDir>/design-system.json when one is\n" +
-  "  there (export it first); without it, such a mapping is skipped. Fill in each entry's \"import\"\n" +
-  "  and \"props\" by hand afterwards.";
+  "  there (export it first); without it, such a mapping is skipped. A warning names each one, and\n" +
+  "  each Code Connect file it could not read. Fill in each entry's \"import\" and \"props\" by hand\n" +
+  "  afterwards.";
 
 // `--help` must never be the thing that STARTS a server: `dtwin mcp --help` prints this and exits.
 export const MCP_HELP =

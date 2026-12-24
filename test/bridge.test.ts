@@ -316,6 +316,200 @@ console.log("\nseed-components — `dtwin seed` (routed by figma-pull.ts before 
   fs.rmSync(cfgDir, { recursive: true, force: true });
 }
 
+console.log("\nseed-components — Code Connect batch files (.figma.batch.json):");
+{
+  // Files by path under a project root; the run's map, its stderr, and its `warning:` lines.
+  const batchSeed = (name: string, files: Record<string, string>, args: string[] = []) => {
+    const root = path.join(tmp, name);
+    for (const [f, body] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+      fs.writeFileSync(path.join(root, f), body);
+    }
+    const r = bunSync([seed, ".", "design", ...args], { cwd: root, timeoutMs: 10000 });
+    const out = path.join(root, "design", "components.json");
+    return {
+      status: r.status, stderr: r.stderr, warnings: r.stderr.split("\n").filter((l) => l.includes(" warning: ")),
+      map: fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, "utf8")) as Record<string, ComponentsEntry> : {},
+    };
+  };
+  const link = (id: string) => `https://www.figma.com/design/ABC/File?node-id=${id}`;
+  const batchTemplate = "import figma from 'figma'\nexport default { example: figma.code`<${figma.batch.name} />`, id: figma.batch.id }\n";
+  const json = (v: unknown) => JSON.stringify(v, null, 2);
+  const arrow = { url: link("1-1"), name: "ArrowIcon", id: "arrow", importPath: "@acme/icons", source: "src/icons/ArrowIcon.tsx" };
+  const check = { url: link("1-2"), name: "CheckIcon", id: "check", importPath: "@acme/icons", source: "src/icons/CheckIcon.tsx" };
+  const button = { url: link("2-1"), component: "Button", name: "Primary button", source: "src/Button.tsx" };
+
+  const object = batchSeed("batch-object", {
+    "src/card.figma.ts": tpl("Card", "9-9", "src/Card.tsx"),
+    "src/icons.figma.batch.ts": batchTemplate,
+    "src/icons.figma.batch.json": json({ templateFile: "./icons.figma.batch.ts", components: [arrow, check] }),
+  });
+  ok("[seed-batch] object form: every entry is read beside the ordinary template, with no warning",
+    /3 mapping\(s\) from 3 scanned file\(s\)/.test(object.stderr) && !object.warnings.length
+    && object.map.ArrowIcon?.nodeId === "1:1" && object.map.ArrowIcon.component === "ArrowIcon" && object.map.ArrowIcon.source === "src/icons/ArrowIcon.tsx"
+    && object.map.CheckIcon?.nodeId === "1:2" && object.map.Card?.nodeId === "9:9");
+
+  const array = batchSeed("batch-array", {
+    "icons.figma.batch.ts": batchTemplate, "buttons.figma.batch.js": batchTemplate,
+    "all.figma.batch.json": json([{ templateFile: "./icons.figma.batch.ts", components: [arrow] }, { templateFile: "./buttons.figma.batch.js", components: [button] }]),
+  });
+  ok("[seed-batch] array form: every group is read, and `component` wins over `name`",
+    !array.warnings.length && Object.keys(array.map).sort().join() === "ArrowIcon,Button" && array.map.Button?.nodeId === "2:1" && array.map.Button.source === "src/Button.tsx");
+
+  // What `figma connect migrate` writes: a value every entry shares is only in the template's header.
+  const lifted = batchSeed("batch-lifted", {
+    "cc/a.figma.batch.ts": `// Source=src/icons.tsx\n${batchTemplate}// source=not-the-header.tsx\n`,
+    "cc/b.figma.batch.ts": `// component=Badge\n${batchTemplate}`,
+    "cc/a.figma.batch.json": json([
+      { templateFile: "./a.figma.batch.ts", components: [{ url: link("1-1"), componentName: "IconA" }, { url: link("1-2"), componentName: "IconB", source: "src/b.tsx" }] },
+      { templateFile: "./b.figma.batch.ts", components: [{ url: link("1-3"), name: "Dot" }, { url: link("1-4"), name: "Badge / Ring" }] },
+    ]),
+  });
+  ok("[seed-batch] source and component shared by all entries come from the template's header; an entry's own wins",
+    !lifted.warnings.length && lifted.map.IconA?.source === "src/icons.tsx" && lifted.map.IconB?.source === "src/b.tsx"
+    && lifted.map.Dot?.nodeId === "1:3" && lifted.map.Dot.component === "Badge" && lifted.map.Dot.source === "cc/a.figma.batch.json");
+  ok("[seed-batch] entries that share the template's component each keep their own row", lifted.map["Badge / Ring"]?.nodeId === "1:4" && lifted.map["Badge / Ring"].component === "Badge" && !lifted.map.Badge);
+
+  const partly = batchSeed("batch-partly", {
+    "i.figma.batch.ts": batchTemplate,
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [{ name: "NoUrl" }, { ...check, url: "https://www.figma.com/design/ABC/File" }, "text", { url: 5 }, { ...check, url: link("abc") }, arrow] }),
+  });
+  ok("[seed-batch] a bad entry is skipped and named, and the good one beside it is still read",
+    Object.keys(partly.map).join() === "ArrowIcon" && partly.warnings.length === 1
+    && (partly.warnings[0] ?? "").includes('i.figma.batch.json: 5 of 6 entries skipped, with no "url" that has a node-id: "NoUrl", "CheckIcon", entry 3 and 2 more'));
+
+  const notText = batchSeed("batch-not-text", {
+    "i.figma.batch.ts": batchTemplate,
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [check, { ...arrow, component: 42, source: [] }, { ...button, name: "PrimaryButton", component: 0, source: false }, { url: link("3-3"), name: "Nil", component: null, source: null }] }),
+  });
+  ok("[seed-batch] a component or source that is not text is reported, and the entry still read",
+    notText.map.ArrowIcon?.nodeId === "1:1" && notText.warnings.length === 1 && (notText.warnings[0] ?? "").endsWith("entry 2 (component, source), entry 3 (component, source)"));
+
+  const clash = batchSeed("batch-clash", {
+    "i.figma.batch.ts": `// component=Icon\n${batchTemplate}`,
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [{ url: link("1-1") }, { url: link("1-2") }, { url: link("1-1") }] }),
+  });
+  ok("[seed-batch] a second node under one name is reported, not dropped silently; the same node twice is not",
+    clash.map.Icon?.nodeId === "1:1" && clash.warnings.length === 1 && /1 mapping\(s\) left out, .*Icon \(1:2, in i\.figma\.batch\.json\)/.test(clash.warnings[0] ?? ""));
+
+  const taken = batchSeed("batch-taken", {
+    "design/components.json": json({ CheckIcon: { component: "CheckIcon", nodeId: "9:8", import: "@/ui" }, ArrowIcon: { nodeId: "1-1" } }),
+    "i.figma.batch.ts": batchTemplate,
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [arrow, check] }),
+  });
+  ok("[seed-batch] an entry the map already has for another node keeps that node, and the run says so",
+    taken.map.CheckIcon?.nodeId === "9:8" && taken.map.CheckIcon.import === "@/ui" && taken.map.CheckIcon.source === undefined && taken.map.ArrowIcon?.source === arrow.source && taken.warnings.length === 1 && /1 mapping\(s\) left out, .*CheckIcon \(1:2, /.test(taken.warnings[0] ?? ""));
+
+  const allTaken = batchSeed("batch-all-taken", {
+    "design/components.json": json({ CheckIcon: { nodeId: "9:8" } }),
+    "i.figma.batch.ts": batchTemplate,
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [check] }),
+  });
+  ok("[seed-batch] when every mapping is left out so, the run does not claim it found no Code Connect",
+    allTaken.warnings.length === 1 && !allTaken.stderr.includes("no Code Connect mappings found") && JSON.stringify(allTaken.map) === '{"CheckIcon":{"nodeId":"9:8"}}');
+
+  const broken = batchSeed("batch-broken", {
+    "card.figma.ts": tpl("Card", "9-9", "Card.tsx"),
+    "ok.figma.batch.ts": batchTemplate,
+    "a.figma.batch.json": '{ "templateFile": ',
+    "b.figma.batch.json": "[]",
+    "c.figma.batch.json": json(["x", { templateFile: "./ok.figma.batch.ts" }, { templateFile: "./ok.figma.batch.ts", components: [] }]),
+    "d.figma.batch.json": json({ templateFile: "./gone.figma.batch.ts", components: [arrow] }),
+    "e.figma.batch.json": json({ components: [check] }),
+    "f.figma.batch.json": json({ templateFile: "../secret.txt", components: [button] }),
+    "g.figma.batch.json": "null",
+  });
+  const said = (file: string, what: string) => broken.warnings.some((w) => w.includes(`${file}.figma.batch.json: `) && w.includes(what));
+  ok("[seed-batch] each malformed file is named with what is wrong, and none stops the run",
+    broken.status === 0 && broken.map.Card?.nodeId === "9:9" && said("a", "not valid JSON") && said("b", "an empty list")
+    && said("c", 'group 1: expected an object') && said("c", 'group 2: "components" must be a list') && said("c", 'group 3: "components" must be a list')
+    && said("g", "expected an object"));
+  ok("[seed-batch] a missing or misnamed template is reported, and the entries are read all the same",
+    said("d", "./gone.figma.batch.ts could not be read") && said("e", '"templateFile" is missing; the entries were read without it') && said("f", "must end in .figma.batch.ts")
+    && broken.map.ArrowIcon?.nodeId === "1:1" && broken.map.CheckIcon?.nodeId === "1:2" && broken.map.Button?.nodeId === "2:1");
+
+  const onlyBroken = batchSeed("batch-only-broken", { "a.figma.batch.json": "{" });
+  ok("[seed-batch] with nothing else to read, the broken file is still named", onlyBroken.status === 0
+    && onlyBroken.warnings.length === 1 && onlyBroken.stderr.includes("no Code Connect mappings found"));
+
+  // The batch file sorts first in the directory; the template's own answer must not change because of it.
+  const both = batchSeed("batch-both", {
+    "a.figma.batch.ts": batchTemplate,
+    "a.figma.batch.json": json({ templateFile: "./a.figma.batch.ts", components: [{ url: link("5-5"), component: "Card", source: "from-batch.tsx" }] }),
+    "z.figma.ts": tpl("Card", "9-9", "Card.tsx"),
+  });
+  ok("[seed-batch] a component another file already gave keeps that file's node and source", both.map.Card?.nodeId === "9:9" && both.map.Card.source === "Card.tsx");
+
+  const named = batchSeed("batch-export-name", {
+    "design/export/design-system.json": json({ components: [{ id: "1:1", name: "Icon / Arrow" }] }),
+    "i.figma.batch.ts": batchTemplate,
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [arrow, { url: link("7-7"), name: "not a code name" }] }),
+  });
+  ok("[seed-batch] the export's name is the key, and an entry nothing names is reported",
+    Object.keys(named.map).join() === "Icon / Arrow" && named.map["Icon / Arrow"]?.component === "ArrowIcon"
+    && named.warnings.length === 1 && /1 mapping\(s\) skipped, .*i\.figma\.batch\.json \(7:7\)/.test(named.warnings[0] ?? ""));
+
+  console.log("\nseed-components — Code Connect files it does not understand:");
+  const imp = 'import figma from "@figma/code-connect"\n';
+  const unread = batchSeed("not-understood", {
+    "ok.figma.tsx": `${imp}figma.connect(Button, "${link("1-2")}", {})\n`,
+    "variable.tsx": `${imp}figma.connect(Tag, TAG_URL, {})\n`,
+    "no-node.figma.ts": "// url=https://www.figma.com/design/ABC/File\n// component=Chip\nimport figma from 'figma'\n",
+    "split.tsx": `${imp}figma.connect\n  (Tag, TAG_URL, {})\n`,
+    "tag.figma.tsx": `import figma, {\n  html,\n} from "@figma/code-connect/react"\nconst codeProperties = 1; figma.connect(Tag, TAG_URL)\n`,
+    "Named.swift": "struct TagFigmaConnect: FigmaConnect {\n  let figmaNodeUrl = tagUrl\n}\n",
+    "Tag.swift": "import Figma\nstruct Tag_doc: FigmaConnect {\n  let component = Tag.self\n  let figmaNodeUrl = tagUrl\n}\n",
+    "Tag.figma.kt": "import com.figma.code.connect.FigmaConnect\n@FigmaConnect(url = TAG_URL)\nclass TagDoc\n",
+  });
+  ok("[seed-warn] each Code Connect file nothing was read from is named, and the readable one is not",
+    unread.map.Button?.nodeId === "1:2" && unread.warnings.length === 1
+    && /warning: 7 Code Connect file\(s\) not understood/.test(unread.warnings[0] ?? "") && ["variable.tsx", "split.tsx", "tag.figma.tsx", "Named.swift", "no-node.figma.ts", "Tag.swift", "Tag.figma.kt"].every((f) => unread.warnings[0]?.includes(f))
+    && !unread.warnings[0]?.includes("ok.figma.tsx"));
+
+  const quiet = batchSeed("not-code-connect", {
+    "ok.figma.tsx": `${imp}figma.connect(Button, "${link("1-2")}", {})\n`,
+    "comment.ts": `// design: ${link("3-4")}\nexport const a = 1;\n`,
+    "mention.ts": "// figma.connect(Button, url) is what Code Connect calls\nexport const b = 'FigmaConnect';\n",
+    "api.figma.ts": "export const token = 1;\n",
+    "Import.kt": "import com.figma.code.connect.FigmaConnect\n",
+    "orphan.figma.batch.ts": batchTemplate,
+    "package.json": '{ "name": "x" }', "broken.json": "{",
+  });
+  ok("[seed-warn] code that only mentions Code Connect or links to a layer, batch templates and other JSON raise no warning",
+    !quiet.warnings.length && Object.keys(quiet.map).join() === "Button" && /from 6 scanned file\(s\)/.test(quiet.stderr));
+
+  const mentions = batchSeed("mentions-only", {
+    "ok.figma.tsx": `${imp}figma.connect(Button, "${link("1-2")}", {})\n`,
+    "guide.ts": "export const guide = 'Use figma.connect(Button, url) with \"@figma/code-connect\"';\n",
+    "make.figma.ts": "import figma from 'figma'\nexport const codeProperties = {}\n",
+    "commented.ts": `${imp}// figma.connect(Tag, TAG_URL)\nconst x = 1 // figma.connect(Tag, TAG_URL)\n/* figma.connect(Tag, TAG_URL) */\n`,
+    "multiline.ts": `export const doc = \`\n${imp}figma.connect(Tag, TAG_URL)\n\`\n`,
+    "Doc.swift": 'let help = "Usage: FigmaConnect"\n// struct Tag: FigmaConnect {\n',
+    "Doc.kt": "// @FigmaConnect(url = TAG_URL)\n",
+    "Long.swift": 'let help = """\nstruct TagDoc: FigmaConnect {\n"""\n',
+    "Long.kt": 'val help = """\n@FigmaConnect(url = TAG_URL)\n"""\n/*\n@FigmaConnect(url = TAG_URL)\n*/\n',
+  });
+  ok("[seed-warn] text, comments and Figma Make's property files raise no warning", !mentions.warnings.length && Object.keys(mentions.map).join() === "Button");
+
+  const badId = batchSeed("bad-node-id", { "a.tsx": `${imp}figma.connect(Button, "${link("abc")}", {})\n` });
+  ok("[seed-warn] a link whose node-id is not one is reported; the entry is written without a nodeId, as before",
+    badId.map.Button?.source === "a.tsx" && badId.map.Button.nodeId === undefined && /1 mapping\(s\) without a nodeId.*a\.tsx \(Button\)/.test(badId.warnings.join()));
+
+  // Quadratic patterns took seconds on each of these; bunSync's 10 s timeout fails the run (status is not 0).
+  const big = batchSeed("big-files", {
+    "blank.ts": `${"\n".repeat(400000)}export const a = 1;\n`,
+    "Colons.swift": `let s = "${":".repeat(400000)} FigmaConnect"\n`,
+    "Long.swift": `struct ${"A".repeat(400000)}FigmaConnect {\n`,
+    "open.ts": `figma.connect ${"/* \\` ' ".repeat(60000)}\n`,
+    "spaces.figma.ts": `import figma from 'figma'\n${" ".repeat(400000)}figma.connect\n`,
+    "calls.ts": `${imp}const s = "${"figma.connect ".repeat(30000)}"\n`,
+  });
+  ok("[seed-warn] very long lines and runs of blank lines are read quickly", big.status === 0);
+
+  const many = batchSeed("not-understood-many", Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`f${i}.tsx`, `${imp}figma.connect(Tag, TAG_URL)\n`])));
+  ok("[seed-warn] a long list is cut and counted", many.warnings.length === 1 && / and 3 more\./.test(many.warnings[0] ?? ""));
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 
 // ------------------------------------------------- server-core: post-connect request timeout

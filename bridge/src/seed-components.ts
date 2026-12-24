@@ -5,11 +5,12 @@
 // and they're plain source files, so reading them is FREE (no MCP, no REST, no paid plan). This turns
 // components.json from fully hand-authored into mostly-generated; you only fill prop maps by hand.
 //
-// It recognizes all three shapes Code Connect uses:
+// It recognizes all four shapes Code Connect uses:
 //   1) Template files (.figma.js/.ts) — `// url=` + `// component=` + `// source=` header comments
 //      (the format the current Figma CLI/MCP emit; gives component + source DIRECTLY, most reliable).
 //   2) Legacy React    — `figma.connect(Component, "https://…node-id=1-2", {…})`.
 //   3) SwiftUI/Compose — `FigmaConnect` with `let component = Button.self` / `component = Button::class`.
+//   4) Batch files (.figma.batch.json) — many components through one template (code-connect-batch.ts).
 //
 // Usage:
 //   dtwin seed [codeRoot=.] [outDir=design] [--dry-run]              (routed by figma-pull.ts)
@@ -25,6 +26,7 @@ import { ID, parseNodeId } from "./node-id.ts";
 import { ifDefined, isRecord, nullProto } from "./json-util.ts";
 import { exportInDesignDir, readComponentCatalog } from "./export-reader.ts";
 import { writeJsonLike } from "./json-file.ts";
+import { BATCH_EXT, readBatchFile, templateHeader } from "./code-connect-batch.ts";
 import { exitCli, runCli } from "./stdio.ts";
 import { SEED_HELP } from "./verbs.ts"; // the one help text, shared with `dtwin seed --help`
 
@@ -40,6 +42,49 @@ const JS_CONNECT_RE = new RegExp("figma\\.connect\\(\\s*([A-Za-z0-9_$.]+)?\\s*,?
 const NATIVE_URL_RE = new RegExp("[\"'`]([^\"'`]*node-id=" + ID + "[^\"'`]*)[\"'`]", "g");
 const NATIVE_COMP_RE = /component\s*=\s*([A-Za-z0-9_]+)\s*(?:\.self|::class)/g;
 
+/** How many files (or mappings) a warning lists before it only counts the rest. */
+const LISTED = 10;
+
+// isCodeConnect sees each source file of the project, so no pattern below may go back over a long line, or a run of
+// blank ones, from every place it could start.
+/** Comments and string literals; one that never closes runs to the end of the file (a plain string: of its line). */
+const NOT_CODE_RE = /\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*|`(?:\\[\s\S]|[^`\\])*(?:`|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?/g;
+const FIGMA_MODULE_RE = /^["'](?:@figma\/code-connect(?:\/[^"']*)?|figma)["']$/;
+/** An import (or require) of Figma's Code Connect module; a `}` line ends an import written over several lines. */
+const FIGMA_IMPORT_RE = /^[ \t]*(?:import\b[^"'\n]*|\}[ \t]*from[ \t]*|(?:const|let|var)\b[^"'\n]*\brequire\([ \t]*)["'][^"'\n]+["']/m;
+const KOTLIN_RE = /^[ \t]*@FigmaConnect[ \t]*\(/m;
+const SWIFT_TYPE_RE = /^[ \t]*(?:(?:public|internal|private|fileprivate|final)[ \t]+)*(?:struct|class|enum|extension)[ \t]+\w/;
+
+/** The same for Swift and Kotlin, whose long strings are in triple quotes. */
+const NOT_NATIVE_CODE_RE = /"""[\s\S]*?(?:"""|$)|\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g;
+
+/** `struct X: FigmaConnect` on one line; the wrapper's own name may hold the word too (`struct TagFigmaConnect: …`). */
+function isSwiftConnect(line: string): boolean {
+  const colon = line.indexOf(":");
+  return colon > 0 && SWIFT_TYPE_RE.test(line.slice(0, colon)) && /\bFigmaConnect\b/.test(line.slice(colon + 1).split("{", 1)[0] ?? "");
+}
+
+/** True when a file no mapping came out of is Code Connect all the same, so the run has to say it was not understood.
+ *  Stricter than the gate in run(): code that only mentions Code Connect or links to a Figma layer is no such file. */
+function isCodeConnect(name: string, text: string): boolean {
+  if (/\.(?:swift|kts?)$/.test(name)) {
+    if (!text.includes("FigmaConnect")) return false;
+    const native = text.replace(NOT_NATIVE_CODE_RE, "");
+    return name.endsWith(".swift") ? native.split("\n").some(isSwiftConnect) : KOTLIN_RE.test(native);
+  }
+  // a template is known by its name (a batch template has another one: readBatchFile reads it), a call by itself
+  const template = /\.figma(?:\.template)?\.[tj]sx?$/.test(name);
+  if (!template && !text.includes("figma.connect")) return false;
+  const header = template ? templateHeader(text) : {};
+  if (header.url) return true;
+  // the code alone: the only strings left are the names of Figma's own modules, for the import
+  const code = text.replace(NOT_CODE_RE, (s) => (FIGMA_MODULE_RE.test(s) ? s : ""));
+  const imported = FIGMA_IMPORT_RE.test(code);
+  if (imported && /\bfigma\.connect\s*\(/.test(code)) return true;
+  // Figma Make's property definitions are named like templates; Figma's CLI skips them too
+  return template && !text.includes("codeProperties") && (imported || !!header.component || !!header.source);
+}
+
 function walk(dir: string, hits: string[]): void {
   let entries: fs.Dirent[] = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -47,7 +92,7 @@ function walk(dir: string, hits: string[]): void {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
       if (!SKIP_DIRS.has(e.name)) walk(full, hits);
-    } else if (CODE_EXT.test(e.name)) {
+    } else if (CODE_EXT.test(e.name) || BATCH_EXT.test(e.name)) {
       hits.push(full);
     }
   }
@@ -56,7 +101,8 @@ function walk(dir: string, hits: string[]): void {
 /** One Code Connect mapping found in a source file. */
 // `| undefined`: an optional regex capture (JS_CONNECT_RE's identifier) or a `(match || [])[1]` read is
 // assigned straight in; every reader tests these fields for truthiness, so undefined and absent read alike.
-interface Mapping { identifier?: string | undefined; url: string; source?: string | undefined }
+// `name` is what the entry is filed under when the export does not name the node (default: the identifier).
+interface Mapping { identifier?: string | undefined; name?: string | undefined; url: string; source?: string | undefined }
 
 // Extract { identifier?, url, source? } mappings from one file's text, across all three shapes.
 function extractMappings(text: string): Mapping[] {
@@ -164,29 +210,6 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   const { idToName, problem } = loadIdToName(outDir);
   if (problem) console.error(`[seed-components] warning: ${problem} — node-id-only mappings cannot be named`);
 
-  const files: string[] = [];
-  walk(codeRoot, files);
-
-  const found: Array<{ name: string; identifier: string | undefined; nodeId: string | undefined; source: string }> = [];
-  for (const f of files) {
-    let text = "";
-    try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
-    // Gate: a Code Connect signal of any kind — a node-id URL, the call form, or the native marker.
-    if (text.indexOf("node-id=") === -1 && text.indexOf("figma.connect") === -1 && text.indexOf("FigmaConnect") === -1) continue;
-    for (const mp of extractMappings(text)) {
-      const nodeId = parseNodeId(mp.url);
-      const name = (nodeId && idToName.get(nodeId)) || mp.identifier;
-      if (!name) continue;
-      found.push({ name, identifier: mp.identifier, nodeId, source: mp.source || path.relative(codeRoot, f) });
-    }
-  }
-
-  if (!found.length) {
-    console.error("[seed-components] no Code Connect mappings found under " + path.resolve(codeRoot) + ".");
-    console.error("[seed-components] (looked for `// url=`+`// component=` templates, `figma.connect(...)`, and `@FigmaConnect`.)");
-    exitCli(0);
-  }
-
   const outPath = path.join(outDir, "components.json");
   // Null-prototype: this map is keyed by UNTRUSTED component names. On a plain object a component
   // named "__proto__" (or "constructor"/"toString") resolves to an inherited Object.prototype member,
@@ -195,6 +218,76 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   // `=== undefined` check is false and its source/nodeId are never filled either. Object.assign onto
   // a null-prototype target turns those names back into ordinary own keys. JSON.stringify is unaffected.
   const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), loadJson(outPath) || {});
+
+  const files: string[] = [];
+  walk(codeRoot, files);
+  // Batch files last: the merge is first-come, so an entry another file already gave keeps what that file said.
+  const ordered = [...files.filter((f) => !BATCH_EXT.test(f)), ...files.filter((f) => BATCH_EXT.test(f))];
+  const warnings: string[] = [];
+  const notUnderstood: string[] = [];
+  const unnamed: string[] = [];
+  const badId: string[] = [];
+  const collided: string[] = [];
+  const nodeOf = new Map<string, string>(); // the node each name has: components.json's own, else the first found
+  for (const [name, entry] of Object.entries(existing)) {
+    const id = typeof entry?.nodeId === "string" ? parseNodeId(entry.nodeId) : undefined;
+    if (id) nodeOf.set(name, id);
+  }
+
+  const found: Array<{ name: string; identifier: string | undefined; nodeId: string | undefined; source: string }> = [];
+  for (const f of ordered) {
+    const rel = path.relative(codeRoot, f);
+    // What `source` says when the file names none. components.json is shared between machines, so a batch file's path has
+    // "/" on Windows too; the older forms write the path as the system does, and that stays as it was.
+    const own = BATCH_EXT.test(f) ? rel.split(path.sep).join("/") : rel;
+    let mappings: Mapping[] = [];
+    if (BATCH_EXT.test(f)) {
+      const batch = readBatchFile(f);
+      mappings = batch.mappings;
+      for (const p of batch.problems) warnings.push(`${rel}: ${p}`);
+    } else {
+      let text = "";
+      try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
+      // Gate: a Code Connect signal of any kind — a node-id URL, the call form, or the native marker.
+      if (text.includes("node-id=") || text.includes("figma.connect") || text.includes("FigmaConnect")) mappings = extractMappings(text);
+      if (!mappings.length && isCodeConnect(f, text)) notUnderstood.push(rel);
+    }
+    for (const mp of mappings) {
+      const nodeId = parseNodeId(mp.url);
+      const name = (nodeId && idToName.get(nodeId)) || mp.name || mp.identifier;
+      if (!name) { unnamed.push(`${rel} (${nodeId ?? mp.url})`); continue; }
+      if (!nodeId) badId.push(`${rel} (${name})`);
+      else if (!nodeOf.has(name)) nodeOf.set(name, nodeId);
+      else if (nodeOf.get(name) !== nodeId) {
+        collided.push(`${name} (${nodeId}, in ${rel})`);
+        // it is another component's: nothing of it may fill that one's row. (The older forms always filled a missing
+        // `source` this way, and their output stays as it was.)
+        if (BATCH_EXT.test(f)) continue;
+      }
+      found.push({ name, identifier: mp.identifier, nodeId, source: mp.source || own });
+    }
+  }
+  const list = (items: string[]): string => items.slice(0, LISTED).join(", ") + (items.length > LISTED ? ` and ${items.length - LISTED} more` : "");
+  if (notUnderstood.length) {
+    warnings.push(`${notUnderstood.length} Code Connect file(s) not understood, so nothing was read from them: ${list(notUnderstood)}. ` +
+      "The Figma link has to be written out in the file, with its node-id");
+  }
+  if (unnamed.length) {
+    warnings.push(`${unnamed.length} mapping(s) skipped, with no component name in the file or in the export: ${list(unnamed)}`);
+  }
+  if (badId.length) warnings.push(`${badId.length} mapping(s) without a nodeId, since the node-id in their link is not a valid one: ${list(badId)}`);
+  if (collided.length) {
+    warnings.push(`${collided.length} mapping(s) left out, since another Figma component already has their name, here or in ${outPath}: ${list(collided)}` +
+      (idToName.size ? "" : ". Export the design system first, so each one gets its own name"));
+  }
+  for (const w of warnings) console.error(`[seed-components] warning: ${w}`);
+
+  if (!found.length && !collided.length) {
+    console.error("[seed-components] no Code Connect mappings found under " + path.resolve(codeRoot) + ".");
+    console.error("[seed-components] (looked for `// url=`+`// component=` templates, `figma.connect(...)`, `@FigmaConnect`, and `.figma.batch.json` files.)");
+    exitCli(0);
+  }
+
   let added = 0, filled = 0;
   for (const m of found) {
     const cur = existing[m.name];

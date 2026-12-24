@@ -241,7 +241,7 @@ bun test/pack-lock.test.ts     # expect: all checks pass, exit 0 — the npm pac
 bun test/version-sync.test.ts  # expect: all checks pass, exit 0 — one version across the CLI package, the Figma plugin and
                                  # the Claude Code plugin (what `bun run release:bump` sets), CHANGELOG.md's entry for it
                                  # and release:bump's Unreleased → version promotion
-bun build --no-bundle --outdir "$(mktemp -d)" bridge/src/server-core.ts bridge/src/route.ts bridge/src/read-plan.ts bridge/src/delivery.ts bridge/src/seed-components.ts bridge/src/figma-pull.ts bridge/src/write-out.ts bridge/src/daemon.ts bridge/src/served-session.ts bridge/src/pending-requests.ts bridge/src/clock.ts bridge/src/token-store.ts bridge/src/verbs.ts bridge/src/cli-commands.ts bridge/src/doctor.ts
+bun build --no-bundle --outdir "$(mktemp -d)" bridge/src/server-core.ts bridge/src/route.ts bridge/src/read-plan.ts bridge/src/delivery.ts bridge/src/seed-components.ts bridge/src/code-connect-batch.ts bridge/src/figma-pull.ts bridge/src/write-out.ts bridge/src/daemon.ts bridge/src/served-session.ts bridge/src/pending-requests.ts bridge/src/clock.ts bridge/src/token-store.ts bridge/src/verbs.ts bridge/src/cli-commands.ts bridge/src/doctor.ts
 ```
 
 `verifyClientWith` deserves direct coverage because the interesting cases are negative ones — a sandboxed
@@ -400,9 +400,9 @@ Paint/Text/Effect/Grid style system, plus custom animation styles), `components.
 ### Component-map seeding (optional, tested separately)
 
 `dtwin seed [codeRoot] [outDir] [--dry-run]` (= `bun bridge/src/seed-components.ts …`) scans the codebase for Code Connect files
-(`figma.connect(...)`, `@FigmaConnect`, or `// url=`/`// component=`/`// source=` templates) and seeds
-`design/components.json`. Verify it finds your mappings and fills `component`/`source`/`nodeId` without
-clobbering hand-authored fields.
+(`figma.connect(...)`, `@FigmaConnect`, `// url=`/`// component=`/`// source=` templates, or `.figma.batch.json` files) and
+seeds `design/components.json`. Verify it finds your mappings and fills `component`/`source`/`nodeId` without
+clobbering hand-authored fields, and that it warns about each Code Connect file it could not understand.
 
 ---
 

@@ -315,8 +315,9 @@ developers import `figma-plugin/manifest.json` from the checkout itself (`dtwin 
 
 If the project you are building already has Code Connect files, they are the Figma-component →
 code-component map you would otherwise write by hand. `dtwin seed` reads them — template files
-(`// url=` + `// component=` + `// source=` headers), `figma.connect(...)` calls, and `@FigmaConnect`
-(SwiftUI/Compose) — and fills `components.json`:
+(`// url=` + `// component=` + `// source=` headers), `figma.connect(...)` calls, `@FigmaConnect`
+(SwiftUI/Compose), and [batch files](https://developers.figma.com/docs/code-connect/batch-files/)
+(`*.figma.batch.json`, one object or a list of them) — and fills `components.json`:
 
 ```
 dtwin seed                     # scan . and merge into design/components.json
@@ -329,7 +330,17 @@ fill-missing-only — an existing entry's hand-authored fields are never overwri
 entry leaves `import` and `props` for you to fill in. A mapping that carries only a node id (no
 component name) is named through `<outDir>/export/design-system.json` (or `<outDir>/design-system.json` on the
 older flat layout), so export the design system first;
-without it such mappings are skipped and the run says so. In a clone of this repo the same script
+without it such mappings are skipped and a warning names them.
+
+A batch entry's component is its `component`, else the `// component=` line of its template, else its
+`componentName` or `name`; `source` is found the same way, in the entry and then the template. Entries
+that share the template's component are filed under their own `componentName` or `name` until an export
+names them. A broken entry is left out and the others are still read. The run warns about that, about a
+batch file that is not valid JSON or lacks its template, about two Figma components with one name (the
+first, or the one already in `components.json`, is kept), and about any other Code Connect file it could not understand (a Figma link kept in
+a variable, for example).
+
+In a clone of this repo the same script
 also runs directly: `bun bridge/src/seed-components.ts [codeRoot] [outDir] [--dry-run]`.
 
 ## Something not working: `dtwin doctor`
