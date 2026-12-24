@@ -365,6 +365,12 @@ check("tokens: the same NAME in two collections is two tokens", (() => {
   is("one of the two renamed: no value changed", two, [["Brand", K1, 5], ["Other", K2, 9]], "");
   is("a brand renamed to the name another had", [["Brand", K1, 5], ["Other", K2, 9]], [["Brand", K1, 6], ["Brand", K2, 9]], "Brand (key aaaaaaaa…) / Sun: 5 > 6");
   is("two of one name and no keys: a change in the first is listed", [["Brand", undefined, 5], ["Brand", undefined, 9]], [["Brand", undefined, 6], ["Brand", undefined, 9]], "Brand / Sun: 5 > 6");
+  is("two of one name and no keys: an override that moves from one to the other is listed", [["Brand", undefined, 5], ["Brand", undefined]], [["Brand", undefined], ["Brand", undefined, 5]], "Brand / Sun: 5 > undefined; Brand (2) / Sun: undefined > 5");
+  is("one with a key and one without, in another order: nothing", [["Brand", K1, 5], ["Brand", undefined, 9]], [["Brand", undefined, 9], ["Brand", K1, 5]], "");
+  is("one with a key and one without: a change says which", [["Brand", K1, 5], ["Brand", undefined, 9]], [["Brand", K1, 6], ["Brand", undefined, 9]], "Brand (key aaaaaaaa…) / Sun: 5 > 6");
+  is("a brand whose own name reads like another's label does not hide it", [...two, ["Brand (key aaaaaaaa…)", "cccccccc33", 12]], [["Brand (key aaaaaaaa…)", "cccccccc33", 5], ["Brand", K1, 12], ["Brand", K2, 9]], "Brand (key aaaaaaaa…) / Sun: 5 > 12; Brand (key aaaaaaaa…) / Sun: 12 > 5");
+  const native = doc([["Brand", K1, 5]]); must(native.variables?.[0], "variables[0]").values["Brand / Sun"] = 7;
+  check("[brands] a mode of the variable's own named like a brand's leaves the brand's value alone", values(doc([["Brand", K1, 5]]), native) === "Brand / Sun: undefined > 7");
   is("one brand keeps its plain name", [["Brand", K1, 5]], [["Brand", K1, 6]], "Brand / Sun: 5 > 6");
   is("one brand, unchanged: nothing", [["Brand", K1, 5]], [["Brand", K1, 5]], "");
   is("one brand from an export without keys is the same brand", [["Brand", undefined, 5]], [["Brand", K1, 5]], "");
