@@ -131,7 +131,7 @@ const designSystem = (): DesignSystemDoc => ({ file: "Delivery File", exportedAt
   styles: { paint: [], text: [], effect: [], grid: [] }, hygiene: [],
   variables: Array.from({ length: size }, (_, i) => variable({ name: label + "/var" + i, type: "COLOR", values: {} })) });
 const screen = () => screenReply({ screenName: "Sample", screen: { exportedAt: new Date().toISOString(), nodes: [{ id: "1:2", type: "FRAME", name: "Sample", children: kids() }] }, page: "Home", pageId: "0:1", nodeId: "1:2" });
-const full = () => ({ designSystem: designSystem(), layersDoc: { exportedAt: new Date().toISOString(), manifest: manifest(), index: [],
+const full = () => ({ designSystem: designSystem(), layersDoc: { exportedAt: new Date().toISOString(), manifest: manifest(), index: [{ page: "Home", pageId: "0:1", name: "Panel", id: "5:1", type: "FRAME", nodes: 1, bytes: 1 }],
   layers: [{ page: "Home", pageId: "0:1", name: "Panel", id: "5:1", tree: node({ id: "5:1", name: "Panel", type: "FRAME", children: kids() }) }] }, assets: [] });
 const shot = (): ScreenshotReply => ({ id: "1:2", name: "Sample", type: "FRAME", reference: "assets/1_2_ref.png", w: 4, h: 3, scale: 1, manifest: manifest(),
   assets: [{ id: "1:2", name: "Sample", format: "png", file: "1_2_ref.png", base64: PNG, kind: "reference" }] });
