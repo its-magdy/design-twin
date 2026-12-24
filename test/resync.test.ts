@@ -1,0 +1,177 @@
+// What a second pull must not get wrong: a plan row that keeps an answer the design no longer supports, and a diff that
+// misses a real change or lists one nobody made. Offline: plan-skeleton.ts merge, design-diff.ts, screen-diff.ts and
+// bridge/src/variables-merge.ts, on hand-built exports.
+//   bun test/resync.test.ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { check, report } from "./assert.ts";
+import { cliRunner } from "./cli-runner.ts";
+import { codeMap, must, screenExport, tokens } from "./fixtures.ts";
+import type { NodeInput } from "./fixtures.ts";
+import { mergeVariablesDoc } from "../bridge/src/variables-merge.ts";
+import { diffTokens, markdown } from "../design-to-code/design-diff.ts";
+import { main as planMain, mapKeysOf, merge, seed, skeleton } from "../design-to-code/plan-skeleton.ts";
+import { diffScreens } from "../design-to-code/screen-diff.ts";
+import type { CodeConnectMap, Plan, PlanComponentRow, PlanTokenRow } from "../design-to-code/types.ts";
+
+const box = (w = 40, h = 40, x = 0, y = 0) => ({ w, h, x, y });
+const screen = (children: NodeInput[], root: Partial<NodeInput> = {}) => screenExport([{ type: "FRAME", id: "1:1", name: "Home", x: 0, y: 0, box: box(400, 300), ...root, children }], { screen: "Home", nodeId: "1:1", exportedAt: "2026-12-01T00:00:00Z" });
+const answer = <R extends object>(row: R | undefined, a: Partial<R>): void => { Object.assign(must(row, "row"), a); };
+
+console.log("\nplan: a hidden layer is shown:");
+{
+  const vars = tokens({ variables: [{ name: "Accent", key: "v1", type: "COLOR", collection: "Theme", values: { M: "#112233" } }] });
+  const at = (hidden: boolean) => skeleton({ doc: screen([{ type: "FRAME", id: "2:1", name: "Badge", ...(hidden ? { hidden: true } : {}), tokens: { fills: "Accent" } }]), vars });
+  const again = (prev: Plan, hidden: boolean): PlanTokenRow => must(merge(at(hidden), prev).plan.tokens?.[0], "token row");
+  const before = at(true);
+  const shown = again(before, false);
+  check("the hidden-only verdict and its decision go, so the row asks for a token", before.tokens[0]?.verdict === "hidden-only" && shown.verdict === null && shown.decision === undefined && shown.sites?.visible === 1);
+  check("still hidden: the row stays hidden-only", again(before, true).verdict === "hidden-only" && !!again(before, true).decision);
+  const filled = at(true);
+  answer<PlanTokenRow>(filled.tokens[0], { codeToken: "--accent", decision: "shown in the empty state" });
+  const kept = again(filled, false);
+  check("a person's token and their own decision stay", kept.codeToken === "--accent" && kept.decision === "shown in the empty state" && kept.verdict === null);
+  const decided = at(false);
+  answer<PlanTokenRow>(decided.tokens[0], { codeToken: "--accent", verdict: "exact" });
+  check("a visible row's own verdict stays, also once its layer is hidden", again(decided, false).verdict === "exact" && again(decided, true).verdict === "exact");
+}
+
+console.log("\nplan: an instance shows another component, or other props:");
+{
+  const inst = (key: string, setKey: string | null, name: string, props = {}): NodeInput => ({ type: "INSTANCE", id: "2:4", name: "Action", box: box(), mainComponent: { name, key, ...(setKey ? { setKey, setName: name } : {}) }, props });
+  const plan = (n: NodeInput, map?: CodeConnectMap) => skeleton({ doc: screen([n]), ...(map ? { mapKeys: mapKeysOf(map) } : {}) });
+  const row = (p: Plan): PlanComponentRow => must(p.components?.[0], "component row");
+  const mine = { mapModule: "src/ui/Button.tsx", verdict: "reused", decision: "the app's button", matchedByName: "Button", seededFrom: "Other.json" };
+  const answered = plan(inst("b1", "B", "Button"));
+  answer<PlanComponentRow>(answered.components[0], mine);
+  answer(answered.anchors["2:4"], { mapModule: "src/ui/Button.tsx" });
+  answer(answered.anchors["1:1"], { mapModule: "src/Home.tsx" });
+  const swapped = merge(plan(inst("l1", "L", "Link")), answered);
+  const s = row(swapped.plan);
+  check("a swap drops the old component's module, verdict, decision and marks", s.name === "Link" && s.mapModule === "" && s.verdict === null && s.decision === undefined && s.matchedByName === undefined && s.seededFrom === undefined);
+  check("…and the anchor that named the old module, not the others", swapped.plan.anchors?.["2:4"]?.mapModule === "" && swapped.plan.anchors["1:1"]?.mapModule === "src/Home.tsx");
+  check("…and says which instance", swapped.swapped.length === 1 && /Action.*2:4.*Button.*Link/.test(swapped.swapped[0] ?? ""));
+  const kept = (n: NodeInput, prev: Plan = answered): boolean => { const m = merge(plan(n), prev), r = row(m.plan); return r.mapModule === mine.mapModule && r.verdict === "reused" && r.decision === mine.decision && !m.swapped.length; };
+  check("another variant of the same set is the same component", kept(inst("b2", "B", "Button")));
+  check("a component that became a variant of a new set is the same one", (() => { const p = plan(inst("b1", null, "Button")); answer<PlanComponentRow>(p.components[0], mine); return kept(inst("b1", "B", "Button"), p); })());
+  check("a row with no key says nothing about a swap", (() => { const p = plan(inst("b1", "B", "Button")); answer<PlanComponentRow>(p.components[0], { ...mine, key: null, setKey: null }); return kept(inst("l1", "L", "Link"), p); })());
+  check("a sibling plan then fills the emptied row", (() => {
+    const sib = plan(inst("l1", "L", "Link")); answer<PlanComponentRow>(sib.components[0], { mapModule: "src/ui/Link.tsx", verdict: "reused" });
+    const p = structuredClone(swapped.plan); seed(p, sib, "Sib.json"); return row(p).mapModule === "src/ui/Link.tsx";
+  })());
+
+  const chipMap = (base = "@/chip") => codeMap({ Chip: { figma: { name: "Chip", key: "C" }, code: { module: base, export: "Chip" }, props: {}, variantOverrides: [{ when: { Featured: "true" }, code: { module: "@/featured", export: "FeaturedChip" } }] } });
+  const chip = (featured: string, map?: CodeConnectMap) => plan(inst("c1", "C", "Chip", { Featured: featured }), map);
+  const first = chip("true", chipMap());
+  const after = row(merge(chip("false", chipMap()), first).plan);
+  check("changed props: the module the map gave the old ones follows the map", row(first).mapModule === "@/featured" && after.mapModule === "@/chip" && after.codeUsage?.module === "@/chip");
+  check("…back again on a third run", row(merge(chip("true", chipMap()), merge(chip("false", chipMap()), first).plan).plan).mapModule === "@/featured");
+  check("…also when the map itself changed, and the verdict stays", (() => { const p = chip("false", chipMap()); answer<PlanComponentRow>(p.components[0], { verdict: "reused" }); const r = row(merge(chip("false", chipMap("@/chip2")), p).plan); return r.mapModule === "@/chip2" && r.verdict === "reused"; })());
+  const own = chip("true", chipMap()); answer<PlanComponentRow>(own.components[0], { mapModule: "@/mine" });
+  check("a person's own module stays", row(merge(chip("false", chipMap()), own).plan).mapModule === "@/mine");
+  check("…also after a run where the map gave the same one", (() => {
+    const p = chip("false", chipMap("@/old")); answer<PlanComponentRow>(p.components[0], { mapModule: "@/mine" });
+    const agreed = merge(chip("false", chipMap("@/mine")), p).plan, again = merge(chip("false", chipMap("@/mine")), agreed).plan;
+    return row(merge(chip("false", chipMap("@/new")), again).plan).mapModule === "@/mine";
+  })());
+  check("a person's module on a row the map did not cover stays when a map arrives", (() => { const p = chip("true"); answer<PlanComponentRow>(p.components[0], { mapModule: "@/mine" }); return row(merge(chip("true", chipMap()), p).plan).mapModule === "@/mine"; })());
+
+  // a plan an earlier version already re-ran: the module of the old props beside the usage of the new ones
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-resync-"));
+  try {
+    const write = (f: string, d: unknown): void => fs.writeFileSync(path.join(dir, f), JSON.stringify(d));
+    const old = chip("false", chipMap()); answer<PlanComponentRow>(old.components[0], { mapModule: "@/featured" });
+    write("s.json", screen([inst("c1", "C", "Chip", { Featured: "false" })])); write("s.vars.json", { variables: [] }); write("map.json", chipMap()); write("plan.json", old);
+    const run = cliRunner(path.join(import.meta.dirname, "..", "design-to-code", "plan-skeleton.ts"), planMain);
+    const args = ["s.json", "s.vars.json", "ds", "--map", "map.json", "--out", "plan.json"];
+    const r = run(args, { cwd: dir });
+    check(`a plan already re-run by an earlier version is told apart from nothing, so it is named (exit ${r.status})`, r.status === 0 && /@\/featured/.test(r.stderr) && /@\/chip/.test(r.stderr) && /Action \(2:4\)/.test(r.stderr));
+    write("s.json", screen([inst("l1", "L", "Link")]));
+    check("a swap is named on stderr", /1 instance\(s\) show another component.*Action \(2:4\)/.test(run(args, { cwd: dir }).stderr));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+console.log("\ntoken diff: names, scopes and the rest:");
+{
+  const doc = (o: { v?: string; c?: string; scopes?: string[]; alias?: string; extra?: object } = {}) => tokens({
+    collections: [{ name: o.c ?? "Theme", key: "c1", modes: ["Light"], default: "Light" }],
+    variables: [
+      { name: o.v ?? "blue/500", key: "v1", type: "COLOR", collection: o.c ?? "Theme", collectionKey: "c1", values: { Light: "#1122ff" }, ...(o.scopes ? { scopes: o.scopes } : {}), ...o.extra },
+      { name: "brand", key: "v2", type: "COLOR", collection: o.c ?? "Theme", collectionKey: "c1", values: { Light: { aliasOf: o.alias ?? o.v ?? "blue/500" } } },
+    ],
+  });
+  const none = (a: ReturnType<typeof doc>, b: ReturnType<typeof doc>): boolean => /Nothing changed/.test(markdown(diffTokens(a, b), "x"));
+  const r = diffTokens(doc(), doc({ v: "indigo/500" }));
+  check("a renamed variable is one rename, not a removal and an addition", r.changed.length === 1 && r.changed[0]?.fields[0]?.field === "name" && r.changed[0].fields[0].before === "blue/500" && r.changed[0].fields[0].after === "indigo/500" && !r.added.length && !r.removed.length);
+  check("…and the alias that follows it did not change its value", r.changed[0]?.key === "v1" && r.changed[0].modes.length === 0);
+  check("…the report shows old → new", /`indigo\/500`.*name: blue\/500 → indigo\/500/.test(markdown(r, "x")));
+  check("an alias pointed at another variable is still a value change", diffTokens(doc(), doc({ alias: "red/500" })).changed[0]?.modes[0]?.after?.includes("red/500") === true);
+  const c = diffTokens(doc(), doc({ c: "Brand" }));
+  check("a renamed collection is one collection change, not one per variable", c.changed.length === 0 && c.collections.length === 1 && c.collections[0]?.before === "Theme" && c.collections[0].after === "Brand" && !none(doc(), doc({ c: "Brand" })));
+  const all = diffTokens(doc(), doc({ v: "indigo/500", c: "Brand" }));
+  check("both renamed: both reported", all.changed.length === 1 && all.collections.length === 1);
+  const sc = diffTokens(doc({ scopes: ["ALL_SCOPES"] }), doc({ scopes: ["FRAME_FILL", "TEXT_FILL"] }));
+  check("changed scopes are a change", sc.changed.length === 1 && sc.changed[0]?.fields[0]?.field === "scopes" && /FRAME_FILL, TEXT_FILL/.test(sc.changed[0].fields[0].after ?? ""));
+  check("…their order is not", none(doc({ scopes: ["TEXT_FILL", "FRAME_FILL"] }), doc({ scopes: ["FRAME_FILL", "TEXT_FILL"] })));
+  check("a description and code syntax count too", diffTokens(doc(), doc({ extra: { description: "links", codeSyntax: { WEB: "--b" } } })).changed[0]?.fields.map((f) => f.field).join() === "description,codeSyntax");
+  check("where the record came from (remote, publish, tier) does not", none(doc(), doc({ extra: { remote: true, publish: "changed", tier: "semantic" } })));
+  const pair = (a: string, b: string) => tokens({ variables: [{ name: a, key: "k1", type: "FLOAT", values: { M: 1 } }, { name: b, key: "k2", type: "FLOAT", values: { M: 2 } }, { name: "use", key: "k3", type: "FLOAT", values: { M: { aliasOf: "a" } } }] });
+  check("two variables that swapped names: an alias with the same text points at the other one, a value change", (() => { const u = diffTokens(pair("a", "b"), pair("b", "a")).changed.find((x) => x.key === "k3")?.modes[0]; return u?.before === '{"aliasOf":"b"}' && u.after === '{"aliasOf":"a"}'; })());
+  const ext = (n: string) => tokens({ collections: [{ name: n, key: "x1", modes: ["A"], extended: true }], variables: [{ name: "a", key: "v1", type: "FLOAT", collection: "Base", values: { M: 1 }, extensions: [{ collection: n, collectionKey: "x1", values: { A: 2 }, overrides: ["A"] }] }] });
+  check("a renamed extended collection is not a value change of what it overrides", diffTokens(ext("Acme"), ext("Acme 2")).changed.length === 0);
+
+  const merged = mergeVariablesDoc(mergeVariablesDoc(null, doc({ scopes: ["ALL_SCOPES"], extra: { description: "links" } }), { screen: "A", at: "2026-12-01T00:00:00Z" }).doc, doc({ v: "indigo/500", c: "Brand" }), { screen: "A", at: "2026-12-02T00:00:00Z" }).doc;
+  const v = must(merged.variables?.[0], "merged variable");
+  check("variables.json takes the new name of a variable whose value did not change", v.name === "indigo/500" && v.collection === "Brand");
+  check("…and a cleared description is cleared", v.description === undefined && v.scopes === undefined);
+  const slice = (vs: Parameters<typeof tokens>[0]["variables"], prev: unknown = null) => mergeVariablesDoc(prev, tokens({ variables: vs ?? [] }), { screen: prev ? "B" : "A", at: "2026-12-01T00:00:00Z" });
+  const uses = { name: "use", key: "k3", type: "COLOR" as const, values: { M: { composed: { color: { aliasOf: "a" }, opacity: 50 } } }, extensions: [{ collection: "X", collectionKey: "x", values: { M: { aliasOf: "a" } }, overrides: ["M"] }] };
+  const a = (name: string, more = {}) => ({ name, key: "k1", type: "COLOR" as const, values: { M: "#000000" }, ...more });
+  const kept = slice([a("new")], slice([a("a"), uses]).doc);
+  check("a variable another screen carried still finds the renamed one", JSON.stringify(kept.doc.variables?.[1]).split('"aliasOf":"new"').length === 3 && !JSON.stringify(kept.doc.variables).includes('"aliasOf":"a"'));
+  check("a mode that is itself called aliasOf keeps its text", slice([a("new")], slice([a("a"), { name: "s", key: "k4", type: "STRING", values: { aliasOf: "a" } }]).doc).doc.variables?.[1]?.values.aliasOf === "a");
+  check("a changed value keeps an unresolved collection and the private mark, not outdated extensions", (() => { const d = slice([a("a", { remote: true, values: { M: "#ffffff" } })], slice([a("a", { collection: "Theme", hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.collection === "Theme" && d.hiddenFromPublishing === true && d.extensions === undefined; })());
+  check("a pull that did not see an extension, or a private mark, does not clear it", (() => { const d = slice([a("a", { remote: true })], slice([a("a", { hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.hiddenFromPublishing === true && d.extensions?.length === 1; })());
+}
+
+console.log("\nscreen diff: a frame moved on the canvas:");
+{
+  const kids = (dx = 0, childX = 10): NodeInput[] => [{ type: "TEXT", id: "2:1", name: "T", text: "Hi", x: childX, y: 5, box: box(20, 10, dx + childX, 5) }];
+  const at = (dx: number, childX = 10, more: Partial<NodeInput> = {}) => screen(kids(dx, childX), { x: dx, box: box(400, 300, dx, 0), ...more });
+  const moved = diffScreens(at(0), at(500));
+  check("nothing changed; the nodes are counted as moved", moved.changed.length === 0 && moved.summary.positionOnly === 2 && /Nothing changed/.test(markdown(moved, "x")));
+  const inner = diffScreens(at(0), at(500, 30));
+  check("a layer moved inside the frame is still a change", inner.changed.length === 1 && inner.changed[0]?.id === "2:1" && inner.changed[0].fields[0]?.field === "x");
+  check("an overlay pulled on its own (absolute in its parent) still reports its move", diffScreens(at(0, 10, { absolute: true }), at(500, 10, { absolute: true })).changed[0]?.id === "1:1");
+  const nested = (x: number) => screen([], { x, box: box(400, 300, 1000 + x, 0) });
+  const held = diffScreens(nested(10), nested(40));
+  check("a layer pulled on its own out of another frame: its move is said, since nothing shows what holds it", held.changed.length === 0 && held.warnings.length === 1 && /Home \(1:1\).*10, 0 → 40, 0/.test(held.warnings[0] ?? "") && moved.warnings.length === 0);
+  const lost = screenExport([{ type: "FRAME", id: "1:1", name: "Home", unreadable: "boom" }]);
+  check("…but not of one that could not be read", !diffScreens(nested(10), lost).warnings.some((w) => /itself moved/.test(w)));
+  const group = (dx: number, childX: number) => screen([{ type: "TEXT", id: "2:1", name: "T", text: "Hi", x: dx + childX, y: 5, box: box(20, 10, dx + childX, 5) }], { type: "GROUP", x: dx, box: box(400, 300, dx, 0) });
+  check("a moved group: its layers' x/y are canvas coordinates too", diffScreens(group(0, 10), group(500, 10)).changed.length === 0);
+  check("…but a layer moved inside the group is a change", diffScreens(group(0, 10), group(500, 30)).changed[0]?.id === "2:1");
+}
+
+console.log("\nscreen diff: one side pulled with --no-assets:");
+{
+  const icon: NodeInput = { type: "VECTOR", id: "2:1", name: "chevron", box: box(18, 10) };
+  const withFile = screen([{ ...icon, asset: "assets/chevron.svg", sourceTransform: { rotation: 90, flipped: true } }, { type: "VECTOR", id: "2:2", name: "blank", box: box() }, { ...icon, id: "2:3", name: "off", hidden: true, assetSkipped: "hidden" }]);
+  const without = screen([{ ...icon, assetSkipped: true, rotation: 90, flipped: true }, { type: "VECTOR", id: "2:2", name: "blank", box: box(), assetSkipped: true }, { ...icon, id: "2:3", name: "off", hidden: true, assetSkipped: true }]);
+  for (const [label, a, b] of [["the new side", withFile, without], ["the old side", without, withFile]] as const) {
+    const d = diffScreens(a, b);
+    check(`${label}: no icon is listed (${JSON.stringify(d.changed.flatMap((c) => c.fields.map((f) => f.field)))})`, d.changed.length === 0);
+    check("…and a warning says a redrawn one would not show", d.warnings.length === 1 && /--no-assets/.test(d.warnings[0] ?? "") && /1 graphic/.test(d.warnings[0] ?? "") && /chevron \(2:1\)/.test(d.warnings[0] ?? ""));
+  }
+  const empty = (more: Partial<NodeInput>) => screen([{ type: "FRAME", id: "2:1", name: "Icon", box: box(0, 0), ...more }]);
+  check("an icon frame with no area is unchanged, and has no graphic to name", (() => { const d = diffScreens(empty({}), empty({ assetSkipped: true })); return !d.changed.length && !d.warnings.length; })());
+  const both = diffScreens(without, without);
+  check("both sides without assets: nothing to say", !both.changed.length && !both.warnings.length);
+  const turned = screen([{ ...icon, assetSkipped: true, rotation: 180, flipped: true }]);
+  check("a rotation changed meanwhile is still reported", diffScreens(screen([{ ...icon, asset: "assets/chevron.svg", sourceTransform: { rotation: 90, flipped: true } }]), turned).changed[0]?.fields.map((f) => f.field).join() === "rotation");
+  check("a layer that is no graphic any more still loses its asset", diffScreens(withFile, screen([{ type: "FRAME", id: "2:1", name: "chevron", box: box(18, 10) }])).changed.some((c) => c.id === "2:1" && c.fields.some((f) => f.field === "asset")));
+  check("a layer that became a graphic is still a change", diffScreens(screen([{ type: "FRAME", id: "2:1", name: "chevron", box: box(18, 10) }]), screen([{ type: "FRAME", id: "2:1", name: "chevron", box: box(18, 10), assetSkipped: true }])).changed[0]?.fields[0]?.field === "assetSkipped");
+}
+
+report();
