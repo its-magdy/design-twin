@@ -36,9 +36,8 @@ const libraryStyles = new Set<string>();
 // `seq`: that of its last record, to tell an event that came during a check.
 interface StyleState { exists: boolean; seq: number; styleType?: string }
 const styleStates = new Map<string, StyleState>();
-// The checks, numbered as they start: one that ends after a later one did has the older lists.
-let checksStarted = 0;
-let newestCheckDone = 0;
+// The check running, if any: the next one starts after it, so none ever acts on lists older than another's.
+let checking: Promise<void> = Promise.resolve();
 
 /** `read()`, or undefined when it throws (a removed node) or is not a string. */
 function str(read: () => unknown): string | undefined {
@@ -190,13 +189,15 @@ function onStyleChanges(event: unknown): void {
     const at = new Date().toISOString();
     for (const c of list) {
       if (!isRecord(c)) continue;
-      const type = typeOf(STYLE_TYPES, c.type);
+      let type = typeOf(STYLE_TYPES, c.type);
       if (type === undefined || typeof c.id !== "string") continue;
       // The event id's suffix changes on every event for the same style; the part through the comma (the style's own id) stays.
       const id = stableStyleId(c.id);
       const style = c.style;
       if (isLibraryStyle(id, type, style, c.origin)) { styleStates.delete(id); continue; }
       const state = styleStates.get(id);
+      // An edit of a style the records say is gone: Redo brought it back with no event, so this is its create.
+      if (type === "change" && state && !state.exists && isRecord(style)) type = "create";
       const rec: ChangeRecord = { seq: 0, at, kind: "style", type, id };
       if (isRecord(style) && type !== "delete") {
         const name = str(() => style.name);
@@ -255,12 +256,9 @@ async function localStyles(): Promise<{ found: Map<string, BaseStyle>; surelyGon
  *  event for the same thing that comes after all is recorded as well: a second delete says nothing untrue. */
 async function checkStyles(): Promise<void> {
   if (!styleStates.size) return;
-  const check = ++checksStarted;
   const before = new Map<string, number>();
   styleStates.forEach((s, id) => before.set(id, s.seq));
   const { found, surelyGone } = await localStyles();
-  if (check < newestCheckDone) return;
-  newestCheckDone = check;
   const at = new Date().toISOString();
   before.forEach((seen, id) => {
     const state = styleStates.get(id);
@@ -331,7 +329,8 @@ export function touchedSince(since: number, from: number, ids: ReadonlySet<strin
  *  The styles are checked against the file first (checkStyles); a check that fails leaves the records as they are. */
 export async function getChanges(since: number | undefined): Promise<ChangesReply> {
   const newest = seq; // before the check adds any: no cursor past it was ever handed out
-  try { await checkStyles(); } catch (e) { console.error("[export] change feed: could not check the styles:", e); }
+  checking = checking.then(checkStyles).catch((e) => { console.error("[export] change feed: could not check the styles:", e); });
+  await checking;
   const from = since === undefined || since === 0 ? base : since;
   const first = ring[0];
   const pages: ChangesReply["watching"]["pages"] = [];

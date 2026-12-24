@@ -384,6 +384,7 @@ export const cases: Case[] = [{
     const held = new Promise<void>((r) => { release = r; });
     w.figma.getLocalPaintStylesAsync = async () => { await held; return []; };
     const asking = changes(w);
+    await new Promise<void>((r) => { setTimeout(r, 0); }); // the check is now waiting for the list
     w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "aa", 3, st, ["paint"])]);
     release();
     const r = await asking;
@@ -391,7 +392,7 @@ export const cases: Case[] = [{
       styles(r).created.map((x) => x.id).join() === "S:aa," && r.changes.filter((x) => x.seq > back.cursor).map((x) => x.type).join() === "change" && r.cursor === back.cursor + 1);
   },
 }, {
-  name: "a call that read the lists before a newer one did never undoes what the newer one saw",
+  name: "calls at once check one after another: the last look at the file wins, and a failed one hides nothing",
   async run() {
     const { w, st, on, off } = styleFile();
     on(st);
@@ -403,12 +404,37 @@ export const cases: Case[] = [{
     const held = new Promise<void>((r) => { release = r; });
     w.figma.getLocalPaintStylesAsync = async () => { await held; return []; };
     const older = changes(w); // sees it undone
+    await new Promise<void>((r) => { setTimeout(r, 0); });
     w.figma.getLocalPaintStylesAsync = real;
     on(st); // Redo, no event
-    const newer = await changes(w);
+    const newer = changes(w);
     release();
-    const r = await older;
-    ok("still created in both, and nothing added", styles(newer).created.length === 1 && styles(r).created.length === 1 && r.cursor === newer.cursor);
+    await older;
+    ok("undone, then redone while the first call reads: created for the second", styles(await newer).created.length === 1 && styles(await changes(w)).created.length === 1);
+    off(st);
+    let release2 = (): void => {};
+    const held2 = new Promise<void>((r) => { release2 = r; });
+    w.figma.getLocalPaintStylesAsync = async () => { await held2; return []; };
+    const good = changes(w);
+    await new Promise<void>((r) => { setTimeout(r, 0); });
+    w.figma.getLocalPaintStylesAsync = async () => { throw new Error("no styles now"); };
+    const failed = changes(w);
+    release2();
+    await good;
+    ok("a second call whose read fails does not discard the first one's: gone in both", styles(await good).created.length === 0 && styles(await failed).created.length === 0);
+  },
+}, {
+  name: "a style redone with no event and then edited: a cursor from while it was gone gets a create, not an edit",
+  async run() {
+    const { w, st, on, off } = styleFile();
+    on(st);
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 1, st)]);
+    off(st);
+    const gone = await changes(w);
+    on(st);
+    w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "aa", 2, st, ["paint"])]);
+    const r = await changes(w, { since: gone.cursor });
+    ok("one create, with its name", r.changes.map((x) => x.type + " " + x.name + " " + x.properties).join() === "create Brand/New undefined" && styles(r).created.length === 1);
   },
 }, {
   name: "two calls at once add one delete, and a file whose styles nobody touched is not asked for them",

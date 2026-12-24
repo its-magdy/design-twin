@@ -20500,8 +20500,7 @@
   var watched = [];
   var libraryStyles = /* @__PURE__ */ new Set();
   var styleStates = /* @__PURE__ */ new Map();
-  var checksStarted = 0;
-  var newestCheckDone = 0;
+  var checking = Promise.resolve();
   function str3(read) {
     try {
       const v = read();
@@ -20639,7 +20638,7 @@
       const at3 = (/* @__PURE__ */ new Date()).toISOString();
       for (const c of list) {
         if (!isRecord(c)) continue;
-        const type = typeOf(STYLE_TYPES, c.type);
+        let type = typeOf(STYLE_TYPES, c.type);
         if (type === void 0 || typeof c.id !== "string") continue;
         const id = stableStyleId(c.id);
         const style = c.style;
@@ -20648,6 +20647,7 @@
           continue;
         }
         const state = styleStates.get(id);
+        if (type === "change" && state && !state.exists && isRecord(style)) type = "create";
         const rec = { seq: 0, at: at3, kind: "style", type, id };
         if (isRecord(style) && type !== "delete") {
           const name = str3(() => style.name);
@@ -20695,12 +20695,9 @@
   }
   async function checkStyles() {
     if (!styleStates.size) return;
-    const check = ++checksStarted;
     const before = /* @__PURE__ */ new Map();
     styleStates.forEach((s, id) => before.set(id, s.seq));
     const { found, surelyGone } = await localStyles();
-    if (check < newestCheckDone) return;
-    newestCheckDone = check;
     const at3 = (/* @__PURE__ */ new Date()).toISOString();
     before.forEach((seen, id) => {
       const state = styleStates.get(id);
@@ -20771,11 +20768,10 @@
   }
   async function getChanges(since) {
     const newest = seq2;
-    try {
-      await checkStyles();
-    } catch (e) {
+    checking = checking.then(checkStyles).catch((e) => {
       console.error("[export] change feed: could not check the styles:", e);
-    }
+    });
+    await checking;
     const from = since === void 0 || since === 0 ? base : since;
     const first2 = ring[0];
     const pages = [];
