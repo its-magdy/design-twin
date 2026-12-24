@@ -366,16 +366,17 @@ export const cases: Case[] = [{
     };
     // B out of A, then A into B: both go back at once.
     {
-      const first = S({ name: "A", children: [{ name: "B", children: [T] }] });
+      const first = S({ name: "A", children: [{ name: "B", children: [{ name: "C", children: [T] }] }] });
       const w = await world(first);
       named(w, "T").characters = "Total due";
-      into(named(w, "B"), named(w, "S"));
+      into(named(w, "C"), named(w, "S"));
+      into(named(w, "B"), named(w, "C"));
       into(named(w, "A"), named(w, "B"));
-      await fails(w, "two frames moved into each other, a layer in them edited", first, /'A' .* is in 'B' .* now, not in 'S'.*'B' .* is in 'S' .* now, not in 'A'/s);
+      await fails(w, "three nested frames turned round, a layer in them edited", first, /'A' .* is in 'B' .* now, not in 'S'.*'B' .* is in 'C' .* now, not in 'A'.*'C' .* is in 'S' .* now, not in 'B'/s);
       const moves = [...String((await send(w, [first])).error).matchAll(/nodeId: "([^"]+)", parentId: "([^"]+)"/g)].map((m): WriteOp => ({ op: "move", nodeId: String(m[1]), parentId: String(m[2]) }));
       for (const m of moves) { const r = await send(w, [m]); if (!r.ok) ok(`[KEEP-RESEND] …its moves run in the order it lists them (${String(r.error)})`, false); }
       const r = await send(w, [first]);
-      ok(`[KEEP-RESEND] …the moves it names, in their order, then the spec: the edit is there (${moves.length}; ${String(r.error)})`, moves.length === 2 && r.ok && named(w, "T").characters === "Total due" && named(w, "T").parent === named(w, "B"));
+      ok(`[KEEP-RESEND] …the moves it names, in their order, then the spec: the edit is there (${moves.length}; ${String(r.error)})`, moves.length === 3 && r.ok && named(w, "T").characters === "Total due" && named(w, "C").parent === named(w, "B") && named(w, "B").parent === named(w, "A"));
     }
     // Moved by an op of the batch that re-sends the design: the frame on record is still the design's.
     {
@@ -404,6 +405,7 @@ export const cases: Case[] = [{
       ["its frame is built again, its words changed", { name: "C" }, [{ name: "A", children: [{ ...T, text: "Sum" }] }, B, { name: "C" }], true],
       ["a layer that is now a frame holds it", { name: "C", text: "x", handle: "c" }, [B, { name: "C", handle: "c", children: [T] }], true],
       ["dropped, with another of its name new in a frame that stays", { name: "C" }, [B, { name: "C", children: [{ text: "Unrelated words", name: "T" }] }], false],
+      ["dropped, with another of its name in a frame that takes a text's place", { name: "C", text: "x", handle: "c" }, [B, { name: "C", handle: "c", children: [{ text: "Unrelated words", name: "T" }] }], false],
     ] as Array<[string, Spec, Spec[], boolean]>) {
       const w = await world(S({ name: "A", children: [T] }, B, home));
       const n = named(w, "T");

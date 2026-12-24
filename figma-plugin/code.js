@@ -16662,7 +16662,7 @@
       const same3 = wholes.filter((w) => w === whole3).length === 1 ? only(news, (x) => x.whole === whole3) : null;
       if (same3 || n.home !== "gone" || n.spec.name === void 0 || !only(olds, (o) => o.spec.name === n.spec.name)) return same3;
       const named3 = only(news, (x) => x.s.name === n.spec.name && nodeKind(x.s) === nodeKind(n.spec));
-      return named3 && plan.builds.some((b) => within4(named3.path, b)) ? named3 : null;
+      return named3 && plan.builds.some((b) => b.replaces === null && within4(named3.path, b)) ? named3 : null;
     };
     for (const b of plan.builds) if (b.replaces !== null) keptAs.set(b.replaces, b.spec);
     for (const n of lone) {
@@ -16773,12 +16773,8 @@
     for (const k of plan.kept) stays.add(k.ref.id);
     const lost = [], said2 = [];
     const where = (s) => s.path + ": " + label7(s.ref) + " is in " + (s.ref.parent ? label7(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label7(s.home) + " " : "") + "where the spec has it";
-    const waits = (s) => {
-      for (let p = s.home; p; p = p.parent) if (p === s.ref) return true;
-      return false;
-    };
-    const found = straysOf(old, spec, plan);
-    for (const s of [...found.filter((x) => !waits(x)), ...found.filter(waits)]) {
+    const depth = (s) => s.path.split(".children[").length;
+    for (const s of straysOf(old, spec, plan).sort((a, b) => depth(a) - depth(b))) {
       if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
       if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home ? 'in a write of its own, move it back (`{op: "move", nodeId: "' + s.ref.id + '", parentId: "' + s.home.id + '"}`), or delete it if the change may go, then send the spec again' : "the frame it was in is gone, so send the spec with this layer where it is now, or in a write of its own delete it if the change may go, then send the spec again"));
       else said2.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");

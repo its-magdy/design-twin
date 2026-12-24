@@ -114,7 +114,7 @@ export function straysOf<T>(old: OldNode<T>, spec: TreeNodeSpec, plan: Plan<T>):
     // built again as its own has to be (one of that name new in a frame that stays is another layer).
     if (same || n.home !== "gone" || n.spec.name === undefined || !only(olds, (o) => o.spec.name === n.spec.name)) return same;
     const named = only(news, (x) => x.s.name === n.spec.name && nodeKind(x.s) === nodeKind(n.spec));
-    return named && plan.builds.some((b) => within(named.path, b)) ? named : null;
+    return named && plan.builds.some((b) => b.replaces === null && within(named.path, b)) ? named : null;
   };
   for (const b of plan.builds) if (b.replaces !== null) keptAs.set(b.replaces, b.spec);
   for (const n of lone) {
