@@ -99,7 +99,15 @@ const BUILDS: Record<string, Build> = {
   // a timer bar whose end turns the panel over: 5 s, so the first panel is what a visitor (and the design) sees
   timer: { css: "@keyframes bar{from{width:0}to{width:100px}}.bar{height:2px;animation:bar 5s linear forwards}", extra: "<div class=bar></div><script>document.querySelector('.bar').addEventListener('animationend',()=>{document.querySelector('.panel').style.background='red'})</script>" },
   layered: { veiled: "linear-gradient(#00000080,#00000080),#fff" },
+  // the table's own border on its outer edge, where the last cells have the line
+  onTable: { cells: `.cells{border-bottom:${LINE}}.cells tr:first-child{border-bottom:${LINE}}` },
+  shadow: { panel: "background:none", extra: `<script>document.querySelector('.panel').outerHTML='<x-n></x-n>';const n=document.querySelector('x-n'),r=n.attachShadow({mode:'open'});r.innerHTML='<style>${FADE}:host{display:block;width:300px;height:40px;background:#def;animation:in 60s 1s both}</style><slot></slot>';n.dataset.dtNode='70:3';n.innerHTML='<p data-dt-node="70:4">Ferry at noon</p>'</script>` },
+  longEntrance: { css: FADE, panel: "opacity:0;animation:in 3s", extra: "<script>document.querySelector('.panel').addEventListener('animationend',(e)=>{e.target.style.opacity=1})</script>" },
   // ---- wrong pages
+  tableThick: { cells: `${ON_ROWS}.cells{border-bottom:8px solid #445566}` },
+  tableHidden: { cells: `${ON_ROWS}.cells{border-bottom-style:hidden}` },
+  bareVeil: { veiled: "#fff" },
+  gap: { rows: `${ON_CELLS}`, extra: "<script>const a=document.querySelector('[data-dt-node=\"70:12\"]');a.rowSpan=2;document.querySelector('[data-dt-node=\"70:15\"]').remove()</script>" },
   noLines: { rows: "", cells: "" },
   rowOnly: { rows: `.rows{border-collapse:separate}.rows tr:first-child{border-bottom:${LINE}}` }, // a separate table draws no row border
   undesigned: { cells: `${ON_ROWS}.cells tr:first-child{border-top:2px solid #445566}` },
@@ -123,21 +131,21 @@ const pier = write("Pier", "71:1", [frame("71:1", "Pier", 600, 500, { box: { w: 
   ...["71:3", "71:4", "71:5", "71:6"].map((id) => frame(id, `Choice ${id}`, 80, 30, { fills: [solid("#ddeeff")], ...click() })),
 ] })]);
 write("Berth Form", "71:60", [frame("71:60", "Berth Form", 300, 200, { box: { w: 300, h: 200, x: 900, y: 0 }, fills: [solid("#ffffff")], overlay: { position: "center", closeOnClickOutside: true, background: "#00000066" } })]);
-interface Pier { arrows?: boolean; radioName?: string; ring?: string; focusAfter?: number; tip?: boolean; tipEats?: boolean; popup?: boolean; escape?: boolean }
+interface Pier { arrows?: boolean; radioName?: string; ring?: string; focusAfter?: number; tip?: boolean; tipEats?: boolean; popup?: boolean; escape?: boolean; menu?: boolean; otherForm?: boolean }
 const pierPage = (b: Pier): string => `<!doctype html><meta charset="utf-8"><title>Pier</title><style>body{margin:0}button,label{display:inline-block;width:80px;height:30px;background:#def;border:0;padding:0}
 :focus-visible{outline:2px solid #06c}.field input:focus-visible{outline:none}.field{display:inline-block;padding:20px;border:1px solid #888}${b.ring ?? ".field:focus-within{box-shadow:0 0 0 3px #06c}"}
 [role=dialog]{position:fixed;left:150px;top:150px;width:300px;height:200px;background:#fff}[hidden]{display:none!important}.pop{position:absolute;top:100px;left:0;width:90px;height:40px;background:#eee}</style>
 <main data-dt-node="71:1" style="width:600px;height:500px;background:#fff">
 <button data-dt-node="71:2" id="open">Open</button>
 <div role="tablist" aria-label="Tides"><button role="tab" data-dt-node="71:3" aria-selected="true">High</button><button role="tab" data-dt-node="71:4" aria-selected="false" tabindex="-1">Low</button></div>
-<form><label data-dt-node="71:5"><input type="radio" name="side" checked>Port</label><label data-dt-node="71:6"><input type="radio" name="${b.radioName ?? "side"}" ${b.radioName === undefined ? "" : 'tabindex="-1"'}>Starboard</label></form>
-<div class="field"><input aria-label="Ship"><button type="button" aria-label="Clear" style="width:20px"></button></div>
+<form><label data-dt-node="71:5"><input type="radio" name="side" checked>Port</label><label data-dt-node="71:6"><input type="radio" name="${b.radioName ?? "side"}" ${b.radioName === undefined && !b.otherForm ? "" : 'tabindex="-1"'} ${b.otherForm ? 'form="aft"' : ""}>Starboard</label></form><form id="aft"></form>
+<div class="field"><div class="inner" style="padding:15px"><input aria-label="Ship"><button type="button" aria-label="Clear" style="width:20px"></button></div></div>
 <div id="scrim" hidden style="position:fixed;inset:0;background:#0006"></div>
 <div id="dlg" role="dialog" aria-modal="true" aria-label="Berth" data-dt-node="71:60" hidden><button id="close">Close</button>
-<button id="more" aria-expanded="false" aria-controls="region" style="width:60px">More</button><div id="region" hidden ${b.popup ? 'class="pop"' : ""}>Depth <span style="position:absolute">4 m</span></div></div>
+<button id="more" aria-expanded="false" aria-controls="region" style="width:60px">More</button><div id="region" hidden ${b.popup ? 'class="pop"' : ""}>Depth <span style="position:absolute">4 m</span></div>${b.menu ? '<button id="opts" aria-expanded="false" style="width:60px">Options</button><div id="list" class="pop" hidden>Deck</div>' : ""}</div>
 <div id="tip" role="tooltip" hidden style="position:fixed;top:0;left:0">Close it</div></main>
 <script>const $=(s)=>document.querySelector(s),dlg=$('#dlg'),tip=$('#tip'),show=(on)=>{dlg.hidden=$('#scrim').hidden=!on;tip.hidden=!on||${b.tip !== true};$('#more').setAttribute('aria-expanded','false');$('#region').hidden=true;if(on)setTimeout(()=>$('#close').focus(),${b.focusAfter ?? 0});else $('#open').focus()};
-$('#open').onclick=()=>show(true);$('#close').onclick=$('#scrim').onclick=()=>show(false);
+$('#opts')?.addEventListener('click',(e)=>{e.target.setAttribute('aria-expanded','true');$('#list').hidden=false});$('#open').onclick=()=>show(true);$('#close').onclick=$('#scrim').onclick=()=>show(false);
 $('#more').onclick=(e)=>{const on=e.target.getAttribute('aria-expanded')!=='true';e.target.setAttribute('aria-expanded',on);$('#region').hidden=!on};
 addEventListener('keydown',(e)=>{if(dlg.hidden)return;if(e.key==='Escape'){if(!tip.hidden){tip.hidden=true;return}${b.escape === false ? "return;" : ""}show(false)}
 if(e.key==='Tab'){const f=[...dlg.querySelectorAll('button')],i=f.indexOf(document.activeElement);e.preventDefault();f[(i+(e.shiftKey?-1:1)+f.length)%f.length].focus()}});
@@ -145,6 +153,8 @@ ${b.arrows === false ? "" : "$('[role=tablist]').addEventListener('keydown',(e)=
 const PIERS: Record<string, Pier> = {
   pierRight: { focusAfter: 150, tip: true },
   pierWrong: { arrows: false, radioName: "other", ring: "", focusAfter: 60_000, tip: true, escape: false, popup: true },
+  // the inner wrapper changes a colour nothing draws, the outer one has the ring; an accordion, then a popup that says nothing
+  pierLater: { menu: true, otherForm: true, ring: ".inner:focus-within{outline-color:red}.field:focus-within{box-shadow:0 0 0 3px #06c}" },
   // a menu over the dialog whose Escape closes the dialog with it
   pierPopup: { popup: true, ring: ".field:focus-within{outline-color:red}" },
 };
@@ -208,6 +218,11 @@ check("…an entrance with `forwards` or `both`, delayed, from a class added on 
 check("…an animation that never rests (endless, scroll-driven) or leaves later: the element's own style", ["endless", "leaves", "scrolled"].every(clean));
 check("…a 5 s timer bar does not turn the page over at once", clean("timer"));
 check("…a see-through fill on another, built as a layer of its own", clean("layered"));
+check("…a line the table's own border draws; an entrance in a shadow root; a 3 s entrance whose animationend shows the layer", ["onTable", "shadow", "longEntrance"].every(clean));
+const lastCells = (v: string, px: number): boolean => ["70:25", "70:26"].every((id) => of(v).deltas.some((d) => d.nodeId === id && d.field === "border-width (bottom)" && d.actual === px));
+check("a table border that is wider than the last cells' line, or hides it: a delta on them", lastCells("tableThick", 8) && lastCells("tableHidden", 0));
+check("a fill list built without its see-through layer: a delta", only("bareVeil", ["6 background"]));
+check("a cell that spans the row's line leaves a gap in it: a delta on the row", of("gap").deltas.some((d) => d.nodeId === "70:11" && d.field === "border-width (bottom)" && d.actual === 0));
 check("a table with no lines: a delta on the row and on every cell that has one", only("noLines", ["11 border-width (bottom)", "22 border-width (bottom)", "23 border-width (bottom)", "25 border-width (bottom)", "26 border-width (bottom)"]));
 check("a row border in a table with separate borders draws nothing: a delta on the row", only("rowOnly", ["11 border-width (bottom)"]));
 check("a row border the design does not have: a delta on its cells, the row tagged or not", ["undesigned", "undesignedUntagged"].every((v) => only(v, ["22 border-width (top)", "23 border-width (top)"])));
@@ -224,6 +239,9 @@ const is = (v: string, id: string, status: string, node?: string): boolean => be
 check("the second tab (by the page's arrow keys) and the second radio (by the browser's) are reached", is("pierRight", "keyboard.reachable", "pass") && !of("pierRight").behaviour.some((c) => c.id === "keyboard.reachable" && c.status === "fail"));
 check("…a tab no arrow key reaches, a radio of another group out of the Tab order: not reached", is("pierWrong", "keyboard.reachable", "fail", "71:4") && is("pierWrong", "keyboard.reachable", "fail", "71:6"));
 check("a focus ring on the field's wrapper is seen", is("pierRight", "keyboard.focus-visible", "pass") && !of("pierRight").behaviour.some((c) => c.id === "keyboard.focus-visible" && c.status === "fail"));
+check("…also where the wrapper inside it changes only a colour nothing draws", is("pierLater", "keyboard.focus-visible", "pass"));
+check("…a radio of the same name in another form, out of the Tab order: not reached", is("pierLater", "keyboard.reachable", "fail", "71:6"));
+check("a popup after an accordion in the same dialog is tried too: one that closes the dialog with it fails", is("pierLater", "dialog.nested-escape", "fail"));
 check("…no ring, or a wrapper style that draws nothing: no indicator", is("pierWrong", "keyboard.focus-visible", "fail") && is("pierPopup", "keyboard.focus-visible", "fail"));
 check("a dialog that moves focus after 150 ms passes; one that never does fails", is("pierRight", "dialog.focus-on-open", "pass") && is("pierWrong", "dialog.focus-on-open", "fail"));
 check("a tooltip that takes the first Escape: the second closes the dialog; one that ignores Escape fails", is("pierRight", "dialog.escape-closes", "pass") && is("pierWrong", "dialog.escape-closes", "fail"));

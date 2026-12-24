@@ -47,6 +47,7 @@ export interface PageShadowRoot {
   querySelectorAll(selector: string): PageList<PageElement>;
   /** the probe's hiding sheet is adopted into each open shadow root inside the container */
   adoptedStyleSheets: PageSheet[];
+  getAnimations?(): PageAnimation[];
 }
 export interface PageCheckVisibility { visibilityProperty?: boolean; checkVisibilityCSS?: boolean; opacityProperty?: boolean; checkOpacity?: boolean; contentVisibilityAuto?: boolean }
 export interface PageScrollIntoView { block?: string; inline?: string; behavior?: string }
@@ -204,6 +205,8 @@ export interface BehState {
   roving?: { from: PageElement; to: PageElement };
   /** the tooltips on screen before an Escape (tipsMark) */
   tips?: PageElement[];
+  /** the dialog's expandable controls, in the order they are tried (expanderFind) */
+  expanders?: PageElement[];
   /** everything on screen before the expander was clicked (expanderFind) */
   shownBefore?: WeakSet<PageElement>;
 }
@@ -212,14 +215,16 @@ export interface PageVisibleOpts { sized?: boolean; opacity?: boolean }
 /** a CSS animation as the page runtime handles it (`animationName`: only a CSSAnimation has one) */
 export interface PageAnimation {
   animationName?: string; playState: string; timeline: object | null;
-  effect: { target: PageElement | null; pseudoElement: string | null; getComputedTiming(): { delay?: unknown; endTime?: unknown } } | null;
+  effect: { target: PageElement | null; pseudoElement: string | null; getComputedTiming(): { delay?: unknown; endTime?: unknown }; getKeyframes(): Array<{ opacity?: string }> } | null;
   cancel(): void; finish(): void;
 }
 /** The probe's page-side runtime (page-runtime.ts), installed as window.__dt in every probe document: the one thing a
  *  page-side function may reference outside its own body. */
 export interface PageRuntime {
-  /** bring every CSS animation to rest: at its end, or gone when it has none */
-  calm(): void;
+  /** bring every CSS animation to rest: at its end, or gone when it has none. `deep` looks for open shadow roots first */
+  calm(deep?: boolean): void;
+  /** does the CSS animation `name` that ran on `el` bring it in from transparent (an entrance, not a timer)? */
+  entrance(el: PageElement, name: string): boolean;
   /** an element's parent in the flat tree (its slot, its parent element, or its shadow root's host) */
   parent(n: PageElement): PageElement | null;
   /** its nth-child path from <html>, through open shadow roots */

@@ -431,6 +431,7 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
   if (typeof tt === "string" && tt !== "") styles.textTransform = tt;
   const edges = raw.styles.sharedEdges;
   if (isSharedEdges(edges)) styles.sharedEdges = edges;
+  if (typeof raw.styles.layersOver === "boolean") styles.layersOver = raw.styles.layersOver;
   return {
     nodeId: spec.nodeId,
     matchedBy: match.matchedBy,
@@ -456,7 +457,7 @@ export function isPaintedBy(x: unknown): x is PaintedBy {
 export function isSharedEdges(x: unknown): x is SharedEdges {
   return Array.isArray(x) && x.length === 4 && x.every((side: unknown) => Array.isArray(side) && side.every((n: unknown) =>
     typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || (typeof n.line === "number" && n.line >= 0)) && (!("outer" in n) || n.outer === true)
-    && (!("row" in n) || n.row === true) && (!("withTable" in n) || (typeof n.withTable === "number" && n.withTable >= 0))
+    && (!("row" in n) || n.row === true)
     && (!("by" in n) || (Array.isArray(n.by) && n.by.every((b: unknown) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3))))));
 }
 /** A neighbour found through another id (an alias, a drifted prefix) is named by the expectation's own: sharedEdges reads the

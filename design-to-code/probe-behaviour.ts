@@ -502,7 +502,7 @@ function subjectRead(arg: { id: string }): SubjectRead {
     const name = radio ? radio.getAttribute("name") ?? "" : "";
     const item = f ?? ctrl ?? el, role = (item.getAttribute("role") || "").toLowerCase();
     const box = role === "tab" ? item.closest("[role=tablist i]") : role === "radio" ? item.closest("[role=radiogroup i]") : null;
-    if (radio && name !== "" && stops.some((s) => s.matches(RADIO) && s.getAttribute("name") === name && s.closest("form") === radio.closest("form"))) group = "native";
+    if (radio && name !== "" && stops.some((s) => s.matches(RADIO) && s.getAttribute("name") === name && s.form === radio.form && s.getRootNode?.() === radio.getRootNode?.())) group = "native";
     else if (box && !inner) {
       const at = stops.find((s) => box.contains(s) && (s.getAttribute("role") || "").toLowerCase() === role);
       if (at) { group = "arrows"; st.roving = { from: at, to: item }; }
@@ -898,17 +898,23 @@ function expanderPopup(_arg: null): boolean {
   }
   return false;
 }
-/** dialog.nested-escape: the first visible [aria-expanded="false"] inside the dialog (remembered; one that says it opens a
- *  popup before any other), else whether the dialog
+/** dialog.nested-escape: the first visible [aria-expanded="false"] inside the dialog (remembered; those that say they open a
+ *  popup before any other, the `n`th of them), else whether the dialog
  *  holds only a native picker (select / date-like input). SELF-CONTAINED. */
-function expanderFind(_arg: null): { path: string | null; nativePicker: boolean; desc: string } {
+function expanderFind(arg: { n: number }): { path: string | null; nativePicker: boolean; desc: string } {
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   if (!st || !d) return { path: null, nativePicker: false, desc: "" };
   const dt = window.__dt;
   const ok = (el: PageElement): boolean => dt.visible(el, { opacity: true }) && !el.matches(":disabled");
-  const all = Array.from(d.querySelectorAll("[aria-expanded=\"false\" i]")).filter(ok);
-  const x = all.find((e) => e.matches("[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=\"\"])")) ?? all[0];
+  if (arg.n === 0) {
+    const POPUP = "[role=menu i], [role=listbox i], [role=tree i], [role=grid i], [role=dialog i], [popover]";
+    const says = (e: PageElement): boolean => e.matches("[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=\"\"])")
+      || (e.getAttribute("aria-controls") || "").split(/\s+/).some((id) => id !== "" && document.getElementById(id)?.matches(POPUP) === true);
+    const all = Array.from(d.querySelectorAll("[aria-expanded=\"false\" i]")).filter(ok);
+    st.expanders = [...all.filter(says), ...all.filter((e) => !says(e))];
+  }
+  const x = (st.expanders ?? []).slice(arg.n).find((e) => e.isConnected && ok(e));
   st.expander = x ?? null;
   st.shownBefore = new WeakSet(x ? Array.from(document.body?.querySelectorAll("*") ?? []).filter((e) => dt.visible(e, { sized: true, opacity: true })) : []);
   if (x) return { path: dt.path(x), nativePicker: false, desc: dt.describe(x, ["role"], true) };
@@ -1616,7 +1622,7 @@ function a11yUnit(ctx: UnitCtx): Unit {
         let same = focusedPng.equals(blurredPng);
         // nothing changed on it: does a box around it change with its focus — and is that change on screen?
         const looks = same ? await page.evaluate(wrapperLooks, { i }) : [];
-        const wrap = looks.find((w, k) => looksFocused[k] !== undefined && looksFocused[k].look !== w.look), wide = wrap ? around(wrap) : null;
+        const wrap = looks.findLast((w, k) => looksFocused[k] !== undefined && looksFocused[k].look !== w.look), wide = wrap ? around(wrap) : null;
         if (wide) {
           const before = await shot(wide);
           u.act();
@@ -2002,7 +2008,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       const o2 = await open();
       if (!o2.opened) throw new BatteryStop(`the dialog did not open again (${o2.why ?? "nothing opened within 2 s"})`);
       await page.evaluate(markDialog, { path: o2.opened.selector });
-      const x = await page.evaluate(expanderFind, null);
+      let x = await page.evaluate(expanderFind, { n: 0 });
       let stillOpen = true;
       if (x.path === null) {
         add(x.nativePicker ? { id: "dialog.nested-escape", status: "not-run", synthetic: true, detail: "not-run: native picker: synthetic (headless), not a real-browser observation — the dialog holds only a native <select>/date control, whose popup headless Chromium does not open" }
@@ -2013,11 +2019,28 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
         else {
           u.act();
           await loc.click({ timeout: 2000 });
-          let expanded = false;
-          const t = Date.now();
-          while (Date.now() - t < 1000) { if ((await page.evaluate(expanderState, null)) === "true") { expanded = true; break; } await sleep(100); }
+          const opens = async (): Promise<boolean> => {
+            const t = Date.now();
+            while (Date.now() - t < 1000) { if ((await page.evaluate(expanderState, null)) === "true") return true; await sleep(100); }
+            return false;
+          };
+          const expanded = await opens();
+          // a region in the flow: does the dialog hold a popup after it? (the first few controls)
+          let popup = expanded && (await raf2(page).then(() => page.evaluate(expanderPopup, null)));
+          for (let n = 1; expanded && !popup && n < 5; n++) {
+            const next = await page.evaluate(expanderFind, { n });
+            if (next.path === null) break;
+            const at = byPath(page, next.path).first();
+            if ((await at.evaluate(submitGuard)) !== null) continue;
+            u.guard();
+            u.act();
+            await at.click({ timeout: 2000 });
+            if (!(await opens())) continue;
+            popup = await raf2(page).then(() => page.evaluate(expanderPopup, null));
+            if (popup) x = next;
+          }
           if (!expanded) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} never reported aria-expanded="true" within 1 s of a click` });
-          else if (!(await raf2(page).then(() => page.evaluate(expanderPopup, null)))) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} opens a region inside the dialog (an accordion), not a popup over it — Escape is the dialog's there` });
+          else if (!popup) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} opens a region inside the dialog (an accordion), not a popup over it — Escape is the dialog's there` });
           else {
             const escape = async (): Promise<{ dlgOpen: boolean; ctl: string | null }> => {
               await page.evaluate(tipsMark, null);

@@ -846,8 +846,9 @@ export interface PaintedBy { backgroundColor: string; via: "ancestor" | "child";
 export type SharedEdges = Array<Array<SharedEdge>>;
 /** `by`: the rows and row groups (for a row, its own cells) whose design may state this same line, each with the side of it that
  *  lies here; `dt` null = untagged, and it draws the line. `row`: a row or a group draws it (always set on a row's own edges).
- *  `withTable`: the line when the table's own outer border is counted too, when that changes it. */
-export interface SharedEdge { dt: string | null; line: number | null; outer?: true; by?: Array<{ dt: string | null; side: number }>; row?: true; withTable?: number }
+ *  `table` on a party: it is the table itself, on its outer edge. */
+export interface SharedEdge { dt: string | null; line: number | null; outer?: true; by?: SharedParty[]; row?: true }
+export interface SharedParty { dt: string | null; side: number; table?: true }
 /** `id` when the source could be identified, else `why` it could not. */
 export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string; id?: string; why?: string;
   /** a CSS rotation or flip on it or above it: the picture on screen is not the file's as drawn */
@@ -876,6 +877,9 @@ export interface MeasuredStyles {
   borderWidths?: Array<number | null> | null;
   /** optional: only on a <td>/<th>/<tr> whose design states its sides one by one */
   sharedEdges?: SharedEdges;
+  /** only where the design stacks solid fills: does the element draw anything over its own background (a background image, an
+   *  inset shadow, generated content, a child laid over it)? */
+  layersOver?: boolean;
   borderRadius?: number | number[] | string | null;
   padding?: Array<number | null> | null;
   gap?: number | Array<number | null> | null;

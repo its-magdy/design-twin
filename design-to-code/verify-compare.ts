@@ -21,7 +21,7 @@ import { isJsonObject } from "./types.ts";
 import { CANONICAL_MATCHED_BY, idSuffix, isSharedEdges, normText } from "./probe-match.ts";
 import type { MatchedBy } from "./probe-match.ts";
 import type {
-  ArtifactCheck, BehaviourCheck, BehaviourStatus, BuildIdentity, ProbeIdentity, BehaviourSummary, CodeInputs, DeltaSeverity, InteractionEvidence, JsonValue, MeasuredComponent,
+  SharedParty, ArtifactCheck, BehaviourCheck, BehaviourStatus, BuildIdentity, ProbeIdentity, BehaviourSummary, CodeInputs, DeltaSeverity, InteractionEvidence, JsonValue, MeasuredComponent,
   MeasuredNode, MeasuredStyles, InferredRow, PageOverflowCoverage, PaintedBy, ProbeFrame, ReportBehaviour,
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
@@ -54,7 +54,7 @@ const KNOWN_STYLE_KEYS = new Set([
   // the control never shows a ::placeholder (an optional key)
   "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
-  "sharedEdges",
+  "sharedEdges", "layersOver",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
   // free text, never read for a judgement — tolerated on either level
@@ -1103,20 +1103,24 @@ function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: n
   let unknown = false;
   /** the stroke a row, a group or (for a row) a cell on this same edge is designed with. An untagged one is taken for the
    *  nearest layer around the cell on its side of the edge. */
-  const partOf = (p: { dt: string | null; side: number }, other: VerifySpec | undefined): number => {
+  const partOf = (p: SharedParty, other: VerifySpec | undefined): number => {
+    // an untagged table's border may be any wrapper's in the design
+    if (p.table && p.dt === null) return Math.max(0, ...(n.spec.ancestorIds ?? []).map((id) => cx.specById.get(id)).map((s) => s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0));
     const near = p.dt ?? (p.side === i ? n.spec : other)?.ancestorIds?.[0];
     const s = near === undefined ? undefined : cx.specById.get(near);
     return isRing(stylesOf(s) ?? {}) ? 0 : s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0;
   };
-  for (const { dt, line, outer, by, row, withTable } of across) {
+  for (const { dt, line, outer, by, row } of across) {
     if (line === null) { unknown = true; continue; }
     const other = dt === null ? undefined : cx.specById.get(dt);
     // (a cell across that draws its stroke as a ring draws it inside its own box, and is judged there: not on this line)
     const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
     const designed = drawnStroke(Math.max(want, theirs, ...(by ?? []).map((p) => partOf(p, other))), false).want;
-    if (Math.abs(designed - line) <= tol || (withTable !== undefined && Math.abs(designed - withTable) <= tol)) continue;
+    if (Math.abs(designed - line) <= tol) continue;
+    // an untagged table's own border, no layer of the design that this cell can answer for
+    if (want === 0 && (by ?? []).some((p) => p.table && p.dt === null)) { unknown = true; continue; }
     // the missing line is another part's (its row's, or a row's cell's), which reports it itself
-    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other) > Math.max(want, theirs) && reports(cx.specById.get(p.dt)))) continue;
+    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other) > Math.max(want, theirs) && (p.table ? cx.byId.has(p.dt) : reports(cx.specById.get(p.dt))))) continue;
     // this cell's own border is right and still shows (the cell across did not remove it): the difference is the other's
     if (!row && ownRight && line >= have && reports(other)) continue;
     // drawn from across the edge by something that is no node of the design
@@ -1184,8 +1188,9 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       }
     }
     let bad = compareField(p, s, want, have);
-    // several fills built as layers: the lowest is this element's own (the ones on it are listed to check by eye)
-    if (bad && (s.spec === "backgroundColor" || s.spec === "fill") && spec.paintUnder !== undefined && normColor(have) === normColor(spec.paintUnder)) bad = null;
+    // several fills built as layers: the lowest is this element's own (the ones on it are listed to check by eye) — not when
+    // the probe saw nothing laid over it
+    if (bad && (s.spec === "backgroundColor" || s.spec === "fill") && spec.paintUnder !== undefined && normColor(have) === normColor(spec.paintUnder) && got.layersOver !== false) bad = null;
     // a design value read off the glyphs' ink, measured from the text's start: right anywhere between the build's start and its ink
     const ink = n.isText ? n.tb?.ink : undefined, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : undefined;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;

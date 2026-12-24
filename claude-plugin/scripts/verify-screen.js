@@ -4818,7 +4818,7 @@ var idSuffix = (id) => {
 };
 var PAINT_TYPES = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "POLYGON", "LINE"]);
 function isSharedEdges(x) {
-  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true) && (!("row" in n) || n.row === true) && (!("withTable" in n) || typeof n.withTable === "number" && n.withTable >= 0) && (!("by" in n) || Array.isArray(n.by) && n.by.every((b) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3)))));
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true) && (!("row" in n) || n.row === true) && (!("by" in n) || Array.isArray(n.by) && n.by.every((b) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3)))));
 }
 
 // design-to-code/verify-expect.ts
@@ -5827,6 +5827,7 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges",
+  "layersOver",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
   // free text, never read for a judgement — tolerated on either level
@@ -6793,11 +6794,12 @@ function sharedLine(cx, n, i, want, have, tol) {
   };
   let unknown = false;
   const partOf = (p, other) => {
+    if (p.table && p.dt === null) return Math.max(0, ...(n.spec.ancestorIds ?? []).map((id) => cx.specById.get(id)).map((s2) => s2?.borderWidths?.[p.side] ?? s2?.borderWidth ?? 0));
     const near = p.dt ?? (p.side === i ? n.spec : other)?.ancestorIds?.[0];
     const s = near === void 0 ? void 0 : cx.specById.get(near);
     return isRing(stylesOf(s) ?? {}) ? 0 : s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0;
   };
-  for (const { dt, line, outer, by, row, withTable } of across) {
+  for (const { dt, line, outer, by, row } of across) {
     if (line === null) {
       unknown = true;
       continue;
@@ -6805,8 +6807,12 @@ function sharedLine(cx, n, i, want, have, tol) {
     const other = dt === null ? void 0 : cx.specById.get(dt);
     const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
     const designed = drawnStroke(Math.max(want, theirs, ...(by ?? []).map((p) => partOf(p, other))), false).want;
-    if (Math.abs(designed - line) <= tol || withTable !== void 0 && Math.abs(designed - withTable) <= tol) continue;
-    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other) > Math.max(want, theirs) && reports(cx.specById.get(p.dt)))) continue;
+    if (Math.abs(designed - line) <= tol) continue;
+    if (want === 0 && (by ?? []).some((p) => p.table && p.dt === null)) {
+      unknown = true;
+      continue;
+    }
+    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other) > Math.max(want, theirs) && (p.table ? cx.byId.has(p.dt) : reports(cx.specById.get(p.dt))))) continue;
     if (!row && ownRight && line >= have && reports(other)) continue;
     if (!other && !outer && want === 0 && (!row || (by ?? []).every((p) => p.side !== i || p.dt !== null))) {
       unknown = true;
@@ -6869,7 +6875,7 @@ var COMPARE = {
       }
     }
     let bad = compareField(p, s, want, have);
-    if (bad && (s.spec === "backgroundColor" || s.spec === "fill") && spec.paintUnder !== void 0 && normColor(have) === normColor(spec.paintUnder)) bad = null;
+    if (bad && (s.spec === "backgroundColor" || s.spec === "fill") && spec.paintUnder !== void 0 && normColor(have) === normColor(spec.paintUnder) && got.layersOver !== false) bad = null;
     const ink = n.isText ? n.tb?.ink : void 0, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : void 0;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     if (!bad) {

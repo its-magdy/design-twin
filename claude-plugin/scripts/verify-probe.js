@@ -409,7 +409,7 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
 // design-to-code/probe-page.ts
 function collectCandidates(input) {
   const dt = window.__dt;
-  dt.calm();
+  dt.calm(true);
   const SKIP = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
   const norm = (s) => (s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
   const pageRect = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -652,7 +652,7 @@ function collectCandidates(input) {
 }
 function measureElements(input) {
   const dt = window.__dt;
-  dt.calm();
+  dt.calm(true);
   const px = (v) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
@@ -827,6 +827,21 @@ function measureElements(input) {
         } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
+    if (item.layersSpec) {
+      const drawn = (e, ps) => {
+        const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim();
+        return bg !== "" && bg !== "none" || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim());
+      };
+      const generated = (ps) => {
+        const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim();
+        return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps);
+      };
+      const own = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
+      styles.layersOver = own !== "" && own !== "none" || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after") || Array.from(el.children).some((c) => {
+        const r = c.getBoundingClientRect();
+        return r.width >= box.width - 2 && r.height >= box.height - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null);
+      });
+    }
     const sides = (prop) => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
     let strokeMemo;
     const transparentColour = (c) => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
@@ -998,7 +1013,13 @@ function measureElements(input) {
         for (let k = 0; k < (updown ? at.cols : at.rows); k++) {
           const r = updown ? i === 0 ? at.row : at.row + at.rows - 1 : at.row + k, c = updown ? at.col + k : before ? at.col + at.cols - 1 : at.col;
           const cell = grid.rows[r]?.[c], r2nd = updown ? r + step : r, across = updown ? grid.rows[r2nd]?.[c] : grid.rows[r]?.[c + step];
-          if (cell && cell === across) continue;
+          if (cell && cell === across) {
+            if (tag === "tr" && !seen.has("gap")) {
+              seen.add("gap");
+              out.push({ dt: null, line: 0, outer: true, row: true });
+            }
+            continue;
+          }
           const order = (mine, theirs) => before ? [mine, theirs] : [theirs, mine];
           const parts = [];
           const add = (e2, side) => {
@@ -1013,33 +1034,32 @@ function measureElements(input) {
           }
           const cells = order(cell ? border(cell, i) : null, across ? border(across, back) : null).filter((l) => l !== null);
           const edge = updown ? r2nd < 0 || r2nd >= grid.trs.length : c + step < 0 || c + step >= w;
-          let win, withTable;
+          let win;
           if (collapse) {
-            const lines = [...cells, ...parts.map((p) => border(p.e, p.side))];
+            const lines = [...cells, ...parts.map((p) => border(p.e, p.side)), ...edge ? [border(table, i)] : []];
             if (!lines.length) continue;
             win = winner(lines);
-            if (edge) {
-              const t = shown(winner([...lines, border(table, i)]));
-              if (t !== shown(win)) withTable = t;
-            }
           } else {
             if (!cell) continue;
             win = border(cell, i);
           }
           const drawnByPart = win.el !== null && parts.some((p) => p.e === win.el);
           const by = [
-            ...tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : [],
-            ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))
-          ].filter((p) => p.dt !== null || drawnByPart);
+            ...[
+              ...tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : [],
+              ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))
+            ].filter((p) => p.dt !== null || drawnByPart),
+            ...collapse && edge && (idOf(table) !== null || win.el === table || border(table, i).style === "hidden") ? [{ dt: idOf(table), side: i, table: true }] : []
+          ];
           if (edgeColours[i] == null && shown(win) > 0) edgeColours[i] = win.color;
-          const e = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...across && collapse ? {} : { outer: true }, ...by.length ? { by } : {}, ...drawnByPart || tag === "tr" ? { row: true } : {}, ...withTable !== void 0 ? { withTable } : {} };
+          const e = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...across && collapse ? {} : { outer: true }, ...by.length ? { by } : {}, ...drawnByPart || tag === "tr" ? { row: true } : {} };
           const key = JSON.stringify([e, across ? idOf(across) ?? grid.spans.get(across) : null]);
           if (!seen.has(key)) {
             seen.add(key);
             out.push(e);
           }
         }
-        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row && e.withTable === void 0) ? [] : out;
+        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row) ? [] : out;
       });
     };
     const turned = (root) => {
@@ -1915,8 +1935,12 @@ function installPageRuntime() {
   };
   const LATE_MS = 2e3;
   const settled = /* @__PURE__ */ new WeakSet();
-  const calm = () => {
-    for (const a of document.getAnimations?.() ?? []) {
+  const entering = /* @__PURE__ */ new WeakMap();
+  let roots = [];
+  const shadowRoots = (from) => Array.from(from.querySelectorAll("*")).flatMap((e) => e.shadowRoot ? [e.shadowRoot, ...shadowRoots(e.shadowRoot)] : []);
+  const calm = (deep = false) => {
+    if (deep && document.getAnimations) roots = shadowRoots(document);
+    for (const a of [document, ...roots].flatMap((r) => r.getAnimations?.() ?? [])) {
       if (a.animationName === void 0 || settled.has(a)) continue;
       settled.add(a);
       try {
@@ -1930,6 +1954,8 @@ function installPageRuntime() {
           const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
           if (!s || Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible") continue;
         }
+        const kf = a.effect?.getKeyframes() ?? [], op = (k) => Number(k?.opacity ?? 1);
+        if (target && op(kf[0]) < op(kf[kf.length - 1])) entering.set(target, (entering.get(target) ?? /* @__PURE__ */ new Set()).add(a.animationName));
         a.finish();
       } catch {
       }
@@ -1937,6 +1963,7 @@ function installPageRuntime() {
   };
   const dt = {
     calm,
+    entrance: (el, name) => entering.get(el)?.has(name) === true,
     parent,
     paths,
     path: (el) => paths()(el),
@@ -2436,6 +2463,7 @@ function shapeNode(spec, match, raw, keys) {
   if (typeof tt === "string" && tt !== "") styles.textTransform = tt;
   const edges = raw.styles.sharedEdges;
   if (isSharedEdges(edges)) styles.sharedEdges = edges;
+  if (typeof raw.styles.layersOver === "boolean") styles.layersOver = raw.styles.layersOver;
   return {
     nodeId: spec.nodeId,
     matchedBy: match.matchedBy,
@@ -2453,7 +2481,7 @@ function isPaintedBy(x) {
   return typeof x === "object" && x !== null && "backgroundColor" in x && typeof x.backgroundColor === "string" && "via" in x && (x.via === "ancestor" || x.via === "child") && "tag" in x && typeof x.tag === "string" && "depth" in x && typeof x.depth === "number" && (!("dt" in x) || typeof x.dt === "string");
 }
 function isSharedEdges(x) {
-  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true) && (!("row" in n) || n.row === true) && (!("withTable" in n) || typeof n.withTable === "number" && n.withTable >= 0) && (!("by" in n) || Array.isArray(n.by) && n.by.every((b) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3)))));
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true) && (!("row" in n) || n.row === true) && (!("by" in n) || Array.isArray(n.by) && n.by.every((b) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3)))));
 }
 function nameEdges(styles, matches) {
   if (!styles.sharedEdges) return;
@@ -4783,7 +4811,7 @@ function subjectRead(arg) {
     const name = radio ? radio.getAttribute("name") ?? "" : "";
     const item = f ?? ctrl ?? el, role = (item.getAttribute("role") || "").toLowerCase();
     const box = role === "tab" ? item.closest("[role=tablist i]") : role === "radio" ? item.closest("[role=radiogroup i]") : null;
-    if (radio && name !== "" && stops.some((s) => s.matches(RADIO) && s.getAttribute("name") === name && s.closest("form") === radio.closest("form"))) group = "native";
+    if (radio && name !== "" && stops.some((s) => s.matches(RADIO) && s.getAttribute("name") === name && s.form === radio.form && s.getRootNode?.() === radio.getRootNode?.())) group = "native";
     else if (box && !inner) {
       const at = stops.find((s) => box.contains(s) && (s.getAttribute("role") || "").toLowerCase() === role);
       if (at) {
@@ -5147,14 +5175,19 @@ function expanderPopup(_arg) {
   }
   return false;
 }
-function expanderFind(_arg) {
+function expanderFind(arg) {
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   if (!st || !d) return { path: null, nativePicker: false, desc: "" };
   const dt = window.__dt;
   const ok = (el) => dt.visible(el, { opacity: true }) && !el.matches(":disabled");
-  const all = Array.from(d.querySelectorAll('[aria-expanded="false" i]')).filter(ok);
-  const x = all.find((e) => e.matches('[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=""])')) ?? all[0];
+  if (arg.n === 0) {
+    const POPUP = "[role=menu i], [role=listbox i], [role=tree i], [role=grid i], [role=dialog i], [popover]";
+    const says = (e) => e.matches('[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=""])') || (e.getAttribute("aria-controls") || "").split(/\s+/).some((id) => id !== "" && document.getElementById(id)?.matches(POPUP) === true);
+    const all = Array.from(d.querySelectorAll('[aria-expanded="false" i]')).filter(ok);
+    st.expanders = [...all.filter(says), ...all.filter((e) => !says(e))];
+  }
+  const x = (st.expanders ?? []).slice(arg.n).find((e) => e.isConnected && ok(e));
   st.expander = x ?? null;
   st.shownBefore = new WeakSet(x ? Array.from(document.body?.querySelectorAll("*") ?? []).filter((e) => dt.visible(e, { sized: true, opacity: true })) : []);
   if (x) return { path: dt.path(x), nativePicker: false, desc: dt.describe(x, ["role"], true) };
@@ -5845,7 +5878,7 @@ function a11yUnit(ctx) {
         const evidence = { outlineStyle: f.outlineStyle, outlineWidth: f.outlineWidth, boxShadow: f.boxShadow, focusVisible: f.focusVisible };
         let same = focusedPng.equals(blurredPng);
         const looks = same ? await page.evaluate(wrapperLooks, { i }) : [];
-        const wrap = looks.find((w, k) => looksFocused[k] !== void 0 && looksFocused[k].look !== w.look), wide = wrap ? around(wrap) : null;
+        const wrap = looks.findLast((w, k) => looksFocused[k] !== void 0 && looksFocused[k].look !== w.look), wide = wrap ? around(wrap) : null;
         if (wide) {
           const before = await shot(wide);
           u.act();
@@ -6243,7 +6276,7 @@ function keyUnit(ctx, b) {
       const o2 = await open();
       if (!o2.opened) throw new BatteryStop(`the dialog did not open again (${o2.why ?? "nothing opened within 2 s"})`);
       await page.evaluate(markDialog, { path: o2.opened.selector });
-      const x = await page.evaluate(expanderFind, null);
+      let x = await page.evaluate(expanderFind, { n: 0 });
       let stillOpen = true;
       if (x.path === null) {
         add(x.nativePicker ? { id: "dialog.nested-escape", status: "not-run", synthetic: true, detail: "not-run: native picker: synthetic (headless), not a real-browser observation \u2014 the dialog holds only a native <select>/date control, whose popup headless Chromium does not open" } : { id: "dialog.nested-escape", status: "not-run", detail: "not-run: no expandable control ([aria-expanded]) in the dialog" });
@@ -6253,17 +6286,30 @@ function keyUnit(ctx, b) {
         else {
           u.act();
           await loc.click({ timeout: 2e3 });
-          let expanded = false;
-          const t = Date.now();
-          while (Date.now() - t < 1e3) {
-            if (await page.evaluate(expanderState, null) === "true") {
-              expanded = true;
-              break;
+          const opens = async () => {
+            const t = Date.now();
+            while (Date.now() - t < 1e3) {
+              if (await page.evaluate(expanderState, null) === "true") return true;
+              await sleep4(100);
             }
-            await sleep4(100);
+            return false;
+          };
+          const expanded = await opens();
+          let popup = expanded && await raf2(page).then(() => page.evaluate(expanderPopup, null));
+          for (let n = 1; expanded && !popup && n < 5; n++) {
+            const next = await page.evaluate(expanderFind, { n });
+            if (next.path === null) break;
+            const at = byPath(page, next.path).first();
+            if (await at.evaluate(submitGuard) !== null) continue;
+            u.guard();
+            u.act();
+            await at.click({ timeout: 2e3 });
+            if (!await opens()) continue;
+            popup = await raf2(page).then(() => page.evaluate(expanderPopup, null));
+            if (popup) x = next;
           }
           if (!expanded) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} never reported aria-expanded="true" within 1 s of a click` });
-          else if (!await raf2(page).then(() => page.evaluate(expanderPopup, null))) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} opens a region inside the dialog (an accordion), not a popup over it \u2014 Escape is the dialog's there` });
+          else if (!popup) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} opens a region inside the dialog (an accordion), not a popup over it \u2014 Escape is the dialog's there` });
           else {
             const escape = async () => {
               await page.evaluate(tipsMark, null);
@@ -8492,8 +8538,9 @@ var INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
   const add = () => { adopt(); const s = document.createElement("style"); s.setAttribute("data-dt-probe", ""); s.textContent = css; (document.head || document.documentElement).appendChild(s); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", add, { once: true }); else add();
   addEventListener("load", adopt, { once: true });
-  addEventListener("animationend", (e) => { if (e.elapsedTime > 2) e.stopImmediatePropagation(); }, true);
-  const rest = () => { try { window.__dt.calm(); } catch (e) {} requestAnimationFrame(rest); };
+  addEventListener("animationend", (e) => { if (e.elapsedTime > 2 && !(window.__dt && window.__dt.entrance(e.target, e.animationName))) e.stopImmediatePropagation(); }, true);
+  let frames = 0;
+  const rest = () => { try { window.__dt.calm(frames++ % 30 === 0); } catch (e) {} requestAnimationFrame(rest); };
   requestAnimationFrame(rest);
 })();`;
 
@@ -9020,6 +9067,7 @@ async function pass(page, log, o) {
       ...typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {},
       ...spec.assetIdentity ? { assetSpec: true } : {},
       ...spec.borderWidths ? { sidesSpec: spec.borderWidths } : {},
+      ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
       ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}
     });
     const frameOf = (spec) => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");

@@ -485,8 +485,12 @@ function installPageRuntime() {
   };
   const LATE_MS = 2e3;
   const settled = /* @__PURE__ */ new WeakSet();
-  const calm = () => {
-    for (const a of document.getAnimations?.() ?? []) {
+  const entering = /* @__PURE__ */ new WeakMap();
+  let roots = [];
+  const shadowRoots = (from) => Array.from(from.querySelectorAll("*")).flatMap((e) => e.shadowRoot ? [e.shadowRoot, ...shadowRoots(e.shadowRoot)] : []);
+  const calm = (deep = false) => {
+    if (deep && document.getAnimations) roots = shadowRoots(document);
+    for (const a of [document, ...roots].flatMap((r) => r.getAnimations?.() ?? [])) {
       if (a.animationName === void 0 || settled.has(a)) continue;
       settled.add(a);
       try {
@@ -500,6 +504,8 @@ function installPageRuntime() {
           const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
           if (!s || Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible") continue;
         }
+        const kf = a.effect?.getKeyframes() ?? [], op = (k) => Number(k?.opacity ?? 1);
+        if (target && op(kf[0]) < op(kf[kf.length - 1])) entering.set(target, (entering.get(target) ?? /* @__PURE__ */ new Set()).add(a.animationName));
         a.finish();
       } catch {
       }
@@ -507,6 +513,7 @@ function installPageRuntime() {
   };
   const dt = {
     calm,
+    entrance: (el, name) => entering.get(el)?.has(name) === true,
     parent,
     paths,
     path: (el) => paths()(el),
@@ -695,8 +702,9 @@ var INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
   const add = () => { adopt(); const s = document.createElement("style"); s.setAttribute("data-dt-probe", ""); s.textContent = css; (document.head || document.documentElement).appendChild(s); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", add, { once: true }); else add();
   addEventListener("load", adopt, { once: true });
-  addEventListener("animationend", (e) => { if (e.elapsedTime > 2) e.stopImmediatePropagation(); }, true);
-  const rest = () => { try { window.__dt.calm(); } catch (e) {} requestAnimationFrame(rest); };
+  addEventListener("animationend", (e) => { if (e.elapsedTime > 2 && !(window.__dt && window.__dt.entrance(e.target, e.animationName))) e.stopImmediatePropagation(); }, true);
+  let frames = 0;
+  const rest = () => { try { window.__dt.calm(frames++ % 30 === 0); } catch (e) {} requestAnimationFrame(rest); };
   requestAnimationFrame(rest);
 })();`;
 
@@ -1448,7 +1456,7 @@ function showAlone(arg) {
 // design-to-code/probe-page.ts
 function measureElements(input) {
   const dt = window.__dt;
-  dt.calm();
+  dt.calm(true);
   const px = (v) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
@@ -1623,6 +1631,21 @@ function measureElements(input) {
         } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
+    if (item.layersSpec) {
+      const drawn = (e, ps) => {
+        const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim();
+        return bg !== "" && bg !== "none" || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim());
+      };
+      const generated = (ps) => {
+        const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim();
+        return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps);
+      };
+      const own2 = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
+      styles.layersOver = own2 !== "" && own2 !== "none" || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after") || Array.from(el.children).some((c) => {
+        const r = c.getBoundingClientRect();
+        return r.width >= box.width - 2 && r.height >= box.height - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null);
+      });
+    }
     const sides2 = (prop) => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
     let strokeMemo;
     const transparentColour = (c) => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
@@ -1794,7 +1817,13 @@ function measureElements(input) {
         for (let k = 0; k < (updown ? at2.cols : at2.rows); k++) {
           const r = updown ? i === 0 ? at2.row : at2.row + at2.rows - 1 : at2.row + k, c = updown ? at2.col + k : before ? at2.col + at2.cols - 1 : at2.col;
           const cell = grid.rows[r]?.[c], r2nd = updown ? r + step : r, across = updown ? grid.rows[r2nd]?.[c] : grid.rows[r]?.[c + step];
-          if (cell && cell === across) continue;
+          if (cell && cell === across) {
+            if (tag === "tr" && !seen.has("gap")) {
+              seen.add("gap");
+              out.push({ dt: null, line: 0, outer: true, row: true });
+            }
+            continue;
+          }
           const order = (mine, theirs) => before ? [mine, theirs] : [theirs, mine];
           const parts = [];
           const add = (e2, side) => {
@@ -1809,33 +1838,32 @@ function measureElements(input) {
           }
           const cells = order(cell ? border(cell, i) : null, across ? border(across, back) : null).filter((l) => l !== null);
           const edge = updown ? r2nd < 0 || r2nd >= grid.trs.length : c + step < 0 || c + step >= w;
-          let win, withTable;
+          let win;
           if (collapse) {
-            const lines = [...cells, ...parts.map((p) => border(p.e, p.side))];
+            const lines = [...cells, ...parts.map((p) => border(p.e, p.side)), ...edge ? [border(table, i)] : []];
             if (!lines.length) continue;
             win = winner(lines);
-            if (edge) {
-              const t = shown(winner([...lines, border(table, i)]));
-              if (t !== shown(win)) withTable = t;
-            }
           } else {
             if (!cell) continue;
             win = border(cell, i);
           }
           const drawnByPart = win.el !== null && parts.some((p) => p.e === win.el);
           const by = [
-            ...tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : [],
-            ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))
-          ].filter((p) => p.dt !== null || drawnByPart);
+            ...[
+              ...tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : [],
+              ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))
+            ].filter((p) => p.dt !== null || drawnByPart),
+            ...collapse && edge && (idOf(table) !== null || win.el === table || border(table, i).style === "hidden") ? [{ dt: idOf(table), side: i, table: true }] : []
+          ];
           if (edgeColours[i] == null && shown(win) > 0) edgeColours[i] = win.color;
-          const e = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...across && collapse ? {} : { outer: true }, ...by.length ? { by } : {}, ...drawnByPart || tag === "tr" ? { row: true } : {}, ...withTable !== void 0 ? { withTable } : {} };
+          const e = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...across && collapse ? {} : { outer: true }, ...by.length ? { by } : {}, ...drawnByPart || tag === "tr" ? { row: true } : {} };
           const key = JSON.stringify([e, across ? idOf(across) ?? grid.spans.get(across) : null]);
           if (!seen.has(key)) {
             seen.add(key);
             out.push(e);
           }
         }
-        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row && e.withTable === void 0) ? [] : out;
+        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row) ? [] : out;
       });
     };
     const turned = (root) => {

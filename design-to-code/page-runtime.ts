@@ -14,7 +14,7 @@
 // test/verify-probe.test.ts runs it on a fake DOM.
 
 import type { Locator, Page, Selectors } from "playwright";
-import type { PageDocument, PageElement, PageNode, PageBox, PageRuntime, PageStyle, PageWindow, PageVisibleOpts } from "./page-dom.ts";
+import type { PageAnimation, PageDocument, PageElement, PageNode, PageBox, PageRuntime, PageShadowRoot, PageStyle, PageWindow, PageVisibleOpts } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- the page, as far as the runtime uses it (page-dom.ts)
 declare const document: PageDocument;
@@ -578,8 +578,14 @@ export function installPageRuntime(): void {
   // The page's own Web Animations (element.animate) and its transitions are not touched here.
   const LATE_MS = 2000;
   const settled = new WeakSet<object>();
-  const calm = (): void => {
-    for (const a of document.getAnimations?.() ?? []) {
+  const entering = new WeakMap<PageElement, Set<string>>();
+  // (document.getAnimations leaves out what runs in a shadow root: each open one is asked)
+  let roots: Array<{ getAnimations?(): PageAnimation[] }> = [];
+  const shadowRoots = (from: { querySelectorAll(s: string): ArrayLike<PageElement> }): PageShadowRoot[] =>
+    Array.from(from.querySelectorAll("*")).flatMap((e) => (e.shadowRoot ? [e.shadowRoot, ...shadowRoots(e.shadowRoot)] : []));
+  const calm = (deep = false): void => {
+    if (deep && document.getAnimations) roots = shadowRoots(document);
+    for (const a of [document, ...roots].flatMap((r) => r.getAnimations?.() ?? [])) {
       if (a.animationName === undefined || settled.has(a)) continue;
       settled.add(a);
       try {
@@ -590,13 +596,15 @@ export function installPageRuntime(): void {
           const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
           if (!s || (Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible")) continue;
         }
+        const kf = a.effect?.getKeyframes() ?? [], op = (k: { opacity?: string } | undefined): number => Number(k?.opacity ?? 1);
+        if (target && op(kf[0]) < op(kf[kf.length - 1])) entering.set(target, (entering.get(target) ?? new Set<string>()).add(a.animationName));
         a.finish();
       } catch { /* one that cannot be finished stays as it is */ }
     }
   };
 
   const dt: PageRuntime = {
-    calm, parent, paths, path: (el) => paths()(el), find, controlText, ownText, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
+    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, ownText, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
   };
   Object.defineProperty(window, "__dt", { value: dt, configurable: true });
 }

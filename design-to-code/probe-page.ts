@@ -109,7 +109,7 @@ export interface CollectOutput {
  */
 export function collectCandidates(input: CollectInput): CollectOutput {
   const dt = window.__dt;
-  dt.calm();
+  dt.calm(true);
   const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
   const norm = (s: string | null): string => (s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
   const pageRect = (r: PageRect): Rect => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -347,6 +347,8 @@ export interface MeasureItem {
   assetSpec?: boolean;
   /** the spec states its border side by side: a collapsed table's cell then says who shares each edge (styles.sharedEdges) */
   sidesSpec?: number[];
+  /** the design stacks solid fills on it: does the build lay anything over its background (styles.layersOver)? */
+  layersSpec?: boolean;
   /** the spec's x or width is the design's ink: the text's own ink is measured too (textBox.ink) */
   inkSpec?: boolean;
 }
@@ -385,7 +387,7 @@ export interface MeasureResult {
  */
 export function measureElements(input: MeasureInput): MeasureResult[] {
   const dt = window.__dt;
-  dt.calm();
+  dt.calm(true);
   const px = (v: string): number | null => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null; };
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   const pageRect = (r: PageRect): Rect => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -557,6 +559,14 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       } else textBoxWhy = "the element holds no text";
     }
 
+    if (item.layersSpec) {
+      const drawn = (e: PageElement, ps: string | null): boolean => { const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim(); return (bg !== "" && bg !== "none") || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim()); };
+      const generated = (ps: string): boolean => { const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim(); return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps); };
+      const own = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
+      styles.layersOver = (own !== "" && own !== "none") || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after")
+        || Array.from(el.children).some((c) => { const r = c.getBoundingClientRect(); return r.width >= box.width - 2 && r.height >= box.height - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null); });
+    }
+
     const sides = (prop: (side: string) => string): Array<number | null> => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
     // a stroke drawn without a border — a ring (`box-shadow: 0 0 0 Npx <colour>`, Tailwind ring / inset-ring)
     // or an outline at offset 0 / -width / -width/2 — read only when every border side is 0. Parsed by CONTENT, never by
@@ -720,8 +730,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     // Per side [top, right, bottom, left] of a cell or a row: who is across it, the line drawn there, and the rows and groups
     // (for a row, its cells) whose design may state that same line. By the table's grid (rows, spans, direction), never by
     // boxes: a transform moves a cell's box, not its sides. `line` null: not worked out.
-    type Party = { dt: string | null; side: number };
-    type Edge = { dt: string | null; line: number | null; outer?: true; by?: Party[]; row?: true; withTable?: number };
+    type Party = { dt: string | null; side: number; table?: true };
+    type Edge = { dt: string | null; line: number | null; outer?: true; by?: Party[]; row?: true };
     type Line = { style: string; width: number; color: string | null; el: PageElement | null };
     let edgeColours: Array<string | null> = []; // the colour of the first line drawn on each side
     const sharedEdges = (): Edge[][] | null => {
@@ -759,7 +769,10 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         for (let k = 0; k < (updown ? at.cols : at.rows); k++) {
           const r = updown ? (i === 0 ? at.row : at.row + at.rows - 1) : at.row + k, c = updown ? at.col + k : before ? at.col + at.cols - 1 : at.col;
           const cell = grid.rows[r]?.[c], r2nd = updown ? r + step : r, across = updown ? grid.rows[r2nd]?.[c] : grid.rows[r]?.[c + step];
-          if (cell && cell === across) continue; // a cell that spans the edge: no line there
+          if (cell && cell === across) { // a cell that spans the edge: no line there, a gap in a row's
+            if (tag === "tr" && !seen.has("gap")) { seen.add("gap"); out.push({ dt: null, line: 0, outer: true, row: true }); }
+            continue;
+          }
           const order = <T>(mine: T, theirs: T): T[] => (before ? [mine, theirs] : [theirs, mine]);
           // the rows and groups with a border on this very edge
           const parts: Array<{ e: PageElement; side: number }> = [];
@@ -770,26 +783,26 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           } else if (c + step < 0 || c + step >= w) { add(grid.trs[r], i); add(group(r), i); }
           const cells = order(cell ? border(cell, i) : null, across ? border(across, back) : null).filter((l): l is Line => l !== null);
           const edge = updown ? r2nd < 0 || r2nd >= grid.trs.length : c + step < 0 || c + step >= w;
-          let win: Line, withTable: number | undefined;
+          let win: Line;
           if (collapse) {
-            const lines = [...cells, ...parts.map((p) => border(p.e, p.side))];
+            const lines = [...cells, ...parts.map((p) => border(p.e, p.side)), ...(edge ? [border(table, i)] : [])];
             if (!lines.length) continue;
             win = winner(lines);
-            if (edge) { const t = shown(winner([...lines, border(table, i)])); if (t !== shown(win)) withTable = t; }
           } else {
             if (!cell) continue;
             win = border(cell, i);
           }
           const drawnByPart = win.el !== null && parts.some((p) => p.e === win.el);
-          const by: Party[] = [...(tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : []),
-            ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))].filter((p) => p.dt !== null || drawnByPart);
+          const by: Party[] = [...[...(tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : []),
+            ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))].filter((p) => p.dt !== null || drawnByPart),
+            ...(collapse && edge && (idOf(table) !== null || win.el === table || border(table, i).style === "hidden") ? [{ dt: idOf(table), side: i, table: true as const }] : [])];
           if (edgeColours[i] == null && shown(win) > 0) edgeColours[i] = win.color;
-          const e: Edge = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...(across && collapse ? {} : { outer: true as const }), ...(by.length ? { by } : {}), ...(drawnByPart || tag === "tr" ? { row: true as const } : {}), ...(withTable !== undefined ? { withTable } : {}) };
+          const e: Edge = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...(across && collapse ? {} : { outer: true as const }), ...(by.length ? { by } : {}), ...(drawnByPart || tag === "tr" ? { row: true as const } : {}) };
           const key = JSON.stringify([e, across ? idOf(across) ?? grid.spans.get(across) : null]);
           if (!seen.has(key)) { seen.add(key); out.push(e); }
         }
         // nobody else has a say on this side: the cell's own width decides
-        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row && e.withTable === undefined) ? [] : out;
+        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row) ? [] : out;
       });
     };
     // Is the picture on screen turned or mirrored? Every `rotate`, `scale` and `transform` from the element up the flat tree,

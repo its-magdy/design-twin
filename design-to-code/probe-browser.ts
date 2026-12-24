@@ -164,8 +164,8 @@ export function browserPathError(p: string): string | null {
 // Injected before any page script, on every navigation: no transitions, no caret, every CSS animation brought to rest (its
 // end, or gone when it has none: page-runtime.ts calm, in every frame, and called by the readers) — so what is measured and
 // screenshotted is the resting state. Never `animation: none`: a layer that fades in with `forwards` from opacity 0 would
-// stay at 0 for good. The end of an animation that runs longer than 2 s is not announced: it is a timer (the bar of a
-// carousel), and finishing it at once would turn the page over in every frame. And no smooth scrolling (a scroll-behavior:smooth
+// stay at 0 for good. The end of an animation that runs longer than 2 s is not announced, unless it brings its element in
+// from transparent: it is a timer (the bar of a carousel), and finishing it at once would turn the page over in every frame. And no smooth scrolling (a scroll-behavior:smooth
 // box animates every scroll the probe or Playwright makes — scrollTop, scrollTo, scrollIntoView without a behavior; MDN
 // scroll-behavior — so a rect read after one would depend on timing; scroll-behavior changes no layout), plus a per-document
 // token, which is how a reload (a NEW document) is told apart from a same-document history change.
@@ -186,7 +186,8 @@ export const INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
   const add = () => { adopt(); const s = document.createElement("style"); s.setAttribute("data-dt-probe", ""); s.textContent = css; (document.head || document.documentElement).appendChild(s); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", add, { once: true }); else add();
   addEventListener("load", adopt, { once: true });
-  addEventListener("animationend", (e) => { if (e.elapsedTime > 2) e.stopImmediatePropagation(); }, true);
-  const rest = () => { try { window.__dt.calm(); } catch (e) {} requestAnimationFrame(rest); };
+  addEventListener("animationend", (e) => { if (e.elapsedTime > 2 && !(window.__dt && window.__dt.entrance(e.target, e.animationName))) e.stopImmediatePropagation(); }, true);
+  let frames = 0;
+  const rest = () => { try { window.__dt.calm(frames++ % 30 === 0); } catch (e) {} requestAnimationFrame(rest); };
   requestAnimationFrame(rest);
 })();`;
