@@ -5,11 +5,12 @@
 // and they're plain source files, so reading them is FREE (no MCP, no REST, no paid plan). This turns
 // components.json from fully hand-authored into mostly-generated; you only fill prop maps by hand.
 //
-// It recognizes all three shapes Code Connect uses:
+// It recognizes all four shapes Code Connect uses:
 //   1) Template files (.figma.js/.ts) — `// url=` + `// component=` + `// source=` header comments
 //      (the format the current Figma CLI/MCP emit; gives component + source DIRECTLY, most reliable).
 //   2) Legacy React    — `figma.connect(Component, "https://…node-id=1-2", {…})`.
 //   3) SwiftUI/Compose — `FigmaConnect` with `let component = Button.self` / `component = Button::class`.
+//   4) Batch files (.figma.batch.json) — many components through one template (code-connect-batch.ts).
 //
 // Usage:
 //   dtwin seed [codeRoot=.] [outDir=design] [--dry-run]              (routed by figma-pull.ts)
@@ -25,6 +26,7 @@ import { ID, parseNodeId } from "./node-id.ts";
 import { ifDefined, isRecord, nullProto } from "./json-util.ts";
 import { exportInDesignDir, readComponentCatalog } from "./export-reader.ts";
 import { writeJsonLike } from "./json-file.ts";
+import { BATCH_EXT, readBatchFile } from "./code-connect-batch.ts";
 import { exitCli, runCli } from "./stdio.ts";
 import { SEED_HELP } from "./verbs.ts"; // the one help text, shared with `dtwin seed --help`
 
@@ -40,6 +42,18 @@ const JS_CONNECT_RE = new RegExp("figma\\.connect\\(\\s*([A-Za-z0-9_$.]+)?\\s*,?
 const NATIVE_URL_RE = new RegExp("[\"'`]([^\"'`]*node-id=" + ID + "[^\"'`]*)[\"'`]", "g");
 const NATIVE_COMP_RE = /component\s*=\s*([A-Za-z0-9_]+)\s*(?:\.self|::class)/g;
 
+/** How many files (or mappings) a warning lists before it only counts the rest. */
+const LISTED = 10;
+
+/** True when a file no mapping came out of is Code Connect all the same, so the run has to say it was not understood.
+ *  Stricter than the gate in run(): code that only mentions Code Connect or links to a Figma layer is no such file. */
+function isCodeConnect(name: string, text: string): boolean {
+  if (/\.(swift|kts?)$/.test(name)) return /@FigmaConnect\s*\(|:[^{\n]*\bFigmaConnect\b/.test(text);
+  if (!/["'](?:@figma\/code-connect[^"']*|figma)["']|^\s*\/\/\s*(?:url|component|source)=/m.test(text)) return false;
+  // a template is known by its name (a batch template has another one: readBatchFile reads it), a call by itself
+  return /\.figma(?:\.template)?\.[tj]sx?$/.test(name) || /figma\.connect\s*\(/.test(text);
+}
+
 function walk(dir: string, hits: string[]): void {
   let entries: fs.Dirent[] = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -47,7 +61,7 @@ function walk(dir: string, hits: string[]): void {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
       if (!SKIP_DIRS.has(e.name)) walk(full, hits);
-    } else if (CODE_EXT.test(e.name)) {
+    } else if (CODE_EXT.test(e.name) || BATCH_EXT.test(e.name)) {
       hits.push(full);
     }
   }
@@ -166,24 +180,47 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
 
   const files: string[] = [];
   walk(codeRoot, files);
+  // Batch files last: the merge is first-come, so an entry another file already gave keeps what that file said.
+  const ordered = [...files.filter((f) => !BATCH_EXT.test(f)), ...files.filter((f) => BATCH_EXT.test(f))];
+  const warnings: string[] = [];
+  const notUnderstood: string[] = [];
+  const unnamed: string[] = [];
 
   const found: Array<{ name: string; identifier: string | undefined; nodeId: string | undefined; source: string }> = [];
-  for (const f of files) {
-    let text = "";
-    try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
-    // Gate: a Code Connect signal of any kind — a node-id URL, the call form, or the native marker.
-    if (text.indexOf("node-id=") === -1 && text.indexOf("figma.connect") === -1 && text.indexOf("FigmaConnect") === -1) continue;
-    for (const mp of extractMappings(text)) {
+  for (const f of ordered) {
+    const rel = path.relative(codeRoot, f);
+    let mappings: Mapping[] = [];
+    if (BATCH_EXT.test(f)) {
+      const batch = readBatchFile(f);
+      mappings = batch.mappings;
+      for (const p of batch.problems) warnings.push(`${rel}: ${p}`);
+    } else {
+      let text = "";
+      try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
+      // Gate: a Code Connect signal of any kind — a node-id URL, the call form, or the native marker.
+      if (text.includes("node-id=") || text.includes("figma.connect") || text.includes("FigmaConnect")) mappings = extractMappings(text);
+      if (!mappings.length && isCodeConnect(f, text)) notUnderstood.push(rel);
+    }
+    for (const mp of mappings) {
       const nodeId = parseNodeId(mp.url);
       const name = (nodeId && idToName.get(nodeId)) || mp.identifier;
-      if (!name) continue;
-      found.push({ name, identifier: mp.identifier, nodeId, source: mp.source || path.relative(codeRoot, f) });
+      if (!name) { unnamed.push(`${rel} (${nodeId ?? mp.url})`); continue; }
+      found.push({ name, identifier: mp.identifier, nodeId, source: mp.source || rel });
     }
   }
+  const list = (items: string[]): string => items.slice(0, LISTED).join(", ") + (items.length > LISTED ? ` and ${items.length - LISTED} more` : "");
+  if (notUnderstood.length) {
+    warnings.push(`${notUnderstood.length} Code Connect file(s) not understood, so nothing was read from them: ${list(notUnderstood)}. ` +
+      "The Figma link has to be written out in the file, with its node-id");
+  }
+  if (unnamed.length) {
+    warnings.push(`${unnamed.length} mapping(s) skipped, with no component name in the file or in the export: ${list(unnamed)}`);
+  }
+  for (const w of warnings) console.error(`[seed-components] warning: ${w}`);
 
   if (!found.length) {
     console.error("[seed-components] no Code Connect mappings found under " + path.resolve(codeRoot) + ".");
-    console.error("[seed-components] (looked for `// url=`+`// component=` templates, `figma.connect(...)`, and `@FigmaConnect`.)");
+    console.error("[seed-components] (looked for `// url=`+`// component=` templates, `figma.connect(...)`, `@FigmaConnect`, and `.figma.batch.json` files.)");
     exitCli(0);
   }
 
