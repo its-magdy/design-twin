@@ -20,6 +20,7 @@
 // forms that carry only a node-id, resolves it to the Figma component NAME via the export's design-system.json
 // (design/export/, or design/ itself on the older flat layout).
 
+import { isUtf8 } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import { ID, parseNodeId } from "./node-id.ts";
@@ -159,14 +160,28 @@ function extractMappings(text: string): Mapping[] {
 const componentMap: DocGuard<Record<string, ComponentsEntry | undefined>> = Object.assign(
   (x: unknown): x is Record<string, ComponentsEntry | undefined> => isRecord(x), { expected: "a JSON object of components by name" });
 
-/** The map to merge into; empty when there is no file yet. One that is there but cannot be read ends the run: a person
- *  wrote its `import` and `props`, and writing over it would lose them. */
-function loadMap(file: string): Record<string, ComponentsEntry | undefined> {
-  const read = readJson(file, componentMap);
-  if ("doc" in read) return read.doc;
-  if (read.missing) return {};
-  console.error(`[seed-components] error: ${file} ${read.error}. Nothing was written, so your own entries are safe: fix the file or move it aside, then run this again`);
+/** Ends the run without writing: a person wrote the map's `import` and `props`, and writing over it would lose them. */
+function refuseMap(file: string, why: string, fix: string): never {
+  console.error(`[seed-components] error: ${file} ${why}. Nothing was written, so your own entries are safe: ${fix}, then run this again`);
   exitCli(2);
+}
+
+/** The file's bytes; null when there is none. */
+function bytesOf(file: string): Buffer | null {
+  try { return fs.readFileSync(file); } catch { return null; }
+}
+
+/** The map to merge into (empty when there is no file yet) and the bytes it was read from. One that is there but cannot
+ *  be read ends the run. */
+function loadMap(file: string): { map: Record<string, ComponentsEntry | undefined>; bytes: Buffer | null } {
+  const bytes = bytesOf(file), read = readJson(file, componentMap);
+  if ("doc" in read) {
+    // in another encoding the JSON can still parse, with every letter it does not know replaced
+    if (bytes && !isUtf8(bytes)) refuseMap(file, "is not UTF-8 text", "save it as UTF-8");
+    return { map: read.doc, bytes };
+  }
+  if (!read.missing) refuseMap(file, read.error, "fix the file or move it aside");
+  return { map: {}, bytes };
 }
 
 // id -> component name, from an existing export (optional; only needed for Code Connect forms that
@@ -219,13 +234,14 @@ export function main(argv: string[]): void {
 
 function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   const outPath = path.join(outDir, "components.json");
+  const { map, bytes } = loadMap(outPath);
   // Null-prototype: this map is keyed by UNTRUSTED component names. On a plain object a component
   // named "__proto__" (or "constructor"/"toString") resolves to an inherited Object.prototype member,
   // so the entry looks like it already exists — it is silently dropped from components.json AND the
   // `cur.x = ...` backfills below land on Object.prototype, after which every OTHER entry's
   // `=== undefined` check is false and its source/nodeId are never filled either. Object.assign onto
   // a null-prototype target turns those names back into ordinary own keys. JSON.stringify is unaffected.
-  const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), loadMap(outPath));
+  const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), map);
 
   const { idToName, problem } = loadIdToName(outDir);
   if (problem) console.error(`[seed-components] warning: ${problem} — node-id-only mappings cannot be named`);
@@ -321,6 +337,9 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   // --dry-run: everything above only READ; the merge result is computed in memory and dropped here.
   const dry = dryRun ? "(dry run, nothing written) " : "";
   if (!dryRun) {
+    // the scan can take a while on a large project, and a person may have saved the map meanwhile
+    const now = bytesOf(outPath);
+    if (now && bytes ? !now.equals(bytes) : now !== bytes) refuseMap(outPath, "changed while the code was being scanned", "check that it is as you want it");
     writeJsonLike(outPath, existing); // a person's hand-edited map: atomic, in its own format
   }
   console.error(`[seed-components] ${dry}${found.length} mapping(s) from ${files.length} scanned file(s) → ${outPath}`);

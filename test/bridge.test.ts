@@ -20,7 +20,7 @@ import { fakePlugin, HANG, type FakePlugin, type Handler, type Handlers } from "
 import { ok, report } from "./assert.ts";
 import { addressAt, settingsAt } from "./bridge-settings.ts";
 import { maxPayloadFromEnv } from "../bridge/src/settings.ts";
-import { bunSync, dtwinSync, startChild } from "./children.ts";
+import { bun, bunSync, dtwinSync, startChild } from "./children.ts";
 import { clientRow, collection, component, malformed, manifest, must, node, screenReply, variable } from "./fixtures.ts";
 import { screenPaths } from "../bridge/src/pages-layout.ts";
 import { ifDefined, isRecord } from "../bridge/src/json-util.ts";
@@ -349,6 +349,44 @@ console.log("\nseed-components — a components.json it cannot read is never rep
   fs.mkdirSync(path.join(root, "design", "components.json"), { recursive: true });
   const dir = bunSync([seed, ".", "design"], { cwd: root, timeoutMs: 10000 });
   ok("[seed-map] a directory in its place is refused by name", dir.status === 2 && /components\.json is a directory, not a file/.test(dir.stderr));
+
+  const latin = path.join(tmp, "latin-1"), latinMap = path.join(latin, "design", "components.json");
+  const latinBytes = Buffer.from('{ "Card": { "import": "@acme/caf\u00e9" } }', "latin1");
+  fs.mkdirSync(path.dirname(latinMap), { recursive: true });
+  fs.writeFileSync(path.join(latin, "button.figma.tsx"), tpl("Button", "1-2", "Button.tsx"));
+  fs.writeFileSync(latinMap, latinBytes);
+  const enc = bunSync([seed, ".", "design"], { cwd: latin, timeoutMs: 10000 });
+  ok("[seed-map] a map that is not UTF-8 is refused, its bytes untouched", enc.status === 2 && enc.stderr.includes("is not UTF-8 text") && fs.readFileSync(latinMap).equals(latinBytes));
+
+  // A map saved while the scan runs. A FIFO among the sources holds the scan: it has a reader only once the map was read.
+  const holdScan = async (name: string, before: string | null, during: string) => {
+    const at = path.join(tmp, name), map = path.join(at, "design", "components.json"), fifo = path.join(at, "src", "held.figma.tsx");
+    fs.mkdirSync(path.dirname(map), { recursive: true });
+    fs.mkdirSync(path.dirname(fifo), { recursive: true });
+    if (before !== null) fs.writeFileSync(map, before);
+    if (spawnSync("mkfifo", [fifo]).status !== 0) return null;
+    const run = bun([seed, "src", "design"], { cwd: at, timeoutMs: 15000 });
+    let fd: number | undefined;
+    for (const end = Date.now() + 10000; fd === undefined && Date.now() < end;) {
+      try { fd = fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK); } catch { await new Promise((r) => setTimeout(r, 10)); }
+    }
+    if (fd !== undefined) {
+      fs.writeFileSync(map, during);
+      fs.writeSync(fd, tpl("Button", "1-2", "Button.tsx"));
+      fs.closeSync(fd);
+    }
+    const r = await run;
+    return { status: r.status, stderr: r.stderr, text: fs.readFileSync(map, "utf8") };
+  };
+  if (process.platform === "win32") console.log("  (skipped: a map saved during the scan — no FIFO on Windows)");
+  else {
+    for (const [what, name, before] of [["changed", "saved-changed", card], ["created", "saved-created", null]] as const) {
+      const r = await holdScan(name, before, `<<<<<<< HEAD\n${card}`);
+      ok(`[seed-map] a map ${what} during the scan is not written over`, r?.status === 2 && r.text === `<<<<<<< HEAD\n${card}` && r.stderr.includes("changed while the code was being scanned"));
+    }
+    const same = await holdScan("saved-same", card, card);
+    ok("[seed-map] …and one saved with the same content is merged into", same?.status === 0 && same.text.includes('"Button"') && same.text.includes("@acme/ui"));
+  }
 
   const entries = (text: string | null) => JSON.parse((text ?? "").replace(/^\ufeff/, "")) as Record<string, ComponentsEntry>;
   const none = seedOver("map-missing", null);
