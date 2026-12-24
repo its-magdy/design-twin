@@ -38,7 +38,8 @@ report draws a warning: after the last code change, measure again, then `--compa
 
 The `Stop` hook (`verify-build.js`, as your turn ends) checks the plans your session wrote (Write/Edit, or
 plan-skeleton's `--out`) and the plan whose `files[]` alone lists a file you wrote with Write/Edit — it does not
-read other shell commands, so edit the plan and the code with Write/Edit, not `sed`/`cp`/a redirect. A session that claims no
+read other shell commands, so edit the plan and the code with Write/Edit, not `sed`/`cp`/a redirect. It finds
+the project when your shell is in a subfolder of it, too. A session that claims no
 plan checks nothing — an orchestrator that only delegated, or one that edited only files several plans share; the
 screen-builder's own hook still gates each delegated build. A builder that claimed none is sent back once (a block
 naming the open plans): it runs `verify-build <plan.json>` on the plan it built, fixes what that blocks on, and names

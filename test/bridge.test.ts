@@ -380,7 +380,7 @@ console.log("\nseed-components — Code Connect batch files (.figma.batch.json):
 
   const notText = batchSeed("batch-not-text", {
     "i.figma.batch.ts": batchTemplate,
-    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [check, { ...arrow, component: 42, source: [] }, { ...button, component: 0, source: false }, { url: link("3-3"), name: "Nil", component: null, source: null }] }),
+    "i.figma.batch.json": json({ templateFile: "./i.figma.batch.ts", components: [check, { ...arrow, component: 42, source: [] }, { ...button, name: "PrimaryButton", component: 0, source: false }, { url: link("3-3"), name: "Nil", component: null, source: null }] }),
   });
   ok("[seed-batch] a component or source that is not text is reported, and the entry still read",
     notText.map.ArrowIcon?.nodeId === "1:1" && notText.warnings.length === 1 && (notText.warnings[0] ?? "").endsWith("entry 2 (component, source), entry 3 (component, source)"));

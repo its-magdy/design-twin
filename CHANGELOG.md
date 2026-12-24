@@ -166,7 +166,15 @@ list of merged PRs.
   or that it failed.
 - `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
   without a word. It also warns about what it could not use: a batch file or entry that is broken, another Code Connect
-  file it could not understand, and a mapping it found no component name for.
+  file it could not understand, and a mapping it left out (no component name, or a name another component has).
+- The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
+  the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
+- The visual-verifier's guard reads more of what a shell command runs:
+  - A pattern kill or an install inside `if`, `while`, `until`, `{ … }`, a function, or after `!` is refused.
+  - So is a kill through a variable: `PIDS=$(pgrep -f vite); kill $PIDS`, a `for` or `while read` loop over found
+    processes, or `K=pkill; $K node`. A PID the verifier recorded itself (`kill $DEV_PID`) is allowed as before.
+  - `command -v yarn` is no longer refused, since it only looks the program up. Neither are `kill -0`, which only asks
+    whether a process runs, `pkill -P $DEV_PID`, and `kill -- -$(ps -o pgid= -p $DEV_PID)`.
 
 ### Security
 

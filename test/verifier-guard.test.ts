@@ -147,6 +147,64 @@ const KILLS: readonly string[] = [
 ];
 for (const c of KILLS) check(c, denied(bash(c)));
 
+// Each pair: a command newly read for what it runs, and an ordinary one of the same shape that stays allowed.
+console.log("\nBash — inside keywords, through variables, and `command -v` (refused | allowed):");
+const SHAPES: ReadonlyArray<readonly [refused: string, allowed: string]> = [
+  // after a keyword
+  ["if pkill node; then echo ok; fi", "if kill -0 $DEV_PID 2>/dev/null; then echo up; fi"],
+  ["if true; then pkill node; fi", "if [ -f dev.pid ]; then kill \"$(cat dev.pid)\"; fi"],
+  ["if a; then b; elif killall node; then c; else d; fi", "if a; then b; elif curl -sf http://localhost:5173/; then c; else npm run dev; fi"],
+  ["if a; then b; else npm ci; fi", "if a; then b; else npm run build; fi"],
+  ["while pkill node; do sleep 1; done", "while kill -0 $DEV_PID; do sleep 1; done"],
+  ["until curl -s localhost:5173; do npm install; done", "until curl -s localhost:5173; do sleep 1; done"],
+  ["for i in 1 2; do pkill -f vite; done", "for i in $(seq 1 30); do curl -sf http://localhost:5173/ && break; sleep 1; done"],
+  ["{ pkill node; }", "{ kill 4242; }"], ["! pkill node", "! pgrep -f vite"], ["if ! { ! killall node; }; then :; fi", "if ! pgrep -f vite >/dev/null; then npx vite --port 5174 & fi"],
+  ["stop() { pkill node; }; stop", "stop() { kill \"$DEV_PID\"; }; stop"], ["function stop { killall node; }", "function stop { kill $DEV_PID; }"],
+  ["if ! [ -d node_modules ]; then\n  bun install\nfi", "if ! [ -d node_modules ]; then\n  echo 'then npm install'\nfi"],
+  ["then_=1; ! sudo env A=1 pkill x", "echo if pkill node; echo '{ pkill node; }'"],
+  ["! ! ! ! ! ! ! ! ! pkill node", "! ! ! ! ! ! ! ! ! true"],
+  // a kill through a variable a lookup filled
+  ["PIDS=$(pgrep -f vite); kill $PIDS", "npm run dev & DEV_PID=$!; sleep 1; kill $DEV_PID"],
+  ["PID=`lsof -ti:5173`\nkill -9 \"${PID}\"", "PID=$(cat dev.pid)\nkill -9 \"${PID}\""],
+  ["PID=$(sudo lsof -ti:5173) && kill $PID", "PID=$(lsof -ti:5173) && echo \"port 5173: $PID\"; kill $DEV_PID"],
+  ["PID=$(cat dev.pid || pgrep vite); kill $PID", "PID=$(cat dev.pid || echo 4242); kill $PID"],
+  ["export PID=$(pidof node); kill $PID", "export PID=$!; kill $PID"], ["PIDS=($(pgrep node)); kill \"${PIDS[@]}\"", "PIDS=($A_PID $B_PID); kill \"${PIDS[@]}\""],
+  ["A=$(pgrep node); B=$(echo $A | head -1); kill $B", "A=$(pgrep node); A=$!; kill $A"],
+  ["PID=$(pgrep vite); [ -z \"$PID\" ] && PID=$!; kill $PID", "PID=$!; [ -z \"$PID\" ] && PID=$(cat dev.pid); kill $PID"],
+  ["if PID=$(pgrep vite); then kill $PID; fi", "if PID=$(cat dev.pid); then kill $PID; fi"],
+  ["for p in $(pgrep -f vite); do kill $p; done", "for p in $(cat pids.txt); do kill $p; done"],
+  ["P=$(pgrep vite); for p in $P; do kill -9 $p; done", "for p in $(pgrep vite); do echo $p; done; for p in $A $B; do kill $p; done"],
+  ["pgrep -f vite | while read p; do kill $p; done", "pgrep -P $DEV_PID | while read p; do kill $p; done"],
+  ["ps aux 2>&1 | grep vite | awk '{print $2}' | while IFS= read -r pid; do kill \"$pid\"; done", "cat pids.txt 2>&1 | sort | while IFS= read -r pid; do kill \"$pid\"; done"],
+  ["while read -r p; do kill $p; done < <(pgrep node)", "while read -r p; do kill $p; done < pids.txt; pgrep -fl vite"],
+  ["while read -r p; do kill $p; done <<< \"$(pgrep node)\"", "while read -r p; do kill $p; done <<< \"$(cat pids.txt)\""],
+  ["pgrep node | while read p; do if true; then kill $p; fi; done", "pgrep node | while read p; do echo $p; done; kill $DEV_PID"],
+  ["mapfile -t P < <(pgrep node); kill \"${P[@]}\"", "mapfile -t P < pids.txt; kill \"${P[@]}\""], ["pgrep node | { read p; kill $p; }", "cat dev.pid | { read p; kill $p; }"],
+  ["PIDS=$(pgrep node); bash -c \"kill $PIDS\"", "bash -c \"kill $DEV_PID\""], ["PIDS=$(pgrep node); eval \"kill $PIDS\"", "eval \"kill $DEV_PID\""],
+  ["PID=$(pgrep -o vite); (PID=$(cat dev.pid)); kill \"$PID\"", "PID=$(pgrep -o vite); PID=$(cat dev.pid); kill \"$PID\""],
+  ["(P=$(pgrep vite); kill $P)", "DEV_PID=$!; (DEV_PID=$(pgrep -o vite); ps -p \"$DEV_PID\"); kill \"$DEV_PID\""],
+  ["P=$(pgrep -o node); pkill -P \"$P\"", "P=$(cat dev.pid); pkill -P \"$P\""],
+  ["if true; then TOOL=npm; fi; $TOOL install", "TOOL=echo; if false; then TOOL=npm; fi; \"$TOOL\" install"],
+  // the group and the children of a recorded PID: what the refusal itself recommends
+  ["PGID=$(ps -o pgid= -C node); kill -- -$PGID", "PGID=$(ps -o pgid= -p \"$DEV_PID\" | tr -d ' '); kill -- -$PGID"],
+  ["CHILDREN=$(pgrep -P 1 node); kill $CHILDREN", "CHILDREN=$(pgrep -P $DEV_PID); kill $CHILDREN $DEV_PID"], ["pkill -P $DEV_PID node", "pkill -P $DEV_PID"],
+  // a program or PID named by a variable
+  ["K=pkill; $K node", "K=kill; $K 4242"], ["K='pkill -f'; $K vite", "K='kill -9'; $K $DEV_PID"], ["CMD='killall node'; bash -c \"$CMD\"", "CMD='killall node'; echo \"$CMD\""],
+  ["SUDO=; $SUDO pkill node", "SUDO=; $SUDO kill 4242"], ["P=0; kill $P", "P=4242; kill $P"], ["PM=npm; $PM install", "PM=npm; $PM run dev"],
+  // looking a program up runs nothing; running it does
+  ["command yarn", "command -v yarn"], ["command -p yarn install", "command -V yarn"], ["pgrep node | xargs kill -9", "pgrep node | xargs kill -0"], ["kill -9 $(pgrep node)", "kill -- -$(ps -o pgid= -p $DEV_PID)"], ["command -v yarn && yarn install", "command -v yarn >/dev/null 2>&1 && yarn dev"],
+  ["if command -v yarn >/dev/null; then yarn; fi", "if command -v yarn >/dev/null; then yarn dev; fi"], ["command pkill node", "command -v pkill killall"],
+  ["$(command -v yarn) install", "$(command -v yarn) --version"], ["Y=$(command -v yarn); $Y install", "Y=$(command -v yarn); echo $Y; which yarn; type yarn"],
+];
+for (const [no, ok] of SHAPES) { check(`refused: ${JSON.stringify(no)}`, denied(bash(no))); check(`  allowed: ${JSON.stringify(ok)}`, allowed(bash(ok))); }
+
+check("a variable that doubles itself, 300 nested substitutions and 3000 nested loops are answered at once", (() => {
+  const t0 = performance.now();
+  const doubled = bashVerdict("A=xxxxxxxx; " + "A=$A$A; ".repeat(60) + "kill 4242"), nested = bashVerdict("P=" + "$(echo ".repeat(300) + "x" + ")".repeat(300) + "; kill $P");
+  const loops = bashVerdict("while read x; do ".repeat(3000) + "kill $x; " + "done; ".repeat(3000));
+  return doubled === null && nested === null && loops === null && performance.now() - t0 < 3000;
+})());
+
 console.log("\nBash — refused (dependency installs):");
 const INSTALLS: readonly string[] = [
   "npm install", "npm i", "npm ci", "npm i -D playwright", "npm install --save-dev @playwright/test", "npm --prefix apps/web install",
@@ -257,6 +315,7 @@ const PS_OK: readonly string[] = [
   "node x.js 2>&1", "node x.js > $null", "node x.js 2> $null",
   "Set-Content src/App.tsx x", "Copy-Item a.json design/verify/a.json", "echo 'Stop-Process -Name node'", "npm ls playwright", "npx vite --port 5174",
   "pwsh -NoProfile -Command \"Get-Process -Id 4242\"", "if ($ok) { Stop-Process -Id 4242 }",
+  "try { Stop-Process -Id 4242 } catch { }", "$p = Start-Process node -PassThru; Stop-Process -Id $p.Id", "$p = Get-Process -Id 4242; Stop-Process -Id $p.Id", "$p = Get-Process -Id 4242 -ErrorAction Stop; Stop-Process -Id $p.Id", "$ids = Get-Process node; Write-Output $ids; Stop-Process -Id $devPid",
 ];
 for (const c of PS_OK) check(c, allowed(ps(c)));
 
@@ -267,6 +326,8 @@ const PS_KILLS: readonly string[] = [
   "Get-Process node | ForEach-Object { Stop-Process -Id $_.Id } ; Get-Process vite | Stop-Process",
   "Stop-Process -Id (Get-Process node).Id", "Stop-Process -Id $(Get-Process node).Id",
   "Stop-Process -Id (Get-NetTCPConnection -LocalPort 5173).OwningProcess", "Get-NetTCPConnection -LocalPort 5173 | Select -Expand OwningProcess | Stop-Process",
+  "try { Stop-Process -Name node } catch { }", "if ($x) { a }\nelse { Stop-Process -Name node }",
+  "$p = Get-Process node; Stop-Process -Id $p.Id", "$p = Get-Process -Name node -ErrorAction Stop; Stop-Process -Id $p.Id", "$id = (Get-Process node).Id; Stop-Process -Id $Id", "foreach ($p in Get-Process node) { kill $p.Id }",
   "if ($x) { Stop-Process -Name node }", "{ Stop-Process -Name node }",
   "taskkill /IM node.exe /F", "taskkill /F /FI \"IMAGENAME eq node.exe\"", "cmd /c taskkill /im node.exe /f", "cmd.exe /c \"taskkill /F /IM node.exe\"",
   "pwsh -Command \"Stop-Process -Name node\"", "powershell.exe -NoProfile -c 'Get-Process node | Stop-Process'", "pwsh -c Stop-Process -Name node",
