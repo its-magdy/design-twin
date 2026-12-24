@@ -65,6 +65,8 @@ export interface KeyedUpdate {
   patches: Map<number, PatchTarget>;
   /** what each text built anew takes over from the one it replaces, by its index in `plan.builds` (hand-edits.ts) */
   carried: Map<number, Carried>;
+  /** the ids of every layer the update's removals take, as it was planned: all it may remove (checkRemoval) */
+  goes: ReadonlySet<string>;
   /** nodes the new spec drops that are left in place: stamped by a build that recorded no node ids (keyed-store.ts) */
   notRemoved?: SceneNode[];
 }
@@ -275,6 +277,8 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       if (b.replaces && l) bad(b.path + ": " + label(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but " + label(l) + " was stamped by an earlier version of the plugin that did not record node ids, so it cannot be told from a copy the designer made of it; delete it in Figma, then send the spec again");
     }
     plan.removals = plan.removals.filter((r) => { if (!legacyIn(r, key)) return true; legacy.push(r); return false; });
+    const goes = new Set<string>();
+    for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
     for (const b of plan.builds) {
       if (!b.replaces) continue;
       const f = foreignIn(b.replaces, key);
@@ -329,7 +333,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }
-    if (problems.length === before) t.update = { key, root, plan, patches, carried, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
+    if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
   }
   return { problems };
 }
@@ -445,11 +449,15 @@ export function updatedNodes(plan: Plan<SceneNode>, defs?: DefsPlan | null): Sce
 }
 
 /** Throws when a node an update is about to remove now holds a layer its key did not build (one an op of the same batch,
- *  or the designer, put there since the batch was checked): it is run on every removal before the first one. */
+ *  or the designer, put there since the batch was checked), or one of the key's own that was not in a node to be removed
+ *  when the update was planned (moved there while the batch ran: a layer it just built, or one it keeps, would be lost
+ *  and still reported). It is run on every removal before the first one. */
 export function checkRemoval(u: KeyedUpdate, n: SceneNode): void {
   if (!inDocument(n)) return; // gone already: nothing of it is removed (writes.ts), and it is never read
   const f = foreignIn(n, u.key);
   if (f) throw new Error(label(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label(f) + ", which that key did not build; nothing was removed");
+  const moved = layersTaken(n).filter((x) => !u.goes.has(x.id))[0];
+  if (moved) throw new Error(label(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label(moved) + ", moved into it while the batch ran; nothing was removed — move that layer out if it is still there, and send the batch again");
   const lock = lockedRemoval(n);
   if (lock !== null) throw new Error(label(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but " + lock + ": the designer locked it, so nothing was removed (unlock it in Figma first)");
 }
@@ -560,8 +568,11 @@ export function removalCount(u: KeyedUpdate): number {
 
 /** The nodes an update removes once its batch has landed: the ones the new spec dropped, and the ones built anew. */
 export function removalsOf(u: KeyedUpdate): SceneNode[] {
-  const out = u.plan.removals.slice();
-  for (const b of u.plan.builds) if (b.replaces) out.push(b.replaces);
+  return goingOf(u.plan);
+}
+function goingOf(plan: Plan<SceneNode>): SceneNode[] {
+  const out = plan.removals.slice();
+  for (const b of plan.builds) if (b.replaces) out.push(b.replaces);
   return out;
 }
 

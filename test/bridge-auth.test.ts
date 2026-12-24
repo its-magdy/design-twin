@@ -193,31 +193,47 @@ console.log("not the bridge:");
   relay.close();
   bridge.close();
 }
-{
-  // The same port, one after the other: a listener takes the plugin's socket, gives the port up, and passes that socket
-  // on to the bridge that starts there next.
+/** The same port, one after the other: a listener takes the first socket `dial` opens, gives the port up, and passes that
+ *  socket on to the bridge that starts there next (`run`). A dial that
+ *  lands while a bridge is still starting can be refused the same way. False when this OS does not let the port change hands with a socket open. */
+async function dialledTooEarly<T>(dial: (port: number) => T, run: (dialled: T, bridge: ReturnType<typeof core.createBridge>) => Promise<void>, done: (dialled: T) => void): Promise<boolean> {
   const held: net.Socket[] = [];
   const squatter = net.createServer((s) => { s.pause(); s.on("error", () => {}); held.push(s); });
   await new Promise<void>((r) => squatter.listen(0, "127.0.0.1", () => r()));
   const port = (squatter.address() as AddressInfo).port;
-  const victim = client(port);
+  const dialled = dial(port);
   await until(() => held.length === 1);
   await sleep(50);
   squatter.close();
   let failed: Error | null = null;
   const bridge = core.createBridge(settingsAt(port), { settleMs: 0, onListenError: (e) => { failed = e; } });
   await sleep(20);
-  if (failed === null) {
-    const a = must(held[0], "the victim's socket"), b = net.connect(port, "127.0.0.1");
+  const handed = failed === null;
+  if (handed) {
+    const a = must(held[0], "the early socket"), b = net.connect(port, "127.0.0.1");
     b.on("error", () => {});
     a.pipe(b); b.pipe(a);
-    await settled(victim);
-    check("a socket dialled before the bridge was listening is refused 4409, though its proof is right", victim.code === core.CLOSE_STALE_DIAL && !victim.open && bridge.listClients().length === 0);
-  } else check("(this OS does not let the port change hands with a socket still open: nothing to pass on)", true);
-  victim.c.terminate();
+    await run(dialled, bridge);
+  }
+  done(dialled);
   for (const s of held) s.destroy();
   bridge.close();
+  return handed;
 }
+const NOT_HANDED = "(this OS does not let the port change hands with a socket still open: nothing to pass on)";
+if (!await dialledTooEarly((port) => client(port), async (victim, bridge) => {
+  await settled(victim);
+  check("a socket dialled before the bridge was listening is refused 4409, though its proof is right", victim.code === core.CLOSE_STALE_DIAL && !victim.open && bridge.listClients().length === 0);
+}, (victim) => victim.c.terminate())) check(NOT_HANDED, true);
+// The suites' own fake plugin, dialled that early (#367: it said it was connected, and the test stopped dialling).
+if (!await dialledTooEarly((port) => fakePlugin(port, { token: TOKEN, hello: { file: "Early" } }), async (p, bridge) => {
+  const outcome = await Promise.race([p.opened.then(() => "opened", (e: unknown) => String(e)), sleep(5000).then(() => "nothing in 5 s")]);
+  check(`a fake plugin refused as too early says so, never that it is open (${outcome})`, /code 4409/.test(outcome) && bridge.listClients().length === 0);
+}, (p) => p.stop())) check(NOT_HANDED, true);
+if (!await dialledTooEarly((port) => fakePlugin(port, { token: TOKEN, hello: { file: "Early" }, redial: { everyMs: 20 } }), async (_p, bridge) => {
+  await until(() => bridge.listClients().length === 1);
+  check("…and one that redials is connected by its next dial", bridge.listClients().length === 1);
+}, (p) => p.stop())) check(NOT_HANDED, true);
 {
   const { bridge, port } = newBridge();
   const early = client(port, { at: () => Date.now() - 60_000 });

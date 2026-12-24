@@ -3675,28 +3675,28 @@ void (async () => {
     const env: Record<string, string | undefined> = { ...process.env, DESIGNTWIN_CONFIG_DIR: cliDir, FIGMA_BRIDGE_PORT: "8789", FIGMA_BRIDGE_TOKEN: TOKEN };
     delete env.FIGMA_BRIDGE_TOKEN_FILE;
     const child = startChild([cli, "list", "--timeout", "10"], { env });
-    const exited = child.done.then((r) => r.status);
-    // Dial until the CLI's bridge is up (it binds after module load), then say hello and answer every command
-    // (listPages with the reply above, anything else with `{}`).
-    let plugin: FakePlugin | null = null;
-    for (let i = 0; i < 50 && !plugin; i++) {
-      await sleep(100);
-      const c = fakePlugin(8789, {
-        token: TOKEN, hello: { instanceId: "fig-list", file: "Sectioned App" },
-        on: answerAll((cmd) => (cmd === "listPages" ? listReply : {})),
-      });
-      plugin = await c.opened.then(() => c, () => null);
-    }
-    const timer = setTimeout(() => child.kill("SIGTERM"), 20000);
-    const code = await exited;
+    // Dial as a plugin window does, again after every close, until the CLI has exited: it binds whenever it has loaded,
+    // and a dial that races the bind can be connected and then refused (fake-plugin.ts REFUSED). It answers every
+    // command (listPages with the reply above, anything else with `{}`).
+    const plugin = fakePlugin(8789, {
+      token: TOKEN, hello: { instanceId: "fig-list", file: "Sectioned App" },
+      on: answerAll((cmd) => (cmd === "listPages" ? listReply : {})),
+      redial: { everyMs: 100 },
+    });
+    const timer = setTimeout(() => child.kill(), 20000);
+    const { status: code, signal } = await child.done;
     clearTimeout(timer);
+    plugin.stop();
     const stdout = child.stdout(), stderr = child.stderr();
-    plugin?.close();
-    ok("[list-cli] `dtwin list` against a fake plugin exits 0 and prints the reply", code === 0 && /"Sectioned App"/.test(stdout));
-    ok("[list-cli] the per-type breakdown counts layers from pages[].frames (not always empty)",
-      /2 page\(s\), 4 top-level layer\(s\) in "Sectioned App" — 2 FRAME, 1 SECTION, 1 TEXT\./.test(stderr));
-    ok("[list-cli] a page holding a SECTION prints the 'containers, not screens' hint",
-      /some top-level layers are SECTIONs/.test(stderr) && /dtwin list children <section id>/.test(stderr));
+    const printed = ((): unknown => { try { return JSON.parse(stdout) as unknown; } catch { return null; } })();
+    const passed = [
+      ok("[list-cli] `dtwin list` against a fake plugin exits 0 and prints the reply", code === 0 && isRecord(printed) && printed.file === "Sectioned App"),
+      ok("[list-cli] the per-type breakdown counts layers from pages[].frames (not always empty)",
+        /2 page\(s\), 4 top-level layer\(s\) in "Sectioned App" — 2 FRAME, 1 SECTION, 1 TEXT\./.test(stderr)),
+      ok("[list-cli] a page holding a SECTION prints the 'containers, not screens' hint",
+        /some top-level layers are SECTIONs/.test(stderr) && /dtwin list children <section id>/.test(stderr)),
+    ];
+    if (passed.includes(false)) console.log(`   (dtwin list exited ${code ?? signal}; stderr:)\n` + stderr.split("\n").map((l) => "   | " + l).join("\n"));
   }
 
   // ---------------------------------------------------------------- doctor

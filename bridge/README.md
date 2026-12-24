@@ -1385,7 +1385,8 @@ same key comes back and the result is still in the file, it is updated instead o
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place.
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
-the batch (move the layer out, or keep the node in the spec). Everything else is put back like any op's (as far as it can be) if the batch
+the batch (move the layer out, or keep the node in the spec). So does one that someone moves another layer of the same
+result into while the batch runs, a layer the batch has just built included: nothing is removed. Everything else is put back like any op's (as far as it can be) if the batch
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 

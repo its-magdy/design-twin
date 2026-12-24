@@ -16708,6 +16708,8 @@
         legacy.push(r);
         return false;
       });
+      const goes = /* @__PURE__ */ new Set();
+      for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
       for (const b of plan.builds) {
         if (!b.replaces) continue;
         const f = foreignIn(b.replaces, key);
@@ -16757,7 +16759,7 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, carried, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
+      if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
     }
     return { problems };
   }
@@ -16889,6 +16891,8 @@
     if (!inDocument(n)) return;
     const f = foreignIn(n, u.key);
     if (f) throw new Error(label7(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label7(f) + ", which that key did not build; nothing was removed");
+    const moved = layersTaken(n).filter((x) => !u.goes.has(x.id))[0];
+    if (moved) throw new Error(label7(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label7(moved) + ", moved into it while the batch ran; nothing was removed \u2014 move that layer out if it is still there, and send the batch again");
     const lock = lockedRemoval(n);
     if (lock !== null) throw new Error(label7(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but " + lock + ": the designer locked it, so nothing was removed (unlock it in Figma first)");
   }
@@ -16979,8 +16983,11 @@
     return n;
   }
   function removalsOf(u) {
-    const out = u.plan.removals.slice();
-    for (const b of u.plan.builds) if (b.replaces) out.push(b.replaces);
+    return goingOf(u.plan);
+  }
+  function goingOf(plan) {
+    const out = plan.removals.slice();
+    for (const b of plan.builds) if (b.replaces) out.push(b.replaces);
     return out;
   }
   var ALIGN_SELF = { min: "MIN", center: "CENTER", max: "MAX", stretch: "STRETCH" };
@@ -22076,6 +22083,9 @@
         return fail(i, op, e);
       }
     }
+    const lost = [...removalConflicts(list, trees.targets, none, protos.targets), ...ruleConflicts(rules.targets, trees.targets, /* @__PURE__ */ new Map(), none)][0];
+    const lostOp = lost ? list[lost.index] : void 0;
+    if (lost && lostOp) return fail(lost.index, lostOp, new Error(lost.message + " (a layer was moved while the batch ran; nothing was removed)"));
     for (const [i, t] of structure.deletes) {
       const op = list[i];
       if (!op) continue;
@@ -22102,8 +22112,8 @@
       const r = await fail(i, op, e);
       if ("stale" in r || "own" in r) return r;
       const deleted = rows.filter((a) => a !== void 0 && a.deleted === true).length;
-      const lost = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
-      return lost.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost.join(", ") } : r;
+      const lost2 = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
+      return lost2.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost2.join(", ") } : r;
     };
     for (const [i, t] of trees.targets) {
       const op = list[i];
@@ -22204,7 +22214,7 @@
     const gone = /* @__PURE__ */ new Map();
     for (const [i, t] of targets) {
       if (!t.update) continue;
-      for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
+      for (const n of removalsOf(t.update).filter(inDocument)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
     }
     const out = [];
     if (!gone.size) return out;
@@ -22245,7 +22255,7 @@
     for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
     for (const [i, t] of trees) {
       if (!t.update) continue;
-      for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
+      for (const n of removalsOf(t.update).filter(inDocument)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
     }
     const out = [];
     if (!gone.size) return out;
