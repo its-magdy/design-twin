@@ -261,8 +261,8 @@ list of merged PRs.
 - A text in several colours is no longer judged by its first colour alone:
   - The audit measures the contrast of each part and quotes the ones that fail. It says "check by eye" for a part painted
     with a gradient or an image.
-  - Cross-check reads the variables of every part, gradient stops included, for the token pairs and for colours bound in
-    different modes.
+  - Cross-check judges the variable of each colour on its background, and counts the variables of every part, gradient
+    stops included, when it looks for colours bound in different modes.
   - Verify lists the later parts' colours as not compared (`run colours`), so you know to check them by eye. It reads the
     first part's colour where those words are: `<p><b>Total</b> due</p>` with the right colours is no longer reported.
 
