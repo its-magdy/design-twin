@@ -1,0 +1,285 @@
+// export-indexes.ts — the indexes a pull MERGES into: what is on disk before it writes, and what a page walk leaves of it.
+//
+// An export directory fills up over many pulls, so no pull may write an index from its own reply alone. pages-layout.ts
+// says what a pull's own files and rows are (pure, shared with the plugin's download); write-out.ts writes bytes, under
+// the export's lock. This module is between them: it reads the earlier indexes, and merges a walk into them. (A single
+// screen merges by pages-layout.ts mergeScreenIndex / mergeRootIndex.)
+//
+// An index that is there but unusable (a merge conflict's markers, a hand edit) is never taken for an absent one: it is
+// copied to `<file>.broken` before it is replaced, the pull says so, and its rows are taken from the other index — the
+// root lists every page's screens, and each page index lists its own.
+import fs from "node:fs";
+import path from "node:path";
+import { errCode } from "./errmsg.ts";
+import { ifDefined, isRecord } from "./json-util.ts";
+import { sameFigmaFile, sameScreenRow } from "./pages-layout.ts";
+import type { KnownPageDir, PageLayout, ScreenIndexRow } from "./pages-layout.ts";
+import { isRowList } from "./export-reader.ts";
+import { anyJson, readJson } from "./read-json.ts";
+import type { IndexRow, IrNode, LayersDoc } from "./doc-types.ts";
+
+/** A JSON file to merge into: its document, null when there is none, or `broken` — why it is there but unusable. */
+export function readToMerge(file: string, usable: (doc: unknown) => boolean): { doc: unknown; broken?: string } {
+  const read = readJson(file, anyJson);
+  if ("error" in read) return read.missing ? { doc: null } : { doc: null, broken: read.error };
+  return usable(read.doc) ? { doc: read.doc } : { doc: null, broken: "is not a document dtwin writes" };
+}
+
+/** Copies an unusable file to `<file>.broken` (`.broken-2`, …: never over an earlier one) and returns the copy's name.
+ *  Throws when it cannot be copied, so a file that could not be kept is not replaced either. */
+export function setAside(file: string): string {
+  for (let i = 1; ; i++) {
+    const to = file + ".broken" + (i > 1 ? "-" + i : "");
+    try { fs.copyFileSync(file, to, fs.constants.COPYFILE_EXCL); return path.basename(to); } catch (e) { if (errCode(e) !== "EEXIST") throw e; }
+  }
+}
+
+const rowsOf = (doc: unknown): unknown[] => (isRecord(doc) && Array.isArray(doc.layers) ? doc.layers.filter(Boolean) : []);
+const str = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
+
+/** The page indexes of an export before a pull writes to it. */
+export interface PriorIndexes {
+  /** pages/index.json with its `pageDirs` and `layers` put together again from the page indexes (readPriorIndexes);
+   *  null when the export has no index at all */
+  root: Record<string, unknown> | null;
+  /** every directory under pages/ that holds a known page */
+  dirs: KnownPageDir[];
+  /** a directory's index; put together from the root's rows when it is unusable or missing, null when nothing lists it */
+  pageIndex(dir: string): Record<string, unknown> | null;
+  /** the unusable indexes ("/"-separated, relative to the export), and why */
+  broken: ReadonlyMap<string, string>;
+}
+
+/**
+ * Reads the indexes, the page indexes first: every pull writes its page's index before the root, so a page index is
+ * never behind the root for the rows of its own directory. The root can be behind: a pull stopped between the two, and
+ * dtwin 0.3.1 and earlier wrote a walk's own pages into it and nothing else. So the root's rows are the page indexes',
+ * each screen once (the one whose file was written last: a page renamed in Figma leaves its old directory's rows), and
+ * the root's own only where no page index is.
+ *
+ * Every row comes with a date, because a walk's row had none before it carried `exportedAt`: the root's stamp when the
+ * root listed it, else the time its file was written.
+ */
+export function readPriorIndexes(exportDir: string): PriorIndexes {
+  const broken = new Map<string, string>();
+  const read = (rel: string, usable: (doc: Record<string, unknown>) => boolean): Record<string, unknown> | null => {
+    const r = readToMerge(path.join(exportDir, rel), (d) => isRecord(d) && usable(d));
+    if (r.broken) broken.set(rel, r.broken);
+    return isRecord(r.doc) ? r.doc : null;
+  };
+  let names: string[] = [];
+  try { names = fs.readdirSync(path.join(exportDir, "pages"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { /* no pages/ yet */ }
+  const onDisk = read("pages/index.json", (d) => (Array.isArray(d.pageDirs) || Array.isArray(d.layers)) && (d.layers === undefined || isRowList(d.layers)));
+  const rootRows = rowsOf(onDisk), rootStamp = onDisk ? str(onDisk.exportedAt) : null;
+  const listed = new Set(rootRows.map(fileOf));
+  const entries: unknown[] = onDisk && Array.isArray(onDisk.pageDirs) ? onDisk.pageDirs : [];
+  const written = new Map<string, number>();
+  const writtenAt = (file: string | null): number => {
+    if (file === null) return -1;
+    let t = written.get(file);
+    if (t === undefined) { try { t = fs.statSync(path.join(exportDir, file)).mtimeMs; } catch { t = -1; } written.set(file, t); }
+    return t;
+  };
+  const dated = (row: unknown): unknown => {
+    if (!isRecord(row) || str(row.exportedAt)) return row;
+    const file = fileOf(row), t = writtenAt(file);
+    const at = rootStamp && listed.has(file) ? rootStamp : t >= 0 ? new Date(t).toISOString() : null;
+    return at ? { ...row, exportedAt: at } : row;
+  };
+
+  const pages = new Map<string, Record<string, unknown> | null>();
+  for (const dir of names) {
+    const doc = read(`pages/${dir}/index.json`, (d) => isRowList(d.layers));
+    if (doc) { pages.set(dir, { ...doc, layers: rowsOf(doc).map(dated) }); continue; }
+    const entry = entries.find((e) => isRecord(e) && e.dir === dir);
+    pages.set(dir, isRecord(entry) ? { page: entry.page, pageId: entry.pageId, layers: rootRows.filter((r) => inDir(fileOf(r), dir)).map(dated) } : null);
+  }
+
+  const rows: unknown[] = [];
+  const at = new Map<unknown, number[]>(); // node id -> where its rows are in `rows`
+  const add = (row: unknown): void => {
+    const id = isRecord(row) ? row.id : undefined;
+    const same = (at.get(id) ?? []).find((i) => { const k = rows[i]; return isRecord(k) && isRecord(row) && (sameScreenRow(k, asRow(row)) || sameScreenRow(row, asRow(k))); });
+    if (same !== undefined) { if (writtenAt(fileOf(row)) > writtenAt(fileOf(rows[same]))) rows[same] = row; return; }
+    at.set(id, [...(at.get(id) ?? []), rows.length]);
+    rows.push(row);
+  };
+  for (const doc of pages.values()) for (const r of rowsOf(doc)) add(r);
+  for (const r of rootRows) if (![...pages].some(([dir, doc]) => doc && inDir(fileOf(r), dir))) add(dated(r));
+  const pageDirs = [...pages].flatMap(([dir, doc]) => {
+    const n = rowsOf(doc).length;
+    return doc && n ? [{ page: doc.page, pageId: doc.pageId, dir, index: `pages/${dir}/index.json`, layers: n }] : [];
+  });
+  const root = onDisk || rows.length ? { ...onDisk, pageDirs, layers: rows } : null;
+
+  // A directory nothing describes (no index, or an unusable one the root does not list) is left out: the next page of
+  // that name takes it, as it would an empty one. Its unusable index is still set aside, never lost.
+  const dirs = [...pages].flatMap(([dir, doc]): KnownPageDir[] => {
+    if (!doc) return [];
+    const fileKeys = [...new Set(rowsOf(doc).map((r) => (isRecord(r) ? str(r.sourceFileKey) : null)).filter((k): k is string => k !== null))];
+    return [{ dir, page: str(doc.page), pageId: str(doc.pageId), fileKeys }];
+  });
+  return { root, dirs, pageIndex: (dir) => pages.get(dir) ?? null, broken };
+}
+const fileOf = (row: unknown): string | null => (isRecord(row) ? str(row.file) : null);
+const inDir = (file: string | null, dir: string): boolean => file !== null && file.startsWith(`pages/${dir}/`);
+// A row read off disk as sameScreenRow takes one: only its identity fields are read.
+const asRow = (r: Record<string, unknown>): ScreenIndexRow => ({
+  name: str(r.name) ?? "", id: str(r.id) ?? "", file: str(r.file) ?? "", page: str(r.page), pageId: str(r.pageId),
+  ...ifDefined("sourceFile", str(r.sourceFile) ?? undefined), ...ifDefined("sourceFileKey", str(r.sourceFileKey) ?? undefined),
+});
+
+/** The other page indexes that list a screen `row` replaces (its page was renamed or it moved, so it has a new directory),
+ *  without it: left there, its old row would come back once the new one is gone. */
+export function withoutScreen(prior: PriorIndexes, row: ScreenIndexRow, ownDir: string): Array<{ path: string; data: { layers: unknown[] } }> {
+  return prior.dirs.flatMap(({ dir }) => {
+    const doc = dir === ownDir ? null : prior.pageIndex(dir);
+    const before = rowsOf(doc), layers = before.filter((r) => !sameScreenRow(r, row));
+    return layers.length === before.length ? [] : [{ path: `pages/${dir}/index.json`, data: { ...doc, layers } }];
+  });
+}
+
+/** Whether a walk read everything on the pages it covered. When not (a depth limit, a layer or a page Figma could not
+ *  read), what it did not find may still be there. A page that failed is said only in the plugin's warnings (collect.ts). */
+export function walkIsComplete(doc: LayersDoc): boolean {
+  const m = doc.manifest;
+  if (!m) return true;
+  return !m.truncated && !m.unreadable && !(m.warnings ?? []).some((w) => /may miss pages|^page '.*' (?:failed to load|could not be read)/s.test(w));
+}
+
+/** Whether a complete walk also read every variable it met: one Figma could not look up is said only in the warnings
+ *  (run.ts varName). It says nothing about the screens, so it is not part of walkIsComplete. */
+export const variablesAreComplete = (doc: LayersDoc): boolean =>
+  walkIsComplete(doc) && !(doc.manifest?.warnings ?? []).some((w) => w.startsWith("variable metadata unavailable"));
+
+/** A screen an earlier pull wrote that a walk of its page no longer finds. */
+export interface StaleScreen {
+  name: string;
+  id: string;
+  /** its file, still on disk */
+  file: string;
+  /** `renamed`: the walk wrote the layer under another file name. `gone`: an earlier walk's top-level layer this walk
+   *  has nowhere. `unseen`: a screen pulled on its own that this walk has nowhere — deleted, moved to another page, or
+   *  inside something a walk exports as one picture, which cannot be told apart, so its row stays. */
+  why: "renamed" | "gone" | "unseen";
+}
+
+/** What a page walk writes to the indexes once it is merged with the earlier ones. */
+export interface MergedWalk {
+  indexFiles: Array<{ path: string; data: unknown }>;
+  root: Record<string, unknown>;
+  stale: StaleScreen[];
+  /** screen files of ANOTHER Figma file this walk writes over (a copied file repeats names and ids) */
+  replacedFromOther: string[];
+}
+
+function idsIn(roots: ReadonlyArray<IrNode | undefined>): Set<string> {
+  const ids = new Set<string>();
+  const visit = (n: IrNode | null | undefined): void => {
+    if (!n || typeof n !== "object") return;
+    ids.add(n.id);
+    if (Array.isArray(n.children)) for (const c of n.children) visit(c);
+  };
+  for (const r of roots) visit(r);
+  return ids;
+}
+
+/**
+ * Merges a walk's own layout (buildPageLayout) into the earlier indexes. A walk rewrites its pages' rows and leaves
+ * every other row it finds, as long as the row's file is on disk:
+ *   - a row of a screen the walk exported gives way to the walk's (sameScreenRow), which keeps the earlier row's
+ *     `variables` / `assets` pointers when it names the same file of the same Figma file: those siblings are still there;
+ *   - an earlier WALK's row (it has `bytes`) of a layer that is nowhere on its page any more is dropped, its file kept;
+ *   - a row a single-screen pull wrote is kept, whether or not the walk reached that layer.
+ * The same goes for the page indexes the walk does not write itself: one that loses a row (its page was renamed, so the
+ * walk's directory is another) is written again without it. The walk's own fields (`exportedAt`, `scope`, `flows`,
+ * `manifest`, …) are the root's. `oneFile`: whether two paths that differ only by case are one file on this disk.
+ */
+export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes, exists: (rel: string) => boolean, oneFile: (a: string, b: string) => boolean): MergedWalk {
+  const stale = new Map<string, StaleScreen>();
+  const replacedFromOther = new Set<string>();
+  const walked = built.meta.layers ?? [];
+  const byFile = new Map(walked.map((r) => [r.file.toLowerCase(), r]));
+  const byId = new Map<string, IndexRow[]>();
+  for (const r of walked) byId.set(r.id, [...(byId.get(r.id) ?? []), r]);
+  const ids = idsIn((doc.layers ?? []).map((l) => l.tree));
+  const source = { ...ifDefined("sourceFile", doc.sourceFile), ...ifDefined("sourceFileKey", doc.sourceFile ? doc.sourceFileKey : undefined) };
+  const walkedPages = built.meta.pageDirs;
+  const pageOf = (row: Record<string, unknown>) => walkedPages.find((p) => (p.pageId && row.pageId ? p.pageId === row.pageId : p.page === row.page));
+  // A page the walk covered and found no layers on has no directory of its own to merge: it is known by name only.
+  const named = new Set([...(doc.pages ?? []), ...(doc.page ? [doc.page] : [])]);
+  const cut = !walkIsComplete(doc); // absence says nothing
+  const keeps = (row: unknown): boolean => {
+    if (!isRecord(row)) return true;
+    const file = str(row.file), id = str(row.id);
+    if (file === null) return true;
+    const page = pageOf(row);
+    const mine = sameFigmaFile(row, { ...source, page: page ? page.page : str(row.page), pageId: page ? page.pageId ?? null : str(row.pageId) });
+    const over = byFile.get(file.toLowerCase());
+    if (over && (over.file === file || oneFile(over.file, file))) {
+      if (row.sourceFile && doc.sourceFile && !mine) replacedFromOther.add(file);
+      return false;
+    }
+    const there = exists(file);
+    if (id === null) return there;
+    const entry: Omit<StaleScreen, "why"> = { name: str(row.name) ?? id, id, file };
+    if ((byId.get(id) ?? []).some((w) => sameScreenRow(row, w))) {
+      if (there) stale.set(file, { ...entry, why: "renamed" });
+      return false;
+    }
+    if (!there) return false;
+    if (!mine || ids.has(id) || cut) return true;
+    if (page) {
+      const gone = typeof row.bytes === "number";
+      stale.set(file, { ...entry, why: gone ? "gone" : "unseen" });
+      return !gone;
+    }
+    if (doc.scope === "all-pages" || (typeof row.page === "string" && named.has(row.page))) stale.set(file, { ...entry, why: "unseen" });
+    return true;
+  };
+
+  const priorRows = rowsOf(prior.root);
+  const earlier = new Map(priorRows.map((r) => [fileOf(r), r]));
+  // The walk's row, with the pointers to the siblings an earlier single-screen pull of the same file left.
+  const withSiblings = (row: IndexRow): IndexRow => {
+    const was = earlier.get(row.file);
+    if (!isRecord(was) || !sameFigmaFile(was, row)) return row;
+    const pointer = (key: "variables" | "assets"): string | undefined => { const f = str(was[key]); return f !== null && !row[key] && exists(f) ? f : undefined; };
+    return { ...row, ...ifDefined("variables", pointer("variables")), ...ifDefined("assets", pointer("assets")) };
+  };
+
+  const own = new Set(walkedPages.map((p) => p.dir));
+  const indexFiles: MergedWalk["indexFiles"] = built.indexFiles.map((f, i) => {
+    const before = rowsOf(prior.pageIndex(walkedPages[i]?.dir ?? ""));
+    return { path: f.path, data: { ...f.data, layers: [...f.data.layers.map(withSiblings), ...before.filter(keeps)] } };
+  });
+  const counts = new Map(indexFiles.map((f) => [f.path, rowsOf(f.data).length]));
+  const otherDirs: unknown[] = [];
+  for (const { dir } of prior.dirs) {
+    if (own.has(dir)) continue;
+    const doc = prior.pageIndex(dir), before = rowsOf(doc), layers = before.filter(keeps);
+    if (doc && layers.length !== before.length) indexFiles.push({ path: `pages/${dir}/index.json`, data: { ...doc, layers } });
+    if (doc && layers.length) otherDirs.push({ page: doc.page, pageId: doc.pageId, dir, index: `pages/${dir}/index.json`, layers: layers.length });
+  }
+  const root = {
+    ...built.meta,
+    pageDirs: [...walkedPages.map((p) => ({ ...p, layers: counts.get(p.index) ?? p.layers })), ...otherDirs],
+    layers: [...walked.map(withSiblings), ...priorRows.filter(keeps)],
+  };
+  return { indexFiles, root, stale: [...stale.values()], replacedFromOther: [...replacedFromOther] };
+}
+
+/** The stale screens in words, one line per kind. */
+export function staleLines(stale: readonly StaleScreen[]): string[] {
+  const of = (why: StaleScreen["why"], say: (n: number) => string): string[] => {
+    const list = stale.filter((s) => s.why === why);
+    if (!list.length) return [];
+    const max = 10;
+    return [`STALE: ${say(list.length)}: ` + list.slice(0, max).map((s) => `'${s.name}' (${s.id}) ${s.file}`).join(", ") + (list.length > max ? `, …and ${list.length - max} more` : "")];
+  };
+  return [
+    ...of("gone", (n) => `${n} screen(s) from an earlier pull are not on their page in Figma any more — taken out of the index, files NOT deleted`),
+    ...of("renamed", (n) => `${n} screen(s) were renamed in Figma or moved since an earlier pull — the index names the new file, the old one was NOT deleted`),
+    ...of("unseen", (n) => `${n} screen(s) from an earlier pull were not found by this walk (deleted or moved in Figma, or inside a layer exported as one picture) — still in the index, check them`),
+  ];
+}

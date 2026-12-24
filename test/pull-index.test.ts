@@ -1,0 +1,324 @@
+// What one pull leaves of the pulls before it (bridge/src/write-out.ts, export-indexes.ts, pages-layout.ts pickPageDir,
+// variables-merge.ts keepLibraryVariables): the page and root indexes, variables.json, the design system's library
+// variables — and what the pull says when it does replace something. Invented screens, temp dirs only; binds no port.
+//   bun test/pull-index.test.ts
+//   bun test/pull-index.test.ts child <dir> <who> <count>    (its own second writer: <count> screens, one page each time)
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { check, report } from "./assert.ts";
+import { manifest, node, screenReply, variable } from "./fixtures.ts";
+import type { NodeInput, VariableInput } from "./fixtures.ts";
+import * as OUT from "../bridge/src/write-out.ts";
+import { acquireFileLock } from "../bridge/src/file-lock.ts";
+import { readExportIndex } from "../bridge/src/export-reader.ts";
+import { buildPageLayout } from "../bridge/src/pages-layout.ts";
+import type { LayersDoc, Manifest, Variable } from "../bridge/src/doc-types.ts";
+
+interface Row { id?: string; name?: string; file?: string; exportedAt?: string; variables?: string; assets?: string; sourceFile?: string }
+interface Dir { dir: string; page?: string; pageId?: string; layers?: number }
+const read = (...p: string[]): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(...p), "utf8")) as Record<string, unknown>;
+const rows = (dir: string, rel = "pages/index.json"): Row[] => read(dir, rel).layers as Row[];
+const dirs = (dir: string): Dir[] => read(dir, "pages/index.json").pageDirs as Dir[];
+const ids = (list: readonly Row[]): string => list.map((r) => r.id).sort().join(",");
+const made: string[] = [];
+const tmp = (tag: string): string => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-pullix-" + tag + "-")); made.push(d); return d; };
+
+interface Frame { id: string; name: string; page?: string; pageId?: string; children?: NodeInput[] }
+interface WalkOpts { at?: string; file?: string; key?: string; vars?: VariableInput[]; doc?: Partial<LayersDoc>; manifest?: Partial<Manifest> }
+const HOME = { page: "Home", pageId: "1:1" }, PREFS = { page: "Settings", pageId: "2:1" };
+const designSystem = (o: WalkOpts) => {
+  const vars: Variable[] = (o.vars ?? []).map(variable);
+  return { file: o.file ?? "Product", exportedAt: o.at ?? "2026-12-01T00:00:00.000Z", variables: vars,
+    collections: [...new Set(vars.map((v) => v.collection))].map((c) => ({ name: c ?? "", modes: ["Mode 1"], theming: false })),
+    styles: { paint: [], text: [], effect: [], grid: [] }, components: [], hygiene: [] };
+};
+function walk(dir: string, frames: Frame[], o: WalkOpts = {}, log: string[] = []): { warnings: string[] } {
+  const at = (f: Frame) => ({ page: f.page ?? HOME.page, pageId: f.pageId ?? HOME.pageId });
+  const res = OUT.writeExport(dir, {
+    designSystem: designSystem(o), assets: [], sourceFile: o.file ?? "Product", ...(o.key ? { sourceFileKey: o.key } : {}),
+    layersDoc: { exportedAt: o.at ?? "2026-12-01T00:00:00.000Z", scope: "page", manifest: manifest(o.manifest), ...o.doc,
+      index: frames.map((f) => ({ id: f.id, name: f.name, type: "FRAME" as const, ...at(f), nodes: 1, bytes: 10 })),
+      layers: frames.map((f) => ({ id: f.id, name: f.name, ...at(f), tree: node({ id: f.id, type: "FRAME", name: f.name, ...(f.children ? { children: f.children } : {}) }) })) },
+  }, (m) => log.push(m));
+  return { warnings: ("warnings" in res.wrote && res.wrote.warnings) || [] };
+}
+function pull(dir: string, f: Frame, o: WalkOpts = {}, log: string[] = []): { warnings: string[] } {
+  const res = OUT.writeScreen(dir, screenReply({
+    screenName: f.name, nodeId: f.id, page: f.page ?? HOME.page, pageId: f.pageId ?? HOME.pageId, sourceFile: o.file ?? "Product", ...(o.key ? { sourceFileKey: o.key } : {}),
+    screen: { screen: f.name, exportedAt: o.at ?? "2026-12-01T00:00:00.000Z", nodes: [{ id: f.id, type: "FRAME", name: f.name }], manifest: manifest(o.manifest) },
+    ...(o.vars ? { variables: { collections: [], variables: o.vars.map(variable), hygiene: [] } } : {}),
+  }), (m) => log.push(m));
+  return { warnings: ("warnings" in res.wrote && res.wrote.warnings) || [] };
+}
+/** One group of checks: a throw inside it is one failed check, so the later groups still run. */
+async function group(title: string, body: () => void | Promise<void>): Promise<void> {
+  console.log("\n" + title);
+  try { await body(); } catch (e) { check(`${title} ran to its end (${e instanceof Error ? e.message : String(e)})`, false); }
+}
+const v = (name: string, key: string, extra: Partial<VariableInput> = {}): VariableInput => ({ name, key, type: "COLOR", collection: "Kit", values: { "Mode 1": "#112233" }, ...extra });
+
+if (process.argv[2] === "child") {
+  const [dir = "", who = "", count = "0"] = process.argv.slice(3);
+  // both wait for the go file, so their writes overlap
+  for (const t0 = Date.now(); !fs.existsSync(dir + ".go") && Date.now() - t0 < 20_000;) await new Promise((r) => setTimeout(r, 2));
+  for (let i = 0; i < Number(count); i++) pull(dir, { id: `${who}:${i}`, name: `S${who}x${i}` }, { vars: [v(`c/${who}/${i}`, `k-${who}-${i}`)] });
+  process.exit(0);
+}
+
+await group("a page walk after single-screen pulls keeps their rows:", () => {
+  const dir = tmp("node-then-page");
+  // 10:5 sits inside the walked frame 10:1; 10:9 is nowhere in the walk (a walk exports an icon as one picture)
+  pull(dir, { id: "10:5", name: "Panel" }, { at: "2026-11-01T00:00:00.000Z", vars: [v("a", "ka")] });
+  pull(dir, { id: "10:9", name: "Glyph" }, { at: "2026-11-01T00:00:00.000Z" });
+  pull(dir, { id: "10:1", name: "Dashboard" }, { at: "2026-11-01T00:00:00.000Z", vars: [v("a", "ka")] });
+  pull(dir, { id: "20:1", name: "Profile", ...PREFS }, { at: "2026-11-01T00:00:00.000Z" });
+  const res = walk(dir, [{ id: "10:1", name: "Dashboard", children: [{ id: "10:5", type: "FRAME", name: "Panel" }] }]);
+  check(`the page's index keeps them (got ${ids(rows(dir, "pages/Home/index.json"))})`, ids(rows(dir, "pages/Home/index.json")) === "10:1,10:5,10:9");
+  check(`the root index keeps them, and the other page's (got ${ids(rows(dir))})`, ids(rows(dir)) === "10:1,10:5,10:9,20:1");
+  check("…and both pages' directories, with the merged counts", dirs(dir).map((d) => `${d.dir}:${d.layers}`).sort().join() === "Home:3,Settings:1");
+  const dash = rows(dir).find((r) => r.id === "10:1");
+  check("a screen both pulled: one row, the walk's, still naming its variables file", dash?.exportedAt === "2026-12-01T00:00:00.000Z" && dash.variables === "pages/Home/Dashboard__10_1.vars.json");
+  check("a kept row keeps its own date", rows(dir).find((r) => r.id === "10:5")?.exportedAt === "2026-11-01T00:00:00.000Z");
+  check("only the screen the walk did not find is reported, and its row stays", res.warnings.filter((w) => w.startsWith("STALE")).length === 1 && !!res.warnings.find((w) => w.startsWith("STALE"))?.includes("(10:9)"));
+  fs.rmSync(path.join(dir, "pages/Home/Panel__10_5.json"));
+  walk(dir, [{ id: "10:1", name: "Dashboard" }]);
+  check("a row whose file was deleted from disk goes", ids(rows(dir)) === "10:1,10:9,20:1");
+});
+
+await group("one walk after another:", () => {
+  const dir = tmp("walks");
+  walk(dir, [{ id: "10:1", name: "Dashboard" }, { id: "10:2", name: "Reports" }, { id: "10:3", name: "Old name" }], { at: "2026-11-01T00:00:00.000Z" });
+  // an export written before a walk stamped its rows: the root's date is theirs
+  const root = path.join(dir, "pages/index.json");
+  fs.writeFileSync(root, JSON.stringify({ ...read(root), layers: rows(dir).map(({ exportedAt: _, ...r }) => r) }));
+  walk(dir, [{ id: "20:1", name: "Profile", ...PREFS }]);
+  check("another page's walk keeps the first page in the root index", ids(rows(dir)) === "10:1,10:2,10:3,20:1" && dirs(dir).length === 2);
+  check("…each screen under the date it was pulled", readExportIndex(dir).rows.every((r) => readExportIndex(dir).exportedAtOf(r) === (r.id === "20:1" ? "2026-12-01T00:00:00.000Z" : "2026-11-01T00:00:00.000Z")));
+  const log: string[] = [];
+  const res = walk(dir, [{ id: "10:1", name: "Dashboard" }, { id: "10:3", name: "New name" }], {}, log);
+  check("a screen deleted in Figma leaves both indexes", ids(rows(dir)) === "10:1,10:3,20:1" && ids(rows(dir, "pages/Home/index.json")) === "10:1,10:3");
+  const gone = res.warnings.find((w) => w.includes("not on their page")) ?? "", renamed = res.warnings.find((w) => w.includes("renamed")) ?? "";
+  check("…is reported with its file, which stays", gone.includes("pages/Home/Reports__10_2.json") && fs.existsSync(path.join(dir, "pages/Home/Reports__10_2.json")));
+  check("a renamed screen's old file is reported", renamed.includes("pages/Home/Old_name__10_3.json"));
+  check("both lines are printed too", log.some((l) => l === "warn  " + gone) && log.some((l) => l === "warn  " + renamed));
+  walk(dir, [{ id: "10:1", name: "Dashboard" }], { manifest: { truncated: 4 } });
+  check("a walk that was cut short takes nothing out", ids(rows(dir)) === "10:1,10:3,20:1");
+  const noVar = walk(dir, [{ id: "10:1", name: "Dashboard" }], { manifest: { warnings: ["variable metadata unavailable for 'VariableID:1' — token names unavailable"] } });
+  check("…but one that only failed to look up a variable does", ids(rows(dir)) === "10:1,20:1" && noVar.warnings.some((w) => w.startsWith("STALE")));
+});
+
+await group("two pages never share a directory:", () => {
+  const A = { page: "日本", pageId: "3:1" }, B = { page: "中国", pageId: "3:2" };
+  for (const how of ["walk", "pull"] as const) {
+    const dir = tmp("dirs-" + how);
+    const put = (f: Frame) => (how === "walk" ? walk(dir, [f]) : pull(dir, f));
+    put({ id: "30:1", name: "One", ...A });
+    put({ id: "30:2", name: "Two", ...B });
+    check(`[${how}] two names that fold to underscores are two directories (got ${dirs(dir).map((d) => d.dir).join()})`, dirs(dir).length === 2 && ids(rows(dir)) === "30:1,30:2");
+    const own = dirs(dir).find((d) => d.pageId === A.pageId)?.dir ?? "?";
+    check(`[${how}] the first page's index is still its own`, ids(rows(dir, `pages/${own}/index.json`)) === "30:1" && read(dir, `pages/${own}/index.json`).pageId === A.pageId);
+    put({ id: "30:3", name: "Three", ...A });
+    check(`[${how}] a page goes back to its own directory`, dirs(dir).length === 2 && !!rows(dir).find((r) => r.id === "30:3")?.file?.startsWith(`pages/${own}/`));
+  }
+  const dir = tmp("case");
+  walk(dir, [{ id: "40:1", name: "One", page: "Flows", pageId: "4:1" }, { id: "40:2", name: "Two", page: "flows", pageId: "4:2" }]);
+  pull(dir, { id: "40:3", name: "Three", page: "FLOWS", pageId: "4:3" });
+  check("names that differ only by case are directories that differ by more", new Set(dirs(dir).map((d) => d.dir.toLowerCase())).size === 3);
+  const flat = buildPageLayout({ index: [], layers: ["a", "A"].map((page, i) => ({ id: `1:${i}`, name: "S", page, pageId: `0:${i}`, tree: node({ id: `1:${i}`, type: "FRAME" }) })) }, "__");
+  check("…in the plugin's download too", new Set(flat.indexFiles.map((f) => f.path.toLowerCase())).size === 2);
+  const keyed = tmp("keys");
+  pull(keyed, { id: "10:1", name: "Same" }, { file: "Product", key: "k1" });
+  pull(keyed, { id: "10:1", name: "Same" }, { file: "Product copy", key: "k2" });
+  check("a page of another Figma file (another key) has its own directory, though ids and names repeat", rows(keyed).length === 2 && new Set(rows(keyed).map((r) => r.file)).size === 2);
+});
+
+await group("two pulls at once:", async () => {
+  const dir = path.join(tmp("race"), "export"), N = 25;
+  const kids = ["7", "8", "9"].map((who) => new Promise<number | null>((res) => { spawn(process.execPath, [import.meta.filename, "child", dir, who, String(N)], { stdio: "inherit" }).on("close", res); }));
+  setTimeout(() => fs.writeFileSync(dir + ".go", ""), 500);
+  const codes = await Promise.all(kids);
+  check(`every writer finished (got ${codes.join()})`, codes.every((c) => c === 0));
+  check(`the root index has every screen (got ${rows(dir).length} of ${3 * N})`, rows(dir).length === 3 * N);
+  check(`the page index too (got ${rows(dir, "pages/Home/index.json").length})`, rows(dir, "pages/Home/index.json").length === 3 * N);
+  const vars = read(dir, "variables.json").variables as unknown[];
+  check(`variables.json has every variable (got ${vars.length})`, vars.length === 3 * N);
+  check("no lock is left", !fs.existsSync(path.join(dir, ".write.lock")));
+});
+
+await group("a file with a conflict marker is kept and rebuilt, never restarted:", () => {
+  const dir = tmp("broken");
+  const conflict = '<<<<<<< HEAD\n{ "variables": [] }\n=======\n{}\n>>>>>>> theirs\n';
+  pull(dir, { id: "10:1", name: "One" }, { vars: [v("a", "ka")], at: "2026-11-01T00:00:00.000Z" });
+  pull(dir, { id: "20:1", name: "Two", ...PREFS }, { vars: [v("b", "kb")], at: "2026-11-02T00:00:00.000Z" });
+  for (const f of ["variables.json", "pages/index.json", "pages/Home/index.json"]) fs.writeFileSync(path.join(dir, f), conflict);
+  const log: string[] = [];
+  const res = pull(dir, { id: "10:2", name: "Three" }, { vars: [v("c", "kc")] }, log);
+  const keys = (read(dir, "variables.json").variables as Variable[]).map((x) => x.key).sort().join();
+  check(`variables.json holds every earlier screen's variables (got ${keys})`, keys === "ka,kb,kc");
+  check("the unusable file is beside it", fs.readFileSync(path.join(dir, "variables.json.broken"), "utf8") === conflict);
+  check("the pull says so, in the log and in its result", res.warnings.some((w) => w.startsWith("variables.json is not valid JSON")) && log.some((l) => l.startsWith("warn  variables.json is not valid JSON")));
+  check(`the screens no index could be read for are the only ones missing (got ${ids(rows(dir))})`, ids(rows(dir)) === "10:2,20:1" && fs.existsSync(path.join(dir, "pages/index.json.broken")) && fs.existsSync(path.join(dir, "pages/Home/index.json.broken")));
+  fs.writeFileSync(path.join(dir, "pages/index.json"), conflict);
+  pull(dir, { id: "10:2", name: "Three" });
+  check("one broken index is rebuilt whole from the other, and an earlier .broken is not written over", ids(rows(dir)) === "10:2,20:1" && dirs(dir).length === 2 && fs.existsSync(path.join(dir, "pages/index.json.broken-2")));
+  fs.writeFileSync(path.join(dir, "variables.json"), "\ufeff" + JSON.stringify(read(dir, "variables.json")));
+  check("a byte order mark is not damage", pull(dir, { id: "10:2", name: "Three" }, { vars: [v("c", "kc")] }).warnings.length === 0);
+
+  const lib = (name: string, key: string) => OUT.writeExport(dir, { designSystem: { ...designSystem({ file: name }), source: { role: "library", libraryName: name, fileKey: key } } });
+  lib("Kit A", "aaaa1111"); lib("Kit B", "bbbb2222");
+  fs.writeFileSync(path.join(dir, "libraries/index.json"), conflict);
+  lib("Kit B", "bbbb2222");
+  check("libraries/index.json is rebuilt from the libraries on disk", (read(dir, "libraries/index.json").libraries as unknown[]).length === 2 && fs.existsSync(path.join(dir, "libraries/index.json.broken")));
+});
+
+await group("the design system of a second file, and of the same one:", () => {
+  const dir = tmp("ds");
+  const first = walk(dir, [{ id: "10:1", name: "One" }], { vars: [v("brand/a", "ra", { remote: true, collection: "Library" }), v("local/old", "lo")] });
+  check("the first pull has nothing to say", first.warnings.length === 0);
+  walk(dir, [{ id: "20:1", name: "Two", ...PREFS }], { vars: [v("brand/b", "rb", { remote: true, collection: "Other library" })] });
+  const tokens = () => { const t = read(dir, "design-system/tokens.json"); return { variables: t.variables as Variable[], collections: t.collections as Array<{ name: string }> }; };
+  const keys = () => tokens().variables.map((x) => x.key).sort().join();
+  check(`the library variables of the page walked before are kept, a deleted local one is not (got ${keys()})`, keys() === "ra,rb");
+  check("…with their collection", tokens().collections.map((c) => c.name).sort().join() === "Library,Other library");
+  check("…and hygiene.json says they are from an earlier pull", (read(dir, "design-system/hygiene.json").hygiene as string[]).some((h) => h.startsWith("1 library variable(s)")));
+  OUT.writeExport(dir, { designSystem: designSystem({}) });
+  check("a --design-system pull keeps them", keys() === "ra,rb");
+  walk(dir, [{ id: "20:1", name: "Two", ...PREFS }], { vars: [v("brand/b", "rb", { remote: true })], doc: { scope: "all-pages" } });
+  check("a walk of every page is complete: what it did not read is gone", keys() === "rb");
+  const log: string[] = [];
+  const other = walk(dir, [{ id: "10:1", name: "One" }], { file: "Website" }, log);
+  const said = other.warnings.find((w) => w.startsWith("design-system/")) ?? "";
+  check("another file's pull says whose design system it replaced", said.includes("'Product'") && said.includes("'Website'") && log.includes("warn  " + said));
+  check("…takes over none of its variables", keys() === "");
+  check("…and says it wrote over a screen with the same page, name and id", other.warnings.some((w) => w.includes("another Figma file") && w.includes("pages/Home/One__10_1.json")));
+  const keyed = tmp("ds-key");
+  walk(keyed, [], { file: "Product", key: "k1" });
+  check("a renamed file (same key) is the same file", walk(keyed, [], { file: "Product v2", key: "k1" }).warnings.length === 0);
+  check("…and two files of one name (two keys) are not", walk(keyed, [], { file: "Product v2", key: "k2" }).warnings.length === 1);
+});
+
+await group("the plugin's own warnings:", () => {
+  const dir = tmp("warn");
+  const warnings = ["fonts missing: 2 node(s)"];
+  for (const [how, run] of [["--node", (log: string[]) => pull(dir, { id: "10:1", name: "One" }, { manifest: { warnings } }, log)], ["--page", (log: string[]) => walk(dir, [{ id: "10:1", name: "One" }], { manifest: { warnings } }, log)]] as const) {
+    const log: string[] = [];
+    const res = run(log);
+    check(`[${how}] are printed, and returned`, log.includes("warn  fonts missing: 2 node(s)") && res.warnings.includes("fonts missing: 2 node(s)"));
+  }
+});
+
+await group("exports an older dtwin wrote, and writes that were cut short:", () => {
+  const legacy = tmp("legacy-root");
+  walk(legacy, [{ id: "10:1", name: "One" }], { at: "2026-11-01T00:00:00.000Z" });
+  walk(legacy, [{ id: "20:1", name: "Two", ...PREFS }]);
+  // 0.3.1's root: the last walk's page alone
+  const root = path.join(legacy, "pages/index.json");
+  fs.writeFileSync(root, JSON.stringify({ ...read(root), pageDirs: dirs(legacy).filter((d) => d.dir === "Settings"), layers: rows(legacy).filter((r) => r.id === "20:1") }));
+  walk(legacy, [{ id: "20:1", name: "Two", ...PREFS }]);
+  check(`a page only its own index lists is in the root again (got ${ids(rows(legacy))})`, ids(rows(legacy)) === "10:1,20:1" && dirs(legacy).length === 2);
+
+  const cut = tmp("cut");
+  walk(cut, [{ id: "10:1", name: "One" }]);
+  const before = fs.readFileSync(path.join(cut, "pages/index.json"));
+  walk(cut, [{ id: "10:2", name: "New" }]);
+  fs.writeFileSync(path.join(cut, "pages/index.json"), before); // stopped between the page index and the root
+  pull(cut, { id: "20:1", name: "Two", ...PREFS });
+  check(`the next pull completes the root from the page index (got ${ids(rows(cut))})`, ids(rows(cut)) === "10:2,20:1");
+
+  const empty = tmp("empty-root");
+  pull(empty, { id: "10:1", name: "One" });
+  fs.writeFileSync(path.join(empty, "pages/index.json"), "{}");
+  pull(empty, { id: "20:1", name: "Two", ...PREFS });
+  check("a root index of `{}` is kept aside and rebuilt", ids(rows(empty)) === "10:1,20:1" && fs.existsSync(path.join(empty, "pages/index.json.broken")));
+
+  const noIds = tmp("no-page-ids");
+  walk(noIds, [{ id: "10:1", name: "One" }]);
+  const { pageId: _, ...bare } = read(noIds, "pages/Home/index.json");
+  fs.writeFileSync(path.join(noIds, "pages/Home/index.json"), JSON.stringify(bare));
+  walk(noIds, [{ id: "10:1", name: "One" }, { id: "30:1", name: "Other", page: "Home", pageId: "3:1" }]);
+  check(`two pages of one name do not both take a directory with no page id (got ${dirs(noIds).map((d) => d.dir).join()})`, dirs(noIds).length === 2 && new Set(dirs(noIds).map((d) => d.dir)).size === 2);
+
+  const renamed = tmp("page-renamed");
+  walk(renamed, [{ id: "10:1", name: "One" }, { id: "10:2", name: "Two" }]);
+  walk(renamed, [{ id: "10:1", name: "One", page: "Start" }, { id: "10:2", name: "Two", page: "Start" }]);
+  walk(renamed, [{ id: "10:1", name: "One", page: "Start" }]);
+  check(`a screen deleted after its page was renamed does not come back from the old directory (got ${ids(readExportIndex(renamed).rows)})`, ids(readExportIndex(renamed).rows) === "10:1" && dirs(renamed).length === 1);
+  pull(renamed, { id: "10:1", name: "One", page: "Begin" });
+  check("…nor after a single pull under the new name", rows(renamed, "pages/Start/index.json").length === 0 && dirs(renamed).map((d) => `${d.dir}:${d.layers}`).join() === "Begin:1");
+
+  const stopped = tmp("stopped-rename");
+  pull(stopped, { id: "10:1", name: "One" });
+  fs.mkdirSync(path.join(stopped, "pages/Start/index.json"), { recursive: true }); // the new page's index cannot be written
+  let failed = false;
+  try { pull(stopped, { id: "10:1", name: "One", page: "Start" }); } catch { failed = true; }
+  fs.rmSync(path.join(stopped, "pages/Start/index.json"), { recursive: true });
+  pull(stopped, { id: "20:1", name: "Two", ...PREFS });
+  check(`a pull that failed before its page index leaves the earlier row (got ${ids(rows(stopped))})`, failed && ids(rows(stopped)) === "10:1,20:1");
+
+  const badRow = tmp("bad-row");
+  pull(badRow, { id: "10:1", name: "One" });
+  fs.writeFileSync(path.join(badRow, "pages/Home/index.json"), JSON.stringify({ page: "Home", pageId: "1:1", layers: [{}] }));
+  pull(badRow, { id: "20:1", name: "Two", ...PREFS });
+  check("a page index with an unusable row does not replace the root's good one", ids(rows(badRow)) === "10:1,20:1");
+});
+
+await group("what the review found in the merges:", () => {
+  const copy = tmp("copied-file");
+  pull(copy, { id: "10:1", name: "One" }, { vars: [v("a", "ka")] });
+  walk(copy, [{ id: "10:1", name: "One" }], { file: "Website" });
+  check("another file's row does not point at the first file's variables", rows(copy)[0]?.sourceFile === "Website" && rows(copy)[0]?.variables === undefined);
+
+  for (const how of ["pull", "walk"] as const) {
+    const dir = tmp("case-file-" + how);
+    pull(dir, { id: "10:1", name: "Dashboard" });
+    const res = how === "pull" ? pull(dir, { id: "10:1", name: "dashboard" }, { file: "Website" }) : walk(dir, [{ id: "10:1", name: "dashboard" }], { file: "Website" });
+    const files = fs.readdirSync(path.join(dir, "pages/Home")).filter((f) => /^dashboard__10_1\.json$/i.test(f)).length;
+    check(`[${how}] one row per file on this disk when names differ by case, and an overwrite is said (${files} file(s))`, rows(dir).length === files && res.warnings.some((w) => w.includes("another Figma file")) === (files === 1));
+  }
+  const recased = tmp("recased");
+  walk(recased, [{ id: "10:1", name: "Dashboard" }]);
+  const lower = walk(recased, [{ id: "10:1", name: "dashboard" }]);
+  const both = fs.readdirSync(path.join(recased, "pages/Home")).filter((f) => /^dashboard__/i.test(f)).length;
+  check("a screen renamed by case alone is not reported as a leftover when it is the same file", lower.warnings.length === (both === 1 ? 0 : 1) && rows(recased).length === 1);
+
+  const partial = tmp("partial-all");
+  walk(partial, [{ id: "10:1", name: "One" }], { vars: [v("brand/a", "ra", { remote: true })] });
+  for (const m of [{ truncated: 1 }, { unreadable: 1 }, { warnings: ["variable metadata unavailable for 'VariableID:1' — token names unavailable"] }, { warnings: ["page 'Home' could not be read (not loaded) — its frames are missing from this export: x"] }]) {
+    walk(partial, [{ id: "20:1", name: "Two", ...PREFS }], { doc: { scope: "all-pages" }, manifest: m });
+    check(`an --all-pages walk that missed something keeps library variables (${Object.keys(m).join()})`, (read(partial, "design-system/tokens.json").variables as unknown[]).length === 1);
+  }
+
+  const order = tmp("slice-order");
+  pull(order, { id: "10:1", name: "One" }, { vars: [v("a", "ka", { values: { "Mode 1": "#000000" } })], at: "2026-11-01T00:00:00.000Z" });
+  pull(order, { id: "20:1", name: "Two", ...PREFS }, { vars: [v("a", "ka", { values: { "Mode 1": "#ffffff" } })], at: "2026-11-02T00:00:00.000Z" });
+  walk(order, [{ id: "10:1", name: "One" }]);
+  fs.writeFileSync(path.join(order, "variables.json"), "<<<<<<<");
+  pull(order, { id: "20:2", name: "Three", ...PREFS }, { vars: [] });
+  check("a rebuilt variables.json keeps the newest value, though the older screen was walked since", JSON.stringify((read(order, "variables.json").variables as Variable[])[0]?.values) === '{"Mode 1":"#ffffff"}');
+});
+
+await group("a busy export:", async () => {
+  const dir = tmp("busy"), lock = path.join(dir, ".write.lock");
+  const other = acquireFileLock(lock);
+  let ticks = 0;
+  const timer = setInterval(() => { ticks++; }, 10);
+  setTimeout(() => other.release(), 300);
+  await OUT.whenFree(() => OUT.writeAny(dir, screenReply({ screenName: "One", nodeId: "10:1", page: "Home", pageId: "1:1", screen: { nodes: [{ id: "10:1", type: "FRAME" }] } }), undefined, { lockWaitMs: 0 }));
+  clearInterval(timer);
+  check(`the MCP server's wait does not block it (${ticks} ticks), and the write lands`, ticks > 5 && rows(dir).length === 1);
+
+  // the lock taken over while this write is under way: nothing more is written, assets included
+  const svg = { id: "10:2", name: "Icon", format: "svg" as const, file: "icon.svg", text: "<svg/>" };
+  let threw = "";
+  try {
+    OUT.writeScreen(dir, screenReply({ screenName: "One", nodeId: "10:1", page: "Home", pageId: "1:1", screen: { nodes: [{ id: "10:1", type: "FRAME" }] },
+      assets: [new Proxy(svg, { get: (t, k, self) => { if (k === "text") fs.writeFileSync(lock, "another writer"); return Reflect.get(t, k, self) as unknown; } })] }));
+  } catch (e) { threw = e instanceof Error ? e.name : ""; }
+  check(`a write that lost its lock writes no asset (got ${threw})`, threw === "LockLost" && !fs.existsSync(path.join(dir, "assets/icon.svg")));
+  fs.rmSync(lock);
+});
+
+for (const d of made) fs.rmSync(d, { recursive: true, force: true });
+report();

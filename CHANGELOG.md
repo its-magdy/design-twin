@@ -41,6 +41,18 @@ list of merged PRs.
 - `dtwin changes` (MCP: `figma_get_changes`) no longer lists a library's styles as created. Figma announces every one as
   it loads, which on a large file filled the feed with hundreds of entries seconds after the plugin started and could
   push real edits out of it. The file's own styles are listed as before. Update the Figma plugin.
+- A pull no longer loses what earlier pulls into the same directory wrote:
+  - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
+    disk but `pages/index.json` no longer listed them.
+  - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
+    get their own, on later pulls too. Before, the second page's index replaced the first's.
+  - Two pulls at once take turns writing, so neither loses index rows or variables.
+  - A `variables.json` or index that is not valid JSON, such as one with merge conflict markers, is kept as
+    `<file>.broken` and rebuilt from the files beside it, with a warning. Before, it was silently started again.
+  - A pull of one page keeps the library variables that earlier pulls of the same file found.
+- A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
+  first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
+  result carries the same lines in `wrote.warnings`.
 - `capture-page` no longer loses, doubles or moves content without saying so:
   - A picture saved as a screenshot (an SVG, a canvas, a WebP or AVIF image) shows that element alone. Text over it is
     captured once, as text, and what lies behind it is left out: the picture is transparent where it draws nothing.
@@ -100,6 +112,18 @@ list of merged PRs.
     that is not in the design, it is listed as unverifiable.
   - An icon drawn from another exported file but turned by a CSS rotation or flip (a down arrow used as the up arrow) is
     listed as unverifiable, to check by eye, instead of a wrong icon.
+- The verify step no longer passes these differences:
+  - Design values it does not compare are listed under "Excluded by method", to check by eye: shadows, blurs, gradient,
+    image and stacked fills or strokes, dashed strokes, italics, underline and strikethrough. A missing shadow or a
+    gradient built flat used to go unmentioned. Run `--expect` again to get the list.
+  - A tagged layer under `opacity: 0`, or in a collapsed box (`height: 0; overflow: hidden`), is listed as not measured.
+    One that is fading in or shows on scroll is waited for, and one the design does not show either is measured as
+    before.
+  - A web font whose file does not load is a `font-family` finding that names the font drawn instead. A font the page
+    never declares and the machine lacks is listed once as unverifiable.
+  - A wrong icon turned by less than 5° is a wrong icon again, not unverifiable.
+  - A character that changes the copy ("25" built as "25%", "Name" as "Name:") is a high finding. An icon beside the
+    words, such as a sort caret, stays low.
 - The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
   pointing down). It is listed as unverifiable, to check by eye.
 - `verify-screen --compare` no longer reports changed code as `verified` from old measurements. The code is hashed when the
@@ -111,6 +135,17 @@ list of merged PRs.
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
 - The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)
   as low instead of high. It stays listed. A bigger difference is rated as before.
+- Updating a built screen after a design change no longer works from stale answers or misses changes:
+  - Re-running the plan (`plan-skeleton --out`) asks again about a token once the hidden layer that used it is shown, and
+    about an instance swapped for another component, which it names. An instance whose properties changed takes the module
+    the component map gives for the new ones. Your own answers stay. A row an earlier version left on the old module is
+    named in a warning.
+  - `design-diff` reports renamed variables and collections, and changed scopes, code syntax and descriptions, instead of
+    "Nothing changed". `variables.json` takes a variable's new name too; it used to keep the old one when the value was
+    the same.
+  - Moving a whole frame on the canvas is no longer a change, and icons are no longer listed as removed when one of the
+    two pulls used `--no-assets`. A warning names them, since a redrawn one would not show. A
+    layer pulled on its own from inside another frame gets a warning with its old and new position instead.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
 

@@ -2,6 +2,8 @@
 // page capture writes into its spec (capture-page.ts), and what a capture check measures a text by (verify-probe --tags),
 // so a page whose CSS family is missing from the browser (Arial drawn as Liberation Sans on Linux) is read as it draws.
 import type { BrowserContext, Page } from "playwright";
+import type { FontDrawn } from "./types.ts";
+import { normFamily } from "./verify-shared.ts";
 
 /** The face Chromium drew a text with: its family, and its PostScript name (which names its style). */
 export interface Rendered { family: string; face: string }
@@ -10,6 +12,18 @@ export interface Rendered { family: string; face: string }
  *  find (inside a shadow root) is left out — its caller keeps the computed stack's first family. */
 export async function renderedFamilies(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, Rendered>> {
   const out = new Map<string, Rendered>();
+  for (const [p, fonts] of await platformFonts(context, page, paths)) {
+    const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+  }
+  return out;
+}
+
+/** One font Chromium drew an element's text with (CDP CSS.PlatformFontUsage); `isCustomFont`: from an @font-face. */
+export interface PlatformFont { familyName: string; postScriptName: string; isCustomFont: boolean; glyphCount: number }
+/** every font each element's text is drawn with, by path (an element CDP cannot find is left out) */
+export async function platformFonts(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, PlatformFont[]>> {
+  const out = new Map<string, PlatformFont[]>();
   if (!paths.length) return out;
   const s = await context.newCDPSession(page);
   try {
@@ -21,12 +35,72 @@ export async function renderedFamilies(context: BrowserContext, page: Page, path
         const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
         if (!q.nodeId) continue;
         const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
-        const best = [...f.fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-        if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+        out.set(p, f.fonts);
       } catch { /* not a CSS selector CDP resolves (a shadow root path): the computed stack is used */ }
     }
   } finally {
     await s.detach().catch(() => undefined);
   }
   return out;
+}
+
+/** A family name as two sources may spell it: no case, spaces or punctuation. */
+const plain = (f: string): string => f.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** The fonts Linux and Chromium draw a missing core family with, metric for metric: the design's font as far as a page can tell. */
+const STAND_INS: Readonly<Record<string, readonly string[]>> = {
+  arial: ["liberationsans", "arimo", "helvetica"], helvetica: ["liberationsans", "arimo", "arial", "nimbussans", "texgyreheros"],
+  timesnewroman: ["liberationserif", "tinos", "times"], times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"], couriernew: ["liberationmono", "cousine", "courier"],
+};
+/** CSS's own family names: the platform picks the font, so whichever it draws is right. */
+const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
+/** One @font-face of the page (FontFace): its family, the characters it is for, and whether its file loaded. */
+export interface DeclaredFace { family: string; status: string; unicodeRange?: string; weight?: string; style?: string }
+/** is a character in a face's unicode-range ("U+0-FF, U+131, U+4??"; absent: every character) */
+const covers = (f: DeclaredFace, cp: number): boolean => !f.unicodeRange || f.unicodeRange.split(",").some((r) => {
+  const m = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(r), from = m?.[1];
+  return from !== undefined && cp >= parseInt(from.replace(/\?/g, "0"), 16) && cp <= parseInt(m?.[2] ?? from.replace(/\?/g, "f"), 16);
+});
+/** The faces CSS picks for a slant, before the weight: a slanted face for a slanted text, an upright one for an upright, the others when it has none */
+function facesOfStyle(faces: readonly DeclaredFace[], style: string): readonly DeclaredFace[] {
+  const slanted = (s: string | undefined): boolean => /^(italic|oblique)/.test(s ?? ""), own = faces.filter((f) => slanted(f.style) === slanted(style));
+  return own.length ? own : faces;
+}
+/** The faces CSS picks for a weight (CSS Fonts 4 §5.2: a face whose range holds it, else the nearest — for 400–500 up to 500
+ *  first, then lighter, then bolder; lighter first below 400, bolder first above 500). A failed face is still the one picked. */
+function facesOfWeight(faces: readonly DeclaredFace[], weight: number | null): readonly DeclaredFace[] {
+  if (weight === null) return faces;
+  const range = (f: DeclaredFace): [number, number] => { const [a = 400, b = a] = (f.weight ?? "400").split(/\s+/).map((v) => (v === "normal" ? 400 : v === "bold" ? 700 : Number(v))); return [Math.min(a, b), Math.max(a, b)]; };
+  // how far down the order a face is: 0 when its range holds the weight
+  const rank = (f: DeclaredFace): number => {
+    const [lo, hi] = range(f);
+    if (weight >= lo && weight <= hi) return 0;
+    if (lo > weight) return weight >= 400 && weight <= 500 && lo <= 500 ? lo - weight : (weight > 500 ? 0 : 2000) + lo - weight;
+    return (weight > 500 ? 2000 : 1000) + weight - hi;
+  };
+  const best = Math.min(...faces.map(rank));
+  return faces.filter((f) => rank(f) === best);
+}
+/** Is a text whose CSS names `family` first drawn with another font, and why? null: it is drawn with it, or nothing says it is
+ *  not — a face that loaded, or was never asked for, but holds none of these characters (an arrow, another script) is no
+ *  fault of the page. `faces`: the page's @font-face rules (document.fonts). A web font's own name in the file need not be the
+ *  CSS one, so only its being a web font counts. `weight`, `style`: the text's computed font-weight and font-style. */
+export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], drawn: readonly PlatformFont[], text: string, weight: number | null = null, style = "normal"): FontDrawn | null {
+  const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
+  const want = plain(family), css = normFamily(family) ?? "";
+  if (!fonts.length || GENERIC.test(css)) return null;
+  const named = (d: PlatformFont): boolean => { const got = plain(d.familyName); return got !== "" && (got.startsWith(want) || want.startsWith(got) || (STAND_INS[want] ?? []).includes(got)); };
+  const others = fonts.filter((d) => !named(d));
+  if (!others.length) return null;
+  const chars = [...new Set(text)].filter((c) => c.trim() !== "").map((c) => c.codePointAt(0) ?? 0);
+  const own = facesOfWeight(facesOfStyle(faces.filter((f) => normFamily(f.family) === css), style), weight);
+  const has = (status: string, cp: number): boolean => own.some((f) => f.status === status && covers(f, cp));
+  const by = [...new Set(others.map((d) => d.familyName))].join(", ");
+  // characters only a face that did not load is for: they are drawn with something else, whatever draws the rest
+  if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
+  if (others.length < fonts.length) return null;
+  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : { family: by, why: "missing" };
+  // no web font drew any of it: the face of this weight or style failed although another loaded
+  if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
+  if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
+  return own.length ? null : { family: by, why: "missing" };
 }

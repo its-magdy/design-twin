@@ -39,7 +39,8 @@ is the calling convention, spelled out under the diagram.
           pages/index.json · pages/<page>/index.json +
           pages/<page>/<name>__<id>.json (+ .vars.json / .assets.json for a single-screen pull) ·
           variables.json (the UNION across screens) · SCHEMA.md (scripting quick keys) · assets/
-          — and NOTHING outside design/export/, so design/{target,codeconnect.local}.json,
+          each write runs under one lock (.write.lock) and merges into the indexes and variables.json already there
+          (export-indexes.ts) — and NOTHING outside design/export/, so design/{target,codeconnect.local}.json,
             design/plan/, design/audit/ and design/verify/ survive a delete-and-re-pull
     Claude Code  ── runs `figma-pull` (Bash), then Reads files selectively ──►
 

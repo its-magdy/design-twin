@@ -6,9 +6,9 @@
 //      findExportDir: design/export, or design/ on the older flat layout). write-out.ts writes where this reads. A
 //      reader handed the design dir instead asks exportInDesignDir.
 //   2) EVERY SCREEN: readExportIndex(root). An export indexes its screens twice: the root pages/index.json (`layers`,
-//      flattened across pages, plus `pageDirs`) and each page's own pages/<dir>/index.json. The two disagree by design:
-//      a page walk REPLACES the root index with that walk's pages alone (pages-layout.ts buildPageLayout, written whole
-//      by write-out.ts), while the page indexes of an earlier walk stay on disk and stay true. So "the root's `layers`"
+//      flattened across pages, plus `pageDirs`) and each page's own pages/<dir>/index.json. A walk now merges into
+//      both (export-indexes.ts mergeWalk), but in an export from before it did they disagree: a page walk REPLACED the
+//      root index with that walk's pages alone, while the page indexes of an earlier walk stayed on disk and stayed true. So "the root's `layers`"
 //      is not "every screen": a screen the first walk exported is in its page's index only once a second walk covers
 //      other pages. The index gives one answer:
 //        - rows: every row of the root index, then of every page index on disk (each `pageDirs` entry's index, then
@@ -98,7 +98,8 @@ const problemOf = (root: string, file: string, read: ReadResult<unknown>): Expor
 // Each `Object.assign` is marked pure so a bundle that inlines this module for one helper drops the guards it never calls.
 const optStr = (x: unknown): boolean => x === undefined || typeof x === "string";
 const isIndexRowLike = (x: unknown): x is IndexRow => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
-const isRowList = (x: unknown): x is Array<IndexRow | null> => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
+/** An index's `layers`: what a page or root index must hold to be read, and to be merged into (export-indexes.ts). */
+export const isRowList = (x: unknown): x is Array<IndexRow | null> => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
 /** pages/index.json as read: `pageDirs` entries are checked for their `dir`/`index` pointers only. */
 interface RootIndexOnDisk { pageDirs: Array<Partial<Pick<PageDirEntry, "dir" | "index">> & { page?: unknown; pageId?: unknown }>; layers?: Array<IndexRow | null>; exportedAt?: string; file?: unknown; sourceFile?: unknown; flows?: unknown; page?: unknown; pages?: unknown; pageSettings?: unknown }
 // A prototype flow's start as pages-layout.ts writes it into pages/index.json `flows`; the reader keeps the rows that name a node.

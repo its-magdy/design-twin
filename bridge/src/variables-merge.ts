@@ -34,9 +34,9 @@
 // screenPaths() writes each slice BESIDE its screen, as pages/<Page>/<Screen>__<id>.vars.json (see
 // design/README.md's template), not into a top-level variables/ directory.
 import type {
-  VariableCollection, Variable, SliceEntry, ValueConflict, SameNameConflict, VariableConflict, VariablesDoc,
+  VariableCollection, Variable, SliceEntry, ValueConflict, SameNameConflict, VariableConflict, VariablesDoc, VariableValue,
 } from "./doc-types.ts";
-import { ifDefined, isUnknownArray } from "./json-util.ts";
+import { ifDefined, isRecord, isUnknownArray } from "./json-util.ts";
 
 /** The pull a slice came from: its screen stem, its screen file, and (optionally) when it was read. */
 export interface SliceInput {
@@ -116,6 +116,36 @@ function asMergedDoc(prev: unknown): VariablesDoc | null {
   return !Array.isArray(d.variables) && !Array.isArray(d.collections) ? null : d;
 }
 
+/** Old name -> new name of every variable (by Figma key) renamed between two reads. An alias names its target, so a name that
+ *  several variables of the older read share says nothing about which one it meant, and is left out. */
+export function renamedVariables(older: readonly Variable[], newer: readonly Variable[]): Map<string, string> {
+  const uses = new Map<string, number>(), now = new Map<string, string>(), out = new Map<string, string>();
+  for (const v of older) if (v) uses.set(v.name, (uses.get(v.name) ?? 0) + 1);
+  for (const v of newer) if (v && v.key) now.set(v.key, v.name);
+  for (const v of older) { const n = v && v.key ? now.get(v.key) : undefined; if (n !== undefined && n !== v.name && uses.get(v.name) === 1) out.set(v.name, n); }
+  return out;
+}
+type ModeValues = Variable["values"];
+/** Every mode's value with its alias (a composed colour's halves too) read through `names`. */
+export function renameAliases(values: ModeValues, names: ReadonlyMap<string, string>): ModeValues {
+  if (!names.size) return values;
+  const read = <T,>(x: T): T => isRecord(x) && typeof x.aliasOf === "string" ? { ...x, aliasOf: names.get(x.aliasOf) ?? x.aliasOf } : x;
+  const readValue = (v: VariableValue): VariableValue => {
+    if (typeof v !== "object" || !("composed" in v)) return read(v);
+    const c = v.composed;
+    return { composed: { ...c, color: read(c.color), opacity: read(c.opacity) } as typeof c };
+  };
+  return Object.fromEntries(Object.entries(values).map(([mode, v]) => [mode, readValue(v)]));
+}
+const followRenames = (v: Variable, names: ReadonlyMap<string, string>): Variable => !names.size || !v ? v : { ...v,
+  ...(v.values ? { values: renameAliases(v.values, names) } : {}),
+  ...(v.extensions ? { extensions: v.extensions.map((x) => ({ ...x, values: renameAliases(x.values, names) })) } : {}) };
+/** `v` with what its read can miss taken from the earlier record: a collection it could not resolve, and the private mark,
+ *  which a consuming file cannot see. */
+const withUnseen = (v: Variable, before: Variable): Variable => Object.assign({}, v,
+  v.collection === undefined ? { ...ifDefined("collection", before.collection), ...ifDefined("collectionKey", before.collectionKey) } : {},
+  v.remote ? ifDefined("hiddenFromPublishing", before.hiddenFromPublishing) : {});
+
 export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | undefined, slice?: SliceInput): MergeResult {
   const nextDoc: VariablesDoc = next || {};
   const prev = asMergedDoc(prevRaw);
@@ -164,11 +194,14 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
 
   const variables: Variable[] = [];
   const varIndex = new Map<string, number>();
-  for (const v of Array.isArray(prev.variables) ? prev.variables : []) {
+  const prevVariables = Array.isArray(prev.variables) ? prev.variables : [];
+  // A variable this pull does not carry may point at one it renames: its alias follows the rename, or it would name nothing.
+  const renamed = renamedVariables(prevVariables, Array.isArray(nextDoc.variables) ? nextDoc.variables : []);
+  for (const v of prevVariables) {
     const id = varId(v);
     if (varIndex.has(id)) continue;
     varIndex.set(id, variables.length);
-    variables.push(v);
+    variables.push(followRenames(v, renamed));
   }
   const stats: MergeStats = { added: 0, updated: 0, kept: 0, conflicts: [], collections: collections.length, first: false };
   for (const v of Array.isArray(nextDoc.variables) ? nextDoc.variables : []) {
@@ -183,11 +216,10 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
       continue;
     }
     if (sameValue(before, v)) {
-      // Same token, same resolution — keep the richer record rather than the newer one, so a slice
-      // that happened to read fewer scopes cannot strip fields an earlier slice captured.
-      // `extensions` is the exception: a read that has them is the current one, and a read without them
-      // (a later screen that never pinned that library brand) must not wipe them.
-      variables[at] = Object.assign({}, v, before, v.extensions ? { extensions: v.extensions } : {});
+      // Same token, same resolution: the newer record wins whole, so a rename, new scopes and a cleared description (an
+      // empty field is not written) all get here. Kept from the earlier one is only what a read can miss (withUnseen, and
+      // the `extensions` of a library brand this screen never pinned).
+      variables[at] = Object.assign(withUnseen(v, before), v.extensions === undefined ? ifDefined("extensions", before.extensions) : {});
       stats.kept++;
       continue;
     }
@@ -199,7 +231,7 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
       now: v.values,
       ...ifDefined("from", slice && slice.screen),
     });
-    variables[at] = v;
+    variables[at] = withUnseen(v, before); // not the `extensions`: the values they inherit are the old ones
     stats.updated++;
   }
 
@@ -336,4 +368,47 @@ function sliceEntry(slice: SliceInput, doc: { variables?: Variable[]; collection
 export function docExportedAt(slices: SliceEntry[] | null | undefined): string | null {
   const times = (Array.isArray(slices) ? slices : []).map((s) => s && typeof s.at === "string" ? s.at : null).filter((t): t is string => Boolean(t));
   return times.length ? times.reduce((mx, t) => (t > mx ? t : mx)) : null;
+}
+
+/**
+ * The library variables an earlier pull of the SAME Figma file read and this one did not, added to this pull's catalog.
+ * Figma lists only the variables a file defines; a library's are found through what the walked layers bind, so walking
+ * page B alone finds none of the ones only page A uses, and writing its catalog as it is would lose page A's tokens.
+ * `prevRaw`: design-system/tokens.json as it was. Local variables are always read in full, so a missing one is a
+ * deleted one and is not kept. A library variable both pulls read is the new read's, plus the extended collections
+ * (`extensions`) only the earlier one saw. The caller decides whether the two are one file, and skips an all-pages walk.
+ */
+export function keepLibraryVariables(prevRaw: unknown, next: { collections: VariableCollection[]; variables: Variable[] }): { collections: VariableCollection[]; variables: Variable[]; kept: number } {
+  const prev = asMergedDoc(prevRaw);
+  const collections = next.collections.slice(), variables = next.variables.slice();
+  const at = new Map<string, number>();
+  variables.forEach((v, i) => { if (!at.has(varId(v))) at.set(varId(v), i); });
+  const wanted = new Set<string>();
+  const want = (key: string | undefined, name: string | undefined): void => { wanted.add(collId({ key, name })); };
+  let kept = 0;
+  for (const v of Array.isArray(prev?.variables) ? prev.variables : []) {
+    if (!v || v.remote !== true) continue;
+    const i = at.get(varId(v));
+    const now = i === undefined ? undefined : variables[i];
+    if (i === undefined || now === undefined) {
+      at.set(varId(v), variables.length);
+      variables.push(v);
+      want(v.collectionKey, v.collection);
+      for (const e of v.extensions ?? []) want(e.collectionKey, e.collection);
+      kept++;
+      continue;
+    }
+    const seen = new Set((now.extensions ?? []).map((e) => collId({ key: e.collectionKey, name: e.collection })));
+    const missing = (v.extensions ?? []).filter((e) => !seen.has(collId({ key: e.collectionKey, name: e.collection })));
+    if (!missing.length || now.remote !== true) continue;
+    variables[i] = { ...now, extensions: [...(now.extensions ?? []), ...missing] };
+    for (const e of missing) want(e.collectionKey, e.collection);
+  }
+  const have = new Set(collections.map(collId));
+  for (const c of Array.isArray(prev?.collections) ? prev.collections : []) {
+    if (!c || have.has(collId(c)) || !(wanted.has(collId(c)) || wanted.has(collId({ name: c.name })))) continue;
+    have.add(collId(c));
+    collections.push(c);
+  }
+  return { collections, variables, kept };
 }

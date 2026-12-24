@@ -15,7 +15,7 @@
 //   - same machine (host, and on Linux the pid namespace): its pid no longer exists — process.kill(pid, 0) throws
 //     for a pid that does not exist and is "a platform independent way to test for the existence of a process";
 //     EPERM means it exists under another user. A live holder is waited for however long it holds, up to
-//     LIVE_STALE_MS (a dead holder's pid taken by an unrelated process);
+//     LIVE_STALE_MS, or the caller's `liveStaleMs` (a dead holder's pid taken by an unrelated process);
 //   - another machine (its pid means nothing here): older than `staleMs`;
 //   - no readable holder (killed between the create and the write, which are microseconds apart): the file's mtime
 //     older than UNWRITTEN_STALE_MS.
@@ -43,6 +43,9 @@ export interface FileLockOpts {
   staleMs?: number;
   /** how long to wait for a live holder before LockBusy (default 10 s) */
   waitMs?: number;
+  /** how old a lock of a LIVE process on this machine must be before its pid is taken for a reused one (default 2 min).
+   *  A longer one for a section that can be long, or whose holder must not lose its turn while it is merely suspended. */
+  liveStaleMs?: number;
 }
 const STALE_MS = 30_000, WAIT_MS = 10_000, POLL_MS = 25;
 /** A same-machine holder whose pid is alive is waited for up to this age; past it the pid is taken for a reused one
@@ -133,13 +136,13 @@ const describeHolder = (text: string | null): string => {
 };
 
 /** Whether the lock or break guard whose bytes are `text` is a dead holder's (see the header). */
-function isStale(file: string, text: string, staleMs: number): boolean {
+function isStale(file: string, text: string, staleMs: number, liveStaleMs: number = LIVE_STALE_MS): boolean {
   const h = holderOf(text);
   if (h === null) {
     try { return ageOf(fs.statSync(file).mtimeMs) > Math.min(staleMs, UNWRITTEN_STALE_MS); } catch { return false; } // gone: the next open takes it
   }
   const state = processState(h);
-  if (state !== "unknown") return state === "gone" || ageOf(h.at) > Math.max(staleMs, LIVE_STALE_MS);
+  if (state !== "unknown") return state === "gone" || ageOf(h.at) > Math.max(staleMs, liveStaleMs);
   return ageOf(h.at) > staleMs;
 }
 
@@ -170,7 +173,7 @@ function claim(file: string, token: string): string | null {
  * taken and released again, or an empty one just created again). Throws what creating the guard or removing the lock
  * throws (EACCES in a directory this process may not write). Exported for its test.
  */
-export function breakStale(lockFile: string, seen: string, staleMs: number = STALE_MS): boolean {
+export function breakStale(lockFile: string, seen: string, staleMs: number = STALE_MS, liveStaleMs: number = LIVE_STALE_MS): boolean {
   const guard = breakGuardOf(lockFile);
   let mine: string | null;
   try { mine = claim(guard, crypto.randomBytes(8).toString("hex")); } catch (e) {
@@ -183,7 +186,7 @@ export function breakStale(lockFile: string, seen: string, staleMs: number = STA
   }
   if (mine === null) return false; // the guard was cleared while still empty: not this breaker's turn
   try {
-    if (read(lockFile) !== seen || !isStale(lockFile, seen, staleMs)) return false;
+    if (read(lockFile) !== seen || !isStale(lockFile, seen, staleMs, liveStaleMs)) return false;
     // the guard is judged like a lock, so a breaker stalled past it may have lost its turn: then another breaker can
     // be inside its own, and this one leaves the lock to it
     if (read(guard) !== mine) return false;
@@ -210,7 +213,7 @@ const sleepSync = (ms: number): void => { Atomics.wait(sleeper, 0, 0, ms); };
  * that can be transient only once a run of them has lasted TRANSIENT_MS (a wait that ends sooner is LockBusy).
  */
 export function acquireFileLock(lockFile: string, opts: FileLockOpts = {}): HeldLock {
-  const staleMs = opts.staleMs ?? STALE_MS, waitMs = opts.waitMs ?? WAIT_MS;
+  const staleMs = opts.staleMs ?? STALE_MS, waitMs = opts.waitMs ?? WAIT_MS, liveStaleMs = opts.liveStaleMs ?? LIVE_STALE_MS;
   const token = crypto.randomBytes(8).toString("hex");
   fs.mkdirSync(path.dirname(path.resolve(lockFile)), { recursive: true });
   const t0 = Date.now();
@@ -230,8 +233,8 @@ export function acquireFileLock(lockFile: string, opts: FileLockOpts = {}): Held
       const code = errCode(e);
       if (code === "EEXIST") {
         text = read(lockFile); // null: released since, or unreadable — waited on like a live holder
-        if (text !== null && isStale(lockFile, text, staleMs)) {
-          try { if (breakStale(lockFile, text, staleMs)) continue; } catch (be) {
+        if (text !== null && isStale(lockFile, text, staleMs, liveStaleMs)) {
+          try { if (breakStale(lockFile, text, staleMs, liveStaleMs)) continue; } catch (be) {
             if (transientYet(be)) transient = true;
             else refused = be;
           }

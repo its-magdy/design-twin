@@ -486,6 +486,8 @@ export interface PlanComponentRow {
   propsUnreadable?: true;
   /** a person's answer: the module that renders it (`null`/absent: not decided, or new) */
   mapModule?: string | null;
+  /** mapModule equals the map's module, but a person had filled it in first: a later map change does not replace it */
+  mapModuleOwn?: true;
   verdict?: PlanComponentVerdict | null;
   decision?: string;
   insideInstance?: string;
@@ -736,6 +738,8 @@ export interface VerifySpec {
   ancestorIds?: string[];
   /** the node is absolutely positioned in its auto-layout parent (IrNode.absolute) — never "below the fold" */
   absolute?: true;
+  /** the design does not show it: it or an ancestor has opacity 0, or it sits in a clipping box of no size */
+  unseen?: true;
   /** the node or an ancestor is one of a frame's fixed children (pinned while scrolling) — never "below the fold" */
   fixed?: true;
   /** a TEXT whose identical string repeats in >=3 sibling rows (placeholder copy); compare may demote its text delta */
@@ -756,7 +760,9 @@ export interface VerifySpec {
   /** an exported asset (an asset file or vector geometry): an <img>/<svg> leaf carrying its id is the node, so its box is measured */
   asset?: true;
   /** the files this exported asset may be built from (its own, and an image fill's source) and their identities (content-hash.ts) */
-  assetIdentity?: { files: string[]; ids: string[] };
+  assetIdentity?: { files: string[]; ids: string[];
+    /** the designer tilted the layer, by more than quarter turns and flips (its file holds that): another file turned a little may be the same picture */
+    turned?: true };
   /** the row exists only for its asset identity: no matching element leaves it unverified, not "not measured" */
   assetOnly?: true;
   /** padding sides that cannot be compared (a fixed axis that is overfull or centres its content) */
@@ -839,8 +845,13 @@ export type SharedEdges = Array<Array<{ dt: string | null; line: number | null; 
 export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string; id?: string; why?: string;
   /** a CSS rotation or flip on it or above it: the picture on screen is not the file's as drawn */
   turned?: true;
+  /** with `turned`: how far, in degrees — the larger of what its x and its y axis turn by (a flip: 180) */
+  turnedBy?: number;
   /** an inline <svg>'s markup, on its way from the page to the probe only (never written to the measured file) */
   markup?: string };
+/** `failed`: the page's @font-face for the family did not load; `loading`: it had not yet; `missing`: the page declares none
+ *  and the machine that measured has no such font. */
+export interface FontDrawn { family: string; why: "failed" | "loading" | "missing" }
 export interface MeasuredStyles {
   fontFamily?: string | null;
   fontSize?: number | null;
@@ -878,6 +889,8 @@ export interface MeasuredStyles {
   paintedBy?: PaintedBy | null;
   tag?: string | null;
   textBox?: { x?: number | null; w?: number | null } | null;
+  /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
+  fontDrawn?: FontDrawn | null;
   /** getComputedStyle(el).display */
   display?: string | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
@@ -1405,7 +1418,8 @@ export interface TokensDiff {
   /** human labels (collection / name (key …) when the name is ambiguous) */
   added: string[];
   removed: string[];
-  changed: Array<{ name: string; collection?: string; key?: string; modes: Array<{ mode: string; before: string | undefined; after: string | undefined }> }>;
+  /** `modes`: the values that changed; `fields`: what else did (name, collection, scopes, code syntax, description, …) */
+  changed: Array<{ name: string; collection?: string; key?: string; modes: Array<{ mode: string; before: string | undefined; after: string | undefined }>; fields: FieldDiff[] }>;
   collections: FieldDiff[];
 }
 export interface CatalogBrief { key?: string; id?: string; name: string; type?: "COMPONENT" | "COMPONENT_SET" }
