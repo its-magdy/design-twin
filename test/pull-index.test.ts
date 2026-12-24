@@ -12,7 +12,10 @@ import { manifest, node, screenReply, variable } from "./fixtures.ts";
 import type { NodeInput, VariableInput } from "./fixtures.ts";
 import * as OUT from "../bridge/src/write-out.ts";
 import { acquireFileLock } from "../bridge/src/file-lock.ts";
-import { readExportIndex } from "../bridge/src/export-reader.ts";
+import { readExportFreshness, readExportIndex } from "../bridge/src/export-reader.ts";
+import { flowMap } from "../design-to-code/flow-map.ts";
+import { resolveScreen } from "../design-to-code/resolve-screen-core.ts";
+import { locateExport } from "../design-to-code/verify-locate.ts";
 import { buildPageLayout } from "../bridge/src/pages-layout.ts";
 import type { LayersDoc, Manifest, Variable } from "../bridge/src/doc-types.ts";
 
@@ -504,6 +507,91 @@ await group("a busy export:", async () => {
   } catch (e) { threw = e instanceof Error ? e.name : ""; }
   check(`a write that lost its lock writes no asset (got ${threw})`, threw === "LockLost" && !fs.existsSync(path.join(dir, "assets/icon.svg")));
   fs.rmSync(lock);
+});
+
+// A pull writes its page's index before the root: one stopped between the two (or an earlier root put back) leaves the root
+// naming the older export, while the newer one is on disk and its page index says so (#363).
+await group("a root index behind its page index", () => {
+  const OLD_AT = "2026-11-01T00:00:00.000Z", NEW_AT = "2026-12-01T00:00:00.000Z", LATER = "2026-12-05T00:00:00.000Z";
+  const A = "pages/Home/Tray__10_1.json", B = "pages/Home/Tray_Panel__10_1.json";
+  const setup = (first: (d: string) => void, second: (d: string) => void): { project: string; dir: string } => {
+    const project = tmp("behind"), dir = path.join(project, "design", "export"), root = path.join(dir, "pages/index.json");
+    first(dir);
+    const before = fs.readFileSync(root);
+    second(dir);
+    fs.writeFileSync(root, before);
+    return { project, dir };
+  };
+  const one = (name: string, at: string, page = HOME) => (d: string): void => { pull(d, { id: "10:1", name, ...page }, { at }); };
+  const whole = (name: string, at: string) => (d: string): void => { walk(d, [{ id: "10:1", name }], { at }); };
+  const read1 = (project: string, plan: { file?: string; nodeId?: string }) => {
+    const hit = locateExport(plan, undefined, project);
+    return { file: hit ? path.relative(path.join(project, "design/export"), hit.file).split(path.sep).join("/") : null, read: !!hit?.doc, stale: hit?.staleFile ?? null };
+  };
+  const header = { file: "design/export/" + A, nodeId: "10:1" };
+  for (const [what, first, second] of [["pulled alone", one("Tray", OLD_AT), one("Tray Panel", NEW_AT)], ["pulled with its page", whole("Tray", OLD_AT), whole("Tray Panel", NEW_AT)]] as const) {
+    const { project, dir } = setup(first, second);
+    check(`fixture (${what}): the root still names the old file, both are on disk`, rows(dir)[0]?.file === A && fs.existsSync(path.join(dir, A)) && fs.existsSync(path.join(dir, B)));
+    const byHeader = read1(project, header), byNode = read1(project, { nodeId: "10:1" }), found = resolveScreen(dir, "10:1");
+    check(`${what}: a plan naming the old file is judged by the newer export, and told so (got ${JSON.stringify(byHeader)})`, byHeader.file === B && byHeader.read && byHeader.stale === header.file);
+    check(`${what}: …so is a plan with no file, and resolve-screen names it (got ${JSON.stringify(byNode)})`, byNode.file === B && byNode.read && found.status === "resolved" && found.row.file === B);
+    check(`${what}: one row for the screen, under its own date`, readExportIndex(dir).rows.length === 1 && readExportFreshness(dir).newestScreen?.exportedAt === NEW_AT);
+    // the newer file unusable: the older one is still never judged, with or without a header (#342)
+    fs.writeFileSync(path.join(dir, B), "{");
+    const broken = [read1(project, header), read1(project, { nodeId: "10:1" })];
+    check(`${what}: the newer export unreadable: no older one is judged (got ${JSON.stringify(broken)})`, broken.every((r) => r.file === B && !r.read));
+    fs.rmSync(path.join(dir, B));
+    const gone = [read1(project, header), read1(project, { nodeId: "10:1" })];
+    check(`${what}: …nor when it is missing (got ${JSON.stringify(gone)})`, gone.every((r) => r.file === B && !r.read));
+  }
+  // the opposite: the current export is there and readable, and is read as before
+  const current = (what: string, project: string, file = A): void => {
+    const r = [read1(project, { file: "design/export/" + file, nodeId: "10:1" }), read1(project, { nodeId: "10:1" })];
+    check(`${what}: read as before, no warning (got ${JSON.stringify(r)})`, r.every((x) => x.file === file && x.read && x.stale === null));
+  };
+  const again = setup(one("Tray", OLD_AT), one("Tray", NEW_AT));
+  current("pulled again under the same name, the root behind", again.project);
+  { const ix = readExportIndex(again.dir); check("…dated by the newer pull", ix.rows.map((r) => ix.exportedAtOf(r)).join() === NEW_AT); }
+  const stalePage = tmp("page-behind"), pageDir = path.join(stalePage, "design/export");
+  pull(pageDir, { id: "10:1", name: "Tray" }, { at: OLD_AT });
+  const pageBefore = fs.readFileSync(path.join(pageDir, "pages/Home/index.json"));
+  pull(pageDir, { id: "10:1", name: "Tray Panel" }, { at: NEW_AT });
+  current("an up-to-date export", stalePage, B);
+  fs.writeFileSync(path.join(pageDir, "pages/Home/index.json"), pageBefore);
+  current("the page index behind the root", stalePage, B);
+  // the layer got its first name back, and that pull stopped before it wrote any index: the header's export is the newest
+  const back = setup(one("Tray", OLD_AT), one("Tray Panel", NEW_AT));
+  const backFile = path.join(back.dir, A), backDoc = read(backFile);
+  fs.writeFileSync(backFile, JSON.stringify({ ...backDoc, exportedAt: LATER }));
+  const kept = read1(back.project, header);
+  check(`an export dated after everything the indexes file is read (got ${JSON.stringify(kept)})`, kept.file === A && kept.read && kept.stale === null);
+
+  // the page renamed too: three rows of one screen, and files whose times say nothing (a checkout writes them in any order)
+  for (const [from, to] of [["Alpha", "Zeta"], ["Zeta", "Alpha"]] as const) {
+    const moved = setup(one("Tray", OLD_AT, { page: from, pageId: "1:1" }), one("Tray", NEW_AT, { page: to, pageId: "1:1" }));
+    // the old page's index as a stopped pull leaves it: its row still there
+    fs.mkdirSync(path.join(moved.dir, "pages", from), { recursive: true });
+    fs.writeFileSync(path.join(moved.dir, "pages", from, "index.json"), JSON.stringify({ page: from, pageId: "1:1", layers: rows(moved.dir) }));
+    const newer = path.join(moved.dir, "pages", to, "Tray__10_1.json"), older = path.join(moved.dir, "pages", from, "Tray__10_1.json");
+    fs.utimesSync(newer, new Date(1000), new Date(1000)); fs.utimesSync(older, new Date(9000), new Date(9000));
+    const r = read1(moved.project, { nodeId: "10:1" });
+    check(`page ${from} renamed ${to}: the later pull by its date, whatever the files' times (got ${JSON.stringify(r)})`, r.file === `pages/${to}/Tray__10_1.json`);
+    pull(moved.dir, { id: "20:1", name: "Other", ...PREFS }, { at: LATER });
+    const next = rows(moved.dir).filter((x) => x.id === "10:1").map((x) => x.file).join();
+    check(`…and the next pull writes that row into the root (got ${next})`, next === `pages/${to}/Tray__10_1.json`);
+  }
+
+  // prototype flow starts are merged the same way
+  const flow = (nodeId: string, name: string) => ({ ...HOME, nodeId, name });
+  const flowing = (at: string, flows: NonNullable<LayersDoc["flows"]>) => (d: string): void => { walk(d, [{ id: "10:1", name: "Tray" }], { at, doc: { flows } }); };
+  const names = (d: string): string => flowMap(d).entryPoints.map((e) => e.flow).join();
+  const f1 = setup(flowing(OLD_AT, [flow("10:1", "Old start")]), flowing(NEW_AT, [flow("10:1", "New start")]));
+  check(`the page index's newer flow starts replace the root's (got ${names(f1.dir)})`, names(f1.dir) === "New start");
+  const f2 = setup(flowing(OLD_AT, [flow("10:1", "Old start")]), flowing(NEW_AT, []));
+  check(`…also when the newer walk found none (got '${names(f2.dir)}')`, names(f2.dir) === "");
+  const f3 = tmp("flows-current");
+  flowing(NEW_AT, [flow("10:1", "Start")])(f3);
+  check("…and flow starts of one date are listed once, the root's", names(f3) === "Start");
 });
 
 for (const d of made) fs.rmSync(d, { recursive: true, force: true });

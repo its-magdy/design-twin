@@ -245,6 +245,10 @@ list of merged PRs.
   files the screen under a new file that is not on disk or cannot be read, the old export left beside it was judged
   instead. The screen, and any flow it is part of, is now `unverified`, with the missing file named and a message to pull
   it again.
+- A screen is no longer judged by an older export when a newer one is on disk and only `pages/index.json` is out of date (a
+  pull that was stopped, or an earlier copy of the file put back). When the page's own index is dated later, every
+  command that looks a screen up uses it, and `verify-build` says that the plan names the old file. Prototype flow starts
+  follow the same rule, and when a page was renamed, the pull dates decide, not the files' times.
 - `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
   right one.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types

@@ -102,7 +102,8 @@ function oneSource(rows: readonly IndexRow[]): boolean {
 // no row of the header's node (that doc's root id, else the plan's nodeId) files it under the header's file, but one
 // row files it elsewhere — a re-pull after a layer rename leaves the old file behind — that file is read and
 // `staleFile` names the header's. When that file is missing or cannot be read, neither is the header's: it may be an
-// older design, so the hit has no `doc`. Node ids repeat across Figma files (the index merges several), so the row taken is the
+// older design, so the hit has no `doc`. A header's export dated after the one the index files is kept: the pull that
+// wrote it stopped before the indexes. Node ids repeat across Figma files (the index merges several), so the row taken is the
 // one of the header's Figma file (its source stamp), else the one unstamped row — for an unstamped header, the one row of
 // any stamp only when the whole index is of one Figma file; several, or only other files' rows, keep the header (with no
 // row: a row of its node id may be another file's).
@@ -156,8 +157,10 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
       // (a name two Figma files share does not say whose missing export it is)
       const shared = !!src && !src.key && new Set(rows.flatMap((r) => (r.sourceFile === src.file && r.sourceFileKey ? [r.sourceFileKey] : []))).size > 1;
       const pick = readable.length === 1 ? readable[0] : !readable.length && (fromSource.length ? !shared : unknown.length === 1) ? candidates[0] : undefined;
-      if (pick) { hit = pick.now; row = pick.r; staleFile = plan.file; }
-      else { row = null; noRow = true; } // a row of the id may be another Figma file's
+      const at = (doc: ScreenDoc | null): number => Date.parse((doc && screenExportOf(doc)?.exportedAt) || "");
+      const headerIsLater = !!pick && at(header.doc) > (at(pick.now.doc) || Date.parse(ix.exportedAtOf(pick.r) ?? ""));
+      if (pick && !headerIsLater) { hit = pick.now; row = pick.r; staleFile = plan.file; }
+      else { row = null; noRow = true; } // a row of the id may be another Figma file's, or an older pull
     }
   }
   if (!hit && row) { const now = tryRow(row); if (now.doc) { hit = now; headerId = row.id; } }

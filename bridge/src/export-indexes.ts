@@ -14,7 +14,7 @@ import { errCode } from "./errmsg.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
 import { sameFigmaFile, sameScreenRow } from "./pages-layout.ts";
 import type { KnownPageDir, PageLayout, ScreenIndexRow } from "./pages-layout.ts";
-import { isRowList } from "./export-reader.ts";
+import { isRowList, pulledLater } from "./export-reader.ts";
 import { anyJson, readJson } from "./read-json.ts";
 import type { IndexRow, IrNode, LayersDoc } from "./doc-types.ts";
 
@@ -62,7 +62,7 @@ export interface PriorIndexes {
  * Reads the indexes, the page indexes first: every pull writes its page's index before the root, so a page index is
  * never behind the root for the rows of its own directory. The root can be behind: a pull stopped between the two, and
  * dtwin 0.3.1 and earlier wrote a walk's own pages into it and nothing else. So the root's rows are the page indexes',
- * each screen once (the one whose file was written last: a page renamed in Figma leaves its old directory's rows), and
+ * each screen once (the one pulled last, export-reader.ts pulledLater: a page renamed in Figma leaves its old directory's rows), and
  * the root's own only where no page index is.
  *
  * Every row comes with a date, because a walk's row had none before it carried `exportedAt`: the root's stamp when the
@@ -92,11 +92,17 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     if (t === undefined) { try { t = fs.statSync(path.join(exportDir, file)).mtimeMs; } catch { t = -1; } written.set(file, t); }
     return t;
   };
+  const guessed = new Set<unknown>(); // rows whose date is not their own
+  const pulled = (row: unknown): { at: string | undefined; written: number } =>
+    ({ at: isRecord(row) && !guessed.has(row) ? str(row.exportedAt) ?? undefined : undefined, written: writtenAt(fileOf(row)) });
   const dated = (row: unknown): unknown => {
     if (!isRecord(row) || str(row.exportedAt)) return row;
     const file = fileOf(row), t = writtenAt(file);
     const at = rootStamp && listed.has(file) ? rootStamp : t >= 0 ? new Date(t).toISOString() : null;
-    return at ? { ...row, exportedAt: at } : row;
+    if (!at) return row;
+    const out = { ...row, exportedAt: at };
+    guessed.add(out);
+    return out;
   };
 
   const pages = new Map<string, Record<string, unknown> | null>();
@@ -112,7 +118,7 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
   const add = (row: unknown): void => {
     const id = isRecord(row) ? row.id : undefined;
     const same = (at.get(id) ?? []).find((i) => { const k = rows[i]; return isRecord(k) && isRecord(row) && (sameScreenRow(k, asRow(row)) || sameScreenRow(row, asRow(k))); });
-    if (same !== undefined) { if (writtenAt(fileOf(row)) > writtenAt(fileOf(rows[same]))) rows[same] = row; return; }
+    if (same !== undefined) { if (pulledLater(pulled(row), pulled(rows[same]))) rows[same] = row; return; }
     at.set(id, [...(at.get(id) ?? []), rows.length]);
     rows.push(row);
   };

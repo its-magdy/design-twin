@@ -976,6 +976,7 @@ var isPagesRootIndex = /* @__PURE__ */ Object.assign(
   (x) => isRecord(x) && Array.isArray(x.pageDirs) && x.pageDirs.every((d) => isRecord(d) && optStr3(d.dir) && optStr3(d.index)) && (x.layers === void 0 || isRowList(x.layers)) && optStr3(x.exportedAt),
   { expected: "the export's pages/index.json: an object with a `pageDirs` array (and `layers`, when present, an array of {id, name, file})" }
 );
+var isJsonObject2 = /* @__PURE__ */ Object.assign((x) => isRecord(x), { expected: "a JSON object" });
 var isPageIndex = /* @__PURE__ */ Object.assign(
   (x) => isRecord(x) && isRowList(x.layers),
   { expected: "a page index (pages/<Page>/index.json): an object with a `layers` array of {id, name, file}" }
@@ -992,6 +993,10 @@ function findExportRoot(dir) {
     if (hasExportIndex(path7.join(abs, sub))) return path7.join(abs, sub);
   }
   return null;
+}
+function pulledLater(a, b) {
+  const ta = Date.parse(a.at ?? ""), tb = Date.parse(b.at ?? "");
+  return a.written >= 0 && b.written >= 0 && ta !== tb && !Number.isNaN(ta) && !Number.isNaN(tb) ? ta > tb : a.written > b.written;
 }
 var pageKey = (pageId, page) => typeof pageId === "string" && pageId ? "id:" + pageId : "name:" + (typeof page === "string" && page ? page : "(no page)");
 function pageIndexFiles(root, pageDirs) {
@@ -1050,19 +1055,26 @@ function readExportIndex(exportRoot) {
     if (hasFile(row)) files.add(row.file);
     if (isRoot) fromRoot.add(row);
   };
+  const rootStamp = rootDoc?.exportedAt || void 0;
+  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
+  const dateOf = (row) => Date.parse(exportedAtOf(row) ?? "");
+  const readable = (row) => {
+    const f = inside(root, row.file);
+    return f !== null && "doc" in readJson(f, isJsonObject2);
+  };
   const take = (row, isRoot) => {
     const candidates = [...byId.get(row.id) ?? [], ...hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : []];
     if (isRoot) {
       if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
       return;
     }
-    const newer = (k) => writtenAt(row) > writtenAt(k);
-    const conflicts = candidates.filter((k) => fromRoot.has(k) || !newer(k) ? sameScreen(row, k) : sameScreen(k, row));
+    const newer = (k) => fromRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
     if (!conflicts.length) {
       keep(row, false);
       return;
     }
-    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) {
+    if (conflicts.some((k) => !newer(k))) {
       if (hasFile(row)) leftOut.push(row);
       return;
     }
@@ -1089,6 +1101,7 @@ function readExportIndex(exportRoot) {
     else flowsByPage.set(k, [fl]);
   }
   const fromRootFlows = new Set(flowsByPage.keys());
+  const flowsAt = new Map([...fromRootFlows].map((k) => [k, Date.parse(rootStamp ?? "")]));
   let pageIndexFlows = false;
   for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
     const page = readJson(f, isPageIndex);
@@ -1099,7 +1112,11 @@ function readExportIndex(exportRoot) {
     if (!Array.isArray(page.doc.flows)) continue;
     pageIndexFlows = true;
     const k = pageKey(page.doc.pageId, page.doc.page);
-    if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    const walkedAt = isRecord(page.doc.walk) && typeof page.doc.walk.exportedAt === "string" ? Date.parse(page.doc.walk.exportedAt) : NaN;
+    if (flowsByPage.has(k) && !(walkedAt > (flowsAt.get(k) ?? NaN))) continue;
+    flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    flowsAt.set(k, walkedAt);
+    fromRootFlows.delete(k);
   }
   if (!pageIndexFlows) {
     const walked = /* @__PURE__ */ new Set();
@@ -1125,13 +1142,10 @@ function readExportIndex(exportRoot) {
     if (typeof row.pageId === "string" && row.pageId) p.pageId = row.pageId;
     unknownPages.set(k, p);
   }
-  const flows = [...rootFlows, ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
-  const rootStamp = rootDoc?.exportedAt || void 0;
+  const flows = [...rootFlows.filter((fl) => fromRootFlows.has(pageKey(fl.pageId, fl.page))), ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
-  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
   const newerLeftOutOf = (row) => {
-    const dateOf = (r) => Date.parse(exportedAtOf(r) ?? "");
     return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
