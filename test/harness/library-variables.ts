@@ -78,6 +78,7 @@ export const cases: Case[] = [{
     ok("[extended] lineage: parent, root, keys and each mode's parent mode by name",
       !!brand && brand.extended === true && brand.parent === "Base" && brand.parentKey === "K_BASE" && brand.root === "Base" && brand.rootKey === "K_BASE" &&
       JSON.stringify(brand.parentModes) === '{"Sunny":"Light","Night":"Dark"}');
+    ok("[extended] a brand of this file says so, a plain collection says nothing", brand?.remote === false && !("remote" in (ds.collections.find((c) => c.name === "Base") ?? {})));
     const surface = row("surface"), ext = surface?.extensions?.[0];
     ok("[extended] the row's own values stay the root collection's", surface?.values.Light === "#ffffff" && surface?.values.Dark === "#000000");
     ok("[extended] every mode, named by the extended collection, aliases resolved",
@@ -98,9 +99,11 @@ export const cases: Case[] = [{
     ink.valuesByModeForCollectionAsync = async () => { throw new Error("no"); };
     const { api } = world({ selection: [pinned], remote: { variables: { v_surface: surface, v_ink: ink }, collections: { c_base: BASE(), c_brand: BRAND() } } });
     const sel = await api.collectSelection({ css: false });
-    ok("[extended] a library extension reached only by a mode pin is exported", sel.variables.collections.some((c) => c.name === "Brand" && c.extended === true));
+    ok("[extended] a library extension reached only by a mode pin is exported", sel.variables.collections.some((c) => c.name === "Brand" && c.extended === true && c.remote === true));
     ok("[extended] its inherited variable comes with it", sel.variables.variables.some((v) => v.name === "surface" && v.extensions?.length === 1));
     ok("[extended] a dangling override alias is reported", sel.variables.hygiene.some((h) => /broken alias in 'surface'.*v_deleted/.test(h)));
+    const lost = world({ selection: [pinned], remote: { variables: { v_surface: surface }, collections: { c_base: BASE(), c_brand: BRAND() } } });
+    ok("[extended] a variable Figma does not return is reported as unreadable", (await lost.api.collectSelection({ css: false })).variables.hygiene.some((h) => /extended collection 'Brand': values unreadable for 1 variable/.test(h)));
     ok("[extended] an unreadable variable is reported and does not fail the pull", sel.variables.hygiene.some((h) => /extended collection 'Brand': values unreadable for 1 variable/.test(h)));
   },
 }, {
