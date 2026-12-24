@@ -196,6 +196,12 @@ await group("brands (extended collections) read by different pulls:", () => {
   screen(dir, "1:1", [["b", true]]);
   check(`…also a brand only the pulled screen's own earlier file had (got ${has(dir)})`, has(dir).split(",").includes("a"));
 
+  const conflicted = tmp("brands-conflict");
+  screen(conflicted, "1:1", [["b", true], ["c", false]]);
+  fs.writeFileSync(path.join(conflicted, "variables.json"), "<<<<<<< ours");
+  const both = screen(conflicted, "1:1", [["b", true]]);
+  check(`…and a brand deleted since that file was written goes, named (got ${has(conflicted)}; ${both.join()})`, has(conflicted) === "b" && both.some((w) => /'c'/.test(w)));
+
   const ds = tmp("brands-ds");
   const catalog = (brands: Array<[string, boolean]>, all = false): string[] => {
     const res = OUT.writeExport(ds, { ...(all ? { assets: [], layersDoc: { exportedAt: "2026-12-01T00:00:00.000Z", scope: "all-pages", manifest: manifest({}), index: [], layers: [] } } : {}), designSystem: { ...designSystem({}), variables: [base(brands.map(([n]) => n))], collections: brands.map(([n, r]) => brand(n, r)) } });

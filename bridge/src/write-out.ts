@@ -1412,9 +1412,11 @@ function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesD
     prev = variablesFromSlices(dir, paths.variables); // before this screen's earlier slice is replaced
     w.add(`${MERGED_VARIABLES_FILE} ${before.broken} — kept as ${setAside(target)}, and written again from the screens' own .vars.json files`);
   }
-  // Dated: the screen file beside it can be a later walk's, and a rebuild (variablesFromSlices) merges oldest first.
-  writeJson(dir, paths.variables, { ...slice, ...ifDefined("exportedAt", slice.exportedAt ?? pull.exportedAt) }, true);
-  const { doc, stats } = mergeVariablesDoc(prev, slice, { screen: paths.base, file: paths.screen, ...ifDefined("sourceFile", pull.sourceFile), ...ifDefined("sourceFileKey", pull.sourceFileKey) });
+  // Dated, with its Figma file: the screen file beside it can be a later walk's, and a rebuild (variablesFromSlices) merges
+  // oldest first and tells the files apart.
+  const source = { ...ifDefined("sourceFile", pull.sourceFile), ...ifDefined("sourceFileKey", pull.sourceFileKey) };
+  writeJson(dir, paths.variables, { ...slice, ...ifDefined("exportedAt", slice.exportedAt ?? pull.exportedAt), ...source }, true);
+  const { doc, stats } = mergeVariablesDoc(prev, slice, { screen: paths.base, file: paths.screen, ...source });
   writeJson(dir, MERGED_VARIABLES_FILE, doc, true);
   if (stats.goneBrands) w.add(goneBrandsLine(stats.goneBrands, MERGED_VARIABLES_FILE));
 
@@ -1446,8 +1448,8 @@ function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesD
 }
 
 // The union again, from the slice each screen keeps beside it, oldest first so the newest value wins as it did;
-// null when there is none. `own`: this pull's, still the earlier one. The screen file beside it is already the new one, so
-// it does not say which Figma file that slice came from.
+// null when there is none. `own`: this pull's, still the earlier one; the screen file beside it is already the new one.
+// A slice an older dtwin wrote does not name its Figma file, so its screen file does.
 function variablesFromSlices(dir: string, own: string): unknown {
   const slices: Array<{ slice: VariablesDoc; file: string; screen: string; at: string; sourceFile?: string; sourceFileKey?: string }> = [];
   for (const d of fs.readdirSync(path.join(dir, "pages"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
@@ -1460,8 +1462,9 @@ function variablesFromSlices(dir: string, own: string): unknown {
       // an older slice has no date: its screen's, when the screen file is of the same pull (a walk's has no `nodes`)
       const beside = readJsonOr(path.join(dir, file), null), doc = isRecord(beside) && Array.isArray(beside.nodes) && rel !== own ? beside : {};
       const at = [slice.exportedAt, doc.exportedAt].find((t) => typeof t === "string") ?? fs.statSync(path.join(dir, rel)).mtime.toISOString();
+      const from = typeof slice.sourceFile === "string" ? slice : doc;
       const text = (x: unknown): string | undefined => (typeof x === "string" && x ? x : undefined);
-      slices.push({ slice, file, screen, at, ...ifDefined("sourceFile", text(doc.sourceFile)), ...ifDefined("sourceFileKey", text(doc.sourceFileKey)) });
+      slices.push({ slice, file, screen, at, ...ifDefined("sourceFile", text(from.sourceFile)), ...ifDefined("sourceFileKey", text(from.sourceFileKey)) });
     }
   }
   let union: unknown = null;
