@@ -3266,7 +3266,7 @@ function reportFreshness(root, o = {}) {
     const own = planNode(plan, planFile), read2 = code.plan !== void 0 ? readPlan(path15.resolve(root, code.plan)) : null;
     const used = code.plan !== void 0 && read2 && isPlanFile(read2) ? { file: code.plan, plan: read2.plan } : null;
     const usedNode = used ? planNode(used.plan, used.file) : null;
-    return [...used && (usedNode === null || usedNode !== own) ? [used] : [], ...plansOfFrames(root, code.frames.filter((f) => f !== own && f !== usedNode))];
+    return [...used && (planFile === void 0 || planKey(root, used.file) !== planKey(root, planFile)) ? [used] : [], ...plansOfFrames(root, code.frames.filter((f) => f !== own && f !== usedNode))];
   }
   function codeOf(plan, others) {
     const all = [...plan ? [plan] : [], ...others.map((x) => x.plan)];
@@ -6534,6 +6534,11 @@ function compareCtx(expectation, measured, opts) {
     unused
   };
 }
+function unmeasuredFrames({ expectation, specs, byId, multiFrame, frameMeasured }) {
+  if (!multiFrame) return [];
+  const first = expectation.frame?.nodeId;
+  return (expectation.frames || []).flatMap(({ nodeId: id, name }) => typeof id !== "string" || frameMeasured(id) || byId.has(id) || specs.some((s) => (s.frameId ?? first) === id && byId.has(String(s.nodeId))) ? [] : [name ? `${name} (${id})` : id]);
+}
 function compareSpec(cx, spec) {
   const hit = matchSpec(cx, spec);
   if (!hit) return;
@@ -7742,6 +7747,8 @@ function verdictOf(cx, g) {
   if (noRender) reasons.push("no screenshot of this render exists on disk \u2014 nothing ties these numbers to a picture (write design/verify/<Layer>__<id>.png and list it in artifacts)");
   for (const f of fieldsNeverMeasured) reasons.push(`field '${f.field}' was present on 0 of the ${f.expectedOn} measured node(s) whose spec states it${f.probeSent ? ` (the probe sent '${f.probeSent.join("', '")}' \u2014 the canonical key is '${f.field}')` : ""}`);
   if (notMeasured.length) reasons.push(`${notMeasured.length} of ${nodesExpected} node spec(s) were never measured`);
+  const bare = unmeasuredFrames(cx);
+  if (bare.length && !staticOnly) reasons.push(`${bare.length} of the flow's ${(expectation.frames || []).length} screens were never measured: ${bare.join(", ")} \u2014 render each one and tag its root with its data-dt-node`);
   if (high) reasons.push(`${high} high-severity value mismatch(es)`);
   if (medium) reasons.push(`${medium} medium-severity value mismatch(es)`);
   if (componentsAbsent.length) reasons.push(`${componentsAbsent.length} component set(s) reported ABSENT from the build by the probe`);
@@ -9795,7 +9802,12 @@ function expectMain(files, flags, USAGE) {
     console.error(project !== null ? `error  ${f} is a screen of the export in ${project}, not of this working directory (${process.cwd()}) \u2014 run --expect from ${project}: the expectation's reference path, plans and verify sets are relative to the project root` : `error  ${f} sits in the export at ${root}, not in this project's ${EXPORT_DIR.split(path23.sep).join("/")} \u2014 pull the screen into ${EXPORT_DIR.split(path23.sep).join("/")} and run --expect from the project root`);
     return 2;
   }
-  const docs = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path23.basename(f, ".json"), file: planKey(canonical2(process.cwd()), canonical2(f)) }));
+  const docs = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path23.basename(f, ".json"), file: planKey(process.cwd(), f) }));
+  const rootIds = docs.flatMap((d) => screenRoots(d.doc).map((r) => r.id)), twice = rootIds.find((id, i) => id && rootIds.indexOf(id) !== i);
+  if (twice !== void 0) {
+    console.error(`error  two of the screens given have the node id ${twice} \u2014 a build cannot be matched to both; run --expect on each one alone`);
+    return 2;
+  }
   const ix = readExportIndex(EXPORT_DIR);
   if (ix.rootProblem !== null) console.error(`note  ${rootIndexFile(EXPORT_DIR)} ${ix.rootProblem} \u2014 interaction destinations are checked against the given export(s) only`);
   const layers = [...ix.rows];

@@ -48,7 +48,6 @@ import { readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { planKey } from "./measured-code.ts";
-import { canonical } from "./run-cache.ts";
 import { isJsonObject, isPassingVerdict } from "./types.ts";
 import { isScreenDoc, screenRoots } from "./export-shape.ts";
 import type { JsonValue, Plan, ScreenDoc } from "./types.ts";
@@ -288,7 +287,10 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
       : `error  ${f} sits in the export at ${root}, not in this project's ${EXPORT_DIR.split(path.sep).join("/")} — pull the screen into ${EXPORT_DIR.split(path.sep).join("/")} and run --expect from the project root`);
     return 2;
   }
-  const docs: ExpectInput[] = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path.basename(f, ".json"), file: planKey(canonical(process.cwd()), canonical(f)) }));
+  const docs: ExpectInput[] = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path.basename(f, ".json"), file: planKey(process.cwd(), f) }));
+  // a flow's screens are told apart by node id, in the build (data-dt-node) and by their plans: two Figma files can use one id
+  const rootIds = docs.flatMap((d) => screenRoots(d.doc).map((r) => r.id)), twice = rootIds.find((id, i) => id && rootIds.indexOf(id) !== i);
+  if (twice !== undefined) { console.error(`error  two of the screens given have the node id ${twice} — a build cannot be matched to both; run --expect on each one alone`); return 2; }
   // the export's own index (relative to the project root) tells which destinations were exported: every screen it
   // indexes (bridge/src/export-reader.ts) — a page walk replaces the root index, so a destination an earlier walk exported is in
   // its page's own index only

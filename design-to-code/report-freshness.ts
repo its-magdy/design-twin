@@ -253,13 +253,13 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
   }
 
   /** The plans beside the judged one that a flow's report is bound to: the one --compare used, which answers for its own
-   *  frame whatever other plan describes it, and those of the other frames. The judged plan answers for its own frame. */
+   *  frame whatever other plan describes it, and those of the other frames. No other plan of the judged one's frame. */
   function flowPlans(code: CodeInputs, plan: Plan, planFile: string | undefined): PlanRef[] {
     if (!code.frames?.length) return [];
     const own = planNode(plan, planFile), read = code.plan !== undefined ? readPlan(path.resolve(root, code.plan)) : null;
     const used = code.plan !== undefined && read && isPlanFile(read) ? { file: code.plan, plan: read.plan } : null;
     const usedNode = used ? planNode(used.plan, used.file) : null;
-    return [...(used && (usedNode === null || usedNode !== own) ? [used] : []), ...plansOfFrames(root, code.frames.filter((f) => f !== own && f !== usedNode))];
+    return [...(used && (planFile === undefined || planKey(root, used.file) !== planKey(root, planFile)) ? [used] : []), ...plansOfFrames(root, code.frames.filter((f) => f !== own && f !== usedNode))];
   }
 
   /** the code of `plan` and of the `others` now, and the files[] entries among it */

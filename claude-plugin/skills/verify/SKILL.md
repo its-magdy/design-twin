@@ -199,7 +199,8 @@ What it prints, and why each part matters:
 
 Pass several screen files if the build covers a flow; the expectation merges them, in one set named by the first. Its
 report holds only while every one of those screens, and the code of every frame's plan, is what was measured: one screen
-changed in Figma reopens the whole flow (`verify-build --status` names it). The status is read for the first screen's plan;
+changed in Figma reopens the whole flow (`verify-build --status` names it), and one nothing was measured of keeps it
+`incomplete`. Two screens with the same node id (from two Figma files) are refused: run each alone. The status is read for the first screen's plan;
 a later screen's own plan does not find the flow's report by its node.
 
 ## 3. Let the agent measure — it renders, it does not judge

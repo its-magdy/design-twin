@@ -3329,7 +3329,7 @@ function reportFreshness(root, o = {}) {
     const own = planNode(plan, planFile), read2 = code.plan !== void 0 ? readPlan(path15.resolve(root, code.plan)) : null;
     const used = code.plan !== void 0 && read2 && isPlanFile(read2) ? { file: code.plan, plan: read2.plan } : null;
     const usedNode = used ? planNode(used.plan, used.file) : null;
-    return [...used && (usedNode === null || usedNode !== own) ? [used] : [], ...plansOfFrames(root, code.frames.filter((f) => f !== own && f !== usedNode))];
+    return [...used && (planFile === void 0 || planKey(root, used.file) !== planKey(root, planFile)) ? [used] : [], ...plansOfFrames(root, code.frames.filter((f) => f !== own && f !== usedNode))];
   }
   function codeOf2(plan, others) {
     const all = [...plan ? [plan] : [], ...others.map((x) => x.plan)];
