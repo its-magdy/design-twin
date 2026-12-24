@@ -56,6 +56,7 @@ import { walkWithHidden } from "./visible-tree.ts";
 import { isComponentsCatalog, isStringRecord, isTokensDoc } from "./doc-guards.ts";
 import type { DocGuard } from "../bridge/src/read-json.ts";
 import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
+import { renameAliases, renamedVariables } from "../bridge/src/variables-merge.ts";
 import { ifDefined, isStringArray } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
@@ -83,8 +84,6 @@ import { runCli, runSync } from "./proc.ts";
 // are read through the renames before their values are compared. Not compared: what is derived (`tier`) or says where
 // the record was read (`remote`, `publish`, `collectionKey`).
 const TOKEN_IGNORED = new Set(["values", "extensions", "key", "collection", "collectionKey", "tier", "remote", "publish"]);
-const readThrough = (v: unknown, names: Map<string, string>): unknown => !isJsonObject(v) ? v
-  : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "aliasOf" && typeof x === "string" ? names.get(x) ?? x : readThrough(x, names)]));
 function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
   const idOf = (v: Variable): string => (typeof v.key === "string" && v.key ? "k:" + v.key : "n:" + JSON.stringify([v.collection || "", v.name]));
   const keyed = (doc: TokensDoc): Map<string, Variable> => new Map((doc.variables || []).map((v): [string, Variable] => [idOf(v), v]));
@@ -112,9 +111,8 @@ function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
   };
   const added = [...B].filter(([k]) => !pairs.has(k)).map(([, v]) => label(v));
   const removed = [...A].filter(([k]) => !pairedA.has(k)).map(([, v]) => label(v));
-  const count = (m: Map<string, Variable>, name: string): number => [...m.values()].filter((v) => v.name === name).length;
-  const renamed = new Map<string, string>(); // old name -> new, for a name that is one variable on each side
-  for (const [k, pk] of pairs) { const a = A.get(pk)?.name, b = B.get(k)?.name; if (a !== undefined && b !== undefined && a !== b && count(A, a) === 1 && count(B, b) === 1) renamed.set(a, b); }
+  // The old values are read (and shown) with today's names: `aliasOf: "a"` on both sides is a change when "a" is another variable now.
+  const renamed = renamedVariables([...A.values()], [...B.values()]);
   const newCollection = new Map((newDoc.collections || []).flatMap((c): Array<[string, string]> => c.key ? [[c.key, c.name]] : []));
   const renamedCollections = new Set((oldDoc.collections || []).flatMap((c) => { const n = c.key ? newCollection.get(c.key) : undefined; return n !== undefined && n !== c.name ? [JSON.stringify([c.name, n])] : []; }));
   const changed: TokensDiff["changed"] = [];
@@ -124,8 +122,8 @@ function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
     if (!a) continue;
     // An extended collection's overrides diff like modes of their own: "<collection> / <mode>".
     const valuesOf = (v: Variable): Record<string, VariableValue> => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${newCollection.get(o.extension.collectionKey ?? "") ?? o.extension.collection} / ${o.mode}`, o.value])) });
-    const av = valuesOf(a), bv = valuesOf(b);
-    const modes = [...new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]) && !same(readThrough(av[m], renamed), bv[m]));
+    const av = renameAliases(valuesOf(a), renamed), bv = valuesOf(b);
+    const modes = [...new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]));
     const fields: FieldDiff[] = [];
     // (a collection renamed as a whole is reported once, below)
     if (a.collection !== b.collection && !renamedCollections.has(JSON.stringify([a.collection, b.collection]))) fields.push(...fieldDiffs("collection", a.collection, b.collection, "tokens"));

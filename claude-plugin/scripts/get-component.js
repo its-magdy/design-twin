@@ -661,8 +661,9 @@ function movedWithCanvas(old, neu, key) {
 }
 var ASSET_KEYS = /* @__PURE__ */ new Set(["asset", "assetFrom", "assetSkipped", "geometry"]);
 var VECTORS = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "LINE", "POLYGON", "ELLIPSE"]);
+var noArea = (n) => n.box?.w === 0 || n.box?.h === 0;
 var hasGraphic = (n) => n.asset !== void 0 || n.geometry !== void 0;
-var skippedBeside = (a, b) => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type));
+var skippedBeside = (a, b) => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type) || noArea(b));
 var assetUnknown = (a, b) => skippedBeside(a, b) || skippedBeside(b, a);
 var bareTransform = (n) => {
   const { sourceTransform, ...rest } = n;
@@ -753,6 +754,12 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
+  const onPage = (doc, n) => "tree" in doc || n.x === n.box?.x && n.y === n.box?.y;
+  for (const [id, b] of B) {
+    const a = A.get(id);
+    if (!a || a.canvas !== a.node || b.canvas !== b.node || a.node.x === b.node.x && a.node.y === b.node.y || onPage(oldDoc, a.node) && onPage(newDoc, b.node)) continue;
+    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
+  }
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };

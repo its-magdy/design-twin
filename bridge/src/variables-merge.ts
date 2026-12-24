@@ -116,6 +116,22 @@ function asMergedDoc(prev: unknown): VariablesDoc | null {
   return !Array.isArray(d.variables) && !Array.isArray(d.collections) ? null : d;
 }
 
+/** Old name -> new name of every variable (by Figma key) renamed between two reads. An alias names its target, so a name that
+ *  several variables of the older read share says nothing about which one it meant, and is left out. */
+export function renamedVariables(older: readonly Variable[], newer: readonly Variable[]): Map<string, string> {
+  const uses = new Map<string, number>(), now = new Map<string, string>(), out = new Map<string, string>();
+  for (const v of older) if (v) uses.set(v.name, (uses.get(v.name) ?? 0) + 1);
+  for (const v of newer) if (v && v.key) now.set(v.key, v.name);
+  for (const v of older) { const n = v && v.key ? now.get(v.key) : undefined; if (n !== undefined && n !== v.name && uses.get(v.name) === 1) out.set(v.name, n); }
+  return out;
+}
+/** `x` (a value, or a whole record) with every `aliasOf` in it read through `names`, at any depth: a composed colour's
+ *  halves and an extension's values too. */
+export function renameAliases<T>(x: T, names: ReadonlyMap<string, string>): T {
+  if (!names.size) return x;
+  return JSON.parse(JSON.stringify(x), (k: string, v: unknown) => k === "aliasOf" && typeof v === "string" ? names.get(v) ?? v : v) as T;
+}
+
 export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | undefined, slice?: SliceInput): MergeResult {
   const nextDoc: VariablesDoc = next || {};
   const prev = asMergedDoc(prevRaw);
@@ -164,11 +180,14 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
 
   const variables: Variable[] = [];
   const varIndex = new Map<string, number>();
-  for (const v of Array.isArray(prev.variables) ? prev.variables : []) {
+  const prevVariables = Array.isArray(prev.variables) ? prev.variables : [];
+  // A variable this pull does not carry may point at one it renames: its alias follows the rename, or it would name nothing.
+  const renamed = renamedVariables(prevVariables, Array.isArray(nextDoc.variables) ? nextDoc.variables : []);
+  for (const v of prevVariables) {
     const id = varId(v);
     if (varIndex.has(id)) continue;
     varIndex.set(id, variables.length);
-    variables.push(v);
+    variables.push(renameAliases(v, renamed));
   }
   const stats: MergeStats = { added: 0, updated: 0, kept: 0, conflicts: [], collections: collections.length, first: false };
   for (const v of Array.isArray(nextDoc.variables) ? nextDoc.variables : []) {
@@ -183,10 +202,15 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
       continue;
     }
     if (sameValue(before, v)) {
-      // Same token, same resolution: the newer read wins field by field, so a rename or new scopes get here. A field
-      // it does not carry stays: a slice that read fewer cannot strip what an earlier one captured (`extensions` of a
-      // later screen that never pinned that library brand).
-      variables[at] = Object.assign({}, before, v);
+      // Same token, same resolution: the newer record wins whole, so a rename, new scopes and a cleared description (an
+      // empty field is not written) all get here. Kept from the earlier one is only what a read can miss: a collection
+      // it could not resolve, the `extensions` of a library brand this screen never pinned, and the private mark, which
+      // a consuming file cannot see.
+      variables[at] = Object.assign({}, v, {
+        ...(v.collection === undefined ? { ...ifDefined("collection", before.collection), ...ifDefined("collectionKey", before.collectionKey) } : {}),
+        ...(v.extensions === undefined ? ifDefined("extensions", before.extensions) : {}),
+        ...(v.remote ? ifDefined("hiddenFromPublishing", before.hiddenFromPublishing) : {}),
+      });
       stats.kept++;
       continue;
     }

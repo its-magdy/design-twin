@@ -76,7 +76,8 @@ list of merged PRs.
     "Nothing changed". `variables.json` takes a variable's new name too; it used to keep the old one when the value was
     the same.
   - Moving a whole frame on the canvas is no longer a change, and icons are no longer listed as removed when one of the
-    two pulls used `--no-assets`. A warning names them, since a redrawn one would not show.
+    two pulls used `--no-assets`. A warning names them, since a redrawn one would not show. A
+    layer pulled on its own from inside another frame gets a warning with its old and new position instead.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
 

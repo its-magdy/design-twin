@@ -549,8 +549,9 @@ function movedWithCanvas(old, neu, key) {
 }
 var ASSET_KEYS = /* @__PURE__ */ new Set(["asset", "assetFrom", "assetSkipped", "geometry"]);
 var VECTORS = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "LINE", "POLYGON", "ELLIPSE"]);
+var noArea = (n) => n.box?.w === 0 || n.box?.h === 0;
 var hasGraphic = (n) => n.asset !== void 0 || n.geometry !== void 0;
-var skippedBeside = (a, b) => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type));
+var skippedBeside = (a, b) => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type) || noArea(b));
 var assetUnknown = (a, b) => skippedBeside(a, b) || skippedBeside(b, a);
 var bareTransform = (n) => {
   const { sourceTransform, ...rest } = n;
@@ -641,6 +642,12 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
+  const onPage = (doc, n) => "tree" in doc || n.x === n.box?.x && n.y === n.box?.y;
+  for (const [id, b] of B) {
+    const a = A.get(id);
+    if (!a || a.canvas !== a.node || b.canvas !== b.node || a.node.x === b.node.x && a.node.y === b.node.y || onPage(oldDoc, a.node) && onPage(newDoc, b.node)) continue;
+    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
+  }
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
@@ -997,6 +1004,22 @@ function walkWithHidden(root, fn, opts) {
   walk(root, fn, false, opts);
 }
 
+// bridge/src/variables-merge.ts
+function renamedVariables(older, newer) {
+  const uses = /* @__PURE__ */ new Map(), now = /* @__PURE__ */ new Map(), out = /* @__PURE__ */ new Map();
+  for (const v of older) if (v) uses.set(v.name, (uses.get(v.name) ?? 0) + 1);
+  for (const v of newer) if (v && v.key) now.set(v.key, v.name);
+  for (const v of older) {
+    const n = v && v.key ? now.get(v.key) : void 0;
+    if (n !== void 0 && n !== v.name && uses.get(v.name) === 1) out.set(v.name, n);
+  }
+  return out;
+}
+function renameAliases(x, names) {
+  if (!names.size) return x;
+  return JSON.parse(JSON.stringify(x), (k, v) => k === "aliasOf" && typeof v === "string" ? names.get(v) ?? v : v);
+}
+
 // design-to-code/map-util.ts
 function getOrInit(m, k, init) {
   const have = m.get(k);
@@ -1266,7 +1289,6 @@ var LIBRARY_FILE_NAMES = [TOKENS2, ...STYLE_KINDS.map((row) => row.file), COMPON
 
 // design-to-code/design-diff.ts
 var TOKEN_IGNORED = /* @__PURE__ */ new Set(["values", "extensions", "key", "collection", "collectionKey", "tier", "remote", "publish"]);
-var readThrough = (v, names) => !isJsonObject(v) ? v : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "aliasOf" && typeof x === "string" ? names.get(x) ?? x : readThrough(x, names)]));
 function diffTokens(oldDoc, newDoc) {
   const idOf = (v) => typeof v.key === "string" && v.key ? "k:" + v.key : "n:" + JSON.stringify([v.collection || "", v.name]);
   const keyed = (doc) => new Map((doc.variables || []).map((v) => [idOf(v), v]));
@@ -1301,12 +1323,7 @@ function diffTokens(oldDoc, newDoc) {
   };
   const added = [...B].filter(([k]) => !pairs.has(k)).map(([, v]) => label(v));
   const removed = [...A].filter(([k]) => !pairedA.has(k)).map(([, v]) => label(v));
-  const count = (m, name) => [...m.values()].filter((v) => v.name === name).length;
-  const renamed = /* @__PURE__ */ new Map();
-  for (const [k, pk] of pairs) {
-    const a = A.get(pk)?.name, b = B.get(k)?.name;
-    if (a !== void 0 && b !== void 0 && a !== b && count(A, a) === 1 && count(B, b) === 1) renamed.set(a, b);
-  }
+  const renamed = renamedVariables([...A.values()], [...B.values()]);
   const newCollection = new Map((newDoc.collections || []).flatMap((c) => c.key ? [[c.key, c.name]] : []));
   const renamedCollections = new Set((oldDoc.collections || []).flatMap((c) => {
     const n = c.key ? newCollection.get(c.key) : void 0;
@@ -1318,8 +1335,8 @@ function diffTokens(oldDoc, newDoc) {
     const a = pk !== void 0 ? A.get(pk) : null;
     if (!a) continue;
     const valuesOf = (v) => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${newCollection.get(o.extension.collectionKey ?? "") ?? o.extension.collection} / ${o.mode}`, o.value])) });
-    const av = valuesOf(a), bv = valuesOf(b);
-    const modes = [.../* @__PURE__ */ new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]) && !same(readThrough(av[m], renamed), bv[m]));
+    const av = renameAliases(valuesOf(a), renamed), bv = valuesOf(b);
+    const modes = [.../* @__PURE__ */ new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]));
     const fields = [];
     if (a.collection !== b.collection && !renamedCollections.has(JSON.stringify([a.collection, b.collection]))) fields.push(...fieldDiffs("collection", a.collection, b.collection, "tokens"));
     const scopesOf = (v) => v.scopes && [...v.scopes].sort().join(", ");

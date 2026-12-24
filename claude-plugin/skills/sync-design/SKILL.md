@@ -190,7 +190,8 @@ writes the real path here, not there).
    (`fills[0].stops[2].color`), a variant swap is one change on the instance (its regenerated
    sublayers are counted, not listed), and "asset bytes" means the icon was re-drawn in place. Nodes that only moved because something
    above them changed, or because the whole frame was moved on the canvas, are counted, not listed — that is the layout doing its job, not a change to
-   make. A warning that one side was pulled with `--no-assets` means a redrawn icon would not show: re-pull without it to compare them. Give the user the list grouped as the file groups it (changed / added / removed / reordered,
+   make. A warning that one side was pulled with `--no-assets` means a redrawn icon would not show: re-pull without it to compare them.
+   A warning that the pulled layer itself moved matters only when that layer sits inside another frame. Give the user the list grouped as the file groups it (changed / added / removed / reordered,
    and token values), say which items you intend to apply, and flag any that look unintended (a
    detached instance, a token binding replaced by a raw hex, a whole section removed). "Nothing
    changed" is a complete and useful answer — stop there.

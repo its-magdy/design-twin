@@ -486,6 +486,8 @@ export interface PlanComponentRow {
   propsUnreadable?: true;
   /** a person's answer: the module that renders it (`null`/absent: not decided, or new) */
   mapModule?: string | null;
+  /** mapModule equals the map's module, but a person had filled it in first: a later map change does not replace it */
+  mapModuleOwn?: true;
   verdict?: PlanComponentVerdict | null;
   decision?: string;
   insideInstance?: string;

@@ -3084,7 +3084,8 @@ function merge(fresh, prev) {
       if (p.mapModule) oldModule.set(c.nodeId, p.mapModule);
       return row;
     }
-    const fromMap = !!p?.codeUsage && p.mapModule === p.codeUsage.module;
+    const fromMap = !!p?.codeUsage && p.mapModule === p.codeUsage.module && !p.mapModuleOwn;
+    if (p?.mapModule && !fromMap && p.mapModule === c.codeUsage?.module) row.mapModuleOwn = true;
     if (p) {
       for (const f of FILLED_COMPONENT) if (!(f === "mapModule" && fromMap) && p[f] !== void 0 && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     }

@@ -70,6 +70,11 @@ console.log("\nplan: an instance shows another component, or other props:");
   check("…also when the map itself changed, and the verdict stays", (() => { const p = chip("false", chipMap()); answer<PlanComponentRow>(p.components[0], { verdict: "reused" }); const r = row(merge(chip("false", chipMap("@/chip2")), p).plan); return r.mapModule === "@/chip2" && r.verdict === "reused"; })());
   const own = chip("true", chipMap()); answer<PlanComponentRow>(own.components[0], { mapModule: "@/mine" });
   check("a person's own module stays", row(merge(chip("false", chipMap()), own).plan).mapModule === "@/mine");
+  check("…also after a run where the map gave the same one", (() => {
+    const p = chip("false", chipMap("@/old")); answer<PlanComponentRow>(p.components[0], { mapModule: "@/mine" });
+    const agreed = merge(chip("false", chipMap("@/mine")), p).plan, again = merge(chip("false", chipMap("@/mine")), agreed).plan;
+    return row(merge(chip("false", chipMap("@/new")), again).plan).mapModule === "@/mine";
+  })());
   check("a person's module on a row the map did not cover stays when a map arrives", (() => { const p = chip("true"); answer<PlanComponentRow>(p.components[0], { mapModule: "@/mine" }); return row(merge(chip("true", chipMap()), p).plan).mapModule === "@/mine"; })());
 
   // a plan an earlier version already re-ran: the module of the old props beside the usage of the new ones
@@ -111,13 +116,21 @@ console.log("\ntoken diff: names, scopes and the rest:");
   check("…their order is not", none(doc({ scopes: ["TEXT_FILL", "FRAME_FILL"] }), doc({ scopes: ["FRAME_FILL", "TEXT_FILL"] })));
   check("a description and code syntax count too", diffTokens(doc(), doc({ extra: { description: "links", codeSyntax: { WEB: "--b" } } })).changed[0]?.fields.map((f) => f.field).join() === "description,codeSyntax");
   check("where the record came from (remote, publish, tier) does not", none(doc(), doc({ extra: { remote: true, publish: "changed", tier: "semantic" } })));
+  const pair = (a: string, b: string) => tokens({ variables: [{ name: a, key: "k1", type: "FLOAT", values: { M: 1 } }, { name: b, key: "k2", type: "FLOAT", values: { M: 2 } }, { name: "use", key: "k3", type: "FLOAT", values: { M: { aliasOf: "a" } } }] });
+  check("two variables that swapped names: an alias with the same text points at the other one, a value change", (() => { const u = diffTokens(pair("a", "b"), pair("b", "a")).changed.find((x) => x.key === "k3")?.modes[0]; return u?.before === '{"aliasOf":"b"}' && u.after === '{"aliasOf":"a"}'; })());
   const ext = (n: string) => tokens({ collections: [{ name: n, key: "x1", modes: ["A"], extended: true }], variables: [{ name: "a", key: "v1", type: "FLOAT", collection: "Base", values: { M: 1 }, extensions: [{ collection: n, collectionKey: "x1", values: { A: 2 }, overrides: ["A"] }] }] });
   check("a renamed extended collection is not a value change of what it overrides", diffTokens(ext("Acme"), ext("Acme 2")).changed.length === 0);
 
   const merged = mergeVariablesDoc(mergeVariablesDoc(null, doc({ scopes: ["ALL_SCOPES"], extra: { description: "links" } }), { screen: "A", at: "2026-12-01T00:00:00Z" }).doc, doc({ v: "indigo/500", c: "Brand" }), { screen: "A", at: "2026-12-02T00:00:00Z" }).doc;
   const v = must(merged.variables?.[0], "merged variable");
   check("variables.json takes the new name of a variable whose value did not change", v.name === "indigo/500" && v.collection === "Brand");
-  check("…and keeps what the newer slice did not carry", v.description === "links" && v.scopes?.[0] === "ALL_SCOPES");
+  check("…and a cleared description is cleared", v.description === undefined && v.scopes === undefined);
+  const slice = (vs: Parameters<typeof tokens>[0]["variables"], prev: unknown = null) => mergeVariablesDoc(prev, tokens({ variables: vs ?? [] }), { screen: prev ? "B" : "A", at: "2026-12-01T00:00:00Z" });
+  const uses = { name: "use", key: "k3", type: "COLOR" as const, values: { M: { composed: { color: { aliasOf: "a" }, opacity: 50 } } }, extensions: [{ collection: "X", collectionKey: "x", values: { M: { aliasOf: "a" } }, overrides: ["M"] }] };
+  const a = (name: string, more = {}) => ({ name, key: "k1", type: "COLOR" as const, values: { M: "#000000" }, ...more });
+  const kept = slice([a("new")], slice([a("a"), uses]).doc);
+  check("a variable another screen carried still finds the renamed one", JSON.stringify(kept.doc.variables?.[1]).split('"aliasOf":"new"').length === 3 && !JSON.stringify(kept.doc.variables).includes('"aliasOf":"a"'));
+  check("a pull that did not see an extension, or a private mark, does not clear it", (() => { const d = slice([a("a", { remote: true })], slice([a("a", { hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.hiddenFromPublishing === true && d.extensions?.length === 1; })());
 }
 
 console.log("\nscreen diff: a frame moved on the canvas:");
@@ -129,6 +142,9 @@ console.log("\nscreen diff: a frame moved on the canvas:");
   const inner = diffScreens(at(0), at(500, 30));
   check("a layer moved inside the frame is still a change", inner.changed.length === 1 && inner.changed[0]?.id === "2:1" && inner.changed[0].fields[0]?.field === "x");
   check("an overlay pulled on its own (absolute in its parent) still reports its move", diffScreens(at(0, 10, { absolute: true }), at(500, 10, { absolute: true })).changed[0]?.id === "1:1");
+  const nested = (x: number) => screen([], { x, box: box(400, 300, 1000 + x, 0) });
+  const held = diffScreens(nested(10), nested(40));
+  check("a layer pulled on its own out of another frame: its move is said, since nothing shows what holds it", held.changed.length === 0 && held.warnings.length === 1 && /Home \(1:1\).*10, 0 → 40, 0/.test(held.warnings[0] ?? "") && moved.warnings.length === 0);
   const group = (dx: number, childX: number) => screen([{ type: "TEXT", id: "2:1", name: "T", text: "Hi", x: dx + childX, y: 5, box: box(20, 10, dx + childX, 5) }], { type: "GROUP", x: dx, box: box(400, 300, dx, 0) });
   check("a moved group: its layers' x/y are canvas coordinates too", diffScreens(group(0, 10), group(500, 10)).changed.length === 0);
   check("…but a layer moved inside the group is a change", diffScreens(group(0, 10), group(500, 30)).changed[0]?.id === "2:1");
@@ -144,6 +160,8 @@ console.log("\nscreen diff: one side pulled with --no-assets:");
     check(`${label}: no icon is listed (${JSON.stringify(d.changed.flatMap((c) => c.fields.map((f) => f.field)))})`, d.changed.length === 0);
     check("…and a warning says a redrawn one would not show", d.warnings.length === 1 && /--no-assets/.test(d.warnings[0] ?? "") && /1 graphic/.test(d.warnings[0] ?? "") && /chevron \(2:1\)/.test(d.warnings[0] ?? ""));
   }
+  const empty = (more: Partial<NodeInput>) => screen([{ type: "FRAME", id: "2:1", name: "Icon", box: box(0, 0), ...more }]);
+  check("an icon frame with no area is unchanged, and has no graphic to name", (() => { const d = diffScreens(empty({}), empty({ assetSkipped: true })); return !d.changed.length && !d.warnings.length; })());
   const both = diffScreens(without, without);
   check("both sides without assets: nothing to say", !both.changed.length && !both.warnings.length);
   const turned = screen([{ ...icon, assetSkipped: true, rotation: 180, flipped: true }]);

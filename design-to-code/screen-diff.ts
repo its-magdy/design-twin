@@ -130,12 +130,13 @@ function movedWithCanvas(old: IndexEntry, neu: IndexEntry, key: "x" | "y"): bool
 }
 
 // `--no-assets` on ONE side: whether that graphic changed is unknown, so nothing about its file is compared. The other side
-// must be a graphic too (a file, its geometry, a hidden one, or a vector with nothing to paint, which carries no mark):
+// must be a graphic too (a file, its geometry, a hidden one, or a vector with nothing to paint or a frame with no area, which carry no mark):
 // a layer that became a graphic, or stopped being one, is a change.
 const ASSET_KEYS = new Set(["asset", "assetFrom", "assetSkipped", "geometry"]);
 const VECTORS = new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "LINE", "POLYGON", "ELLIPSE"]);
+const noArea = (n: IrNode): boolean => n.box?.w === 0 || n.box?.h === 0; // an icon frame that draws nothing: marked only by --no-assets
 const hasGraphic = (n: IrNode): boolean => n.asset !== undefined || n.geometry !== undefined;
-const skippedBeside = (a: IrNode, b: IrNode): boolean => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type));
+const skippedBeside = (a: IrNode, b: IrNode): boolean => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type) || noArea(b));
 const assetUnknown = (a: IrNode, b: IrNode): boolean => skippedBeside(a, b) || skippedBeside(b, a);
 // An exported file has the layer's transform drawn in, so it sits under `sourceTransform` there and bare on a skipped one.
 const bareTransform = (n: IrNode): IrNode => { const { sourceTransform, ...rest } = n; return { ...rest, ...sourceTransform }; };
@@ -222,6 +223,14 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) — ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
+  // The export does not say what holds the pulled layer. A page walk's frame is on the canvas, and so is one whose x/y is its
+  // page position; any other may sit inside a frame that was not pulled, where a move counts.
+  const onPage = (doc: ScreenDoc, n: IrNode): boolean => "tree" in doc || (n.x === n.box?.x && n.y === n.box?.y);
+  for (const [id, b] of B) {
+    const a = A.get(id);
+    if (!a || a.canvas !== a.node || b.canvas !== b.node || (a.node.x === b.node.x && a.node.y === b.node.y) || (onPage(oldDoc, a.node) && onPage(newDoc, b.node))) continue;
+    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} → ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
+  }
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) — not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };

@@ -561,7 +561,9 @@ function merge(fresh: SkeletonPlan, prev: Plan | null | undefined): MergeResult 
       return row;
     }
     // the module an earlier run took from the map, not a person's answer: other props, or another map, may give another one
-    const fromMap = !!p?.codeUsage && p.mapModule === p.codeUsage.module;
+    const fromMap = !!p?.codeUsage && p.mapModule === p.codeUsage.module && !p.mapModuleOwn;
+    // …and a person's answer the map now agrees with is marked, or the next run would take it for the map's
+    if (p?.mapModule && !fromMap && p.mapModule === c.codeUsage?.module) row.mapModuleOwn = true;
     if (p) for (const f of FILLED_COMPONENT) if (!(f === "mapModule" && fromMap) && p[f] !== undefined && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     return row;
   });
