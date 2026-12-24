@@ -335,9 +335,9 @@ export const cases: Case[] = [
     name: "sent again, a component keeps the property changes the designer made, unless the new spec changes the same thing (#322)",
     async run() {
       type Edit = (key: string, v: { name?: string; defaultValue?: unknown; preferredValues?: unknown[] }) => string;
-      const comp = (label: string, more: { props?: Record<string, unknown>; body?: string; drop?: boolean; on?: boolean; pick?: string; prefer?: string[] } = {}): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", radius: 4,
+      const comp = (label: string, more: { props?: Record<string, unknown>; body?: string; drop?: boolean; on?: boolean; pick?: string; prefer?: string[]; layers?: Array<Record<string, unknown>> } = {}): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", radius: 4,
         props: { ...(more.drop ? {} : { Label: { type: "TEXT", default: label } }), On: { type: "BOOLEAN", default: more.on ?? true }, Pick: { type: "INSTANCE_SWAP", default: more.pick ?? "Icon/Plus", preferredValues: more.prefer ?? ["Icon/Plus"] }, ...more.props },
-        children: [{ name: "L", text: label, ...(more.drop ? {} : { propRefs: { characters: "Label" } }) }, { name: "Dot", box: { w: 4, h: 4 }, propRefs: { visible: "On" } }, { component: more.pick ?? "Icon/Plus", name: "I", propRefs: { mainComponent: "Pick" } }, { name: "Body", text: more.body ?? "Body" }] } });
+        children: [{ name: "L", text: label, ...(more.drop ? {} : { propRefs: { characters: "Label" } }) }, { name: "Dot", box: { w: 4, h: 4 }, propRefs: { visible: "On" } }, { component: more.pick ?? "Icon/Plus", name: "I", propRefs: { mainComponent: "Pick" } }, { name: "Body", text: more.body ?? "Body" }, ...(more.layers ?? [])] } });
       const start = async (): Promise<{ w: W; c: FakeNode; edit: Edit; add: (n: string, t: string, d: unknown) => string; key: (n: string) => string; def: (n: string) => { defaultValue: unknown; preferredValues?: unknown } | undefined }> => {
         const { w, r } = await kitWorld([comp("Go")]);
         const c = one(w, "COMPONENT", "Pill");
@@ -446,8 +446,7 @@ export const cases: Case[] = [
       }
       {
         const { w, c, edit, add, key } = await start();
-        const x = (d: string): WriteOp => comp("Go", { props: { X: { type: "TEXT", default: d } }, body: "Body" });
-        const wired = (d: string): WriteOp => { const o = x(d) as unknown as { tree: { children: Array<Record<string, unknown>> } }; o.tree.children.push({ name: "XL", text: d, propRefs: { characters: "X" } }); return o as unknown as WriteOp; };
+        const wired = (d: string): WriteOp => comp("Go", { props: { X: { type: "TEXT", default: d } }, layers: [{ name: "XL", text: d, propRefs: { characters: "X" } }] });
         await write(w, [wired("x")]);
         del(c, key("Label"));
         const theirs = add("Label", "TEXT", "Theirs");
