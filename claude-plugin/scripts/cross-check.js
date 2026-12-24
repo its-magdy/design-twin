@@ -873,6 +873,7 @@ function readExportIndex(exportRoot) {
   const byId = /* @__PURE__ */ new Map();
   const files = /* @__PURE__ */ new Set();
   const fromRoot = /* @__PURE__ */ new Set();
+  const leftOut = [];
   const written = /* @__PURE__ */ new Map();
   const writtenAt = (row) => {
     let t = written.get(row);
@@ -913,9 +914,13 @@ function readExportIndex(exportRoot) {
       keep(row, false);
       return;
     }
-    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) return;
+    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) {
+      if (hasFile(row)) leftOut.push(row);
+      return;
+    }
     const at = Math.min(...conflicts.map((k) => rows.indexOf(k)));
     for (const k of conflicts) {
+      if (hasFile(k)) leftOut.push(k);
       rows.splice(rows.indexOf(k), 1);
       const bucket = byId.get(k.id) ?? [];
       bucket.splice(bucket.indexOf(k), 1);
@@ -976,6 +981,11 @@ function readExportIndex(exportRoot) {
   const rootStamp = rootDoc?.exportedAt || void 0;
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
+  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
+  const newerLeftOutOf = (row) => {
+    const dateOf = (r) => Date.parse(exportedAtOf(r) ?? "");
+    return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
+  };
   return {
     root,
     indexed: rootDoc !== null,
@@ -989,7 +999,8 @@ function readExportIndex(exportRoot) {
     flowsKnown,
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
-    exportedAtOf: (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0)
+    exportedAtOf,
+    newerLeftOutOf
   };
 }
 

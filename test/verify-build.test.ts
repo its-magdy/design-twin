@@ -1660,6 +1660,66 @@ console.log("behaviour/a11y in the Stop hook (warnings only):");
     for (const r of [two, renamed, amb, other, unstamped, single, ...sameName]) fs.rmSync(r, { recursive: true, force: true });
   }
   {
+    // [missing-export] (#342) the index files the plan's node, of the same Figma file, under a file that is not on disk (or
+    // cannot be read); the header's older export is. It is not read: the hit holds no doc and names the index's file
+    const OLD = "design/export/pages/P/Crates__80_1.json", NEW = "design/export/pages/P/Crates_Renamed__80_1.json", OTHER = "design/export/pages/Q/Bins__80_1.json";
+    const doc = (name: string, src?: string, key?: string) => JSON.stringify({ ...screenExport([{ type: "FRAME", id: "80:1", name }], { screen: name, nodeId: "80:1" }), ...(src ? { sourceFile: src } : {}), ...(key ? { sourceFileKey: key } : {}) });
+    const row = (file: string, src?: string, key?: string) => ({ id: "80:1", name: "Crates Renamed", file: file.slice("design/export/".length), ...(src ? { sourceFile: src } : {}), ...(key ? { sourceFileKey: key } : {}) });
+    const pageRow = (name: string, src: string, key: string) => ({ id: "9:7", name, file: `pages/P/${name}__9_7.json`, sourceFile: src, sourceFileKey: key });
+    const otherRow = { id: "9:9", name: "Lids", file: "pages/Q/Lids__9_9.json", sourceFile: "File A", sourceFileKey: "keyB" };
+    const pageIndexes = (oldAt: string, newAt?: string): Record<string, string> => ({
+      "design/export/pages/P/index.json": JSON.stringify({ page: "P", layers: [{ ...row(OLD, "File A", "keyA"), exportedAt: oldAt }] }),
+      "design/export/pages/N/index.json": JSON.stringify({ page: "N", layers: [{ ...row(NEW, "File A", "keyA"), ...(newAt ? { exportedAt: newAt } : {}) }] }) });
+    const MISSING = /^the export index files node 80:1 under (\S+), which is missing or cannot be read, so (\S+) may be an older design and was not read — pull the screen again; the anchor check did not run$/;
+    const run = (files: Record<string, string>, layers: unknown[]) => {
+      const root = project({ ...files, "design/export/pages/index.json": JSON.stringify({ pageDirs: [], layers }) }, { nodeId: "80:1", file: OLD, files: [] });
+      const plan = planOf(root), file = path.join(root, "design", "plan", "login.json");
+      const hit = locateExport(plan, file, root), r = checkPlan({ plan, file }, root);
+      fs.rmSync(root, { recursive: true, force: true });
+      const m = r.warnings.map((w) => MISSING.exec(w)).find((x) => x);
+      return { rel: hit ? path.relative(root, hit.file).split(path.sep).join("/") : null, read: !!hit?.doc, warned: m ? [m[1], m[2]].join() : null, anchors: r.blocking.some((b) => b.includes("no anchor in the plan")) };
+    };
+    const refused = (r: ReturnType<typeof run>): boolean => !r.read && r.rel === NEW && r.warned === `${NEW},${OLD}` && !r.anchors;
+    const kept = (r: ReturnType<typeof run>, rel = OLD): boolean => r.read && r.rel === rel && r.warned === null && r.anchors;
+    for (const [what, files, layers] of [
+      ["the file is missing", { [OLD]: doc("Crates") }, [row(NEW)]],
+      ["the file is not JSON", { [OLD]: doc("Crates"), [NEW]: "{" }, [row(NEW)]],
+      ["stamped, the same Figma file by key", { [OLD]: doc("Crates", "File A", "keyA") }, [row(NEW, "File A renamed", "keyA")]],
+      ["stamped, the same Figma file by name", { [OLD]: doc("Crates", "File A") }, [row(NEW, "File A", "keyA")]],
+      ["another Figma file's readable row beside it", { [OLD]: doc("Crates", "File A", "keyA"), [OTHER]: doc("Bins", "File B", "keyB") }, [row(OTHER, "File B", "keyB"), row(NEW, "File A", "keyA")]],
+      ["an unstamped readable row beside it: the row of the header's Figma file decides", { [OLD]: doc("Crates", "File A", "keyA"), [OTHER]: doc("Bins") }, [row(OTHER), row(NEW, "File A", "keyA")]],
+      // a page walk stamps the key on its rows, not on the export: the other rows of the export's page directory tell it
+      ["a page walk's export, its Figma file renamed since", { [OLD]: doc("Crates", "File A") }, [row(NEW, "File A renamed", "keyA"), pageRow("Pots", "File A renamed", "keyA")]],
+      ["a page walk's export, a name two Figma files share, the key of its page's rows is the missing one's", { [OLD]: doc("Crates", "File A") }, [row(NEW, "File A", "keyA"), pageRow("Pots", "File A", "keyA"), otherRow]],
+      // no root row, two page indexes list the screen: the later pull's file is gone
+      ["two page indexes, the later pull's file missing", { [OLD]: doc("Crates", "File A"), ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, []],
+      ["two page indexes, the later pull's file not JSON", { [OLD]: doc("Crates", "File A"), [NEW]: "{", ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, []],
+      ["a root index older than the page index, the later pull's file not JSON", { [OLD]: doc("Crates", "File A"), [NEW]: "{", ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, [{ ...row(OLD, "File A", "keyA"), exportedAt: "2026-10-01T00:00:00Z" }]],
+      ["a root index older than the page index, the later pull's file missing", { [OLD]: doc("Crates", "File A"), ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, [{ ...row(OLD, "File A", "keyA"), exportedAt: "2026-10-01T00:00:00Z" }]],
+      ["an unstamped export in a one-file index", { [OLD]: doc("Crates") }, [row(NEW, "File A", "keyA")]],
+    ] satisfies Array<[string, Record<string, string>, unknown[]]>) {
+      const r = run(files, layers);
+      check(`[missing-export] ${what}: the old export is not read, the warning says to pull again (got ${JSON.stringify(r)})`, refused(r));
+    }
+    for (const [what, files, layers, rel] of [
+      ["the index files the node under the header's file, which is there", { [OLD]: doc("Crates") }, [row(OLD)], OLD],
+      ["…and another Figma file's row of the id is missing", { [OLD]: doc("Crates", "File A", "keyA") }, [row(OTHER, "File B", "keyB"), row(OLD, "File A", "keyA")], OLD],
+      ["the only row of the id is another Figma file's, its file missing", { [OLD]: doc("Crates", "File A", "keyA") }, [row(NEW, "File B", "keyB")], OLD],
+      ["an unstamped export, a missing row in an index of two Figma files", { [OLD]: doc("Crates") }, [row(NEW, "File B", "keyB"), { id: "9:9", name: "Lids", file: "pages/Q/Lids__9_9.json", sourceFile: "File A", sourceFileKey: "keyA" }], OLD],
+      ["a page walk's export, the missing row another Figma file's of the same name, by the key of the export's page", { [OLD]: doc("Crates", "File A") }, [{ ...row(OTHER, "File A", "keyB") }, pageRow("Pots", "File A", "keyA")], OLD],
+      ["…with nothing on its page to tell, the name shared by two keys", { [OLD]: doc("Crates", "File A") }, [row(OTHER, "File A", "keyB"), { ...otherRow, id: "9:8", file: "pages/R/Lids__9_8.json", sourceFileKey: "keyA" }, otherRow], OLD],
+      ["two page indexes, the earlier pull's file missing", { [OLD]: doc("Crates", "File A"), ...pageIndexes("2026-10-02T00:00:00Z", "2026-10-01T00:00:00Z") }, [], OLD],
+      ["a pull that wrote the export and stopped before the indexes: the export is dated after the missing row", { [OLD]: JSON.stringify({ ...screenExport([{ type: "FRAME", id: "80:1", name: "Crates" }], { screen: "Crates", nodeId: "80:1", exportedAt: "2026-10-03T00:00:00Z" }), sourceFile: "File A" }), ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, [], OLD],
+      ["two page indexes, the missing row undated", { [OLD]: doc("Crates", "File A"), ...pageIndexes("2026-10-02T00:00:00Z") }, [], OLD],
+      ["a row with no file", { [OLD]: doc("Crates") }, [{ id: "80:1", name: "Crates" }], OLD],
+      ["the node is not in the index", { [OLD]: doc("Crates") }, [{ id: "9:9", name: "Lids", file: "pages/Q/Lids__9_9.json" }], OLD],
+      ["the index's file is there", { [OLD]: doc("Crates"), [NEW]: doc("Crates Renamed") }, [row(NEW)], NEW],
+    ] satisfies Array<[string, Record<string, string>, unknown[], string]>) {
+      const r = run(files, layers);
+      check(`[missing-export] ${what}: read as before, no warning (got ${JSON.stringify(r)})`, kept(r, rel));
+    }
+  }
+  {
     // [stale-export] the header spells the index's file in another case: on a case-insensitive disk that is one file, not
     // a stale header
     const FILE = "design/export/pages/P/Crates__80_1.json";
