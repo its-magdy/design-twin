@@ -721,6 +721,10 @@ function walkCapture(input) {
     const range = document.createRange();
     range.setStartBefore(first);
     range.setEndAfter(last);
+    const head = first.nodeType === 3 ? (first.nodeValue || "").search(/\S/) : -1;
+    if (head > 0) range.setStart(first, head);
+    const tail = last.nodeType === 3 ? (last.nodeValue || "").trimEnd().length : 0;
+    if (tail > 0) range.setEnd(last, tail);
     if (at2 && before) range.setEnd(at2.node, at2.offset);
     else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
@@ -1180,6 +1184,7 @@ function walkCapture(input) {
     let run = [];
     let beside = null;
     const own2 = getComputedStyle(e);
+    const blank = (n) => n !== void 0 && n.nodeType === 3 && !(n.nodeValue || "").trim();
     const add = (nodes, from, before) => {
       const first = nodes[0], last = nodes[nodes.length - 1];
       if (!first || !last) return;
@@ -1206,6 +1211,8 @@ function walkCapture(input) {
     const flush = () => {
       const nodes = run;
       run = [];
+      while (blank(nodes[0])) nodes.shift();
+      while (blank(nodes[nodes.length - 1])) nodes.pop();
       if (!nodes.length) return;
       const at2 = wrapsUnder(nodes, beside, own2.getPropertyValue("direction").trim() === "rtl");
       if (at2) {

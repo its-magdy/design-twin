@@ -210,7 +210,8 @@ async function cases(browser: Browser): Promise<void> {
       const runs = all(r).filter((p) => p.n.text !== undefined && /icon|wraps|next|lines/.test(p.n.text));
       check(`text that starts beside an inline icon and wraps: its first line beside the icon, the rest below from the edge (${JSON.stringify(runs.map((p) => [p.n.text, p.x, p.y]))})`,
         runs.length === 2 && (runs[0]?.x ?? 0) >= 20 && near(runs[1]?.x ?? undefined, 0) && (runs[1]?.y ?? 0) >= (runs[0]?.y ?? 0) + 20 && runs.map((p) => p.n.text).join(" ") === "Text after an inline icon wraps onto the next lines here");
-      check("…one that does not wrap is one text", texts(r).includes("Short"));
+      const short = text(r, "Short");
+      check(`…one that does not wrap is one text, after the space beside the icon (${JSON.stringify([runs[0]?.x, short?.x, short?.n.box?.w])})`, near(short?.x ?? undefined, 24.45, 0.5) && near(runs[0]?.x ?? undefined, 24.45, 0.5));
     }
     {
       const png = (red: number): string => "data:image/png;base64," + encodePng({ w: 2, h: 1, data: new Uint8Array([red, 0, 0, 255, red, 9, 9, 255]) }).toString("base64");

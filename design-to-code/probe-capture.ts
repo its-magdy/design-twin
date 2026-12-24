@@ -171,6 +171,11 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const range = document.createRange();
     range.setStartBefore(first);
     range.setEndAfter(last);
+    // the spaces at a run's ends are not in its text: its box starts and ends at its characters
+    const head = first.nodeType === 3 ? (first.nodeValue || "").search(/\S/) : -1;
+    if (head > 0) range.setStart(first, head);
+    const tail = last.nodeType === 3 ? (last.nodeValue || "").trimEnd().length : 0;
+    if (tail > 0) range.setEnd(last, tail);
     if (at && before) range.setEnd(at.node, at.offset);
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
@@ -601,6 +606,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     // the element box the run follows, when it was captured
     let beside: PageRect | null = null;
     const own = getComputedStyle(e);
+    const blank = (n: PageNode | undefined): boolean => n !== undefined && n.nodeType === 3 && !(n.nodeValue || "").trim();
     const add = (nodes: readonly PageNode[], from: { node: PageNode; offset: number } | null, before: boolean): void => {
       const first = nodes[0], last = nodes[nodes.length - 1];
       if (!first || !last) return;
@@ -626,6 +632,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const flush = (): void => {
       const nodes = run;
       run = [];
+      while (blank(nodes[0])) nodes.shift();
+      while (blank(nodes[nodes.length - 1])) nodes.pop();
       if (!nodes.length) return;
       const at = wrapsUnder(nodes, beside, own.getPropertyValue("direction").trim() === "rtl");
       if (at) { add(nodes, at, true); add(nodes, at, false); } else add(nodes, null, false);
