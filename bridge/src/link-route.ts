@@ -88,7 +88,8 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
         // Asked for by key, the route waits for a window that is a redial behind. Without keys there is nothing to wait on.
         if (rows.every((c) => !c.fileKey)) {
           const [only, ...more] = rows;
-          // A connection keeps the name the file had when it opened: ask the plugin what it is called now.
+          // The connection's name can be behind a rename (by a second, or for good with an older plugin): ask the plugin
+          // what it is called now.
           const now = only && !more.length ? (await route.request("whoami", {}, { target: only.connId, signal: o.signal })).reply.file : null;
           if (!only || !now || name === null || !sameFileName(name, now)) throw wrongFile(rows);
           return route.request(cmd, args, { ...o, target: only.connId });

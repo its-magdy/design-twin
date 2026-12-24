@@ -22473,11 +22473,52 @@
     return typeof t === "string" && UI_TO_MAIN_TYPES.has(t);
   }
 
+  // src/announce.ts
+  var NAME_CHECK_MS = 1e3;
+  var nameNow = () => {
+    try {
+      return figma.root.name;
+    } catch {
+      return null;
+    }
+  };
+  function createAnnouncer(post4) {
+    let told = null;
+    let watching = false;
+    async function announce2() {
+      const name = nameNow();
+      const identity = await handleBridge("whoami", {});
+      told = name;
+      post4({ type: "identity", identity });
+    }
+    function watch2() {
+      setTimeout(() => {
+        const name = nameNow();
+        const renamed = name !== null && name !== told;
+        (renamed ? announce2() : Promise.resolve()).catch((e) => {
+          console.error("[export] could not announce the file's new name:", e);
+        }).then(watch2, watch2);
+      }, NAME_CHECK_MS);
+    }
+    return async () => {
+      try {
+        await announce2();
+      } catch (e) {
+        post4({ type: "identity", identity: { error: errMsg(e) } });
+      }
+      if (!watching) {
+        watching = true;
+        watch2();
+      }
+    };
+  }
+
   // src/main.ts
   globalThis.__designExport = { serialize, collectSelection, collectNode, collectScreenshot, collectFull, collectDesignSystemOnly, collectLibraryFile, listPages, listChildren, buildDesignSystem, applyWrites, listLibraries, collectLibraryComponents, serializeRun, requestCancel, assetRetention };
   figma.showUI(__html__, { width: 360, height: 380, themeColors: true });
   console.log("[export] main.ts loaded (main thread)");
   var post3 = (m) => figma.ui.postMessage(m);
+  var announceIdentity = createAnnouncer(post3);
   async function runExport(label10, collect, toFiles) {
     let r;
     try {
@@ -22531,13 +22572,7 @@
         break;
       }
       case "get-identity": {
-        let identity = {};
-        try {
-          identity = await handleBridge("whoami", {});
-        } catch (e) {
-          identity = { error: errMsg(e) };
-        }
-        post3({ type: "identity", identity });
+        await announceIdentity();
         break;
       }
       case "get-allow-edits": {

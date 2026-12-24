@@ -886,7 +886,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     // feeds nothing (it already counted as life above).
     // A request's OWN `start` (named by id — an id-less one could be anyone's) re-arms its budget (pending-requests.ts BUDGET).
     if (msg.type === "progress") return pending.progress(connId, msg.requestId, msg.tick, msg.tick.phase === "start");
-    // Unsolicited identity announcement, sent by the plugin UI on connect AND on every reconnect.
+    // Unsolicited identity announcement, sent by the plugin UI on connect, on every reconnect AND when the file is renamed.
     // Re-announcing is the whole point: identity is DERIVED from the environment each time rather
     // than issued by us and replayed, so a plugin that Figma tore down and re-ran comes back
     // correctly labelled without any resumable-session machinery. A `hello` carries no request id,
