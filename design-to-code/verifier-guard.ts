@@ -321,6 +321,9 @@ function unwrap(cmd: Words, ps: boolean): { words: Words | null; keywords: strin
   return { words: ps ? unbrace(words) : words, keywords, xargs };
 }
 
+// The longest text of a variable that is followed: a program's name and options, never a value that doubles itself (`A=$A$A; …`).
+const MAX_KNOWN = 4096;
+
 // What a command line's variables hold, as far as a kill needs it: `K=pkill; $K node` and `PIDS=$(pgrep x); kill $PIDS` are the
 // pattern kills they spell. Followed: assignments (plain, arrays, export/local/…), `for V in …`, `read` / `mapfile` from a
 // pipe or a redirect (its own, or the loop's `done < <(pgrep x)`), and PowerShell's `$v = …` / `foreach ($v in …)`. A
@@ -419,7 +422,7 @@ class Vars {
   // the text a value is, when that can be told: no expansion left in it, or the program `$(command -v x)` finds
   private known(value: string): string | null {
     const t = this.fill(value);
-    return /[$`(]/.test(t) ? null : t;
+    return t.length > MAX_KNOWN || /[$`(]/.test(t) ? null : t;
   }
   private fill(w: string): string {
     const found = /^(?:\$\(|`)\s*(?:command\s+-[vV]|which)\s+([\w./-]+)(?:\s+\d*>\s*\S+)*\s*[)`]$/.exec(w);

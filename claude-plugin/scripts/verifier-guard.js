@@ -757,6 +757,7 @@ function unwrap(cmd, ps) {
   }
   return { words: ps ? unbrace(words) : words, keywords, xargs };
 }
+var MAX_KNOWN = 4096;
 var Vars = class {
   fed = /* @__PURE__ */ new Set();
   // filled from a PID lookup
@@ -855,7 +856,7 @@ var Vars = class {
   // the text a value is, when that can be told: no expansion left in it, or the program `$(command -v x)` finds
   known(value) {
     const t = this.fill(value);
-    return /[$`(]/.test(t) ? null : t;
+    return t.length > MAX_KNOWN || /[$`(]/.test(t) ? null : t;
   }
   fill(w) {
     const found = /^(?:\$\(|`)\s*(?:command\s+-[vV]|which)\s+([\w./-]+)(?:\s+\d*>\s*\S+)*\s*[)`]$/.exec(w);

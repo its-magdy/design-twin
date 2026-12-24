@@ -194,6 +194,13 @@ const SHAPES: ReadonlyArray<readonly [refused: string, allowed: string]> = [
 ];
 for (const [no, ok] of SHAPES) { check(`refused: ${JSON.stringify(no)}`, denied(bash(no))); check(`  allowed: ${JSON.stringify(ok)}`, allowed(bash(ok))); }
 
+check("a variable that doubles itself, 300 nested substitutions and 300 nested loops are answered at once", (() => {
+  const t0 = performance.now();
+  const doubled = bashVerdict("A=xxxxxxxx; " + "A=$A$A; ".repeat(60) + "kill 4242"), nested = bashVerdict("P=" + "$(echo ".repeat(300) + "x" + ")".repeat(300) + "; kill $P");
+  const loops = bashVerdict("while read x; do ".repeat(300) + "kill $x; " + "done; ".repeat(300));
+  return doubled === null && nested === null && loops === null && performance.now() - t0 < 3000;
+})());
+
 console.log("\nBash — refused (dependency installs):");
 const INSTALLS: readonly string[] = [
   "npm install", "npm i", "npm ci", "npm i -D playwright", "npm install --save-dev @playwright/test", "npm --prefix apps/web install",
