@@ -663,7 +663,7 @@ function lookupByPattern(text, ps = false) {
 }
 function isLookup(w) {
   const p = prog(w[0] ?? "");
-  if ((p === "get-process" || p === "gps") && /^-(id|pid)$/i.test(w[1] ?? "") && w.length === 3) return false;
+  if ((p === "get-process" || p === "gps") && (w[1] ?? "").startsWith("-") && w.some((a) => /^-(id|pid)$/i.test(a)) && !w.some((a) => /^-(n|na|nam|name|pr\w*)$/i.test(a))) return false;
   if (!PID_LOOKUPS.has(p) && !PS_LOOKUPS.has(p)) return false;
   return !(p === "pgrep" && parentOnly(w.slice(1)) || p === "ps" && psByPid(w.slice(1)));
 }
@@ -767,6 +767,8 @@ var Vars = class {
   // holding known text
   depth = 0;
   // open if / loop / case blocks: an assignment inside one may not have run
+  saved = null;
+  // the variables as they were before a subshell
   ps;
   loops = /* @__PURE__ */ new Map();
   // a command → the innermost loop around it
@@ -826,6 +828,19 @@ var Vars = class {
     if (text === null || !sure && this.text.has(v) && this.text.get(v) !== text) this.text.delete(v);
     else this.text.set(v, text);
   }
+  /** Called before each command is judged: what a bash subshell or substitution assigned is gone once it is over. */
+  enter(c) {
+    if (this.ps || c.sub === (this.saved !== null)) return;
+    if (c.sub) {
+      this.saved = { fed: [...this.fed], text: [...this.text] };
+      return;
+    }
+    this.fed.clear();
+    this.text.clear();
+    this.saved?.fed.forEach((v) => this.fed.add(v));
+    this.saved?.text.forEach(([v, t]) => this.text.set(v, t));
+    this.saved = null;
+  }
   /** Take in what `c` does to the variables (called for each command in order, after its own verdict). */
   take(c, next) {
     if (this.ps) {
@@ -838,7 +853,7 @@ var Vars = class {
     const { words, keywords } = unwrap(c.words, false);
     const head = words?.[0] ?? "";
     if (/^(fi|done|esac)$/.test(head)) this.depth = Math.max(0, this.depth - 1);
-    const sure = this.depth === 0 && !c.sub && c.op !== "&&" && c.op !== "||" && !keywords.length;
+    const sure = this.depth === 0 && c.op !== "&&" && c.op !== "||" && !keywords.length;
     if (keywords.some((k) => k === "if" || k === "while" || k === "until") || /^(for|select|case)$/.test(head)) this.depth++;
     if (words === null) return;
     const assigns = !words.length ? c.words : /^(export|local|declare|typeset|readonly)$/.test(head) || /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(head) ? words : [];
@@ -1033,6 +1048,7 @@ function bashVerdict(command, depth = 0, ps = false, outer) {
   const cmds = shellCommands(command, { powershell: ps });
   const vars = new Vars(cmds, ps, outer);
   for (const [i, c] of cmds.entries()) {
+    vars.enter(c);
     const v = commandVerdict(c.words, command, depth, ps, vars);
     if (v) return v;
     vars.take(c, cmds[i + 1]);

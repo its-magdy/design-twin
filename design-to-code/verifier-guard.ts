@@ -222,7 +222,8 @@ function lookupByPattern(text: string, ps = false): boolean {
 // Is this one command (its program first) a PID lookup by name, pattern or port?
 function isLookup(w: Words): boolean {
   const p = prog(w[0] ?? "");
-  if ((p === "get-process" || p === "gps") && /^-(id|pid)$/i.test(w[1] ?? "") && w.length === 3) return false; // Get-Process -Id <pid>: no pattern
+  if ((p === "get-process" || p === "gps") && (w[1] ?? "").startsWith("-") && w.some((a) => /^-(id|pid)$/i.test(a))
+    && !w.some((a) => /^-(n|na|nam|name|pr\w*)$/i.test(a))) return false; // Get-Process -Id <pid> [-ErrorAction …]: no pattern
   if (!PID_LOOKUPS.has(p) && !PS_LOOKUPS.has(p)) return false;
   return !((p === "pgrep" && parentOnly(w.slice(1))) || (p === "ps" && psByPid(w.slice(1))));
 }
@@ -335,6 +336,7 @@ class Vars {
   private readonly fed = new Set<string>(); // filled from a PID lookup
   private readonly text = new Map<string, string>(); // holding known text
   private depth = 0; // open if / loop / case blocks: an assignment inside one may not have run
+  private saved: { fed: string[]; text: Array<[string, string]> } | null = null; // the variables as they were before a subshell
   private readonly ps: boolean;
   private readonly loops = new Map<ShellCommand, Loop>(); // a command → the innermost loop around it
   constructor(cmds: readonly ShellCommand[], ps: boolean, outer?: Vars) {
@@ -389,6 +391,15 @@ class Vars {
     if (text === null || (!sure && this.text.has(v) && this.text.get(v) !== text)) this.text.delete(v); else this.text.set(v, text);
   }
 
+  /** Called before each command is judged: what a bash subshell or substitution assigned is gone once it is over. */
+  enter(c: ShellCommand): void {
+    if (this.ps || c.sub === (this.saved !== null)) return;
+    if (c.sub) { this.saved = { fed: [...this.fed], text: [...this.text] }; return; }
+    this.fed.clear(); this.text.clear();
+    this.saved?.fed.forEach((v) => this.fed.add(v)); this.saved?.text.forEach(([v, t]) => this.text.set(v, t));
+    this.saved = null;
+  }
+
   /** Take in what `c` does to the variables (called for each command in order, after its own verdict). */
   take(c: ShellCommand, next: ShellCommand | undefined): void {
     if (this.ps) {
@@ -401,7 +412,7 @@ class Vars {
     const { words, keywords } = unwrap(c.words, false);
     const head = words?.[0] ?? "";
     if (/^(fi|done|esac)$/.test(head)) this.depth = Math.max(0, this.depth - 1);
-    const sure = this.depth === 0 && !c.sub && c.op !== "&&" && c.op !== "||" && !keywords.length;
+    const sure = this.depth === 0 && c.op !== "&&" && c.op !== "||" && !keywords.length;
     if (keywords.some((k) => k === "if" || k === "while" || k === "until") || /^(for|select|case)$/.test(head)) this.depth++;
     if (words === null) return;
     // assignments that stay: a command of nothing else, or a declaration's
@@ -617,6 +628,7 @@ export function bashVerdict(command: string, depth = 0, ps = false, outer?: Vars
   const cmds = shellCommands(command, { powershell: ps });
   const vars = new Vars(cmds, ps, outer);
   for (const [i, c] of cmds.entries()) {
+    vars.enter(c);
     const v = commandVerdict(c.words, command, depth, ps, vars);
     if (v) return v;
     vars.take(c, cmds[i + 1]);

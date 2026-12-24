@@ -182,6 +182,7 @@ const SHAPES: ReadonlyArray<readonly [refused: string, allowed: string]> = [
   ["mapfile -t P < <(pgrep node); kill \"${P[@]}\"", "mapfile -t P < pids.txt; kill \"${P[@]}\""], ["pgrep node | { read p; kill $p; }", "cat dev.pid | { read p; kill $p; }"],
   ["PIDS=$(pgrep node); bash -c \"kill $PIDS\"", "bash -c \"kill $DEV_PID\""], ["PIDS=$(pgrep node); eval \"kill $PIDS\"", "eval \"kill $DEV_PID\""],
   ["PID=$(pgrep -o vite); (PID=$(cat dev.pid)); kill \"$PID\"", "PID=$(pgrep -o vite); PID=$(cat dev.pid); kill \"$PID\""],
+  ["(P=$(pgrep vite); kill $P)", "DEV_PID=$!; (DEV_PID=$(pgrep -o vite); ps -p \"$DEV_PID\"); kill \"$DEV_PID\""],
   ["P=$(pgrep -o node); pkill -P \"$P\"", "P=$(cat dev.pid); pkill -P \"$P\""],
   ["if true; then TOOL=npm; fi; $TOOL install", "TOOL=echo; if false; then TOOL=npm; fi; \"$TOOL\" install"],
   // the group and the children of a recorded PID: what the refusal itself recommends
@@ -314,7 +315,7 @@ const PS_OK: readonly string[] = [
   "node x.js 2>&1", "node x.js > $null", "node x.js 2> $null",
   "Set-Content src/App.tsx x", "Copy-Item a.json design/verify/a.json", "echo 'Stop-Process -Name node'", "npm ls playwright", "npx vite --port 5174",
   "pwsh -NoProfile -Command \"Get-Process -Id 4242\"", "if ($ok) { Stop-Process -Id 4242 }",
-  "try { Stop-Process -Id 4242 } catch { }", "$p = Start-Process node -PassThru; Stop-Process -Id $p.Id", "$p = Get-Process -Id 4242; Stop-Process -Id $p.Id", "$ids = Get-Process node; Write-Output $ids; Stop-Process -Id $devPid",
+  "try { Stop-Process -Id 4242 } catch { }", "$p = Start-Process node -PassThru; Stop-Process -Id $p.Id", "$p = Get-Process -Id 4242; Stop-Process -Id $p.Id", "$p = Get-Process -Id 4242 -ErrorAction Stop; Stop-Process -Id $p.Id", "$ids = Get-Process node; Write-Output $ids; Stop-Process -Id $devPid",
 ];
 for (const c of PS_OK) check(c, allowed(ps(c)));
 
@@ -326,7 +327,7 @@ const PS_KILLS: readonly string[] = [
   "Stop-Process -Id (Get-Process node).Id", "Stop-Process -Id $(Get-Process node).Id",
   "Stop-Process -Id (Get-NetTCPConnection -LocalPort 5173).OwningProcess", "Get-NetTCPConnection -LocalPort 5173 | Select -Expand OwningProcess | Stop-Process",
   "try { Stop-Process -Name node } catch { }", "if ($x) { a }\nelse { Stop-Process -Name node }",
-  "$p = Get-Process node; Stop-Process -Id $p.Id", "$id = (Get-Process node).Id; Stop-Process -Id $Id", "foreach ($p in Get-Process node) { kill $p.Id }",
+  "$p = Get-Process node; Stop-Process -Id $p.Id", "$p = Get-Process -Name node -ErrorAction Stop; Stop-Process -Id $p.Id", "$id = (Get-Process node).Id; Stop-Process -Id $Id", "foreach ($p in Get-Process node) { kill $p.Id }",
   "if ($x) { Stop-Process -Name node }", "{ Stop-Process -Name node }",
   "taskkill /IM node.exe /F", "taskkill /F /FI \"IMAGENAME eq node.exe\"", "cmd /c taskkill /im node.exe /f", "cmd.exe /c \"taskkill /F /IM node.exe\"",
   "pwsh -Command \"Stop-Process -Name node\"", "powershell.exe -NoProfile -c 'Get-Process node | Stop-Process'", "pwsh -c Stop-Process -Name node",
