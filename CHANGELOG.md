@@ -35,6 +35,10 @@ list of merged PRs.
     refused. What patterns, masks, clips and markers repeat is limited too.
   - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
       and entities XML does not define. The message says what to change.
+- The Homebrew install gets fixed versions of 7 indirect dependencies (`@hono/node-server`, `body-parser`, `cross-spawn`,
+  `fast-uri`, `hono`, `ip-address`, `qs`), which clears the 20 advisories `bun audit` listed. None is known to be
+  reachable through `dtwin`. With npm, upgrading gets fixed versions too. With bun, an upgrade can keep the old ones: run
+  `bun remove -g @design-twin/dtwin`, then `bun add -g @design-twin/dtwin`.
 
 ### Changed
 

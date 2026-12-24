@@ -1,4 +1,5 @@
-# Monthly, grouped version updates (one PR per ecosystem); security updates are not held by this schedule or the cooldown.
+# Monthly, grouped version updates (one PR per ecosystem). Security updates do not work for bun.lock: GitHub runs them as
+# `npm_and_yarn`, which cannot update it. workflows/audit.yml (a weekly `bun audit`) reports advisories instead.
 # The cooldown leaves a new release a week to be pulled or flagged before it is proposed.
 version: 2
 updates:
