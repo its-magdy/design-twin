@@ -157,6 +157,9 @@ list of merged PRs.
     grows while it is scrolled, or is too long to finish, is noted in the report.
   - List markers, a textarea's line breaks, every background image of an element and text cut off with an ellipsis are
     kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
+  - A flex container aligned to its end (`justify-content` or `align-items: flex-end`) keeps its auto-layout, and so does
+    a reversed one with `flex-start`. Chromium 159 reports these values under new names (`flow-end`, `flow-start`), so
+    the children were written at x/y instead.
   - The summary line says how much was skipped, dropped and approximated at each width.
 - The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
   - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the

@@ -81,7 +81,8 @@ or several `--width`s, each in a fresh context with the probe's init script; it 
 optional `--ready` selector, scrolls through the document once (half a viewport at a time, over the height it had at the
 start, at most 10 s: content shown on scroll is there, and a feed that keeps growing is noted, not chased), waits for a
 quiet DOM, and captures the whole document's height (or one `--root` element). A
-walker (`probe-capture.ts`) reads which elements show and their layout facts; the probe's reader (`measureElements`)
+walker (`probe-capture.ts`) reads which elements show and their layout facts (`flow-start` / `flow-end`, Chromium 159's
+names for `flex-start` / `flex-end`, under the older names); the probe's reader (`measureElements`)
 every visual value; CDP says which font family Chromium drew each text with. The pure converter (`capture-spec.ts`)
 maps flex to auto-layout (a reversed direction reverses the children, stretch and grow become `alignSelf` and
 `grow`), a grid of one column or one row to a column or a row and one of several columns to a wrapping row of

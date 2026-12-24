@@ -961,6 +961,7 @@ function walkCapture(input) {
   const element = (e, cs) => {
     const tag = e.tagName.toLowerCase();
     const get = (p) => cs.getPropertyValue(p).trim();
+    const alignment = (p) => get(p).replace(/\bflow-(start|end)$/, "flex-$1");
     const display = get("display");
     const ov = get("overflow-x") + " " + get("overflow-y");
     let media = null;
@@ -993,9 +994,9 @@ function walkCapture(input) {
       zIndex: Number.isFinite(z) ? z : 0,
       flexDirection: get("flex-direction"),
       flexWrap: get("flex-wrap"),
-      justifyContent: get("justify-content"),
-      alignItems: get("align-items"),
-      alignSelf: get("align-self"),
+      justifyContent: alignment("justify-content"),
+      alignItems: alignment("align-items"),
+      alignSelf: alignment("align-self"),
       flexGrow: parseFloat(get("flex-grow")) || 0,
       order: parseInt(get("order"), 10) || 0,
       gridColumns: /grid/.test(display) ? tracks(get("grid-template-columns")) : [],
