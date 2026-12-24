@@ -323,6 +323,7 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
   // merging a referenced remote collection is a single insert — the four parallel maps this replaced
   // had to be written in lockstep, and missing one silently degraded the output (opaque mode ids).
   const collById = new Map<string, VariableCollection>(collections.map((c) => [c.id, c]));
+  const localCollections = new Set(collections.map((c) => c.id));
   const collOf = (cid: string): VariableCollection | undefined => collById.get(cid);
   const localIds = new Set(localVars.map((v) => v.id));
   const variables: IrVariable[] = [];
@@ -516,6 +517,9 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
       // should treat it as an override layer, not a standalone theme. Its values are on each inherited
       // variable's `extensions`.
       ...ifDefined<"extended", true>("extended", c.isExtension === true ? true : undefined),
+      // Every local one is always read, a library's only when a frame uses it: a later pull that lacks a local one
+      // means it was deleted.
+      ...ifDefined("remote", c.isExtension === true ? !localCollections.has(c.id) : undefined),
       ...lineage.get(c.id),
       ...ifDefined<"hiddenFromPublishing", true>("hiddenFromPublishing", c.hiddenFromPublishing === true ? true : undefined),
       ...ifDefined("key", c.key || undefined), // durable cross-file collection identity

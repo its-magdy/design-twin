@@ -912,6 +912,9 @@ export interface VariableCollection {
   parentModes?: Record<string, string>;
   hiddenFromPublishing?: true;
   key?: string;
+  /** extended only: whether it comes from a library (read only when a frame uses it) or is defined in this file (always
+   *  read, so one a later pull of the file lacks was deleted). Absent on an export by an older plugin. */
+  remote?: boolean;
   /** library mode only: current | changed | unpublished */
   publish?: string;
 }
@@ -946,13 +949,20 @@ export interface Variable {
   /** this variable as each extended collection that inherits it sees it */
   extensions?: VariableExtension[];
 }
+/** An extended collection a pull read; `remote` as VariableCollection's. */
+export interface SliceBrand { name: string; key?: string; remote?: boolean }
 /** One contributing pull recorded in a merged variables.json (variables-merge.ts sliceEntry). */
 export interface SliceEntry {
   screen: string;
   file?: string;
+  /** the Figma file it was pulled from */
+  sourceFile?: string;
+  sourceFileKey?: string;
   at: string;
   variables: number;
   collections: number;
+  /** the brands this pull read; absent on a slice an older dtwin recorded */
+  brands?: SliceBrand[];
   /** every variable key this pull carried */
   keys?: string[];
 }

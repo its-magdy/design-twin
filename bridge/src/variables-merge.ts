@@ -34,15 +34,17 @@
 // screenPaths() writes each slice BESIDE its screen, as pages/<Page>/<Screen>__<id>.vars.json (see
 // design/README.md's template), not into a top-level variables/ directory.
 import type {
-  VariableCollection, Variable, SliceEntry, ValueConflict, SameNameConflict, VariableConflict, VariablesDoc, VariableValue,
+  VariableCollection, Variable, VariableExtension, SliceEntry, SliceBrand, ValueConflict, SameNameConflict, VariableConflict, VariablesDoc, VariableValue,
 } from "./doc-types.ts";
 import { ifDefined, isRecord, isUnknownArray } from "./json-util.ts";
 
-/** The pull a slice came from: its screen stem, its screen file, and (optionally) when it was read. */
+/** The pull a slice came from: its screen stem, its screen file, when it was read, and the Figma file it was read from. */
 export interface SliceInput {
   screen: string;
   file?: string;
   at?: string;
+  sourceFile?: string;
+  sourceFileKey?: string;
 }
 
 /** The merged design/export/variables.json. `_note`/`exportedAt` are always set by mergeVariablesDoc
@@ -63,6 +65,8 @@ export interface MergeStats {
   nameConflicts?: SameNameConflict[];
   collections: number;
   first: boolean;
+  /** the brands (extended collections) whose values were removed, because the file they were defined in no longer has them */
+  goneBrands?: string[];
 }
 
 export interface MergeResult {
@@ -140,6 +144,86 @@ export function renameAliases(values: ModeValues, names: ReadonlyMap<string, str
 const followRenames = (v: Variable, names: ReadonlyMap<string, string>): Variable => !names.size || !v ? v : { ...v,
   ...(v.values ? { values: renameAliases(v.values, names) } : {}),
   ...(v.extensions ? { extensions: v.extensions.map((x) => ({ ...x, values: renameAliases(x.values, names) })) } : {}) };
+const brandId = (e: VariableExtension): string => collId({ key: e.collectionKey, name: e.collection });
+/** A record's extensions; an entry of the file on disk that is not one is left out. */
+const brandsOf = (v: Variable | undefined): VariableExtension[] =>
+  (v && isUnknownArray(v.extensions) ? v.extensions : []).filter((e) => isRecord(e) && isRecord(e.values));
+
+/** The brands (extended collections) one pull read. A pull reads every brand its file defines, and a library's only when
+ *  a walked frame uses it. */
+const brandsRead = (doc: { collections?: VariableCollection[] }): SliceBrand[] => (Array.isArray(doc.collections) ? doc.collections : [])
+  .flatMap((c) => (c && c.extended ? [{ name: c.name, ...ifDefined("key", c.key), ...ifDefined("remote", c.remote) }] : []));
+
+const sameSource = (a: Pick<SliceInput, "sourceFile" | "sourceFileKey">, b: Pick<SliceInput, "sourceFile" | "sourceFileKey">): boolean =>
+  a.sourceFileKey && b.sourceFileKey ? a.sourceFileKey === b.sourceFileKey : !!a.sourceFile && a.sourceFile === b.sourceFile;
+
+/** The brands deleted from the file `slice` was pulled from: an earlier pull of that file found them defined in it, and
+ *  this one did not. A brand another file's pull read, or may have read (an older dtwin did not record it), is not one. */
+function deletedBrands(slices: readonly SliceEntry[], slice: SliceInput | undefined, read: ReadonlySet<string>): Set<string> {
+  const gone = new Set<string>();
+  if (!slice) return gone;
+  const earlier = slices.filter((s) => s && (s.brands || s.screen !== slice.screen)); // this pull replaces its own screen's
+  if (earlier.some((s) => !s.brands)) return gone;
+  for (const s of earlier) if (sameSource(s, slice)) for (const b of s.brands ?? []) if (b.remote === false && !read.has(collId(b))) gone.add(collId(b));
+  for (const s of earlier) if (!sameSource(s, slice)) for (const b of s.brands ?? []) gone.delete(collId(b));
+  return gone;
+}
+
+/** What a merge knows about brands: those the new pull read, those deleted, those whose values it could not read in full
+ *  (by name, as the plugin's hygiene line has it), and each brand's collection. */
+interface BrandContext { read: ReadonlySet<string>; gone: ReadonlySet<string>; unreadable: ReadonlySet<string>; collection: (id: string) => VariableCollection | undefined }
+const UNREADABLE_BRAND = /^extended collection '(.*)': values unreadable for /s;
+const unreadableBrands = (hygiene: unknown): Set<string> =>
+  new Set((isUnknownArray(hygiene) ? hygiene : []).flatMap((h) => UNREADABLE_BRAND.exec(String(h))?.[1] ?? []));
+
+const withExtensions = (v: Variable, extensions: VariableExtension[]): Variable => {
+  const { extensions: _, ...rest } = v;
+  return extensions.length ? { ...rest, extensions } : rest;
+};
+const withoutBrands = (v: Variable, gone: ReadonlySet<string>): Variable =>
+  brandsOf(v).some((e) => gone.has(brandId(e))) ? withExtensions(v, brandsOf(v).filter((e) => !gone.has(brandId(e)))) : v;
+
+/** `v`, just read, with the brands of the earlier record that this pull did not read. What such a brand overrides is its
+ *  own, so it stays when the base value changed. The modes it inherits are read again through its parent; one whose
+ *  parent mode is not known keeps its value only while the base is unchanged, since it would be the old base's. */
+function withUnreadBrands(v: Variable, before: Variable, ctx: BrandContext): Variable {
+  if (v.type !== before.type) return v;
+  const now = new Map(brandsOf(v).map((e) => [brandId(e), e])), old = brandsOf(before);
+  const kept = new Map(old.filter((e) => {
+    const id = brandId(e);
+    return !now.has(id) && !ctx.gone.has(id) && (!ctx.read.has(id) || ctx.unreadable.has(e.collection));
+  }).map((e) => [brandId(e), e]));
+  if (!kept.size) return v;
+  const baseId = collId({ key: v.collectionKey, name: v.collection }), sameBase = sameValue(before, v);
+  const done = new Map<string, ModeValues>();
+  const valuesOf = (id: string): ModeValues | undefined => {
+    if (id === baseId) return v.values;
+    const e = kept.get(id);
+    if (!e) return now.get(id)?.values;
+    const known = done.get(id);
+    if (known) return known;
+    done.set(id, {}); // a brand that is its own ancestor (a damaged file) ends here
+    const c = ctx.collection(id);
+    const parent = c && (c.parentKey || c.parent) ? valuesOf(collId({ key: c.parentKey, name: c.parent })) : undefined;
+    const overrides = new Set(Array.isArray(e.overrides) ? e.overrides : []);
+    const values = Object.fromEntries(Object.entries(e.values).flatMap(([mode, value]): Array<[string, VariableValue]> => {
+      if (overrides.has(mode)) return [[mode, value]];
+      const from = c?.parentModes?.[mode], inherited = from === undefined ? undefined : parent?.[from];
+      return inherited !== undefined ? [[mode, inherited]] : sameBase ? [[mode, value]] : [];
+    }));
+    done.set(id, values);
+    return values;
+  };
+  // In the earlier order, so pulls that alternate between two brands do not reorder the file.
+  const order = [...new Set([...old.map(brandId), ...now.keys()])];
+  return withExtensions(v, order.flatMap((id) => {
+    const fresh = now.get(id), e = kept.get(id);
+    if (fresh) return [fresh];
+    const values = e && valuesOf(id);
+    return values && Object.keys(values).length ? [{ ...e, values }] : [];
+  }));
+}
+
 /** `v` with what its read can miss taken from the earlier record: a collection it could not resolve, and the private mark,
  *  which a consuming file cannot see. */
 const withUnseen = (v: Variable, before: Variable): Variable => Object.assign({}, v,
@@ -158,7 +242,7 @@ const aliasTargets = (values: ModeValues | undefined): string[] => Object.values
 /** The earlier hygiene lines that still hold, each under its variable's present name. A pull that read a variable again
  *  says itself what is wrong with it, so an earlier line stays only where a record that pull could not judge still shows
  *  the problem: a variable it did not carry, a colour whose collection it could not resolve (so not how many modes it
- *  has), a library brand it did not read. `merged` is a variable's record after the merge, `modesOf` its collection's modes. */
+ *  has), a brand it did not read. `merged` is a variable's record after the merge, `modesOf` its collection's modes. */
 function linesStillHeld(lines: readonly string[], before: readonly Variable[], next: readonly Variable[],
   merged: (v: Variable) => Variable | undefined, modesOf: (v: Variable) => readonly string[] | undefined): string[] {
   const keyOf = (problem: Problem, name: string, target = ""): string => JSON.stringify([problem, name, target]);
@@ -173,8 +257,8 @@ function linesStillHeld(lines: readonly string[], before: readonly Variable[], n
     };
     if (!now && Array.isArray(v.scopes) && v.scopes.includes("ALL_SCOPES")) show("scopes");
     if ((!now || now.collection === undefined) && last.type === "COLOR" && modesOf(after ?? v)?.length !== 1 && !aliasTargets(last.values).length) show("raw");
-    const brands = !now || (now.extensions === undefined && after?.extensions !== undefined) ? v.extensions : undefined;
-    for (const values of [now ? undefined : v.values, ...(Array.isArray(brands) ? brands : []).map((x) => (isRecord(x) ? x.values : undefined))]) for (const target of aliasTargets(values)) show("alias", target);
+    const readBrands = new Set(brandsOf(now).map(brandId));
+    for (const values of [now ? undefined : v.values, ...brandsOf(after ?? v).filter((e) => !readBrands.has(brandId(e))).map((e) => e.values)]) for (const target of aliasTargets(values)) show("alias", target);
   }
   return lines.flatMap((line) => {
     const text = String(line);
@@ -232,6 +316,11 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
     collections[at] = merged;
   }
 
+  const prevSlices = Array.isArray(prev._slices) ? prev._slices : [];
+  const read = new Set(brandsRead(nextDoc).map(collId));
+  const gone = deletedBrands(prevSlices, slice, read);
+  const brands: BrandContext = { read, gone, unreadable: unreadableBrands(nextDoc.hygiene), collection: (id) => collections[collIndex.get(id) ?? -1] };
+
   const variables: Variable[] = [];
   const varIndex = new Map<string, number>();
   const prevVariables = Array.isArray(prev.variables) ? prev.variables : [];
@@ -241,9 +330,9 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
     const id = varId(v);
     if (varIndex.has(id)) continue;
     varIndex.set(id, variables.length);
-    variables.push(followRenames(v, renamed));
+    variables.push(withoutBrands(followRenames(v, renamed), gone));
   }
-  const stats: MergeStats = { added: 0, updated: 0, kept: 0, conflicts: [], collections: collections.length, first: false };
+  const stats: MergeStats = { added: 0, updated: 0, kept: 0, conflicts: [], collections: 0, first: false };
   for (const v of Array.isArray(nextDoc.variables) ? nextDoc.variables : []) {
     const id = varId(v);
     const at = varIndex.get(id);
@@ -258,8 +347,8 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
     if (sameValue(before, v)) {
       // Same token, same resolution: the newer record wins whole, so a rename, new scopes and a cleared description (an
       // empty field is not written) all get here. Kept from the earlier one is only what a read can miss (withUnseen, and
-      // the `extensions` of a library brand this screen never pinned).
-      variables[at] = Object.assign(withUnseen(v, before), v.extensions === undefined ? ifDefined("extensions", before.extensions) : {});
+      // the library brands this screen never pinned: withUnreadBrands).
+      variables[at] = withUnreadBrands(withUnseen(v, before), before, brands);
       stats.kept++;
       continue;
     }
@@ -271,7 +360,7 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
       now: v.values,
       ...ifDefined("from", slice && slice.screen),
     });
-    variables[at] = withUnseen(v, before); // not the `extensions`: the values they inherit are the old ones
+    variables[at] = withUnreadBrands(withUnseen(v, before), before, brands);
     stats.updated++;
   }
 
@@ -295,9 +384,16 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
     }
   }
 
-  const slices: SliceEntry[] = Array.isArray(prev._slices) ? prev._slices.filter((s) => !slice || s.screen !== slice.screen) : [];
+  // A deleted brand's collection goes too, unless a variable of its own is still here.
+  const owners = new Set(variables.map((v) => collId({ key: v?.collectionKey, name: v?.collection })));
+  const present = collections.filter((c) => !gone.has(collId(c)) || owners.has(collId(c)));
+  const goneNames = collections.filter((c) => gone.has(collId(c)) && (!owners.has(collId(c)) || prevVariables.some((v) => brandsOf(v).some((e) => brandId(e) === collId(c))))).map((c) => c.name);
+  if (goneNames.length) stats.goneBrands = goneNames;
+  stats.collections = present.length;
+
+  const slices: SliceEntry[] = prevSlices.filter((s) => !slice || s.screen !== slice.screen);
   if (slice) slices.push(sliceEntry(slice, nextDoc));
-  const doc: MergedVariablesDoc = { collections, variables, hygiene, _slices: slices };
+  const doc: MergedVariablesDoc = { collections: present, variables, hygiene, _slices: slices };
   // Value conflicts are events (a pull changed a known variable), so earlier ones are carried forward
   // rather than wiped by the next pull; same-name conflicts are a property of the union, so they are
   // recomputed from it every time.
@@ -388,9 +484,12 @@ function sliceEntry(slice: SliceInput, doc: { variables?: Variable[]; collection
   return {
     screen: slice.screen,
     ...ifDefined("file", slice.file),
+    ...ifDefined("sourceFile", slice.sourceFile),
+    ...ifDefined("sourceFileKey", slice.sourceFileKey),
     at: slice.at || new Date().toISOString(),
     variables: vars.length,
     collections: doc && Array.isArray(doc.collections) ? doc.collections.length : 0,
+    brands: brandsRead(doc ?? {}),
     // Which variables THIS pull carried, by key — the provenance a same-name conflict needs to say
     // which screen each of the two variables came from.
     keys: [...new Set(vars.map((v) => v && v.key).filter((k): k is string => typeof k === "string" && !!k))].sort(),
@@ -417,40 +516,45 @@ export function docExportedAt(slices: SliceEntry[] | null | undefined): string |
  * Figma lists only the variables a file defines; a library's are found through what the walked layers bind, so walking
  * page B alone finds none of the ones only page A uses, and writing its catalog as it is would lose page A's tokens.
  * `prevRaw`: design-system/tokens.json as it was. Local variables are always read in full, so a missing one is a
- * deleted one and is not kept. A library variable both pulls read is the new read's, plus the extended collections
- * (`extensions`) only the earlier one saw. The caller decides whether the two are one file, and skips an all-pages walk.
+ * deleted one and is not kept. A library variable both pulls read is the new read's, plus the brands (`extensions`) only
+ * the earlier one saw, by mergeVariablesDoc's rules. `gone`: the brands left out because the file no longer defines them. The caller decides whether the two are one file, and skips an all-pages walk.
  */
-export function keepLibraryVariables(prevRaw: unknown, next: { collections: VariableCollection[]; variables: Variable[] }): { collections: VariableCollection[]; variables: Variable[]; kept: number } {
+export function keepLibraryVariables(prevRaw: unknown, next: { collections: VariableCollection[]; variables: Variable[]; hygiene?: string[] }): { collections: VariableCollection[]; variables: Variable[]; kept: number; gone: string[] } {
   const prev = asMergedDoc(prevRaw);
   const collections = next.collections.slice(), variables = next.variables.slice();
   const at = new Map<string, number>();
   variables.forEach((v, i) => { if (!at.has(varId(v))) at.set(varId(v), i); });
   const wanted = new Set<string>();
   const want = (key: string | undefined, name: string | undefined): void => { wanted.add(collId({ key, name })); };
+  const prevCollections = (Array.isArray(prev?.collections) ? prev.collections : []).filter(Boolean);
+  const read = new Set(brandsRead(next).map(collId));
+  const gone = new Set(prevCollections.filter((c) => c.extended && c.remote === false && !read.has(collId(c))).map(collId));
+  const lineage = new Map([...prevCollections, ...next.collections].map((c) => [collId(c), c]));
+  const brands: BrandContext = { read, gone, unreadable: unreadableBrands(next.hygiene), collection: (id) => lineage.get(id) };
   let kept = 0;
-  for (const v of Array.isArray(prev?.variables) ? prev.variables : []) {
-    if (!v || v.remote !== true) continue;
+  for (const was of Array.isArray(prev?.variables) ? prev.variables : []) {
+    if (!was || was.remote !== true) continue;
+    const v = withoutBrands(was, gone);
     const i = at.get(varId(v));
     const now = i === undefined ? undefined : variables[i];
     if (i === undefined || now === undefined) {
       at.set(varId(v), variables.length);
       variables.push(v);
       want(v.collectionKey, v.collection);
-      for (const e of v.extensions ?? []) want(e.collectionKey, e.collection);
+      for (const e of brandsOf(v)) want(e.collectionKey, e.collection);
       kept++;
       continue;
     }
-    const seen = new Set((now.extensions ?? []).map((e) => collId({ key: e.collectionKey, name: e.collection })));
-    const missing = (v.extensions ?? []).filter((e) => !seen.has(collId({ key: e.collectionKey, name: e.collection })));
-    if (!missing.length || now.remote !== true) continue;
-    variables[i] = { ...now, extensions: [...(now.extensions ?? []), ...missing] };
-    for (const e of missing) want(e.collectionKey, e.collection);
+    if (now.remote !== true) continue;
+    const merged = withUnreadBrands(now, v, brands);
+    variables[i] = merged;
+    for (const e of brandsOf(merged)) want(e.collectionKey, e.collection);
   }
   const have = new Set(collections.map(collId));
-  for (const c of Array.isArray(prev?.collections) ? prev.collections : []) {
-    if (!c || have.has(collId(c)) || !(wanted.has(collId(c)) || wanted.has(collId({ name: c.name })))) continue;
+  for (const c of prevCollections) {
+    if (have.has(collId(c)) || !(wanted.has(collId(c)) || wanted.has(collId({ name: c.name })))) continue;
     have.add(collId(c));
     collections.push(c);
   }
-  return { collections, variables, kept };
+  return { collections, variables, kept, gone: prevCollections.filter((c) => gone.has(collId(c))).map((c) => c.name) };
 }

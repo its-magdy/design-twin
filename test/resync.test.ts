@@ -11,7 +11,7 @@ import { fakeWorld } from "./fake-figma.ts";
 import type { FakeVariable } from "./fake-figma.ts";
 import { codeMap, must, screenExport, tokens } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
-import { mergeVariablesDoc } from "../bridge/src/variables-merge.ts";
+import { keepLibraryVariables, mergeVariablesDoc } from "../bridge/src/variables-merge.ts";
 import { diffTokens, markdown } from "../design-to-code/design-diff.ts";
 import { main as planMain, mapKeysOf, merge, seed, skeleton } from "../design-to-code/plan-skeleton.ts";
 import { diffScreens } from "../design-to-code/screen-diff.ts";
@@ -133,7 +133,7 @@ console.log("\ntoken diff: names, scopes and the rest:");
   const kept = slice([a("new")], slice([a("a"), uses]).doc);
   check("a variable another screen carried still finds the renamed one", JSON.stringify(kept.doc.variables?.[1]).split('"aliasOf":"new"').length === 3 && !JSON.stringify(kept.doc.variables).includes('"aliasOf":"a"'));
   check("a mode that is itself called aliasOf keeps its text", slice([a("new")], slice([a("a"), { name: "s", key: "k4", type: "STRING", values: { aliasOf: "a" } }]).doc).doc.variables?.[1]?.values.aliasOf === "a");
-  check("a changed value keeps an unresolved collection and the private mark, not outdated extensions", (() => { const d = slice([a("a", { remote: true, values: { M: "#ffffff" } })], slice([a("a", { collection: "Theme", hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.collection === "Theme" && d.hiddenFromPublishing === true && d.extensions === undefined; })());
+  check("a changed value keeps an unresolved collection and the private mark, and what a brand overrides", (() => { const d = slice([a("a", { remote: true, values: { M: "#ffffff" } })], slice([a("a", { collection: "Theme", hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.collection === "Theme" && d.hiddenFromPublishing === true && JSON.stringify(d.extensions?.[0]?.values) === '{"M":{"aliasOf":"a"}}'; })());
   check("a pull that did not see an extension, or a private mark, does not clear it", (() => { const d = slice([a("a", { remote: true })], slice([a("a", { hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.hiddenFromPublishing === true && d.extensions?.length === 1; })());
 }
 
@@ -190,6 +190,74 @@ console.log("\nvariables.json: a hygiene line a later pull fixed:");
   const said = bad.flatMap((d) => d.hygiene);
   check(`the plugin says all three kinds (${said.length} lines)`, [/^ALL_SCOPES on/, /^semantic color/, /^broken alias in/].every((re) => said.some((h) => re.test(h) && h.includes("'accent/main'"))) && !good.hygiene.length);
   check("…and none is left after the variable is renamed and fixed", bad.every((d) => mergeVariablesDoc(mergeVariablesDoc(null, d, { screen: "A" }).doc, good, { screen: "A" }).doc.hygiene.every((h) => /^CONFLICT/.test(h))));
+}
+
+console.log("\nvariables.json: brands (extended collections) read by different pulls:");
+{
+  // One library base with two modes; each brand overrides Light and inherits Dark.
+  type Brand = { name: string; remote?: boolean; light?: string; dark?: string; parent?: string; modes?: object };
+  const read = (brands: Brand[], o: { light?: string; dark?: string; hygiene?: string[]; bare?: Brand[]; type?: "COLOR" | "STRING"; none?: boolean } = {}) => {
+    const dark = o.dark ?? "#000000";
+    return { ...tokens({
+      collections: [{ name: "Base", key: "base", modes: ["Light", "Dark"], default: "Light" }, ...[...brands, ...(o.bare ?? [])].map((b) => ({ name: b.name, key: "k-" + b.name, modes: ["Sun", "Night"], extended: true as const,
+        parent: b.parent ?? "Base", parentKey: b.parent ? "k-" + b.parent : "base", parentModes: b.parent ? { Sun: "Sun", Night: "Night" } : { Sun: "Light", Night: "Dark" }, ...(b.remote === undefined ? {} : { remote: b.remote }) }))],
+      variables: o.none ? [] : [{ name: "surface", key: "v1", type: o.type ?? "COLOR", collection: "Base", collectionKey: "base", remote: true, values: { Light: o.light ?? "#ffffff", Dark: dark },
+        ...(brands.length ? { extensions: brands.map((b) => ({ collection: b.name, collectionKey: "k-" + b.name, values: { Sun: b.light ?? "#" + b.name.repeat(6), Night: b.dark ?? dark }, overrides: ["Sun"] })) } : {}) }],
+    }), hygiene: o.hygiene ?? [] };
+  };
+  const lib = (name: string, more: Partial<Brand> = {}): Brand => ({ name, remote: true, ...more }), local = (name: string, more: Partial<Brand> = {}): Brand => ({ name, remote: false, ...more });
+  type Pull = [doc: ReturnType<typeof read>, screen: string, file?: string];
+  const run = (...pulls: Pull[]) => pulls.reduce<ReturnType<typeof mergeVariablesDoc> | null>((r, [d, screen, file = "Product"]) => mergeVariablesDoc(r && JSON.parse(JSON.stringify(r.doc)), d, { screen, ...(file ? { sourceFile: file } : {}), at: "2026-12-01T00:00:00Z" }), null);
+  const show = (r: ReturnType<typeof run>): string => (r?.doc.variables[0]?.extensions ?? []).map((e) => `${e.collection}:${Object.entries(e.values).map(([m, v]) => m + "=" + JSON.stringify(v).replace(/"/g, "")).join(",")}`).join(" ");
+  const colls = (r: ReturnType<typeof run>): string => (r?.doc.collections ?? []).map((c) => c.name).join();
+  const is = (label: string, got: string, want: string): void => { check(`${label} (got ${got || "nothing"})`, got === want); };
+  const A = "a:Sun=#aaaaaa,Night=#000000", B = "b:Sun=#bbbbbb,Night=#000000";
+
+  const ab: Pull[] = [[read([lib("a")]), "A"], [read([lib("b")]), "B"]];
+  is("the second screen's brand does not replace the first one's", show(run(...ab)), `${A} ${B}`);
+  is("…and pulling the first again keeps both, in the same order", show(run(...ab, [read([lib("a")]), "A"])), `${A} ${B}`);
+  is("a brand read again takes the new values, whole", show(run(...ab, [read([lib("a", { light: "#a0a0a0" })]), "A"])), `a:Sun=#a0a0a0,Night=#000000 ${B}`);
+  is("two brands of one name are two brands", String(run([read([lib("a")]), "A"], [{ ...read([lib("a")]), ...JSON.parse(JSON.stringify(read([lib("a")])).replaceAll('"k-a"', '"k-2"')) }, "B"])?.doc.variables[0]?.extensions?.length), "2");
+  const dead = JSON.parse(JSON.stringify(read([lib("a")], { hygiene: ["broken alias in 'surface' — target V:9 could not be resolved"] })).replace('"#aaaaaa"', '{"aliasOf":"V:9"}')) as ReturnType<typeof read>;
+  is("the broken-alias line of the brand that was not read stays", String(run([dead, "A"], [read([lib("b")]), "B"])?.doc.hygiene.filter((h) => /V:9/.test(h)).length), "1");
+  is("…and goes once that brand is read without it", String(run([dead, "A"], [read([lib("b")]), "B"], [read([lib("a")]), "A"])?.doc.hygiene.filter((h) => /V:9/.test(h)).length), "0");
+
+  // Gone or changed values are not kept as current.
+  is("a brand that was read and no longer holds the variable loses it", show(run([read([lib("a")]), "A"], [read([lib("b")], { bare: [lib("a")] }), "B"])), B);
+  is("…unless the pull says it could not read that brand's values", show(run([read([lib("a")]), "A"], [read([], { bare: [lib("a")], hygiene: ["extended collection 'a': values unreadable for 1 variable(s) — their inherited/override values are missing"] }), "B"])), A);
+  const deleted = run([read([local("a"), local("b")]), "A"], [read([local("b")]), "B"]);
+  is("a brand deleted from its own file goes", show(deleted), B);
+  is("…its collection too", colls(deleted), "Base,b");
+  is("…and the merge names it", String(deleted?.stats.goneBrands), "a");
+  is("…once", String(run([read([local("a"), local("b")]), "A"], [read([local("b")]), "B"], [read([local("b")]), "B"])?.stats.goneBrands), "undefined");
+  is("…from a variable this pull did not carry too", show(run([read([local("a"), lib("b")]), "A"], [read([], { none: true }), "B"])), B);
+  is("…also when the pull that sees it is the same screen's", show(run([read([local("a")]), "A"], [read([]), "A"])), "");
+  is("a local brand is not deleted by a pull of another file", show(run([read([local("a")]), "A", "Kit"], [read([lib("b")]), "B"])), `${A} ${B}`);
+  is("…nor by one that does not say its file", show(run([read([local("a")]), "A"], [read([]), "B", ""])), A);
+  is("a brand deleted from the library that another file's pull read stays", show(run([read([local("a")]), "K", "Kit"], [read([lib("a")]), "A"], [read([]), "K2", "Kit"])), A);
+  is("a brand of an older plugin's pull, which does not say where it is from, stays", show(run([read([{ name: "a" }]), "A"], [read([lib("b")]), "B"])), `${A} ${B}`);
+  const older = run([read([local("a")]), "A"], [read([local("a")]), "Old"]);
+  for (const s of older?.doc._slices ?? []) if (s.screen === "Old") delete s.brands;
+  is("nothing is called deleted while a slice of an older dtwin may have read it", String(mergeVariablesDoc(older?.doc, read([]), { screen: "B", sourceFile: "Product" }).stats.goneBrands), "undefined");
+
+  // The base value changed.
+  const moved = { light: "#eeeeee", dark: "#111111" };
+  is("the base changed: an unread brand keeps its override, and inherits the new value", show(run([read([lib("a")]), "A"], [read([lib("b")], moved), "B"])), "a:Sun=#aaaaaa,Night=#111111 b:Sun=#bbbbbb,Night=#111111");
+  is("…a brand on top of a brand inherits through it", show(run([read([lib("a", { dark: "#0a0a0a" }), lib("c", { parent: "a", dark: "#0a0a0a" })]), "A"], [read([lib("a", { dark: "#0b0b0b" })], moved), "B"])), "a:Sun=#aaaaaa,Night=#0b0b0b c:Sun=#cccccc,Night=#0b0b0b");
+  const noParent = JSON.parse(JSON.stringify(read([lib("a")])).replaceAll('"parentModes"', '"was"')) as ReturnType<typeof read>;
+  is("…and with no way to tell what it inherits, only the override is kept", show(run([noParent, "A"], [read([lib("b")], moved), "B"])), "a:Sun=#aaaaaa b:Sun=#bbbbbb,Night=#111111");
+  is("…while an unchanged base keeps both", show(run([noParent, "A"], [read([lib("b")]), "B"])), `${A} ${B}`);
+  is("a variable that changed type keeps no brand's old values", show(run([read([lib("a")]), "A"], [read([], { type: "STRING", light: "x", dark: "y" }), "B"])), "");
+
+  // design-system/tokens.json: the same rules, one file.
+  const keep = (before: ReturnType<typeof read>, next: ReturnType<typeof read>) => {
+    const k = keepLibraryVariables(before, { collections: next.collections ?? [], variables: next.variables ?? [], hygiene: next.hygiene });
+    return `${(k.variables[0]?.extensions ?? []).map((e) => e.collection + "=" + Object.values(e.values).join()).join(" ")} | ${k.collections.map((c) => c.name).join()} | ${k.gone.join()}`;
+  };
+  is("tokens.json: both library brands, the unread one on the new base", keep(read([lib("a")]), read([lib("b")], moved)), "a=#aaaaaa,#111111 b=#bbbbbb,#111111 | Base,b,a | ");
+  is("tokens.json: a deleted local brand goes", keep(read([local("a"), lib("b")]), read([lib("b")])), "b=#bbbbbb,#000000 | Base,b | a");
+  is("…from a library variable this pull did not reach too", keep(read([local("a"), lib("b")]), read([], { none: true })), "b=#bbbbbb,#000000 | Base,b | a");
+  is("tokens.json: a brand that was read and no longer holds the variable loses it", keep(read([lib("a")]), read([], { bare: [lib("a")] })), " | Base,a | ");
 }
 
 console.log("\nscreen diff: a frame moved on the canvas:");
