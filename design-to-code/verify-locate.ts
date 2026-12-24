@@ -162,9 +162,9 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
   }
   if (!hit && row) { const now = tryRow(row); if (now.doc) { hit = now; headerId = row.id; } }
   if (!hit) return null;
-  // the row read is an older pull of the screen, and the newer one's file is gone
-  const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.missingNewerOf(row) : undefined;
-  if (newer) {
+  // the row read is an older pull of the screen, and the newer one's file is gone or cannot be read
+  const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.newerLeftOutOf(row) : undefined;
+  if (newer && !tryRow(newer).doc) {
     staleFile = path.relative(cwd, hit.file).split(path.sep).join("/");
     row = newer;
     hit = unread(newer);

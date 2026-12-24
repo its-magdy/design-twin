@@ -3478,7 +3478,7 @@ function readExportIndex(exportRoot) {
   const byId = /* @__PURE__ */ new Map();
   const files = /* @__PURE__ */ new Set();
   const fromRoot = /* @__PURE__ */ new Set();
-  const lost = [];
+  const leftOut = [];
   const written = /* @__PURE__ */ new Map();
   const writtenAt = (row) => {
     let t = written.get(row);
@@ -3520,12 +3520,12 @@ function readExportIndex(exportRoot) {
       return;
     }
     if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) {
-      if (hasFile(row) && writtenAt(row) < 0) lost.push(row);
+      if (hasFile(row)) leftOut.push(row);
       return;
     }
     const at = Math.min(...conflicts.map((k) => rows.indexOf(k)));
     for (const k of conflicts) {
-      if (hasFile(k) && writtenAt(k) < 0) lost.push(k);
+      if (hasFile(k)) leftOut.push(k);
       rows.splice(rows.indexOf(k), 1);
       const bucket = byId.get(k.id) ?? [];
       bucket.splice(bucket.indexOf(k), 1);
@@ -3587,9 +3587,9 @@ function readExportIndex(exportRoot) {
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
   const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
-  const missingNewerOf = (row) => {
-    const at = Date.parse(exportedAtOf(row) ?? "");
-    return lost.find((l) => l.id === row.id && Date.parse(l.exportedAt ?? "") > at && (sameScreen(row, l) || sameScreen(l, row)));
+  const newerLeftOutOf = (row) => {
+    const dateOf = (r) => Date.parse(exportedAtOf(r) ?? "");
+    return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
     root,
@@ -3605,7 +3605,7 @@ function readExportIndex(exportRoot) {
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf,
-    missingNewerOf
+    newerLeftOutOf
   };
 }
 var isStampLike = (x) => isRecord(x) && optStr3(x.exportedAt) && optStr3(x.file) && optStr3(x.colorProfile);
@@ -8648,8 +8648,8 @@ function locateExport(plan, planFile, cwd, cache) {
     }
   }
   if (!hit) return null;
-  const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.missingNewerOf(row) : void 0;
-  if (newer) {
+  const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.newerLeftOutOf(row) : void 0;
+  if (newer && !tryRow(newer).doc) {
     staleFile = path21.relative(cwd, hit.file).split(path21.sep).join("/");
     row = newer;
     hit = unread(newer);

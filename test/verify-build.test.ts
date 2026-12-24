@@ -1693,6 +1693,9 @@ console.log("behaviour/a11y in the Stop hook (warnings only):");
       ["a page walk's export, a name two Figma files share, the key of its page's rows is the missing one's", { [OLD]: doc("Crates", "File A") }, [row(NEW, "File A", "keyA"), pageRow("Pots", "File A", "keyA"), otherRow]],
       // no root row, two page indexes list the screen: the later pull's file is gone
       ["two page indexes, the later pull's file missing", { [OLD]: doc("Crates", "File A"), ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, []],
+      ["two page indexes, the later pull's file not JSON", { [OLD]: doc("Crates", "File A"), [NEW]: "{", ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, []],
+      ["a root index older than the page index, the later pull's file not JSON", { [OLD]: doc("Crates", "File A"), [NEW]: "{", ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, [{ ...row(OLD, "File A", "keyA"), exportedAt: "2026-10-01T00:00:00Z" }]],
+      ["a root index older than the page index, the later pull's file missing", { [OLD]: doc("Crates", "File A"), ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, [{ ...row(OLD, "File A", "keyA"), exportedAt: "2026-10-01T00:00:00Z" }]],
       ["an unstamped export in a one-file index", { [OLD]: doc("Crates") }, [row(NEW, "File A", "keyA")]],
     ] satisfies Array<[string, Record<string, string>, unknown[]]>) {
       const r = run(files, layers);
