@@ -10,9 +10,11 @@ import type { Case } from "./helpers.ts";
 const isChangesReply = (r: unknown): r is ChangesReply => replyShapeError("getChanges", r) === null;
 
 /** getChanges through main.ts's bridge message, as the CLI and the MCP server send it. */
+let asks = 0;
 async function changes(w: World, args: Record<string, unknown> = {}): Promise<ChangesReply> {
-  const posted = await w.send({ type: "bridge", id: "cf", cmd: "getChanges", args });
-  const reply = posted.find((m) => m.type === "bridge-result");
+  const id = "cf" + ++asks; // its own, so two at once each read their own reply
+  const posted = await w.send({ type: "bridge", id, cmd: "getChanges", args });
+  const reply = posted.find((m) => m.type === "bridge-result" && m.id === id);
   if (!reply || reply.ok !== true) throw new Error("getChanges failed: " + String(reply && reply.error));
   if (!isChangesReply(reply.result)) throw new Error("getChanges answered " + replyShapeError("getChanges", reply.result));
   return reply.result;
@@ -294,8 +296,12 @@ export const cases: Case[] = [{
       && later.cursor === made.cursor + 1 && later.dropped === false && styles(later).deleted.map((x) => x.id).join() === "S:aa,");
     ok("…with a time, and no origin, which nobody told", !isNaN(Date.parse(later.changes[0]?.at ?? "")) && later.changes[0]?.origin === undefined);
     ok("asked again: not added twice", (await changes(w)).cursor === later.cursor);
+    const ahead = await changes(w, { since: later.cursor + 1 });
+    ok("a cursor nobody was given: dropped", ahead.dropped === true);
+    // Redo with no event, then a real delete, all between two calls: the event is kept, whatever the check said before
     w.events.styleChanges([styleEvent("STYLE_DELETE", "aa", 2)]);
-    ok("Figma's own event after all: said once", (await changes(w)).cursor === later.cursor);
+    const real = await changes(w, { since: later.cursor });
+    ok("Figma's own delete event is always recorded", real.changes.map((x) => x.type + " " + x.origin).join() === "delete local" && styles(await changes(w)).transient === 1);
   },
 }, {
   name: "Redo brings the style back: listed as created again, with an event or without, and a later real delete is listed",
@@ -315,11 +321,12 @@ export const cases: Case[] = [{
       ok("a cursor from while it was gone sees the create" + tag, since.changes.map((x) => x.type).join() === "create");
       if (!event) {
         w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 3, st)]);
-        ok("its event arriving afterwards is not a second create", (await changes(w)).cursor === back.cursor);
+        ok("its event arriving afterwards changes nothing in the summary", JSON.stringify(styles(await changes(w))) === JSON.stringify(styles(back)));
       }
+      const beforeDelete = await changes(w);
       off(st);
       w.events.styleChanges([styleEvent("STYLE_DELETE", "aa", 4, undefined, undefined, "REMOTE")]);
-      const del = await changes(w, { since: back.cursor });
+      const del = await changes(w, { since: beforeDelete.cursor });
       ok("a real delete after that is recorded from its event" + tag, del.changes.map((x) => x.type + " " + x.origin).join() === "delete remote");
       // the same after an edit following the check's own record
       on(st);
@@ -359,9 +366,16 @@ export const cases: Case[] = [{
     u.w.events.styleChanges([styleEvent("STYLE_CREATE", "bb", 1)]);
     u.w.figma.getLocalGridStylesAsync = fail;
     ok("a style of unknown type, one list unread: still created", styles(await changes(u.w)).created.length === 1);
-    delete u.w.figma.getLocalCustomAnimationStylesAsync;
     u.w.figma.getLocalGridStylesAsync = async () => [];
-    ok("…or a list this Figma does not have", styles(await changes(u.w)).created.length === 1);
+    delete u.w.figma.getLocalCustomAnimationStylesAsync;
+    ok("…all read, but for a kind this Figma does not have: gone", styles(await changes(u.w)).created.length === 0);
+    const seen = styleFile();
+    seen.on(seen.st);
+    seen.w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 1)]);
+    ok("one of unknown type that is in a list: created", styles(await changes(seen.w)).created.length === 1);
+    seen.off(seen.st);
+    seen.w.figma.getLocalGridStylesAsync = fail;
+    ok("…its type is known from there: gone once it leaves that list, whatever another list does", styles(await changes(seen.w)).created.length === 0);
 
     // the lists were read before the redo, the event came while they were
     on(st);
@@ -376,6 +390,26 @@ export const cases: Case[] = [{
     const r = await asking;
     ok("an edit during the check: the older list does not remove the style, and the edit is in the reply",
       styles(r).created.map((x) => x.id).join() === "S:aa," && r.changes.filter((x) => x.seq > back.cursor).map((x) => x.type).join() === "change" && r.cursor === back.cursor + 1);
+  },
+}, {
+  name: "a call that read the lists before a newer one did never undoes what the newer one saw",
+  async run() {
+    const { w, st, on, off } = styleFile();
+    on(st);
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 1, st)]);
+    await changes(w);
+    const real = w.figma.getLocalPaintStylesAsync;
+    off(st);
+    let release = (): void => {};
+    const held = new Promise<void>((r) => { release = r; });
+    w.figma.getLocalPaintStylesAsync = async () => { await held; return []; };
+    const older = changes(w); // sees it undone
+    w.figma.getLocalPaintStylesAsync = real;
+    on(st); // Redo, no event
+    const newer = await changes(w);
+    release();
+    const r = await older;
+    ok("still created in both, and nothing added", styles(newer).created.length === 1 && styles(r).created.length === 1 && r.cursor === newer.cursor);
   },
 }, {
   name: "two calls at once add one delete, and a file whose styles nobody touched is not asked for them",

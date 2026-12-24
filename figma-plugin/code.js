@@ -20500,6 +20500,8 @@
   var watched = [];
   var libraryStyles = /* @__PURE__ */ new Set();
   var styleStates = /* @__PURE__ */ new Map();
+  var checksStarted = 0;
+  var newestCheckDone = 0;
   function str3(read) {
     try {
       const v = read();
@@ -20646,10 +20648,6 @@
           continue;
         }
         const state = styleStates.get(id);
-        if (state && state.quiet && type !== "change" && state.exists === (type === "create")) {
-          state.quiet = false;
-          continue;
-        }
         const rec = { seq: 0, at: at3, kind: "style", type, id };
         if (isRecord(style) && type !== "delete") {
           const name = str3(() => style.name);
@@ -20665,7 +20663,7 @@
         rec.seq = nextSeq();
         record(rec);
         if (type !== "change" || state) {
-          const now = { exists: type !== "delete", quiet: false, seq: rec.seq };
+          const now = { exists: type !== "delete", seq: rec.seq };
           const styleType = rec.styleType !== void 0 ? rec.styleType : state && state.styleType;
           if (styleType !== void 0) now.styleType = styleType;
           styleStates.set(id, now);
@@ -20689,36 +20687,37 @@
       ["PAINT", () => figma.getLocalPaintStylesAsync()],
       ["TEXT", () => figma.getLocalTextStylesAsync()],
       ["EFFECT", () => figma.getLocalEffectStylesAsync()],
-      ["GRID", () => figma.getLocalGridStylesAsync()],
-      ["CUSTOM_ANIMATION", () => figma.getLocalCustomAnimationStylesAsync()]
+      ["GRID", async () => figma.getLocalGridStylesAsync ? figma.getLocalGridStylesAsync() : []],
+      ["CUSTOM_ANIMATION", async () => figma.getLocalCustomAnimationStylesAsync ? figma.getLocalCustomAnimationStylesAsync() : []]
     ];
     await Promise.all(all.map(([type, get]) => list(type, get)));
     return { found, surelyGone: (t) => t !== void 0 && all.some(([type]) => type === t) ? read.has(t) : read.size === all.length };
   }
   async function checkStyles() {
     if (!styleStates.size) return;
+    const check = ++checksStarted;
     const before = /* @__PURE__ */ new Map();
     styleStates.forEach((s, id) => before.set(id, s.seq));
     const { found, surelyGone } = await localStyles();
+    if (check < newestCheckDone) return;
+    newestCheckDone = check;
     const at3 = (/* @__PURE__ */ new Date()).toISOString();
     before.forEach((seen, id) => {
       const state = styleStates.get(id);
       if (!state || state.seq !== seen) return;
       const style = found.get(id);
+      const listedType = style && str3(() => style.type);
+      if (listedType !== void 0) state.styleType = listedType;
       if (state.exists === (style !== void 0) || !style && !surelyGone(state.styleType)) return;
       const rec = { seq: nextSeq(), at: at3, kind: "style", type: style ? "create" : "delete", id };
       if (style) {
-        const name = str3(() => style.name), styleType = str3(() => style.type), key = str3(() => style.key);
+        const name = str3(() => style.name), key = str3(() => style.key);
         if (name !== void 0) rec.name = name;
-        if (styleType !== void 0) {
-          rec.styleType = styleType;
-          state.styleType = styleType;
-        }
+        if (listedType !== void 0) rec.styleType = listedType;
         if (key !== void 0) rec.styleKey = key;
       }
       record(rec);
       state.exists = style !== void 0;
-      state.quiet = true;
       state.seq = rec.seq;
     });
   }
@@ -20771,6 +20770,7 @@
     return ring.some((r) => r.seq > since && r.kind === "node" && r.type !== "create" && ids.has(r.id) && Date.parse(r.at) >= from);
   }
   async function getChanges(since) {
+    const newest = seq2;
     try {
       await checkStyles();
     } catch (e) {
@@ -20786,7 +20786,7 @@
     }
     const changes = [];
     for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {}, ...r.ancestors ? { ancestors: r.ancestors.slice() } : {} });
-    const dropped = from < base || from < evictedThrough || from > seq2;
+    const dropped = from < base || from < evictedThrough || from > newest;
     return { cursor: seq2, oldest: first2 ? first2.seq : seq2 + 1, dropped, watching: { startedAt, pages }, changes };
   }
 
