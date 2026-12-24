@@ -30,6 +30,11 @@ list of merged PRs.
   `forget`, an MCP server's tool calls say to run `dtwin token rotate`; it never goes back to the deleted token or makes
   a new one by itself. A token set with `FIGMA_BRIDGE_TOKEN` or a token file works as before.
 - A first run that finds a token another process has saved in the meantime uses it, instead of replacing it.
+- The check an SVG drawing passes before Figma imports it is stricter:
+  - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
+    refused. What patterns, masks, clips and markers repeat is limited too.
+  - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
+      and entities XML does not define. The message says what to change.
 
 ### Changed
 
@@ -209,6 +214,10 @@ list of merged PRs.
 - `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
   without a word. It also warns about what it could not use: a batch file or entry that is broken, another Code Connect
   file it could not understand, and a mapping it left out (no component name, or a name another component has).
+- `dtwin seed` no longer replaces a `components.json` it cannot read (a merge conflict's markers, a trailing comma, a list
+  instead of an object), which lost every `import` and `props` written by hand. It says why, writes nothing and exits 2.
+  The same goes for a file that is not UTF-8. A run about to write also stops when you saved the file while it was
+  scanning. A file saved with a UTF-8 byte order mark is read now; it was replaced too.
 - The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
   the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
 - The visual-verifier's guard reads more of what a shell command runs:
@@ -217,14 +226,6 @@ list of merged PRs.
     processes, or `K=pkill; $K node`. A PID the verifier recorded itself (`kill $DEV_PID`) is allowed as before.
   - `command -v yarn` is no longer refused, since it only looks the program up. Neither are `kill -0`, which only asks
     whether a process runs, `pkill -P $DEV_PID`, and `kill -- -$(ps -o pgid= -p $DEV_PID)`.
-
-### Security
-
-- The check an SVG drawing passes before Figma imports it is stricter:
-  - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
-    refused. What patterns, masks, clips and markers repeat is limited too.
-  - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
-    and entities XML does not define. The message says what to change.
 
 ## [0.3.1] - 2026-12-22
 

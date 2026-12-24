@@ -26,6 +26,7 @@ import { ID, parseNodeId } from "./node-id.ts";
 import { ifDefined, isRecord, nullProto } from "./json-util.ts";
 import { exportInDesignDir, readComponentCatalog } from "./export-reader.ts";
 import { writeJsonLike } from "./json-file.ts";
+import { errCode, errMsg } from "./errmsg.ts";
 import { BATCH_EXT, readBatchFile, templateHeader } from "./code-connect-batch.ts";
 import { exitCli, runCli } from "./stdio.ts";
 import { SEED_HELP } from "./verbs.ts"; // the one help text, shared with `dtwin seed --help`
@@ -154,8 +155,27 @@ function extractMappings(text: string): Mapping[] {
   return out;
 }
 
-function loadJson(p: string): unknown {
-  try { return JSON.parse(fs.readFileSync(p, "utf8")) as unknown; } catch { return undefined; }
+/** Ends the run without writing: a person wrote the map's `import` and `props`, and writing over it would lose them. */
+function refuseMap(file: string, why: string, fix: string): never {
+  console.error(`[seed-components] error: ${file} ${why}. Nothing was written, so your own entries are safe: ${fix}, then run this again`);
+  exitCli(2);
+}
+
+/** The map's bytes; null when there is no such file. One that is there but cannot be read ends the run. */
+function mapBytes(file: string): Buffer | null {
+  try { return fs.readFileSync(file); } catch (e) {
+    return errCode(e) === "ENOENT" ? null : refuseMap(file, `could not be read (${errMsg(e)})`, "fix the file or move it aside");
+  }
+}
+
+/** The map to merge into, from its bytes (empty when there is no file yet). One that cannot be used ends the run. */
+function parseMap(file: string, bytes: Buffer | null): Record<string, ComponentsEntry | undefined> {
+  if (!bytes) return {};
+  let text: string, map: unknown;
+  // fatal: in another encoding the JSON can still parse, with every letter it does not know replaced. Drops a BOM.
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return refuseMap(file, "is not UTF-8 text", "save it as UTF-8"); }
+  try { map = JSON.parse(text) as unknown; } catch (e) { return refuseMap(file, `is not valid JSON — ${errMsg(e)}`, "fix the file or move it aside"); }
+  return isRecord(map) ? map as Record<string, ComponentsEntry | undefined> : refuseMap(file, "is not a JSON object of components by name", "fix the file or move it aside");
 }
 
 // id -> component name, from an existing export (optional; only needed for Code Connect forms that
@@ -207,17 +227,18 @@ export function main(argv: string[]): void {
 }
 
 function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
-  const { idToName, problem } = loadIdToName(outDir);
-  if (problem) console.error(`[seed-components] warning: ${problem} — node-id-only mappings cannot be named`);
-
   const outPath = path.join(outDir, "components.json");
+  const bytes = mapBytes(outPath); // read once: what is checked, merged and compared before the write is the same
   // Null-prototype: this map is keyed by UNTRUSTED component names. On a plain object a component
   // named "__proto__" (or "constructor"/"toString") resolves to an inherited Object.prototype member,
   // so the entry looks like it already exists — it is silently dropped from components.json AND the
   // `cur.x = ...` backfills below land on Object.prototype, after which every OTHER entry's
   // `=== undefined` check is false and its source/nodeId are never filled either. Object.assign onto
   // a null-prototype target turns those names back into ordinary own keys. JSON.stringify is unaffected.
-  const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), loadJson(outPath) || {});
+  const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), parseMap(outPath, bytes));
+
+  const { idToName, problem } = loadIdToName(outDir);
+  if (problem) console.error(`[seed-components] warning: ${problem} — node-id-only mappings cannot be named`);
 
   const files: string[] = [];
   walk(codeRoot, files);
@@ -310,6 +331,9 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   // --dry-run: everything above only READ; the merge result is computed in memory and dropped here.
   const dry = dryRun ? "(dry run, nothing written) " : "";
   if (!dryRun) {
+    // the scan can take a while on a large project, and a person may have saved the map meanwhile
+    const now = mapBytes(outPath);
+    if (now && bytes ? !now.equals(bytes) : now !== bytes) refuseMap(outPath, "changed while the code was being scanned", "check that it is as you want it");
     writeJsonLike(outPath, existing); // a person's hand-edited map: atomic, in its own format
   }
   console.error(`[seed-components] ${dry}${found.length} mapping(s) from ${files.length} scanned file(s) → ${outPath}`);
