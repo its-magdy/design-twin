@@ -575,6 +575,13 @@ Worth knowing:
   or description is taken from the newest pull too, and an alias from another screen follows the new name.
   A `hygiene` line about a variable goes once a later pull reads that variable without the problem. It stays while the
   problem is in something that pull did not read: another screen's variable, or a library brand whose values are still in this file.
+  Brands (extended collections, a variable's `extensions`) merge one by one: a pull replaces the brands it read and keeps
+  the others, since a library's brand is read only when a pulled frame uses it. When the base value changed, a brand that
+  was not read keeps what it overrides, and the modes it inherits take the new base value (one whose parent mode is not
+  known is left out). A brand defined in the file itself is always read, so when a later pull of that file lacks it, it
+  was deleted: its values go, and a `warn` line names it. That needs a pull by this version of every screen in the
+  directory, and does not happen while another Figma file's pull has the brand. A brand deleted from a library stays with
+  the values last read; delete `variables.json` and pull again to drop it. `design-system/tokens.json` follows the same rules.
   It holds only the variables bound by the pulled nodes — to find the variable behind a library colour,
   look it up on the library catalog: `bun --no-install --no-env-file <scripts>/tokens.js <library>/tokens.json --lookup <hex>` (`ffbc1c`, or a quoted `'#ffbc1c'`:
   an unquoted `#` starts a shell comment). `<scripts>` is the Claude Code plugin's `scripts/` folder:
