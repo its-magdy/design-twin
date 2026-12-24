@@ -187,8 +187,10 @@ layer list).
   expect is missing from the root, look for its page's own index before re-pulling. The root's
   `flows` (prototype flow starts) are that walk's pages' only; each page index keeps its own page's in `flows`, which
   flow-map merges — it names a page whose flows an older export lost and leaves its screens out of `unreached`.
-- **Canvas backgrounds and redlines beside the rows.** The root's `pageSettings` (a page's canvas background; a page
-  without an entry has Figma's default) and `measurements` (with `--measurements`) hold every pulled page's entries, each
+- **Canvas backgrounds and redlines beside the rows.** The root's `pageSettings` (a page's canvas `background` and
+  `prototypeBackground`, each only when it is not a light or unset default; a page without an entry has those defaults.
+  `#1e1e1e` can be a choice or the untouched canvas of a file made in Figma's dark theme: Figma reports both alike, so do
+  not take that colour alone for the designer's) and `measurements` (with `--measurements`) hold every pulled page's entries, each
   with its `pageId` and its own `exportedAt`. Pulling a page again replaces its entries: a pull without `--measurements`
   leaves it none. Each page index has its own page's; there, no `measurements` list means they were not read, an empty one
   that there are none. Its `walk` says when that was. The root's `pagesRead` names the pages of the last walk alone.

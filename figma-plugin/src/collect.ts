@@ -508,22 +508,26 @@ function autoCss(opts: CollectOpts | undefined, node: BaseNode): CollectOpts {
 
 // The canvas colour behind a page's frames (and the separate one prototypes play against). Codegen
 // has no other signal for what a screen sits ON — a dark-canvas file whose frames are transparent
-// renders white without it. Figma's own defaults (white / the #f5f5f5 canvas grey) carry no intent, so
-// they are omitted: this field appearing at all means the designer chose something.
+// renders white without it. Figma's own light defaults (white / the #f5f5f5 canvas grey) carry no intent, so
+// they are omitted; one bound to a variable was chosen, so it is not.
+// A file made while Figma is in its dark theme starts on #1e1e1e, stored in the file (later theme changes leave it).
+// Checked live (#369): nothing the plugin API or the REST export returns tells that page from one set to #1e1e1e by
+// hand, so #1e1e1e is listed: an entry too many can be read past, a lost dark canvas cannot be guessed.
 const DEFAULT_PAGE_BG = ["#ffffff", "#f5f5f5", "#e5e5e5"];
-function isDefaultBg(f: IrPaint[] | undefined): boolean {
-  if (!f) return true;
+// A prototype background nobody set is black at 0%.
+const DEFAULT_PROTOTYPE_BG = [...DEFAULT_PAGE_BG, "#00000000"];
+function isDefaultBg(f: IrPaint[], defaults: string[]): boolean {
   const only = f[0];
-  return f.length === 1 && only !== undefined && only.type === "solid" && DEFAULT_PAGE_BG.indexOf(only.color) !== -1;
+  return f.length === 1 && only !== undefined && only.type === "solid" && !only.tokens && defaults.indexOf(only.color) !== -1;
 }
 // Reuses simplifyFills rather than hand-reading `.color`: page backgrounds are full Paint[] (an image
 // or gradient canvas is legal), and a second reader here would be a permanently-lagging copy of paint.ts.
 async function pageBackground(page: PageNode): Promise<Pick<PageSettings, "background" | "prototypeBackground"> | undefined> {
   const out: Pick<PageSettings, "background" | "prototypeBackground"> = {};
   const bg = await simplifyFills(page.backgrounds);
-  if (bg && !isDefaultBg(bg)) out.background = bg;
+  if (bg && !isDefaultBg(bg, DEFAULT_PAGE_BG)) out.background = bg;
   const proto = await simplifyFills(page.prototypeBackgrounds);
-  if (proto && !isDefaultBg(proto)) out.prototypeBackground = proto;
+  if (proto && !isDefaultBg(proto, DEFAULT_PROTOTYPE_BG)) out.prototypeBackground = proto;
   return nonEmpty(out);
 }
 
@@ -980,7 +984,7 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
   const layers: LayersDocLayer[] = [];
   const index: LayersDocIndexRow[] = [];
   const flows: PrototypeFlow[] = []; // prototype entry points = the app's navigation-graph roots
-  const pageSettings: PageSettings[] = []; // per-page canvas backgrounds (only where the designer set one)
+  const pageSettings: PageSettings[] = []; // per-page canvas backgrounds (only those that are not a default; see pageBackground)
   const readPages: PageNode[] = []; // those Figma let us read: a page with no layers, on the default canvas, shows up nowhere else
   // 1-based, and counted over the pages actually WALKED (not figma.root.children) so "page 3 of 4"
   // means what it says on a --page pull of four named pages.

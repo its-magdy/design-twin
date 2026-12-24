@@ -8050,17 +8050,17 @@
     return o;
   }
   var DEFAULT_PAGE_BG = ["#ffffff", "#f5f5f5", "#e5e5e5"];
-  function isDefaultBg(f) {
-    if (!f) return true;
+  var DEFAULT_PROTOTYPE_BG = [...DEFAULT_PAGE_BG, "#00000000"];
+  function isDefaultBg(f, defaults) {
     const only = f[0];
-    return f.length === 1 && only !== void 0 && only.type === "solid" && DEFAULT_PAGE_BG.indexOf(only.color) !== -1;
+    return f.length === 1 && only !== void 0 && only.type === "solid" && !only.tokens && defaults.indexOf(only.color) !== -1;
   }
   async function pageBackground(page) {
     const out = {};
     const bg = await simplifyFills(page.backgrounds);
-    if (bg && !isDefaultBg(bg)) out.background = bg;
+    if (bg && !isDefaultBg(bg, DEFAULT_PAGE_BG)) out.background = bg;
     const proto = await simplifyFills(page.prototypeBackgrounds);
-    if (proto && !isDefaultBg(proto)) out.prototypeBackground = proto;
+    if (proto && !isDefaultBg(proto, DEFAULT_PROTOTYPE_BG)) out.prototypeBackground = proto;
     return nonEmpty(out);
   }
   function countNodes(tree) {

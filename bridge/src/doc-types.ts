@@ -839,10 +839,12 @@ export interface IndexRow {
 export interface PageDirEntry { page: string; pageId?: string; dir: string; index: string; layers: number }
 /** pages/<dir>/index.json. `flows`: the page's prototype flow starts as its walk read them (empty: none); absent on a
  *  page index written before page indexes carried them, or created by a single-screen pull (its flows were not read).
- *  `pageSettings` (empty: the default canvas) and `measurements` (absent too when the walk did not read them) likewise.
+ *  `pageSettings` (empty: a default canvas) and `measurements` (absent too when the walk did not read them) likewise.
  *  `walk`: when, and from which file, the walk that wrote those lists read the page; a single-screen pull leaves it. */
 export interface PageIndex { page: string; pageId?: string; walk?: PageEntryStamp; flows?: PrototypeFlow[]; pageSettings?: PageSettings[]; measurements?: Measurement[]; layers: IndexRow[] }
 export interface PrototypeFlow { page: string; pageId: string; nodeId: string; name: string }
+/** A page's backgrounds, each only when it is not a light or unset default. A `background` of #1e1e1e may still be one nobody
+ *  set: a file made in Figma's dark theme starts on it, and Figma reports both alike. */
 export interface PageSettings extends PageEntryStamp { page: string; pageId: string; background?: Paint[]; prototypeBackground?: Paint[] }
 /** One page a walk read. `measurements`: its redlines were read too (asked for, and Figma gave them). */
 export interface PageRead { page: string; pageId: string; measurements?: true }
