@@ -128,6 +128,14 @@ list of merged PRs.
   result `incomplete` with a message to measure again. A `measured.json` from an earlier version records no code, so
   measure those screens once more. For a file written by hand (native), send `--status --phase measuring` before the first
   capture.
+- A flow of several screens checked as one (`verify-screen --expect a.json b.json`) can now read `verified`. Before,
+  `verify-build --status` always said the design had changed. It now checks every screen the flow was built from, and
+  names the one that changed or is missing. For a flow checked with an earlier version, run `--expect`, measure and
+  `--compare` once more.
+- When the screens of a flow have a plan each, a file added to the plan `--compare` used, or edited, reopens the other
+  plans straight away, not only after the next `--compare`.
+- `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
+  right one.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
 - The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)

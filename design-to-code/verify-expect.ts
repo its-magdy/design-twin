@@ -16,7 +16,7 @@ import { pngInfo } from "../bridge/src/png.ts";
 import { isLayerFile, screenExportOf, screenRoots } from "./export-shape.ts";
 import { PAINT_TYPES, idSuffix } from "./probe-match.ts";
 import type {
-  Action, Box, DrawnState, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, VerifyExpectation,
+  Action, Box, DrawnState, ExportInput, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, VerifyExpectation,
   VerifyInstance, VerifyInteraction, VerifyFrame, VerifyReferenceImage, VerifyReferenceUnusable, VerifyRootFrame, VerifySpec,
 } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
@@ -620,7 +620,7 @@ export interface BuiltExpectation extends VerifyExpectation {
   hidden: NonNullable<VerifyExpectation["hidden"]>;
 }
 /** One screen export handed to buildExpectation(): the parsed document and the label it is known by. */
-export interface ExpectInput { doc: ScreenDoc | undefined; label?: string }
+export interface ExpectInput { doc: ScreenDoc | undefined; label?: string; /** its path from the project root */ file?: string }
 /** buildExpectation()'s context beyond the screens: the export's pages/index.json layers, to tell an
  *  interaction whose destination was never exported. A row's file is its own sourceFile stamp only. */
 export interface ExpectOptions { index?: { layers: IndexRow[] } | null;
@@ -1161,6 +1161,7 @@ function expectationOf(bx: ExpectBuild, docs: ExpectInput[], plan: Pick<VerifyEx
   referenceImage: VerifyReferenceImage | VerifyReferenceUnusable | undefined): BuiltExpectation {
   const { nodes, instances, interactions, notComparable, hidden, frames } = bx;
   const f0: Partial<VerifyFrame> = frames[0] || {};
+  const files = docs.flatMap((d): ExportInput[] => (d.file === undefined ? [] : [{ ...ifDefined("nodeId", screenRoots(d.doc)[0]?.id), file: d.file, contentSha256: exportContentSha256(d.doc) }]));
   return {
     schema: EXPECTATION_SCHEMA,
     ...ifDefined("screen", bx.screen),
@@ -1168,6 +1169,8 @@ function expectationOf(bx: ExpectBuild, docs: ExpectInput[], plan: Pick<VerifyEx
     // the design's identity without the pull's timestamps, so a no-change
     // re-pull (only `exportedAt` differs) is recognised as the same design by content, not by clock.
     exportContentSha256: exportContentSha256(docs.map((d) => d.doc)),
+    // a flow's exports one by one, in the order hashed: a plan's status finds each again (report-freshness.ts judge)
+    ...(docs.length > 1 && files.length === docs.length ? { exports: files } : {}),
     reference: bx.reference,
     frame: rootFrame(f0),
     ...(frames.length > 1 ? { frames: frames.map(rootFrame) } : {}),

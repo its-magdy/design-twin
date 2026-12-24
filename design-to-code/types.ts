@@ -801,6 +801,8 @@ export interface VerifyExpectation {
   screen?: string;
   exportedAt?: string;
   exportContentSha256?: string;
+  /** built from several exports (a flow): each of them, in the order exportContentSha256 hashes them */
+  exports?: ExportInput[];
   reference?: string | null;
   /** `{}` when the export had no roots */
   frame: Partial<VerifyRootFrame>;
@@ -1215,8 +1217,11 @@ export interface VerifyInteractionResult extends VerifyInteraction { result: Int
 /** One of measured.artifacts as --compare found it on disk. `listedAs`: the path the measured file lists, when the row reads
  *  the file under its set's new name instead (renamed by verify-screen --migrate after the run). */
 export interface ArtifactCheck { path?: string; exists: boolean; image: boolean; sha256?: string; listedAs?: string }
+/** One screen export of an expectation built from several (a flow): its first root's node id, its file (project-relative)
+ *  and its content hash. */
+export interface ExportInput { nodeId?: string; file: string; contentSha256: string }
 /** report.inputs.code: which code was measured, by content. `root`: the project folder --compare ran in, relative to the
- *  report's; `frames`: the flow's frames other than the plan's own, whose plans bind the report too. */
+ *  report's; `frames`: every frame of a flow, the plan's own too: the plans of them all bind the report. */
 export interface CodeInputs { plan?: string; root?: string; frames?: string[]; files: Record<string, string | null>; gitHead?: string | null }
 export type VerifyVerdict = "pass" | "pass-with-deviations" | "fail" | "incomplete";
 /** The verdicts a screen passes with. `pass-with-deviations`: nothing open, ≥1 accepted delta or descoped interaction. */
@@ -1244,7 +1249,7 @@ export interface VerifyReport {
   renderer?: string;
   viewport?: string | JsonObject;
   artifacts?: Array<string | ArtifactCheck>;
-  inputs?: { expectationSchema?: string; expectationSha256?: string; measuredSha256?: string; measuredAgainst?: string; exportContentSha256?: string; code?: CodeInputs;
+  inputs?: { expectationSchema?: string; expectationSha256?: string; measuredSha256?: string; measuredAgainst?: string; exportContentSha256?: string; exports?: ExportInput[]; code?: CodeInputs;
     /** the shipped probe's identity, or "unknown" for a hand-written measured.json */
     probe?: ProbeIdentity | "unknown";
     /** the plan whose waivers/descopes were applied, and waiversHash() of them (verify-build: stale when it differs) */
