@@ -349,6 +349,65 @@ function isStringRecord(x) {
 }
 isStringRecord.expected = "an object of strings";
 
+// design-to-code/map-util.ts
+function getOrInit(m, k, init) {
+  const have = m.get(k);
+  if (have !== void 0) return have;
+  const made = init();
+  m.set(k, made);
+  return made;
+}
+
+// design-to-code/token-naming.ts
+var KEY_TAG_LEN = 8;
+var SUFFIX_SEP = { css: "-", native: "_" };
+var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
+var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
+var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
+  ...Object.values(TW_NAMESPACE),
+  "colors",
+  "space",
+  "rounded",
+  "font-size",
+  "font-weight",
+  "leading",
+  "tracking",
+  "shadow",
+  "bg",
+  "border",
+  "fill",
+  "stroke",
+  "ring",
+  "outline",
+  "gap",
+  "gap-x",
+  "gap-y",
+  "p",
+  "px",
+  "py",
+  "pt",
+  "pr",
+  "pb",
+  "pl",
+  "m",
+  "mx",
+  "my",
+  "mt",
+  "mr",
+  "mb",
+  "ml",
+  "w",
+  "h",
+  "size",
+  "inset",
+  "top",
+  "left",
+  "right",
+  "bottom"
+])].sort((a, b) => b.length - a.length);
+var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
+var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
+
 // design-to-code/color.ts
 var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 function normHex(v) {
@@ -423,7 +482,7 @@ function manifestOf(doc) {
 }
 
 // design-to-code/screen-diff.ts
-var CATEGORY = {
+var CATEGORY2 = {
   text: ["text", "runs", "truncate", "maxLines", "autoResize"],
   typography: ["font", "textTokens", "missingFont", "textStyleOverrides"],
   // overrides sit over the text STYLE the font came from
@@ -460,9 +519,9 @@ var CATEGORY = {
   interaction: ["reactions", "overlay", "motion"],
   handoff: ["annotations", "devStatus", "devStatusNote", "name", "type"]
 };
-var isDiffCategory = (k) => Object.hasOwn(CATEGORY, k);
+var isDiffCategory = (k) => Object.hasOwn(CATEGORY2, k);
 var CATEGORY_OF = /* @__PURE__ */ new Map();
-for (const cat of Object.keys(CATEGORY)) if (isDiffCategory(cat)) for (const f of CATEGORY[cat] || []) CATEGORY_OF.set(f, cat);
+for (const cat of Object.keys(CATEGORY2)) if (isDiffCategory(cat)) for (const f of CATEGORY2[cat] || []) CATEGORY_OF.set(f, cat);
 var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData"]);
 var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 var brief = (v) => {
@@ -1035,15 +1094,6 @@ function renameAliases(values, names) {
     return { composed: { ...c, color: read(c.color), opacity: read(c.opacity) } };
   };
   return Object.fromEntries(Object.entries(values).map(([mode, v]) => [mode, readValue(v)]));
-}
-
-// design-to-code/map-util.ts
-function getOrInit(m, k, init) {
-  const have = m.get(k);
-  if (have !== void 0) return have;
-  const made = init();
-  m.set(k, made);
-  return made;
 }
 
 // design-to-code/cli-args.ts

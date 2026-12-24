@@ -22,7 +22,7 @@
 // (no Node imports, ES2019-safe) so the bridge CLI can import it and esbuild can inline it into the
 // plugin bundle — it type-checks under the plugin's tsconfig as well as the bridge's.
 
-import type { LayerFile, IndexRow, PageDirEntry, PageIndex, PagesRootIndex, LayersDoc, PrototypeFlow } from "./doc-types.ts";
+import type { LayerFile, IndexRow, PageDirEntry, PageIndex, PagesRootIndex, LayersDoc, Measurement, PageEntryStamp } from "./doc-types.ts";
 import { ifDefined } from "./json-util.ts";
 import { unreadableIn } from "./unreadable.ts";
 
@@ -42,9 +42,11 @@ export interface PageLayout {
    */
   meta: PagesRootIndex;
   layerFiles: Array<PageLayoutFile<LayerFile>>;
-  /** One per page: where its index.json lands, and what goes in it (`{page, pageId?, flows, layers}`). `flows` is the
+  /** One per page: where its index.json lands, and what goes in it (`{page, pageId?, walk, flows, pageSettings, measurements?, layers}`). `flows` is the
    *  page's prototype flow starts, always written (empty when it has none): the root index's `flows` are replaced by
-   *  the next walk's, and a page index is where an earlier walk's page keeps its own (export-reader.ts merges them). */
+   *  the next walk's, and a page index is where an earlier walk's page keeps its own (export-reader.ts merges them).
+   *  `pageSettings` is written the same way, `measurements` only when the walk read them; those two the bridge merges
+   *  into the root index as well (export-indexes.ts). */
   indexFiles: Array<PageLayoutFile<PageIndex>>;
   /** Path of the root pages index, joined with the caller's separator. */
   rootIndex: string;
@@ -297,6 +299,13 @@ interface PageBucket {
 export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: string, onDisk: readonly KnownPageDir[] = []): PageLayout {
   const doc: LayersDoc = layersDoc || {};
   const { layers, index, ...rest } = doc;
+  // the index row carries the file's key too (mergeScreenIndex tells two files of one name apart by it)
+  const rowSrc = doc.sourceFile ? { sourceFile: doc.sourceFile, ...(doc.sourceFileKey ? { sourceFileKey: doc.sourceFileKey } : {}) } : {};
+  // Stamped like a row, and for the same reason: a later walk of other pages keeps them in the root index.
+  const walk: PageEntryStamp = { ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc };
+  const stamped = <T extends PageEntryStamp>(list: T[]): T[] => list.map((e) => ({ ...e, ...walk }));
+  if (Array.isArray(rest.pageSettings)) rest.pageSettings = stamped(rest.pageSettings);
+  if (Array.isArray(rest.measurements)) rest.measurements = stamped(rest.measurements);
   const join = (...parts: string[]): string => ["pages"].concat(parts).join(sep);
   const byPage = new Map<string, PageBucket>(); // page IDENTITY (id, or name pre-pageId) -> { dir, entries: [{...index[i], file}] }
   const pages: PageBucket[] = [];
@@ -337,8 +346,6 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
     // single-screen pull's writeScreen stamps, so doctor's exportSourceCounts() reads one field regardless
     // of which pull shape produced the screen.
     const src = layersDoc && layersDoc.sourceFile ? { sourceFile: layersDoc.sourceFile } : {};
-    // the index row carries the file's key too (mergeScreenIndex tells two files of one name apart by it)
-    const rowSrc = layersDoc && layersDoc.sourceFile && layersDoc.sourceFileKey ? { ...src, sourceFileKey: layersDoc.sourceFileKey } : src;
     layerFiles.push({
       path: join(bucket.dir, base),
       data: { name: l.name, id: l.id, ...ifDefined("page", l.page), ...ifDefined("pageId", l.pageId), ...src, tree: l.tree, ...ifDefined("reference", l.reference), ...ifDefined("devResources", l.devResources) },
@@ -370,11 +377,16 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
   // The per-page index CONTENTS, not just its path — same reasoning as layerFiles. Both writers would
   // otherwise spell `{ page, layers: entries }` out themselves, which would put the one shape this module exists to
   // single-source back into two files; they only stringify and write.
-  // Each page's flow starts, by the same page identity the buckets use (a flow always carries its page's id; a pre-pageId
-  // bucket matches on the name).
-  const flows = Array.isArray(rest.flows) ? rest.flows : [];
-  const flowsOf = (b: PageBucket): PrototypeFlow[] => flows.filter((f) => (b.pageId ? f.pageId === b.pageId : !f.pageId && f.page === b.page));
-  const indexFiles: Array<PageLayoutFile<PageIndex>> = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), flows: flowsOf(b), layers: b.entries } }));
+  // Each page's flow starts, canvas background and redlines, by the same page identity the buckets use (each carries its
+  // page's id; a pre-pageId bucket matches on the name).
+  const ofPage = <T extends { page: string; pageId: string }>(list: T[] | undefined, b: PageBucket): T[] =>
+    (Array.isArray(list) ? list : []).filter((e) => (b.pageId ? e.pageId === b.pageId : !e.pageId && e.page === b.page));
+  // An empty list says "none", so a page whose redlines were not read (collect.ts pagesRead) has no list.
+  const measurementsOf = (b: PageBucket): Measurement[] | undefined => {
+    const list = ofPage(rest.measurements, b);
+    return list.length || ofPage(rest.pagesRead, b).some((p) => p.measurements === true) ? list : undefined;
+  };
+  const indexFiles: Array<PageLayoutFile<PageIndex>> = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), walk, flows: ofPage(rest.flows, b), pageSettings: ofPage(rest.pageSettings, b), ...ifDefined("measurements", measurementsOf(b)), layers: b.entries } }));
   // `pages`/`byPage` stay BUILD STATE, deliberately not returned: the same page list is already public
   // as meta.pageDirs (dir + index + layer count), and returning a second view of it invited each writer
   // to pick a different one — three shapes to keep in sync for one list. Writers mkdir from pageDirs.

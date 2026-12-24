@@ -11,7 +11,10 @@ env = false
 [install]
 # Mirrors Dependabot's 7-day cooldown (.github/dependabot.yml): a version published less than a week ago is not picked by
 # `bun install` / `bun update` either, so a hijacked release has a week to be pulled or flagged before it can land here.
-# In seconds (7 × 24 × 3600). Dependabot's security updates are not held by it.
+# In seconds (7 × 24 × 3600). `bun audit fix` is NOT held by it: it takes a younger version and only marks it "newer than
+# --minimum-release-age". Do not count on Dependabot for security fixes: GitHub runs its security updates as
+# `npm_and_yarn`, which cannot update bun.lock, so they fail without opening a pull request. The weekly `bun audit`
+# (.github/workflows/audit.yml) is what reports an advisory; the fix is made by hand.
 minimumReleaseAge = 604800
 # Never auto-install. With no node_modules, `bun <file>` would otherwise fetch a missing import from the registry on the
 # fly — unpinned, unlocked, outside bun.lock. Here a missing dependency is an error: run `bun install`.

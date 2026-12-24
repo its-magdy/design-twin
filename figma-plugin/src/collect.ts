@@ -543,7 +543,8 @@ function countNodes(tree: IrNode): number {
 // note: getMeasurements(), not getMeasurementsAsync(). Read from the page(s) BEING EXPORTED: reading
 // figma.currentPage would silently attach the open page's redlines to a --page export of a non-current
 // page. Each entry is tagged with its page.
-function collectMeasurements(r: Run, pages?: ReadonlyArray<PageNode>): IrMeasurement[] | undefined {
+// `read`: gets the id of each page whose redlines were read, none found included.
+function collectMeasurements(r: Run, pages?: ReadonlyArray<PageNode>, read?: Set<string>): IrMeasurement[] | undefined {
   if (!r.reads.measurements) return undefined;
   const targets = pages && pages.length ? pages : [figma.currentPage];
   const out: IrMeasurement[] = [];
@@ -551,7 +552,8 @@ function collectMeasurements(r: Run, pages?: ReadonlyArray<PageNode>): IrMeasure
     if (typeof page.getMeasurements !== "function") continue;
     try {
       const ms = page.getMeasurements();
-      if (!Array.isArray(ms) || !ms.length) continue;
+      if (!Array.isArray(ms)) continue;
+      if (read) read.add(page.id);
       const side = (e: Measurement["start"] | undefined) => (e ? { nodeId: e.node && e.node.id, side: e.side } : undefined);
       for (const m of ms) {
         // Always tagged, even for a single-page run. Emitting `page` only when targets.length > 1 gave
@@ -629,16 +631,21 @@ export async function collectNode(rawId: string, opts?: CollectOpts): Promise<Sc
   return withAllInstanceChildren(() => collectNodeTree(rawId, opts));
 }
 
+// A page or the whole file is not a layer: it has no box to serialize or render. `pageStep` is what to do with a page
+// instead, up to "the id" of a frame on it.
+function refuseContainer(node: BaseNode, nodeId: string, pageStep: string): asserts node is SceneNode {
+  if (node.type !== "PAGE" && node.type !== "DOCUMENT") return;
+  throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer — " + (node.type === "PAGE"
+    ? pageStep + " of a frame on it (`dtwin list children " + nodeId + "`)"
+    : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
+}
+
 async function collectNodeTree(rawId: string, opts?: CollectOpts): Promise<ScreenResult> {
   const r = claimRun();
   const nodeId = toNodeId(rawId);
   if (!nodeId) throw new Error(NO_NODE_ID);
   const node = await findNodeById(nodeId, r.warn);
-  if (node.type === "PAGE" || node.type === "DOCUMENT") {
-    throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer — " + (node.type === "PAGE"
-      ? "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id of a frame on it (`dtwin list children " + nodeId + "`)"
-      : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
-  }
+  refuseContainer(node, nodeId, "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id");
   r.useReads(autoCss(opts, node)); // single-node export → auto-enable the CSS oracle when the tree is small
   // Deliberately NOT brought into view: no page switch, no selection, no scroll. Every read by id is a
   // CLI/MCP request (the plugin window has no by-id read), often an agent's between two of its own writes —
@@ -670,15 +677,18 @@ async function collectScreenshotOf(rawId: string, opts?: { scale?: number }): Pr
   const nodeId = toNodeId(rawId);
   if (!nodeId) throw new Error(NO_NODE_ID);
   const node = await findNodeById(nodeId, r.warn);
-  const reference = await collectReference(node as SceneNode, opts);
+  refuseContainer(node, nodeId, "pass the id");
+  const reference = await collectReference(node, opts);
   checkCancelled(); // a cancel during the render: nobody is waiting for the picture any more
   if (!reference) {
-    throw new Error("Node " + nodeId + " could not be rendered (hidden, zero-size, or the export failed — see warnings).");
+    // The reply that would carry the warnings is never sent, so they are said here.
+    const why = manifestOf(r).warnings;
+    throw new Error("Node " + nodeId + " could not be rendered" + (why.length ? ": " + why.join("; ") : " (hidden, zero-size, or a layer Figma cannot export)") + ".");
   }
   // What was rendered — the node's own size and the scale used (the same referenceScale the
   // render just used), so a caller can tell a 2x render of a small node from a capped big one.
   const size = "width" in node && "height" in node ? { w: round(node.width), h: round(node.height) } : {};
-  return { id: node.id, name: node.name, type: node.type, ...size, scale: referenceScale(node as SceneNode, opts), reference, manifest: manifestOf(r), assets: r.assets.slice() };
+  return { id: node.id, name: node.name, type: node.type, ...size, scale: referenceScale(node, opts), reference, manifest: manifestOf(r), assets: r.assets.slice() };
 }
 
 // Containers first, then loose top-level canvas content — a standalone TEXT note, a logo VECTOR, an
@@ -971,6 +981,7 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
   const index: LayersDocIndexRow[] = [];
   const flows: PrototypeFlow[] = []; // prototype entry points = the app's navigation-graph roots
   const pageSettings: PageSettings[] = []; // per-page canvas backgrounds (only where the designer set one)
+  const readPages: PageNode[] = []; // those Figma let us read: a page with no layers, on the default canvas, shows up nowhere else
   // 1-based, and counted over the pages actually WALKED (not figma.root.children) so "page 3 of 4"
   // means what it says on a --page pull of four named pages.
   let pageIndex = 0;
@@ -982,6 +993,7 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
     // A page that failed to load must be skipped with a word, not abort the whole export.
     const children = pageChildren(page, r.warn, "its frames are missing from this export");
     if (!children) continue;
+    readPages.push(page);
     // Only once the page is known readable — the same dynamic-page rule applies to its other props.
     const bg = await pageBackground(page);
     if (bg) pageSettings.push({ page: page.name, pageId: page.id, ...bg });
@@ -1027,7 +1039,8 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
   // Measurements are a PER-PAGE read. Scoping them to figma.currentPage while exporting a DIFFERENT
   // page attached another page's redlines to this doc — silently, and mislabelled. Read them from
   // the page(s) actually walked.
-  const measurements = collectMeasurements(r, pages);
+  const measured = new Set<string>();
+  const measurements = readPages.length ? collectMeasurements(r, readPages, measured) : undefined;
   const layersDoc: LayersDoc = {
     exportedAt: exportedAt(),
     // Three cases, not two. Folding an explicit --page into "current-page" left the consumer unable
@@ -1038,6 +1051,7 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
     // `pages.map(...)[0]` rather than `pages[0]?.name`: the plugin bundle is ES2019, which has no `?.`.
     ...ifDefined("page", allPages || pages.length !== 1 ? undefined : pages.map((p) => p.name)[0]),
     ...ifDefined("pages", allPages || pages.length > 1 ? pages.map((p) => p.name) : undefined),
+    pagesRead: readPages.map((p) => ({ page: p.name, pageId: p.id, ...(measured.has(p.id) ? { measurements: true as const } : {}) })),
     ...ifDefined("flows", flows.length ? flows : undefined),
     ...ifDefined("pageSettings", pageSettings.length ? pageSettings : undefined),
     ...ifDefined("measurements", measurements || undefined),

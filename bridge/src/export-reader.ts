@@ -296,7 +296,8 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   if (!pageIndexFlows) {
     const walked = new Set<string>();
     const settings: unknown[] = Array.isArray(rootDoc?.pageSettings) ? rootDoc.pageSettings : [];
-    for (const s of settings) if (isRecord(s)) walked.add(pageKey(s.pageId, s.page));
+    // a merged root also keeps the settings of pages earlier walks read, each under its own date: not this walk's
+    for (const s of settings) if (isRecord(s) && (s.exportedAt === undefined || s.exportedAt === rootDoc?.exportedAt)) walked.add(pageKey(s.pageId, s.page));
     const names = new Set<string>();
     if (typeof rootDoc?.page === "string" && rootDoc.page) names.add(rootDoc.page);
     const pages: unknown[] = Array.isArray(rootDoc?.pages) ? rootDoc.pages : [];

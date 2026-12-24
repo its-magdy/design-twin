@@ -16,7 +16,7 @@ import { alnumKey } from "./map-util.ts";
 
 // --- the key tag. Names are not unique (tokens.ts "identity"): two variables that fold onto one identifier and differ
 // are both emitted, each under the identifier plus the first KEY_TAG_LEN characters of its Figma key.
-const KEY_TAG_LEN = 8;
+export const KEY_TAG_LEN = 8;
 /** The tag a colliding variable's identifier carries: its key's first 8 characters, lower-cased (null without a key). */
 export const keyTag = (key: unknown): string | null => (typeof key === "string" && key ? key.slice(0, KEY_TAG_LEN).toLowerCase() : null);
 /** Where an identifier lives: a CSS custom property (tokens.css, theme.css) or a native identifier. */

@@ -159,6 +159,11 @@
   function buildPageLayout(layersDoc, sep, onDisk = []) {
     const doc = layersDoc || {};
     const { layers, index, ...rest } = doc;
+    const rowSrc = doc.sourceFile ? { sourceFile: doc.sourceFile, ...doc.sourceFileKey ? { sourceFileKey: doc.sourceFileKey } : {} } : {};
+    const walk = { ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc };
+    const stamped = (list) => list.map((e) => ({ ...e, ...walk }));
+    if (Array.isArray(rest.pageSettings)) rest.pageSettings = stamped(rest.pageSettings);
+    if (Array.isArray(rest.measurements)) rest.measurements = stamped(rest.measurements);
     const join = (...parts) => ["pages"].concat(parts).join(sep);
     const byPage = /* @__PURE__ */ new Map();
     const pages = [];
@@ -179,7 +184,6 @@
       }
       const base2 = screenStem(l.name, l.id) + ".json";
       const src = layersDoc && layersDoc.sourceFile ? { sourceFile: layersDoc.sourceFile } : {};
-      const rowSrc = layersDoc && layersDoc.sourceFile && layersDoc.sourceFileKey ? { ...src, sourceFileKey: layersDoc.sourceFileKey } : src;
       layerFiles.push({
         path: join(bucket.dir, base2),
         data: { name: l.name, id: l.id, ...ifDefined("page", l.page), ...ifDefined("pageId", l.pageId), ...src, tree: l.tree, ...ifDefined("reference", l.reference), ...ifDefined("devResources", l.devResources) }
@@ -191,9 +195,12 @@
     });
     const pageDirs = pages.map((b) => ({ page: b.page, ...ifDefined("pageId", b.pageId), dir: b.dir, index: b.index, layers: b.entries.length }));
     const meta = Object.assign(rest, { pageDirs, layers: pages.flatMap((b) => b.entries) });
-    const flows = Array.isArray(rest.flows) ? rest.flows : [];
-    const flowsOf = (b) => flows.filter((f) => b.pageId ? f.pageId === b.pageId : !f.pageId && f.page === b.page);
-    const indexFiles = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), flows: flowsOf(b), layers: b.entries } }));
+    const ofPage = (list, b) => (Array.isArray(list) ? list : []).filter((e) => b.pageId ? e.pageId === b.pageId : !e.pageId && e.page === b.page);
+    const measurementsOf = (b) => {
+      const list = ofPage(rest.measurements, b);
+      return list.length || ofPage(rest.pagesRead, b).some((p) => p.measurements === true) ? list : void 0;
+    };
+    const indexFiles = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), walk, flows: ofPage(rest.flows, b), pageSettings: ofPage(rest.pageSettings, b), ...ifDefined("measurements", measurementsOf(b)), layers: b.entries } }));
     return { meta, layerFiles, indexFiles, rootIndex: join("index.json") };
   }
 
@@ -8062,7 +8069,7 @@
     if (Array.isArray(kids2)) for (const k of kids2) n += countNodes(k);
     return n;
   }
-  function collectMeasurements(r, pages) {
+  function collectMeasurements(r, pages, read) {
     if (!r.reads.measurements) return void 0;
     const targets = pages && pages.length ? pages : [figma.currentPage];
     const out = [];
@@ -8070,7 +8077,8 @@
       if (typeof page.getMeasurements !== "function") continue;
       try {
         const ms = page.getMeasurements();
-        if (!Array.isArray(ms) || !ms.length) continue;
+        if (!Array.isArray(ms)) continue;
+        if (read) read.add(page.id);
         const side2 = (e) => e ? { nodeId: e.node && e.node.id, side: e.side } : void 0;
         for (const m of ms) {
           const o = { page: page.name, pageId: page.id, ...ifDefined("start", side2(m.start)), ...ifDefined("end", side2(m.end)) };
@@ -8122,14 +8130,16 @@
   async function collectNode(rawId, opts) {
     return withAllInstanceChildren(() => collectNodeTree(rawId, opts));
   }
+  function refuseContainer(node, nodeId, pageStep) {
+    if (node.type !== "PAGE" && node.type !== "DOCUMENT") return;
+    throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer \u2014 " + (node.type === "PAGE" ? pageStep + " of a frame on it (`dtwin list children " + nodeId + "`)" : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
+  }
   async function collectNodeTree(rawId, opts) {
     const r = claimRun();
     const nodeId = toNodeId(rawId);
     if (!nodeId) throw new Error(NO_NODE_ID);
     const node = await findNodeById(nodeId, r.warn);
-    if (node.type === "PAGE" || node.type === "DOCUMENT") {
-      throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer \u2014 " + (node.type === "PAGE" ? "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id of a frame on it (`dtwin list children " + nodeId + "`)" : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
-    }
+    refuseContainer(node, nodeId, "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id");
     r.useReads(autoCss(opts, node));
     const page = readOr(() => pageOf(node), null);
     const tree = await rootTree(r, node);
@@ -8145,10 +8155,12 @@
     const nodeId = toNodeId(rawId);
     if (!nodeId) throw new Error(NO_NODE_ID);
     const node = await findNodeById(nodeId, r.warn);
+    refuseContainer(node, nodeId, "pass the id");
     const reference = await collectReference(node, opts);
     checkCancelled();
     if (!reference) {
-      throw new Error("Node " + nodeId + " could not be rendered (hidden, zero-size, or the export failed \u2014 see warnings).");
+      const why = manifestOf(r).warnings;
+      throw new Error("Node " + nodeId + " could not be rendered" + (why.length ? ": " + why.join("; ") : " (hidden, zero-size, or a layer Figma cannot export)") + ".");
     }
     const size2 = "width" in node && "height" in node ? { w: round(node.width), h: round(node.height) } : {};
     return { id: node.id, name: node.name, type: node.type, ...size2, scale: referenceScale(node, opts), reference, manifest: manifestOf(r), assets: r.assets.slice() };
@@ -8325,12 +8337,14 @@
     const index = [];
     const flows = [];
     const pageSettings = [];
+    const readPages = [];
     let pageIndex = 0;
     for (const page of pages) {
       checkCancelled();
       enterPage("pages", ++pageIndex, pages.length, page.name, page.id, { nodes: r.stats.nodes, assets: r.assets.length });
       const children = pageChildren(page, r.warn, "its frames are missing from this export");
       if (!children) continue;
+      readPages.push(page);
       const bg = await pageBackground(page);
       if (bg) pageSettings.push({ page: page.name, pageId: page.id, ...bg });
       if (isList(page.flowStartingPoints)) {
@@ -8364,7 +8378,8 @@
     progress("design-system", { nodes: r.stats.nodes, assets: r.assets.length }, true);
     const designSystem = await buildDesignSystem();
     checkCancelled();
-    const measurements = collectMeasurements(r, pages);
+    const measured = /* @__PURE__ */ new Set();
+    const measurements = readPages.length ? collectMeasurements(r, readPages, measured) : void 0;
     const layersDoc = {
       exportedAt: exportedAt(),
       // Three cases, not two. Folding an explicit --page into "current-page" left the consumer unable
@@ -8375,6 +8390,7 @@
       // `pages.map(...)[0]` rather than `pages[0]?.name`: the plugin bundle is ES2019, which has no `?.`.
       ...ifDefined("page", allPages || pages.length !== 1 ? void 0 : pages.map((p) => p.name)[0]),
       ...ifDefined("pages", allPages || pages.length > 1 ? pages.map((p) => p.name) : void 0),
+      pagesRead: readPages.map((p) => ({ page: p.name, pageId: p.id, ...measured.has(p.id) ? { measurements: true } : {} })),
       ...ifDefined("flows", flows.length ? flows : void 0),
       ...ifDefined("pageSettings", pageSettings.length ? pageSettings : void 0),
       ...ifDefined("measurements", measurements || void 0),
