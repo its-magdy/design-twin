@@ -29,7 +29,7 @@ import { writeFileAtomic } from "./atomic-write.ts";
 import { errMsg } from "./errmsg.ts";
 import { withFileLock } from "./file-lock.ts";
 import { sha256Hex } from "./hash.ts";
-import { BRIDGE_VERSION } from "./staleness.ts";
+import { BRIDGE_VERSION, newerThanBridge } from "./staleness.ts";
 import { exitCli } from "./stdio.ts";
 import { configDir } from "./token-store.ts";
 import { installOf, PLUGIN_FILES, type PluginSource } from "./install-layout.ts";
@@ -80,18 +80,26 @@ export interface PluginState {
   record: InstallRecord | null;
   /** the installed files are byte-for-byte this dtwin's (null: not installed, or nothing to compare with) */
   current: boolean | null;
+  /** a newer dtwin installed it, and its files are as it left them: installPlugin keeps it */
+  newer: boolean;
 }
+/** A copy a NEWER dtwin installed, with its files as recorded. Two dtwins can share the folder (a global one and a
+ *  project's older one): the older must not put its plugin back over the newer one's. Damaged files are not kept. */
+const isNewer = (record: InstallRecord | null, have: Record<PluginFile, string | null>): boolean =>
+  !!record && newerThanBridge(record.version) && PLUGIN_FILES.every((f) => have[f] !== null && have[f] === record.files[f]);
 export function pluginState(source: PluginSource | null = pluginSource(), home: string = pluginHome()): PluginState {
   const have = shas(home);
   const installed = PLUGIN_FILES.every((f) => have[f] !== null);
   const want = source ? shas(source.dir) : null;
   const current = installed && want ? PLUGIN_FILES.every((f) => have[f] === want[f]) : null;
   const importPath = source?.kind === "checkout" ? path.join(source.dir, "manifest.json") : path.join(home, "manifest.json");
-  return { home, importPath, source, installed, record: readRecord(home), current };
+  const record = readRecord(home);
+  return { home, importPath, source, installed, record, current, newer: current !== true && isNewer(record, have) };
 }
 
 export interface InstallResult {
-  status: "installed" | "updated" | "current";
+  /** "kept": a newer dtwin's copy, left as it is (isNewer) */
+  status: "installed" | "updated" | "current" | "kept";
   home: string;
   manifest: string;
   version: string | null;
@@ -102,7 +110,7 @@ export interface InstallResult {
 }
 
 /** Copy `source`'s plugin files into `home`, writing only the ones that differ. Idempotent: an up-to-date copy is
- *  left untouched ("current"). */
+ *  left untouched ("current"), and so is a newer dtwin's ("kept"). */
 export function installPlugin(source: PluginSource, home: string = pluginHome(), now: () => Date = () => new Date()): InstallResult {
   fs.mkdirSync(path.dirname(home), { recursive: true });
   return withFileLock(lockOf(home), () => {
@@ -111,6 +119,9 @@ export function installPlugin(source: PluginSource, home: string = pluginHome(),
     const bytes = Object.fromEntries(PLUGIN_FILES.map((f) => [f, fs.readFileSync(path.join(source.dir, f))])) as Record<PluginFile, Buffer>;
     const want = Object.fromEntries(PLUGIN_FILES.map((f) => [f, sha256Hex(bytes[f])])) as Record<PluginFile, string>;
     const written = WRITE_ORDER.filter((f) => have[f] !== want[f]);
+    const before = readRecord(home);
+    // Same bytes or not, the newer record stays: rewritten as ours, the next older build would no longer see it.
+    if (before && isNewer(before, have)) return { status: written.length ? "kept" : "current", home, manifest: path.join(home, "manifest.json"), version: before.version, written: [], manifestChanged: false };
     for (const f of written) writeFileAtomic(path.join(home, f), bytes[f]);
     const record = readRecord(home);
     const recordStale = !record || record.version !== BRIDGE_VERSION || PLUGIN_FILES.some((f) => record.files[f] !== want[f]);
@@ -143,6 +154,7 @@ export function uninstallPlugin(home: string = pluginHome()): string[] {
   });
 }
 
+const NEWER_NEXT = "update this dtwin: bun add -g @design-twin/dtwin (to go back to this one's plugin on purpose: `dtwin plugin uninstall`, then `dtwin plugin install`)";
 // Reopening runs replaced files only while Figma's hot reload is on; with it off, Figma kept the old code.
 const REOPEN = `reopen the plugin in Figma (${PLUGIN_MENU}) with Plugins → Development → Hot reload plugin on, to run the new code`;
 /** The one-time import step, naming `manifest` (init prints it too). */
@@ -153,6 +165,9 @@ export function hiddenHint(manifest: string): string | null {
   if (process.platform === "win32") return "the folder is hidden in Explorer: paste the path into the file picker's File name box";
   return null;
 }
+/** An install's outcome in words, after "Figma plugin v…". */
+export const statusWords = (r: InstallResult): string =>
+  r.status === "current" ? "already up to date" : r.status === "kept" ? `kept: it is newer than this dtwin's (v${BRIDGE_VERSION ?? "?"})` : r.status;
 /** What to do in Figma after an install, an update or nothing (empty: nothing to do). */
 export function nextSteps(r: InstallResult): string[] {
   if (r.status === "installed") {
@@ -160,6 +175,7 @@ export function nextSteps(r: InstallResult): string[] {
     return ["once, in Figma DESKTOP: " + importStep(r.manifest), ...(hint ? [hint] : []),
       "imported the plugin from somewhere else before (a clone, the package folder)? Remove that one: Plugins → Manage plugins"];
   }
+  if (r.status === "kept") return [NEWER_NEXT];
   if (r.manifestChanged) return [REOPEN + "; its manifest (permissions / network access) changed too — if a new permission still does not work, re-import once: " + importStep(r.manifest)];
   if (r.status === "updated") return [REOPEN + " — no re-import needed"];
   return [];
@@ -174,7 +190,8 @@ export function refreshInstalledPlugin(log: (m: string) => void, source: PluginS
   if (source?.kind !== "package" || !fs.existsSync(path.join(home, RECORD))) return null;
   try {
     const r = installPlugin(source, home);
-    if (r.status !== "current") log(`updated the Figma plugin at ${home} to v${r.version ?? "?"} — ` + (nextSteps(r)[0] ?? ""));
+    if (r.status === "kept") log(`left the Figma plugin at ${home} as it is: v${r.version ?? "?"} is newer than this dtwin (v${BRIDGE_VERSION ?? "?"})`);
+    else if (r.status !== "current") log(`updated the Figma plugin at ${home} to v${r.version ?? "?"} — ` + (nextSteps(r)[0] ?? ""));
     return r;
   } catch (e) {
     log(`could not refresh the Figma plugin at ${home}: ${errMsg(e)} — run \`dtwin plugin update\``);
@@ -192,6 +209,7 @@ export function describeState(s: PluginState): { ok: boolean; detail: string; ne
     return { ok: false, detail: `not installed in ${s.home}`, next: `dtwin plugin install, then (once) in Figma DESKTOP: ${importStep(s.importPath)}` };
   }
   const v = s.record?.version ? `v${s.record.version} ` : "";
+  if (s.newer) return { ok: false, detail: `${v}at ${s.home} is newer than this dtwin (v${BRIDGE_VERSION ?? "?"}), which leaves it as it is`, next: NEWER_NEXT };
   if (s.current === false) return { ok: false, detail: `${v}at ${s.home} differs from this dtwin's (v${BRIDGE_VERSION ?? "?"})`, next: "dtwin plugin update" };
   return { ok: true, detail: `${v}installed at ${s.home} — import ${s.importPath}` };
 }
@@ -294,7 +312,8 @@ export const PLUGIN_HELP =
   "             Figma desktop, and print the clicks left (Figma lets no program do the import itself).\n" +
   "             --print-only: print the steps, touch neither the clipboard nor Figma\n" +
   "  install    copy this dtwin's plugin to a per-user folder (" + path.join("<config dir>", "figma-plugin") + ", beside the bridge\n" +
-  "             token; DESIGNTWIN_CONFIG_DIR moves it) and print the one-time import step. Writes only what differs.\n" +
+  "             token; DESIGNTWIN_CONFIG_DIR moves it) and print the one-time import step. Writes only what differs, and\n" +
+  "             never over a copy a newer dtwin installed (uninstall first to go back on purpose).\n" +
   "  update     the same, then says to reopen the plugin (with Plugins → Development → Hot reload plugin on)\n" +
   "  status     (default) where it is installed, and whether it matches this dtwin\n" +
   "  path       print the manifest to import (stdout): a checkout's own figma-plugin/manifest.json, else the copy's\n" +
@@ -325,7 +344,7 @@ async function importCmd(source: PluginSource, o: { json: boolean; open: boolean
   const steps = importGuide(manifest, copied);
   if (o.json) console.log(JSON.stringify({ manifest, from: source.kind, install: r, copied, figmaOpened, steps }, null, 2));
   else {
-    o.log(r ? `✓ Figma plugin v${r.version ?? "?"} ${r.status === "current" ? "already up to date" : r.status} at ${r.home}`
+    o.log(r ? `✓ Figma plugin v${r.version ?? "?"} ${statusWords(r)} at ${r.home}`
       : `✓ this dtwin runs from a repo checkout — import its own ${manifest}`);
     if (!o.printOnly) {
       o.log(copied ? "✓ the manifest's path is on your clipboard" : "! could not reach the clipboard — copy the path from step 2");
@@ -395,8 +414,7 @@ export async function main(argv: string[]): Promise<void> {
   const steps = nextSteps(r);
   if (json) console.log(JSON.stringify({ ...r, next: steps }, null, 2));
   else {
-    const what = r.status === "current" ? "already up to date" : r.status;
-    log(`✓ Figma plugin v${r.version ?? "?"} ${what} at ${r.home}`);
+    log(`✓ Figma plugin v${r.version ?? "?"} ${statusWords(r)} at ${r.home}`);
     for (const s of steps) log("  → " + s);
     if (r.status === "installed") log("  tip: `dtwin plugin import` puts that path on your clipboard and opens Figma for you");
     if (source.kind === "checkout") log("  note: this dtwin runs from a repo checkout — you can import figma-plugin/manifest.json there directly");

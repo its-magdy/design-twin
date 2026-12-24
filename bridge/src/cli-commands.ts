@@ -265,7 +265,8 @@ export interface VerbDef {
 // `bun bridge/src/seed-components.ts --help` — both print this one string.
 export const OUTLINE_HELP =
   "dtwin outline <screen.json> [--budget N]\n\n" +
-  "  Print one line per node of a screen export (pages/<Page>/<Screen>__<id>.json), with repeated styles hoisted.\n" +
+  "  Print one line per node of a screen a pull wrote (pages/<Page>/<Screen>__<id>.json, from --node, --page or any\n" +
+  "  other scope), with repeated styles hoisted.\n" +
   "  --budget N   at most N characters: falls back to layout only, then a list of sections, and says which it printed\n\n" +
   "  Reads the file only: no bridge, no token, no plugin. The JSON file stays the source of truth.";
 
@@ -319,7 +320,8 @@ export const VERB_ROWS = [
     help:
       "dtwin pull [outDir] [--node <id> | --page <id|name> | --all-pages | --selection | --design-system | --as-library <name>]\n\n" +
       "  At most one scope; with none it pulls the CURRENT page (its frames, the design system and assets).\n" +
-      "  Everything lands under outDir (default design/export — never bare `design`, a parallel tree nothing reads):\n" +
+      "  Everything lands under outDir (default design/export — never bare `design`, a parallel tree nothing reads;\n" +
+      "  FIGMA_EXPORT_DIR moves that default):\n" +
       "    --node <id>        ONE frame, fully serialized, with its assets. Writes\n" +
       "                       pages/<Page>/<Screen>__<id>.json plus .vars.json and .assets.json beside it,\n" +
       "                       merges its tokens into variables.json, and indexes it in pages/index.json.\n" +
@@ -373,9 +375,9 @@ export const VERB_ROWS = [
       "  Cheap: no serialize(), no asset walk — typically under a second once the plugin is warm.\n\n" +
       "  Use it to tell two same-named frames apart BEFORE paying for a full pull: shoot each\n" +
       "  candidate, look, then pull the one you meant.\n\n" +
-      "  --scale N   override the render scale (default: auto, capped at 2048px on the longest side);\n" +
+      "  --scale N   override the render scale, at most 4 (default: auto, capped at 2048px on the longest side);\n" +
       "              the PNG is then <id>_shot@<N>x.png, so a thumbnail never takes the reference's name\n" +
-      "  outDir      default design/export; the PNG lands in its assets/ subdirectory, which is exactly\n" +
+      "  outDir      default FIGMA_EXPORT_DIR, else design/export; the PNG lands in its assets/ subdirectory, which is exactly\n" +
       "              where a later `pull --node` of the same frame writes its own reference — so shooting\n" +
       "              first costs nothing — at the default scale it leaves no duplicate (a --scale shot is its own file).",
   },

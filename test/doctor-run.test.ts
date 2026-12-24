@@ -118,6 +118,7 @@ console.log("\ndoctor.run — the port is free:");
 {
   const { plugin, calls } = await runWith({ settings: { ok: true, settings: settings("ephemeral") } });
   check("no token yet: skipped, naming init — no wait, no probe bridge", plugin?.skipped === true && /dtwin init/.test(plugin.next ?? "") && calls.watch.length === 0 && calls.onWait.length === 0);
+  check("…and it is a ✗, so exit 1 has a failing check to point at", plugin?.status === "fail");
 }
 {
   const { plugin, calls } = await runWith({ own: { via: "own", clients: [current("App")], badToken: null, expected: "ffff0000" } });

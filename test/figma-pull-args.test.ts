@@ -216,4 +216,47 @@ console.log("\nfigma-pull args — the command table: unknown flags and verbs:")
   noneOf("a value-taking verb with no value is refused with its row's message", missing.map((r) => r.id));
 }
 
+console.log("\nfigma-pull args — a word that is not a folder never starts a pull:");
+{
+  const none_ = (argv: string[]): string | null => validateArgs(readArgs(translate(argv, none)), none).error;
+  const typed = (argv: string[]): string => { try { return none_(argv) ?? "accepted"; } catch (e) { return e instanceof Error ? e.message : String(e); } };
+  for (const w of ["lst", "lsit", "lis", "LIST", "liist", "stpo", "pul", "pulll", "hlep", "sede", "sevre"]) check(`\`dtwin ${w}\` is refused with a did-you-mean`, /^unknown command .*did you mean/.test(typed([w])));
+  for (const w of ["dist", "feed", "need", "sed", "speed", "design", "out", "test", "last", "./lst", "exports/list2"]) check(`\`dtwin ${w}\` is still a folder`, typed([w]) === "accepted" && parseArgs(translate([w], none)).outDir === w);
+  check("a folder that exists, or `dtwin pull <word>`, is still a folder", translate(["lst"], () => true).join() === "lst" && parseArgs(translate(["pull", "lst"], none)).outDir === "lst");
+
+  const link = "https://www.figma.com/design/AAA111/App?node-id=12-34";
+  for (const argv of [[link], ["pull", link], ["12:34"], ["pull", "12-34"], ["I1:2;3:4"], ["--all-pages", link]]) check(`${argv.join(" ")}: refused, pointing at --node`, typed(argv).includes(`dtwin pull --node '${argv.find((a) => /\d/.test(a)) ?? ""}'`));
+  check("the same id in links to two files is two layers: refused; the same link twice is one", /links to 2 files \(AAA111, BBB222\)/.test(typed(["--node", link, "--node", link.replace("AAA111", "BBB222")])) && typed(["--node", link, "--node", link]) === "accepted");
+  check("a link that names no layer says how to copy one that does", /names no layer/.test(typed(["https://www.figma.com/design/AAA111/App"])));
+  check("a second node beside a command that takes one is refused", /takes one node/.test(typed(["screenshot", "1:2", "3:4"])) && /takes one node/.test(typed(["pull", "--node", "1:2", link])));
+  check("an id-shaped folder: ./name, or one that exists", typed(["./12-34"]) === "accepted" && typed(["pull", "./node-id=1-2"]) === "accepted" && typed(["../node-id=1-2"]) === "accepted" && typed(["exports/node-id=1-2"]) === "accepted" && typed(["node-id=1-2"]) !== "accepted" && validateArgs(readArgs(["12-34"]), (p) => p === "12-34").error === null);
+  check("a date or a bare number is a folder", typed(["2026-12-24"]) === "accepted" && typed(["2026"]) === "accepted");
+
+  check("a second word is refused, not dropped", /got 2 \('out', 'extra'\)/.test(typed(["pull", "out", "extra"])));
+  for (const argv of [["whoami", "x"], ["list", "pages", "Home"], ["serve", "out"], ["token", "show", "x"], ["changes", "x"], ["list", "children", "1:2", "x"]]) check(`${argv.join(" ")}: the extra word is refused`, /would be ignored/.test(typed(argv)));
+  check("an empty word (an unset variable in a script) names nothing", typed(["pull", ""]) === "accepted" && readArgs([""]).userOutDir === undefined);
+
+  // Every documented form, beside the refusals above.
+  const documented = ["pull", "pull out", "out", "pull --node 1:2", "pull out --node 1:2", `pull --node ${link}`, "pull --page 1:2 --page Home", "pull --all-pages", "pull --selection", "pull --design-system", "pull out --as-library Kit",
+    "list", "list pages", "list libraries", "list clients", "list frames", "list children 1:2", `list children ${link}`, "screenshot 1:2", `screenshot ${link} out --scale 2`, "whoami", "changes --since 3", "serve", "stop", "status", "token", "token status", "token show", "token rotate", "token forget",
+    "design --page Screens", "--list", "--children 1:2", "--screenshot 1:2 out"];
+  const broken = documented.filter((c) => typed(c.split(" ")) !== "accepted");
+  check("every documented command is still accepted" + (broken.length ? ": " + broken.join(" | ") : ""), broken.length === 0);
+  check("the link a node was pasted as is kept, for the file it names; a bare id has none", readArgs(["--node", link]).link === link && readArgs(["--children=" + link]).link === link && readArgs(["--node", "1:2"]).link === null);
+}
+
+console.log("\nfigma-pull args — --scale has a top, FIGMA_EXPORT_DIR moves the default folder:");
+{
+  const scale = (v: string) => usageError(() => readArgs(["--screenshot", "1:2", "--scale", v]));
+  check("Infinity, 100, 4.1, 0, -1 and a word are refused, naming the top", ["Infinity", "100", "4.1", "0", "-1", "big"].every((v) => /at most 4, got/.test(scale(v) ?? "")));
+  check("0.25, 0.5, 1, 2, 3 and 4 are taken", ["0.25", "0.5", "1", "2", "3", "4"].every((v) => scale(v) === null));
+  const before = process.env.FIGMA_EXPORT_DIR;
+  process.env.FIGMA_EXPORT_DIR = "elsewhere/export";
+  check("FIGMA_EXPORT_DIR is where a pull and a screenshot land", readArgs(["--node", "1:2"]).outDir === "elsewhere/export" && readArgs(["--screenshot", "1:2"]).outDir === "elsewhere/export");
+  check("a folder on the command line still wins, and the variable is not a typed folder", readArgs(["out"]).outDir === "out" && readArgs([]).userOutDir === undefined);
+  delete process.env.FIGMA_EXPORT_DIR;
+  check("without it the default is the project's", readArgs([]).outDir === path.join("design", "export"));
+  if (before !== undefined) process.env.FIGMA_EXPORT_DIR = before;
+}
+
 report();

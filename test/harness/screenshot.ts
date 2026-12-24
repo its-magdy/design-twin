@@ -17,4 +17,15 @@ export const cases: Case[] = [{
     const s2 = await api.collectScreenshot("sh:1", { scale: 3 });
     ok("…an explicit scale is the one reported", s2.scale === 3 && s2.w === 1440);
   },
+}, {
+  name: "[SHOT] a screenshot that cannot be made says why in the error itself",
+  async run() {
+    const bad: FakeNode = { type: "FRAME", name: "Bad", id: "sh:2", visible: true, width: 10, height: 10, exportAsync: async () => { throw new Error("render boom"); } };
+    const { api } = world({ nodes: { "sh:2": bad, "9:0": { type: "PAGE", name: "Flows", id: "9:0" } } });
+    const said = async (id: string): Promise<string> => { try { await api.collectScreenshot(id); return ""; } catch (e) { return e instanceof Error ? e.message : String(e); } };
+    const failed = await said("sh:2");
+    ok("a failed render names Figma's own reason, not warnings nobody is shown", failed.includes("render boom") && !failed.includes("see warnings"));
+    const page = await said("9:0");
+    ok("a page id is refused as a page, with what to pass instead", /is a page, not a layer/.test(page) && page.includes("dtwin list children") && !page.includes("dtwin pull --page"));
+  },
 }];

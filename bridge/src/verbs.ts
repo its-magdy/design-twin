@@ -14,7 +14,7 @@
 //   dtwin doctor | init | mcp | seed → their own entry points (routed in figma-pull.ts)
 //
 // A verb is only recognised as the FIRST argument. `dtwin design` still means "pull into ./design":
-// an outDir that happens to be spelled like a verb is written `dtwin pull list` or `dtwin ./list`.
+// an outDir that happens to be spelled like a verb (or one slip from it) is written `dtwin pull list` or `dtwin ./list`.
 
 import { COMMAND_ROWS, VERB_DEFS } from "./cli-commands.ts";
 import type { CommandRow } from "./cli-commands.ts";
@@ -109,14 +109,30 @@ export function verbHelp(argv: unknown): string | null {
 // The edit distance is the shared name matcher's (name-match.ts); re-exported for figma-pull.ts.
 export { distance };
 
-// Two edits for the longer verbs. A short verb ("pull", "list", "stop", "mcp" …) is one edit from real
-// folder names ("dist" ↔ "list"), so there only a dropped or extra LAST letter counts ("lis", "lists").
+/** Two neighbouring letters the wrong way round ("lsit"): one slip of the fingers, two edits to `distance`. */
+function swapped(w: string, v: string): boolean {
+  if (w.length !== v.length) return false;
+  const i = [...w].findIndex((c, at) => c !== v[at]);
+  return i >= 0 && w === v.slice(0, i) + (v[i + 1] ?? "") + (v[i] ?? "") + v.slice(i + 2);
+}
+
+/** For a verb of four letters or fewer, one edit away: a letter dropped anywhere ("lst"), an extra last one ("lists") or
+ *  one typed twice ("liist"). Not a letter changed or slipped in: that is how real folder names differ from it ("dist"
+ *  ↔ "list", "feed" ↔ "seed", "speed" ↔ "seed"). A drop leaves at least three letters, but for the last ("mc"),
+ *  and one of a double letter is not one: "sed" is a word of its own. */
+function shortTypo(w: string, v: string): boolean {
+  if (w.startsWith(v) || v.startsWith(w)) return true;
+  if (w.length < v.length) return w.length >= 3 && ![...v].some((c, i) => c === v[i + 1] && v.slice(0, i) + v.slice(i + 1) === w);
+  return w.length > v.length && [...w].some((c, i) => c === w[i + 1] && w.slice(0, i) + w.slice(i + 1) === v);
+}
+
+// Two edits for the longer verbs, one slip (shortTypo) for a short one; the wrong case of any ("LIST") counts too.
 function nearestVerb(word: string): string | null {
   const w = String(word).toLowerCase();
   let best: { v: string; d: number } | null = null;
   for (const v of VERBS) {
     const d = distance(w, v);
-    const ok = v.length >= 5 ? d <= (v.length >= 6 ? 2 : 1) : d === 1 && (w.startsWith(v) || v.startsWith(w));
+    const ok = d === 0 || swapped(w, v) || (v.length >= 5 ? d <= (v.length >= 6 ? 2 : 1) : d === 1 && shortTypo(w, v));
     if (ok && (!best || d < best.d)) best = { v, d };
   }
   return best && best.v;
