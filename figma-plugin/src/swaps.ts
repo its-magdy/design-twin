@@ -51,8 +51,9 @@ export interface SwapTarget {
   fill: { h: boolean; v: boolean };
   /** the layer's own hidden state and opacity, where the component's differ, and its prototype interactions */
   root: { visible?: boolean; opacity?: number; reactions?: Reaction[] };
-  /** the instance's id, once made */
+  /** the instance's id, once made, and the instance */
   made?: string;
+  instance?: InstanceNode;
   plan: SwapPlan;
 }
 
@@ -374,6 +375,7 @@ export async function applySwap(t: SwapTarget, consent: () => void, changes: Cha
   const keep = { h: inst.layoutSizingHorizontal, v: inst.layoutSizingVertical };
   markCreated(inst);
   t.made = inst.id;
+  t.instance = inst;
   let flow: Awaited<ReturnType<typeof giveReactions>>;
   const applied: AppliedWrite = { id: inst.id, swapped: t.node.id, carried: t.plan.carried.length, lost: t.plan.lost.length };
   changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) {

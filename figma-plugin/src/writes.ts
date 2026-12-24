@@ -31,7 +31,7 @@ import { applyStyle, applyVariable, resolveSourceOps, type StyleTarget, type Var
 import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps } from "./creates";
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
-import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
+import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nestedNow, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, newRestorePass, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
@@ -985,6 +985,20 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (op) return fail(at, op, e);
     throw e;
   }
+  // One moved inside another while the batch ran goes with it (structure.ts nestedNow): asked first, so an approved batch is
+  // refused rather than shown again on a card that cannot apply.
+  const instances = new Map<number, SceneNode>();
+  for (const [i, t] of swaps.targets) if (t.instance) instances.set(i, t.instance);
+  const nested = nestedNow(structure.deletes, instances, changes.flatMap((c) => c.owns || []));
+  const nestedOp = nested ? list[nested.index] : undefined;
+  if (nested && nestedOp) return fail(nested.index, nestedOp, new Error(nested.message));
+  // …and so does a layer another op names, matched or updated, moved into one about to go: that op would be reported as
+  // applied. The conflicts refused as the batch resolved, asked of the file as it is.
+  const still = new Map([...structure.deletes].filter(([, t]) => inDocument(t.node)));
+  const none: ReadonlyMap<number, MoveTarget> = new Map();
+  const taken = [...deleteConflicts(list, still, none, protos.targets), ...keyedDeleteConflicts(trees.targets, still, none), ...ruleConflicts(rules.targets, new Map(), still, none)][0];
+  const takenOp = taken ? list[taken.index] : undefined;
+  if (taken && takenOp) return fail(taken.index, takenOp, new Error(taken.message + " (a layer was moved while the batch ran; no delete ran)"));
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails
   // must fail while the batch can still be put back whole.
   for (const [i, t] of structure.deletes) {

@@ -15225,6 +15225,31 @@
     const wrong = nodeProblem(t.node, "deleted") || deleteProblem(t.node);
     if (wrong) throw new Error(wrong);
   }
+  function nestedNow(deletes, swapped2, owns) {
+    const byId = /* @__PURE__ */ new Map();
+    for (const [i, t] of deletes) byId.set(t.node.id, i);
+    const around2 = (from) => {
+      for (let p = from; p; p = p.parent) {
+        const i = byId.get(p.id);
+        if (i !== void 0) return { index: i, what: label6(p) + ", which ops[" + i + "] " + (swapped2.has(i) ? "replaces" : "deletes") };
+      }
+      return null;
+    };
+    const why = " (a layer was moved while the batch ran); no delete ran \u2014 ";
+    for (const [index, t] of deletes) {
+      if (!inDocument(t.node)) continue;
+      const outer = around2(t.node.parent);
+      if (outer) return { index, message: "node " + label6(t.node) + " is now inside " + outer.what + " too" + why + "move it out, or drop one of the two, and send the batch again" };
+      const inst = swapped2.get(index);
+      if (inst && !inDocument(inst)) return { index, message: "the instance made for " + label6(t.node) + " was deleted while the batch ran; no delete ran \u2014 send the batch again" };
+    }
+    if (deletes.size) for (const n of owns) {
+      if (!inDocument(n)) continue;
+      const holds2 = around2(n.parent);
+      if (holds2) return { index: holds2.index, message: "the new layer " + label6(n) + " is now inside " + holds2.what + why + "send the batch again" };
+    }
+    return null;
+  }
   function checkDeleteLimit(deletes) {
     const over = overLimit(deletes);
     if (over) throw new Error(over);
@@ -18053,6 +18078,7 @@
     const keep2 = { h: inst.layoutSizingHorizontal, v: inst.layoutSizingVertical };
     markCreated(inst);
     t.made = inst.id;
+    t.instance = inst;
     let flow;
     const applied = { id: inst.id, swapped: t.node.id, carried: t.plan.carried.length, lost: t.plan.lost.length };
     changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label8(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) {
@@ -21779,6 +21805,16 @@
       if (op) return fail(at3, op, e);
       throw e;
     }
+    const instances = /* @__PURE__ */ new Map();
+    for (const [i, t] of swaps.targets) if (t.instance) instances.set(i, t.instance);
+    const nested = nestedNow(structure.deletes, instances, changes.flatMap((c) => c.owns || []));
+    const nestedOp = nested ? list[nested.index] : void 0;
+    if (nested && nestedOp) return fail(nested.index, nestedOp, new Error(nested.message));
+    const still = new Map([...structure.deletes].filter(([, t]) => inDocument(t.node)));
+    const none = /* @__PURE__ */ new Map();
+    const taken = [...deleteConflicts(list, still, none, protos.targets), ...keyedDeleteConflicts(trees.targets, still, none), ...ruleConflicts(rules.targets, /* @__PURE__ */ new Map(), still, none)][0];
+    const takenOp = taken ? list[taken.index] : void 0;
+    if (taken && takenOp) return fail(taken.index, takenOp, new Error(taken.message + " (a layer was moved while the batch ran; no delete ran)"));
     for (const [i, t] of structure.deletes) {
       const op = list[i];
       if (!op) continue;

@@ -1116,7 +1116,9 @@ if one fails partway, everything the batch already did is put back — values re
 nodes returned to their parent and place — and listed as `restored`. Not all of it always comes back: once the
 designer turns "Allow edits" off the plugin changes nothing more, not even to undo its own work (so putting back can
 also stop partway), a value that cannot be restored is named in the error, and a library item imported for the batch
-stays. Deletes run last, once everything else has landed, because a deleted node cannot be brought back. `applied`
+stays. Deletes run last, once everything else has landed, because a deleted node cannot be brought back. They are all
+checked again before the first one runs: a layer to be deleted that someone moved inside another one meanwhile refuses
+the batch, with nothing deleted (`replaceWithInstance` too). `applied`
 lists what stays — the changes not put back and the deletes already run — but not imported library items; a batch
 that fails while importing has an empty `applied`. The batch is one Cmd-Z step for the designer, except that Figma
 ends an undo step at each component property a write declares, edits or deletes (the call included): each press takes

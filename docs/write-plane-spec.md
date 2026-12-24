@@ -682,7 +682,12 @@ screens.
       holds) is checked up front when no earlier op could change it, else right before it runs. Two deletes where one
       takes the other's node are refused, in either order. Every delete, and the batch's limit, is checked once
       more after every other op has landed and before the first delete runs, so a delete never fails while the batch can
-      still be put back whole.
+      still be put back whole. Nesting is asked again there too (`nestedNow`, #306): a layer to be deleted that was moved
+      inside another one while the batch ran refuses the batch, in either order. Deleting the outer one first takes the
+      inner one, whose own delete then fails with a layer already gone; deleting the inner one first can empty a group,
+      which Figma then removes itself. `replaceWithInstance` is held to the same. So is what the batch would report as
+      done and lose: any layer the batch made, or one another of its ops names, matches or updates, moved into one about to
+      be deleted or replaced, and a new instance deleted meanwhile.
     - **Review (decision 18).** A batch whose deletes take a layer this session did not create always waits, whatever
       "Review each change first" says, as a source edit does: "it deletes 4 existing layers (only Undo in Figma brings
       them back)". The decision is made from the resolved deletes themselves, not from what the card could read. Its

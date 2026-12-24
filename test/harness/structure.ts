@@ -248,6 +248,112 @@ export const cases: Case[] = [{
       && (await w.figma.getNodeByIdAsync(m.m ?? "?")) !== null && parentOf(n.keep)?.id === m.m);
   },
 }, {
+  name: "two deletes, one layer moved inside the other while the batch ran: refused before either runs (#306)",
+  async run() {
+    const into = (p: FakeNode, c: FakeNode): void => { (p.appendChild as (c: FakeNode) => void)(c); };
+    type Made = { a: FakeNode; b: FakeNode; inner: FakeNode; other: FakeNode };
+    // A batch of a patch (its text style is an await) then two deletes, sent while `edit` moves layers at that await.
+    const run = async (order: "a first" | "b first", edit: (m: Made) => void, whose: "session" | "designer" = "session") => {
+      const w = await designerWorld();
+      const r0 = await write(w, [{ op: "createTree", tree: { name: "Other", handle: "o", children: [{ text: "Hello", handle: "t" }] } },
+        { op: "createTree", tree: { name: "A", handle: "a", children: [{ name: "Inner", handle: "i", box: { w: 40, h: 40 } }] } }, { op: "createTree", tree: { name: "B", handle: "b" } }]);
+      const h: Record<string, string> = { ...r0.applied[0]?.handles, ...r0.applied[1]?.handles, ...r0.applied[2]?.handles };
+      const of = (k: string): FakeNode => { const x = w.made.find((y) => y.id === h[k]); if (!x) throw new Error("no " + k); return x; };
+      const m: Made = whose === "session" ? { a: of("a"), b: of("b"), inner: of("i"), other: of("o") } : { a: w.n.old, b: w.n.keep, inner: w.n.body, other: of("o") };
+      const [aId, bId] = [String(m.a.id), String(m.b.id)];
+      const count = cards(w).length;
+      let on = false;
+      w.hooks.onStyle = async () => { if (!on) { on = true; edit(m); } };
+      const r = await write(w, [{ op: "patch", nodeId: h.t ?? "?", set: { styles: { text: "Body" } } }, ...(order === "a first" ? [aId, bId] : [bId, aId]).map((nodeId): WriteOp => ({ op: "delete", nodeId }))]);
+      w.hooks.onStyle = undefined;
+      if (!on) throw new Error("the edit never ran");
+      const alive = async (id: string): Promise<boolean> => (await w.figma.getNodeByIdAsync(id)) !== null;
+      return { r, a: await alive(aId), b: await alive(bId), cards: cards(w).length - count };
+    };
+    for (const [what, order, edit, whose] of [
+      ["B into A, A deleted first", "a first", (m) => into(m.a, m.b), "session"],
+      ["B deep inside A, A deleted first", "a first", (m) => into(m.inner, m.b), "session"],
+      ["B into A, B deleted first", "b first", (m) => into(m.a, m.b), "session"],
+      ["the designer's own two, after Apply", "a first", (m) => into(m.a, m.b), "designer"],
+    ] as Array<[string, "a first" | "b first", (m: Made) => void, "session" | "designer"]>) {
+      const x = await run(order, edit, whose);
+      const err = x.r.error ?? "";
+      ok(`[NESTED-RACE] ${what}: both stay, the patch is put back (${err.split("\n")[0]})`,
+        x.r.ok === false && x.a && x.b && x.r.applied.length === 0 && (x.r.restored ?? []).length === 1 && /is now inside '(A|Old screen)' .*, which ops\[\d\] deletes too .*no delete ran/.test(err) && !/cannot be brought back/.test(err));
+      ok(`[NESTED-RACE] …${what}: it fails at the layer that was moved, and one card at most went up`,
+        x.r.failedAt === (order === "a first" ? 2 : 1) && x.cards === (whose === "designer" ? 1 : 0));
+    }
+    for (const [what, edit] of [
+      ["nothing moved", () => {}],
+      ["B moved into a frame that stays", (m) => into(m.other, m.b)],
+      ["both moved into a frame that stays", (m) => { into(m.other, m.a); into(m.other, m.b); }],
+      ["a layer inside A moved into B", (m) => into(m.b, m.inner)],
+    ] as Array<[string, (m: Made) => void]>) {
+      const x = await run("a first", edit);
+      ok(`[NESTED-RACE] ${what}: the batch lands and both are gone (${x.r.error ?? "ok"})`, x.r.ok === true && !x.a && !x.b && x.r.applied.filter((y) => y.deleted).length === 2);
+    }
+  },
+}, {
+  name: "a keyed result moved into a frame the batch deletes while it ran: refused, never lost and reported as updated (#306)",
+  async run() {
+    const K = (text: string): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children: [{ text, name: "T" }] } });
+    for (const nested of [true, false]) {
+      const w = await designerWorld();
+      const seed = await write(w, [K("Old"), { op: "createTree", tree: { name: "Else", children: [{ text: "x", handle: "t" }] } }, { op: "createTree", tree: { name: "Bin", handle: "b" } }, { op: "createTree", tree: { name: "Stays" } }]);
+      const of = (name: string): FakeNode => { const n = w.alive().find((x) => x.name === name); if (!n) throw new Error("no " + name); return n; };
+      const k = of("K"), kId = String(k.id), bin = String(of("Bin").id);
+      let on = false;
+      w.hooks.onStyle = async () => { if (!on) { on = true; (of(nested ? "Bin" : "Stays").appendChild as (c: FakeNode) => void)(k); } };
+      const r = await write(w, [K("New"), { op: "patch", nodeId: seed.applied[1]?.handles?.t ?? "?", set: { styles: { text: "Body" } } }, { op: "delete", nodeId: bin }]);
+      w.hooks.onStyle = undefined;
+      const kept = (await w.figma.getNodeByIdAsync(kId)) !== null, binKept = (await w.figma.getNodeByIdAsync(bin)) !== null;
+      const text = kept ? kids(k)[0]?.characters : "gone";
+      if (nested) ok(`[KEYED-RACE] into the frame to delete: refused, the result is there with its old text (${r.error ?? "ok"})`, on && r.ok === false && r.failedAt === 2 && kept && binKept && text === "Old" && /part of the result the keyed re-send in ops\[0\] updates .*moved while the batch ran; no delete ran/.test(r.error ?? ""));
+      else ok(`[KEYED-RACE] into a frame that stays: the batch lands (${r.error ?? "ok"})`, on && r.ok === true && kept && !binKept && text === "New");
+    }
+  },
+}, {
+  name: "a layer the batch made, moved into a frame it deletes while it ran: refused, never lost and reported as made (#306)",
+  async run() {
+    const child = { name: "New", handle: "n", box: { w: 10, h: 10 } };
+    for (const [what, op] of [
+      ["a child a re-send adds", { op: "createTree", tree: { key: "k", name: "K", children: [{ text: "Old", name: "T" }, child] } }],
+      ["a child of a new tree", { op: "createTree", tree: { name: "Fresh", children: [child] } }],
+      ["a new frame", { op: "createFrame", name: "New" }],
+    ] as Array<[string, WriteOp]>) for (const into of ["Bin", "Stays"]) {
+      const w = await designerWorld();
+      const seed = await write(w, [{ op: "createTree", tree: { key: "k", name: "K", children: [{ text: "Old", name: "T" }] } }, { op: "createTree", tree: { name: "Else", children: [{ text: "x", handle: "t" }] } }, { op: "createTree", tree: { name: "Bin" } }, { op: "createTree", tree: { name: "Stays" } }]);
+      const of = (name: string): FakeNode | undefined => w.alive().find((x) => x.name === name);
+      const bin = String(of("Bin")?.id);
+      let on = false;
+      w.hooks.onStyle = async () => { const f = of(into), n = of("New"); if (!on && f && n) { on = true; (f.appendChild as (c: FakeNode) => void)(n); } };
+      const r = await write(w, [op, { op: "patch", nodeId: seed.applied[1]?.handles?.t ?? "?", set: { styles: { text: "Body" } } }, { op: "delete", nodeId: bin }]);
+      w.hooks.onStyle = undefined;
+      if (into === "Bin") ok(`[MADE-RACE] ${what}, into the frame to delete: refused, the frame stays and the new layer is taken back (${r.error ?? "ok"})`, on && r.ok === false && !!of("Bin") && !of("New") && r.applied.length === 0 && /the new layer 'New' .* is now inside 'Bin' .*, which ops\[2\] deletes .*no delete ran/.test(r.error ?? ""));
+      else ok(`[MADE-RACE] ${what}, into a frame that stays: the batch lands (${r.error ?? "ok"})`, on && r.ok === true && !of("Bin") && !!of("New"));
+    }
+  },
+}, {
+  name: "a layer another op changed, moved into a frame the batch deletes while it ran: refused, never lost and reported as changed (#306)",
+  async run() {
+    for (const [what, op] of [
+      ["a patched layer", (id) => ({ op: "patch", nodeId: id, set: { opacity: 0.5 } })],
+      ["a renamed match of a rule", () => ({ op: "patchWhere", where: { name: "Mine" }, scope: "file", set: { opacity: 0.5 } })],
+      ["a layer a prototype link goes to", (id, from) => ({ op: "setReactions", nodeId: from, reactions: [{ trigger: "on_click", actions: [{ type: "node", navigation: "navigate", destinationId: id }] }] })],
+    ] as Array<[string, (id: string, from: string) => WriteOp]>) for (const into of ["Bin", "Stays"]) {
+      const w = await designerWorld();
+      const seed = await write(w, [{ op: "createTree", tree: { name: "Mine" } }, { op: "createTree", tree: { name: "Else", children: [{ text: "x", handle: "t" }] } }, { op: "createTree", tree: { name: "Bin" } }, { op: "createTree", tree: { name: "Stays" } }]);
+      const of = (name: string): FakeNode | undefined => w.alive().find((x) => x.name === name);
+      const mine = of("Mine"), bin = String(of("Bin")?.id);
+      let on = false;
+      w.hooks.onStyle = async () => { const f = of(into); if (!on && f && mine) { on = true; (f.appendChild as (c: FakeNode) => void)(mine); } };
+      const r = await write(w, [op(String(mine?.id), String(of("Else")?.id)), { op: "patch", nodeId: seed.applied[1]?.handles?.t ?? "?", set: { styles: { text: "Body" } } }, { op: "delete", nodeId: bin }]);
+      w.hooks.onStyle = undefined;
+      if (into === "Bin") ok(`[NAMED-RACE] ${what}, into the frame to delete: refused, both stay, put back (${r.error ?? "ok"})`, on && r.ok === false && !!of("Bin") && !!of("Mine") && (mine?.opacity ?? 1) === 1 && r.applied.length === 0 && /moved while the batch ran; no delete ran/.test(r.error ?? ""));
+      else ok(`[NAMED-RACE] ${what}, into a frame that stays: the batch lands (${r.error ?? "ok"})`, on && r.ok === true && !of("Bin") && !!of("Mine"));
+    }
+  },
+}, {
   name: "a batch's deletes take at most 500 existing layers",
   async run() {
     const w = await designerWorld();
