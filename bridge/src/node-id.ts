@@ -54,6 +54,14 @@ export function parseNodeId(input: unknown): string | undefined {
   return normalizeNodeId(s); // bare id
 }
 
+/** The key of the Figma file a link points at — a branch link's own key first, then its main file's, since either may be
+ *  what the open file reports — or [] when `input` is not a link to a file (a bare id, a community page). */
+export function linkFileKeys(input: unknown): string[] {
+  const m = String(input === null || input === undefined ? "" : input)
+    .match(/figma\.com\/(?:file|design|proto|board|slides|deck|make|buzz|site)\/([A-Za-z0-9]+)(?:\/branch\/([A-Za-z0-9]+))?/i);
+  return m ? [m[2], m[1]].filter((k): k is string => !!k) : [];
+}
+
 // The LENIENT twin of parseNodeId, and the form every consumer actually wants: normalize when the
 // token is recognisable, otherwise pass the raw token through untouched so the plugin — not this
 // parser — gets to be the authority on what resolves. Every front-end (plugin collector, CLI, MCP)

@@ -43,6 +43,28 @@ list of merged PRs.
 
 ### Fixed
 
+- A mistyped `dtwin` command no longer starts a full pull into a folder of that name. `dtwin lst`, `dtwin lsit` and
+  `dtwin LIST` suggest the command. A pasted Figma link or a bare node id points at `dtwin pull --node`. Extra words are
+  refused instead of ignored. `dtwin my-dir` still pulls into `./my-dir`, and `./name` or an existing folder is always
+  taken as one.
+- A pasted link is read from the file it points at. The same id in another connected file was read instead when that
+  file was the one connected or named. Now the linked file is picked, or the command is refused with both files named
+  (`--node`, `--children`, `--screenshot`, and the MCP tools that take a link).
+- `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
+  and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
+- `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as
+  broken and replaced with this machine's paths.
+- `FIGMA_EXPORT_DIR` now moves CLI pulls and screenshots too, and `dtwin doctor` reads the export there. **If you have it
+  set, your next pull lands in that folder.**
+- An older `dtwin` no longer replaces the Figma plugin a newer one installed. `dtwin plugin status` and `dtwin doctor`
+  say the copy is newer.
+- `dtwin outline` reads the files a `--page` or `--all-pages` pull writes, not only `--node` ones. The outline's first
+  line shows the layer's real name instead of the file-name form.
+- `dtwin doctor` explains every exit code 1: with no token the plugin check is a ✗, and when it could not run because the
+  port is held, the last line says so.
+- `dtwin init --dry-run` with no token says it would create one, not that it could not be saved.
+- `--scale` (MCP: `scale`) takes at most 4. `Infinity` and `100` were accepted.
+- A screenshot that fails says why. For a page id it says to pass a frame's id. Update the Figma plugin.
 - `dtwin changes` (MCP: `figma_get_changes`) no longer lists a library's styles as created. Figma announces every one as
   it loads, which on a large file filled the feed with hundreds of entries seconds after the plugin started and could
   push real edits out of it. The file's own styles are listed as before. Update the Figma plugin.

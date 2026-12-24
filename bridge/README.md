@@ -263,9 +263,12 @@ A command is only recognised as the **first** argument, so `dtwin my-dir` still 
 `./my-dir`". For an output directory spelled like a command, write `dtwin pull list` or `dtwin ./list`.
 A first word that is not a verb but is an obvious guess at one (`dtwin export`, `dtwin ls`, `dtwin check`) is
 refused with the real verb instead of being taken as an output folder; `dtwin pull export` still exports into
-`./export`.
-With no outDir the export lands in `design/export` — the only place doctor, cross-check, audit and
-build-screen read. Never pull into bare `design`: that writes a second, parallel export tree beside
+`./export`. The same goes for one slip in a verb (`dtwin lst`, `dtwin lsit`, `dtwin LIST`). A pasted Figma link or a
+node id is not a folder either: the refusal names `dtwin pull --node '<link>'`, and `./12-34` is a folder of that name.
+One folder per command: a second word, or any word after a command that writes no files (`dtwin whoami x`), is refused.
+With no outDir the export lands in `design/export` — the only place cross-check, audit and
+build-screen read — or in `FIGMA_EXPORT_DIR` when that is set, which moves it for pulls, `doctor` and the MCP tools
+alike. Never pull into bare `design`: that writes a second, parallel export tree beside
 `design/export/` (dtwin warns when it sees one).
 
 ## The Figma plugin: `dtwin plugin`
@@ -306,7 +309,9 @@ MCP server) first brings it up to its own package's files, so after `bun add -g 
 reopen the plugin — with Plugins → Development → **Hot reload plugin** on. With it on, reopening runs the replaced
 `code.js` / `ui.html` and picks up a changed manifest's permissions too (seen in Figma desktop 126); with it off, Figma
 kept running the code it had already loaded. An update whose manifest changed says so, with re-importing as the
-fallback if a new permission still does not work. Nothing is created that you did not
+fallback if a new permission still does not work. A copy that a **newer** dtwin installed is left as it is, and dtwin
+says so: two versions can share the folder (a global one and a project's own). To go back to the older plugin on purpose,
+run `dtwin plugin uninstall`, then `dtwin plugin install`. Nothing is created that you did not
 install, the network is never touched, and a `dtwin` running from a **repo checkout** never refreshes the copy —
 developers import `figma-plugin/manifest.json` from the checkout itself (`dtwin plugin path` prints that one there).
 `dtwin doctor` reports the copy as its "Plugin files" check.
@@ -354,7 +359,7 @@ Every failure looks the same from outside — a pull that waits, then times out.
 causes apart, marks each check ✓ / ! / ✗, and gives the one next step:
 
 ```
-dtwin doctor            # exit code 1 only if a check is ✗ (a note, !, is not a failure)
+dtwin doctor            # exit code 1 if a check is ✗, or if the plugin check could not run; a note (!) is not a failure
 dtwin doctor --wait 30  # wait longer for the plugin to connect (default 10s; it retries every second)
 dtwin doctor --json     # { ok, checks: [{ id, title, status, detail, next, skipped }] }
 ```
@@ -384,7 +389,8 @@ open file is seen), then each file's `hello` (so it is named).
    cannot start — its command or `figma-mcp.ts` missing, Node-shaped (`node`, a `bridge/dist` script), bun
    without `--no-install --no-env-file`, a script in a `bunx` cache, or the package run by name
    (`bunx @design-twin/dtwin mcp`) — is a ✗ naming `dtwin init --mcp`,
-   which repairs it. `DT_TEST_EPHEMERAL_PORT` (a test-only seam) set in the environment is a note too.
+   which repairs it. `${VAR}` and `${VAR:-default}` in the entry are expanded the way Claude Code does it; a variable not
+   set in this shell is a note, and `init --mcp` leaves such an entry as it is. `DT_TEST_EPHEMERAL_PORT` (a test-only seam) set in the environment is a note too.
 
    The "which Figma files" line exists because one stamp describes exactly one file, and on a project
    whose screens came from a different Figma file than its design system it would name the wrong one.
@@ -609,6 +615,11 @@ Worth knowing:
   every node id that resolved to it; two different icons whose leaf names collide are separated by a
   short content hash, never by overwriting.
 
+A link also says which **file** its id is in. With several files connected, the linked one is read without `--client`;
+when only another file is connected, or `--client` names another one, the command is refused, because the same id there
+is a different layer. This holds for `--children` and `--screenshot`, and for the MCP tools that take a link. A bare id
+is read from the connected file, as is a link when that file does not report its key.
+
 MCP twin: `figma_export_url` (also accepts a bare node id, not just a URL).
 
 ### `--screenshot <id>` — an on-demand PNG of one node
@@ -618,7 +629,7 @@ dtwin --screenshot 123:456                # writes design/export/assets/123_456_
                                           # path a later --node pull of that frame writes its own
                                           # reference to, so there is never a second copy
 dtwin --screenshot 123:456 --scale 0.25   # override the default (auto, capped at 2048px on the longest side);
-                                          # writes assets/123_456_shot@0.25x.png, never the reference's name
+                                          # at most 4; writes assets/123_456_shot@0.25x.png, never the reference's name
 ```
 
 Every export already carries **one** whole-frame reference PNG per exported root (`reference` in the
@@ -1779,7 +1790,7 @@ The JSON stays the source of truth. A field a level leaves out is counted in a `
 truncation counts and warnings are in the header at every level. `format: "json"` returns the raw node JSON inline
 when it fits. A screen too big for that is still written to disk on its own, and its outline then comes as a second
 text block beside the JSON index. With `writeToDisk: false` nothing is written and you get the outline alone. `dtwin
-outline <screen.json> [--budget N]` prints the same view for a file already on disk.
+outline <screen.json> [--budget N]` prints the same view for a file already on disk, from a `--node` pull or a `--page` / `--all-pages` one.
 
 ### `writeToDisk` — the export path that doesn't go through the context window
 Every export tool takes `writeToDisk: true` (plus an optional `outDir`). It writes the export through

@@ -51,6 +51,36 @@ console.log("pluginSource — a checkout's figma-plugin/ first, else the package
     PLUGIN_FILES.some((f) => f === manifest.main) && PLUGIN_FILES.some((f) => f === manifest.ui) && PLUGIN_FILES.includes("manifest.json"));
 }
 
+console.log("installPlugin — an older dtwin never puts its plugin over a newer one's:");
+{
+  const newer = fakeSource(), older = fakeSource();
+  fs.writeFileSync(path.join(newer.dir, "code.js"), "// code v99\n");
+  const home = path.join(mk(), "figma-plugin");
+  installPlugin(newer, home);
+  const recFile = path.join(home, "install.json");
+  const recorded = (version: string): void => { fs.writeFileSync(recFile, JSON.stringify({ ...(JSON.parse(read(recFile)) as object), version })); };
+  recorded("99.0.0");
+  const kept = installPlugin(older, home);
+  t("kept: nothing written, the newer version reported, and how to go back on purpose", () => kept.status === "kept" && kept.version === "99.0.0" && kept.written.length === 0
+    && read(path.join(home, "code.js")) === "// code v99\n" && /"99\.0\.0"/.test(read(recFile)) && nextSteps(kept).join().includes("dtwin plugin uninstall"));
+  const state = describeState(pluginState(older, home));
+  t("status and doctor call it newer, and do not suggest `dtwin plugin update`", () => !state.ok && /newer than this dtwin/.test(state.detail) && !(state.next ?? "").includes("dtwin plugin update"));
+  const said: string[] = [];
+  resetRefreshForTests();
+  refreshInstalledPlugin((m) => said.push(m), older, home);
+  resetRefreshForTests();
+  t("the refresh a bridge start makes keeps it too, and says so", () => read(path.join(home, "code.js")) === "// code v99\n" && /newer than this dtwin/.test(said.join()));
+  fs.writeFileSync(path.join(home, "code.js"), "// half a fi");
+  t("a damaged newer copy is replaced", () => installPlugin(older, home).status === "updated" && read(path.join(home, "code.js")) === "// code v1\n");
+  installPlugin(newer, home);
+  recorded("0.0.1");
+  t("an older copy is still updated", () => installPlugin(older, home).status === "updated");
+  installPlugin(newer, home);
+  recorded("99.0.0");
+  uninstallPlugin(home);
+  t("uninstall, then install, goes back on purpose", () => installPlugin(older, home).status === "installed" && read(path.join(home, "code.js")) === "// code v1\n");
+}
+
 console.log("installPlugin — idempotent, only what differs, the manifest last:");
 {
   const src = fakeSource();

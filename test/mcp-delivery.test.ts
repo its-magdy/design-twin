@@ -130,7 +130,7 @@ const kids = () => Array.from({ length: size }, (_, i) => ({ id: "9:" + i, name:
 const designSystem = (): DesignSystemDoc => ({ file: "Delivery File", exportedAt: new Date().toISOString(), collections: [], components: [],
   styles: { paint: [], text: [], effect: [], grid: [] }, hygiene: [],
   variables: Array.from({ length: size }, (_, i) => variable({ name: label + "/var" + i, type: "COLOR", values: {} })) });
-const screen = () => screenReply({ screenName: "Sample", screen: { exportedAt: new Date().toISOString(), nodes: [{ id: "1:2", type: "FRAME", name: "Sample", children: kids() }] }, page: "Home", pageId: "0:1", nodeId: "1:2" });
+const screen = () => screenReply({ screenName: "Sample", screen: { screen: "Sample / one", exportedAt: new Date().toISOString(), nodes: [{ id: "1:2", type: "FRAME", name: "Sample", children: kids() }] }, page: "Home", pageId: "0:1", nodeId: "1:2" });
 const full = () => ({ designSystem: designSystem(), layersDoc: { exportedAt: new Date().toISOString(), manifest: manifest(), index: [{ page: "Home", pageId: "0:1", name: "Panel", id: "5:1", type: "FRAME", nodes: 1, bytes: 1 }],
   layers: [{ page: "Home", pageId: "0:1", name: "Panel", id: "5:1", tree: node({ id: "5:1", name: "Panel", type: "FRAME", children: kids() }) }] }, assets: [] });
 const shot = (): ScreenshotReply => ({ id: "1:2", name: "Sample", type: "FRAME", reference: "assets/1_2_ref.png", w: 4, h: 3, scale: 1, manifest: manifest(),
@@ -345,6 +345,21 @@ console.log("\nthe export tools, end to end — screenshots:");
     keysOf(wrote.json) === "w,h,scale,outDir,reference,png,wrote,durationMs,note" && noteOf(wrote) === BASE && wrote.lastWrite?.file === path.join(exp, "assets", "1_2_ref.png"));
   const half = await call("figma_screenshot", { nodeId: "1:2", writeToDisk: true, scale: 0.5 });
   check("…a scale gets its own file", half.lastWrite?.file === path.join(exp, "assets", "1_2_shot@0.5x.png") && fs.existsSync(path.join(exp, "assets", "1_2_shot@0.5x.png")));
+  const huge = await call("figma_screenshot", { nodeId: "1:2", writeToDisk: true, scale: 100 });
+  check("…a scale past 4 is refused before the read", huge.isError && !huge.asked);
+}
+
+console.log("\nthe tools that take a link — the file it points at, end to end:");
+{
+  size = 3;
+  const to = (key: string) => `https://www.figma.com/design/${key}/App?node-id=1-2`;
+  const outline = await call("figma_export_url", { url: to("DKEY") });
+  check("a link to the connected file is read; the outline names the layer as the designer did", !outline.isError && outline.asked && outline.text.includes('screen="Sample / one"'));
+  for (const [tool, args] of [["figma_export_url", { url: to("OTHER1") }], ["figma_screenshot", { nodeId: to("OTHER1") }], ["figma_list_children", { nodeId: to("OTHER1") }]] as const) {
+    const wrong = await call(tool, { ...args, client: "Delivery" });
+    check(`${tool}: a link to another file is refused before the read, naming both files`, wrong.isError && !wrong.asked && wrong.text.includes("OTHER1") && wrong.text.includes("DKEY"));
+  }
+  check("a bare id is read from the connected file", !(await call("figma_export_url", { url: "1:2", client: "Delivery" })).isError);
 }
 
 console.log("\nthe export tools, end to end — outDir:");

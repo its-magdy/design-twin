@@ -51,12 +51,13 @@ import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 // cannot restate (or omit) a tier the CLI has.
 // What an export tool SENDS — command, arguments, budget — is the read plan's (read-plan.ts), the same one
 // the CLI sends; each tool's declared read options come from the scopes in the same registry rows.
-import { planRead, readOptsFor } from "./read-plan.ts";
+import { MAX_SCREENSHOT_SCALE, planRead, readOptsFor } from "./read-plan.ts";
 import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScopeKind } from "./read-plan.ts";
 import { ifDefined } from "./json-util.ts";
 import { changesView, fitChangesView } from "./change-feed.ts";
 import type { ReadOptNameFor } from "./read-opts.ts";
 import { parseNodeId, toNodeId } from "./node-id.ts";
+import { routeForLink } from "./link-route.ts";
 import { HEX_COLOR_RE, HEX_COLOR_HINT } from "./hex-color.ts";
 
 // WHO holds the bridge. Port 8787 has one owner at a time, and this server does not insist on being it: with
@@ -226,8 +227,8 @@ type WriteArgs = z.output<z.ZodObject<typeof writeShape>>;
 // One export, run (read-run.ts): the read plan sent to the file the call names, its ticks relayed as progress
 // notifications, cancelled with the call, timed, and stamped with WHICH connected file answered — the same
 // `sourceFile` the CLI writes (figma-pull.ts), on written and inline results alike.
-function pull<C extends ReadCmd>(extra: ToolExtra | undefined, plan: PlanOf<C>, client: string | undefined, progress = true): Promise<ReadRun<C>> {
-  const run = (onTick: OnTick | undefined): Promise<ReadRun<C>> => runRead(route, plan, { target: client, onProgress: onTick, signal: callSignal(extra) });
+function pull<C extends ReadCmd>(extra: ToolExtra | undefined, plan: PlanOf<C>, client: string | undefined, { progress = true, link }: { progress?: boolean; link?: string } = {}): Promise<ReadRun<C>> {
+  const run = (onTick: OnTick | undefined): Promise<ReadRun<C>> => runRead(routeForLink(route, link), plan, { target: client, onProgress: onTick, signal: callSignal(extra) });
   return progress ? withProgress(extra, run) : run(undefined);
 }
 
@@ -282,7 +283,7 @@ async function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | 
   const r: Stamped<ExportReply> = run.reply;
   if (a.format === "json" || a.writeToDisk === true || !("screen" in r)) return exportResult(tool, a, run);
   const limit = inlineLimitChars();
-  const source: OutlineSource = { screen: r.screen, screenName: r.screenName, sourceFile: r.sourceFile, variableCount: r.variables?.variables?.length, assetCount: r.assets?.length };
+  const source: OutlineSource = { screen: r.screen, screenName: r.screen.screen || r.screenName, sourceFile: r.sourceFile, variableCount: r.variables?.variables?.length, assetCount: r.assets?.length };
   const durationMs = run.durationMs().total;
   const onward = `format:"json" returns the raw node JSON inline when it fits; writeToDisk:true writes the full JSON export, the source of truth, with its assets.`;
   const more = (level: OutlineLevel) => (level === "sections" ? `call ${tool === "figma_export_url" ? "this tool" : "figma_export_url"} with a section's id for its outline; ` : "") + onward;
@@ -629,7 +630,7 @@ registerTool(
   guarded(async (a, extra) => {
     const nodeId = toNodeId(a.nodeId);
     if (!nodeId) return errorResult("Provide a node id (e.g. 123:456) or a Figma URL containing ?node-id=... — see figma_list_pages.");
-    return textResult(await ask("listChildren", { nodeId }, { timeoutMs: TIMEOUTS.list, target: a && a.client, signal: callSignal(extra) }));
+    return textResult((await routeForLink(route, a.nodeId).request("listChildren", { nodeId }, { timeoutMs: TIMEOUTS.list, target: a && a.client, signal: callSignal(extra) })).reply);
   })
 );
 
@@ -733,7 +734,7 @@ registerTool(
     const nodeId = parseNodeId(a.url);
     if (!nodeId) return errorResult("Couldn't find a node id in: " + a.url + " — paste a link that contains ?node-id=..., or the node id directly (e.g. 123:456).");
     preflightOut(a);
-    return screenAnswer("figma_export_url", a, await pull(extra, planned(planRead({ kind: "node", nodeId }, a)), a && a.client));
+    return screenAnswer("figma_export_url", a, await pull(extra, planned(planRead({ kind: "node", nodeId }, a)), a && a.client, { link: a.url }));
   })
 );
 
@@ -751,7 +752,7 @@ registerTool(
     inputSchema: {
       ...clientShape,
       nodeId: z.string().describe("A node id like '123:456' / '123-456', or a figma.com design URL containing ?node-id=..."),
-      scale: z.number().positive().optional().describe("Override the default render scale (auto, capped at 2048px on the longest side)."),
+      scale: z.number().positive().max(MAX_SCREENSHOT_SCALE).optional().describe("Override the default render scale (auto, capped at 2048px on the longest side). At most 4."),
       ...readOptsShapeFor("screenshot"), // none: a screenshot renders a PNG and walks nothing
       ...writeShape,
     },
@@ -761,7 +762,7 @@ registerTool(
     const nodeId = toNodeId(a.nodeId);
     if (!nodeId) return errorResult("Provide a node id (e.g. 123:456) or a Figma URL containing ?node-id=... — see figma_list_pages.");
     preflightOut(a);
-    return exportResult("figma_screenshot", a, await pull(extra, planned(planRead({ kind: "screenshot", nodeId, scale: a.scale })), a && a.client, false), { scale: a.scale });
+    return exportResult("figma_screenshot", a, await pull(extra, planned(planRead({ kind: "screenshot", nodeId, scale: a.scale })), a && a.client, { progress: false, link: a.nodeId }), { scale: a.scale });
   })
 );
 

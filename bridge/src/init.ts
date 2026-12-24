@@ -32,7 +32,7 @@ import * as LAYOUT from "./project-layout.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
 import { exitCli } from "./stdio.ts";
 import { errMsg } from "./errmsg.ts";
-import { hiddenHint, importStep, installPlugin, nextSteps, pluginHome } from "./plugin-install.ts";
+import { hiddenHint, importStep, installPlugin, nextSteps, pluginHome, statusWords } from "./plugin-install.ts";
 import { bunxCacheOf, installOf, stableBunPath, stableKegPath } from "./install-layout.ts";
 import { pasteToken, runPlugin, sentence } from "./hints.ts";
 
@@ -77,8 +77,8 @@ export interface PlanOptions {
   refuseMcp?: string;
   /** How entries already in .mcp.json are looked at (mcpEntryProblems). */
   probe?: EntryProbe;
-  /** The resolved bridge token (token-store resolve()) — only its source/path/created are read. */
-  token: Pick<ResolvedToken, "source" | "path" | "created">;
+  /** The resolved bridge token (token-store resolve()) — only these fields are read. */
+  token: Pick<ResolvedToken, "source" | "path" | "created" | "persistError">;
 }
 
 // The profiles build-screen ships. Named in target.json when detection finds nothing, so the user can
@@ -94,12 +94,38 @@ const MCP_KEY = "designtwin";
 // wrote), or runs `@design-twin/dtwin mcp` (the npx/bunx form — ours, but one init repairs; `designtwin` is the package's
 // name before it moved under the npm org). One rule for init (don't double-register) and doctor (report it).
 const PACKAGE_NAMES: readonly string[] = ["@design-twin/dtwin", "designtwin"];
-const isOurMcpEntry = (e: unknown): boolean => {
+// `env` is what a ${VAR} in the entry is read from (expandMcpVars): `"${DTWIN_MCP}"` can name the script too.
+const isOurMcpEntry = (e: unknown, env: Env = process.env): boolean => {
   // Untyped JSON from the user's .mcp.json: only an object can carry `args` (JSON has no other shape that does).
   const args: unknown = e && typeof e === "object" ? (e as { args?: unknown }).args : undefined;
-  return !!e && Array.isArray(args) && (args.some((a) => FIGMA_MCP_SCRIPT.test(String(a))) || (args.some((a) => PACKAGE_NAMES.includes(String(a))) && args.includes("mcp")));
+  return !!e && Array.isArray(args) && (args.some((a) => FIGMA_MCP_SCRIPT.test(expandMcpVars(String(a), env).text)) || (args.some((a) => PACKAGE_NAMES.includes(String(a))) && args.includes("mcp")));
 };
 const FIGMA_MCP_SCRIPT = /(^|[\\/])figma-mcp\.(mjs|mts|ts|js)$/;
+
+type Env = Record<string, string | undefined>;
+
+/** `${VAR}` and `${VAR:-default}` in a .mcp.json value, expanded the way Claude Code does it when it starts the
+ *  server (code.claude.com/docs/en/mcp, "Environment variable expansion in .mcp.json"). `unset` names each variable
+ *  this shell has no value for and the entry gives no default: its text stays as written, so nothing may be concluded from it. */
+function expandMcpVars(s: string, env: Env): { text: string; unset: string[] } {
+  const unset: string[] = [];
+  const text = s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (whole: string, name: string, fallback: string | undefined) => {
+    const v = env[name] ?? fallback;
+    // A default that itself holds a variable is not something this reads.
+    if (v !== undefined && !v.includes("${")) return v;
+    unset.push(name);
+    return whole;
+  });
+  return { text, unset };
+}
+
+/** The variables an entry's command and arguments use that this shell cannot give a value for. Claude Code may be
+ *  started with them set, so init leaves such a path alone and doctor says it was not checked. */
+function mcpEntryUnset(e: unknown, env: Env = process.env): string[] {
+  if (!isRecord(e)) return [];
+  const parts = [e.command, ...(Array.isArray(e.args) ? (e.args as unknown[]) : [])].filter((x) => typeof x === "string");
+  return [...new Set(parts.flatMap((x) => expandMcpVars(x, env).unset))];
+}
 
 // The flags every user-facing bun invocation carries (the bin shebang's): no auto-install from the registry, and the
 // project's .env stays out of the server's environment.
@@ -113,6 +139,8 @@ const bunxRefusal = (cache: string): string =>
 export interface EntryProbe {
   exists?: (p: string) => boolean;
   which?: (cmd: string) => string | null;
+  /** What a ${VAR} in the entry expands from. */
+  env?: Env;
   /** Where a relative path in the entry resolves from (Claude Code starts the server in the project root). */
   cwd?: string;
 }
@@ -127,17 +155,24 @@ function kegProblem(what: string, p: string): string[] {
 /** What is wrong with an .mcp.json entry of OURS (isOurMcpEntry), one phrase each — empty when it will start: its command
  *  exists, it runs on Bun (not Node, not the old bridge/dist build), it names a server script (not a package bunx would
  *  fetch), that script exists outside a bunx cache, neither is spelt through a versioned Homebrew Cellar folder, and bun gets the two flags before that script. The ONE rule for init (repair it) and doctor (report it). */
-function mcpEntryProblems(e: unknown, { exists = fs.existsSync, which = (c) => Bun.which(c), cwd = process.cwd() }: EntryProbe = {}): string[] {
+function mcpEntryProblems(e: unknown, { exists = fs.existsSync, which = (c) => Bun.which(c), cwd = process.cwd(), env = process.env }: EntryProbe = {}): string[] {
   if (!isRecord(e) || typeof e.command !== "string" || e.command === "") return ["it has no `command`"];
-  const command = e.command;
-  const args = Array.isArray(e.args) ? e.args.map(String) : [];
+  const rawArgs = Array.isArray(e.args) ? e.args.map(String) : [];
+  // Judged as Claude Code will run it, named as the file spells it.
+  const cmd = expandMcpVars(e.command, env);
+  const command = cmd.text;
+  const args = rawArgs.map((a) => expandMcpVars(a, env).text);
+  const spelt = (raw: string, text: string): string => (raw === text ? raw : `${raw} (${text})`);
+  const shown = spelt(e.command, command);
   const out: string[] = [];
   const base = path.basename(command).toLowerCase().replace(/\.(exe|cmd|bat)$/, "");
   const nodeShaped = ["node", "nodejs", "npx", "npm"].includes(base);
-  if (nodeShaped) out.push(`it runs on Node (\`${command}\`) — Design Twin runs on Bun only`);
-  const found = /[\\/]/.test(command) ? exists(path.resolve(cwd, command)) : which(command) !== null;
-  if (!found) out.push(`its command \`${command}\` ${/[\\/]/.test(command) ? "does not exist" : "is not on PATH"}`);
-  else if (/[\\/]/.test(command)) out.push(...kegProblem("its command", path.resolve(cwd, command)));
+  if (nodeShaped) out.push(`it runs on Node (\`${shown}\`) — Design Twin runs on Bun only`);
+  if (!cmd.unset.length) {
+    const found = /[\\/]/.test(command) ? exists(path.resolve(cwd, command)) : which(command) !== null;
+    if (!found) out.push(`its command \`${shown}\` ${/[\\/]/.test(command) ? "does not exist" : "is not on PATH"}`);
+    else if (/[\\/]/.test(command)) out.push(...kegProblem("its command", path.resolve(cwd, command)));
+  }
   const i = args.findIndex((a) => FIGMA_MCP_SCRIPT.test(a));
   const script = args[i];
   // No server script: the package-runner form (`bunx @design-twin/dtwin mcp`, `bun x @design-twin/dtwin mcp`, an older `npx designtwin
@@ -145,24 +180,39 @@ function mcpEntryProblems(e: unknown, { exists = fs.existsSync, which = (c) => B
   // any lockfile) and, with or without --no-install, may run whatever copy sits in its own cache — the one Bun replaces or
   // deletes on its own. That is the ephemeral registration init refuses to write, so it is one to repair, not to keep.
   if (script === undefined) {
-    out.push(`it runs the server by package name (\`${[command, ...args].join(" ")}\`) — bunx fetches that from the registry, or a bunx cache Bun replaces or deletes on its own, at every start`);
+    out.push(`it runs the server by package name (\`${[e.command, ...rawArgs].join(" ")}\`) — bunx fetches that from the registry, or a bunx cache Bun replaces or deletes on its own, at every start`);
     return out;
   }
   const abs = path.resolve(cwd, script);
+  const shownScript = spelt(rawArgs[i] ?? script, script);
+  const scriptKnown = !expandMcpVars(rawArgs[i] ?? script, env).unset.length;
   // figma-mcp.js / .mjs (bridge/dist, or the older bridge/figma-mcp.mjs) is the Node-era build: the package ships .ts now
-  if (/\.m?js$/.test(script)) out.push(`it points at the old Node build (${script})`);
-  else if (!exists(abs)) out.push(`its server script ${script} does not exist`);
-  else out.push(...kegProblem("its server script", abs));
+  if (/\.m?js$/.test(script)) out.push(`it points at the old Node build (${shownScript})`);
+  else if (scriptKnown && !exists(abs)) out.push(`its server script ${shownScript} does not exist`);
+  else if (scriptKnown) out.push(...kegProblem("its server script", abs));
   const cache = bunxCacheOf(abs);
   if (cache) out.push(`its server script is in a bunx cache (${cache}) that Bun replaces or deletes on its own`);
   if (!nodeShaped) {
-    if (base !== "bun") out.push(`it does not run the server with bun (\`${command}\`)`);
+    if (base !== "bun" && !cmd.unset.length) out.push(`it does not run the server with bun (\`${shown}\`)`);
     else {
       const missing = BUN_FLAGS.filter((f) => { const at = args.indexOf(f); return at < 0 || at > i; });
       if (missing.length) out.push(`bun runs it without ${missing.join(" and ")} (a project's .env would reach the server, and a missing import would be fetched from the registry)`);
     }
   }
   return out;
+}
+
+/** "FOO is not set in this shell", for the entries whose paths could not be checked. */
+const unsetNote = (names: string[]): string => `${names.join(", ")} ${names.length === 1 ? "is" : "are"} not set in this shell, and Claude Code needs ${names.length === 1 ? "it" : "them"} to start the server`;
+
+/** What to write over a broken entry: this install's command and script, unless the entry spells its paths with
+ *  variables (a file shared by a team) and lacks only bun's flags — then its own spelling, with the flags added. */
+function repairedMcpEntry(old: Record<string, unknown>, mcpEntry: McpEntry, probe: EntryProbe): McpEntry {
+  if (typeof old.command !== "string" || !Array.isArray(old.args)) return mcpEntry;
+  const args = old.args.map(String);
+  const own: McpEntry = { command: old.command, args: [...BUN_FLAGS, ...args.filter((a) => !(BUN_FLAGS as readonly string[]).includes(a))] };
+  const usesVars = [own.command, ...own.args].some((x) => expandMcpVars(x, {}).text !== x || expandMcpVars(x, {}).unset.length > 0);
+  return usesVars && mcpEntryProblems(own, probe).length === 0 ? own : mcpEntry;
 }
 
 // Does package.json list vite in dependencies or devDependencies?
@@ -188,25 +238,50 @@ function usesTailwind(cwd: string): boolean {
   return !(typeof range === "string" && range.split("||").every(isV3));
 }
 
-// Same detection order build-screen's step 0 documents — first match wins, most specific first.
+// Web frameworks no bundled profile covers: both web profiles write React components. By the package each one's
+// projects list, with the name a person knows it by.
+const OTHER_FRAMEWORKS: Record<string, string> = {
+  vue: "Vue", nuxt: "Nuxt", "@angular/core": "Angular", svelte: "Svelte", "@sveltejs/kit": "SvelteKit", "solid-js": "Solid", preact: "Preact",
+  "@builder.io/qwik": "Qwik", "@qwik.dev/core": "Qwik", lit: "Lit", "ember-source": "Ember", astro: "Astro",
+};
+const REACT_PACKAGES = ["react", "react-dom", "next", "gatsby", "@remix-run/react"];
+
+/** The dependencies package.json lists, or null without a readable one. React also counts as a peer dependency: a component library names it there. */
+function projectDeps(cwd: string): Record<string, unknown> | null {
+  let raw: unknown;
+  try { raw = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8")) as unknown; } catch { return null; }
+  if (!isRecord(raw)) return null;
+  const peer = isRecord(raw.peerDependencies) ? raw.peerDependencies : {};
+  return { ...Object.fromEntries(REACT_PACKAGES.filter((p) => p in peer).map((p) => [p, peer[p]])), ...(isRecord(raw.dependencies) ? raw.dependencies : {}), ...(isRecord(raw.devDependencies) ? raw.devDependencies : {}) };
+}
+
+/** The framework a project uses that no bundled profile covers, as a person names it, or null. A project that also
+ *  lists React (Astro with React islands) is a React one, except beside Vue or Angular, where nobody can tell which it builds with. */
+function otherFramework(deps: Record<string, unknown>): string | null {
+  const hit = Object.keys(OTHER_FRAMEWORKS).find((p) => p in deps);
+  if (hit === undefined) return null;
+  const react = REACT_PACKAGES.some((p) => p in deps);
+  return react && !["vue", "nuxt", "@angular/core"].some((p) => p in deps) ? null : OTHER_FRAMEWORKS[hit] ?? null;
+}
+
+// Same detection order build-screen's step 0 documents — first match wins, most specific first. A guess is written
+// only when the project shows it: a wrong one is never asked about again (build-screen asks on profile:null).
 function detectProfile(cwd: string): { profile: string; because: string } | null {
   const has = (f: string) => fs.existsSync(path.join(cwd, f));
   const read = (f: string): string => { try { return fs.readFileSync(path.join(cwd, f), "utf8"); } catch { return ""; } };
   const ls: string[] = (() => { try { return fs.readdirSync(cwd); } catch { return []; } })();
-  type PackageJson = { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
-  let pkg: PackageJson | null = null;
-  try { pkg = JSON.parse(read("package.json")) as PackageJson; } catch { /* no/invalid package.json */ }
-  if (pkg) {
-    const deps: Record<string, string | undefined> = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-    if (deps["react-native"] || deps.expo) return { profile: "react-native", because: "react-native/expo in package.json" };
-    if (deps.tailwindcss || deps["@tailwindcss/vite"] || deps["@tailwindcss/postcss"]) return { profile: "web-tailwind", because: "tailwindcss in package.json" };
+  const deps = projectDeps(cwd);
+  if (deps) {
+    if ("react-native" in deps || "expo" in deps) return { profile: "react-native", because: "react-native/expo in package.json" };
+    if (("tailwindcss" in deps || "@tailwindcss/vite" in deps || "@tailwindcss/postcss" in deps) && otherFramework(deps) === null) return { profile: "web-tailwind", because: "tailwindcss in package.json" };
   }
   if (has("pubspec.yaml") && /^\s*flutter\s*:/m.test(read("pubspec.yaml"))) return { profile: "flutter", because: "flutter in pubspec.yaml" };
   if (has("Package.swift") || ls.some((f) => f.endsWith(".xcodeproj") || f.endsWith(".xcworkspace"))) return { profile: "swiftui", because: "an Xcode project / Package.swift" };
   for (const g of ["build.gradle.kts", "build.gradle", "app/build.gradle.kts", "app/build.gradle"]) {
     if (/compose/i.test(read(g))) return { profile: "android-compose", because: "Compose in " + g };
   }
-  if (pkg) return { profile: "web-css-modules", because: "a package.json with no Tailwind/React Native (the generic web profile)" };
+  const react = deps && otherFramework(deps) === null ? REACT_PACKAGES.find((p) => p in deps) : undefined;
+  if (react !== undefined) return { profile: "web-css-modules", because: `${react} in package.json, with no Tailwind` };
   return null;
 }
 
@@ -241,14 +316,18 @@ function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, token }: P
   if (fs.existsSync(targetFile)) actions.push({ kind: "skip", path: rel(targetFile), note: "exists — left as is" });
   else {
     const d = detectProfile(cwd);
+    const deps = d ? null : projectDeps(cwd);
+    const other = deps && otherFramework(deps);
+    // What was seen, so the person can tell "we do not cover this" from "we did not look".
+    const seen = other ? `${other} is in package.json, and no bundled profile covers it` : deps ? "package.json names no UI framework a bundled profile covers" : "no stack was detected in this directory";
     const doc = d
       ? { profile: d.profile, detectedFrom: d.because }
-      : { profile: null, note: "No stack was detected in this directory. build-screen asks on its first run and writes the answer here; audit-design reads it to pick touch-target minimums. Set it by hand if you already know: one of " + PROFILES.join(", ") + "." };
+      : { profile: null, note: sentence(seen) + " build-screen asks on its first run and writes the answer here; audit-design reads it to pick touch-target minimums. Set it by hand if you already know: one of " + PROFILES.join(", ") + "." };
     actions.push({
       kind: "write",
       path: rel(targetFile),
       content: JSON.stringify(doc, null, 2) + "\n",
-      note: d ? `stack detected: ${d.profile} (${d.because})` : "no stack detected here — written with profile:null so build-screen has somewhere to record the answer",
+      note: d ? `stack detected: ${d.profile} (${d.because})` : `${seen} — written with profile:null so build-screen asks and records the answer`,
     });
   }
 
@@ -290,20 +369,22 @@ function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, token }: P
       // given, and Claude Code loads only one server per name — sharing it would silently drop one.
       // Ours under ANY key (older inits wrote "figma"): a second entry would start a second server
       // and the two would fight over port 8787.
-      const mine = Object.keys(servers).find((k) => isOurMcpEntry(servers[k]));
+      const mine = Object.keys(servers).find((k) => isOurMcpEntry(servers[k], probe?.env));
       // Ours, but it cannot start: a bun or a figma-mcp.ts that has since moved (a deleted clone, a Homebrew upgrade, a
       // bunx cache Bun cleaned), a Node-era entry (`node …/bridge/dist/figma-mcp.js`), or one that starts only as long
       // as bunx can fetch the package (`bunx @design-twin/dtwin mcp`). Left as is, Claude Code would
       // show a failed server and no tools; the one write that fixes it is re-pointing THAT entry, under its own key, at
       // this install. Every other field the user put on it (env, …) is kept.
       const broken = mine === undefined ? [] : mcpEntryProblems(servers[mine], { cwd, ...probe });
+      const unset = mine === undefined ? [] : mcpEntryUnset(servers[mine], probe?.env);
       const old = mine === undefined ? undefined : servers[mine];
       if (mine !== undefined && broken.length && refuseMcp) actions.push({ kind: "skip", path: rel(file), note: `the "${mine}" entry needs repair (${broken.join("; ")}), but ${refuseMcp}` });
       else if (mine !== undefined && broken.length && mcpEntry && isRecord(old)) {
-        const next = { ...doc, mcpServers: { ...servers, [mine]: { ...old, command: mcpEntry.command, args: mcpEntry.args } } };
-        actions.push({ kind: "write", merge: true, path: rel(file), content: JSON.stringify(next, null, 2) + "\n", note: `REPAIRED the "${mine}" MCP server entry — ${broken.join("; ")}. It now runs ${[mcpEntry.command, ...mcpEntry.args].join(" ")} (restart Claude Code to pick it up)` });
+        const fixed = repairedMcpEntry(old, mcpEntry, { cwd, ...probe });
+        const next = { ...doc, mcpServers: { ...servers, [mine]: { ...old, command: fixed.command, args: fixed.args } } };
+        actions.push({ kind: "write", merge: true, path: rel(file), content: JSON.stringify(next, null, 2) + "\n", note: `REPAIRED the "${mine}" MCP server entry — ${broken.join("; ")}. It now runs ${[fixed.command, ...fixed.args].join(" ")} (restart Claude Code to pick it up)` });
       }
-      else if (mine) actions.push({ kind: "skip", path: rel(file), note: `Design Twin's MCP server is already registered as "${mine}" — left as is${broken.length ? ` (it needs repair: ${broken.join("; ")})` : ""}` });
+      else if (mine) actions.push({ kind: "skip", path: rel(file), note: `Design Twin's MCP server is already registered as "${mine}" — left as is${broken.length ? ` (it needs repair: ${broken.join("; ")})` : unset.length ? ` (its paths were not checked: ${unsetNote(unset)})` : ""}` });
       else if (servers[MCP_KEY]) actions.push({ kind: "skip", path: rel(file), note: `already has a "${MCP_KEY}" server that is not Design Twin's — left as is` });
       else if (refuseMcp) actions.push({ kind: "skip", path: rel(file), note: `not registered: ${refuseMcp}` });
       else {
@@ -315,7 +396,7 @@ function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, token }: P
     }
   }
 
-  actions.push({ kind: "token", note: token.created ? `bridge token created (${token.path})` : token.source === "env" ? "bridge token: using FIGMA_BRIDGE_TOKEN from the environment" : token.source === "ephemeral" ? "bridge token could NOT be saved (read-only config dir?) — it will change every run" : `bridge token already saved (${token.path})` });
+  actions.push({ kind: "token", note: token.created ? `bridge token created (${token.path})` : token.source === "env" ? "bridge token: using FIGMA_BRIDGE_TOKEN from the environment" : token.source === "ephemeral" && !token.persistError ? "would create a bridge token" : token.source === "ephemeral" ? "bridge token could NOT be saved (read-only config dir?) — it will change every run" : `bridge token already saved (${token.path})` });
   return actions;
 }
 
@@ -408,7 +489,7 @@ function main(argv: string[]): void {
     if (dry) { log(`would install the Figma plugin to ${pluginHome()} (dtwin plugin install)`); return path.join(pluginHome(), "manifest.json"); }
     try {
       const r = installPlugin(source);
-      log(`plugin  Figma plugin v${r.version ?? "?"} ${r.status === "current" ? "already up to date" : r.status} at ${r.home}`);
+      log(`plugin  Figma plugin v${r.version ?? "?"} ${statusWords(r)} at ${r.home}`);
       if (r.status !== "installed") for (const s of nextSteps(r)) log("        " + s);
       return r.manifest;
     } catch (e) {
@@ -443,4 +524,4 @@ function main(argv: string[]): void {
   );
 }
 
-export { detectProfile, plan, apply, main, claudePluginInstalled, isOurMcpEntry, mcpEntryProblems, stableBunPath, stableKegPath, bunxCacheOf, readMcpJson, usesTailwind, usesVite };
+export { detectProfile, plan, apply, main, claudePluginInstalled, isOurMcpEntry, mcpEntryProblems, mcpEntryUnset, unsetNote, stableBunPath, stableKegPath, bunxCacheOf, readMcpJson, usesTailwind, usesVite };
