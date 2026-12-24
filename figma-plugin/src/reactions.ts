@@ -233,6 +233,8 @@ export async function resolvePrototypeOps(ops: readonly WriteOp[]): Promise<{ ta
 
     if (op.op === "setReactions") {
       if (!("setReactionsAsync" in node)) { bad(label(node) + " is a " + node.type + ", which has no prototype interactions"); continue; }
+      const fixed = replaceProblem(node);
+      if (fixed !== null) { bad(fixed); continue; }
       const list = isReactionList(op.reactions) ? op.reactions : null;
       if (!list) { bad("the reactions are not valid (checked before the batch): " + checkReactions(op.reactions).problems.join("; ")); continue; }
       const refs = checkReactions(list).summary.destinations;
@@ -300,16 +302,61 @@ function plain(v: unknown): unknown {
   return v;
 }
 
+/** `list` as setReactionsAsync takes it back: a copy, without the `deprecatedVersion` Figma may read out on a mouse
+ *  trigger and refuses to be given. */
+export function writableReactions(list: readonly Reaction[]): Reaction[] {
+  const out = plain(list) as Reaction[];
+  for (const r of out) if (r.trigger && "deprecatedVersion" in r.trigger) Reflect.deleteProperty(r.trigger, "deprecatedVersion");
+  return out;
+}
+/** An interaction Figma does not let a plugin write (seen live: an ON_DRAG trigger): it can be neither put back nor given
+ *  to another layer. */
+export const unwritable = (r: Reaction): boolean => !!r.trigger && r.trigger.type === "ON_DRAG";
+/** Why the interactions `node` has now may not be replaced, or null. */
+export function replaceProblem(node: BaseNode): string | null {
+  return "reactions" in node && node.reactions.some(unwritable)
+    ? label(node) + " has an on-drag interaction, which Figma does not let a plugin write: once replaced it could not be put back, so a write leaves this layer's interactions alone (change them in Figma's Prototype panel, or remove the drag there first)"
+    : null;
+}
+type Flow = { nodeId: string; name: string };
+const flowKey = (p: Flow): string => p.nodeId + "\u0000" + p.name;
+/** What says, after a setReactionsAsync on `node`, which flow Figma started for it: the page had none, and it starts at
+ *  the layer or the frame that holds it, under Figma's own name for one ("Flow 1"). Any other flow new since is another editor's (the file is shared). */
+function flowWatch(node: SceneNode, page: PageNode | null): () => Flow | undefined {
+  const none = !!page && page.flowStartingPoints.length === 0;
+  const holders = new Set<string>();
+  for (let n: BaseNode | null = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
+  return () => {
+    const p = page && none && inDocument(page) ? page.flowStartingPoints.filter((f) => holders.has(f.nodeId) && /^Flow \d+$/.test(f.name))[0] : undefined;
+    return p ? { nodeId: p.nodeId, name: p.name } : undefined;
+  };
+}
+/** Take the flow Figma started back with the links it was for (one renamed since stays), and nothing else. */
+export function dropFlow(page: PageNode | null, flow: Flow | undefined): void {
+  if (!page || !flow || !inDocument(page)) return;
+  const now = page.flowStartingPoints;
+  if (now.some((p) => flowKey(p) === flowKey(flow))) page.flowStartingPoints = now.filter((p) => flowKey(p) !== flowKey(flow)).map((p) => ({ nodeId: p.nodeId, name: p.name }));
+}
+/** Give `node` (an instance the write just made) the interactions `list`. Returns the flow Figma started for them. */
+export async function giveReactions(node: ReactiveNode, list: readonly Reaction[]): Promise<Flow | undefined> {
+  const started = flowWatch(node, pageHolding(node));
+  await node.setReactionsAsync(writableReactions(list));
+  const flow = started();
+  if (flow) flowAdded(flow.nodeId);
+  return flow;
+}
+
 /** Apply a resolved setReactions op, keeping the reactions it replaces. Pushes its Change once Figma took the list. */
 export async function applyReactions(t: ReactionTarget, consent: () => void, changes: Change[]): Promise<AppliedWrite> {
   const { node } = t;
   stillInDocument(node); // resolved before the batch ran: deleted since, it fails as its lookup would have
   for (const d of t.dests) stillInDocument(d, "destination");
-  const prev = plain(node.reactions) as Reaction[];
+  const fixed = replaceProblem(node); // as the resolve asked: a drag wired since
+  if (fixed !== null) throw new Error(fixed);
+  const prev = writableReactions(node.reactions);
   // Figma starts a flow on its own when a page with none gets its first connection: the flows before, to tell.
   const page = pageHolding(node);
-  const flowKey = (p: { nodeId: string; name: string }): string => p.nodeId + "\u0000" + p.name;
-  const flowsBefore = page ? page.flowStartingPoints.map(flowKey) : [];
+  const started = flowWatch(node, page);
   consent();
   const w = watch(node);
   w.add({ key: "reactions", label: "prototype interactions", read: () => plain(node.reactions) });
@@ -318,15 +365,8 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
     if (!inDocument(node)) throw new Error(noNode(node.id));
     throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
   }
-  // Only a flow Figma would start itself is this op's: the page had none, and it starts at the layer or the frame that
-  // holds it. Any other flow new since the await is another editor's (the file is shared), never taken back.
-  const holders = new Set<string>();
-  for (let n: BaseNode | null = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
-  const added = page && inDocument(page) && flowsBefore.length === 0
-    ? page.flowStartingPoints.filter((p) => flowsBefore.indexOf(flowKey(p)) < 0 && holders.has(p.nodeId)).slice(0, 1).map((p) => ({ nodeId: p.nodeId, name: p.name }))
-    : [];
   const applied: AppliedWrite = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
-  const firstAdded = added[0];
+  const firstAdded = started();
   if (firstAdded) applied.flowAdded = firstAdded.name;
   // A page's first connection starts a flow of its own (Figma's doing): a later op on that flow expects it.
   if (!removedWith(node)) { backFrom(node, ["reactions", "flow"]); if (firstAdded) flowAdded(firstAdded.nodeId); w.settle(); }
@@ -342,11 +382,7 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
       await node.setReactionsAsync(prev);
       if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
       // The flow Figma added for this connection goes with it (one the designer renamed since stays), and nothing else.
-      if (page && firstAdded && inDocument(page)) {
-        const gone = flowKey(firstAdded);
-        const now = page.flowStartingPoints;
-        if (now.some((p) => flowKey(p) === gone)) page.flowStartingPoints = now.filter((p) => flowKey(p) !== gone).map((p) => ({ nodeId: p.nodeId, name: p.name }));
-      }
+      dropFlow(page, firstAdded);
       w.finish(pass);
       return undefined;
     },

@@ -6,12 +6,12 @@
 // Selecting, zooming and switching page change no document state, so Show me adds no undo step: the selection, the
 // viewport and the current page are not part of Figma's undo history.
 import { WRITE_OPS, type WriteOp } from "../../bridge/src/commands.ts";
-import type { OpRead } from "../../bridge/src/review-card.ts";
+import type { BoundValue, OpRead } from "../../bridge/src/review-card.ts";
 import { countLayers } from "../../bridge/src/review-policy.ts";
 import { followersOf, followersOfMany, mainComponentOf, mainsTaken, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
 import type { TreeTarget } from "./tree";
 import { Canvas, landing, pageHolding } from "./places";
-import { changedBy, mainsChangedBy } from "./keyed";
+import { changedBy, mainsChangedBy, removalCount } from "./keyed";
 import type { PatchTarget } from "./patch";
 import type { RuleTarget } from "./rules";
 import type { ModeTarget } from "./variable-modes";
@@ -76,23 +76,95 @@ function hexOf(c: RGB | RGBA, opacity?: number): string {
   const a = "a" in c ? c.a * (opacity === undefined ? 1 : opacity) : opacity;
   return "#" + h(c.r) + h(c.g) + h(c.b) + (a !== undefined && a < 1 ? h(a) : "");
 }
-/** Paints in the spec's vocabulary (a solid as its colour; any other kind by its type). */
-function paintsOf(p: unknown): unknown {
+/** The names of the variables the values the card reads are bound to, each looked up once per batch. */
+type VariableNames = (id: string) => Promise<string>;
+function variableNames(): VariableNames {
+  const names = new Map<string, Promise<string>>();
+  return (id) => {
+    let p = names.get(id);
+    // One Figma no longer has is still a binding the write replaces: said, without its name.
+    if (!p) { p = figma.variables.getVariableByIdAsync(id).then((v) => (v ? v.name : "(missing)"), () => "(missing)"); names.set(id, p); }
+    return p;
+  };
+}
+/** Paints in the spec's vocabulary: a solid as its colour and the variable it is bound to, an image by its hash, any
+ *  other kind by its type; each with its opacity. */
+async function paintsOf(p: unknown, nameOf: VariableNames): Promise<unknown> {
   if (!Array.isArray(p)) return "mixed";
-  return p.filter((x: Paint) => x.visible !== false).map((x: Paint) => (x.type === "SOLID" ? { type: "solid", color: hexOf(x.color, x.opacity) } : { type: x.type === "IMAGE" ? "image" : x.type.toLowerCase() }));
+  const out: unknown[] = [];
+  for (const x of p as Paint[]) {
+    if (x.visible === false) continue;
+    const opacity = x.opacity !== undefined && x.opacity < 1 ? { opacity: x.opacity } : {};
+    if (x.type === "SOLID") {
+      const bound = x.boundVariables && x.boundVariables.color;
+      out.push({ type: "solid", color: hexOf(x.color), ...opacity, ...(bound ? { tokens: { color: await nameOf(bound.id) } } : {}) });
+    } else if (x.type === "IMAGE") out.push({ type: "image", ...(x.imageHash ? { hash: x.imageHash } : {}), ...opacity });
+    else out.push({ type: x.type.toLowerCase(), ...opacity });
+  }
+  return out;
+}
+/** The node fields a patch field is held in, where a variable can be bound (a `layout` or `box` key by its own name). */
+const BOUND_IN: Readonly<Record<string, readonly string[]>> = {
+  hidden: ["visible"], opacity: ["opacity"], text: ["characters"], runs: ["characters"],
+  radius: ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"],
+  gap: ["itemSpacing"], padding: ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"], w: ["width"], h: ["height"],
+};
+/** The names of the variables `node`'s `fields` are bound to now, each once. */
+async function boundNames(node: SceneNode, fields: readonly string[], nameOf: VariableNames): Promise<string[]> {
+  const all: unknown = node.boundVariables;
+  const out: string[] = [];
+  for (const f of fields) {
+    const held: unknown = all && typeof all === "object" ? Reflect.get(all, f) : undefined;
+    for (const a of (Array.isArray(held) ? held : [held]) as Array<VariableAlias | undefined>) {
+      if (!a || typeof a.id !== "string") continue;
+      const name = await nameOf(a.id);
+      if (out.indexOf(name) < 0) out.push(name);
+    }
+  }
+  return out;
+}
+/** `value`, with the variable it comes from when `field` is bound to one: a raw value set over it drops the binding. */
+async function withBound(node: SceneNode, field: string, value: unknown, nameOf: VariableNames): Promise<unknown> {
+  const fields = BOUND_IN[field];
+  const names = fields && value !== undefined ? await boundNames(node, fields, nameOf) : [];
+  const bound: BoundValue = { boundTo: names.join("', '"), value };
+  return names.length ? bound : value;
 }
 const isNum = (v: unknown): v is number => typeof v === "number";
 
-/** What `node` holds now under a patch field, in the spec's vocabulary; undefined when the card cannot say. */
-function oldOf(node: SceneNode, field: string, to: unknown): unknown {
+/** What `node` holds now under a patch field, in the spec's vocabulary and with the variables it is bound to; undefined
+ *  when the card cannot say. `to` is what the patch sets: an old value is read for its keys only. */
+async function oldOf(node: SceneNode, field: string, to: unknown, nameOf: VariableNames): Promise<unknown> {
+  const r = node as SceneNode & Partial<Record<string, unknown>>;
+  if (field === "fills" || field === "strokes") return field in node ? paintsOf(r[field], nameOf) : undefined;
+  if (field === "tokens" && typeof to === "object" && to !== null) {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(to)) {
+      // A paint's variable is held on the paint; the rest on the node.
+      const paints = k === "fills" || k === "strokes" ? await paintsOf(r[k], nameOf) : null;
+      const names = Array.isArray(paints)
+        ? paints.map((p: { tokens?: { color: string } }) => (p.tokens ? p.tokens.color : "")).filter((n) => n)
+        : await boundNames(node, [k], nameOf);
+      out[k] = names.length > 1 ? names : names.length ? names[0] : null;
+    }
+    return out;
+  }
+  const value = rawOf(node, field, to);
+  if ((field === "layout" || field === "box") && typeof value === "object" && value !== null) {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value)) out[k] = await withBound(node, k, Reflect.get(value, k), nameOf);
+    return out;
+  }
+  return withBound(node, field, value, nameOf);
+}
+/** The raw value `node` holds under a patch field that is no paint; undefined when the card cannot say. */
+function rawOf(node: SceneNode, field: string, to: unknown): unknown {
   const r = node as SceneNode & Partial<Record<string, unknown>>;
   switch (field) {
     case "name": return node.name;
     case "hidden": return !node.visible;
     case "opacity": return isNum(r.opacity) ? r.opacity : undefined;
     case "text": case "runs": return node.type === "TEXT" ? node.characters : undefined;
-    case "fills": return "fills" in node ? paintsOf(r.fills) : undefined;
-    case "strokes": return "strokes" in node ? paintsOf(r.strokes) : undefined;
     case "radius": return isNum(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : undefined;
     case "box": return { w: Math.round(node.width), h: Math.round(node.height) };
     case "widthMode": return typeof r.layoutSizingHorizontal === "string" ? r.layoutSizingHorizontal.toLowerCase() : undefined;
@@ -131,6 +203,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
   const warnings: string[] = [];
   const warn = (m: string): void => { if (warnings.indexOf(m) < 0) warnings.push(m); };
   const ops: OpLayers[] = [];
+  const nameOf = variableNames();
   // Where each new tree lands is planned on one canvas, in batch order, so a later op lands beside the earlier ones (places.ts):
   // the trees they land, and what they move, make or resize on a page or in a section (deletes run last: not counted).
   const canvas = new Canvas();
@@ -161,7 +234,9 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
       // do. Only the batch's layer count (`layers`, below) leaves this session's layers out.
       read.follows = followed.size;
     };
-    const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, warn)); };
+    // What could not be read of them is said on the op's own line: a count of what was found is not "nothing uses it yet".
+    const unread = (m: string): void => { read.followsUnread = true; warn(m); };
+    const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, unread)); };
     // Whether the op's source question (WRITE_OPS `source`) was answered: a read that fails before it makes the batch wait.
     let answered = WRITE_OPS[op.op].source === "never";
     /** The main components the op changes: named on the card, their followers counted, the batch made to wait. */
@@ -180,7 +255,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
       const holding = componentHolding(node.parent);
       await followMains(holding ? [holding] : []);
       answered = false; // until what it takes is read too
-      const o = await mainsTaken(node, t.deletes.values(), t.moves, warn);
+      const o = await mainsTaken(node, t.deletes.values(), t.moves, unread);
       answered = true;
       if (o.mains.length) add(o.follows);
       if (o.mains.length) read.component = [...(holding ? [holding] : []), ...o.mains].map((c) => c.name).join("' and '");
@@ -195,7 +270,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           await followMainOf(p.node);
           const set = p.set as Record<string, unknown>;
           const old: Record<string, unknown> = {};
-          for (const k of Object.keys(set)) { const v = oldOf(p.node, k, set[k]); if (v !== undefined) old[k] = v; }
+          for (const k of Object.keys(set)) { const v = await oldOf(p.node, k, set[k], nameOf); if (v !== undefined) old[k] = v; }
           read.old = old;
           await patched(i, p.node, set);
           break;
@@ -216,7 +291,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             let seen = "";
             let ok = true;
             for (const p of r.matches) {
-              const v = oldOf(p.node, k, set[k]);
+              const v = await oldOf(p.node, k, set[k], nameOf);
               if (v === undefined) { ok = false; break; }
               const key = JSON.stringify(v);
               if (seen === "") { seen = key; shared = v; } else if (key !== seen) { mixed.push(k); ok = false; break; }
@@ -235,12 +310,8 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           read.name = n.name;
           ids.push(n.id);
           await followMainOf(n);
-          if (op.op === "setText" && n.type === "TEXT") read.old = { text: n.characters };
-          if (op.op === "setFill" && "fills" in n) {
-            const paints = paintsOf((n as SceneNode & MinimalFillsMixin).fills);
-            const first = Array.isArray(paints) ? paints[0] as { color?: string } | undefined : undefined;
-            read.old = { fill: first && first.color ? first.color : Array.isArray(paints) && !paints.length ? "none" : "mixed" };
-          }
+          if (op.op === "setText" && n.type === "TEXT") read.old = { text: await withBound(n, "text", n.characters, nameOf) };
+          if (op.op === "setFill" && "fills" in n) read.old = { fill: await paintsOf((n as SceneNode & MinimalFillsMixin).fills, nameOf) };
           break;
         }
         case "setVariableMode":
@@ -278,7 +349,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           read.name = st.style.name;
           const old: Record<string, unknown> = {};
           for (const k of Object.keys(st.set)) {
-            if (k === "paints" && st.style.type === "PAINT") old.paints = paintsOf(st.style.paints);
+            if (k === "paints" && st.style.type === "PAINT") old.paints = await paintsOf(st.style.paints, nameOf);
             else { const v: unknown = Reflect.get(st.style, k); if (typeof v === "string" || typeof v === "number") old[k] = v; }
           }
           read.old = old;
@@ -290,6 +361,8 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           if (!tt) break;
           if (tt.update) {
             read.updates = tt.update.root.name;
+            const removes = removalCount(tt.update);
+            if (removes) read.removes = removes;
             const root = tt.update.root;
             // The existing layers the update plan changes, moves or removes (keyed.ts changedBy); Show me starts at the root.
             const changed = changedBy(tt.update.plan, tt.update.key);
@@ -396,7 +469,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           if (!changed.length) break;
           read.updates = changed.slice(0, 3).map((c) => "'" + ("variable" in c ? c.variable.name : c.style.name) + "'").join(", ") + (changed.length > 3 ? " and " + (changed.length - 3) + " more" : "");
           // One walk of the file for all the changed rows, not one per row.
-          for (const f of await followersOfMany(changed, warn)) add(f);
+          for (const f of await followersOfMany(changed, unread)) add(f);
           break;
         }
         default: {
@@ -407,7 +480,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     } catch (e) {
       warn("what op " + i + " changes could not all be read (" + errMsg(e) + ")");
       // Whether other layers follow it is not known: it waits, never the other way round.
-      if (!answered) source = true;
+      if (!answered) { source = true; read.followsUnread = true; }
     }
     ops.push({ read, ids, source, ...(spot ? { spot } : {}), ...(counted ? { counted } : {}) });
   }

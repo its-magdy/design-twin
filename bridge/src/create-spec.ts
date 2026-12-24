@@ -64,6 +64,17 @@ const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isTypeName = (v: unknown): v is VariableTypeName => typeof v === "string" && (VARIABLE_TYPE_NAMES as readonly string[]).indexOf(v) >= 0;
 
+/** Why Figma would refuse `name` for a new variable, or null: it takes no '.', '{' or '}' (an alias is written with them),
+ *  no empty part between, before or after its slashes, and no '$' at the start of a part (all seen live). */
+export function variableNameProblem(name: string): string | null {
+  const bad = [".", "{", "}"].filter((c) => name.indexOf(c) >= 0);
+  if (!bad.length) {
+    if (name.split("/").some((part) => part === "")) return "Figma refuses an empty part in a variable's name ('" + name + "'): every '/' stands between two names, e.g. 'color/brand'";
+    return name.split("/").some((part) => part.charAt(0) === "$") ? "Figma refuses '$' at the start of a variable's name or of a part of it ('" + name + "')" : null;
+  }
+  return "Figma refuses " + bad.map((c) => "'" + c + "'").join(" and ") + " in a variable's name ('" + name + "'); groups are written with '/', e.g. '" + name.replace(/[{}]/g, "").replace(/\.+/g, "/") + "'";
+}
+
 /** Why `v` cannot be a value of a `type` row (an alias is checked by its target), or null. */
 export function cellProblem(v: SourceValue, type: VariableTypeName): string | null {
   if (typeof v === "object") return null;
@@ -109,6 +120,8 @@ export function checkCreateVariables(o: { collection?: unknown; modes?: unknown;
       problems.push(rp + "[1]: the type of '" + name + "' must be one of " + VARIABLE_TYPE_NAMES.join(" | ") + (near.length ? "; closest: " + quoteList(near) : ""));
       continue;
     }
+    const badName = variableNameProblem(name);
+    if (badName !== null) { problems.push(rp + "[0]: " + badName); continue; }
     const was = names.get(name);
     if (was !== undefined) { problems.push(rp + "[0]: '" + name + "' is row " + was + " too; a name is one row"); continue; }
     names.set(name, i);
