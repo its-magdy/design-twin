@@ -317,12 +317,11 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
 
   // A person wrote these, so they are neither replaced nor guessed at. (`null` holds nothing: it is filled like a missing
   // entry.) One no mapping is for is not looked at: it may be no component at all, such as a "$schema" or a note.
-  const notObjects = [...new Set(found.map((m) => m.name))].flatMap((name) => {
-    const cur: unknown = existing[name];
-    return cur === undefined || cur === null || isRecord(cur) ? [] : [`${JSON.stringify(name)} is ${kindOf(cur)}`];
-  });
+  const mapped = new Set(found.map((m) => m.name));
+  const notObjects = Object.entries<unknown>(existing).flatMap(([name, cur]) =>
+    !mapped.has(name) || cur === null || isRecord(cur) ? [] : [`${JSON.stringify(name)} is ${kindOf(cur)}`]);
   if (notObjects.length) {
-    refuseMap(outPath, `has ${notObjects.length} entr(ies) that should be an object: ${list(notObjects)}`,
+    refuseMap(outPath, `has ${notObjects.length} entr(ies) that should be an object: ${notObjects.join(", ")}`, // all of them: each has to be put right
       'write each one as { "component": …, "source": …, "import": …, "props": … }, or remove it to have it filled in');
   }
 

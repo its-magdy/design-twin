@@ -431,15 +431,16 @@ console.log("\nseed-components — a components.json it cannot read is never rep
     && JSON.stringify(entries(others.text)) === `{"$schema":"./map.schema.json","Card":"src/Card.tsx","Sizes":[1],"Old":null,"Button":${seeded}}`);
   // two mappings for one name are one entry, and every bad entry is in the one message
   const several = path.join(tmp, "entry-several"), severalMap = path.join(several, "design", "components.json");
-  const severalText = '{"Button":"src/Button.tsx","Card":["x"],"Chip":{}}';
+  const tens = Array.from({ length: 11 }, (_, i) => `Row${i}`); // more than a warning lists
+  const severalText = JSON.stringify({ Button: "src/Button.tsx", Card: ["x"], Chip: {}, ...Object.fromEntries(tens.map((n) => [n, false])) });
   fs.mkdirSync(path.dirname(severalMap), { recursive: true });
   fs.writeFileSync(severalMap, severalText);
-  for (const [file, name, id] of [["a", "Button", "1-2"], ["b", "Button", "1-2"], ["c", "Card", "3-4"], ["d", "Chip", "5-6"]] as const) {
+  for (const [file, name, id] of [["a", "Button", "1-2"], ["b", "Button", "1-2"], ["c", "Card", "3-4"], ["d", "Chip", "5-6"], ...tens.map((n, i) => [n, n, `7-${i}`] as const)] as const) {
     fs.writeFileSync(path.join(several, `${file}.figma.tsx`), tpl(name, id, `${name}.tsx`));
   }
   const all = bunSync([seed, ".", "design"], { cwd: several, timeoutMs: 10000 });
-  ok("[seed-entry] several bad entries are all named, each once", all.status === 2 && fs.readFileSync(severalMap, "utf8") === severalText
-    && all.stderr.includes('has 2 entr(ies) that should be an object: "Button" is text, "Card" is a list. '));
+  ok("[seed-entry] several bad entries are all named, each once, in the map's order", all.status === 2 && fs.readFileSync(severalMap, "utf8") === severalText
+    && all.stderr.includes('has 13 entr(ies) that should be an object: "Button" is text, "Card" is a list, ' + tens.map((n) => `"${n}" is false`).join(", ") + ". "));
 }
 
 console.log("\nseed-components — Code Connect batch files (.figma.batch.json):");
