@@ -320,8 +320,8 @@ export const VERB_ROWS = [
     help:
       "dtwin pull [outDir] [--node <id> | --page <id|name> | --all-pages | --selection | --design-system | --as-library <name>]\n\n" +
       "  At most one scope; with none it pulls the CURRENT page (its frames, the design system and assets).\n" +
-      "  Everything lands under outDir (default FIGMA_EXPORT_DIR, else design/export — never bare `design`,\n" +
-      "  a parallel tree nothing reads):\n" +
+      "  Everything lands under outDir (default design/export — never bare `design`, a parallel tree nothing reads;\n" +
+      "  FIGMA_EXPORT_DIR moves that default):\n" +
       "    --node <id>        ONE frame, fully serialized, with its assets. Writes\n" +
       "                       pages/<Page>/<Screen>__<id>.json plus .vars.json and .assets.json beside it,\n" +
       "                       merges its tokens into variables.json, and indexes it in pages/index.json.\n" +

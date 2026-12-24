@@ -221,7 +221,7 @@ console.log("\nfigma-pull args — a word that is not a folder never starts a pu
   const none_ = (argv: string[]): string | null => validateArgs(readArgs(translate(argv, none)), none).error;
   const typed = (argv: string[]): string => { try { return none_(argv) ?? "accepted"; } catch (e) { return e instanceof Error ? e.message : String(e); } };
   for (const w of ["lst", "lsit", "lis", "LIST", "liist", "stpo", "pul", "pulll", "hlep", "sede", "sevre"]) check(`\`dtwin ${w}\` is refused with a did-you-mean`, /^unknown command .*did you mean/.test(typed([w])));
-  for (const w of ["dist", "feed", "need", "speed", "design", "out", "test", "last", "./lst", "exports/list2"]) check(`\`dtwin ${w}\` is still a folder`, typed([w]) === "accepted" && parseArgs(translate([w], none)).outDir === w);
+  for (const w of ["dist", "feed", "need", "sed", "speed", "design", "out", "test", "last", "./lst", "exports/list2"]) check(`\`dtwin ${w}\` is still a folder`, typed([w]) === "accepted" && parseArgs(translate([w], none)).outDir === w);
   check("a folder that exists, or `dtwin pull <word>`, is still a folder", translate(["lst"], () => true).join() === "lst" && parseArgs(translate(["pull", "lst"], none)).outDir === "lst");
 
   const link = "https://www.figma.com/design/AAA111/App?node-id=12-34";

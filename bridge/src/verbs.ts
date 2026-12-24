@@ -118,10 +118,11 @@ function swapped(w: string, v: string): boolean {
 
 /** For a verb of four letters or fewer, one edit away: a letter dropped anywhere ("lst"), an extra last one ("lists") or
  *  one typed twice ("liist"). Not a letter changed or slipped in: that is how real folder names differ from it ("dist"
- *  ↔ "list", "feed" ↔ "seed", "speed" ↔ "seed"). A drop leaves at least three letters, but for the last ("mc"). */
+ *  ↔ "list", "feed" ↔ "seed", "speed" ↔ "seed"). A drop leaves at least three letters, but for the last ("mc"),
+ *  and one of a double letter is not one: "sed" is a word of its own. */
 function shortTypo(w: string, v: string): boolean {
   if (w.startsWith(v) || v.startsWith(w)) return true;
-  if (w.length < v.length) return w.length >= 3;
+  if (w.length < v.length) return w.length >= 3 && ![...v].some((c, i) => c === v[i + 1] && v.slice(0, i) + v.slice(i + 1) === w);
   return w.length > v.length && [...w].some((c, i) => c === w[i + 1] && w.slice(0, i) + w.slice(i + 1) === v);
 }
 
