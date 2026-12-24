@@ -139,13 +139,18 @@ export function withoutScreen(prior: PriorIndexes, row: ScreenIndexRow, ownDir: 
   });
 }
 
-/** Whether a walk read everything on the pages it covered. When not (a depth limit, a layer, a page or a variable Figma
- *  could not read), what it did not find may still be there. A page or variable that failed is said only in the plugin's warnings (collect.ts). */
+/** Whether a walk read everything on the pages it covered. When not (a depth limit, a layer or a page Figma could not
+ *  read), what it did not find may still be there. A page that failed is said only in the plugin's warnings (collect.ts). */
 export function walkIsComplete(doc: LayersDoc): boolean {
   const m = doc.manifest;
   if (!m) return true;
-  return !m.truncated && !m.unreadable && !(m.warnings ?? []).some((w) => /may miss pages|^variable metadata unavailable|^page '.*' (?:failed to load|could not be read)/s.test(w));
+  return !m.truncated && !m.unreadable && !(m.warnings ?? []).some((w) => /may miss pages|^page '.*' (?:failed to load|could not be read)/s.test(w));
 }
+
+/** Whether a complete walk also read every variable it met: one Figma could not look up is said only in the warnings
+ *  (run.ts varName). It says nothing about the screens, so it is not part of walkIsComplete. */
+export const variablesAreComplete = (doc: LayersDoc): boolean =>
+  walkIsComplete(doc) && !(doc.manifest?.warnings ?? []).some((w) => w.startsWith("variable metadata unavailable"));
 
 /** A screen an earlier pull wrote that a walk of its page no longer finds. */
 export interface StaleScreen {

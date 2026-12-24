@@ -19,7 +19,7 @@ import { buildDesignSystemLayout, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from 
 import type { DesignSystemLayout } from "./design-system-layout.ts";
 import { buildLibraryLayout, mergeLibrariesIndex, ROOT, INDEX } from "./library-layout.ts";
 import { keepLibraryVariables, mergeVariablesDoc } from "./variables-merge.ts";
-import { mergeWalk, readPriorIndexes, readToMerge, setAside, staleLines, walkIsComplete, withoutScreen } from "./export-indexes.ts";
+import { mergeWalk, readPriorIndexes, readToMerge, setAside, staleLines, variablesAreComplete, withoutScreen } from "./export-indexes.ts";
 import type { PriorIndexes } from "./export-indexes.ts";
 import { LockBusy, LockLost, withFileLock } from "./file-lock.ts";
 import type { HeldLock } from "./file-lock.ts";
@@ -851,7 +851,7 @@ function exportInto(outDir: string | null | undefined, r: Stamped<FullExportRepl
   }
   // The page walk half, present on a full pull only — narrowed on the field that IS the walk.
   const full: Stamped<FullExportReply> | null = "layersDoc" in r ? r : null;
-  const ds = writeDesignSystem(dir, r.designSystem, log, keep, { fileKey: r.sourceFileKey, complete: !!full && full.layersDoc.scope === "all-pages" && walkIsComplete(full.layersDoc), warn: w });
+  const ds = writeDesignSystem(dir, r.designSystem, log, keep, { fileKey: r.sourceFileKey, complete: !!full && full.layersDoc.scope === "all-pages" && variablesAreComplete(full.layersDoc), warn: w });
   // On a file that CONSUMES a library, the variables flagged `remote` are only the library ones something
   // here references — not that library's catalog. Say so while the pull's log is being read.
   const vars = r.designSystem.variables || [];

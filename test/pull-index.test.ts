@@ -105,6 +105,8 @@ await group("one walk after another:", () => {
   check("both lines are printed too", log.some((l) => l === "warn  " + gone) && log.some((l) => l === "warn  " + renamed));
   walk(dir, [{ id: "10:1", name: "Dashboard" }], { manifest: { truncated: 4 } });
   check("a walk that was cut short takes nothing out", ids(rows(dir)) === "10:1,10:3,20:1");
+  const noVar = walk(dir, [{ id: "10:1", name: "Dashboard" }], { manifest: { warnings: ["variable metadata unavailable for 'VariableID:1' — token names unavailable"] } });
+  check("…but one that only failed to look up a variable does", ids(rows(dir)) === "10:1,20:1" && noVar.warnings.some((w) => w.startsWith("STALE")));
 });
 
 await group("two pages never share a directory:", () => {
