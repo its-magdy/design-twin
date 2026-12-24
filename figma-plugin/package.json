@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@figma/plugin-typings": "^1.143.0",
-    "acorn": "8.19.0",
+    "acorn": "8.19.2",
     "esbuild": "^0.28.1",
     "typescript": "^7.0.2"
   }
