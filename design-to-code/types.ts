@@ -749,6 +749,9 @@ export interface VerifySpec {
   /** the ids of the SAME node (component key + visible name path under the outermost instance) in sibling
    *  exports of the same Figma file — a probe may match an element tagged with one of them ("tag-alias") */
   aliases?: string[];
+  /** the lowest of several solid fills, when `backgroundColor`/`fill` is what they look like together: a build that draws the
+   *  others in layers of their own has this one */
+  paintUnder?: string;
   /** `width` is the text's INK width (renderBox.w), compared with tolerance textInk */
   widthFrom?: "renderBox";
   /** a fixed-width TEXT's box width (box.w) in a parent that hugs its width — the box sizes the parent, so the text's own
@@ -842,7 +845,12 @@ export interface PaintedBy { backgroundColor: string; via: "ancestor" | "child";
  *  `dt` the expectation's id for it (else its data-dt-node, null when it has none) — and the width of the ONE line the two
  *  show there. `line` null: who shares the edge could not be worked out. `outer`: a part of the edge with no cell across
  *  (an empty slot). Empty list: nobody shares the edge. */
-export type SharedEdges = Array<Array<{ dt: string | null; line: number | null; outer?: true }>>;
+export type SharedEdges = Array<Array<SharedEdge>>;
+/** `by`: the rows and row groups (for a row, its own cells) whose design may state this same line, each with the side of it that
+ *  lies here; `dt` null = untagged, and it draws the line. `row`: a row or a group draws it (always set on a row's own edges).
+ *  `table` on a party: it is the table itself, on its outer edge. */
+export interface SharedEdge { dt: string | null; line: number | null; outer?: true; by?: SharedParty[]; row?: true }
+export interface SharedParty { dt: string | null; side: number; table?: true }
 /** `id` when the source could be identified, else `why` it could not. */
 export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string; id?: string; why?: string;
   /** a CSS rotation or flip on it or above it: the picture on screen is not the file's as drawn */
@@ -869,8 +877,11 @@ export interface MeasuredStyles {
   borderWidth?: number | null;
   /** [top, right, bottom, left]: the four computed border widths, or the sides a ring draws */
   borderWidths?: Array<number | null> | null;
-  /** optional: only on a <td>/<th> whose design states its sides one by one */
+  /** optional: only on a <td>/<th>/<tr> whose design states its sides one by one */
   sharedEdges?: SharedEdges;
+  /** only where the design stacks solid fills: does the element draw anything over its own background (a background image, an
+   *  inset shadow, generated content, a child laid over it)? */
+  layersOver?: boolean;
   borderRadius?: number | number[] | string | null;
   padding?: Array<number | null> | null;
   gap?: number | Array<number | null> | null;
@@ -890,7 +901,8 @@ export interface MeasuredStyles {
   /** when the element's own background is transparent, the ancestor (or same-box child) that paints it */
   paintedBy?: PaintedBy | null;
   tag?: string | null;
-  textBox?: { x?: number | null; w?: number | null } | null;
+  /** `ink`: the same for the glyphs' ink, by the first and last character's side bearings in the font drawn */
+  textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number } } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
   fontDrawn?: FontDrawn | null;
   /** getComputedStyle(el).display */

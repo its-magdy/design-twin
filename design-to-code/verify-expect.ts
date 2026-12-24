@@ -20,6 +20,7 @@ import type {
   VerifyInstance, VerifyInteraction, VerifyFrame, VerifyReferenceImage, VerifyReferenceUnusable, VerifyRootFrame, VerifySpec,
 } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
+import { formatHex, parseCssColor } from "./color.ts";
 import { getOrInit } from "./map-util.ts";
 import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
 import { resolveInside } from "../bridge/src/export-reader.ts";
@@ -39,7 +40,33 @@ import type { PadSide } from "./verify-shared.ts";
 // pull had 83 of 272 specs, 61 of 112 instances and 22 of 28 designed interactions for layers the
 // designer switched off, and a build that correctly omitted them was graded on them.
 
-const firstSolid = (fills: Paint[] | null | undefined): SolidPaint | undefined => (fills || []).find((f): f is SolidPaint => !!f && f.type === "solid" && f.visible !== false);
+/** The paints of a list that show: visible, and from the top one down to the first solid nothing shows through. (Figma lists
+ *  paints from the bottom up; a solid's own opacity is in its colour, a blended one is seen with what is under it.) */
+function paintsShown(fills: readonly (Paint | null | undefined)[]): Paint[] {
+  const shown = fills.filter((p): p is Paint => !!p && p.visible !== false);
+  const cover = shown.findLastIndex((p) => p.type === "solid" && !p.blend && parseCssColor(p.color)?.a === 1);
+  return shown.slice(Math.max(0, cover));
+}
+/** The one colour a fill list draws: its lowest solids that show, as the eye sees them together. `under`: the lowest alone,
+ *  when others lie on it (a build may draw those in layers of their own). A blended solid on another has no such colour. */
+function solidDrawn(fills: readonly (Paint | null | undefined)[]): { color: string | null; under?: string } | null {
+  const shown = paintsShown(fills), from = shown.findIndex((p) => p.type === "solid");
+  if (from < 0) return null;
+  const rest = shown.slice(from), end = rest.findIndex((p) => p.type !== "solid");
+  const run = (end < 0 ? rest : rest.slice(0, end)).filter((p): p is SolidPaint => p.type === "solid");
+  const base = run[0];
+  if (!base) return null;
+  if (run.length === 1) return { color: normColor(base.color) };
+  let seen = parseCssColor(base.color);
+  for (const p of run.slice(1)) {
+    const top = parseCssColor(p.color);
+    if (!top || !seen || p.blend) return { color: null };
+    const a: number = top.a + seen.a * (1 - top.a), mix = (t: number, u: number, ua: number): number => (a === 0 ? 0 : (t * top.a + u * ua * (1 - top.a)) / a);
+    seen = { r: mix(top.r, seen.r, seen.a), g: mix(top.g, seen.g, seen.a), b: mix(top.b, seen.b, seen.a), a };
+  }
+  const under = normColor(base.color);
+  return { color: seen && normColor(formatHex(seen)), ...(under !== null ? { under } : {}) };
+}
 
 // A layer drawn IN an interaction state. The designer drew one table row hovered (its fill is bound
 // to `Backgrounds/Row Hover`, and only that row carries the hover-only edit button); measuring the
@@ -92,7 +119,8 @@ function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined
   if (n.type === "TEXT") {
     // A Range's getBoundingClientRect().x is the text's LAYOUT start (side bearings included, not ink). For hug
     // text and left-aligned text that is the text box's own left edge (box.x, when the export states it); for
-    // centred/right-aligned text in a wider box only the ink start (renderBox.x) is near it, within a side-bearing.
+    // centred/right-aligned text in a wider box only the ink start (renderBox.x) is known: a side-bearing further in, which
+    // grows with the font size — the probe reports where the build's own ink starts (textBox.ink) for it.
     // Vertical ink depends on font metrics, so a TEXT node carries no `y`.
     const align = n.font && n.font.align;
     if (num(b.x) && (n.autoResize === "width_and_height" || align === undefined || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
@@ -316,16 +344,19 @@ function expectFont({ n, spec, skip }: NodeSpecCtx): void {
   }
   if (n.font.color) spec.color = normColor(n.font.color);
 }
-/** the first solid fill (a vector's fill, a box's background, a TEXT's colour) and whether other paint decorates it */
+/** the solid fill that shows (a vector's fill, a box's background, a TEXT's colour) and whether other paint decorates it */
 function expectPaint({ n, spec, paints }: NodeSpecCtx): void {
-  const fill = firstSolid(Array.isArray(n.fills) ? n.fills : null);
+  const fill = solidDrawn(Array.isArray(n.fills) ? n.fills : []);
   // A TEXT node's fill is its TEXT colour, not a background — conflating the two is how a chip with a
   // missing background still looked "bound".
   if (fill && n.type !== "TEXT") {
-    if (isPaintNode(n)) spec.fill = normColor(fill.color);
-    else spec.backgroundColor = normColor(fill.color);
+    // (no one colour: listed as not compared, expectUncompared)
+    if (fill.color === null) spec.decorated = true;
+    else if (isPaintNode(n)) spec.fill = fill.color;
+    else spec.backgroundColor = fill.color;
+    if (fill.under !== undefined) spec.paintUnder = fill.under;
   }
-  if (fill && n.type === "TEXT" && !spec.color) spec.color = normColor(fill.color);
+  if (fill && fill.color !== null && n.type === "TEXT" && !spec.color) spec.color = fill.color;
   // Paint this method does not compare (a shadow, a blur, a gradient or image fill) is still paint: such a
   // wrapper is drawn, so a plan may never fold it away.
   if ((Array.isArray(n.effects) && n.effects.length > 0) || paints.some((p) => p && p.type !== "solid" && p.visible !== false)) spec.decorated = true;
@@ -346,7 +377,8 @@ function expectStroke({ n, spec }: NodeSpecCtx): void {
   // array is how this blew up on the first real export it saw.
   const st = n.strokes;
   if (st && typeof st === "object" && Array.isArray(st.colors) && st.colors.length) {
-    spec.borderColor = normColor(st.colors[0]);
+    // (`colors` lists the solids from the bottom up; with other paints among them the lowest is kept)
+    spec.borderColor = st.paints ? normColor(st.colors[0]) : solidDrawn(st.colors.map((color) => ({ type: "solid", color })))?.color ?? normColor(st.colors[0]);
     if (typeof st.weight === "number") spec.borderWidth = st.weight;
     // Per-side weights (a divider with only a bottom border) have no single CSS `border-width` to
     // compare against, so record them as their own field rather than picking one arbitrarily.
@@ -549,15 +581,15 @@ function expectUncompared({ n, skip, paints }: NodeSpecCtx): void {
   const listPaint = (p: Paint, on: string, stacked: boolean): void => {
     if (p.type === "gradient") skip(`gradient ${on}`, (p.stops ?? []).map((s) => s.color).join(" → ") || null, byEye(`a gradient (a build may draw it as one flat colour) is`));
     else if (p.type !== "solid") skip(`${p.type} ${on}`, null, byEye(`a ${p.type} ${on} is`));
-    else if (stacked) skip(`stacked ${on}`, p.color, byEye(`a solid on top of another ${on} is`));
+    else if (stacked) skip(`stacked ${on}`, p.color, byEye(`a see-through or blended solid on top of another ${on} is`));
   };
-  const shown = paints.filter((p) => p && p.visible !== false);
+  const shown = paintsShown(paints);
   const first = shown.findIndex((p) => p.type === "solid");
   shown.forEach((p, i) => { listPaint(p, "fill", i !== first); });
   const st = n.strokes;
   if (st && typeof st === "object") {
     for (const p of Array.isArray(st.paints) ? st.paints : []) if (p && p.visible !== false) listPaint(p, "stroke", true);
-    if (Array.isArray(st.colors)) for (const c of st.colors.slice(1)) skip("stacked stroke", c, byEye("a solid on top of another stroke is"));
+    if (Array.isArray(st.colors)) for (const p of (st.paints ? st.colors.map((color): Paint => ({ type: "solid", color })) : paintsShown(st.colors.map((color): Paint => ({ type: "solid", color })))).slice(1)) if (p.type === "solid") skip("stacked stroke", p.color, byEye("a solid on top of another stroke is"));
     if (Array.isArray(st.dash) && st.dash.some((d) => d > 0)) skip("dashed stroke", st.dash, byEye("a dash pattern (a build may draw a solid border) is"));
   }
   if (n.type !== "TEXT") return;
