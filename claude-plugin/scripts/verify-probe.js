@@ -1841,6 +1841,39 @@ async function registerPathEngine(selectors) {
 }
 var byPath = (page, path18) => page.locator(pathEngine ? `${PATH_ENGINE}=${path18}` : path18);
 
+// design-to-code/probe-capture.ts
+async function scrollThrough(arg) {
+  const de = document.documentElement;
+  const body = document.body;
+  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement && /auto|scroll|hidden/.test(getComputedStyle(body).getPropertyValue("overflow-y"));
+  const box = inBody && body ? body : document.scrollingElement || de;
+  const heightNow = () => inBody ? box.scrollHeight : Math.max(de.scrollHeight, body ? body.scrollHeight : 0);
+  const height = heightNow(), view = Math.max(1, inBody ? box.clientHeight : innerHeight);
+  if (height <= view + 1) return { height, reached: height, grew: 0 };
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync("html,body{scroll-snap-type:none!important}");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const x = box.scrollLeft, y = box.scrollTop, end = Date.now() + arg.capMs;
+  const frames = () => new Promise((done) => {
+    setTimeout(done, 200);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setTimeout(done, 0);
+      });
+    });
+  });
+  let reached = 0;
+  for (let top = 0; top < height && reached < height && Date.now() < end; top += Math.ceil(view / 2)) {
+    box.scrollTo({ left: x, top, behavior: "instant" });
+    await frames();
+    if (box.scrollTop <= reached + 1) reached = Math.min(height, Math.max(reached, Math.ceil(box.scrollTop) + view));
+  }
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+  box.scrollTo({ left: x, top: y, behavior: "instant" });
+  await frames();
+  return { height, reached, grew: Math.max(0, heightNow() - height) };
+}
+
 // design-to-code/content-hash.ts
 import fs from "node:fs";
 import path from "node:path";
@@ -8207,6 +8240,7 @@ var QUIET_CAP_MS = 1e4;
 var POLL_MS4 = 100;
 var APPEAR_MS = 2e3;
 var APPEAR_POLL_MS = 250;
+var SCROLL_CAP_MS = 5e3;
 function errorKind(e, page) {
   const kind = pwErrorKind(e, page);
   return kind === "timeout" ? "other" : kind;
@@ -8650,11 +8684,15 @@ async function pass(page, log, o) {
     const unshown = notShowing(specs, collected.tagged).length;
     if (unshown) {
       let left = unshown;
-      for (const until = Date.now() + APPEAR_MS; left && Date.now() < until; ) {
-        await sleep7(APPEAR_POLL_MS);
-        collected = await collect();
-        left = notShowing(specs, collected.tagged).length;
-      }
+      const appear = async () => {
+        for (const until = Date.now() + APPEAR_MS; left && Date.now() < until; ) {
+          await sleep7(APPEAR_POLL_MS);
+          collected = await collect();
+          left = notShowing(specs, collected.tagged).length;
+        }
+      };
+      await appear();
+      if (left && (await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS })).height > o.viewport.h + 1) await appear();
       if (left < unshown) {
         await sleep7(QUIET_MS);
         collected = await collect();

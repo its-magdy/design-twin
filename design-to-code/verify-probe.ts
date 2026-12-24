@@ -58,6 +58,7 @@ import type { Browser, Page, Request, Response } from "playwright";
 import { fontNotDrawn, platformFonts, renderedFamilies } from "./probe-fonts.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
+import { scrollThrough } from "./probe-capture.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
 import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
@@ -127,7 +128,7 @@ function gitState(dir: string, git: Git = systemGit): { gitHead: string | null; 
 // ---------------------------------------------------------------- readiness + navigation
 const QUIET_MS = 500, QUIET_CAP_MS = 10_000, POLL_MS = 100;
 /** How long a tagged layer that does not show yet is waited for (an entrance animation), and how often it is looked at. */
-const APPEAR_MS = 2_000, APPEAR_POLL_MS = 250;
+const APPEAR_MS = 2_000, APPEAR_POLL_MS = 250, SCROLL_CAP_MS = 5_000;
 
 /** What a Playwright error during measurement means: the document was replaced (a reload → re-run), the
  *  browser/page is gone (a crash → exit 4, never read as a reload), or something else — a timeout included (the
@@ -713,10 +714,13 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     let collected = await collect();
     // a tagged layer at opacity 0 or in a collapsed box may be about to appear (an entrance fade the quiet window does not
     // see: it changes no element): waited for, then left to finish, before it is called hidden
+    // — and one the page shows only once it was scrolled to is scrolled to, as the reader would
     const unshown = notShowing(specs, collected.tagged).length;
     if (unshown) {
       let left = unshown;
-      for (const until = Date.now() + APPEAR_MS; left && Date.now() < until;) { await sleep(APPEAR_POLL_MS); collected = await collect(); left = notShowing(specs, collected.tagged).length; }
+      const appear = async (): Promise<void> => { for (const until = Date.now() + APPEAR_MS; left && Date.now() < until;) { await sleep(APPEAR_POLL_MS); collected = await collect(); left = notShowing(specs, collected.tagged).length; } };
+      await appear();
+      if (left && (await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS })).height > o.viewport.h + 1) await appear();
       if (left < unshown) { await sleep(QUIET_MS); collected = await collect(); }
     }
     if (o.tags && collected.pathTags) o.tags.result = { found: collected.pathTags.found, missing: collected.pathTags.missing };

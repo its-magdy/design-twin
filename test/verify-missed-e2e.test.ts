@@ -46,7 +46,7 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-24T00:00:00Z", sc
 fs.writeFileSync(screen.replace(/\.json$/, ".assets.json"), JSON.stringify({ files: [{ file: "assets/up.svg", node: "60:6" }] }));
 
 // ---- the builds
-interface Build { font?: string; panel?: string; title?: string; number?: string; icon?: string; turn?: string; wrap?: string; sort?: string; note?: string; script?: string; early?: string }
+interface Build { view?: string; font?: string; panel?: string; title?: string; number?: string; icon?: string; turn?: string; wrap?: string; sort?: string; note?: string; script?: string; early?: string }
 const page = (b: Build): string => `<!doctype html><meta charset="utf-8"><style>
 @font-face{font-family:"${FAMILY}";src:url(${b.font ?? "/kelp.ttf"})}
 body{margin:0}p{margin:0;font:400 16px/20px "${FAMILY}",Arial,sans-serif;color:#112233}
@@ -64,6 +64,8 @@ const BUILDS: Record<string, Build> = {
   // right pages that look odd: a panel that escapes a collapsed box, one that fades in late, one inside a scroller
   escapes: { wrap: "height:0;overflow:hidden", panel: "position:absolute;top:20px;left:0" },
   fades: { wrap: "opacity:0;transition:none", script: "setTimeout(() => { document.querySelector('[data-dt-node=\"60:3\"]').parentElement.style.opacity = 1; }, 1500)" },
+  // (a window lower than the panel: it comes into view only when the page is scrolled)
+  scrolled: { view: "400x16", wrap: "opacity:0", script: "new IntersectionObserver((es, o) => { for (const e of es) if (e.isIntersecting) { e.target.style.opacity = 1; o.disconnect(); } }).observe(document.querySelector('[data-dt-node=\"60:3\"]').parentElement)" },
   bodyless: { script: "document.body.style.cssText='margin:0;height:0;overflow-x:hidden'" },
   faded: { wrap: "opacity:0" },
   collapsed: { wrap: "height:0;overflow:hidden" },
@@ -101,7 +103,7 @@ const judge = async (v: string): Promise<Judged | number> => {
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(expected, exp);
   const t0 = Date.now();
-  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT, "--ready", "none"], 0, env);
+  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT, "--ready", "none", ...(BUILDS[v]?.view !== undefined ? ["--viewport", BUILDS[v].view] : [])], 0, env);
   if (run.status !== 0) { console.log(run.stderr); return run.status ?? 1; }
   runSync(process.execPath, [VS, "--compare", exp, exp.replace(".expected.", ".measured."), "--out", dir], { cwd: tmp });
   const r = readJsonOrNull(exp.replace(".expected.", ".report."), isJsonObject) ?? {};
@@ -125,6 +127,7 @@ const delta = (v: string, id: string, field: string): Row | undefined => of(v).d
 check("the right page: only the sort caret, low; layers the design itself has at opacity 0 are measured", clean("right", 1) && delta("right", "60:7", "text")?.severity === "low");
 check("an absolute panel in a collapsed box shows (that box does not hold it), and so does everything in a <body> of no height", clean("escapes") && clean("bodyless"));
 check("a panel that appears 1.5 s after the page went quiet is waited for", clean("fades"));
+check("a panel that shows once it was scrolled to is scrolled to", clean("scrolled"));
 check("tagged layers under opacity 0: not measured, the reason says so", missing("faded") === "60:3 60:4" && of("faded").notMeasured.every((n) => /none showing .*opacity 0/.test(n.why)) && of("faded").verdict !== "pass");
 check("tagged layers under a collapsed box that clips: not measured, the reason says so", missing("collapsed") === "60:3 60:4" && of("collapsed").notMeasured.every((n) => /collapsed box/.test(n.why)) && of("collapsed").verdict !== "pass");
 check("a text whose own box is collapsed and clips: not measured", missing("collapsedText") === "60:2" && of("collapsedText").verdict !== "pass");

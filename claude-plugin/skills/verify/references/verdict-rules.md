@@ -51,7 +51,8 @@ evidence.
 
 A tagged layer that is rendered but does not show is not measured either: it or an element above it is at `opacity: 0`, or
 it sits in a collapsed box that clips it (`height: 0; overflow: hidden`). The reason starts with `hidden:`. The probe first
-waits up to 2 seconds for one that is still fading in. Not held against a layer drawn in a hover/focus state, or one the design
+waits up to 2 seconds for one that is still fading in, then scrolls the page through once for one that shows only when
+scrolled to. Not held against a layer drawn in a hover/focus state, or one the design
 does not show either (opacity 0 on it or above it).
 
 ## Page overflow at the design width (`overflowX`)

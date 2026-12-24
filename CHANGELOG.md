@@ -102,7 +102,8 @@ list of merged PRs.
     image and stacked fills or strokes, dashed strokes, italics, underline and strikethrough. A missing shadow or a
     gradient built flat used to go unmentioned. Run `--expect` again to get the list.
   - A tagged layer under `opacity: 0`, or in a collapsed box (`height: 0; overflow: hidden`), is listed as not measured.
-    One that is fading in is waited for, and one the design does not show either is measured as before.
+    One that is fading in or shows on scroll is waited for, and one the design does not show either is measured as
+    before.
   - A web font whose file does not load is a `font-family` finding that names the font drawn instead. A font the page
     never declares and the machine lacks is listed once as unverifiable.
   - A wrong icon turned by less than 5° is a wrong icon again, not unverifiable.
