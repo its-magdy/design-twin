@@ -38,6 +38,8 @@ export interface OldNode<T> {
   children: Array<OldNode<T>>;
   /** the designer changed it by hand since (its words, its colour, …): it no longer is what `spec` made */
   edited?: boolean;
+  /** the frame it was built in, when it is in another one now; null when the result does not say (tree-stray.ts) */
+  home?: T | null;
 }
 
 /** The fields a re-send sets on the node itself, one Figma property each (no patch sets them). */
@@ -124,7 +126,7 @@ export function ownSpec(s: TreeNodeSpec): TreeNodeSpec {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** `v` as JSON with every object's keys sorted (and undefined left out), so two equal values compare equal. */
-function canonical(v: unknown): string {
+export function canonical(v: unknown): string {
   if (v === undefined) return "undefined";
   if (v === null || typeof v !== "object") return JSON.stringify(v);
   if (Array.isArray(v)) return "[" + v.map(canonical).join(",") + "]";

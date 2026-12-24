@@ -111,6 +111,10 @@ list of merged PRs.
 - Sending a design again no longer loses a layer you move, while the write runs, into a frame the new design drops. The
   write is refused before anything is removed. Before, a new or kept layer went with the
   frame while the reply said the write succeeded. Update the Figma plugin.
+- Sending a design again no longer loses your edits on a layer you had moved into another of its frames. The write is
+  refused before anything changes, and the error gives the move that puts the layer back. Before, the layer was built
+  again from the design, with your words and colours gone and no warning. A moved layer with no edit the plugin can tell
+  is still built again in its frame, and the reply now says so. Update the Figma plugin.
 - A pull no longer loses what earlier pulls into the same directory wrote:
   - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
     disk but `pages/index.json` no longer listed them.

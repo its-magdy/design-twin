@@ -14,6 +14,9 @@ export const SPEC_DATA = "dtwin.spec";
  *  data with it, the key included, so the key alone does not say the key built it: the id stamped beside it is the
  *  original's, not the copy's. */
 export const ID_DATA = "dtwin.id";
+/** The id of the frame a node was in when the key last built or updated it: in another one now, it was moved since
+ *  (bridge/src/tree-stray.ts). */
+export const PARENT_DATA = "dtwin.parent";
 /** On a component a write made: the id of each property its spec declares, by the spec's name for it (JSON). A property's
  *  key is its name and its id ("Label#12:0"), and a rename in Figma changes the name alone. A property the designer
  *  made and the spec took over is marked "theirs": a spec that drops it does not delete it. */
@@ -35,11 +38,13 @@ const indexEntry = (key: string): string => "dtwin.key:" + key;
 export function markNode(n: BaseNode, key: string): void {
   n.setPluginData(KEY_DATA, key);
   n.setPluginData(ID_DATA, key ? n.id : "");
+  if (!key) n.setPluginData(PARENT_DATA, "");
 }
 /** Mark `n` as built by the spec with `key` from `spec` (its own fields). */
 export function stampNode(n: BaseNode, key: string, spec: TreeNodeSpec): void {
   markNode(n, key);
   n.setPluginData(SPEC_DATA, JSON.stringify(ownSpec(spec)));
+  n.setPluginData(PARENT_DATA, n.parent ? n.parent.id : "");
 }
 
 /** Whose `n` is, for `key`: "ours" (the key built it: its stamp names its own id), "legacy" (stamped with the key by a
@@ -67,6 +72,20 @@ const holds = (n: SceneNode): n is FrameNode | ComponentNode | ComponentSetNode 
 
 /** The earlier spec, read back off the nodes `key` built (null when `n`'s stored spec is unreadable). */
 export function readOld(n: SceneNode, key: string): OldNode<SceneNode> | null {
+  const root = readNode(n, key);
+  if (!root) return null;
+  const byId = new Map<string, SceneNode>();
+  const walk = (o: OldNode<SceneNode>, see: (o: OldNode<SceneNode>, parent: OldNode<SceneNode> | null) => void, parent: OldNode<SceneNode> | null): void => { see(o, parent); for (const c of o.children) walk(c, see, o); };
+  walk(root, (o) => byId.set(o.ref.id, o.ref), null);
+  walk(root, (o, parent) => {
+    if (!parent) return;
+    const id = o.ref.getPluginData(PARENT_DATA);
+    if (id === "") o.home = null;
+    else if (id !== parent.ref.id) { const home = byId.get(id); if (home) o.home = home; }
+  }, null);
+  return root;
+}
+function readNode(n: SceneNode, key: string): OldNode<SceneNode> | null {
   let spec: unknown;
   try { spec = JSON.parse(n.getPluginData(SPEC_DATA)) as unknown; } catch { return null; }
   if (!isObj(spec)) return null;
@@ -75,7 +94,7 @@ export function readOld(n: SceneNode, key: string): OldNode<SceneNode> | null {
     for (const c of n.children) {
       // A layer the designer added (or a copy they made of one of the key's, which carries its stamp): not the spec's.
       if (!keyBuilt(c, key)) continue;
-      const o = readOld(c, key);
+      const o = readNode(c, key);
       if (o) children.push(o);
     }
   }

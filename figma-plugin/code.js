@@ -140,7 +140,7 @@
     const n = limit || 8;
     const seen = /* @__PURE__ */ new Set();
     const out = [];
-    (function walk(node, isRoot) {
+    (function walk2(node, isRoot) {
       if (!node || typeof node !== "object" || node.hidden && !isRoot || out.length >= n) return;
       if (node.type === "TEXT" && typeof node.text === "string") {
         const t = node.text.trim();
@@ -151,7 +151,7 @@
       }
       for (const c of node.children || []) {
         if (out.length >= n) break;
-        walk(c, false);
+        walk2(c, false);
       }
     })(root, true);
     return out;
@@ -160,8 +160,8 @@
     const doc = layersDoc || {};
     const { layers, index, ...rest } = doc;
     const rowSrc = doc.sourceFile ? { sourceFile: doc.sourceFile, ...doc.sourceFileKey ? { sourceFileKey: doc.sourceFileKey } : {} } : {};
-    const walk = { ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc };
-    const stamped = (list) => list.map((e) => ({ ...e, ...walk }));
+    const walk2 = { ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc };
+    const stamped = (list) => list.map((e) => ({ ...e, ...walk2 }));
     if (Array.isArray(rest.pageSettings)) rest.pageSettings = stamped(rest.pageSettings);
     if (Array.isArray(rest.measurements)) rest.measurements = stamped(rest.measurements);
     const join = (...parts) => ["pages"].concat(parts).join(sep);
@@ -200,7 +200,7 @@
       const list = ofPage(rest.measurements, b);
       return list.length || ofPage(rest.pagesRead, b).some((p) => p.measurements === true) ? list : void 0;
     };
-    const indexFiles = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), walk, flows: ofPage(rest.flows, b), pageSettings: ofPage(rest.pageSettings, b), ...ifDefined("measurements", measurementsOf(b)), layers: b.entries } }));
+    const indexFiles = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), walk: walk2, flows: ofPage(rest.flows, b), pageSettings: ofPage(rest.pageSettings, b), ...ifDefined("measurements", measurementsOf(b)), layers: b.entries } }));
     return { meta, layerFiles, indexFiles, rootIndex: join("index.json") };
   }
 
@@ -1509,9 +1509,9 @@
   var PAINT_LISTS = ["fills", "paints"];
   function imagePaintsIn(v, at3) {
     const out = [];
-    const walk = (x, p) => {
+    const walk2 = (x, p) => {
       if (Array.isArray(x)) {
-        for (let i = 0; i < x.length; i++) walk(x[i], p + "[" + i + "]");
+        for (let i = 0; i < x.length; i++) walk2(x[i], p + "[" + i + "]");
         return;
       }
       if (!isObj3(x)) return;
@@ -1525,10 +1525,10 @@
           }
           continue;
         }
-        walk(val, kp);
+        walk2(val, kp);
       }
     };
-    walk(v, at3);
+    walk2(v, at3);
     return out;
   }
   function inlineImageProblem(p) {
@@ -3153,7 +3153,7 @@
         summary.warnings.push(...r.summary.warnings);
       }
     };
-    const walk = (n, at3, depth, parentFlex) => {
+    const walk2 = (n, at3, depth, parentFlex) => {
       if (++count2 > MAX_TREE_NODES) {
         tooMany = true;
         return;
@@ -3333,11 +3333,11 @@
         if (isObj4(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
         summary.unbound += unboundOf(n, kind);
       }
-      if (Array.isArray(n.children)) n.children.forEach((c, i) => walk(c, path + ".children[" + i + "]", depth + 1, flex));
+      if (Array.isArray(n.children)) n.children.forEach((c, i) => walk2(c, path + ".children[" + i + "]", depth + 1, flex));
     };
     if (!isObj4(tree)) problems.push("tree: must be a node object (the root frame)");
     else {
-      walk(tree, "tree", 0, null);
+      walk2(tree, "tree", 0, null);
       if (comp && isObj4(tree)) {
         for (const name of comp.defs.keys()) if (!comp.used.has(name)) summary.warnings.push("tree.props[" + JSON.stringify(name) + "]: no layer uses it (wire one with `propRefs`), so an instance can set it but nothing shows it");
         summary.component = { type: comp.type, name: comp.name, variants: comp.type === "COMPONENT_SET" && Array.isArray(tree.children) ? tree.children.length : 0, props: [...comp.defs.keys()] };
@@ -9988,6 +9988,7 @@
   var KEY_DATA = "dtwin.key";
   var SPEC_DATA = "dtwin.spec";
   var ID_DATA = "dtwin.id";
+  var PARENT_DATA = "dtwin.parent";
   var PROPS_DATA = "dtwin.props";
   var propId = (key) => key.slice(key.lastIndexOf("#") + 1);
   var propIdData = (keys, theirs = /* @__PURE__ */ new Set()) => keys.size ? JSON.stringify([...keys].map(([name, key]) => theirs.has(name) ? [name, propId(key), "theirs"] : [name, propId(key)])) : "";
@@ -10007,10 +10008,12 @@
   function markNode(n, key) {
     n.setPluginData(KEY_DATA, key);
     n.setPluginData(ID_DATA, key ? n.id : "");
+    if (!key) n.setPluginData(PARENT_DATA, "");
   }
   function stampNode(n, key, spec) {
     markNode(n, key);
     n.setPluginData(SPEC_DATA, JSON.stringify(ownSpec(spec)));
+    n.setPluginData(PARENT_DATA, n.parent ? n.parent.id : "");
   }
   function ownership(n, key) {
     if (!key || n.getPluginData(KEY_DATA) !== key) return "foreign";
@@ -10027,6 +10030,26 @@
   var isObj11 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var holds = (n) => n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET";
   function readOld(n, key) {
+    const root = readNode(n, key);
+    if (!root) return null;
+    const byId = /* @__PURE__ */ new Map();
+    const walk2 = (o, see, parent) => {
+      see(o, parent);
+      for (const c of o.children) walk2(c, see, o);
+    };
+    walk2(root, (o) => byId.set(o.ref.id, o.ref), null);
+    walk2(root, (o, parent) => {
+      if (!parent) return;
+      const id = o.ref.getPluginData(PARENT_DATA);
+      if (id === "") o.home = null;
+      else if (id !== parent.ref.id) {
+        const home = byId.get(id);
+        if (home) o.home = home;
+      }
+    }, null);
+    return root;
+  }
+  function readNode(n, key) {
     let spec;
     try {
       spec = JSON.parse(n.getPluginData(SPEC_DATA));
@@ -10038,7 +10061,7 @@
     if (holds(n)) {
       for (const c of n.children) {
         if (!keyBuilt(c, key)) continue;
-        const o = readOld(c, key);
+        const o = readNode(c, key);
         if (o) children.push(o);
       }
     }
@@ -12587,7 +12610,7 @@
       copiedLayers(c, out);
     }
   }
-  function makeCopy(r, patches, strays) {
+  function makeCopy(r, patches, strays2) {
     const places = [];
     for (const e of r.edits) {
       const p = placeIn(r.source, e.node);
@@ -12612,7 +12635,7 @@
         copy2.remove();
       } catch {
       }
-      if (!copy2.removed) strays.push(copy2);
+      if (!copy2.removed) strays2.push(copy2);
       throw e;
     }
     return copy2;
@@ -13398,7 +13421,7 @@
       if (!n.tokens) n.tokens = {};
       return n.tokens;
     };
-    const walk = (n, path) => {
+    const walk2 = (n, path) => {
       const kind = nodeKind(n);
       if (kind === "CLONE" || kind === "INSTANCE" || kind === "SVG" || kind === null) return;
       const t = n.tokens ? n.tokens : {};
@@ -13511,9 +13534,9 @@
           }
         }
       }
-      (n.children || []).forEach((c, i) => walk(c, path + ".children[" + i + "]"));
+      (n.children || []).forEach((c, i) => walk2(c, path + ".children[" + i + "]"));
     };
-    walk(copy2, "tree");
+    walk2(copy2, "tree");
     return { spec: copy2, outcome };
   }
   function bindCounts(outcome, instanced, unbound) {
@@ -14843,25 +14866,25 @@
   }
   function topFrames(page) {
     const out = [];
-    const walk = (parent) => {
+    const walk2 = (parent) => {
       for (const c of parent.children) {
-        if (c.type === "SECTION") walk(c);
+        if (c.type === "SECTION") walk2(c);
         else if (TOP_TYPES.indexOf(c.type) >= 0) out.push(c);
       }
     };
-    walk(page);
+    walk2(page);
     return out;
   }
   function layersIn(top) {
     const out = [];
-    const walk = (n) => {
+    const walk2 = (n) => {
       if (!("children" in n) || n.type === "INSTANCE") return;
       for (const c of n.children) {
         out.push(c);
-        walk(c);
+        walk2(c);
       }
     };
-    walk(top);
+    walk2(top);
     return out;
   }
   function variantOf(n) {
@@ -15602,10 +15625,10 @@
     for (const x of nodes) out.add(x.id);
     return out;
   }
-  function takenWith(n, moves, walk) {
-    return idsOfNodes(takenNodes(n, moves, walk));
+  function takenWith(n, moves, walk2) {
+    return idsOfNodes(takenNodes(n, moves, walk2));
   }
-  function takenNodes(n, moves, walk) {
+  function takenNodes(n, moves, walk2) {
     const movedTo = /* @__PURE__ */ new Map();
     for (const [, m] of [...moves].sort((a, b) => a[0] - b[0])) movedTo.set(m.node.id, m.parent);
     const up = (x) => {
@@ -15620,7 +15643,7 @@
       }
       return false;
     };
-    const candidates = [...walk(n), ...[...moves.values()].flatMap((m) => walk(m.node))];
+    const candidates = [...walk2(n), ...[...moves.values()].flatMap((m) => walk2(m.node))];
     const seen = /* @__PURE__ */ new Set();
     const out = [];
     for (const c of candidates) if (!seen.has(c.id) && under3(c)) {
@@ -16239,10 +16262,10 @@
     return { applied: { id: st.id }, kind: "style change", what: "the " + st.type.toLowerCase() + " style '" + st.name + "'", restore };
   }
   function boundIds(node, out) {
-    const walk = (v, depth) => {
+    const walk2 = (v, depth) => {
       if (!v || typeof v !== "object" || depth > 4) return;
       if (Array.isArray(v)) {
-        for (const x of v) walk(x, depth + 1);
+        for (const x of v) walk2(x, depth + 1);
         return;
       }
       if (getF3(v, "type") === "VARIABLE_ALIAS") {
@@ -16250,10 +16273,10 @@
         if (typeof id === "string") out.add(id);
         return;
       }
-      for (const k of Object.keys(v)) walk(getF3(v, k), depth + 1);
+      for (const k of Object.keys(v)) walk2(getF3(v, k), depth + 1);
     };
     try {
-      walk(getF3(node, "boundVariables"), 0);
+      walk2(getF3(node, "boundVariables"), 0);
     } catch {
     }
     for (const k of ["fills", "strokes", "effects"]) {
@@ -16264,7 +16287,7 @@
         list = null;
       }
       if (Array.isArray(list)) {
-        for (const p of list) if (p && typeof p === "object") walk(getF3(p, "boundVariables"), 0);
+        for (const p of list) if (p && typeof p === "object") walk2(getF3(p, "boundVariables"), 0);
       }
     }
   }
@@ -16536,6 +16559,91 @@
     return warnings.length ? { steps: steps2, warnings } : { steps: steps2 };
   }
 
+  // ../bridge/src/tree-stray.ts
+  var wholeOld = (o) => canonical2([ownSpec(o.spec), o.children.map(wholeOld)]);
+  var wholeNew = (s) => canonical2([ownSpec(s), (s.children || []).map(wholeNew)]);
+  function walk(o, see) {
+    see(o);
+    for (const c of o.children) walk(c, see);
+  }
+  function putHome(old, back) {
+    const nodes = /* @__PURE__ */ new Map(), parents = /* @__PURE__ */ new Map();
+    const copy2 = (o) => {
+      const c = { ...o, children: o.children.map(copy2) };
+      nodes.set(c.ref, c);
+      for (const k of c.children) parents.set(k.ref, c);
+      return c;
+    };
+    const root = copy2(old);
+    for (const ref2 of back) {
+      const n = nodes.get(ref2), from = parents.get(ref2), to = nodes.get(n.home);
+      if (!from || !to) continue;
+      let below2 = false;
+      walk(n, (x) => {
+        if (x === to) below2 = true;
+      });
+      if (below2) continue;
+      from.children = from.children.filter((c) => c !== n);
+      to.children.push(n);
+      parents.set(ref2, to);
+    }
+    return root;
+  }
+  function straysOf(old, spec, plan) {
+    const out = [];
+    const known = /* @__PURE__ */ new Set();
+    const moved = [], unrecorded = [];
+    walk(old, (n) => known.add(n.ref));
+    walk(old, (n) => {
+      if (n.home === null) unrecorded.push(n);
+      else if (n.home !== void 0 && known.has(n.home)) moved.push(n);
+    });
+    const keptAs = new Map(plan.kept.map((k) => [k.ref, k.spec]));
+    const settled = (n) => {
+      const s = keptAs.get(n.ref);
+      return s !== void 0 && (s.handle !== void 0 && s.handle === n.spec.handle || wholeOld(n) === wholeNew(s));
+    };
+    const astray = moved.filter((n) => !settled(n));
+    if (astray.length) {
+      const back = putHome(old, new Set(astray.map((n) => n.ref)));
+      const nodes = /* @__PURE__ */ new Map();
+      walk(back, (n) => nodes.set(n.ref, n));
+      const paths = /* @__PURE__ */ new Map();
+      const see = (s, path) => {
+        paths.set(s, path);
+        (s.children || []).forEach((c, i) => see(c, path + ".children[" + i + "]"));
+      };
+      see(spec, "tree");
+      const home = planUpdate(back, spec);
+      const at3 = /* @__PURE__ */ new Map();
+      for (const k of home.kept) at3.set(k.ref, paths.get(k.spec) || "tree");
+      for (const b of home.builds) if (b.replaces !== null && b.was && nodeKind(b.was) === nodeKind(b.spec)) at3.set(b.replaces, b.path);
+      for (const p of home.byPlace) at3.delete(p.ref);
+      for (const u of home.unsure) for (const r of u.refs) if (!at3.has(r)) at3.set(r, u.path);
+      for (const n of astray) {
+        const path = at3.get(n.ref);
+        if (path === void 0) continue;
+        let edited = false;
+        walk(nodes.get(n.ref), (x) => {
+          if (x.edited === true && at3.has(x.ref)) edited = true;
+        });
+        if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: n.home, path, edited });
+      }
+    }
+    const replaced = /* @__PURE__ */ new Set();
+    for (const b of plan.builds) if (b.replaces !== null) replaced.add(b.replaces);
+    const going = unrecorded.filter((n) => n !== old && !keptAs.has(n.ref) && !replaced.has(n.ref));
+    if (!going.some(editedIn)) return out;
+    const fresh = plan.builds.filter((b) => b.replaces === null).map((b) => ({ b, whole: wholeNew(b.spec) }));
+    const olds = going.map((n) => ({ n, whole: wholeOld(n) }));
+    for (const { b, whole: whole3 } of fresh) {
+      const like = b.spec.handle !== void 0 ? olds.filter((o2) => o2.n.spec.handle === b.spec.handle && nodeKind(o2.n.spec) === nodeKind(b.spec)) : fresh.filter((f) => f.whole === whole3).length === 1 ? olds.filter((o2) => o2.whole === whole3) : [];
+      const o = like[0];
+      if (o && like.length === 1 && editedIn(o.n)) out.push({ ref: o.n.ref, home: b.parent, path: b.path, edited: true });
+    }
+    return out;
+  }
+
   // src/keyed.ts
   var isObj14 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var label7 = (n) => "'" + n.name + "' (" + n.id + ")";
@@ -16594,19 +16702,44 @@
   }
   function upgradeStamps(plan, key, changes) {
     const todo = [];
-    const walk = (n, top) => {
+    const walk2 = (n, top) => {
       const own4 = ownership(n, key);
       if (own4 === "foreign") return;
       if (!top && n.getPluginData(SPEC_DATA) !== "") return;
       if (own4 === "legacy") todo.push(n);
-      if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) walk(c, false);
+      if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) walk2(c, false);
     };
-    for (const k of plan.kept) walk(k.ref, true);
+    for (const k of plan.kept) walk2(k.ref, true);
     if (!todo.length) return;
     changes.push({ applied: {}, kind: "stored spec", what: "the node ids stamped on an earlier result", restore() {
       for (const n of todo) if (!n.removed) n.setPluginData(ID_DATA, "");
     } });
     for (const n of todo) n.setPluginData(ID_DATA, n.id);
+  }
+  function recordParents(plan, root, changes) {
+    const todo = [];
+    for (const { ref: n } of plan.kept) {
+      const was = n.getPluginData(PARENT_DATA), now = n.parent ? n.parent.id : "";
+      if (n !== root && was !== now) todo.push([n, was, now]);
+    }
+    if (!todo.length) return;
+    changes.push({ applied: {}, kind: "stored spec", what: "the frames recorded on an earlier result", restore() {
+      for (const [n, was] of todo) if (!n.removed) n.setPluginData(PARENT_DATA, was);
+    } });
+    for (const [n, , now] of todo) n.setPluginData(PARENT_DATA, now);
+  }
+  function strays(old, spec, plan) {
+    const goes = /* @__PURE__ */ new Set(), stays = /* @__PURE__ */ new Set();
+    for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
+    for (const k of plan.kept) stays.add(k.ref.id);
+    const lost = [], said2 = [];
+    const where = (s) => s.path + ": " + label7(s.ref) + " is in " + (s.ref.parent ? label7(s.ref.parent) : "no frame") + " now, not in " + label7(s.home) + " where the spec has it";
+    for (const s of straysOf(old, spec, plan)) {
+      if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
+      if (s.edited) lost.push(where(s) + ', and it was changed by hand (or a layer in it was), so building it again there would lose that; in a write of its own, move it back (`{op: "move", nodeId: "' + s.ref.id + '", parentId: "' + s.home.id + '"}`), or delete it if the change may go, then send the spec again');
+      else said2.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
+    }
+    return { lost, said: said2 };
   }
   function leaveOut(op, fields2) {
     const has3 = fields2.filter((f) => op[f] !== void 0).map((f) => "`" + f + "`");
@@ -16710,6 +16843,8 @@
       });
       const goes = /* @__PURE__ */ new Set();
       for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
+      const moved = strays(old, t.spec, plan);
+      for (const m of moved.lost) bad(m);
       for (const b of plan.builds) {
         if (!b.replaces) continue;
         const f = foreignIn(b.replaces, key);
@@ -16759,7 +16894,7 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
+      if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, strayed: moved.said, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
     }
     return { problems };
   }
@@ -16960,7 +17095,7 @@
           defs.wiring = planWiring(defs, plan.kept);
           leaveBound(plan, defs);
         }
-        const locks = lockProblems(plan);
+        const locks = [...strays(old, checked.expanded, plan).lost, ...lockProblems(plan)];
         for (const n of updatedNodes(plan, defs)) updates(n);
         for (const id of changedBy(plan, key)) if (!own4(id)) ids.add(id);
         const mains = comp ? [] : mainsChangedBy(plan);
@@ -17168,16 +17303,17 @@
     }
   }
   function restamp2(stamps, key, changes) {
-    const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(ID_DATA)]);
+    const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(ID_DATA), s.ref.getPluginData(PARENT_DATA)]);
     changes.push({
       applied: {},
       kind: "stored spec",
       what: "the spec stored on " + stamps.length + " node(s)",
       // A node deleted since took its stored spec with it: nothing to put back on it (its fields throw when read).
       restore() {
-        for (const [n, v, id] of was) if (!n.removed) {
+        for (const [n, v, id, at3] of was) if (!n.removed) {
           n.setPluginData(SPEC_DATA, v);
           n.setPluginData(ID_DATA, id);
+          n.setPluginData(PARENT_DATA, at3);
         }
       }
     });
@@ -17218,6 +17354,7 @@
     }
     const made2 = newMade(t.refs, t.clones);
     const built = [];
+    for (const m of u.strayed) t.landed.push(m);
     for (const w of plan.byPlace) if (inDocument(w.ref)) t.landed.push(w.path + ": " + label7(w.ref) + " was taken for this child by its place alone (they share no words), and keeps what the designer changed on it by hand that the spec does not set; if it is another layer, give it a `handle`");
     for (const [i, b] of plan.builds.entries()) {
       consent2();
@@ -17275,6 +17412,7 @@
     }
     consent2();
     upgradeStamps(plan, key, changes);
+    recordParents(plan, u.root, changes);
     let props = /* @__PURE__ */ new Map();
     let rewired = 0;
     if (u.component) {
@@ -17350,12 +17488,12 @@
   async function scopeLayers(rule, bad, selected) {
     const out = [];
     const seen = /* @__PURE__ */ new Set();
-    const walk = (n, page) => {
+    const walk2 = (n, page) => {
       if (n.type === "COMPONENT" || n.type === "COMPONENT_SET" || seen.has(n.id)) return;
       seen.add(n.id);
       out.push({ node: n, page });
       if (n.type === "INSTANCE") return;
-      if ("children" in n) for (const k of n.children) walk(k, page);
+      if ("children" in n) for (const k of n.children) walk2(k, page);
     };
     const s = rule.scope;
     if (s === "selection") {
@@ -17377,7 +17515,7 @@
         return { hits: out };
       }
       if (goneAmong(sel, bad, "layer")) return { hits: out };
-      for (const n of sel) if (!inSource(n)) walk(n, pageOf3(n) || figma.currentPage);
+      for (const n of sel) if (!inSource(n)) walk2(n, pageOf3(n) || figma.currentPage);
       return { hits: out, selection: sel.map((n) => n.id) };
     }
     let pages;
@@ -17403,7 +17541,7 @@
         continue;
       }
       if (goneFrom(p, bad, "page")) continue;
-      for (const k of p.children) walk(k, p);
+      for (const k of p.children) walk2(k, p);
     }
     return { hits: out };
   }
@@ -18001,13 +18139,13 @@
   var sameLinks = (a, b) => JSON.stringify(writableReactions(linksOf(a))) === JSON.stringify(writableReactions(linksOf(b)));
   function goesTo(list) {
     const out = [];
-    const walk = (actions) => {
+    const walk2 = (actions) => {
       for (const a of actions) {
         if (a.type === "NODE" && a.destinationId) out.push(a.destinationId);
-        if (a.type === "CONDITIONAL") for (const b of a.conditionalBlocks) walk(b.actions);
+        if (a.type === "CONDITIONAL") for (const b of a.conditionalBlocks) walk2(b.actions);
       }
     };
-    for (const r of list) walk(r.actions || (r.action ? [r.action] : []));
+    for (const r of list) walk2(r.actions || (r.action ? [r.action] : []));
     return out;
   }
   function belowIds(n, out = /* @__PURE__ */ new Set()) {
@@ -18088,12 +18226,12 @@
   }
   function linksOn(page) {
     const out = [];
-    const walk = (n) => {
+    const walk2 = (n) => {
       const to = goesTo(linksOf(n));
       if (to.length) out.push({ from: n, to });
-      for (const c of kids(n)) walk(c);
+      for (const c of kids(n)) walk2(c);
     };
-    for (const c of page.children) walk(c);
+    for (const c of page.children) walk2(c);
     return out;
   }
   function lose(f, p) {
@@ -21011,13 +21149,13 @@
   }
   function sectionsAround(s, moves) {
     const out = [];
-    const walk = (n) => {
+    const walk2 = (n) => {
       for (let p = n; p && p.type === "SECTION" && out.indexOf(p) < 0; p = p.parent) {
         out.push(p);
-        for (const m of moves.values()) if (m.node === p) walk(m.parent);
+        for (const m of moves.values()) if (m.node === p) walk2(m.parent);
       }
     };
-    walk(s);
+    walk2(s);
     return out;
   }
   var layerGone = (on) => on !== null && "parent" in on && !inDocument(on);

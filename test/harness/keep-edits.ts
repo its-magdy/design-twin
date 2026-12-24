@@ -269,6 +269,108 @@ export const cases: Case[] = [{
     ok(`[KEEP-RESEND] a lone text rewritten: in place, its colour kept, and said (${JSON.stringify(one.warnings)})`, one.ok && hello?.characters === "Goodbye" && hex(hello) === "#ff0000" && (one.warnings ?? []).some((x) => /was taken for this child by its place alone/.test(x)));
   },
 }, {
+  name: "Keyed re-send: a layer moved to another frame before it is never built again without the designer's changes (#372)",
+  async run() {
+    const T: Spec = { text: "Total", name: "T" };
+    const A: Spec = { name: "A", children: [{ name: "In A", children: [{ text: "Deep" }] }] };
+    const B: Spec = { name: "B", children: [{ text: "Note", name: "Note" }] };
+    const S = (...children: Spec[]): { op: "createTree"; tree: Spec } => ({ op: "createTree", tree: { key: "k", name: "S", children } });
+    const into = (n: FakeNode, f: FakeNode): void => { (f.appendChild as (c: FakeNode) => void)(n); };
+    const world = async (first: { op: "createTree"; tree: Spec }) => {
+      const w = await reviewed();
+      const r = await send(w, [first]);
+      if (!r.ok) throw new Error(String(r.error));
+      return w;
+    };
+    const state = (w: Awaited<ReturnType<typeof reviewed>>): string => JSON.stringify((function read(n: FakeNode): unknown { return [n.id, n.name, n.characters, kids(n).map(read)]; })(named(w, "S")));
+    const older = (w: Awaited<ReturnType<typeof reviewed>>): void => { (function wipe(n: FakeNode): void { (n.setPluginData as (k: string, v: string) => void)("dtwin.parent", ""); kids(n).forEach(wipe); })(named(w, "S")); };
+
+    for (const handle of [false, true]) for (const old of [false, true]) for (const [what, where, next] of [
+      ["the frame it is in is dropped", "A", (t: Spec) => S(t, B)],
+      ["a frame below it is, with it inside", "In A", (t: Spec) => S(t, B)],
+      ["the frame it is in stays", "B", (t: Spec) => S(A, t, B)],
+      ["the spec is the same", "A", (t: Spec) => S(A, t, B)],
+    ] as Array<[string, string, (t: Spec) => { op: "createTree"; tree: Spec }]>) {
+      const t = handle ? { ...T, handle: "t" } : T;
+      const w = await world(S(A, t, B));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      into(n, named(w, where));
+      if (old) older(w);
+      const was = state(w);
+      const r = await send(w, [next(t)]);
+      const said = `${what}${handle ? ", with a handle" : ""}${old ? ", built by an older plugin" : ""}`;
+      ok(`[KEEP-RESEND] moved and edited; ${said}: refused, nothing changed (${String(r.error)})`,
+        !r.ok && r.applied.length === 0 && state(w) === was && new RegExp("tree\\.children\\[\\d\\]: 'T' \\(n:\\d+\\) is in '" + where + "' \\(n:\\d+\\) now, not in 'S'").test(r.error ?? ""));
+      const op = /`(\{op: "move".*?\})`/.exec(r.error ?? "")?.[1] ?? "";
+      const [nodeId, parentId] = [...op.matchAll(/Id: "([^"]+)"/g)].map((m) => m[1] ?? "");
+      const back = await send(w, [{ op: "move", nodeId: nodeId ?? "", parentId: parentId ?? "" }]);
+      const again = await send(w, [next(t)]);
+      ok(`[KEEP-RESEND] …the move the error names, then the same spec: it keeps its id and words (${String(back.error ?? again.error)})`,
+        back.ok && again.ok && named(w, "T") === n && n.removed !== true && n.characters === "Total due" && n.parent === named(w, "S"));
+    }
+
+    // An edit on a layer inside the moved one.
+    const card: Spec = { name: "Card", children: [{ text: "Hi", name: "Hi" }, { text: "Bye", name: "Bye" }] };
+    for (const [edit, next, refused] of [["Hi", card, true], ["Hi", { ...card, children: [{ text: "Bye", name: "Bye" }] }, false]] as Array<[string, Spec, boolean]>) {
+      const w = await world(S(A, card));
+      named(w, edit).characters = "Mine";
+      into(named(w, "Card"), named(w, "A"));
+      const r = await send(w, [S(next)]);
+      ok(`[KEEP-RESEND] a frame moved, a layer in it edited, which the new spec ${refused ? "has: refused" : "drops: it lands"} (${String(r.error)})`, r.ok === !refused && (!refused || /'Card' .* is in 'A'/.test(r.error ?? "")));
+    }
+
+    // Moved with no change that can be told: built again as before, and said.
+    {
+      const w = await world(S(A, T, B));
+      const n = named(w, "T");
+      into(n, named(w, "A"));
+      const r = await send(w, [S(T, B)]);
+      ok(`[KEEP-RESEND] moved, not edited: built again in its frame, and said (${JSON.stringify(r.warnings)}; ${String(r.error)})`, r.ok && !w.alive().includes(n) && kids(named(w, "S")).map((c) => c.name).join() === "T,B" && (r.warnings ?? []).some((x) => /'T' \(n:\d+\) is in 'A' .* now, not in 'S' .*built again there/.test(x)));
+      const quiet = await send(w, [S(T, B)]);
+      ok(`[KEEP-RESEND] …and the next one is an ordinary re-send (${JSON.stringify(quiet)})`, quiet.ok && quiet.applied[0]?.unchanged === true && !(quiet.warnings ?? []).some((x) => /not in/.test(x)));
+    }
+
+    // The spec takes the designer's move over: the layer is where it belongs, and stays so.
+    for (const t of [T, { ...T, handle: "t" }]) {
+      const w = await world(S(A, t, B));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      into(n, named(w, "B"));
+      const adopted = { ...B, children: [...(B.children as Spec[]), t] };
+      const r = await send(w, [S(adopted)]);
+      const then = await send(w, [S(adopted)]);
+      ok(`[KEEP-RESEND] the new spec has it where it was moved to: kept there, edit and all (${String(r.error ?? then.error)})`, r.ok && then.ok && then.applied[0]?.unchanged === true && named(w, "T") === n && n.characters === "Total due" && n.parent === named(w, "B") && !(r.warnings ?? []).some((x) => /not in/.test(x)));
+    }
+
+    // Ordinary re-sends: what the design dropped goes, edited or moved or not, and what it changed is set in place.
+    const plain: Array<[string, (w: Awaited<ReturnType<typeof reviewed>>) => void, Spec[], string]> = [
+      ["an edited layer the spec drops, moved into a frame it drops too", (w) => { named(w, "T").characters = "Mine"; into(named(w, "T"), named(w, "A")); }, [B], "B"],
+      ["an edited layer the spec drops, moved into a frame that stays", (w) => { named(w, "T").characters = "Mine"; into(named(w, "T"), named(w, "B")); }, [A, B], "A,B"],
+      ["an edited layer of a dropped frame, with one of that name new elsewhere", (w) => { named(w, "Note").characters = "Mine"; }, [A, T, { text: "Other words", name: "Note" }], "A,T,Note"],
+      ["an edited layer that was not moved", (w) => { named(w, "T").characters = "Mine"; }, [{ ...T, opacity: 0.5 }, B], "T,B"],
+    ];
+    for (const [what, edit, next, left] of plain) {
+      const w = await world(S(A, T, B));
+      const t = named(w, "T");
+      edit(w);
+      const r = await send(w, [S(...next)]);
+      const names = kids(named(w, "S")).map((c) => c.name).join();
+      ok(`[KEEP-RESEND] ordinary: ${what} (${names}; ${String(r.error)})`, r.ok && names === left && !(r.warnings ?? []).some((x) => /not in/.test(x)) && (what !== "an edited layer that was not moved" || (named(w, "T") === t && t.characters === "Mine" && t.opacity === 0.5)));
+    }
+
+    // A batch that fails puts the records back: the next re-send still knows where the layer was built.
+    {
+      const w = await world(S(A, T, B));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      into(n, named(w, "B"));
+      const failed = await send(w, [S({ ...B, children: [...(B.children as Spec[]), T] }), { op: "setFill", nodeId: "gone:1", color: "#fff" }]);
+      const r = await send(w, [S(T, B)]);
+      ok(`[KEEP-RESEND] after a batch that failed: still refused (${String(r.error)})`, !failed.ok && !r.ok && /'T' .* is in 'B'/.test(r.error ?? "") && n.characters === "Total due");
+    }
+  },
+}, {
   name: "Apply: a value the designer changed while the card was up is not overwritten: the card shows it, and waits again (#285)",
   async run() {
     const w = await reviewed();

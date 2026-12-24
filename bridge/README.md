@@ -1382,7 +1382,11 @@ same key comes back and the result is still in the file, it is updated instead o
   takes over the words, colour and name the designer gave the old one by hand, unless the new spec changes them, and
   `warnings` says so (and says when a font they set by hand is not kept); new `runs` over words they edited, or new words
   over a text they coloured in part, are refused;
-- a frame whose children change order is reordered, and a layer the designer added inside keeps its place.
+- a frame whose children change order is reordered, and a layer the designer added inside keeps its place;
+- a layer moved into another frame of the result since the last send, which the spec still has where it was: if it, or a
+  layer in it, was changed by hand, the batch is refused, and the error gives the `move` that puts it back (send that in
+  a write of its own, then the spec again). With no change the plugin can tell, it is built again in its frame, the
+  moved one is removed, and `warnings` says so. A spec that has the layer where it was moved to keeps it there.
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
 the batch (move the layer out, or keep the node in the spec). So does one that someone moves another layer of the same

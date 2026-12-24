@@ -34,9 +34,10 @@
 import type { AppliedWrite, WriteImpactStep, WriteOp } from "../../bridge/src/commands.ts";
 import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
-import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type Plan } from "../../bridge/src/tree-diff.ts";
+import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type OldNode, type Plan } from "../../bridge/src/tree-diff.ts";
+import { straysOf, type Stray } from "../../bridge/src/tree-stray.ts";
 import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
-import { ID_DATA, keyBuilt, ownership, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
+import { ID_DATA, keyBuilt, ownership, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
 import { carriedFrom, carryOver, type Carried } from "./hand-edits";
@@ -69,6 +70,8 @@ export interface KeyedUpdate {
   goes: ReadonlySet<string>;
   /** nodes the new spec drops that are left in place: stamped by a build that recorded no node ids (keyed-store.ts) */
   notRemoved?: SceneNode[];
+  /** what the reply says of the layers built again in their frame because they were moved to another one (strays) */
+  strayed: string[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -155,6 +158,36 @@ function upgradeStamps(plan: Plan<SceneNode>, key: string, changes: Change[]): v
   if (!todo.length) return;
   changes.push({ applied: {}, kind: "stored spec", what: "the node ids stamped on an earlier result", restore() { for (const n of todo) if (!n.removed) n.setPluginData(ID_DATA, ""); } });
   for (const n of todo) n.setPluginData(ID_DATA, n.id);
+}
+
+/** Record on each kept node the frame it is in now (its Change puts the old record back). */
+function recordParents(plan: Plan<SceneNode>, root: SceneNode, changes: Change[]): void {
+  const todo: Array<readonly [SceneNode, string, string]> = [];
+  for (const { ref: n } of plan.kept) {
+    const was = n.getPluginData(PARENT_DATA), now = n.parent ? n.parent.id : "";
+    if (n !== root && was !== now) todo.push([n, was, now]);
+  }
+  if (!todo.length) return;
+  changes.push({ applied: {}, kind: "stored spec", what: "the frames recorded on an earlier result", restore() { for (const [n, was] of todo) if (!n.removed) n.setPluginData(PARENT_DATA, was); } });
+  for (const [n, , now] of todo) n.setPluginData(PARENT_DATA, now);
+}
+
+/** The layers of a result moved out of the frame the new spec has them in (tree-stray.ts), of those the update takes away
+ *  or takes for another one. `lost`: each changed by hand, which the update may not go on over. `said`: each of the others,
+ *  built again in its frame, for the reply. */
+function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNode>): { lost: string[]; said: string[] } {
+  const goes = new Set<string>(), stays = new Set<string>();
+  for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
+  for (const k of plan.kept) stays.add(k.ref.id);
+  const lost: string[] = [], said: string[] = [];
+  const where = (s: Stray<SceneNode>): string => s.path + ": " + label(s.ref) + " is in " + (s.ref.parent ? label(s.ref.parent) : "no frame") + " now, not in " + label(s.home) + " where the spec has it";
+  for (const s of straysOf(old, spec, plan)) {
+    // Dropped but left in place (stamped with no node id): nothing of it goes.
+    if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
+    if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; in a write of its own, move it back (`{op: \"move\", nodeId: \"" + s.ref.id + "\", parentId: \"" + s.home.id + "\"}`), or delete it if the change may go, then send the spec again");
+    else said.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
+  }
+  return { lost, said };
 }
 
 /** "leave `page` out", "leave `section` and `createSection` out": the placement fields of `fields` that `op` carries, to
@@ -279,6 +312,8 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     plan.removals = plan.removals.filter((r) => { if (!legacyIn(r, key)) return true; legacy.push(r); return false; });
     const goes = new Set<string>();
     for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
+    const moved = strays(old, t.spec, plan);
+    for (const m of moved.lost) bad(m);
     for (const b of plan.builds) {
       if (!b.replaces) continue;
       const f = foreignIn(b.replaces, key);
@@ -333,7 +368,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }
-    if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
+    if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, strayed: moved.said, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
   }
   return { problems };
 }
@@ -537,7 +572,7 @@ export async function keyedImpact(ops: readonly WriteOp[], bound: ReadonlyMap<nu
       plan.removals = plan.removals.filter((r) => !legacyIn(r, key)); // left in place (resolveKeyed)
       const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, checked.expanded, plan.kept, null, () => {}) : null;
       if (defs) { defs.wiring = planWiring(defs, plan.kept); leaveBound(plan, defs); }
-      const locks = lockProblems(plan);
+      const locks = [...strays(old, checked.expanded, plan).lost, ...lockProblems(plan)];
       for (const n of updatedNodes(plan, defs)) updates(n);
       for (const id of changedBy(plan, key)) if (!own(id)) ids.add(id);
       // A component spec's own instances are counted by its step (component-build.ts componentImpact).
@@ -784,13 +819,13 @@ function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], repla
 /** Store the new own spec on every kept node whose spec changed; its Change (on `changes` first) puts the old back
  *  (the node id stamp too: a node an earlier build stamped without one goes back to having none). */
 function restamp(stamps: Plan<SceneNode>["stamps"], key: string, changes: Change[]): void {
-  const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(ID_DATA)] as const);
+  const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(ID_DATA), s.ref.getPluginData(PARENT_DATA)] as const);
   changes.push({
     applied: {},
     kind: "stored spec",
     what: "the spec stored on " + stamps.length + " node(s)",
     // A node deleted since took its stored spec with it: nothing to put back on it (its fields throw when read).
-    restore() { for (const [n, v, id] of was) if (!n.removed) { n.setPluginData(SPEC_DATA, v); n.setPluginData(ID_DATA, id); } },
+    restore() { for (const [n, v, id, at] of was) if (!n.removed) { n.setPluginData(SPEC_DATA, v); n.setPluginData(ID_DATA, id); n.setPluginData(PARENT_DATA, at); } },
   });
   for (const s of stamps) stampNode(s.ref, key, s.spec);
 }
@@ -826,6 +861,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   }
   const made = newMade(t.refs, t.clones);
   const built: SceneNode[] = [];
+  for (const m of u.strayed) t.landed.push(m);
   for (const w of plan.byPlace) if (inDocument(w.ref)) t.landed.push(w.path + ": " + label(w.ref) + " was taken for this child by its place alone (they share no words), and keeps what the designer changed on it by hand that the spec does not set; if it is another layer, give it a `handle`");
   for (const [i, b] of plan.builds.entries()) {
     consent();
@@ -882,6 +918,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   }
   consent();
   upgradeStamps(plan, key, changes);
+  recordParents(plan, u.root, changes);
   // A component: its new variants laid out in the set, its definitions and its layers' wiring brought to the spec.
   let props = new Map<string, string>();
   let rewired = 0;
