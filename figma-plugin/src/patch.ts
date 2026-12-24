@@ -31,7 +31,10 @@ import { applyRuns, axisProblem, runFontName } from "./text-runs";
 import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { boundEffect } from "./effect-of";
-import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
+import { addField, addPlace, addSize, addStyled, boundId, coordTo, fieldTo, keptSentence, quoted, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
+import { asLeft, backFrom, stillAsShown } from "./card-guard";
+import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
 /** A patch op whose node, fonts and names all resolved. */
@@ -68,14 +71,6 @@ function setF(n: object, k: string, v: unknown): void {
 /** Bind (or, with null, unbind) a number field of `node` to a variable. */
 function bindField(node: SceneNode, k: NumberTokenField, v: Variable | null): void {
   node.setBoundVariable(k, v);
-}
-/** The id of the variable `node`'s field `k` is bound to, or null. */
-function boundId(node: SceneNode, k: string): string | null {
-  const bv: unknown = "boundVariables" in node ? node.boundVariables : undefined;
-  const a = bv && typeof bv === "object" ? getF(bv, k) : undefined;
-  if (!a || typeof a !== "object") return null;
-  const id = getF(a, "id");
-  return typeof id === "string" ? id : null;
 }
 const has = (node: BaseNode, k: string): boolean => k in node;
 const isFlex = (n: BaseNode | null): boolean => !!n && "layoutMode" in n && n.layoutMode !== "NONE";
@@ -352,15 +347,6 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
 
 // ---------------------------------------------------------------- keeping and putting back
 
-/** `v` as JSON with every object's keys sorted: two values Figma hands back with their keys in another order compare
- *  equal. */
-function canonical(v: unknown): string {
-  if (v === undefined) return "undefined";
-  if (v === null || typeof v !== "object") return JSON.stringify(v);
-  if (Array.isArray(v)) return "[" + v.map(canonical).join(",") + "]";
-  return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canonical(getF(v, k))).join(",") + "}";
-}
-const same = (a: unknown, b: unknown): boolean => a === b || canonical(a) === canonical(b);
 /** Set `k` back to `v` when it differs (an unchanged field is not touched: setting some fields is only valid in some
  *  states, and a field the batch did not change needs no setting). */
 function putBack(n: object, k: string, v: unknown): void {
@@ -420,8 +406,17 @@ export async function fontsToKeep(t: TextNode): Promise<FontName[]> {
   }
   return out;
 }
-/** A restore: puts a change back, asking `allowed` after every await (RestoreStopped once "Allow edits" is off). */
-export type Restore = (allowed: () => boolean) => Promise<void>;
+/** How a change is put back: `restore` asks `allowed` after every await (RestoreStopped once "Allow edits" is off), leaves
+ *  what the designer changed since as they made it and returns it in words (kept.ts). `settle` is called once the change
+ *  has set everything: what is there then is its own. A change that awaits between what it sets calls it before each await
+ *  too, and after one with the fields that await itself set (`moved`: "fills", "strokes", "effects", "font"), so one that
+ *  fails there still tells its own from what the designer did meanwhile. */
+export interface Restore { settle(moved?: readonly string[]): void; restore(allowed: () => boolean, pass?: RestorePass): Promise<string[]> }
+/** A Change's `restore` from one: the parts it kept as a sentence about `n`. */
+export const restoring = (n: SceneNode, kept: Restore) => async (allowed: () => boolean, _ours: unknown, pass?: RestorePass): Promise<string | undefined> => {
+  const parts = await kept.restore(allowed, pass);
+  return parts.length ? keptSentence("'" + n.name + "' (" + n.id + ")", parts) : undefined;
+};
 const checker = (allowed: () => boolean) => (): void => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); };
 
 /** The props of `n` named in `keys` that it has, as they are now. */
@@ -440,6 +435,25 @@ async function variablesById(ids: Iterable<string>): Promise<Map<string, Variabl
   return out;
 }
 
+const fontId = (f: FontName): string => f.family + "|" + f.style;
+/** The parts text-merge.ts keeps, by key. */
+const TEXT_KEYS = ["characters", "font", "decoration", "link", "fills", "list", "wrap"] as const;
+/** The part a range field belongs to when the text has a style, or none (both keys it can have are the same but for a
+ *  decoration and a link). */
+const groupKey = (f: string): string => (f === "fills" || f === "fillStyleId" ? "fills" : f === "listOptions" || f === "indentation" ? "list" : f === "textWrapStyle" ? "wrap" : f === "hyperlink" ? "link" : f.indexOf("textDecoration") === 0 ? "decoration" : "font");
+/** A text's characters and runs, as text-merge.ts reads them: an empty text's own fields as one run of no length. */
+export function readText(t: TextNode): TextNow {
+  const chars = t.characters;
+  if (chars.length) return { chars, runs: t.getStyledTextSegments([...SEGMENT_FIELDS]).map((r): Run => ({ ...r })) };
+  const own: Record<string, unknown> = {};
+  for (const [k, v] of keep(t, [...RANGE_PROPS.map(([f]) => f), "textStyleId", "fillStyleId"])) if (v !== figma.mixed) own[k] = v;
+  const bound: Record<string, { id: string }> = {};
+  for (const f of TEXT_BINDABLE) { const id = boundId(t, f); if (id !== null) bound[f] = { id }; }
+  return { chars, runs: [{ ...own, boundVariables: bound, start: 0, end: 0 }] };
+}
+/** A run as the segment it was read from (its fields are getStyledTextSegments' own, SEGMENT_FIELDS). */
+const asSegment = (r: Run): Segment => r as Run & Segment;
+
 /** A text as it is now, run by run, and how to put it back: its characters; then each run's text style, every writable
  *  range property on top of it (RANGE_PROPS: font, size, spacing, case, decoration and its details, paragraph and list
  *  settings, link, paints), its paint style; then, last, the variables its runs were bound to (a raw value set above
@@ -454,40 +468,96 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     still();
     if (failed) throw new Error("'" + t.name + "' uses the font '" + f.family + " " + f.style + "', which is not available, so a change to it could not be put back");
   }
-  const chars = t.characters;
-  const runs: Segment[] = chars.length ? t.getStyledTextSegments([...SEGMENT_FIELDS]) : [];
-  const nodeProps = keep(t, NODE_TEXT_PROPS).filter(([, v]) => v !== figma.mixed);
+  const loaded = new Set(fonts.map(fontId));
+  const read = (): TextNow => readText(t);
+  const was = read();
+  const nodeParts = watch(t);
+  for (const k of NODE_TEXT_PROPS) if (k in t && getF(t, k) !== figma.mixed) addField(nodeParts, t, k, "font");
   // An empty text: its own properties (the ones it has), its style, paint style and bindings.
-  const whole = chars.length ? null : {
+  const whole = was.chars.length ? null : {
     props: keep(t, RANGE_PROPS.map(([f]) => f)).filter(([, v]) => v !== figma.mixed && v !== null),
     textStyleId: t.textStyleId, fillStyleId: t.fillStyleId,
     bound: TEXT_BINDABLE.map((f): [VariableBindableTextField, string | null] => [f, boundId(t, f)]),
   };
-  const ids: string[] = [];
-  for (const r of runs) for (const f of TEXT_BINDABLE) { const a = r.boundVariables && r.boundVariables[f]; if (a) ids.push(a.id); }
+  const boundIds = (x: TextNow): string[] => {
+    const ids: string[] = [];
+    for (const r of x.runs) for (const f of TEXT_BINDABLE) { const a = asSegment(r).boundVariables; const v = a && a[f]; if (v) ids.push(v.id); }
+    return ids;
+  };
+  const ids = boundIds(was);
   if (whole) for (const [, id] of whole.bound) if (id) ids.push(id);
   const vars = await variablesById(ids);
-  return async (allowed) => {
+  let after: TextNow | null = null;
+  const theirs = new Set<string>();
+  const settle = (moved?: readonly string[]): void => {
+    const now = read();
+    nodeParts.settle(moved && moved.indexOf("font") < 0 ? [] : undefined);
+    if (!after) { after = now; return; }
+    // What an await of the change's own set is its own; the rest that differs by then is the designer's from here on.
+    if (moved) {
+      for (const k of ["font", "fills"] as const) if (moved.indexOf(k) >= 0) after = withPart(after, now, k);
+      for (const k of mergeText(after, after, now, new Set()).kept) theirs.add(k);
+      return;
+    }
+    if (!theirs.size) { after = now; return; }
+    if (!theirs.has("characters")) after = { chars: now.chars, runs: withPart(now, after, theirs.has("fills") ? "fills" : "font").runs };
+    else for (const k of ["font", "fills"] as const) if (!theirs.has(k)) after = withPart(after, now, k);
+  };
+  const restore = async (allowed: () => boolean, pass: RestorePass = newRestorePass()): Promise<string[]> => {
     // After each await: "Allow edits" still on, and the text not removed meanwhile (its fields would throw; what was
     // set on it went with it, which the batch's put-back says: node-lookup.ts stillToRestore).
     const stop = checker(allowed);
     const check = (): void => { stop(); stillToRestore(t); };
+    // What the designer did to it since can need a font (or a variable) of its own: the characters around it are set
+    // again. One that does not load leaves the text as they made it (the put-back says it could not be undone).
+    let now = read();
+    if (after && !same(now, after)) {
+      for (const f of await fontsToKeep(t)) {
+        if (loaded.has(fontId(f))) continue;
+        const failed = await figma.loadFontAsync(f).then(() => false, () => true);
+        check();
+        if (failed) throw new Error("it was changed since, and uses the font '" + f.family + " " + f.style + "', which is not available");
+        loaded.add(fontId(f));
+      }
+      for (const [id, v] of await variablesById(boundIds(now).filter((x) => !vars.has(x)))) vars.set(id, v);
+      check();
+      now = read();
+    }
+    const silent = pass.kept.get(t) || new Set<string>();
+    pass.kept.set(t, silent);
+    const mine = new Set<string>();
+    for (const k of TEXT_KEYS) for (const key of [k, unsaid(k)]) if (silent.has("text:" + key)) mine.add(key);
+    const m: Merged = mergeText(was, after || now, now, mine, pass.texts.get(t));
+    nodeParts.decide(pass);
+    for (const k of m.kept) { silent.add("text:" + k); silent.delete("text:" + unsaid(k)); }
+    for (const k of m.back) if (!m.kept.has(k)) { silent.add("text:" + k); silent.add("text:" + unsaid(k)); }
+    await putBackText(m, allowed, check);
+    pass.texts.set(t, read());
+    return m.said.concat(nodeParts.finish(pass).filter((x) => m.said.indexOf(x) < 0));
+  };
+  const putBackText = async (m: Merged, _allowed: () => boolean, check: () => void): Promise<void> => {
+    const chars = m.chars;
+    const runs: Segment[] = m.runs.map(asSegment);
+    // A style they chose sets these too: kept with it.
+    const nodeProps = NODE_TEXT_PROPS.filter((k) => nodeParts.has(k) && !m.kept.has("font")).map((k): [string, unknown] => [k, fieldTo(nodeParts, k)]);
     if (t.characters !== chars) t.characters = chars;
-    if (whole) {
-      // Its style (kept when it already matches), then the properties on top, then the bindings.
-      const style = typeof whole.textStyleId === "string" ? whole.textStyleId : null;
+    if (whole && !chars.length) {
+      // Its style (kept when it already matches), then the properties on top, then the bindings — but for a formatting
+      // the designer gave it since.
+      const theirs = (f: string): boolean => m.kept.has(groupKey(f));
+      const style = typeof whole.textStyleId === "string" && !theirs("textStyleId") ? whole.textStyleId : null;
       if (style !== null && t.textStyleId !== style) { await t.setTextStyleIdAsync(style); check(); }
-      for (const [k, v] of whole.props) putBack(t, k, v);
-      if (typeof whole.fillStyleId === "string" && t.fillStyleId !== whole.fillStyleId) { await t.setFillStyleIdAsync(whole.fillStyleId); check(); }
+      for (const [k, v] of whole.props) if (!theirs(k)) putBack(t, k, v);
+      if (typeof whole.fillStyleId === "string" && !theirs("fillStyleId") && t.fillStyleId !== whole.fillStyleId) { await t.setFillStyleIdAsync(whole.fillStyleId); check(); }
       for (const [f, id] of whole.bound) {
-        if (boundId(t, f) === id) continue;
+        if (boundId(t, f) === id || theirs("boundVariables")) continue;
         const v = id ? vars.get(id) : null;
         if (v !== undefined) t.setBoundVariable(f, v);
       }
       for (const [k, v] of nodeProps) putBack(t, k, v);
       return;
     }
-    if (same(t.getStyledTextSegments([...SEGMENT_FIELDS]), runs)) { for (const [k, v] of nodeProps) putBack(t, k, v); return; }
+    if (m.whole && same(readText(t).runs, m.runs)) { for (const [k, v] of nodeProps) putBack(t, k, v); return; }
     // Runs that share one fill (a text split only by its fonts, or one run): put back through the text's own fills, which
     // keep a bound paint's own opacity; every range setter drops it (seen live, #177). The ranges then match, so the loop
     // below leaves them. Runs of different bound translucent fills cannot be put back as they were (the same range limit;
@@ -542,168 +612,249 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     }
     for (const [k, v] of nodeProps) putBack(t, k, v);
   };
+  return { settle, restore };
 }
 
-/** A node's paint or effect style link (fill, stroke, effect) as it is now, put back after its paints or effects: the
- *  style it had, or none ("", which detaches one the patch attached over values equal to it, where putting the values
- *  back would not). */
-function keepStyleLink(n: SceneNode, field: "fillStyleId" | "strokeStyleId" | "effectStyleId"): ((check: () => void) => Promise<void>) | null {
-  const old = field in n ? getF(n, field) : undefined;
-  if (typeof old !== "string") return null;
-  return async (check) => {
-    if (getF(n, field) === old) return;
-    if (field === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(old);
-    else if (field === "strokeStyleId" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(old);
-    else if (field === "effectStyleId" && "setEffectStyleIdAsync" in n) await n.setEffectStyleIdAsync(old);
-    check();
-  };
+/** What puts a node's paint or effect style link (fill, stroke, effect) back after its paints or effects: the style it
+ *  had, or none ("", which detaches one the patch attached over values equal to it, where putting the values back would
+ *  not). `want` is read once the put-back has decided what is the designer's. */
+async function putStyleLink(n: SceneNode, field: "fillStyleId" | "strokeStyleId" | "effectStyleId", want: unknown, check: () => void): Promise<void> {
+  if (typeof want !== "string" || getF(n, field) === want) return;
+  if (field === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(want);
+  else if (field === "strokeStyleId" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(want);
+  else if (field === "effectStyleId" && "setEffectStyleIdAsync" in n) await n.setEffectStyleIdAsync(want);
+  check();
 }
 
-/** Everything the patch can change on the node, as it is now, and the restore that puts it back in a fixed order.
- *  `still` is checked after its awaits (keepText). */
+/** What a kept part is called in the put-back's sentence, by field. */
+const LABELS: Readonly<Record<string, string>> = {
+  itemSpacing: "gap", counterAxisSpacing: "gap", paddingTop: "padding", paddingRight: "padding", paddingBottom: "padding", paddingLeft: "padding",
+  strokeWeight: "stroke weight", strokeTopWeight: "stroke weight", strokeRightWeight: "stroke weight", strokeBottomWeight: "stroke weight", strokeLeftWeight: "stroke weight", strokeAlign: "stroke alignment",
+  cornerRadius: "corner radius", topLeftRadius: "corner radius", topRightRadius: "corner radius", bottomRightRadius: "corner radius", bottomLeftRadius: "corner radius",
+  opacity: "opacity", visible: "visibility", name: "name", clipsContent: "clipping", minWidth: "size limits", maxWidth: "size limits", minHeight: "size limits", maxHeight: "size limits",
+  textAutoResize: "resizing",
+};
+const labelOf = (k: string): string => LABELS[k] || "auto-layout";
+/** Set `k` back to what `w` says: the old value, or the designer's own when it is kept (set only if putting another
+ *  part back moved it; where the file now refuses it, it is said as not quite kept, never an error). A mixed value names
+ *  no one value to set: the parts it is mixed from go back on their own. */
+function putField(w: Watch, n: object, k: string): void {
+  const v = fieldTo(w, k);
+  if (v === figma.mixed) return;
+  if (!w.kept(k)) { putBack(n, k, v); return; }
+  try { putBack(n, k, v); } catch { /* said by finish() */ }
+}
+/** An axis's sizing mode back, where the node (in this parent) can have it. */
+function putSizing(w: Watch, n: SceneNode, fits: (mode: string) => boolean): void {
+  for (const k of ["width", "height"] as const) {
+    const v = sizingTo(w, k);
+    if (typeof v !== "string" || !fits(v)) continue;
+    if (!w.kept(k)) { putBack(n, sizingField(k), v); continue; }
+    try { putBack(n, sizingField(k), v); } catch { /* said by finish() */ }
+  }
+}
+
+/** Everything the patch can change on the node, as it is now, and the restore that puts it back in a fixed order — each
+ *  part only while it still is what the patch left (kept.ts). `still` is checked after its awaits (keepText). */
 async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   const n = t.node;
   const set = t.set;
   const tok = set.tokens || {};
-  const steps: Array<(check: () => void) => void | Promise<void>> = [];
+  const w = watch(n);
+  const steps: Array<(check: () => void, pass: RestorePass) => void | Promise<void>> = [];
+  // A field whose binding is the designer's is theirs with it, and the reverse: decided together.
+  const ties: Array<readonly [string, string]> = [];
   // 0. a field the patch binds that was unbound: unbind it first, so the raw value below is the one it had
-  const before = new Map<NumberTokenField, string | null>(NUMBER_TOKEN_FIELDS.filter((k) => k in n).map((k) => [k, boundId(n, k)]));
+  const bindable = NUMBER_TOKEN_FIELDS.filter((k) => k in n);
+  for (const k of bindable) {
+    w.add({ key: "bind:" + k, read: () => boundId(n, k) });
+    ties.push([k, "bind:" + k]);
+  }
   steps.push(() => {
-    for (const [k, id] of before) if (id === null && boundId(n, k) !== null) bindField(n, k, null);
+    for (const k of bindable) if (w.to("bind:" + k) === null && boundId(n, k) !== null) bindField(n, k, null);
   });
   // 1. the instance's property values (a variant switch can change its layout and size, which come after)
   if (t.props && n.type === "INSTANCE") {
     // A TEXT or BOOLEAN property can be bound to a variable: its alias is put back, not only the value it shows.
-    const old: Record<string, string | boolean | VariableAlias> = {};
-    const shown = (k: string): string => { const p = n.componentProperties[k]; return p ? JSON.stringify([p.value, p.boundVariables && p.boundVariables.value ? p.boundVariables.value.id : null]) : ""; };
-    const was = new Map<string, string>();
-    for (const k of Object.keys(t.props)) {
-      const p = n.componentProperties[k];
-      if (!p) continue;
-      // An own property, whatever the name (a property may be named "__proto__").
-      Object.defineProperty(old, k, { value: p.boundVariables && p.boundVariables.value ? p.boundVariables.value : p.value, enumerable: true, writable: true, configurable: true });
-      was.set(k, shown(k));
-    }
-    steps.push(() => { if ([...was].some(([k, v]) => shown(k) !== v)) n.setProperties(old); });
+    type Shown = { value: string | boolean; alias: VariableAlias | null } | null;
+    const shown = (k: string): Shown => { const p = n.componentProperties[k]; return p ? { value: p.value, alias: p.boundVariables && p.boundVariables.value ? p.boundVariables.value : null } : null; };
+    const view = (v: unknown): unknown => { const x = v as Shown; return x && [x.alias ? null : x.value, x.alias ? x.alias.id : null]; };
+    const keys = Object.keys(t.props).filter((k) => shown(k) !== null);
+    for (const k of keys) w.add({ key: "prop:" + k, label: "property '" + k.replace(/#[^#]*$/, "") + "'", read: () => shown(k), view });
+    steps.push(() => {
+      const old: Record<string, string | boolean | VariableAlias> = {};
+      let differs = false;
+      for (const k of keys) {
+        const to = w.to("prop:" + k) as Shown;
+        if (!to || w.kept("prop:" + k)) continue;
+        if (!same(view(shown(k)), view(to))) differs = true;
+        // An own property, whatever the name (a property may be named "__proto__").
+        Object.defineProperty(old, k, { value: to.alias || to.value, enumerable: true, writable: true, configurable: true });
+      }
+      if (differs) n.setProperties(old);
+    });
   }
   // 2. auto-layout, and 3. the children's places when it is turned on or off (Figma moves them)
   const LIMITS = ["minWidth", "maxWidth", "minHeight", "maxHeight"] as const;
   const limitsTouched = LIMITS.some((k) => tok[k] !== undefined);
   const sizeTouched = set.box !== undefined || set.widthMode !== undefined || set.heightMode !== undefined || set.layout !== undefined || set.props !== undefined ||
     set.autoResize !== undefined || set.text !== undefined || set.runs !== undefined || set.styles !== undefined || tok.width !== undefined || tok.height !== undefined || limitsTouched;
+  const kids: Watch[] = [];
   if (set.layout) {
-    const props = keep(n, LAYOUT_PROPS);
-    steps.push(() => { for (const [k, v] of props) putBack(n, k, v); });
+    const props = LAYOUT_PROPS.filter((k) => k in n);
+    for (const k of props) addField(w, n, k, labelOf(k));
+    // The designer turned the auto-layout the patch added to another direction (or off and on again): it is theirs now,
+    // its gap and alignment with it.
+    if (props.length && fieldTo(w, "layoutMode") === "NONE") for (const k of props) ties.push(["layoutMode", k]);
+    steps.push(() => { for (const k of props) putField(w, n, k); });
     if ("children" in n) {
-      const kids = n.children.map((k) => ({ k, at: keep(k, ["layoutPositioning", "layoutGrow", "layoutAlign"]), w: k.width, h: k.height, sizing: keep(k, ["layoutSizingHorizontal", "layoutSizingVertical"]), x: k.x, y: k.y }));
+      const FLOW = ["layoutPositioning", "layoutGrow", "layoutAlign"] as const;
+      const all = n.children.map((k) => {
+        const kid = watch(k);
+        for (const f of FLOW) if (f in k) addField(kid, k, f, "place in the auto-layout");
+        addSize(kid, k);
+        addPlace(kid, k);
+        kids.push(kid);
+        return { k, kid };
+      });
       steps.push(() => {
         const flex = isFlex(t.node);
-        for (const c of kids) {
-          if (flex) for (const [k, v] of c.at) putBack(c.k, k, v);
-          if ((c.k.width !== c.w || c.k.height !== c.h) && "resize" in c.k) c.k.resize(c.w, c.h);
-          if (flex) for (const [k, v] of c.sizing) putBack(c.k, k, v);
-          putBack(c.k, "x", c.x);
-          putBack(c.k, "y", c.y);
+        for (const { k, kid } of all) {
+          // Deleted, or moved out of this frame since: it is where the designer has it.
+          if (k.removed || k.parent !== t.node) continue;
+          if (flex) for (const f of FLOW) if (kid.has(f)) putField(kid, k, f);
+          const to = sizeTo(kid, k);
+          if ((k.width !== to.width || k.height !== to.height) && "resize" in k) k.resize(to.width, to.height);
+          if (flex) putSizing(kid, k, () => true);
+          putBack(k, "x", coordTo(kid, "x"));
+          putBack(k, "y", coordTo(kid, "y"));
         }
       });
     }
   }
   // 4. the size and how it is decided
   if (sizeTouched && "resize" in n) {
-    const w = t.node.width, h = t.node.height;
-    const sizing = keep(n, ["layoutSizingHorizontal", "layoutSizingVertical"]);
-    const auto = keep(n, ["textAutoResize"]);
+    addSize(w, n);
+    const auto = "textAutoResize" in n;
+    if (auto) { addField(w, n, "textAutoResize", labelOf("textAutoResize")); ties.push(["width", "textAutoResize"], ["height", "textAutoResize"]); }
     // A size limit bound to a variable can grow or shrink the node: the limits go back first, so they cannot hold the
     // size below away from what it was.
-    const limits = limitsTouched ? keep(n, LIMITS) : [];
+    const limits = limitsTouched ? LIMITS.filter((k) => k in n) : [];
+    for (const k of limits) addField(w, n, k, labelOf(k));
     steps.push(() => {
-      for (const [k, v] of limits) putBack(n, k, v);
-      if ((n.width !== w || n.height !== h) && "resize" in n) n.resize(w, h);
+      for (const k of limits) putField(w, n, k);
+      const to = sizeTo(w, n);
+      if ((n.width !== to.width || n.height !== to.height) && "resize" in n) n.resize(to.width, to.height);
       const inFlex = isFlex(t.node.parent);
-      for (const [k, v] of sizing) {
-        if (v === "FILL" && !inFlex) continue; // valid only in an auto-layout parent: the size above stands
-        if (v === "HUG" && t.node.type !== "TEXT" && !isFlex(t.node)) continue;
-        if (v === "FIXED" && !inFlex && !isFlex(t.node)) continue;
-        putBack(n, k, v);
-      }
-      for (const [k, v] of auto) putBack(n, k, v);
+      putSizing(w, n, (v) => {
+        if (v === "FILL" && !inFlex) return false; // valid only in an auto-layout parent: the size above stands
+        if (v === "HUG" && t.node.type !== "TEXT" && !isFlex(t.node)) return false;
+        return !(v === "FIXED" && !inFlex && !isFlex(t.node));
+      });
+      if (auto) putField(w, n, "textAutoResize");
     });
   }
   // 5. paints (then the paint style they came from), strokes, corners and the plain fields; the raw values of the
   // number fields it binds
-  const plain: Array<[string, unknown]> = [];
-  const links: Array<(check: () => void) => Promise<void>> = [];
+  const plain: string[] = [];
+  const add = (keys: readonly string[]): void => { for (const k of keys) if (k in n && plain.indexOf(k) < 0) { addField(w, n, k, labelOf(k)); plain.push(k); } };
   // A text's paints and paint-style links can differ from run to run even when the paints look the same: every change
   // to them is kept run by run.
   // (An effect style alone is the node's, not its characters': no run-by-run keeping for it.)
   const textStyles = set.styles !== undefined && (set.styles.text !== undefined || set.styles.fill !== undefined || set.styles.stroke !== undefined);
   const textRuns = n.type === "TEXT" && (set.text !== undefined || set.runs !== undefined || textStyles || set.fills !== undefined || tok.fills !== undefined);
-  const notMixed = ([, v]: [string, unknown]): boolean => v !== figma.mixed;
   const paintStyle = (k: "fill" | "stroke"): boolean => set.styles !== undefined && set.styles[k] !== undefined;
-  if ((set.fills !== undefined || tok.fills !== undefined || paintStyle("fill")) && !textRuns) {
-    plain.push(...keep(n, ["fills"]).filter(notMixed));
-    const link = keepStyleLink(n, "fillStyleId");
-    if (link) links.push(link);
+  const styled: Array<["fills" | "strokes" | "effects", "fillStyleId" | "strokeStyleId" | "effectStyleId"]> = [];
+  const putStyled = (k: "fills" | "strokes" | "effects"): void => { const v = styledTo(w, k).v; if (v !== figma.mixed) putBack(n, k, v); };
+  if ((set.fills !== undefined || tok.fills !== undefined || paintStyle("fill")) && !textRuns && "fills" in n) {
+    addStyled(w, n, "fills", "fillStyleId", "fill");
+    styled.push(["fills", "fillStyleId"]);
   }
   if (set.strokes !== undefined || tok.strokes !== undefined || paintStyle("stroke") || tok.strokeWeight !== undefined || tok.strokeTopWeight !== undefined || tok.strokeRightWeight !== undefined ||
     tok.strokeBottomWeight !== undefined || tok.strokeLeftWeight !== undefined) {
-    plain.push(...keep(n, STROKE_PROPS).filter(notMixed));
-    const link = keepStyleLink(n, "strokeStyleId");
-    if (link) links.push(link);
+    if ("strokes" in n) { addStyled(w, n, "strokes", "strokeStyleId", "stroke"); styled.push(["strokes", "strokeStyleId"]); }
+    add(STROKE_PROPS);
   }
   // Effects (each with the variables bound to it), then the effect style they came from: both after the clip, the paints
   // and their styles are back (a shadow's spread is drawn only on a frame that clips and has a visible fill).
-  const effects: Array<[string, unknown]> = [];
-  let effectLink: ((check: () => void) => Promise<void>) | null = null;
-  if ((set.effects !== undefined || (set.styles !== undefined && set.styles.effect !== undefined)) && "effects" in n) {
-    effects.push(...keep(n, ["effects"]));
-    effectLink = keepStyleLink(n, "effectStyleId");
-  }
+  const effects = (set.effects !== undefined || (set.styles !== undefined && set.styles.effect !== undefined)) && "effects" in n;
+  if (effects) addStyled(w, n, "effects", "effectStyleId", "effects");
   // A shape with one radius (a polygon, a star) has `cornerRadius` alone; a frame or rectangle has the four corners too
   // (`cornerRadius` is mixed when they differ).
-  if (set.radius !== undefined || CORNER_PROPS.some((k) => tok[k] !== undefined)) plain.push(...keep(n, ["cornerRadius", ...CORNER_PROPS]).filter(notMixed));
-  if (set.opacity !== undefined || tok.opacity !== undefined) plain.push(...keep(n, ["opacity"]));
-  if (set.hidden !== undefined) plain.push(...keep(n, ["visible"]));
-  if (set.name !== undefined) plain.push(...keep(n, ["name"]));
+  if (set.radius !== undefined || CORNER_PROPS.some((k) => tok[k] !== undefined)) add(["cornerRadius", ...CORNER_PROPS]);
+  if (set.opacity !== undefined || tok.opacity !== undefined) add(["opacity"]);
+  if (set.hidden !== undefined) add(["visible"]);
+  if (set.name !== undefined) add(["name"]);
   const geometry: readonly string[] = ["width", "height", ...LIMITS];
-  for (const k of Object.keys(tok) as NumberTokenField[]) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0 && k in n) plain.push(...keep(n, [k]));
+  for (const k of Object.keys(tok) as NumberTokenField[]) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0) add([k]);
   // A keyed update's clip first, as its own step (set before this patch, so its Change is put back after this one): a
   // clip that cannot be put back is reported, and the fields below are still put back.
   const clipWas = t.clipWas;
-  if (clipWas !== undefined && "clipsContent" in n) steps.push(() => { putBack(n, "clipsContent", clipWas); });
-  steps.push(() => { for (const [k, v] of plain) putBack(n, k, v); });
-  for (const link of links) steps.push(link);
-  // 6. the text, run by run (its paints and paint-style links included)
-  if (textRuns && n.type === "TEXT") {
-    const text = await keepText(n, still);
-    steps.push((check) => text(() => { check(); return true; }));
+  if (clipWas !== undefined && "clipsContent" in n) {
+    const set0 = n.clipsContent; // what the update set just before this patch
+    steps.push(() => { if (n.clipsContent === set0) putBack(n, "clipsContent", clipWas); });
   }
+  steps.push(() => { for (const [k] of styled) putStyled(k); for (const k of plain) putField(w, n, k); });
+  for (const [k, link] of styled) steps.push((check) => putStyleLink(n, link, styledTo(w, k).style, check));
+  // 6. the text, run by run (its paints and paint-style links included)
+  const text = textRuns && n.type === "TEXT" ? await keepText(n, still) : null;
+  const said: string[] = [];
+  if (text) steps.push(async (check, pass) => { said.push(...await text.restore(() => { check(); return true; }, pass)); });
+  else if (n.type === "TEXT") w.add({ key: "words", label: "text", read: () => n.characters, show: quoted });
   // 7. the effects, then the effect style: after the clip, the paints and their styles (a text's run by run) are back
-  if (effects.length) steps.push(() => { for (const [k, v] of effects) putBack(n, k, v); });
-  if (effectLink) steps.push(effectLink);
+  if (effects) {
+    steps.push(() => putStyled("effects"));
+    steps.push((check) => putStyleLink(n, "effectStyleId", styledTo(w, "effects").style, check));
+  }
   // 8. the variables that were bound, bound again where a raw value above (or the patch) unbound them
-  steps.push(() => {
-    for (const [k, id] of before) {
-      if (id === null || boundId(n, k) === id) continue;
-      const v = t.bound.get(id);
+  steps.push(async (check) => {
+    for (const k of bindable) {
+      const id = w.to("bind:" + k);
+      if (typeof id !== "string" || boundId(n, k) === id) continue;
+      let v: Variable | null = t.bound.get(id) || null;
+      if (!v) { v = await figma.variables.getVariableByIdAsync(id); check(); }
       if (v) bindField(n, k, v);
     }
   });
-  return async (allowed) => {
-    // After each await (a paint style, a text style set back): "Allow edits" still on, and the node not removed meanwhile.
-    // Removed, nothing is left to put back on it (its fields throw): the rest of the steps are not run, and the batch's
-    // put-back says the change went with the node (node-lookup.ts stillToRestore).
-    const stop = checker(allowed);
-    const check = (): void => { stop(); stillToRestore(n); };
-    const failed: string[] = [];
-    for (const step of steps) {
+  return {
+    settle(moved) {
+      // A new font moves the size of a text that follows its words.
+      w.settle(moved && moved.concat(moved.indexOf("font") >= 0 ? ["width", "height"] : []));
+      if (!moved) for (const k of kids) if (inDocument(k.on as SceneNode)) k.settle();
+      if (text) text.settle(moved);
+    },
+    async restore(allowed, pass = newRestorePass()) {
+      // After each await (a paint style, a text style set back): "Allow edits" still on, and the node not removed meanwhile.
+      // Removed, nothing is left to put back on it (its fields throw): the rest of the steps are not run, and the batch's
+      // put-back says the change went with the node (node-lookup.ts stillToRestore).
+      const stop = checker(allowed);
+      const check = (): void => { stop(); stillToRestore(n); };
+      const failed: string[] = [];
       check();
-      try { await step(check); } catch (e) {
-        if (e instanceof RestoreStopped) throw e;
-        failed.push(errMsg(e));
+      // Decided before anything goes back: putting one part back moves others.
+      w.decide(pass, ties);
+      const here = kids.filter((k) => { const c = k.on as SceneNode; return !c.removed && c.parent === n; });
+      for (const k of here) k.decide(pass);
+      for (const step of steps) {
+        check();
+        try { await step(check, pass); } catch (e) {
+          if (e instanceof RestoreStopped) throw e;
+          failed.push(errMsg(e));
+        }
       }
-    }
-    if (failed.length) throw new Error(failed.join("; "));
+      check();
+      const own = said.splice(0);
+      const parts = own.concat(w.finish(pass).filter((x) => own.indexOf(x) < 0));
+      // The children it kept are layers of their own: each is named with its parts.
+      for (const k of here) {
+        const c = k.on as SceneNode;
+        if (c.removed) continue;
+        const kept = k.finish(pass);
+        if (kept.length) parts.push("child '" + c.name + "' (" + c.id + ") with its " + kept.join(" and "));
+      }
+      if (failed.length) throw new Error(failed.concat(parts.length ? ["kept, changed since: " + parts.join(", ")] : []).join("; "));
+      return parts;
+    },
   };
 }
 
@@ -726,8 +877,11 @@ const unbindPaints = (paints: readonly Paint[]): Paint[] => paints.map((p) => (p
 const fillPaints = (t: PatchTarget, fills: readonly TreeFill[]): Paint[] => fills.map((f) => (f.type === "image" ? imagePaint(f) : bindPaint(t, solid(f.color === undefined ? "#000000" : f.color, f.opacity), f.tokens && f.tokens.color)));
 
 /** Set the patch's fields on the node, in PATCH_FIELDS order. */
-async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
+async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): Promise<void> {
   const n = t.node;
+  // Around every await: what is set so far is the patch's own, and after it only what the await itself sets (`moved`).
+  const leave = (): void => { asLeft(n); if (kept) kept.settle(); };
+  const back = (moved: readonly string[] = []): void => { consent(); if (kept) kept.settle(moved); backFrom(n, moved.indexOf("font") >= 0 ? moved.concat("size") : moved); };
   const { set } = t;
   const tok = set.tokens || {};
   if (t.props && n.type === "INSTANCE") {
@@ -817,9 +971,10 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
     if (ref === undefined) continue;
     const style = t.refs.paintStyles.get(ref);
     if (!style) throw new Error("paint style '" + ref + "' was not resolved before the batch ran");
+    leave();
     if (k === "fill" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(style.id);
     else if (k === "stroke" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(style.id);
-    consent();
+    back([k === "fill" ? "fills" : "strokes"]);
   }
   // Effects, each bound to its variables, after the paints and their styles (a shadow's spread is drawn only over a
   // visible fill); an effect style over them (setting raw effects detaches one).
@@ -828,25 +983,28 @@ async function setFields(t: PatchTarget, consent: () => void): Promise<void> {
   if (effectRef !== undefined && "setEffectStyleIdAsync" in n) {
     const style = t.refs.effectStyles.get(effectRef);
     if (!style) throw new Error("effect style '" + effectRef + "' was not resolved before the batch ran");
+    leave();
     await n.setEffectStyleIdAsync(style.id);
-    consent();
+    back(["effects"]);
   }
   if (n.type === "TEXT") {
     const styleRef = set.styles && set.styles.text;
     if (styleRef !== undefined) {
       const style = t.refs.textStyles.get(styleRef);
       if (!style) throw new Error("text style '" + styleRef + "' was not resolved before the batch ran");
+      leave();
       await n.setTextStyleIdAsync(style.id);
-      consent();
+      back(["font"]);
     }
     if (set.text !== undefined || set.runs) n.characters = textOf(set);
     if (set.runs) {
       // Over the text as it is now that its characters are set (each takes the first one's formatting): its text style,
       // the patch's or the one it had, else its font.
+      leave();
       const style = styleRef !== undefined ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
-      consent();
+      back();
       const f = n.fontName;
-      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, { ...runDeps(t.refs, consent, !t.fontsLater), runsAt: "set.runs" }, true);
+      await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : undefined, style, { ...runDeps(t.refs, () => back(["font", "fills"]), !t.fontsLater), leaving: leave, runsAt: "set.runs" }, true);
     }
     if (set.autoResize !== undefined) n.textAutoResize = AUTO_RESIZE[set.autoResize];
   }
@@ -913,21 +1071,26 @@ export async function applyPatch(t: PatchTarget, consent: () => void, allowed: (
   consent();
   // A node removed since its fields were set reads nothing back (Figma throws on every field of it but `id`): what it
   // was set to went with it, and that is what the reply says, not Figma's read errors.
-  const restore: Restore = async (ok) => {
+  const back = restoring(t.node, kept);
+  const restore = async (ok: () => boolean, ours: unknown, pass?: RestorePass): Promise<string | undefined> => {
     stillToRestore(t.node);
-    await kept(ok);
+    return back(ok, ours, pass);
   };
   const applied: AppliedWrite = { id: t.node.id };
   if (t.unbound) applied.unbound = t.unbound;
   const change: Change = { applied, kind: "patched node", what: "the changes to '" + t.node.name + "' (" + t.node.id + ")", on: t.node, restore };
   changes.push(change);
   try {
+    // The designer can have typed at any await above: what the card showed is still there, or nothing is set.
+    stillAsShown(t.node);
     // The node checked again after the text-style await, before the fields after it are set.
-    await setFields(t, holding(t.node, consent));
+    await setFields(t, holding(t.node, consent), kept);
+    asLeft(t.node);
+    kept.settle();
   } catch (e) {
     if (allowed()) {
       // Put back here so the op leaves nothing; if that fails or is stopped, the Change stays for the batch to report.
-      try { await restore(allowed); changes.splice(changes.indexOf(change), 1); } catch { /* the batch's restore tries again and reports it */ }
+      try { await restore(allowed, null); changes.splice(changes.indexOf(change), 1); } catch { /* the batch's restore tries again and reports it */ }
     }
     throw e;
   }

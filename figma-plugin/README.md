@@ -27,10 +27,12 @@ src/
   assets.ts      vector/icon -> SVG, image -> PNG, reference PNG (whole-frame + on-demand single-node), dev-resource links
   writes.ts      minimal, explicit, no-eval write ops (code -> design), refused while "Allow edits" is off
   write-batch.ts what every op shares: problems found while resolving, and a Change that puts it back on a failure
+  kept.ts        what the designer changed since a write: a put-back leaves it, and names it (text-merge.ts: in a text)
   tree.ts        createTree: a whole screen from one spec, built hidden and attached only when complete
   tree-refs.ts   components, variables and text styles a spec or a patch names, resolved (and imported) by name or key
   clones.ts      createTree `clone`: a copy of an existing node with only its differences
-  keyed.ts       a keyed spec re-sent: its earlier result updated in place (keyed-store.ts: what it keeps in plugin data)
+  keyed.ts       a keyed spec re-sent: its earlier result updated in place (keyed-store.ts: what it keeps in plugin data;
+                 hand-edits.ts: what the designer changed on it since)
   patch.ts       patch: an existing node's fields, by id
   structure.ts   move / delete of any layer, within limits; a delete of one this session did not create waits for review
                  (session.ts keeps the list of what it created)
@@ -40,6 +42,8 @@ src/
   edits.ts       the "Allow edits" opt-in: off by default, saved per user in clientStorage
   review.ts      the designer's review: the card a write waits on, its preview, and the ticket the agent polls
   review-reads.ts what the card reads of the file (names, current values, followers, landing spot) and Show me
+  review-compare.ts what the write would overwrite, read as the card goes up and again at Apply
+                 (card-guard.ts: and once more right before each layer changes)
   toast.ts       Figma's toast; a stale red one comes down when a card goes up
   run.ts         one run's context: read options, counters, warnings, asset tables, memo caches, cancel flag
   state.ts       the run scheduler: queue, bracket (opens/closes each run's context), bridge cancels
@@ -65,7 +69,8 @@ Every applied or refused batch shows a Figma toast and a line in the window.
 card at the top of the window; with it clear, a source edit, a bulk change by rule, or one taking the layers changed
 since the last approval over 25 still waits (`bridge/src/review-policy.ts`). The card lists the change in plain words
 with old → new values, Show me, Details, **Apply**, **Reject** with a reason that goes back to the agent, and for a
-source edit or a large batch **Preview on canvas** → **Keep** / **Put back** (`src/review.ts`). The agent waits on a
+source edit or a large batch **Preview on canvas** → **Keep** / **Put back** (`src/review.ts`). Put back leaves what the designer changed meanwhile
+(`src/kept.ts`), and Apply shows the card anew when a value it would overwrite changed (`src/review-compare.ts`). The agent waits on a
 ticket the plugin keeps (`writeTicket`); the card ends without applying anything when the agent withdraws it, stops
 asking for 2 min, after 15 min, or when "Allow edits" is unticked.
 

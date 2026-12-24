@@ -4,6 +4,7 @@
 import type { AppliedWrite, WriteResult } from "../../bridge/src/commands.ts";
 import { removedWith } from "./node-lookup";
 import { errMsg } from "./util";
+import type { TextNow } from "./text-merge";
 
 /** One reason an op cannot run, against its op index. */
 export interface OpProblem {
@@ -58,7 +59,7 @@ export interface Change {
    *  back whole, whichever op of it made each one (node-lookup.ts takeBack). `pass` is the put-back it is part of. A
    *  sentence back: the change went back but for a part the designer has changed since, which it left as they made it
    *  (a section they resized after the batch grew it); said with what could not be undone. */
-  restore(allowed: () => boolean, ours: ReadonlySet<string>, pass?: RestorePass): void | string | Promise<void | string>;
+  restore(allowed: () => boolean, ours: ReadonlySet<string>, pass?: RestorePass): void | string | undefined | Promise<void | string | undefined>;
   /** Every node it made (a change that made nodes): with every other change's, what the batch made (batchMade). */
   owns?: readonly SceneNode[];
   /** One of the layers a patchWhere changed (the same object for every one of them): a reply that lists what was put
@@ -132,8 +133,15 @@ export function restoredRows(changes: readonly Change[]): AppliedWrite[] {
 /** One put-back of a batch, shared by the restores it runs (newest first): the parts of a layer a newer change found
  *  the designer has changed since, by layer (a section's "width", "height"). An older change of the same part leaves
  *  it as the designer made it too, and does not say it again — the one sentence is the newer change's. */
-export interface RestorePass { kept: Map<object, Set<string>> }
-export const newRestorePass = (): RestorePass => ({ kept: new Map() });
+export interface RestorePass {
+  kept: Map<object, Set<string>>;
+  /** what the changes put back so far left, by layer and part: the write's own, not the designer's, to an older change
+   *  of the same part (kept.ts; a put-back Figma does not take exactly must not read as an edit) */
+  left: Map<object, Map<string, string>>;
+  /** …and each text they put back, as they left it (text-merge.ts) */
+  texts: Map<object, TextNow>;
+}
+export const newRestorePass = (): RestorePass => ({ kept: new Map(), left: new Map(), texts: new Map() });
 
 /** A restore stopped because the designer turned "Allow edits" off while it ran: what it had not put back stays. */
 export class RestoreStopped extends Error {}
@@ -143,9 +151,9 @@ export class RestoreStopped extends Error {}
  *  or a later one's, so decided once all are done; nothing of it stays, and it is neither called undone nor "could not
  *  be undone"), and what stays: every change neither undone nor gone, which a reply lists as applied. One undone but for
  *  a part it left as the designer has since made it (a section side they resized) is undone, its sentence with the
- *  others. `allowed` is asked before each: once the designer has turned "Allow edits" off, the plugin changes nothing
+ *  others. `whole`: every change went back, or with its layer, but for such parts. `allowed` is asked before each: once the designer has turned "Allow edits" off, the plugin changes nothing
  *  more, not even to undo its own work, and the rest are reported as kept. */
-export async function restoreChanges(changes: readonly Change[], allowed: () => boolean): Promise<{ restored: Change[]; failed: string[]; gone: Change[]; stays: Change[] }> {
+export async function restoreChanges(changes: readonly Change[], allowed: () => boolean): Promise<{ restored: Change[]; failed: string[]; gone: Change[]; stays: Change[]; whole: boolean }> {
   const restored: Change[] = [];
   const failures: Array<[Change, string]> = [];
   let stop: { rest: Change[]; tail: string } | null = null;
@@ -200,7 +208,9 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
   // never "could not undo", never said to stay — unless it changed something outside its nodes that is still there (a
   // section it grew): then it went, and what it left is said with it (goneSentence).
   const notBack = left.filter((c) => restored.indexOf(c) < 0 && asBefore(c));
-  const gone = left.filter((c) => wentWithNode(c) || (notBack.indexOf(c) >= 0 && leftBehind(c) !== null));
+  // A change on a layer the batch made itself, put back before the layer was taken back, went back: nobody deleted it.
+  const own = (c: Change): boolean => restored.indexOf(c) >= 0 && c.on !== undefined && ours.has(c.on.id);
+  const gone = left.filter((c) => (wentWithNode(c) && !own(c)) || (notBack.indexOf(c) >= 0 && leftBehind(c) !== null));
   const back = notBack.filter((c) => gone.indexOf(c) < 0);
   restored.push(...back);
   const settled = new Set([...gone, ...back]);
@@ -213,7 +223,7 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
   const kept = stop ? stop.rest.filter((c) => !settled.has(c)) : [];
   if (stop && kept.length) failed.push("'Allow edits' was turned off while the batch was being put back, so " + countChanges(kept).replace(/ earlier /g, " ") + " stay applied" + stop.tail);
   const done = new Set([...restored, ...gone]);
-  return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)) };
+  return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)), whole: !stop && !failures.some(([c]) => !settled.has(c)) };
 }
 
 /** "1 earlier variable mode change", "2 earlier created trees and 1 earlier variable mode change": `changes` counted

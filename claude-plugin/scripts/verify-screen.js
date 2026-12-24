@@ -2,8 +2,8 @@
 
 
 // design-to-code/verify-screen.ts
-import fs21 from "node:fs";
-import path22 from "node:path";
+import fs22 from "node:fs";
+import path23 from "node:path";
 
 // bridge/src/hash.ts
 import crypto from "node:crypto";
@@ -356,6 +356,9 @@ function canonical(v) {
 
 // design-to-code/types.ts
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
+var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
+var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === void 0 || isNames(x.changed));
 var PASSING_VERDICTS = ["pass", "pass-with-deviations"];
 function isPassingVerdict(v) {
   return typeof v === "string" && PASSING_VERDICTS.includes(v);
@@ -425,9 +428,9 @@ function isProposalList(x) {
 }
 isProposalList.expected = "a list of component proposals: an array of {name, catalog, confirmed, \u2026}";
 function isVerifyExpectation(x) {
-  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject);
+  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject);
 }
-isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame` and a `nodes` array of {nodeId, \u2026}";
+isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame`, a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array";
 var isNameVersion = (x) => isJsonObject(x) && typeof x.version === "string" && (typeof x.package === "string" || typeof x.name === "string");
 function isProbeIdentity(x) {
   return isJsonObject(x) && typeof x.name === "string" && (x.version === null || typeof x.version === "string") && typeof x.sha256 === "string" && isNameVersion(x.playwright) && isNameVersion(x.browser);
@@ -475,6 +478,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
+  ["code", isMeasuredCode, "the measured code {root, plans, frames, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -1242,11 +1246,12 @@ var TERMINAL_PHASES = ["done", "failed", "blocked"];
 var MEASURED_PHASES = ["measured", "done"];
 var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
 var optStr2 = (x) => x === void 0 || typeof x === "string";
+var isCodeBefore = (x) => isJsonObject(x) && isJsonObject(x.at) && isMeasuredCode(x.at) && typeof x.at.from === "string" && isJsonObject(x.at.written) && Object.values(x.at.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
 var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
 var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
 function isVerifyStatusV2(x) {
-  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
+  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeBefore(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
 }
 isVerifyStatusV2.expected = "a verify status @2 {schema, screen, runId, rev, phase, detail, at, by}";
 var liveStatusFile = (base) => path7.join(runCacheDir(path7.dirname(base)), setFile(path7.basename(base), "status"));
@@ -1254,9 +1259,16 @@ function readStatusFile(file) {
   const r = readJson(file, anyJson);
   if (!("doc" in r)) return null;
   if (isVerifyStatusV2(r.doc)) return r.doc;
-  if (isJsonObject(r.doc) && (r.doc.ownRun !== void 0 || r.doc.probeFailures !== void 0 || r.doc.replaced !== void 0)) {
-    const { ownRun, probeFailures, replaced, ...rest } = r.doc;
-    const kept = { ...rest, ...isOwnRunStamp(ownRun) ? { ownRun } : {}, ...isFailureCount(probeFailures) ? { probeFailures } : {}, ...isReplacedRun(replaced) ? { replaced } : {} };
+  if (isJsonObject(r.doc) && (r.doc.ownRun !== void 0 || r.doc.code !== void 0 || r.doc.codeBefore !== void 0 || r.doc.probeFailures !== void 0 || r.doc.replaced !== void 0)) {
+    const { ownRun, probeFailures, replaced, code, codeBefore: codeBefore2, ...rest } = r.doc;
+    const kept = {
+      ...rest,
+      ...isOwnRunStamp(ownRun) ? { ownRun } : {},
+      ...isFailureCount(probeFailures) ? { probeFailures } : {},
+      ...isReplacedRun(replaced) ? { replaced } : {},
+      ...isMeasuredCode(code) ? { code } : {},
+      ...isCodeBefore(codeBefore2) ? { codeBefore: codeBefore2 } : {}
+    };
     if (isVerifyStatusV2(kept)) return kept;
   }
   return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
@@ -1363,6 +1375,10 @@ function statusBaseOf(expectedFile) {
 var TRAILING_SEP = path8.sep === "\\" ? /[\\/]+$/ : /\/+$/;
 var endsInSep = (p) => TRAILING_SEP.test(p);
 var trimSep = (p) => p.replace(TRAILING_SEP, "") || p;
+function projectOfSet(file, fallback) {
+  const dir = path8.resolve(path8.dirname(file));
+  return dir.endsWith(path8.sep + VERIFY_DIR) ? path8.dirname(path8.dirname(dir)) : fallback;
+}
 var underRoot = (p, root) => root === void 0 || p === "" || path8.isAbsolute(p) ? p : `${root}${path8.sep}${p}`;
 function outBaseOf(out, setName, defaultDir, root) {
   if (out === void 0) return { base: path8.join(defaultDir, setName), dir: defaultDir, deprecated: false };
@@ -1728,14 +1744,14 @@ function mapModules(plan) {
   return out;
 }
 function planCodeFiles(plan, cwd) {
-  const listed3 = isUnknownArray(plan.files) ? plan.files.map(String) : [];
-  const seen = new Set(listed3.map((f) => path10.posix.normalize(f.trim().split("\\").join("/"))));
+  const listed4 = isUnknownArray(plan.files) ? plan.files.map(String) : [];
+  const seen = new Set(listed4.map((f) => path10.posix.normalize(f.trim().split("\\").join("/"))));
   const extra = /* @__PURE__ */ new Set();
   for (const m of mapModules(plan)) {
     const rel = mappedModulePath(m, cwd);
     if (rel !== null && !seen.has(rel)) extra.add(rel);
   }
-  return [...listed3, ...[...extra].sort()];
+  return [...listed4, ...[...extra].sort()];
 }
 function planCodeSkipped(plan, cwd) {
   const out = /* @__PURE__ */ new Set();
@@ -2781,6 +2797,10 @@ function recordedPlanOf(exp) {
   if (first && clash) return { error: `the expectation names two plans \u2014 interactions from ${first.file}, placeholder rows from ${clash.file} \u2014 one --expect reads one plan: re-run --expect` };
   return first ? { file: first.file, section: first.s.key } : {};
 }
+function recordedPlanFile(exp) {
+  const r = recordedPlanOf(exp);
+  return "file" in r ? r.file : void 0;
+}
 function resolvePlan(exp, sel, flagged, read2) {
   const rec = recordedPlanOf(exp);
   if ("error" in rec) return rec;
@@ -2820,8 +2840,7 @@ function sectionDrift(s, exp, recorded, r) {
 function planAtCompare(exp, r) {
   const res = r ?? { now: null };
   const plan = res.now ? res.now.plan : null;
-  const rec = recordedPlanOf(exp);
-  const recorded = "file" in rec ? rec.file : void 0;
+  const recorded = recordedPlanFile(exp);
   const reasons = [], notes = [];
   for (const s of SECTIONS) {
     const d = sectionDrift(s, exp, recorded, res);
@@ -2848,14 +2867,247 @@ function planAtCompare(exp, r) {
 }
 
 // design-to-code/verify-run.ts
-import fs16 from "node:fs";
-import path17 from "node:path";
+import fs17 from "node:fs";
+import path18 from "node:path";
 import crypto4 from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // design-to-code/report-freshness.ts
+import fs15 from "node:fs";
+import path15 from "node:path";
+
+// design-to-code/measured-code.ts
+import fs14 from "node:fs";
+import path14 from "node:path";
+
+// design-to-code/node-artefacts.ts
 import fs13 from "node:fs";
 import path13 from "node:path";
+
+// design-to-code/map-util.ts
+var alnumKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+function getOrInit(m, k, init) {
+  const have = m.get(k);
+  if (have !== void 0) return have;
+  const made = init();
+  m.set(k, made);
+  return made;
+}
+
+// design-to-code/node-artefacts.ts
+function planNode(plan, file) {
+  return plan.nodeId || (file !== void 0 ? nodeIdFromStem(path13.basename(file).replace(/\.json$/i, "")) : null);
+}
+function setIdsOf(name, f) {
+  return [...new Set([nodeIdFromSetName(name), f.expectedId, f.reportId].filter((x) => x !== null))].sort();
+}
+function setNodeOf(name, f) {
+  const ids = setIdsOf(name, f);
+  return ids.length === 1 ? ids[0] ?? null : null;
+}
+function readPlan(file) {
+  const r = readJson(file, anyJson);
+  if (!("doc" in r)) return { file, error: r.error };
+  const p = parsePlan(r.doc);
+  return "plan" in p ? { file, plan: p.plan } : { file, error: p.error };
+}
+var isPlanFile = (p) => "plan" in p;
+var article = (kind) => kind === "audit report" ? "an" : "a";
+var several = (kind, nodeId, holders, shown = holders.join(", ")) => ({ ok: false, why: `node ${nodeId} has ${holders.length} ${kind}s (${shown}) \u2014 one node, one ${kind}: keep one`, holders, reason: "several" });
+var already = (kind, nodeId, holders, shown = holders.join(", ")) => ({ ok: false, why: `node ${nodeId} already has ${article(kind)} ${kind} (${shown}) \u2014 one node, one ${kind}`, holders, reason: "held" });
+var slash3 = (p) => p.split(path13.sep).join("/");
+function nodeArtefacts(root, dirs = {}) {
+  const planDir = dirs.planDir ?? PLAN_DIR;
+  const verifyDir = dirs.verifyDir ?? VERIFY_DIR;
+  const auditDir = dirs.auditDir ?? AUDIT_DIR;
+  const abs = (p) => path13.resolve(root, p);
+  const spell = (dir, name) => path13.isAbsolute(dir) ? path13.join(dir, name) : slash3(path13.join(dir, name));
+  const verifyAbs = abs(verifyDir);
+  const open = () => dirs.openSets ?? openRunSets(verifyAbs);
+  function plans() {
+    const out = [], bad = [];
+    for (const f of listPlans(abs(planDir))) {
+      const file = spell(planDir, f);
+      const r = readPlan(abs(file));
+      if (isPlanFile(r)) out.push({ file, plan: r.plan, nodeId: planNode(r.plan, f) });
+      else bad.push({ file, error: r.error });
+    }
+    return { plans: out, bad };
+  }
+  const plansOf = (nodeId) => plans().plans.filter((p) => p.nodeId === nodeId);
+  const setIds = (name) => setIdsOf(name, setFacts(verifyAbs, name));
+  const setNode = (name) => setNodeOf(name, setFacts(verifyAbs, name));
+  function setHolders(nodeId, runs) {
+    const stems = /* @__PURE__ */ new Set(), conflicted = [], legacy2 = [];
+    for (const name of [.../* @__PURE__ */ new Set([...verifySets(verifyAbs), ...runs])].sort()) {
+      const ids = setIds(name);
+      if (!ids.includes(nodeId)) continue;
+      const p = parseSetName(name);
+      if (p === null) {
+        legacy2.push(name);
+        continue;
+      }
+      stems.add(p.stem);
+      if (ids.length > 1) conflicted.push({ name, ids });
+    }
+    return { stems: [...stems].sort(), conflicted, legacy: legacy2 };
+  }
+  function auditReports() {
+    let files;
+    try {
+      files = fs13.readdirSync(abs(auditDir)).filter((f) => f.endsWith(".json") && !f.slice(0, -5).includes(".")).sort();
+    } catch {
+      return [];
+    }
+    return files.map((f) => {
+      const doc = readJsonOrNull(path13.join(abs(auditDir), f), isJsonObject);
+      const ids = doc && Array.isArray(doc.nodeIds) ? doc.nodeIds.filter((x) => typeof x === "string") : [];
+      return { f, stem: f.slice(0, -5), nodeIds: ids.length ? ids : null };
+    });
+  }
+  const auditNodeIs = (r, nodeId) => r.nodeIds ? r.nodeIds.includes(nodeId) : nodeIdFromStem(r.stem) === nodeId;
+  const auditNamesNode = (r) => r.nodeIds !== null || nodeIdFromStem(r.stem) !== null;
+  const auditsOf = (nodeId) => auditReports().filter((r) => auditNodeIs(r, nodeId)).map((r) => spell(auditDir, r.f));
+  function auditFor(nodeId, hints = {}) {
+    if (!fs13.existsSync(abs(auditDir))) return null;
+    if (hints.screenFile) {
+      const own = path13.basename(hints.screenFile, ".json") + ".json";
+      if (fs13.existsSync(path13.join(abs(auditDir), own))) return spell(auditDir, own);
+    }
+    if (nodeId) {
+      const held = auditsOf(nodeId)[0];
+      if (held !== void 0) return held;
+    }
+    const want = alnumKey(hints.screenName);
+    if (!want) return null;
+    const pool = auditReports().filter((r) => !nodeId || !auditNamesNode(r));
+    const nameOf = (s) => {
+      const i = s.lastIndexOf("__");
+      return i > 0 ? s.slice(0, i) : null;
+    };
+    const hit = pool.find((r) => alnumKey(r.stem) === want) ?? pool.find((r) => {
+      const n = nameOf(r.stem);
+      return n !== null && alnumKey(n) === want;
+    });
+    return hit ? spell(auditDir, hit.f) : null;
+  }
+  function claimSet2(nodeId, o) {
+    const runs = open();
+    const { stems, conflicted, legacy: legacy2 } = setHolders(nodeId, runs);
+    const shown = (names) => stemHolders(verifyAbs, names, runs);
+    const mixed = conflicted[0];
+    if (mixed !== void 0) {
+      return {
+        ok: false,
+        why: `node ${nodeId}'s verify set ${mixed.name} also carries node ${mixed.ids.filter((x) => x !== nodeId).join(", ")} (its name, expectation and report disagree) \u2014 one node, one verify set: keep one node's files`,
+        holders: conflicted.map((c) => c.name),
+        reason: "held"
+      };
+    }
+    if (o.target !== void 0) {
+      const others = stems.filter((s) => s !== o.target);
+      if (others.length) return already("verify set", nodeId, others, shown(others));
+      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy: legacy2 };
+    }
+    if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
+    const have = stems[0];
+    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0, legacy: legacy2 };
+  }
+  function claimPlan(nodeId, o) {
+    const held = plansOf(nodeId).map((p) => p.file);
+    if (held.length > 1) return several("plan", nodeId, held);
+    const target = o.target !== void 0 ? abs(o.target) : void 0;
+    const have = held[0];
+    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
+    const s = claimSet2(nodeId, { layerName: o.layerName });
+    if (!s.ok) return s;
+    const name = spell(planDir, s.name + ".json");
+    if (target !== void 0 && path13.basename(target) !== path13.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path13.basename(target)}`, holders: [], reason: "misnamed" };
+    return { ok: true, name, existing: false, legacy: [] };
+  }
+  function claimAudit(nodeId, target) {
+    const t = abs(target);
+    const own = path13.basename(t, ".json");
+    const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path13.basename(f, ".json") + "."));
+    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
+  }
+  function claim2(kind, nodeId, o = {}) {
+    if (kind === "plan") return claimPlan(nodeId, o);
+    if (kind === "verify set") return claimSet2(nodeId, o);
+    if (o.target === void 0) throw new Error("claim('audit report') takes the target it is about to write");
+    return claimAudit(nodeId, o.target);
+  }
+  return {
+    root,
+    planDir,
+    verifyDir,
+    auditDir,
+    plans,
+    plansOf,
+    idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
+    setIds,
+    setNode,
+    setsOf: (nodeId) => {
+      const h = setHolders(nodeId, open());
+      return { stems: h.stems, legacy: h.legacy };
+    },
+    auditsOf,
+    auditFor,
+    claim: claim2
+  };
+}
+function plansFound(root, nodeId) {
+  const art = nodeArtefacts(root);
+  const hits = nodeId === void 0 ? [] : art.plansOf(nodeId);
+  const c = nodeId !== void 0 && hits.length > 1 ? art.claim("plan", nodeId) : null;
+  return { hits, idless: art.idlessPlans(), several: c && !c.ok ? c.why : null };
+}
+var idlessNote = (idless) => idless.length ? ` (${idless.join(", ")} name${idless.length === 1 ? "s" : ""} no node \u2014 add "nodeId")` : "";
+
+// design-to-code/measured-code.ts
+var rootFrom = (file, root) => path14.relative(canonical2(path14.dirname(file)), canonical2(root)).split(path14.sep).join("/") || ".";
+var planKey = (root, file) => path14.relative(path14.resolve(root), path14.resolve(root, file)).split(path14.sep).join("/");
+function lastWrites(root, files) {
+  const out = {};
+  for (const f of files) try {
+    out[f] = fs14.statSync(path14.join(root, f)).ctimeMs;
+  } catch {
+  }
+  return out;
+}
+function flowFrames(exp) {
+  const ids = [...new Set([exp.frame, ...exp.frames ?? []].flatMap((f) => typeof f?.nodeId === "string" ? [f.nodeId] : []))];
+  return ids.length > 1 ? ids : [];
+}
+var plansOfFrames = (root, ids) => ids.flatMap((id) => plansFound(root, id).hits);
+function frameCode(root, exp, named) {
+  const own = [...plansFound(root, exp.frame?.nodeId).hits];
+  for (const file of [recordedPlanFile(exp), named]) {
+    if (file === void 0) continue;
+    const p = readPlan(path14.resolve(root, file));
+    if (isPlanFile(p)) own.push({ file, plan: p.plan });
+  }
+  const flow = flowFrames(exp).map((id) => [id, plansOfFrames(root, [id])]);
+  if (!own.length && !flow.some(([, p]) => p.length)) return null;
+  const plans = Object.fromEntries(own.map((p) => [planKey(root, p.file), planCodeFiles(p.plan, root)]));
+  const frames = Object.fromEntries(flow.map(([id, p]) => [id, [...new Set(p.flatMap((x) => planCodeFiles(x.plan, root)))]]));
+  return { plans, frames, files: fileHashes([.../* @__PURE__ */ new Set([...Object.values(plans).flat(), ...Object.values(frames).flat()])], root) };
+}
+function codeBefore(expFile, exp, named) {
+  const cwd = process.cwd();
+  for (const root of /* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])) {
+    const c = frameCode(root, exp, named);
+    if (c) return { root, from: rootFrom(expFile, root), ...c, written: lastWrites(root, Object.keys(c.files)) };
+  }
+  return null;
+}
+function measuredCode(before) {
+  const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
+  const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
+  return { root: before.from, plans: before.plans, frames: before.frames, files, ...changed.length ? { changed } : {} };
+}
+
+// design-to-code/report-freshness.ts
 var OBJECT_ID_LINE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\s*$/;
 var systemGit = {
   head(cwd) {
@@ -2885,10 +3137,18 @@ function reportInputs(report) {
   return {
     exportContentSha256: str(i.exportContentSha256),
     expectationSha256: str(i.expectationSha256),
-    code: code ? { ...typeof code.plan === "string" ? { plan: code.plan } : {}, files, ...code.gitHead === null || typeof code.gitHead === "string" ? { gitHead: code.gitHead } : {} } : null,
+    code: code ? {
+      ...typeof code.plan === "string" ? { plan: code.plan } : {},
+      ...typeof code.root === "string" ? { root: code.root } : {},
+      ...Array.isArray(code.frames) ? { frames: code.frames.filter((f) => typeof f === "string") } : {},
+      files,
+      ...code.gitHead === null || typeof code.gitHead === "string" ? { gitHead: code.gitHead } : {}
+    } : null,
     waiversSha256: isJsonObject(i.waivers) ? str(i.waivers.sha256) : null
   };
 }
+var listed = (files) => `${files.slice(0, 6).join(", ")}${files.length > 6 ? `, +${files.length - 6} more` : ""}`;
+var missingAdvice = (files) => files.some((f) => f.endsWith(" (missing)")) ? "; a missing file: restore it, or correct its path in the plan's files[]" : "";
 var WAIVERS_CHANGED = "waivers changed since the last compare \u2014 re-run --compare (with --plan <plan.json> when several plans describe the frame)";
 function staleText(rel, r) {
   switch (r.kind) {
@@ -2901,9 +3161,11 @@ function staleText(rel, r) {
     case "expectation-changed":
       return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) \u2014 re-run --compare`;
     case "no-code":
-      return `${rel} does not record which code it measured (inputs.code) \u2014 re-run ${scriptCmd("verify-screen")} --compare from the project root, where design/plan/ lists this screen's files`;
+      return `${rel} does not record which code it measured (inputs.code) \u2014 re-measure the screen from the project root, where design/plan/ lists this screen's files, then --compare`;
+    case "code-elsewhere":
+      return `${rel} was compared in another project folder than this plan's \u2014 run --compare from the folder that holds design/plan/ for this screen`;
     case "code-changed":
-      return `${rel} measured different code \u2014 changed since: ${r.files.slice(0, 6).join(", ")}${r.files.length > 6 ? `, +${r.files.length - 6} more` : ""} \u2014 re-run --compare`;
+      return `${rel} measured different code \u2014 changed since: ${listed(r.files)} \u2014 re-measure the screen, then --compare (comparing the old measurements again cannot verify it)${missingAdvice(r.files)}`;
     case "waivers-changed":
       return `${rel}: ${WAIVERS_CHANGED} (the plan's waivers[]/descopes[] are not the ones the report applied)`;
   }
@@ -2936,6 +3198,28 @@ function measuredText(r, subject = "its run") {
       return `${subject} ${MEASURED_PHRASES.otherMeasured} (sha ${short(r.recorded)}, this one ${short(r.now)})`;
   }
 }
+function codeText(r) {
+  switch (r.kind) {
+    case "code-unrecorded":
+      return `the measured file does not record which code it measured (an older probe, no plan listing the screen's files then, or a hand-written file with no \`--status --phase measuring\` before its first capture) \u2014 re-measure; if the reason stays, name the plan when measuring: the probe's --steps ${r.plan}, or --plan ${r.plan} on --status for a file written by hand`;
+    case "code-elsewhere":
+      return `the code was measured in another project folder (${r.project}, seen from the one this --compare runs in) \u2014 the same path there is another file, so both run in one folder: run --compare from that one, or re-measure from this one`;
+    case "code-differs":
+      return `the code changed since it was measured: ${listed(r.files)} \u2014 re-measure (comparing the same measured file again cannot verify it)${missingAdvice(r.files)}` + (r.files.some((f) => f.endsWith(" (not recorded when measured)")) ? "; a file not recorded: the plan gained it since, or the measurement was not given this plan (the probe's --steps, --plan on --status)" : "");
+    case "code-moved":
+      return `the code changed while the screen was being measured: ${listed(r.files)} \u2014 the page may show either version; re-measure once the edits are done`;
+  }
+}
+function bindCode(was, o) {
+  const out = [];
+  const now = { ...o.now, ...o.hash(o.scope.filter((f) => !Object.hasOwn(o.now, f))) };
+  const differ = Object.keys(now).filter((f) => !Object.hasOwn(was.files, f) || was.files[f] !== now[f] || now[f] === null && o.listed.has(f)).map((f) => now[f] === null ? `${f} (missing)` : !Object.hasOwn(was.files, f) ? `${f} (not recorded when measured)` : f);
+  if (differ.length) out.push({ kind: "code-differs", files: differ });
+  const moved = (was.changed ?? []).filter((f) => Object.hasOwn(now, f));
+  if (moved.length) out.push({ kind: "code-moved", files: moved });
+  return out;
+}
+var listedFiles = (plan) => new Set(Array.isArray(plan?.files) ? plan.files.map(String) : []);
 function reportFreshness(root, o = {}) {
   const git = o.git ?? systemGit;
   const codeNow = (plan) => fileHashes(planCodeFiles(plan, root), root, o.cached);
@@ -2944,14 +3228,36 @@ function reportFreshness(root, o = {}) {
     if (!want) return null;
     const expRel = siblingFile(rel, "report", "expected");
     try {
-      return sha256Hex(fs13.readFileSync(path13.resolve(root, expRel))) !== want ? expRel : null;
+      return sha256Hex(fs15.readFileSync(path15.resolve(root, expRel))) !== want ? expRel : null;
     } catch {
       return null;
     }
   }
+  function codeOf(plan, frames) {
+    const others = plansOfFrames(root, frames), all = [...plan ? [plan] : [], ...others.map((x) => x.plan)];
+    const now = {};
+    for (const x of all) Object.assign(now, codeNow(x));
+    return { now, listed: new Set(all.flatMap((x) => [...listedFiles(x)])), others };
+  }
   return {
-    stamp(p) {
-      return p.plan.files ? { code: { plan: p.file, files: codeNow(p.plan), gitHead: git.head(root) } } : {};
+    stamp(p, m) {
+      const own = p ? planNode(p.plan, p.file) : null, frames = (m.frames ?? []).filter((f) => f !== own);
+      const { now, listed: listed4, others } = codeOf(p?.plan ?? null, frames);
+      const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, root: rootFrom(m.report, root), ...frames.length ? { frames } : {}, files, gitHead: git.head(root) } } : {};
+      if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
+      const was = m.code;
+      if (!was) {
+        const plan = [...p ? [p] : [], ...others].find((x) => planCodeFiles(x.plan, root).length)?.file;
+        return { reasons: plan !== void 0 ? [{ kind: "code-unrecorded", plan }] : [] };
+      }
+      if (was.root !== rootFrom(m.expectation, root)) {
+        const project = path15.relative(canonical2(root), path15.resolve(canonical2(path15.dirname(m.expectation)), was.root));
+        return { reasons: [{ kind: "code-elsewhere", project: project.split(path15.sep).join("/") }] };
+      }
+      const then = p ? was.plans[planKey(root, p.file)] : void 0;
+      const scope = then ? [...then, ...frames.flatMap((f) => was.frames[f] ?? [])] : Object.keys(was.files);
+      const names = [.../* @__PURE__ */ new Set([...Object.keys(now), ...scope])].filter((f) => Object.hasOwn(was.files, f));
+      return { ...code(Object.fromEntries(names.map((f) => [f, was.files[f] ?? null]))), reasons: bindCode(was, { now, listed: listed4, scope, hash: (files) => fileHashes(files, root, o.cached) }) };
     },
     judge(rel, inputs, now) {
       const out = [];
@@ -2965,11 +3271,13 @@ function reportFreshness(root, o = {}) {
       if (nowSha === null) return [{ kind: "no-export" }];
       if (inputs.exportContentSha256 !== nowSha) out.push({ kind: "export-changed", was: inputs.exportContentSha256, now: nowSha });
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
-      const measured = inputs.code ? inputs.code.files : null;
+      const measured = inputs.code && listedFiles(now.plan).size ? inputs.code : null;
       if (!measured) out.push({ kind: "no-code" });
+      else if (measured.root !== void 0 && measured.root !== rootFrom(path15.resolve(root, rel), root)) out.push({ kind: "code-elsewhere" });
       else {
-        const h = codeNow(now.plan);
-        const differ = Object.keys(h).filter((f) => measured[f] !== h[f]).map((f) => measured[f] === void 0 ? `${f} (not recorded)` : f);
+        const { now: own, listed: listed4 } = codeOf(now.plan, measured.frames ?? []), was = measured.files;
+        const h = { ...own, ...fileHashes(Object.keys(was).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
+        const differ = Object.keys(h).filter((f) => was[f] !== h[f] || h[f] === null && listed4.has(f)).map((f) => h[f] === null ? `${f} (missing)` : was[f] === void 0 ? `${f} (not recorded)` : f);
         if (differ.length) out.push({ kind: "code-changed", files: differ });
       }
       if (waiversChanged(inputs.waiversSha256, now.plan)) out.push({ kind: "waivers-changed" });
@@ -3034,11 +3342,11 @@ function toNodeId(raw) {
 }
 
 // design-to-code/resolve-screen-core.ts
-import path16 from "node:path";
+import path17 from "node:path";
 
 // bridge/src/export-reader.ts
-import fs14 from "node:fs";
-import path14 from "node:path";
+import fs16 from "node:fs";
+import path16 from "node:path";
 
 // bridge/src/design-system-layout.ts
 var DIR = "design-system";
@@ -3065,11 +3373,11 @@ var DESIGN_SYSTEM_FILE_NAMES = [TOKENS, ...STYLE_KINDS.map((row) => row.file), C
 var PAGES = "pages";
 var INDEX = "index.json";
 function resolveInside(base, rel, within = base) {
-  const root = path14.resolve(within), file = path14.resolve(base, ...rel.split("/"));
-  return file.startsWith(root + path14.sep) ? file : null;
+  const root = path16.resolve(within), file = path16.resolve(base, ...rel.split("/"));
+  return file.startsWith(root + path16.sep) ? file : null;
 }
-var inside = (root, rel) => typeof rel === "string" && rel && !path14.isAbsolute(rel) ? resolveInside(root, rel) : null;
-var relOf = (root, file) => path14.relative(root, file).split(path14.sep).join("/");
+var inside = (root, rel) => typeof rel === "string" && rel && !path16.isAbsolute(rel) ? resolveInside(root, rel) : null;
+var relOf = (root, file) => path16.relative(root, file).split(path16.sep).join("/");
 var problemOf = (root, file, read2) => "error" in read2 && !read2.missing ? { file: relOf(root, file), error: read2.error } : null;
 var optStr3 = (x) => x === void 0 || typeof x === "string";
 var isIndexRowLike = (x) => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
@@ -3086,20 +3394,20 @@ var isPageIndex = /* @__PURE__ */ Object.assign(
 function screenSiblingFile(screenFile, kind) {
   return screenFile.replace(/\.json$/i, "") + "." + kind + ".json";
 }
-var rootIndexFile = (exportRoot) => path14.join(exportRoot, PAGES, INDEX);
-var hasExportIndex = (exportRoot) => fs14.existsSync(rootIndexFile(exportRoot));
+var rootIndexFile = (exportRoot) => path16.join(exportRoot, PAGES, INDEX);
+var hasExportIndex = (exportRoot) => fs16.existsSync(rootIndexFile(exportRoot));
 function pagesRootOfScreen(screenFile) {
-  const pages = path14.dirname(path14.dirname(path14.resolve(screenFile)));
-  return path14.basename(pages) === PAGES ? path14.dirname(pages) : null;
+  const pages = path16.dirname(path16.dirname(path16.resolve(screenFile)));
+  return path16.basename(pages) === PAGES ? path16.dirname(pages) : null;
 }
 function findExportRoot(dir) {
-  const abs = path14.resolve(dir);
-  for (let d = path14.dirname(abs); ; d = path14.dirname(d)) {
+  const abs = path16.resolve(dir);
+  for (let d = path16.dirname(abs); ; d = path16.dirname(d)) {
     if (hasExportIndex(d)) return d;
-    if (path14.dirname(d) === d) break;
+    if (path16.dirname(d) === d) break;
   }
   for (const sub of [EXPORT_SUBDIR, EXPORT_DIR]) {
-    if (hasExportIndex(path14.join(abs, sub))) return path14.join(abs, sub);
+    if (hasExportIndex(path16.join(abs, sub))) return path16.join(abs, sub);
   }
   return null;
 }
@@ -3107,13 +3415,13 @@ var pageKey = (pageId, page) => typeof pageId === "string" && pageId ? "id:" + p
 function pageIndexFiles(root, pageDirs) {
   const files = [];
   const add = (f) => {
-    if (f !== null && !files.includes(path14.resolve(f))) files.push(path14.resolve(f));
+    if (f !== null && !files.includes(path16.resolve(f))) files.push(path16.resolve(f));
   };
-  const ofDir = (dir) => dir && !/[\\/]/.test(dir) && dir !== ".." && dir !== "." ? path14.join(root, PAGES, dir, INDEX) : null;
+  const ofDir = (dir) => dir && !/[\\/]/.test(dir) && dir !== ".." && dir !== "." ? path16.join(root, PAGES, dir, INDEX) : null;
   for (const pd of pageDirs) add(pd.index ? inside(root, pd.index) : ofDir(pd.dir));
   let dirs = [];
   try {
-    dirs = fs14.readdirSync(path14.join(root, PAGES), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    dirs = fs16.readdirSync(path16.join(root, PAGES), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
   } catch {
   }
   for (const d of dirs) add(ofDir(d));
@@ -3137,7 +3445,7 @@ function readExportIndex(exportRoot) {
     if (t === void 0) {
       const f = inside(root, row.file);
       try {
-        t = f === null ? -1 : fs14.statSync(f).mtimeMs;
+        t = f === null ? -1 : fs16.statSync(f).mtimeMs;
       } catch {
         t = -1;
       }
@@ -3259,7 +3567,7 @@ var isStampedPart = /* @__PURE__ */ Object.assign(
   isStampLike,
   { expected: "a design-system part: an object whose `exportedAt`, `file` and `colorProfile`, when present, are strings" }
 );
-var designSystemManifestFile = (root) => path14.join(root, DESIGN_SYSTEM_FILES.MANIFEST);
+var designSystemManifestFile = (root) => path16.join(root, DESIGN_SYSTEM_FILES.MANIFEST);
 var readDesignSystemManifest = (root) => readJson(designSystemManifestFile(root), isDesignSystemManifest);
 var stampOf2 = (doc) => {
   const s = {};
@@ -3275,7 +3583,7 @@ function readDesignSystemStamp(root) {
   if ("doc" in manifest && manifest.doc.exportedAt) return { stamp: stampOf2(manifest.doc), from: manifestFile, problems };
   const mp = problemOf(root, manifestFile, manifest);
   if (mp) problems.push(mp);
-  const tokensFile = path14.join(root, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES.TOKENS);
+  const tokensFile = path16.join(root, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES.TOKENS);
   const tokens = readJson(tokensFile, isStampedPart);
   const tp = problemOf(root, tokensFile, tokens);
   if (tp) problems.push(tp);
@@ -3283,188 +3591,6 @@ function readDesignSystemStamp(root) {
   if ("doc" in manifest) return { stamp: stampOf2(manifest.doc), from: manifestFile, problems };
   return "doc" in tokens ? { stamp: stampOf2(tokens.doc), from: tokensFile, problems } : { stamp: null, from: null, problems };
 }
-
-// design-to-code/map-util.ts
-var alnumKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-function getOrInit(m, k, init) {
-  const have = m.get(k);
-  if (have !== void 0) return have;
-  const made = init();
-  m.set(k, made);
-  return made;
-}
-
-// design-to-code/node-artefacts.ts
-import fs15 from "node:fs";
-import path15 from "node:path";
-function planNode(plan, file) {
-  return plan.nodeId || (file !== void 0 ? nodeIdFromStem(path15.basename(file).replace(/\.json$/i, "")) : null);
-}
-function setIdsOf(name, f) {
-  return [...new Set([nodeIdFromSetName(name), f.expectedId, f.reportId].filter((x) => x !== null))].sort();
-}
-function setNodeOf(name, f) {
-  const ids = setIdsOf(name, f);
-  return ids.length === 1 ? ids[0] ?? null : null;
-}
-function readPlan(file) {
-  const r = readJson(file, anyJson);
-  if (!("doc" in r)) return { file, error: r.error };
-  const p = parsePlan(r.doc);
-  return "plan" in p ? { file, plan: p.plan } : { file, error: p.error };
-}
-var isPlanFile = (p) => "plan" in p;
-var article = (kind) => kind === "audit report" ? "an" : "a";
-var several = (kind, nodeId, holders, shown = holders.join(", ")) => ({ ok: false, why: `node ${nodeId} has ${holders.length} ${kind}s (${shown}) \u2014 one node, one ${kind}: keep one`, holders, reason: "several" });
-var already = (kind, nodeId, holders, shown = holders.join(", ")) => ({ ok: false, why: `node ${nodeId} already has ${article(kind)} ${kind} (${shown}) \u2014 one node, one ${kind}`, holders, reason: "held" });
-var slash3 = (p) => p.split(path15.sep).join("/");
-function nodeArtefacts(root, dirs = {}) {
-  const planDir = dirs.planDir ?? PLAN_DIR;
-  const verifyDir = dirs.verifyDir ?? VERIFY_DIR;
-  const auditDir = dirs.auditDir ?? AUDIT_DIR;
-  const abs = (p) => path15.resolve(root, p);
-  const spell = (dir, name) => path15.isAbsolute(dir) ? path15.join(dir, name) : slash3(path15.join(dir, name));
-  const verifyAbs = abs(verifyDir);
-  const open = () => dirs.openSets ?? openRunSets(verifyAbs);
-  function plans() {
-    const out = [], bad = [];
-    for (const f of listPlans(abs(planDir))) {
-      const file = spell(planDir, f);
-      const r = readPlan(abs(file));
-      if (isPlanFile(r)) out.push({ file, plan: r.plan, nodeId: planNode(r.plan, f) });
-      else bad.push({ file, error: r.error });
-    }
-    return { plans: out, bad };
-  }
-  const plansOf = (nodeId) => plans().plans.filter((p) => p.nodeId === nodeId);
-  const setIds = (name) => setIdsOf(name, setFacts(verifyAbs, name));
-  const setNode = (name) => setNodeOf(name, setFacts(verifyAbs, name));
-  function setHolders(nodeId, runs) {
-    const stems = /* @__PURE__ */ new Set(), conflicted = [], legacy2 = [];
-    for (const name of [.../* @__PURE__ */ new Set([...verifySets(verifyAbs), ...runs])].sort()) {
-      const ids = setIds(name);
-      if (!ids.includes(nodeId)) continue;
-      const p = parseSetName(name);
-      if (p === null) {
-        legacy2.push(name);
-        continue;
-      }
-      stems.add(p.stem);
-      if (ids.length > 1) conflicted.push({ name, ids });
-    }
-    return { stems: [...stems].sort(), conflicted, legacy: legacy2 };
-  }
-  function auditReports() {
-    let files;
-    try {
-      files = fs15.readdirSync(abs(auditDir)).filter((f) => f.endsWith(".json") && !f.slice(0, -5).includes(".")).sort();
-    } catch {
-      return [];
-    }
-    return files.map((f) => {
-      const doc = readJsonOrNull(path15.join(abs(auditDir), f), isJsonObject);
-      const ids = doc && Array.isArray(doc.nodeIds) ? doc.nodeIds.filter((x) => typeof x === "string") : [];
-      return { f, stem: f.slice(0, -5), nodeIds: ids.length ? ids : null };
-    });
-  }
-  const auditNodeIs = (r, nodeId) => r.nodeIds ? r.nodeIds.includes(nodeId) : nodeIdFromStem(r.stem) === nodeId;
-  const auditNamesNode = (r) => r.nodeIds !== null || nodeIdFromStem(r.stem) !== null;
-  const auditsOf = (nodeId) => auditReports().filter((r) => auditNodeIs(r, nodeId)).map((r) => spell(auditDir, r.f));
-  function auditFor(nodeId, hints = {}) {
-    if (!fs15.existsSync(abs(auditDir))) return null;
-    if (hints.screenFile) {
-      const own = path15.basename(hints.screenFile, ".json") + ".json";
-      if (fs15.existsSync(path15.join(abs(auditDir), own))) return spell(auditDir, own);
-    }
-    if (nodeId) {
-      const held = auditsOf(nodeId)[0];
-      if (held !== void 0) return held;
-    }
-    const want = alnumKey(hints.screenName);
-    if (!want) return null;
-    const pool = auditReports().filter((r) => !nodeId || !auditNamesNode(r));
-    const nameOf = (s) => {
-      const i = s.lastIndexOf("__");
-      return i > 0 ? s.slice(0, i) : null;
-    };
-    const hit = pool.find((r) => alnumKey(r.stem) === want) ?? pool.find((r) => {
-      const n = nameOf(r.stem);
-      return n !== null && alnumKey(n) === want;
-    });
-    return hit ? spell(auditDir, hit.f) : null;
-  }
-  function claimSet2(nodeId, o) {
-    const runs = open();
-    const { stems, conflicted, legacy: legacy2 } = setHolders(nodeId, runs);
-    const shown = (names) => stemHolders(verifyAbs, names, runs);
-    const mixed = conflicted[0];
-    if (mixed !== void 0) {
-      return {
-        ok: false,
-        why: `node ${nodeId}'s verify set ${mixed.name} also carries node ${mixed.ids.filter((x) => x !== nodeId).join(", ")} (its name, expectation and report disagree) \u2014 one node, one verify set: keep one node's files`,
-        holders: conflicted.map((c) => c.name),
-        reason: "held"
-      };
-    }
-    if (o.target !== void 0) {
-      const others = stems.filter((s) => s !== o.target);
-      if (others.length) return already("verify set", nodeId, others, shown(others));
-      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy: legacy2 };
-    }
-    if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
-    const have = stems[0];
-    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0, legacy: legacy2 };
-  }
-  function claimPlan(nodeId, o) {
-    const held = plansOf(nodeId).map((p) => p.file);
-    if (held.length > 1) return several("plan", nodeId, held);
-    const target = o.target !== void 0 ? abs(o.target) : void 0;
-    const have = held[0];
-    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
-    const s = claimSet2(nodeId, { layerName: o.layerName });
-    if (!s.ok) return s;
-    const name = spell(planDir, s.name + ".json");
-    if (target !== void 0 && path15.basename(target) !== path15.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path15.basename(target)}`, holders: [], reason: "misnamed" };
-    return { ok: true, name, existing: false, legacy: [] };
-  }
-  function claimAudit(nodeId, target) {
-    const t = abs(target);
-    const own = path15.basename(t, ".json");
-    const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path15.basename(f, ".json") + "."));
-    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
-  }
-  function claim2(kind, nodeId, o = {}) {
-    if (kind === "plan") return claimPlan(nodeId, o);
-    if (kind === "verify set") return claimSet2(nodeId, o);
-    if (o.target === void 0) throw new Error("claim('audit report') takes the target it is about to write");
-    return claimAudit(nodeId, o.target);
-  }
-  return {
-    root,
-    planDir,
-    verifyDir,
-    auditDir,
-    plans,
-    plansOf,
-    idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
-    setIds,
-    setNode,
-    setsOf: (nodeId) => {
-      const h = setHolders(nodeId, open());
-      return { stems: h.stems, legacy: h.legacy };
-    },
-    auditsOf,
-    auditFor,
-    claim: claim2
-  };
-}
-function plansFound(root, nodeId) {
-  const art = nodeArtefacts(root);
-  const hits = nodeId === void 0 ? [] : art.plansOf(nodeId);
-  const c = nodeId !== void 0 && hits.length > 1 ? art.claim("plan", nodeId) : null;
-  return { hits, idless: art.idlessPlans(), several: c && !c.ok ? c.why : null };
-}
-var idlessNote = (idless) => idless.length ? ` (${idless.join(", ")} name${idless.length === 1 ? "s" : ""} no node \u2014 add "nodeId")` : "";
 
 // design-to-code/resolve-screen-core.ts
 var STEM_TAIL_RE = /(?:\.[A-Za-z0-9-]+)*$/;
@@ -3479,7 +3605,7 @@ function queryIds(q) {
 }
 function planRows(planDir) {
   if (!planDir) return [];
-  return nodeArtefacts(process.cwd(), { planDir }).plans().plans.flatMap(({ file, plan, nodeId }) => plan.screenName || nodeId ? [{ file: path16.basename(file), ...ifDefined("screenName", plan.screenName), ...ifDefined("nodeId", nodeId), ...ifDefined("route", plan.route) }] : []);
+  return nodeArtefacts(process.cwd(), { planDir }).plans().plans.flatMap(({ file, plan, nodeId }) => plan.screenName || nodeId ? [{ file: path17.basename(file), ...ifDefined("screenName", plan.screenName), ...ifDefined("nodeId", nodeId), ...ifDefined("route", plan.route) }] : []);
 }
 function describe(row, matchedVia) {
   const out = {
@@ -3654,7 +3780,7 @@ var overdue = (o) => Date.parse(o.deadline) < Date.now();
 var statusFile = (base) => setFile(base, "status");
 function sha256File(file) {
   try {
-    return sha256Hex(fs16.readFileSync(file));
+    return sha256Hex(fs17.readFileSync(file));
   } catch {
     return null;
   }
@@ -3673,7 +3799,7 @@ function inRunCache(verifyDir, fn) {
 }
 var EXIT_RUN_CACHE = 6;
 var lockFileOfStatus = (base) => lockFileOf(liveStatusFile(base));
-var stageDirOf = (base, runId) => path17.join(runCacheDir(path17.dirname(base)), "stage", runId);
+var stageDirOf = (base, runId) => path18.join(runCacheDir(path18.dirname(base)), "stage", runId);
 function newRunId() {
   return (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z") + "-" + crypto4.randomBytes(3).toString("hex");
 }
@@ -3700,7 +3826,7 @@ function endedRun(prev, runId) {
 var RunOpen = class extends Error {
   constructor(base, open) {
     const { waitIt, endIt } = runCommands(base, open);
-    const o = open.ownRun, S = path17.basename(base);
+    const o = open.ownRun, S = path18.basename(base);
     super(o ? `run ${open.runId} of ${S} ${ownRunOpen(open, o)} \u2014 a probe without --run starts a run of its own only when no other run of the screen is open; if no probe is running, end it: ${endIt}` : `run ${open.runId} of ${S} is open (phase ${open.phase}, rev ${open.rev}, by ${open.by}, ${open.at}) \u2014 a probe without --run starts a run of its own only when no other run of the screen is open: that run's verifier passes --run ${open.runId}; anyone else waits for it (${waitIt}) or, only if nobody is running it any more, ends it (${endIt})`);
     this.name = "RunOpen";
   }
@@ -3733,7 +3859,7 @@ function openRun(base, prev, runId) {
 var RunNotCurrent = class extends Error {
   constructor(base, runId, open) {
     const { waitIt, endIt } = runCommands(base, open);
-    const o = open.ownRun, S = path17.basename(base);
+    const o = open.ownRun, S = path18.basename(base);
     super(o ? `run ${runId} is not the current run of ${S}: run ${open.runId} ${ownRunOpen(open, o, abandonedRun(open, runId) ? abandonedWhy(o) : void 0)} \u2014 nothing is written; if no probe is running, end it: ${endIt}` : `run ${runId} is not the current run of ${S}: run ${open.runId} is open (phase ${open.phase}, rev ${open.rev}, by ${open.by}, ${open.at}) \u2014 nothing is written; wait for it (${waitIt}) or, only if nobody is running it any more, end it (${endIt})`);
     this.name = "RunNotCurrent";
   }
@@ -3750,7 +3876,7 @@ function admitWrite(base, prev, runId, writer) {
 }
 var STATUS_LOCK = { waitMs: 15e3 };
 function writeStatus(base, p, hooks = {}) {
-  const live = liveStatusFile(base), dir = path17.dirname(base);
+  const live = liveStatusFile(base), dir = path18.dirname(base);
   const lock = inRunCache(dir, () => acquireFileLock(lockFileOfStatus(base), STATUS_LOCK));
   try {
     const prev = readStatus(base);
@@ -3782,6 +3908,9 @@ function writeStatus(base, p, hooks = {}) {
       const v = w[k] ?? (same ? same[k] : void 0);
       return v !== void 0 ? { [k]: v } : {};
     };
+    const code = w.code ?? (same && (w.measuredSha256 === void 0 || w.measuredSha256 === same.measuredSha256) ? same.code : void 0);
+    const cb = same?.codeBefore ?? w.codeBefore;
+    const codeBefore2 = cb && w.foreignCapture !== void 0 ? { ...cb, captures: [.../* @__PURE__ */ new Set([...cb.captures ?? [], w.foreignCapture])] } : cb;
     const published = w.published !== void 0 || same && same.published ? [.../* @__PURE__ */ new Set([...same && same.published || [], ...w.published || []])].sort() : void 0;
     const failures = w.probeFailed !== void 0 ? (same?.probeFailures ?? 0) + 1 : same?.probeFailures;
     const phase = w.probeFailed !== void 0 && failures !== void 0 && failures >= PROBE_ATTEMPTS ? "failed" : w.phase;
@@ -3790,7 +3919,7 @@ function writeStatus(base, p, hooks = {}) {
     const over = writer.run === "named" && prev && prev !== "v1" && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
     const doc = {
       schema: STATUS_SCHEMA,
-      screen: path17.basename(base),
+      screen: path18.basename(base),
       runId: w.runId,
       rev: same ? same.rev + 1 : 1,
       phase,
@@ -3800,6 +3929,8 @@ function writeStatus(base, p, hooks = {}) {
       ...pick("expectationSha256"),
       ...pick("measuredSha256"),
       ...pick("evidenceSha256"),
+      ...code !== void 0 ? { code } : {},
+      ...codeBefore2 !== void 0 ? { codeBefore: codeBefore2 } : {},
       ...published !== void 0 ? { published } : {},
       ...ownRun !== void 0 ? { ownRun } : {},
       ...failures !== void 0 ? { probeFailures: failures } : {},
@@ -3813,7 +3944,7 @@ function writeStatus(base, p, hooks = {}) {
   }
 }
 function publishStatus(base, doc) {
-  const { ownRun: _private, ...durable } = doc;
+  const { ownRun: _private, codeBefore: _local, ...durable } = doc;
   writeFileAtomic(statusFile(base), JSON.stringify(durable, null, 2) + "\n");
 }
 function replacedNote(doc) {
@@ -3934,7 +4065,7 @@ function joinRun(base, o) {
       const r = put({ phase: own ? "failed" : "measuring", detail: `probe exit ${exit} \u2014 nothing written`, ...exp, ...own ? {} : { probeFailed: exit } });
       if (own) disarm();
       if (!own && r.kind === "ok" && r.doc.probeFailures !== void 0) log(probeAttemptLine(r.doc, exit));
-      else if (!own && r.kind === "refused") log(probeAttemptUncounted({ runId, exit, by: r.why, screen: path17.basename(base), verifyDir: path17.resolve(path17.dirname(base)) }));
+      else if (!own && r.kind === "refused") log(probeAttemptUncounted({ runId, exit, by: r.why, screen: path18.basename(base), verifyDir: path18.resolve(path18.dirname(base)) }));
       return r;
     },
     stop(detail) {
@@ -3947,9 +4078,9 @@ function joinRun(base, o) {
       }
     },
     unrecordedWarning(outBase) {
-      const outDir = path17.resolve(path17.dirname(outBase)), verifyDir = path17.resolve(path17.dirname(base));
-      const findable = outDir === verifyDir || !own && outDir === path17.resolve(stageDirOf(base, runId));
-      return `warning  ${outBase}.measured.json is written, but ${measuredRefusedWhy(lastRefusal, runId, lastPhase)}` + (measuringRecorded ? " \u2014 the live status still says measuring, so --compare reports the run incomplete" : " (its `measuring` write was refused too) \u2014 no live status of the run exists, so --compare will report the run as unrecorded") + `. Record it${lastRefusal === "cache" ? ", from where the run cache takes writes," : ""} with: ${scriptCmd("verify-screen")} --status ${shellArg(path17.basename(base))} --phase ${lastPhase} --run ${runId} --dir ${shellArg(verifyDir)}` + (findable ? "" : ` \u2014 after moving ${outBase}.measured.json to ${base}.measured.json (it reads the verify dir${own ? "" : " or the run's stage dir"})`);
+      const outDir = path18.resolve(path18.dirname(outBase)), verifyDir = path18.resolve(path18.dirname(base));
+      const findable = outDir === verifyDir || !own && outDir === path18.resolve(stageDirOf(base, runId));
+      return `warning  ${outBase}.measured.json is written, but ${measuredRefusedWhy(lastRefusal, runId, lastPhase)}` + (measuringRecorded ? " \u2014 the live status still says measuring, so --compare reports the run incomplete" : " (its `measuring` write was refused too) \u2014 no live status of the run exists, so --compare will report the run as unrecorded") + `. Record it${lastRefusal === "cache" ? ", from where the run cache takes writes," : ""} with: ${scriptCmd("verify-screen")} --status ${shellArg(path18.basename(base))} --phase ${lastPhase} --run ${runId} --dir ${shellArg(verifyDir)}` + (findable ? "" : ` \u2014 after moving ${outBase}.measured.json to ${base}.measured.json (it reads the verify dir${own ? "" : " or the run's stage dir"})`);
     }
   };
   return { kind: "joined", participant };
@@ -3957,7 +4088,7 @@ function joinRun(base, o) {
 function prepareStaged(stageDir, destDir) {
   let entries;
   try {
-    entries = fs16.readdirSync(stageDir, { withFileTypes: true });
+    entries = fs17.readdirSync(stageDir, { withFileTypes: true });
   } catch (e) {
     return { error: `--publish ${stageDir}: ${firstLine(e)}` };
   }
@@ -3965,51 +4096,51 @@ function prepareStaged(stageDir, destDir) {
   const files = entries.filter((d) => d.isFile()).map((d) => d.name).sort();
   const owned = files.filter(isToolOwned);
   if (owned.length) return { error: `--publish refuses ${owned.join(", ")} \u2014 expected/report/status files and migration journals are written by verify-screen itself, never copied in` };
-  fs16.mkdirSync(destDir, { recursive: true });
+  fs17.mkdirSync(destDir, { recursive: true });
   const suffix = tmpSuffix();
-  const tmpOf = (name) => path17.join(destDir, name) + suffix;
+  const tmpOf = (name) => path18.join(destDir, name) + suffix;
   const abort = () => {
     for (const f of files) try {
-      fs16.rmSync(tmpOf(f), { force: true });
+      fs17.rmSync(tmpOf(f), { force: true });
     } catch {
     }
   };
   for (const f of files) {
     try {
-      fs16.copyFileSync(path17.join(stageDir, f), tmpOf(f));
+      fs17.copyFileSync(path18.join(stageDir, f), tmpOf(f));
     } catch (e) {
       abort();
       return { error: `--publish: copying ${f} failed (${firstLine(e)}) \u2014 nothing was published` };
     }
   }
   return { files, tmpOf, abort, commit: () => {
-    for (const f of files) renameOver(tmpOf(f), path17.join(destDir, f));
+    for (const f of files) renameOver(tmpOf(f), path18.join(destDir, f));
   } };
 }
 function runBase(screen, dir, at) {
   const asPath = dir === void 0 && /[\\/]/.test(screen);
-  const verifyDir = dir ?? (asPath ? path17.dirname(screen) : VERIFY_DIR);
+  const verifyDir = dir ?? (asPath ? path18.dirname(screen) : VERIFY_DIR);
   const opts = { exportDir: EXPORT_DIR, planDir: PLAN_DIR, verifyDir, openSets: openRunSets(verifyDir) };
-  const k = setKey(asPath ? path17.basename(screen) : screen, opts);
+  const k = setKey(asPath ? path18.basename(screen) : screen, opts);
   if (k.status === "unresolved") {
-    const open = k.legacySet !== void 0 ? readStatus(path17.join(verifyDir, k.legacySet)) : null;
+    const open = k.legacySet !== void 0 ? readStatus(path18.join(verifyDir, k.legacySet)) : null;
     const waited = open !== null && open !== "v1" && at.kind === "wait" && at.run === open.runId;
     if (k.legacySet !== void 0 && open !== null && open !== "v1" && (waited || !TERMINAL_PHASES.includes(open.phase))) {
       const S = k.legacySet;
       const ends = at.kind === "wait" ? at.run === void 0 || at.run === open.runId : !at.newRun && at.run === open.runId && TERMINAL_PHASES.includes(at.phase);
       const once = TERMINAL_PHASES.includes(open.phase) ? "" : ` once run ${open.runId} ends,`;
-      if (ends) return { base: path17.join(verifyDir, S), notes: [`note  ${S} is a legacy-named verify set \u2014${once} verify-screen --migrate renames it`] };
-      const { waitIt, endIt } = runCommands(path17.join(verifyDir, S), open);
+      if (ends) return { base: path18.join(verifyDir, S), notes: [`note  ${S} is a legacy-named verify set \u2014${once} verify-screen --migrate renames it`] };
+      const { waitIt, endIt } = runCommands(path18.join(verifyDir, S), open);
       return { error: `'${screen}' names no verify set: ${S} is a legacy-named verify set, and its run ${open.runId} is open (phase ${open.phase}) \u2014 only that run's end is written under the old name: wait for it (${waitIt}) or end it (${endIt}, or --phase done|blocked), then run verify-screen --migrate --apply` };
     }
-    const name = asPath ? path17.basename(screen) : screen;
-    const own = at.kind === "status" && !at.newRun && TERMINAL_PHASES.includes(at.phase) && opts.openSets.includes(name) ? readStatus(path17.join(verifyDir, name)) : null;
+    const name = asPath ? path18.basename(screen) : screen;
+    const own = at.kind === "status" && !at.newRun && TERMINAL_PHASES.includes(at.phase) && opts.openSets.includes(name) ? readStatus(path18.join(verifyDir, name)) : null;
     if (own !== null && own !== "v1" && own.runId === at.run) {
-      return { base: path17.join(verifyDir, name), notes: [`note  another verify set holds ${name}'s node \u2014 only run ${own.runId}'s end is written under ${name}`] };
+      return { base: path18.join(verifyDir, name), notes: [`note  another verify set holds ${name}'s node \u2014 only run ${own.runId}'s end is written under ${name}`] };
     }
     return { error: [`'${screen}' names no verify set: ${k.why}`, ...k.candidates.map((c) => `  ${c.id}  ${c.name}${c.title ? ` (title: "${c.title}")` : ""}`)].join("\n") };
   }
-  if (at.kind === "status" && at.newRun && k.via === "set name" && !k.existing && readStatus(path17.join(verifyDir, k.name)) === null) {
+  if (at.kind === "status" && at.newRun && k.via === "set name" && !k.existing && readStatus(path18.join(verifyDir, k.name)) === null) {
     const c = screenKey(k.nodeId, opts);
     if (c.status === "resolved" && c.stem !== k.stem) {
       const want = k.variant !== null ? `${c.stem}.${k.variant}` : c.stem;
@@ -4020,7 +4151,7 @@ function runBase(screen, dir, at) {
   if (legacy2 !== null && !k.existing && at.kind === "status") {
     return { error: `${legacy2}, and none named ${k.stem} \u2014 a run of ${k.name} would start a second set for the node: run ${scriptCmd("verify-screen")} --migrate --apply${dir !== void 0 ? ` --dir ${shellArg(dir)}` : ""}, then --status ${shellArg(k.name)}` };
   }
-  return { base: path17.join(verifyDir, k.name), notes: legacy2 !== null ? [`note  ${legacy2} \u2014 verify-screen --migrate renames them to ${k.stem}`] : [] };
+  return { base: path18.join(verifyDir, k.name), notes: legacy2 !== null ? [`note  ${legacy2} \u2014 verify-screen --migrate renames them to ${k.stem}`] : [] };
 }
 function checkMeasured(base, measFile, runId, sameRun, prev) {
   const exp = sha256File(setFile(base, "expected"));
@@ -4031,9 +4162,24 @@ function checkMeasured(base, measFile, runId, sameRun, prev) {
   if (!("doc" in r)) return { refused: `${measFile} ${r.error} \u2014 re-run the probe` };
   if (!isJsonObject(r.doc)) return { refused: `${measFile} is not a JSON object \u2014 re-run the probe` };
   const why = bindMeasured({ expectationSha256: exp, measured: r.doc, measuredSha256: meas, run: { runId, measuredSha256: sameRun?.measuredSha256 } })[0];
-  if (why === void 0) return { expectationSha256: exp, measuredSha256: meas };
+  if (why === void 0) return { expectationSha256: exp, measuredSha256: meas, doc: r.doc };
   const next = why.kind === "no-expectation" || why.kind === "other-expectation" ? "re-run the probe" : `${why.kind === "other-measured" ? "measured again outside this run? " : ""}re-run the probe with --run ${runId}`;
   return { refused: `${measFile}: ${measuredText(why)} \u2014 ${next}` };
+}
+var measuredByHand = (m) => m.probe === void 0 && m.runId === void 0;
+function codeOfSet(base, plan) {
+  const file = setFile(base, "expected"), r = readJson(file, isVerifyExpectation);
+  return "doc" in r ? codeBefore(file, r.doc, plan !== void 0 ? path18.resolve(plan) : void 0) : null;
+}
+function codeOfHandMeasured(base, measured, sha, before, foreign) {
+  if (!measuredByHand(measured) || isMeasuredCode(measured.code)) return void 0;
+  for (const file of [liveStatusFile(base), statusFile(base)]) {
+    const st = readStatusFile(file);
+    if (st !== null && st !== "v1" && st.measuredSha256 === sha) return st.code;
+  }
+  const rep = readJson(setFile(base, "report"), isVerifyReport);
+  if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) return void 0;
+  return before && foreign !== sha && !before.captures?.includes(sha) ? measuredCode(before.at) : void 0;
 }
 var RUN_ID = /^[\w.:-]+$/;
 function statusMain(screen, f, usage) {
@@ -4095,18 +4241,25 @@ function statusRun(screen, f, usage) {
   if (joined.kind === "over") return joined.exit;
   const run = joined.participant, runId = run.runId;
   const sameRun = prevV2 && prevV2.runId === runId ? prevV2 : null;
-  const S = path17.basename(base), dir = path17.dirname(base);
+  const S = path18.basename(base), dir = path18.dirname(base);
   const cache = runCacheDir(dir);
   inRunCache(dir, () => {
-    fs16.mkdirSync(cache, { recursive: true });
-    const probe = path17.join(cache, `.w-${process.pid}`);
-    fs16.writeFileSync(probe, "");
-    fs16.rmSync(probe, { force: true });
+    fs17.mkdirSync(cache, { recursive: true });
+    const probe = path18.join(cache, `.w-${process.pid}`);
+    fs17.writeFileSync(probe, "");
+    fs17.rmSync(probe, { force: true });
   });
   const shas = {};
+  const foreign = f.publish !== void 0 && canonical2(f.publish) !== canonical2(stageDirOf(base, runId)) ? sha256File(setFile(path18.join(f.publish, S), "measured")) ?? void 0 : void 0;
+  if (foreign !== void 0) shas.foreignCapture = foreign;
+  if (phase === "measuring") {
+    const before = codeOfSet(base, f.plan);
+    const captures = [base, path18.join(stageDirOf(base, runId), S)].flatMap((b) => sha256File(setFile(b, "measured")) ?? []);
+    if (before) shas.codeBefore = { at: before, ...captures.length ? { captures } : {} };
+  }
   if (phase === "done" || phase === "measured") {
-    const staged = phase === "done" ? f.publish !== void 0 ? setFile(path17.join(f.publish, S), "measured") : null : setFile(path17.join(stageDirOf(base, runId), S), "measured");
-    const measFile = staged !== null && fs16.existsSync(staged) ? staged : setFile(base, "measured");
+    const staged = phase === "done" ? f.publish !== void 0 ? setFile(path18.join(f.publish, S), "measured") : null : setFile(path18.join(stageDirOf(base, runId), S), "measured");
+    const measFile = staged !== null && fs17.existsSync(staged) ? staged : setFile(base, "measured");
     const checked = checkMeasured(base, measFile, runId, sameRun, prevV2);
     if ("refused" in checked) {
       console.error(`refused  ${checked.refused}`);
@@ -4114,6 +4267,11 @@ function statusRun(screen, f, usage) {
     }
     shas.expectationSha256 = checked.expectationSha256;
     shas.measuredSha256 = checked.measuredSha256;
+    const code = codeOfHandMeasured(base, checked.doc, checked.measuredSha256, sameRun?.codeBefore, foreign);
+    if (code) shas.code = code;
+    if (!code && measuredByHand(checked.doc) && checked.doc.code === void 0 && checked.doc.mode !== "static-only")
+      console.error("note  which code this file measured is not recorded \u2014 --compare will ask for another measurement when a plan lists the screen's code: in a new run, send --phase measuring before the first capture");
+    if (code?.changed) console.error(`note  the code changed while the screen was being measured: ${code.changed.join(", ")} \u2014 --compare asks for another measurement when the plan it uses lists it`);
   }
   let prep;
   if (f.publish !== void 0) {
@@ -4128,7 +4286,7 @@ function statusRun(screen, f, usage) {
     const evName = setFile(S, "evidence");
     const ev = prep?.files.includes(evName) ? sha256File(prep.tmpOf(evName)) : sameRun?.published?.includes(evName) ? sha256File(setFile(base, "evidence")) : null;
     if (ev) shas.evidenceSha256 = ev;
-    else if (fs16.existsSync(setFile(base, "evidence"))) console.error(`note  ${setFile(base, "evidence")} was not published in run ${runId} \u2014 not recorded as this run's evidence`);
+    else if (fs17.existsSync(setFile(base, "evidence"))) console.error(`note  ${setFile(base, "evidence")} was not published in run ${runId} \u2014 not recorded as this run's evidence`);
   }
   let wrote;
   try {
@@ -4149,7 +4307,7 @@ function statusRun(screen, f, usage) {
   const doc = wrote.doc;
   if (prep) console.error(`published ${prep.files.length} file(s) from ${f.publish} into ${dir}${prep.files.length ? `: ${prep.files.join(", ")}` : ""}`);
   const stage = stageDirOf(base, runId);
-  if (!TERMINAL_PHASES.includes(phase)) inRunCache(dir, () => fs16.mkdirSync(stage, { recursive: true }));
+  if (!TERMINAL_PHASES.includes(phase)) inRunCache(dir, () => fs17.mkdirSync(stage, { recursive: true }));
   console.log(`run ${doc.runId} rev ${doc.rev}`);
   console.error(`status ${shellArg(liveStatusFile(base))}${phase === "done" ? ` (published to ${shellArg(statusFile(base))})` : ""}`);
   if (!TERMINAL_PHASES.includes(phase)) console.error(`stage  ${shellArg(stage)}`);
@@ -4204,7 +4362,7 @@ async function waitMain(screen, f, usage) {
         if (st.measuredSha256 && onDisk === st.measuredSha256 && evOnDisk === (st.evidenceSha256 ?? null)) {
           const ev = st.evidenceSha256 ? ` --interactions ${shellArg(setFile(base, "evidence"))}` : "";
           console.error(`run ${st.runId} done (rev ${st.rev}, ${st.at})`);
-          console.log(`${scriptCmd("verify-screen")} --compare ${shellArg(setFile(base, "expected"))} ${shellArg(setFile(base, "measured"))}${ev} --out ${shellArg(path17.dirname(base))}`);
+          console.log(`${scriptCmd("verify-screen")} --compare ${shellArg(setFile(base, "expected"))} ${shellArg(setFile(base, "measured"))}${ev} --out ${shellArg(path18.dirname(base))}`);
           return 0;
         }
         const [file, sha, named] = st.measuredSha256 && onDisk === st.measuredSha256 ? [SET_FILE.evidence, evOnDisk, st.evidenceSha256] : [SET_FILE.measured, onDisk, st.measuredSha256];
@@ -4231,11 +4389,11 @@ async function waitMain(screen, f, usage) {
   }
 }
 function cacheUnreadable(base) {
-  const c = runCacheOf(path17.dirname(base));
-  const checks = [[c.dir, fs16.constants.R_OK | fs16.constants.X_OK], [liveStatusFile(base), fs16.constants.R_OK]];
+  const c = runCacheOf(path18.dirname(base));
+  const checks = [[c.dir, fs17.constants.R_OK | fs17.constants.X_OK], [liveStatusFile(base), fs17.constants.R_OK]];
   for (const [p, mode] of checks) {
     try {
-      fs16.accessSync(p, mode);
+      fs17.accessSync(p, mode);
     } catch (e) {
       const code = errCode(e);
       if (code === "EACCES" || code === "EPERM") return new RunCacheUnwritable(c.dir, c.root, "read");
@@ -4273,20 +4431,20 @@ function screenExportOf(doc) {
 }
 
 // design-to-code/compare-run.ts
-import fs17 from "node:fs";
-import path18 from "node:path";
-function migratedArtifact(listed3, o) {
+import fs18 from "node:fs";
+import path19 from "node:path";
+function migratedArtifact(listed4, o) {
   const at = (p) => underRoot(p, o.root);
   const st = o.status;
-  if (fs17.existsSync(at(listed3)) || st === null || st === "v1" || st.screen === o.setName) return null;
+  if (fs18.existsSync(at(listed4)) || st === null || st === "v1" || st.screen === o.setName) return null;
   if (o.measuredRun === void 0 || st.runId !== o.measuredRun || st.measuredSha256 !== o.measuredSha) return null;
-  if (path18.resolve(o.root, path18.dirname(listed3)) !== path18.resolve(o.verifyDir)) return null;
-  const base = path18.basename(listed3);
+  if (path19.resolve(o.root, path19.dirname(listed4)) !== path19.resolve(o.verifyDir)) return null;
+  const base = path19.basename(listed4);
   if (!base.startsWith(st.screen + ".") && !base.startsWith(st.screen + "-")) return null;
   const old = st.screen.toLowerCase();
   if (verifySets(o.verifyDir).some((n) => n.toLowerCase() === old)) return null;
-  const candidate = listed3.slice(0, listed3.length - base.length) + o.setName + base.slice(st.screen.length);
-  return fs17.existsSync(at(candidate)) ? candidate : null;
+  const candidate = listed4.slice(0, listed4.length - base.length) + o.setName + base.slice(st.screen.length);
+  return fs18.existsSync(at(candidate)) ? candidate : null;
 }
 function interactionsOf(file, abs) {
   const r = loadDocFile(file, "interaction evidence", anyJson, "Write a JSON array of {nodeId, trigger, ok, selector, selectorCount, detail}.", abs);
@@ -4305,7 +4463,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   };
   const refuse = (message) => ({ ok: false, message, notes });
   const at = (p) => underRoot(p, root);
-  const sha = (file) => sha256Hex(fs17.readFileSync(file));
+  const sha = (file) => sha256Hex(fs18.readFileSync(file));
   const e = loadDocFile(expFile, "expectation", isVerifyExpectation, void 0, at(expFile));
   if ("error" in e) return refuse(`error  ${e.error}`);
   const expectation = e.doc;
@@ -4329,30 +4487,30 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   for (const n of set.notes) note(n);
   const { name: setName, outBase, statusBase } = set;
   const found = readStatusAt(statusBase);
-  const status = found ? { file: found.file === statusFile(statusBase) ? path18.basename(found.file) : `${path18.basename(found.file)} (live, ${found.file})`, status: found.status, screen: setName } : null;
+  const status = found ? { file: found.file === statusFile(statusBase) ? path19.basename(found.file) : `${path19.basename(found.file)} (live, ${found.file})`, status: found.status, screen: setName } : null;
   const measuredRun = typeof measured.runId === "string" && measured.runId ? measured.runId : void 0;
   const measuredSha = sha(at(measuredFile));
-  const migrated = (listed3) => migratedArtifact(listed3, { root, setName, verifyDir: path18.dirname(expFile), status: found ? found.status : null, measuredRun, measuredSha });
+  const migrated = (listed4) => migratedArtifact(listed4, { root, setName, verifyDir: path19.dirname(expFile), status: found ? found.status : null, measuredRun, measuredSha });
   const artifactNotes = [];
-  const movedNote = (listed3, now) => {
-    const n = `${listed3} is listed under the set's name before --migrate (run ${measuredRun ?? "?"}) \u2014 read as ${now}`;
+  const movedNote = (listed4, now) => {
+    const n = `${listed4} is listed under the set's name before --migrate (run ${measuredRun ?? "?"}) \u2014 read as ${now}`;
     artifactNotes.push(n);
     note(n);
   };
   const artifactCheck = (measured.artifacts || []).map((a) => {
-    const listed3 = typeof a === "string" ? a : a && a.path;
-    const moved = listed3 ? migrated(listed3) : null;
-    if (listed3 && moved !== null) movedNote(listed3, moved);
-    const p = moved ?? listed3;
-    const exists3 = !!p && fs17.existsSync(at(p));
-    return { ...ifDefined("path", p), exists: exists3, image: !!p && /\.(png|jpe?g|webp)$/i.test(p), ...ifDefined("sha256", exists3 ? sha(at(p)) : void 0), ...moved !== null ? { listedAs: listed3 } : {} };
+    const listed4 = typeof a === "string" ? a : a && a.path;
+    const moved = listed4 ? migrated(listed4) : null;
+    if (listed4 && moved !== null) movedNote(listed4, moved);
+    const p = moved ?? listed4;
+    const exists3 = !!p && fs18.existsSync(at(p));
+    return { ...ifDefined("path", p), exists: exists3, image: !!p && /\.(png|jpe?g|webp)$/i.test(p), ...ifDefined("sha256", exists3 ? sha(at(p)) : void 0), ...moved !== null ? { listedAs: listed4 } : {} };
   });
   const compareNotes = [];
   let flagged;
   if (flags.plan !== void 0) {
     const r = readJson(at(flags.plan), isPlan);
     if (!("doc" in r)) return refuse(`--plan '${flags.plan}' ${r.error}`);
-    flagged = { file: flags.plan.split(path18.sep).join("/"), plan: r.doc };
+    flagged = { file: flags.plan.split(path19.sep).join("/"), plan: r.doc };
   }
   const chosen = choosePlan(flagged, plansFound(root, frameId), frameId);
   if (chosen.note !== void 0) note(chosen.note);
@@ -4365,9 +4523,17 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   }
   const planHit = plan.now;
   if (flags.recordPlan && !planHit) return refuse(`--record-plan: no plan in design/plan/ describes this frame${idlessNote(chosen.idless)} (run from the project root) \u2014 pass --plan <plan.json>`);
-  const stamped = planHit ? reportFreshness(root).stamp(planHit) : void 0;
+  const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
+  const measuredCode2 = measured.code ?? (measuredByHand(measured) ? st?.code : void 0);
+  const stamped = reportFreshness(root).stamp(planHit, {
+    code: measuredCode2,
+    staticOnly: measured.mode === "static-only",
+    frames: flowFrames(expectation),
+    expectation: at(expFile),
+    report: at(setFile(outBase, "report"))
+  });
   let code;
-  if (planHit && stamped?.code) {
+  if (planHit?.plan.files?.length) {
     code = stamped.code;
     const skipped = planCodeSkippedNote(planHit.plan, root);
     if (skipped) {
@@ -4391,11 +4557,11 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   const vd = measured.visual && measured.visual.ran ? measured.visual.diff : void 0;
   let visualDiff = null;
   if (typeof vd === "string" && vd) {
-    const beside = path18.join(path18.dirname(measuredFile), path18.basename(vd));
-    const asRecorded = fs17.existsSync(at(vd)), besideIt = fs17.existsSync(at(beside));
+    const beside = path19.join(path19.dirname(measuredFile), path19.basename(vd));
+    const asRecorded = fs18.existsSync(at(vd)), besideIt = fs18.existsSync(at(beside));
     const moved = asRecorded || besideIt ? null : migrated(vd);
     if (moved !== null) movedNote(vd, moved);
-    visualDiff = asRecorded ? { path: vd, exists: true } : besideIt ? { path: beside.split(path18.sep).join("/"), exists: true } : moved !== null ? { path: moved, exists: true } : { path: vd, exists: false };
+    visualDiff = asRecorded ? { path: vd, exists: true } : besideIt ? { path: beside.split(path19.sep).join("/"), exists: true } : moved !== null ? { path: moved, exists: true } : { path: vd, exists: false };
   }
   const inputNotes = [...readable.notes, ...compareNotes, ...artifactNotes];
   const options = {
@@ -4411,6 +4577,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
     measuredSha256: measuredSha,
     artifactCheck,
     ...ifDefined("code", code),
+    ...stamped.reasons.length ? { codeReasons: stamped.reasons } : {},
     ...ifDefined("against", against),
     plan
   };
@@ -4418,7 +4585,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
 }
 
 // design-to-code/verify-expect.ts
-import path19 from "node:path";
+import path20 from "node:path";
 
 // design-to-code/visible-tree.ts
 var hiddenSelf = (node) => !!(node && typeof node === "object" && "hidden" in node && node.hidden);
@@ -4482,7 +4649,7 @@ function memo(fn) {
 }
 function walk(root, fn, prune, opts) {
   const pathOf = opts && opts.pathOf || ((n, i) => n.name || n.type || String(i));
-  (function go(node, parentHidden, path23, ancestors, under, beneath) {
+  (function go(node, parentHidden, path24, ancestors, under, beneath) {
     if (!node || typeof node !== "object") return;
     const hidden = isHidden(node, parentHidden);
     if (hidden && prune) return;
@@ -4496,7 +4663,7 @@ function walk(root, fn, prune, opts) {
     fn(node, {
       hidden,
       parentHidden: !!parentHidden,
-      path: path23,
+      path: path24,
       parent: parentFrame ? parentFrame.node : null,
       depth: ancestors.length,
       ancestors,
@@ -4511,7 +4678,7 @@ function walk(root, fn, prune, opts) {
     if (!kids.length) return;
     const inside2 = memo(() => paintOver(backdrop(), node));
     const chain = [...ancestors, frame];
-    for (const [i, kid] of kids.entries()) go(kid, hidden, (path23 ? path23 + " > " : "") + pathOf(kid, i), chain, inside2, memo(() => beneathOf(node, kids, i)));
+    for (const [i, kid] of kids.entries()) go(kid, hidden, (path24 ? path24 + " > " : "") + pathOf(kid, i), chain, inside2, memo(() => beneathOf(node, kids, i)));
   })(root, false, root ? pathOf(root, 0) : "", [], () => NOTHING, () => []);
 }
 function walkWithHidden(root, fn, opts) {
@@ -5122,11 +5289,11 @@ function assetIdentities(opts) {
     return b ? { id: assetIdentity(b), drawing: assetGeometry(b) } : { id: null, drawing: null };
   });
   const idOf = (pointer) => read2(pointer).id;
-  const listed3 = new Set(assets.rows.map((r) => r.file));
+  const listed4 = new Set(assets.rows.map((r) => r.file));
   const sourceOf2 = new Map(assets.rows.flatMap((r) => r.node?.startsWith("img:") ? [[r.node.slice(4), r.file]] : []));
   return {
     of: (n) => {
-      if (typeof n.asset !== "string" || !listed3.has(n.asset)) return void 0;
+      if (typeof n.asset !== "string" || !listed4.has(n.asset)) return void 0;
       const sources = (Array.isArray(n.fills) ? n.fills : []).flatMap((f) => {
         const file = f.type === "image" && f.hash ? sourceOf2.get(f.hash) : void 0;
         return file ? [file] : [];
@@ -5137,7 +5304,7 @@ function assetIdentities(opts) {
         const d = read2(f).drawing;
         return d === null ? [] : [d];
       });
-      const twins = [...listed3, ...assets.others].filter((p) => {
+      const twins = [...listed4, ...assets.others].filter((p) => {
         const d = read2(p).drawing;
         return d !== null && drawings.some((w) => sameSvg(w, d));
       });
@@ -5145,7 +5312,7 @@ function assetIdentities(opts) {
     },
     known: () => {
       const known = {};
-      for (const pointer of [...listed3, ...assets.others]) {
+      for (const pointer of [...listed4, ...assets.others]) {
         const id = idOf(pointer);
         if (id !== null && known[id] === void 0) known[id] = pointer;
       }
@@ -5512,7 +5679,7 @@ function referenceImageFor(o) {
   const unusable = (p2, why) => ({ usable: false, path: p2, why });
   if (!reference) return unusable(null, "the export has no reference PNG for this screen \u2014 re-pull it with its reference");
   const p = "design/export/" + reference;
-  if (resolveInside(path19.resolve(EXPORT_DIR), reference) === null) return unusable(p, `the reference pointer ${reference} leads outside design/export \u2014 re-pull the screen`);
+  if (resolveInside(path20.resolve(EXPORT_DIR), reference) === null) return unusable(p, `the reference pointer ${reference} leads outside design/export \u2014 re-pull the screen`);
   if (!root || o.rootReference !== reference) return unusable(p, "the reference PNG belongs to another frame than the first one \u2014 only the first frame is diffed");
   const box = root.box;
   if (!box || !(num(box.w) && box.w > 0) || !(num(box.h) && box.h > 0)) return unusable(p, "the frame has no size in the export (box.w/h) \u2014 the reference cannot be placed");
@@ -5555,7 +5722,7 @@ function referenceImageFor(o) {
 }
 
 // design-to-code/verify-compare.ts
-import fs18 from "node:fs";
+import fs19 from "node:fs";
 var KNOWN_NODE_KEYS = /* @__PURE__ */ new Set([
   "nodeId",
   "styles",
@@ -5939,6 +6106,7 @@ var MEASURED_TOP_KEYS = {
   notes: true,
   runId: true,
   build: true,
+  code: true,
   tagsNotInExpectation: true,
   reach: true,
   page: true,
@@ -7084,6 +7252,7 @@ function runIntegrity(cx) {
   let otherMeasured;
   if (otherExp) integrity.push(`${measuredText(otherExp)} \u2014 re-measure`);
   if (noExp) integrity.push(`${measuredText(noExp)} \u2014 nothing ties these numbers to this design; re-measure with the shipped probe`);
+  for (const r of opts.codeReasons ?? []) integrity.push(codeText(r));
   const measuredRun = typeof measured.runId === "string" && measured.runId ? measured.runId : void 0;
   const screen = opts.status?.screen;
   const S = screen !== void 0 ? shellArg(screen) : "<Layer>__<id>";
@@ -7757,7 +7926,7 @@ function visualReport(v, malformed = false, o) {
   if (notCompared && notCompared.pct > 0) notes.push(`${pctText(notCompared.pct)}% of the design window not compared${notCompared.why ? ` (${notCompared.why})` : ""}`);
   const own = Array.isArray(v.notes) ? v.notes : [];
   notes.unshift(...own.filter((n) => typeof n === "string"));
-  const diff = typeof dp === "string" && dp ? o && o.diff ? o.diff : { path: dp, exists: fs18.existsSync(dp) } : void 0;
+  const diff = typeof dp === "string" && dp ? o && o.diff ? o.diff : { path: dp, exists: fs19.existsSync(dp) } : void 0;
   let against;
   const pv = o && o.against ? o.against.report.visual : void 0;
   if (o && o.against && isJsonObject(pv) && pv.ran === true && num(pv.shiftTolerantPct) && pv.grid === g && reference && reference.sha256 && isJsonObject(pv.reference) && pv.reference.sha256 === reference.sha256) against = { report: o.against.file, before: pv.shiftTolerantPct, after: v.shiftTolerantPct };
@@ -7927,9 +8096,9 @@ function reportToMarkdown(r) {
 function artifactText(a) {
   if (typeof a === "string") return mdText(a);
   if (!a.path) return "";
-  const listed3 = "listedAs" in a && a.listedAs ? ` (listed as ${mdText(a.listedAs)})` : "";
+  const listed4 = "listedAs" in a && a.listedAs ? ` (listed as ${mdText(a.listedAs)})` : "";
   const missing = "exists" in a && !a.exists ? " (missing on disk)" : "";
-  return mdText(a.path) + listed3 + missing;
+  return mdText(a.path) + listed4 + missing;
 }
 function headMarkdown(r) {
   const L = [];
@@ -8179,15 +8348,15 @@ var withUnit = (v, unit) => {
 };
 
 // design-to-code/verify-migrate.ts
-import fs20 from "node:fs";
-import path21 from "node:path";
+import fs21 from "node:fs";
+import path22 from "node:path";
 
 // design-to-code/verify-locate.ts
-import fs19 from "node:fs";
-import path20 from "node:path";
+import fs20 from "node:fs";
+import path21 from "node:path";
 function exportDirOf(cwd) {
-  const e = path20.join(cwd, EXPORT_DIR);
-  return fs19.existsSync(path20.join(e, "pages")) ? e : path20.join(cwd, DESIGN_DIR);
+  const e = path21.join(cwd, EXPORT_DIR);
+  return fs20.existsSync(path21.join(e, "pages")) ? e : path21.join(cwd, DESIGN_DIR);
 }
 function exportIndexOf(exportDir, cache) {
   if (!cache) return readExportIndex(exportDir);
@@ -8199,7 +8368,7 @@ function exportIndexOf(exportDir, cache) {
   return ix;
 }
 var docNodeId = (doc) => screenExportOf(doc)?.nodeId || screenRoots(doc)[0]?.id || null;
-var sameFile = (a, b) => path20.resolve(a) === path20.resolve(b) || canonical2(a) === canonical2(b);
+var sameFile = (a, b) => path21.resolve(a) === path21.resolve(b) || canonical2(a) === canonical2(b);
 function sourceOf(doc) {
   const exp = screenExportOf(doc);
   const file = exp ? exp.sourceFile : isLayerFile(doc) ? doc.sourceFile : void 0;
@@ -8221,7 +8390,7 @@ function locateExport(plan, planFile, cwd, cache) {
   const exportDir = exportDirOf(cwd);
   const tryFile = (rel) => {
     if (!rel) return null;
-    for (const f of [path20.resolve(cwd, rel), path20.resolve(exportDir, rel)]) {
+    for (const f of [path21.resolve(cwd, rel), path21.resolve(exportDir, rel)]) {
       const doc = readJsonOrNull(f, isScreenDoc);
       if (doc) return { file: f, doc };
     }
@@ -8282,21 +8451,21 @@ function behaviourRef(x) {
   return { ran: x.ran, why: x.why ?? null, fail: x.summary.fail, warn: x.summary.warn, failed: x.checks.filter((c) => c.status === "fail").map((c) => c.id) };
 }
 function reportEntries(dir) {
-  if (!fs19.existsSync(dir)) return null;
+  if (!fs20.existsSync(dir)) return null;
   const out = [];
-  for (const f of fs19.readdirSync(dir).filter((x) => setBaseOf(x, "report") !== null).sort()) {
-    const abs = path20.join(dir, f);
+  for (const f of fs20.readdirSync(dir).filter((x) => setBaseOf(x, "report") !== null).sort()) {
+    const abs = path21.join(dir, f);
     const r = readJsonOrNull(abs, isVerifyReport);
     if (!r) continue;
     const stem = setBaseOf(f, "report") ?? f;
-    if (!fs19.existsSync(setFile(path20.join(dir, stem), "expected")) && fs19.existsSync(setFile(path20.join(dir, stem), "retired"))) continue;
+    if (!fs20.existsSync(setFile(path21.join(dir, stem), "expected")) && fs20.existsSync(setFile(path21.join(dir, stem), "retired"))) continue;
     out.push({ f, abs, stem, r, facts: null, mtimeMs: null });
   }
   return out;
 }
-var factsOf = (dir, x) => x.facts ??= setFactsOf(readJsonOrNull(setFile(path20.join(dir, x.stem), "expected"), isJsonObject), x.r);
+var factsOf = (dir, x) => x.facts ??= setFactsOf(readJsonOrNull(setFile(path21.join(dir, x.stem), "expected"), isJsonObject), x.r);
 function locateReports(plan, planFile, cwd, exp, cache) {
-  const dir = path20.join(cwd, VERIFY_DIR);
+  const dir = path21.join(cwd, VERIFY_DIR);
   let entries = cache ? cache.reports.get(dir) : void 0;
   if (entries === void 0) {
     entries = reportEntries(dir);
@@ -8305,9 +8474,9 @@ function locateReports(plan, planFile, cwd, exp, cache) {
   if (entries === null) return [];
   const e = exp === void 0 ? locateExport(plan, planFile, cwd, cache) : exp;
   const stems = new Set([
-    plan.file ? path20.basename(String(plan.file)).replace(/\.json$/i, "") : null,
-    e ? path20.basename(e.file).replace(/\.json$/i, "") : null,
-    planFile ? path20.basename(planFile, ".json") : null,
+    plan.file ? path21.basename(String(plan.file)).replace(/\.json$/i, "") : null,
+    e ? path21.basename(e.file).replace(/\.json$/i, "") : null,
+    planFile ? path21.basename(planFile, ".json") : null,
     plan.screen ? String(plan.screen) : null
   ].filter((s) => !!s));
   const nodeId = planNode(plan, planFile);
@@ -8323,17 +8492,18 @@ function locateReports(plan, planFile, cwd, exp, cache) {
     if (x.mtimeMs === null) {
       x.mtimeMs = 0;
       try {
-        x.mtimeMs = fs19.statSync(abs).mtimeMs;
+        x.mtimeMs = fs20.statSync(abs).mtimeMs;
       } catch {
       }
     }
     out.push({
-      rel: path20.relative(cwd, abs).split(path20.sep).join("/"),
+      rel: path21.relative(cwd, abs).split(path21.sep).join("/"),
       matchedBy: by,
       schema: r.schema || null,
       verdict: r.verdict || null,
       headline: r.headline || null,
       why: r.why || [],
+      integrity: r.integrity || [],
       deltas: r.deltas || null,
       measuredAt: r.measuredAt || null,
       mtimeMs: x.mtimeMs,
@@ -8359,7 +8529,7 @@ function storedComputed(doc) {
   return s !== null && COMPUTED_STORED.has(s.trim().toLowerCase()) ? s : null;
 }
 var REPORT_SCHEMA_V2 = "designtwin/verify-report@2";
-var listed = (xs) => `${xs.slice(0, 6).join(", ")}${xs.length > 6 ? `, +${xs.length - 6} more` : ""}`;
+var listed2 = (xs) => `${xs.slice(0, 6).join(", ")}${xs.length > 6 ? `, +${xs.length - 6} more` : ""}`;
 function planStatus(root, o = {}) {
   const codeHashes = (plan) => fileHashes(planCodeFiles(plan || {}, root), root, o.cached);
   function codeDiff(plan, recorded) {
@@ -8408,7 +8578,7 @@ function planStatus(root, o = {}) {
     const failing = found.filter((r) => r.verdict === "fail");
     if (failing.length) return { status: "failed", reasons: failing.map((r) => said(r) + (fresh.waiversChanged(r.inputs, plan) ? ` \u2014 ${WAIVERS_CHANGED}` : "")) };
     const notPass = found.filter((r) => !isPassingVerdict(r.verdict));
-    if (notPass.length) return { status: "unverified", reasons: notPass.map(said) };
+    if (notPass.length) return { status: "unverified", reasons: notPass.map((r) => said(r) + (r.headline && r.integrity?.length ? ` \u2014 ${r.integrity.join("; ")}` : "")) };
     for (const r of found) {
       const stale = fresh.judge(r.rel, r.inputs, { plan, exportDoc: exp ? exp.doc : null })[0];
       if (stale !== void 0) return { status: "unverified", reasons: [staleText(r.rel, stale)] };
@@ -8451,13 +8621,13 @@ function planStatus(root, o = {}) {
         break;
       case "stale":
         hookState = "stale";
-        hookWhy = [`file(s) changed since the hook passed: ${listed(h.changed)}`];
+        hookWhy = [`file(s) changed since the hook passed: ${listed2(h.changed)}`];
         break;
       case "passed":
         break;
     }
     const unhashed = "unhashed" in h ? h.unhashed : [];
-    const unhashedWhy = unhashed.length ? [`hook: not hashed by the hook's last check (its record predates hashing of mapped modules), so not a change: ${listed(unhashed)} \u2014 the hook's next check of this plan records it; until then an edit to it does not reopen the plan (\`verify-build <plan>\` re-checks now)`] : [];
+    const unhashedWhy = unhashed.length ? [`hook: not hashed by the hook's last check (its record predates hashing of mapped modules), so not a change: ${listed2(unhashed)} \u2014 the hook's next check of this plan records it; until then an edit to it does not reopen the plan (\`verify-build <plan>\` re-checks now)`] : [];
     const reportWhy = rv.reasons.map((r) => (hookState ? "report: " : "") + r);
     if (rv.status === "failed") return { status: "failed", reasons: notes.concat(reportWhy, hookWhy.map((x) => "hook: " + x), unhashedWhy), reports: found };
     if (hookState) return { status: hookState, reasons: notes.concat(hookWhy, reportWhy, unhashedWhy), reports: found };
@@ -8467,11 +8637,11 @@ function planStatus(root, o = {}) {
 }
 
 // design-to-code/verify-migrate.ts
-var slash4 = (p) => p.split(path21.sep).join("/");
-var exists2 = (p) => fs20.existsSync(p);
+var slash4 = (p) => p.split(path22.sep).join("/");
+var exists2 = (p) => fs21.existsSync(p);
 function sameFile2(a, b) {
   try {
-    const x = fs20.statSync(a, { bigint: true }), y = fs20.statSync(b, { bigint: true });
+    const x = fs21.statSync(a, { bigint: true }), y = fs21.statSync(b, { bigint: true });
     return x.dev === y.dev && x.ino === y.ino;
   } catch {
     return false;
@@ -8479,7 +8649,7 @@ function sameFile2(a, b) {
 }
 function openRunOf(base) {
   const st = readStatus(base);
-  return st && st !== "v1" && !TERMINAL_PHASES.includes(st.phase) ? `run ${st.runId} of ${path21.basename(base)} is open (phase ${st.phase}, ${st.at}) \u2014 wait for it to end, then --migrate` : null;
+  return st && st !== "v1" && !TERMINAL_PHASES.includes(st.phase) ? `run ${st.runId} of ${path22.basename(base)} is open (phase ${st.phase}, ${st.at}) \u2014 wait for it to end, then --migrate` : null;
 }
 var HAND_FIELDS = ["verification.a11y.report", "verification.artifacts"];
 function rewriteRefs(plan, map, write2) {
@@ -8525,30 +8695,30 @@ function migrate(opts) {
   const err = opts.err ?? ((l) => {
     console.error(l);
   });
-  const cwd = path21.resolve(opts.cwd);
-  const verifyDir = path21.resolve(cwd, opts.verifyDir);
-  const planDir = path21.resolve(cwd, opts.planDir ?? PLAN_DIR);
-  const exportDir = opts.exportDir !== void 0 ? path21.resolve(cwd, opts.exportDir) : findExportDir(cwd).dir;
-  const shown = (abs) => slash4(path21.relative(cwd, abs)) || ".";
+  const cwd = path22.resolve(opts.cwd);
+  const verifyDir = path22.resolve(cwd, opts.verifyDir);
+  const planDir = path22.resolve(cwd, opts.planDir ?? PLAN_DIR);
+  const exportDir = opts.exportDir !== void 0 ? path22.resolve(cwd, opts.exportDir) : findExportDir(cwd).dir;
+  const shown = (abs) => slash4(path22.relative(cwd, abs)) || ".";
   const roots = [cwd, canonical2(cwd)];
   const shownAnywhere = (abs) => {
     for (const root of roots) {
-      const rel = path21.relative(root, abs);
-      if (rel && !rel.startsWith("..") && !path21.isAbsolute(rel)) return slash4(rel);
+      const rel = path22.relative(root, abs);
+      if (rel && !rel.startsWith("..") && !path22.isAbsolute(rel)) return slash4(rel);
     }
     return slash4(abs);
   };
-  const link = opts.link ?? fs20.linkSync;
+  const link = opts.link ?? fs21.linkSync;
   const skip = (result2, set, why) => {
     result2.skipped.push({ set, why });
-    err(`skip    ${shown(path21.join(verifyDir, set))}: ${why[0] ?? ""}`);
+    err(`skip    ${shown(path22.join(verifyDir, set))}: ${why[0] ?? ""}`);
     for (const w of why.slice(1)) err(`        ${w}`);
   };
   const first = { steps: [], done: [], skipped: [], rolledBack: [] };
   for (const file of listJournals(verifyDir)) {
     const j = readJournal(file);
     if ("why" in j) {
-      skip(first, path21.basename(file), [`${shown(file)}: ${j.why} \u2014 not a journal --migrate wrote; remove it by hand`]);
+      skip(first, path22.basename(file), [`${shown(file)}: ${j.why} \u2014 not a journal --migrate wrote; remove it by hand`]);
       continue;
     }
     const what = `an interrupted migration of ${j.set} -> ${j.to} (${j.at}) left ${shown(file)}`;
@@ -8568,7 +8738,7 @@ function migrate(opts) {
       continue;
     }
     first.rolledBack.push(j.set);
-    out(`rolled back ${shown(path21.join(verifyDir, j.set))}: ${now} \u2014 every file is under its old name again`);
+    out(`rolled back ${shown(path22.join(verifyDir, j.set))}: ${now} \u2014 every file is under its old name again`);
     for (const x of rb.left) err(`note  ${x}`);
   }
   if (first.skipped.length) {
@@ -8583,12 +8753,12 @@ function migrate(opts) {
       continue;
     }
     if (s.kind === "retire") {
-      out(`${opts.apply ? "retire " : "would retire"}  ${shown(s.file.from)} -> ${path21.basename(s.file.to)} (node ${s.nodeId} already has ${shown(path21.join(verifyDir, s.canonical))}; its other files stay under ${s.set})`);
+      out(`${opts.apply ? "retire " : "would retire"}  ${shown(s.file.from)} -> ${path22.basename(s.file.to)} (node ${s.nodeId} already has ${shown(path22.join(verifyDir, s.canonical))}; its other files stay under ${s.set})`);
     } else {
-      out(`${opts.apply ? "migrate" : "would migrate"} ${shown(path21.join(verifyDir, s.set))} -> ${s.to} (node ${s.nodeId}): ${s.files.length} file(s)`);
-      for (const f of s.files) out(`  rename  ${path21.basename(f.from)} -> ${path21.basename(f.to)}`);
-      const liveOld = liveStatusFile(path21.join(verifyDir, s.set)), liveNew = liveStatusFile(path21.join(verifyDir, s.to));
-      if (exists2(liveOld) && !exists2(liveNew)) out(`  live    ${shownAnywhere(liveOld)} -> ${path21.basename(liveNew)}`);
+      out(`${opts.apply ? "migrate" : "would migrate"} ${shown(path22.join(verifyDir, s.set))} -> ${s.to} (node ${s.nodeId}): ${s.files.length} file(s)`);
+      for (const f of s.files) out(`  rename  ${path22.basename(f.from)} -> ${path22.basename(f.to)}`);
+      const liveOld = liveStatusFile(path22.join(verifyDir, s.set)), liveNew = liveStatusFile(path22.join(verifyDir, s.to));
+      if (exists2(liveOld) && !exists2(liveNew)) out(`  live    ${shownAnywhere(liveOld)} -> ${path22.basename(liveNew)}`);
       for (const p of s.plans) out(`  plan    ${p.rel}: ${[...p.names].map(([a, b]) => `${a} -> ${b}`).join(", ")}`);
     }
     if (!opts.apply) continue;
@@ -8606,9 +8776,9 @@ function migrate(opts) {
 function readPlans(planDir, cwd) {
   const out = [];
   for (const f of listPlans(planDir)) {
-    const file = path21.join(planDir, f);
+    const file = path22.join(planDir, f);
     try {
-      out.push({ file, rel: slash4(path21.relative(cwd, file)), plan: parsePlanText(fs20.readFileSync(file, "utf8"), file) });
+      out.push({ file, rel: slash4(path22.relative(cwd, file)), plan: parsePlanText(fs21.readFileSync(file, "utf8"), file) });
     } catch {
     }
   }
@@ -8616,11 +8786,11 @@ function readPlans(planDir, cwd) {
 }
 function namedFile(ref, field2, planFile, d) {
   if (field2 !== "verification.a11y.report") {
-    const abs = path21.resolve(d.cwd, ref);
-    return path21.dirname(abs) === d.verifyDir ? path21.basename(abs) : null;
+    const abs = path22.resolve(d.cwd, ref);
+    return path22.dirname(abs) === d.verifyDir ? path22.basename(abs) : null;
   }
-  for (const abs of [path21.resolve(d.cwd, ref), path21.resolve(path21.dirname(planFile), ref)]) {
-    if (path21.dirname(abs) === d.verifyDir) return path21.basename(abs);
+  for (const abs of [path22.resolve(d.cwd, ref), path22.resolve(path22.dirname(planFile), ref)]) {
+    if (path22.dirname(abs) === d.verifyDir) return path22.basename(abs);
   }
   return /[\\/]/.test(ref) ? null : ref;
 }
@@ -8645,8 +8815,8 @@ function planBlocks(p, names, d) {
 }
 var freshRefs = (d) => (p) => planStatus(d.cwd).reports(p.plan, p.file);
 function plansFinding(plans, set, d, refsOf) {
-  if (path21.resolve(d.verifyDir) !== path21.join(d.cwd, VERIFY_DIR)) return [];
-  const rel = slash4(path21.relative(d.cwd, setFile(path21.join(d.verifyDir, set), "report")));
+  if (path22.resolve(d.verifyDir) !== path22.join(d.cwd, VERIFY_DIR)) return [];
+  const rel = slash4(path22.relative(d.cwd, setFile(path22.join(d.verifyDir, set), "report")));
   return plans.flatMap((p) => {
     const ref = refsOf(p).find((r) => r.rel === rel);
     return ref ? [{ p, ref }] : [];
@@ -8663,9 +8833,9 @@ function nameOnlyBlocks(plans, set, id, d, refsOf) {
 function dashFiles(verifyDir, set) {
   const own = /* @__PURE__ */ new Set([`${set}-diff.png`]);
   for (const tail of [SET_FILE.measured, SET_FILE.report]) {
-    const doc = readJsonOrNull(path21.join(verifyDir, set + tail), isJsonObject);
+    const doc = readJsonOrNull(path22.join(verifyDir, set + tail), isJsonObject);
     const arts = doc && Array.isArray(doc.artifacts) ? doc.artifacts : [];
-    for (const a of arts) if (typeof a === "string" && path21.basename(a).startsWith(set + "-")) own.add(path21.basename(a));
+    for (const a of arts) if (typeof a === "string" && path22.basename(a).startsWith(set + "-")) own.add(path22.basename(a));
   }
   return own;
 }
@@ -8676,7 +8846,7 @@ function planMigration(d) {
   const dashCache = /* @__PURE__ */ new Map();
   const ownsDash = (set, file) => getOrInit(dashCache, set, () => dashFiles(d.verifyDir, set)).has(file);
   const filesOf = /* @__PURE__ */ new Map();
-  for (const e of fs20.readdirSync(d.verifyDir, { withFileTypes: true })) {
+  for (const e of fs21.readdirSync(d.verifyDir, { withFileTypes: true })) {
     if (!e.isFile()) continue;
     const longest = names.find((n) => e.name.startsWith(n + ".") || e.name.startsWith(n + "-"));
     const owner = longest !== void 0 && (e.name.startsWith(longest + ".") || ownsDash(longest, e.name)) ? longest : void 0;
@@ -8803,7 +8973,7 @@ function planMigration(d) {
         steps.push({ kind: "skip", set: name, why: [`variant '${slug}' overlaps '${overlap}' by "-" (<set>-<state>.png of one names a screenshot of the other) \u2014 rename one by hand`] });
         continue;
       }
-      const open = openRunOf(path21.join(d.verifyDir, name)) ?? openRunOf(path21.join(d.verifyDir, to));
+      const open = openRunOf(path22.join(d.verifyDir, name)) ?? openRunOf(path22.join(d.verifyDir, to));
       if (open) {
         steps.push({ kind: "skip", set: name, why: [open] });
         continue;
@@ -8824,14 +8994,14 @@ function planMigration(d) {
           steps.push({ kind: "skip", set: name, why: byName });
           continue;
         }
-        const from = setFile(path21.join(d.verifyDir, name), "expected");
+        const from = setFile(path22.join(d.verifyDir, name), "expected");
         if (!exists2(from)) {
           steps.push({ kind: "skip", set: name, why: [`node ${id} already has ${T}, and this set has no expectation to retire \u2014 move its files aside by hand`] });
           continue;
         }
-        const retired = setFile(path21.join(d.verifyDir, name), "retired");
+        const retired = setFile(path22.join(d.verifyDir, name), "retired");
         if (exists2(retired) && !sameFile2(from, retired)) {
-          steps.push({ kind: "skip", set: name, why: [`${path21.basename(retired)} already exists \u2014 refusing to replace it`] });
+          steps.push({ kind: "skip", set: name, why: [`${path22.basename(retired)} already exists \u2014 refusing to replace it`] });
           continue;
         }
         steps.push({ kind: "retire", set: name, nodeId: id, canonical: T, file: { from, to: retired } });
@@ -8841,8 +9011,8 @@ function planMigration(d) {
         steps.push({ kind: "skip", set: name, why: [`${to} already exists in the verify dir \u2014 refusing to merge two sets; retire one by hand`] });
         continue;
       }
-      const moves = files.map((f) => ({ from: path21.join(d.verifyDir, f), to: path21.join(d.verifyDir, to + f.slice(name.length)) }));
-      const clash = moves.filter((m) => exists2(m.to) && !sameFile2(m.from, m.to)).map((m) => path21.basename(m.to));
+      const moves = files.map((f) => ({ from: path22.join(d.verifyDir, f), to: path22.join(d.verifyDir, to + f.slice(name.length)) }));
+      const clash = moves.filter((m) => exists2(m.to) && !sameFile2(m.from, m.to)).map((m) => path22.basename(m.to));
       if (clash.length) {
         steps.push({ kind: "skip", set: name, why: [`refusing to replace ${clash.join(", ")}`] });
         continue;
@@ -8900,16 +9070,16 @@ function moveNoReplace(from, to, link) {
   } catch (e) {
     const code = errCode(e);
     const noLinks = noHardLinks(code);
-    if (code === "EEXIST" || noLinks && exists2(to)) throw new Error(`${path21.basename(to)} appeared during the move \u2014 refusing to replace it`);
+    if (code === "EEXIST" || noLinks && exists2(to)) throw new Error(`${path22.basename(to)} appeared during the move \u2014 refusing to replace it`);
     if (!noLinks) throw e;
-    fs20.renameSync(from, to);
+    fs21.renameSync(from, to);
     return;
   }
   try {
-    fs20.unlinkSync(from);
+    fs21.unlinkSync(from);
   } catch (e) {
     try {
-      fs20.unlinkSync(to);
+      fs21.unlinkSync(to);
     } catch {
     }
     throw e;
@@ -8920,34 +9090,34 @@ function doMove(m, link) {
     moveNoReplace(m.from, m.to, link);
     return;
   }
-  fs20.renameSync(m.from, m.tmp);
+  fs21.renameSync(m.from, m.tmp);
   try {
     moveNoReplace(m.tmp, m.to, link);
   } catch (e) {
-    fs20.renameSync(m.tmp, m.from);
+    fs21.renameSync(m.tmp, m.from);
     throw e;
   }
 }
-function listed2(p) {
+function listed3(p) {
   try {
-    return fs20.readdirSync(path21.dirname(p)).includes(path21.basename(p));
+    return fs21.readdirSync(path22.dirname(p)).includes(path22.basename(p));
   } catch {
     return false;
   }
 }
 function undoMove(m, link) {
-  const name = path21.basename;
+  const name = path22.basename;
   try {
-    if (m.tmp !== void 0 && listed2(m.tmp)) {
-      if (listed2(m.from)) return `${name(m.tmp)} and ${name(m.from)} both exist \u2014 keep one by hand`;
-      if (listed2(m.to) && sameFile2(m.tmp, m.to)) fs20.unlinkSync(m.to);
+    if (m.tmp !== void 0 && listed3(m.tmp)) {
+      if (listed3(m.from)) return `${name(m.tmp)} and ${name(m.from)} both exist \u2014 keep one by hand`;
+      if (listed3(m.to) && sameFile2(m.tmp, m.to)) fs21.unlinkSync(m.to);
       moveNoReplace(m.tmp, m.from, link);
       return null;
     }
-    const atFrom = listed2(m.from), atTo = listed2(m.to);
+    const atFrom = listed3(m.from), atTo = listed3(m.to);
     if (atFrom && atTo) {
       if (!sameFile2(m.from, m.to)) return `${name(m.from)} and ${name(m.to)} both exist \u2014 keep one by hand`;
-      fs20.unlinkSync(m.to);
+      fs21.unlinkSync(m.to);
       return null;
     }
     if (atFrom) return null;
@@ -8957,11 +9127,11 @@ function undoMove(m, link) {
       return null;
     }
     const tmp = m.to + tmpSuffix();
-    fs20.renameSync(m.to, tmp);
+    fs21.renameSync(m.to, tmp);
     try {
       moveNoReplace(tmp, m.from, link);
     } catch (e) {
-      fs20.renameSync(tmp, m.to);
+      fs21.renameSync(tmp, m.to);
       throw e;
     }
     return null;
@@ -8971,13 +9141,13 @@ function undoMove(m, link) {
 }
 var readText = (file) => {
   try {
-    return fs20.readFileSync(file, "utf8");
+    return fs21.readFileSync(file, "utf8");
   } catch {
     return null;
   }
 };
 function restorePlan(w, cwd) {
-  const rel = slash4(path21.relative(cwd, w.file));
+  const rel = slash4(path22.relative(cwd, w.file));
   try {
     const lock = acquireFileLock(planLockFile(w.file));
     try {
@@ -9003,7 +9173,7 @@ function settle(plans, moves, link) {
 var JOURNAL_SCHEMA = "designtwin/verify-migrate-journal@1";
 function listJournals(verifyDir) {
   try {
-    return fs20.readdirSync(verifyDir).filter(isJournalFile).sort().map((f) => path21.join(verifyDir, f));
+    return fs21.readdirSync(verifyDir).filter(isJournalFile).sort().map((f) => path22.join(verifyDir, f));
   } catch {
     return [];
   }
@@ -9012,7 +9182,7 @@ var isName = (x) => typeof x === "string" && x !== "" && x !== "." && x !== ".."
 function readJournal(file) {
   let j;
   try {
-    const x = JSON.parse(fs20.readFileSync(file, "utf8"));
+    const x = JSON.parse(fs21.readFileSync(file, "utf8"));
     j = x;
   } catch (e) {
     return { why: `unreadable (${errMsg(e)})` };
@@ -9033,21 +9203,21 @@ function readJournal(file) {
   return { schema: JOURNAL_SCHEMA, set, to, at, moves: ms, live, plans: ps };
 }
 function journalMoves(j, verifyDir) {
-  const abs = (n) => path21.join(verifyDir, n);
+  const abs = (n) => path22.join(verifyDir, n);
   const files = j.moves.map((m) => ({ from: abs(m.from), to: abs(m.to), ...m.tmp !== void 0 ? { tmp: abs(m.tmp) } : {} }));
   return j.live ? [...files, { from: liveStatusFile(abs(j.set)), to: liveStatusFile(abs(j.to)) }] : files;
 }
 function rollbackJournal(file, read2, d) {
-  const held = lockStatuses([path21.join(d.verifyDir, read2.set), path21.join(d.verifyDir, read2.to)]);
+  const held = lockStatuses([path22.join(d.verifyDir, read2.set), path22.join(d.verifyDir, read2.to)]);
   if ("why" in held) return { j: read2, left: [held.why], retry: true };
   try {
     if (!exists2(file)) return { gone: true };
     const j = readJournal(file);
-    if ("why" in j) return { j: read2, left: [`${path21.basename(file)} is ${j.why} now \u2014 run --migrate again`], retry: true };
-    if (j.set !== read2.set || j.to !== read2.to) return { j: read2, left: [`${path21.basename(file)} names another migration now (${j.set} -> ${j.to}) \u2014 run --migrate again`], retry: true };
-    const plans = j.plans.flatMap((p) => p.after === void 0 ? [] : [restorePlan({ file: path21.join(d.planDir, p.file), before: p.before, after: p.after }, d.cwd)]);
+    if ("why" in j) return { j: read2, left: [`${path22.basename(file)} is ${j.why} now \u2014 run --migrate again`], retry: true };
+    if (j.set !== read2.set || j.to !== read2.to) return { j: read2, left: [`${path22.basename(file)} names another migration now (${j.set} -> ${j.to}) \u2014 run --migrate again`], retry: true };
+    const plans = j.plans.flatMap((p) => p.after === void 0 ? [] : [restorePlan({ file: path22.join(d.planDir, p.file), before: p.before, after: p.after }, d.cwd)]);
     const { left, retry } = settle(plans, journalMoves(j, d.verifyDir).reverse(), d.link);
-    if (!retry) fs20.rmSync(file, { force: true });
+    if (!retry) fs21.rmSync(file, { force: true });
     return { j, left, retry };
   } finally {
     for (const l of held.locks) l.release();
@@ -9056,7 +9226,7 @@ function rollbackJournal(file, read2, d) {
 var Crash = class extends Error {
 };
 function applyRetire(s, d) {
-  const base = path21.join(d.verifyDir, s.set);
+  const base = path22.join(d.verifyDir, s.set);
   const held = lockStatuses([base]);
   if ("why" in held) return { why: [held.why], notes: [] };
   try {
@@ -9072,9 +9242,9 @@ function applyRetire(s, d) {
     const byName = nameOnlyBlocks(plans, s.set, s.nodeId, d, freshRefs(d));
     if (byName.length) return { why: byName, notes: [] };
     if (exists2(s.file.to)) {
-      if (!sameFile2(s.file.from, s.file.to)) return { why: [`${path21.basename(s.file.to)} already exists \u2014 refusing to replace it`], notes: [] };
-      fs20.unlinkSync(s.file.from);
-      return { why: [], notes: [`${path21.basename(s.file.from)} and ${path21.basename(s.file.to)} were one file (a retire that was interrupted) \u2014 finished`] };
+      if (!sameFile2(s.file.from, s.file.to)) return { why: [`${path22.basename(s.file.to)} already exists \u2014 refusing to replace it`], notes: [] };
+      fs21.unlinkSync(s.file.from);
+      return { why: [], notes: [`${path22.basename(s.file.from)} and ${path22.basename(s.file.to)} were one file (a retire that was interrupted) \u2014 finished`] };
     }
     moveNoReplace(s.file.from, s.file.to, d.link);
     return { why: [], notes: [] };
@@ -9085,7 +9255,7 @@ function applyRetire(s, d) {
   }
 }
 function applyRename(s, d) {
-  const oldBase = path21.join(d.verifyDir, s.set), newBase = path21.join(d.verifyDir, s.to);
+  const oldBase = path22.join(d.verifyDir, s.set), newBase = path22.join(d.verifyDir, s.to);
   const held = lockStatuses([oldBase, newBase]);
   if ("why" in held) return { why: [held.why], notes: [] };
   const notes = [];
@@ -9095,12 +9265,12 @@ function applyRename(s, d) {
   let journaled = false;
   const rollback = () => {
     const { left, retry } = settle(writes.map((w) => restorePlan(w, d.cwd)), [...moved].reverse(), d.link);
-    if (journaled && !retry) fs20.rmSync(journal, { force: true });
+    if (journaled && !retry) fs21.rmSync(journal, { force: true });
     keepJournal = journaled && retry;
     return left;
   };
   let keepJournal = false;
-  const undone = (left) => !left.length ? "every rename undone and every plan restored" : keepJournal ? `undone in part (${path21.basename(journal)} stays: --migrate --apply tries again)` : "undone in part (see below)";
+  const undone = (left) => !left.length ? "every rename undone and every plan restored" : keepJournal ? `undone in part (${path22.basename(journal)} stays: --migrate --apply tries again)` : "undone in part (see below)";
   const crash = () => {
     if (!d.crashAt) return;
     try {
@@ -9113,10 +9283,10 @@ function applyRename(s, d) {
     const open = openRunOf(oldBase) ?? openRunOf(newBase);
     if (open) return { why: [open], notes };
     const clash = s.files.filter((m) => !exists2(m.from) || exists2(m.to) && !sameFile2(m.from, m.to));
-    if (clash.length) return { why: [`the verify dir changed since it was read (${clash.map((m) => path21.basename(m.from)).join(", ")}) \u2014 run --migrate again`], notes };
-    if (exists2(journal)) return { why: [`${path21.basename(journal)} already exists \u2014 run --migrate again (it rolls that migration back first)`], notes };
+    if (clash.length) return { why: [`the verify dir changed since it was read (${clash.map((m) => path22.basename(m.from)).join(", ")}) \u2014 run --migrate again`], notes };
+    if (exists2(journal)) return { why: [`${path22.basename(journal)} already exists \u2014 run --migrate again (it rolls that migration back first)`], notes };
     const plans = readPlans(d.planDir, d.cwd);
-    const nameMap = new Map(s.files.map((m) => [path21.basename(m.from), path21.basename(m.to)]));
+    const nameMap = new Map(s.files.map((m) => [path22.basename(m.from), path22.basename(m.to)]));
     const touched = plans.filter((p) => rewriteRefs(p.plan, (ref, field2) => {
       const n = namedFile(ref, field2, p.file, d);
       return n !== null && nameMap.has(n) ? "" : null;
@@ -9125,7 +9295,7 @@ function applyRename(s, d) {
     const blocks = [...touched.flatMap((p) => planBlocks(p, nameMap, d)), ...nameOnlyBlocks(plans, s.set, s.nodeId, d, refsOf)];
     if (blocks.length) return { why: blocks, notes };
     const finders = plansFinding(plans, s.set, d, refsOf).map((f) => f.p);
-    const newReportRel = slash4(path21.relative(d.cwd, setFile(newBase, "report")));
+    const newReportRel = slash4(path22.relative(d.cwd, setFile(newBase, "report")));
     const hadRecord = new Set(touched.filter((p) => {
       const r = recordedReport2(p.plan);
       return r !== null && reportRecordNames(r.report, r.sha, d.cwd) !== null;
@@ -9139,8 +9309,8 @@ function applyRename(s, d) {
       to: s.to,
       at: (/* @__PURE__ */ new Date()).toISOString(),
       live,
-      moves: moves.map((m) => ({ from: path21.basename(m.from), to: path21.basename(m.to), ...m.tmp !== void 0 ? { tmp: path21.basename(m.tmp) } : {} })),
-      plans: touched.map((p) => ({ file: path21.basename(p.file), before: readText(p.file) ?? "" }))
+      moves: moves.map((m) => ({ from: path22.basename(m.from), to: path22.basename(m.to), ...m.tmp !== void 0 ? { tmp: path22.basename(m.tmp) } : {} })),
+      plans: touched.map((p) => ({ file: path22.basename(p.file), before: readText(p.file) ?? "" }))
     };
     const saveJournal = () => {
       writeFileAtomic(journal, JSON.stringify(jdoc, null, 2) + "\n", { sync: true });
@@ -9184,21 +9354,21 @@ function applyRename(s, d) {
     });
     const problems = [];
     for (const p of touched) {
-      const plan = parsePlanText(fs20.readFileSync(p.file, "utf8"), p.rel);
+      const plan = parsePlanText(fs21.readFileSync(p.file, "utf8"), p.rel);
       for (const e of recordedEdits(plan, d.cwd)) problems.push(`${p.rel}: ${e}`);
       const r = recordedReport2(plan);
       if (hadRecord.has(p.file) && (r === null || reportRecordNames(r.report, r.sha, d.cwd) === null)) problems.push(`${p.rel}: verification.recorded no longer names its report`);
       if (d.postCheck) for (const x of d.postCheck(p.file, plan)) problems.push(`${p.rel}: ${x}`);
     }
     for (const p of finders) {
-      const plan = parsePlanText(fs20.readFileSync(p.file, "utf8"), p.rel);
-      if (!planStatus(d.cwd).reports(plan, p.file).some((r) => r.rel === newReportRel)) problems.push(`${p.rel}: its status no longer reads ${path21.basename(newReportRel)}`);
+      const plan = parsePlanText(fs21.readFileSync(p.file, "utf8"), p.rel);
+      if (!planStatus(d.cwd).reports(plan, p.file).some((r) => r.rel === newReportRel)) problems.push(`${p.rel}: its status no longer reads ${path22.basename(newReportRel)}`);
     }
     if (problems.length) {
       const left = rollback();
       return { why: [`the plans failed the check after the move \u2014 ${undone(left)}:`, ...problems.map((x) => `  ${x}`), ...left.map((x) => `  ${x}`)], notes: [] };
     }
-    fs20.rmSync(journal, { force: true });
+    fs21.rmSync(journal, { force: true });
     return { why: [], notes };
   } catch (e) {
     if (e instanceof Crash) throw e;
@@ -9210,7 +9380,7 @@ function applyRename(s, d) {
 }
 function migrateMain(f) {
   const cwd = process.cwd();
-  const verifyDir = path21.resolve(cwd, f.dir ?? VERIFY_DIR);
+  const verifyDir = path22.resolve(cwd, f.dir ?? VERIFY_DIR);
   if (!exists2(verifyDir)) {
     console.error(`--migrate: ${f.dir ?? VERIFY_DIR} does not exist (run from the project root, or pass --dir)`);
     return 2;
@@ -9224,7 +9394,7 @@ var STATUS_STALL_MS = 3e5;
 function runStatusNote(base, now = Date.now()) {
   const found = readStatusAt(base);
   if (!found) return null;
-  const st = found.status, name = path22.basename(base);
+  const st = found.status, name = path23.basename(base);
   if (st === "v1") return `${found.file} is a hand-written status (no run id) \u2014 not checked`;
   const detail = st.detail ? ` (${st.detail})` : "";
   if (st.phase === "failed" && st.ownRun) return `the last run of ${name} (run ${st.runId}) was a probe's own run (no --run) that ended failed${detail} \u2014 it recorded no measured file; this expectation is safe to re-measure against`;
@@ -9238,12 +9408,12 @@ function expectDirOf(out) {
   if (out === void 0) return VERIFY_DIR;
   let dir = false;
   try {
-    dir = fs21.statSync(out).isDirectory();
+    dir = fs22.statSync(out).isDirectory();
   } catch {
   }
-  if (dir || path22.resolve(out) === path22.resolve(VERIFY_DIR)) return out;
+  if (dir || path23.resolve(out) === path23.resolve(VERIFY_DIR)) return out;
   if (endsInSep(out)) return trimSep(out);
-  return path22.dirname(out);
+  return path23.dirname(out);
 }
 var planFor = (flagged, frameId) => choosePlan(flagged, plansFound(process.cwd(), frameId), frameId);
 function main(argv) {
@@ -9294,7 +9464,7 @@ function main(argv) {
       and the built value (any change reopens it). Only on the owner's explicit word. Refuses a node with no delta:
       absent components, failed interactions and unmeasured nodes are never waivable. Refuses a report whose run is
       unverified (its integrity[]), or that records no integrity[] (re-run --compare first). Re-run --compare to apply.
-  ${scriptCmd("verify-screen")} --status <Layer>__<id> --phase <${STATUS_PHASES.join("|")}> [--run <id> | --new-run] [--detail "\u2026"] [--by agent|orchestrator] [--dir design/verify] [--publish <stageDir>]
+  ${scriptCmd("verify-screen")} --status <Layer>__<id> --phase <${STATUS_PHASES.join("|")}> [--run <id> | --new-run] [--detail "\u2026"] [--by agent|orchestrator] [--dir design/verify] [--publish <stageDir>] [--plan <plan.json>]
       writes the run's LIVE status (status v2: runId, rev, machine time) atomically in the run cache \u2014
       node_modules/.cache/designtwin-verify/<Layer>__<id>.status.json (the project's: the nearest package.json at or above <dir>, or the
       workspace root its dependencies are hoisted to, never past .git; the OS temp dir, not shared between sandboxed and unsandboxed
@@ -9309,6 +9479,9 @@ function main(argv) {
       not the one the probe recorded in this run \u2014 then publishes, records the sha256 of <Layer>__<id>.expected/.measured.json (and
       .evidence.json when this run published it), and writes the final status into <dir>/<Layer>__<id>.status.json. --publish copies every
       file of a staging directory into <dir> (tmp file in <dir>, then rename) \u2014 stage in the run cache while any page of the app is open.
+      For a measured file written by hand (native; no probe), \`measuring\` and \`measured\`/\`done\` also record the content hashes of the
+      screen's code \u2014 --compare refuses to pass a measurement of other code (the probe records its own). --plan names the plan when
+      the frame's node does not lead to it.
   ${scriptCmd("verify-screen")} --wait <Layer>__<id> --run <id> [--timeout <s>=1200] [--stall <s>=300] [--interval <s>=2] [--dir design/verify]
       waits (on the live status, else <dir>/<Layer>__<id>.status.json) until run <id> is done and <Layer>__<id>.measured.json (and the
       evidence this run published) is the file it names, then prints the --compare command (exit 0; with --interactions only for evidence this run published);
@@ -9392,14 +9565,14 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
       console.error("pass --status or --wait, not both\n" + USAGE);
       return 2;
     }
-    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "plan", "all-fields", "record-plan", "capture"].filter((k) => flags[k] !== void 0);
+    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture"].filter((k) => flags[k] !== void 0);
     if (other.length || files.length) {
       console.error(`--${flags.status !== void 0 ? "status" : "wait"} takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}
 ` + USAGE);
       return 2;
     }
     if (flags.wait !== void 0) {
-      const bad2 = ["phase", "new-run", "detail", "publish", "by"].filter((k) => flags[k] !== void 0);
+      const bad2 = ["phase", "new-run", "detail", "publish", "by", "plan"].filter((k) => flags[k] !== void 0);
       if (bad2.length) {
         console.error(`--wait takes none of ${bad2.map((k) => `--${k}`).join(", ")}
 ` + USAGE);
@@ -9480,20 +9653,20 @@ function expectMain(files, flags, USAGE) {
   }
   const realOf = (p) => {
     try {
-      return fs21.realpathSync(p);
+      return fs22.realpathSync(p);
     } catch {
-      return path22.resolve(p);
+      return path23.resolve(p);
     }
   };
   const ownExport = realOf(EXPORT_DIR);
   for (const f of files) {
     const root = pagesRootOfScreen(f);
     if (root === null || realOf(root) === ownExport) continue;
-    const project = path22.basename(root) === path22.basename(EXPORT_DIR) && path22.basename(path22.dirname(root)) === path22.dirname(EXPORT_DIR) ? path22.dirname(path22.dirname(root)) : null;
-    console.error(project !== null ? `error  ${f} is a screen of the export in ${project}, not of this working directory (${process.cwd()}) \u2014 run --expect from ${project}: the expectation's reference path, plans and verify sets are relative to the project root` : `error  ${f} sits in the export at ${root}, not in this project's ${EXPORT_DIR.split(path22.sep).join("/")} \u2014 pull the screen into ${EXPORT_DIR.split(path22.sep).join("/")} and run --expect from the project root`);
+    const project = path23.basename(root) === path23.basename(EXPORT_DIR) && path23.basename(path23.dirname(root)) === path23.dirname(EXPORT_DIR) ? path23.dirname(path23.dirname(root)) : null;
+    console.error(project !== null ? `error  ${f} is a screen of the export in ${project}, not of this working directory (${process.cwd()}) \u2014 run --expect from ${project}: the expectation's reference path, plans and verify sets are relative to the project root` : `error  ${f} sits in the export at ${root}, not in this project's ${EXPORT_DIR.split(path23.sep).join("/")} \u2014 pull the screen into ${EXPORT_DIR.split(path23.sep).join("/")} and run --expect from the project root`);
     return 2;
   }
-  const docs = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path22.basename(f, ".json") }));
+  const docs = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path23.basename(f, ".json") }));
   const ix = readExportIndex(EXPORT_DIR);
   if (ix.rootProblem !== null) console.error(`note  ${rootIndexFile(EXPORT_DIR)} ${ix.rootProblem} \u2014 interaction destinations are checked against the given export(s) only`);
   const layers = [...ix.rows];
@@ -9509,7 +9682,7 @@ function expectMain(files, flags, USAGE) {
       console.error(`--plan '${planFlag}' ${r.error}`);
       return 2;
     }
-    flagged = { file: planFlag.split(path22.sep).join("/"), plan: r.doc };
+    flagged = { file: planFlag.split(path23.sep).join("/"), plan: r.doc };
   }
   const firstRoot = docs.map((d) => screenRoots(d.doc)[0]).find((r) => r !== void 0);
   const chosen = planFor(flagged, firstRoot && firstRoot.id);
@@ -9523,7 +9696,7 @@ function expectMain(files, flags, USAGE) {
     const file = resolveInside(exportRoot, pointer);
     if (file === null) return null;
     try {
-      return fs21.readFileSync(file);
+      return fs22.readFileSync(file);
     } catch {
       return null;
     }
@@ -9533,7 +9706,7 @@ function expectMain(files, flags, USAGE) {
   const assetRows = manifests.flatMap((m) => m?.files ?? []);
   const assetsDir = (() => {
     try {
-      return fs21.readdirSync(path22.join(exportRoot, "assets")).map((f) => `assets/${f}`);
+      return fs22.readdirSync(path23.join(exportRoot, "assets")).map((f) => `assets/${f}`);
     } catch {
       return [];
     }
@@ -9590,7 +9763,7 @@ function expectMain(files, flags, USAGE) {
   const outBase = ob.base;
   const target = setFile(outBase, "expected");
   const next = JSON.stringify(exp, null, 2) + "\n";
-  const prev = fs21.existsSync(target) ? fs21.readFileSync(target, "utf8") : null;
+  const prev = fs22.existsSync(target) ? fs22.readFileSync(target, "utf8") : null;
   let prevContent = null;
   try {
     if (prev !== null) {
@@ -9612,7 +9785,7 @@ function expectMain(files, flags, USAGE) {
   } else if (prev !== null) {
     const why = typeof prevContent === "string" && prevContent === exp.exportContentSha256 ? "same export content \u2014 the expectation generator changed (verify-screen upgrade)" : typeof prevContent === "string" ? `the export changed (content sha ${prevContent.slice(0, 12)}\u2026 \u2192 ${exp.exportContentSha256.slice(0, 12)}\u2026)` : `the expectation recorded no export hash (exportContentSha256) \u2014 cannot tell whether the export or the expectation generator changed`;
     console.error(`note  REPLACED an existing ${target} that differed (sha256 ${sha256Hex(prev).slice(0, 12)}\u2026 \u2192 ${h.slice(0, 12)}\u2026): ${why}; the previous one is kept as ${prevFile}`);
-    const stale = ["measured", "report", "reportMd"].map((k2) => setFile(outBase, k2)).filter((f) => fs21.existsSync(f));
+    const stale = ["measured", "report", "reportMd"].map((k2) => setFile(outBase, k2)).filter((f) => fs22.existsSync(f));
     if (stale.length) console.error(`warn  ${stale.join(", ")} ${stale.length > 1 ? "were" : "was"} computed against the PREVIOUS expectation \u2014 re-measure and re-compare before reading ${stale.length > 1 ? "them" : "it"}.`);
   }
   const hc = exp.counts.hidden;
@@ -9641,6 +9814,7 @@ function compareMain(files, flags, USAGE) {
   console.error(probeLine(rep));
   console.error(rep.behaviour.headline);
   console.error(rep.visual.headline);
+  for (const r of rep.integrity) console.error(`unverified  ${r}`);
   const nie = rep.probe.measuredIdsNotInExpectation || 0;
   if (nie) console.error(`note  ${nie} measured node id(s) are not in the expectation (e.g. ${(rep.probe.measuredIdsNotInExpectationSample || []).join(", ")}) \u2014 measured against another screen or an older expectation?`);
   for (const w of rep.waivers.reopened) console.error(`warn  waiver REOPENED ${w.nodeId} (${w.field}): ${w.why}`);
@@ -9649,12 +9823,12 @@ function compareMain(files, flags, USAGE) {
   if (planHit) {
     const realOf = (p) => {
       try {
-        return fs21.realpathSync(p);
+        return fs22.realpathSync(p);
       } catch {
         return p;
       }
     };
-    const reportRel = path22.relative(realOf(process.cwd()), realOf(path22.resolve(setFile(run.set.outBase, "report")))).split(path22.sep).join("/");
+    const reportRel = path23.relative(realOf(process.cwd()), realOf(path23.resolve(setFile(run.set.outBase, "report")))).split(path23.sep).join("/");
     try {
       const r = recordPlan(planHit.file, rep, reportRel, { cwd: process.cwd() });
       for (const n of r.notes) console.error(`note  ${n}`);
@@ -9707,10 +9881,10 @@ function acceptMain(files, flags, USAGE) {
     return 1;
   }
   const recorded = report.inputs && report.inputs.waivers && report.inputs.waivers.plan || report.inputs && report.inputs.code && report.inputs.code.plan || void 0;
-  let planFile = flags.plan ?? (recorded && fs21.existsSync(recorded) ? recorded : void 0);
+  let planFile = flags.plan ?? (recorded && fs22.existsSync(recorded) ? recorded : void 0);
   if (!planFile) {
-    const set = setBaseOf(path22.basename(reportFile), "report") ?? path22.basename(reportFile);
-    const nodeId = nodeArtefacts(process.cwd(), { verifyDir: path22.dirname(reportFile) }).setNode(set);
+    const set = setBaseOf(path23.basename(reportFile), "report") ?? path23.basename(reportFile);
+    const nodeId = nodeArtefacts(process.cwd(), { verifyDir: path23.dirname(reportFile) }).setNode(set);
     if (nodeId === null) {
       console.error(`error  the set ${set} names no node (its expectation and report name different nodes, or neither names one) \u2014 pass --plan <plan.json>`);
       return 1;

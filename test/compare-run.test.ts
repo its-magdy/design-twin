@@ -12,7 +12,7 @@ import type { CompareRun, CompareRunFlags, CompareRunRefusal } from "../design-t
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import type { ArtifactCheck, MeasuredVisual, VerifyMeasured } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
-import { malformed, screenExport } from "./fixtures.ts";
+import { codeOfFiles, malformed, screenExport } from "./fixtures.ts";
 
 const S = "Garden_Plots__1_1";
 const exp = buildExpectation([{ doc: screenExport([{ type: "FRAME", id: "1:1", name: "Garden Plots", box: { w: 100, h: 100 }, children: [] }], { exportedAt: "2026-10-26T00:00:00Z", screen: "Garden Plots" }), label: "Garden Plots" }], null);
@@ -143,6 +143,8 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   p.put(mRel, measure());
   p.put("src/A.tsx", "export {}\n");
   p.put("src/B.tsx", "export {}\n");
+  /** the measured file, taken with the code as it is on disk now (the probe's measured.code) */
+  const measureNow = (...files: string[]): string => p.put(mRel, measure({ code: codeOfFiles(p.root, files) }));
   const codeOf = (r: CompareRun | null): string => { const c = r?.options.code; return c ? `${c.plan} ${Object.keys(c.files).join(",")}` : "none"; };
   // a plan whose nodeId names another node (its name carries the frame's id: nodeId wins), and a plan that names no node
   p.put(`design/plan/${S}.json`, { nodeId: "9:9", files: ["src/A.tsx"] });
@@ -159,10 +161,12 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   const two = p.gather(mRel);
   check(`[plans] two plans of the node → refused naming both (got ${two.ok ? "ok" : two.message})`,
     !two.ok && two.message.startsWith(`error  node 1:1 has 2 plans (design/plan/Crates_bins.json, design/plan/${S}.json) — one node, one plan: keep one, or pass --plan`));
+  measureNow("src/B.tsx");
   const flag = ran(gatherCompareRun(p.expFile, path.join(p.root, mRel), { plan: "design/plan/Crates_bins.json" }, p.root));
   check(`[plans] --plan wins over them: its code hashes, and a note names the other (got ${codeOf(flag)})`,
     codeOf(flag) === "design/plan/Crates_bins.json src/B.tsx" && !!flag && flag.notes.includes(`using design/plan/Crates_bins.json (--plan); design/plan/ also describes node 1:1 in design/plan/${S}.json`));
   fs.rmSync(path.join(p.root, "design/plan/Crates_bins.json"));
+  measureNow("src/A.tsx", "src/shell/Sidebar.tsx");
   const one = ran(p.gather(mRel));
   const skipped = (one?.options.inputNotes ?? []).filter((n) => n.startsWith(`design/plan/${S}.json: mapModule path(s) not hashed with this plan's code: @/components/Shell, @acme/ui — `));
   const files = one?.options.code?.files ?? {};
@@ -192,8 +196,8 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   const mine = { nodeId: "1:1", interactions: [], files: ["src/A.tsx"] };
   const p = project("design/verify", buildExpectation(docs, { plan: { file: "scratch/mine.json", plan: mine } }));
   const mRel = `design/verify/${S}.measured.json`;
-  p.put(mRel, measure());
   p.put("src/A.tsx", "export {}\n");
+  p.put(mRel, measure({ code: codeOfFiles(p.root, ["src/A.tsx"]) }));
   p.put("scratch/mine.json", mine);
   p.put(`design/plan/${S}.json`, { files: ["src/A.tsx"] });
   p.put("design/plan/Crates_bins.json", { nodeId: "1:1", files: ["src/A.tsx"] });

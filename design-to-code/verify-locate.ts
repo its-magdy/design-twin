@@ -150,7 +150,7 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
 /** How locateReports() tied a report to the plan (first that matches, in this order). */
 export type ReportMatch = "name" | "nodeId" | "expectation frame" | "layer name";
 export interface ReportRef {
-  rel: string; matchedBy: ReportMatch; schema: string | null; verdict: VerifyReport["verdict"] | null; headline: string | null; why: string[]; deltas: VerifyDelta[] | null;
+  rel: string; matchedBy: ReportMatch; schema: string | null; verdict: VerifyReport["verdict"] | null; headline: string | null; why: string[]; /** report.integrity: why its run is unverified */ integrity?: string[]; deltas: VerifyDelta[] | null;
   measuredAt: string | null; mtimeMs: number;
   /** what the report was computed against (report-freshness.ts reportInputs) — judged there, never here */
   inputs: ReportInputs;
@@ -224,7 +224,7 @@ function locateReports(plan: Plan, planFile: string | undefined, cwd: string, ex
       try { x.mtimeMs = fs.statSync(abs).mtimeMs; } catch { /* ignore */ }
     }
     out.push({ rel: path.relative(cwd, abs).split(path.sep).join("/"), matchedBy: by, schema: r.schema || null, verdict: r.verdict || null, headline: r.headline || null,
-      why: r.why || [], deltas: r.deltas || null, measuredAt: r.measuredAt || null, mtimeMs: x.mtimeMs, inputs: reportInputs(r),
+      why: r.why || [], integrity: r.integrity || [], deltas: r.deltas || null, measuredAt: r.measuredAt || null, mtimeMs: x.mtimeMs, inputs: reportInputs(r),
       behaviour: behaviourRef(r.behaviour), shippedProbe: isProbeIdentity(r.inputs && r.inputs.probe) });
   }
   return out;

@@ -1101,6 +1101,25 @@ export interface ProbeFrame { nodeId: string; selector: string; via: "tag" | "si
 export interface ProbeNavigation { events: Array<{ type: string; url: string; at: number }>; afterInitialLoad: number; reruns: number }
 /** measured.notMeasured[] from the shipped probe: a spec it could not match, and why. */
 export interface ProbeNotMeasured { nodeId: string; why: string }
+/** The code a measurement read, by content (measured-code.ts): each file's hash once the page was measured, and the files
+ *  that changed meanwhile (the page may show either version). It is one project folder's: the same path in another is
+ *  another file. */
+export interface MeasuredCode {
+  /** the project folder the paths are of, relative to the expectation's (usually `../..`) */
+  root: string;
+  /** which of the files each plan that could be compared lists or maps, by plan file (relative to the project) */
+  plans: Record<string, string[]>;
+  /** the ones the plans of each frame of a flow do, by node id ({} for one screen) */
+  frames: Record<string, string[]>;
+  files: Record<string, string | null>;
+  changed?: string[];
+}
+/** Hashes by project-relative path (null: not on disk). */
+export const isCodeHashes = (x: unknown): x is MeasuredCode["files"] => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
+const isNames = (x: unknown): x is string[] => Array.isArray(x) && x.every((f) => typeof f === "string");
+/** A recorded code state (measured.code, a run status's code). */
+export const isMeasuredCode = (x: unknown): x is MeasuredCode => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files)
+  && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === undefined || isNames(x.changed));
 /** <Screen>.measured.json — the probe's output, read as-is. */
 export interface VerifyMeasured {
   measuredAt?: string;
@@ -1130,6 +1149,8 @@ export interface VerifyMeasured {
   runId?: string;
   /** the build the probe was served */
   build?: BuildIdentity;
+  /** the code of the screen's plan while it was measured (absent: no plan described the frame, or an older probe) */
+  code?: MeasuredCode;
   /** data-dt-node values on visible elements that are no expected/hidden/instance/frame id ({id, elements}: first 50, sorted) */
   tagsNotInExpectation?: { count: number; ids: Array<{ id: string; elements: number }> };
   /** the steps replayed before measuring */
@@ -1181,8 +1202,9 @@ export interface VerifyInteractionResult extends VerifyInteraction { result: Int
 /** One of measured.artifacts as --compare found it on disk. `listedAs`: the path the measured file lists, when the row reads
  *  the file under its set's new name instead (renamed by verify-screen --migrate after the run). */
 export interface ArtifactCheck { path?: string; exists: boolean; image: boolean; sha256?: string; listedAs?: string }
-/** report.inputs.code: which code was measured, by content. */
-export interface CodeInputs { plan?: string; files: Record<string, string | null>; gitHead?: string | null }
+/** report.inputs.code: which code was measured, by content. `root`: the project folder --compare ran in, relative to the
+ *  report's; `frames`: the flow's frames other than the plan's own, whose plans bind the report too. */
+export interface CodeInputs { plan?: string; root?: string; frames?: string[]; files: Record<string, string | null>; gitHead?: string | null }
 export type VerifyVerdict = "pass" | "pass-with-deviations" | "fail" | "incomplete";
 /** The verdicts a screen passes with. `pass-with-deviations`: nothing open, ≥1 accepted delta or descoped interaction. */
 export const PASSING_VERDICTS = ["pass", "pass-with-deviations"] as const satisfies readonly VerifyVerdict[];

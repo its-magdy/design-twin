@@ -6,6 +6,7 @@
 // Figma caps one entry at 100 kB; a node's own fields are far below it (the children are not in it).
 import { ownSpec, type OldNode } from "../../bridge/src/tree-diff.ts";
 import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
+import { handEdited } from "./hand-edits";
 
 export const KEY_DATA = "dtwin.key";
 export const SPEC_DATA = "dtwin.spec";
@@ -63,6 +64,6 @@ export function readOld(n: SceneNode, key: string): OldNode<SceneNode> | null {
       if (o) children.push(o);
     }
   }
-  return { ref: n, spec, children };
+  return { ref: n, spec, children, ...(handEdited(n, spec) ? { edited: true } : {}) };
 }
 

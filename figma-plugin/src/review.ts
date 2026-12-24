@@ -29,6 +29,9 @@
 // another action is queued behind it, so Put back never waits long on it. The pair stays on the card after Put back
 // ("as previewed"). A card that cannot preview because it deletes, or a keyed re-send removes, layers draws what goes
 // when it opens (read-only, beside the card's actions, never delaying them). Pictures go to the window only.
+// AT APPLY (and Preview) the file is compared with what the card was made from (review-compare.ts), in the run that applies
+// it: a value changed while the card was up is never overwritten unseen. The card is shown anew under the same ticket,
+// with the values the file has now and a note naming what changed, and waits again (refresh).
 // Every action on a card runs after the one before it (Card.chain), and the window enables its buttons again only when
 // told the card's state: so a Put back clicked while the preview is still landing is done, never dropped.
 //
@@ -136,9 +139,8 @@ function backFailed(failed: WriteResult, card: Card): WriteResult {
   return landedResult(failedAfter(failed, card.back), card.landed);
 }
 
-/** What writes.ts hands a card: the batch, what it shows, and how to run it. */
-export interface CardInput {
-  ops: readonly WriteOp[];
+/** What a card shows of a batch, read from the file: made again when the file changes under it (Stale). */
+export interface CardView {
   lines: CardLine[];
   /** each line's Show me: the layers (by id, at most SHOW_CAP), or where a new frame lands */
   shows: Array<{ ids: string[]; total: number; spot?: Spot }>;
@@ -154,20 +156,33 @@ export interface CardInput {
    *  after: pictured as one before too) */
   moved?: string[];
   pictureOwn?: string[];
+}
+/** The file no longer holds what the card was made from, so nothing ran: what the card shows now, the names of what had
+ *  changed, and what the run had loaded or imported by then. */
+export interface Stale { stale: CardView; changed: readonly string[]; landed: Landed; /** what taking back what had run left as the designer has it since */ notes: readonly string[] }
+
+/** What writes.ts hands a card: the batch, what it shows, and how to run it. */
+export interface CardInput extends CardView {
+  ops: readonly WriteOp[];
   /** apply the batch, resolved again against the file as it is now (a scheduled run of its own). `prior`: what the
-   *  card's previews landed (Card.landed), which a refusal or failure of this run says too */
-  apply(prior: Landed): Promise<WriteResult>;
+   *  card's previews landed (Card.landed), which a refusal or failure of this run says too. `approved` is called once
+   *  the file was found as the card shows it, before anything of the batch runs */
+  apply(prior: Landed, approved: () => void): Promise<WriteResult | Stale>;
   /** apply it as a preview: the result, how to put it back, and what it and the previews before it added that nothing
    *  puts back (`prior`, as for apply). `first` runs in the preview's own run, before anything of it lands (the before
    *  picture); when it answers false nothing runs, and the answer is null — as when `go` answers false once the batch
    *  resolved again, before anything of it touches the file. `made`: the ids of every layer it made */
-  preview(prior: Landed, hooks?: { first: () => Promise<boolean>; go: () => boolean }): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed; made?: string[]; skipped?: true } | null>;
+  preview(prior: Landed, hooks?: { first: () => Promise<boolean>; go: () => boolean }): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed; made?: string[]; skipped?: true } | Stale | null>;
   /** say what a batch came to (writes.ts announce: Figma's toast and the window's status line) */
   announce(r: WriteResult, landed?: Landed): void;
 }
 
 export interface Card {
   ticket: string;
+  /** what the window knows it by: the ticket, and which showing of the card it is (refresh), so an answer to values the
+   *  card no longer shows answers nothing */
+  shown: string;
+  showing: number;
   input: CardInput;
   state: ReviewState;
   /** set while a preview is on the canvas */
@@ -231,19 +246,41 @@ export function openCard(input: CardInput): Card {
   const ticket = "rv-" + (++seq) + "-" + Math.random().toString(36).slice(2, 7);
   let settle: (r: WriteResult) => void = () => {};
   const outcome = new Promise<WriteResult>((res) => { settle = res; });
-  const card: Card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, ending: false, closed: false, outcome, settle, done: false, waiters: [], idle: undefined, cap: undefined, opened: Date.now() };
+  const card: Card = { ticket, shown: ticket, showing: 1, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, ending: false, closed: false, outcome, settle, done: false, waiters: [], idle: undefined, cap: undefined, opened: Date.now() };
   current = card;
   card.cap = setTimeout(() => endLater(card, { end: "timed-out" }), REVIEW_CARD_MAX_MS);
+  postCard(card);
+  clearErrorToast();
+  toast("Design Twin: Claude Code wants to change this file — review it in the plugin window.");
+  return card;
+}
+
+/** Show `card` in the window as its input is now, its lines the last write's text; what goes with it is drawn. */
+function postCard(card: Card): void {
+  const input = card.input;
+  const up = Date.now() - card.opened;
   const lines: ReviewCardLine[] = input.lines.map((l, i) => {
     const s = input.shows[i];
     return { head: l.head, rows: l.rows, ...(l.tail !== undefined ? { tail: l.tail } : {}), ...(s && s.ids.length ? { show: { n: s.ids.length, total: s.total } } : s && s.spot ? { show: { n: 0, total: 0, spot: true as const } } : {}) };
   });
-  post({ type: "review", id: ticket, lines, details: input.details, why: input.why, previewable: input.previewable, waitMs: REVIEW_CARD_MAX_MS });
-  clearErrorToast();
-  toast("Design Twin: Claude Code wants to change this file — review it in the plugin window.");
-  last = { ticket, at: new Date().toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
+  post({ type: "review", id: card.shown, lines, details: input.details, why: input.why, previewable: input.previewable, waitMs: up < 1000 ? REVIEW_CARD_MAX_MS : Math.max(0, REVIEW_CARD_MAX_MS - up) });
+  last = { ticket: card.ticket, at: new Date().toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
   if (input.goes && (input.goes.deleted.length || input.goes.removed.length)) void drawGoes(card, input.goes);
-  return card;
+}
+
+/** The file changed under `card` (Stale): it is shown anew, with the values the file has now, and waits for an answer to
+ *  those. Its ticket, its clock and whoever polls it stay. */
+function refresh(card: Card, s: Stale): void {
+  card.input = { ...card.input, ...s.stale, why: s.stale.why || card.input.why };
+  card.landed = mergeLanded(card.landed, s.landed);
+  card.closed = false;
+  card.shown = card.ticket + "/" + ++card.showing;
+  card.picture = null;
+  // An end queued meanwhile (a withdrawal, "Allow edits" off) still runs next.
+  card.ending = card.queued > 0;
+  postCard(card);
+  const names = s.changed.slice(0, 3).join(", ") + (s.changed.length > 3 ? " and " + (s.changed.length - 3) + " more" : "");
+  setState(card, "waiting", "Not applied: " + names + " changed while this card was up. It shows what the file has now — check it, then answer again." + (s.notes.length ? " What had started was taken back: " + s.notes.join("; ") + "." : ""));
 }
 
 /** Run `step` on `card` after every action before it. A step that throws ends nothing: it is logged. */
@@ -266,12 +303,12 @@ function endLater(card: Card, e: Ending): Promise<void> {
 /** Tell the window card `card` ended: it is taken down, and nothing more of it is posted. */
 function postEnd(card: Card, e: ReviewEnd): void {
   card.closed = true;
-  post({ type: "review-end", id: card.ticket, end: e });
+  post({ type: "review-end", id: card.shown, end: e });
 }
 
 function setState(card: Card, state: ReviewState, note?: string): void {
   card.state = state;
-  post({ type: "review-state", id: card.ticket, state, ...(note ? { note } : {}) });
+  post({ type: "review-state", id: card.shown, state, ...(note ? { note } : {}) });
 }
 
 /** The card is over with `r` (the batch's outcome): every poll waiting gets it; it is kept for a repeat. */
@@ -294,18 +331,23 @@ async function end(card: Card, e: Ending): Promise<void> {
   if (card.done) return;
   const msg = (): void => postEnd(card, e.end);
   if (e.end === "approved" || e.end === "kept") {
-    msg();
-    // The designer approved: the count starts again whatever the batch comes to.
-    sinceApproval = 0;
-    let r: WriteResult;
+    // The designer approved: the count starts again whatever the batch comes to — once the file was found as the card
+    // shows it, else the card stays, made anew.
+    let told = false;
+    const approved = (): void => { if (told) return; told = true; msg(); };
+    let r: WriteResult | Stale;
     if (e.end === "kept" && card.previewed) {
+      approved();
       r = card.previewed.result;
       card.input.announce(r);
     } else {
-      setState(card, "busy");
+      setState(card, "busy", "Applying…");
       // A refusal of the approved run says what the card's previews left too (writes.ts runBatch, from card.landed).
-      try { r = await card.input.apply(card.landed); } catch (e2) { r = landedResult({ ok: false, applied: [], error: "the approved write could not run: " + errMsg(e2) }, card.landed); }
+      try { r = await card.input.apply(card.landed, approved); } catch (e2) { r = landedResult({ ok: false, applied: [], error: "the approved write could not run: " + errMsg(e2) }, card.landed); }
+      if ("stale" in r) { refresh(card, r); return; }
+      approved();
     }
+    sinceApproval = 0;
     finish(card, r);
     return;
   }
@@ -357,9 +399,11 @@ export type CardAction = "apply" | "reject" | "preview" | "keep" | "put-back";
 /** The designer pressed a button on card `id` (main.ts, from the window). A card that has ended ignores it. */
 export function answerReview(id: string, action: CardAction, reason?: unknown): void {
   const card = current;
-  if (!card || card.ticket !== id) return;
+  if (!card || card.shown !== id) return;
   if (action === "apply" || action === "keep" || action === "reject") card.ending = true;
   void act(card, async () => {
+    // Given to values the card no longer shows (it was made anew before this answer's turn).
+    if (card.shown !== id) { if (!card.queued) card.ending = false; return; }
     if (action === "apply" || action === "keep") {
       // Keep on a preview keeps it; Apply runs the batch (or keeps a preview already there).
       await end(card, card.previewed ? { end: "kept" } : { end: "approved" });
@@ -387,6 +431,7 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
       let p: Awaited<ReturnType<CardInput["preview"]>>;
       // It is given what the card's earlier previews landed (their put-backs left it): a refusal of this one says it too.
       try { p = await card.input.preview(card.landed, { first, go: () => !card.ending && !card.done }); } catch (e2) { p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed }; }
+      if (p !== null && "stale" in p) { refresh(card, p); return; }
       // Not run: the card ends with the action queued behind this one.
       // Stopped, leaving nothing (`skipped`: what it loaded is still said when the card ends).
       if (p === null || p.skipped) {
@@ -442,7 +487,7 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
 /** Show me (line `index`, -1 for all of them) on card `id`: what the window says back. */
 export async function showLines(id: string, index: number): Promise<string> {
   const card = current;
-  if (!card || card.ticket !== id) return "That review has ended.";
+  if (!card || card.shown !== id) return "That review has ended.";
   const pick = index < 0 ? card.input.shows : card.input.shows.slice(index, index + 1);
   const ids: string[] = [];
   let total = 0;
@@ -549,7 +594,7 @@ const side = (d: Drawn): PictureSide => (d.png ? { png: d.png } : { note: NO_PIC
 function postPicture(card: Card, pic: Picture | null = card.picture): void {
   if (!pic || pic !== card.picture || card.done || card.closed || current !== card) return;
   const rows = pic.ids.map((id) => ({ name: pic.names.get(id) || "", before: pic.before.get(id) || {}, after: pic.after.get(id) || {} }));
-  const m: ReviewPictureMsg = { type: "review-picture", id: card.ticket, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
+  const m: ReviewPictureMsg = { type: "review-picture", id: card.shown, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
   post(m);
 }
 

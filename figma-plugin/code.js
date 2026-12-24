@@ -35,9 +35,9 @@
   // ../bridge/src/unreadable.ts
   function unreadableIn(roots) {
     const out = { layers: [], props: [] };
-    const visit2 = (n, under2) => {
+    const visit2 = (n, under3) => {
       if (!n || typeof n !== "object") return;
-      const hidden2 = under2 || !!n.hidden;
+      const hidden2 = under3 || !!n.hidden;
       if (n.unreadable !== void 0) out.layers.push({ id: n.id, name: n.name, why: n.unreadable, hidden: hidden2 });
       if (n.propsUnreadable) out.props.push({ id: n.id, name: n.name, hidden: hidden2 });
       if (Array.isArray(n.tableCells)) {
@@ -1034,8 +1034,8 @@
       }
       for (const k of Object.keys(d)) {
         if (d[k] === void 0 || DEF_FIELDS.indexOf(k) >= 0) continue;
-        const near4 = nearestNames(k, DEF_FIELDS);
-        out.push(p + "." + k + ": not a field of a property definition" + (near4.length ? "; closest: " + quoteList(near4) : "") + " (it takes type, default, preferredValues)");
+        const near6 = nearestNames(k, DEF_FIELDS);
+        out.push(p + "." + k + ": not a field of a property definition" + (near6.length ? "; closest: " + quoteList(near6) : "") + " (it takes type, default, preferredValues)");
       }
       const t = d.type;
       if (t === "VARIANT") {
@@ -1070,8 +1070,8 @@
       const x = v[k];
       if (x === void 0) continue;
       if (fields2.indexOf(k) < 0) {
-        const near4 = nearestNames(k, fields2);
-        return "." + k + ": not a field a property drives" + (near4.length ? "; closest: " + quoteList(near4) : "") + " (characters, visible, mainComponent)";
+        const near6 = nearestNames(k, fields2);
+        return "." + k + ": not a field a property drives" + (near6.length ? "; closest: " + quoteList(near6) : "") + " (characters, visible, mainComponent)";
       }
       if (typeof x !== "string" || !x.trim()) return "." + k + " must be a property's name (as the component root's `props` declares it)";
     }
@@ -1223,7 +1223,7 @@
         return [];
       }
       if (n.variant !== void 0) say2(path + ".variant: the base of a variant table, which only a COMPONENT_SET root has");
-      if (n.use !== void 0) return place2(n, path, stack, isRoot);
+      if (n.use !== void 0) return place3(n, path, stack, isRoot);
       if (n.rows !== void 0) return spread(n, path);
       if (n.columns !== void 0) say2(path + ".columns: names the values of each row in `rows`, which this node does not have");
       if (++count2 > maxNodes) {
@@ -1242,15 +1242,15 @@
       labels.set(out, path);
       return [out];
     };
-    const place2 = (n, path, stack, isRoot) => {
+    const place3 = (n, path, stack, isRoot) => {
       const name = n.use;
       if (typeof name !== "string" || !name.trim()) {
         say2(path + ".use: must be a fragment's name");
         return [];
       }
       if (!own(fragments, name)) {
-        const near4 = nearestNames(name, Object.keys(fragments));
-        say2(path + ".use: no fragment '" + name + "'" + (near4.length ? "; closest: " + quoteList(near4) : "; define it under the root's `fragments`"));
+        const near6 = nearestNames(name, Object.keys(fragments));
+        say2(path + ".use: no fragment '" + name + "'" + (near6.length ? "; closest: " + quoteList(near6) : "; define it under the root's `fragments`"));
         return [];
       }
       if (stack.indexOf(name) >= 0) {
@@ -1321,14 +1321,14 @@
           say2(r + ": must be " + shape);
           return;
         }
-        const values = cells.slice(0, names.length);
-        const bad = values.findIndex((v2) => typeof v2 !== "string" || !v2.trim() || v2.trim() !== v2 || /[=,]/.test(v2));
+        const values2 = cells.slice(0, names.length);
+        const bad = values2.findIndex((v2) => typeof v2 !== "string" || !v2.trim() || v2.trim() !== v2 || /[=,]/.test(v2));
         if (bad >= 0) {
-          const v2 = values[bad];
+          const v2 = values2[bad];
           say2(r + "[" + bad + "]: " + (typeof v2 !== "string" ? "must be a string (the variant's value of '" + String(names[bad]) + "')" : !v2.trim() ? "must be a non-empty value" : v2.trim() !== v2 ? "cannot start or end with a space (Figma trims a variant's values)" : `cannot hold '=' or ',' (Figma writes a variant's name as "Size=md, State=default")`));
           return;
         }
-        const name = names.map((c, j) => c + "=" + String(values[j])).join(", ");
+        const name = names.map((c, j) => c + "=" + String(values2[j])).join(", ");
         const dup = seen.get(name);
         if (dup !== void 0) {
           say2(r + ": " + name + " is rows[" + dup + "]'s combination too; each variant needs its own");
@@ -1709,23 +1709,23 @@
     const readSheet = ({ css, plain: plain2 }) => {
       const top = holders.length;
       holders.push(holder());
-      const open = [];
+      const open2 = [];
       const made2 = [[top, "*"]];
       const unsure = /* @__PURE__ */ new Set([top]);
       const formed = readCss(css, false, {
         open: (prelude, sure) => {
-          if (!sure || open.length) unsure.add(holders.length);
-          if (open.length) unsure.add(open[open.length - 1] || 0);
+          if (!sure || open2.length) unsure.add(holders.length);
+          if (open2.length) unsure.add(open2[open2.length - 1] || 0);
           if (/^\s*@(?!media|supports|font-face|(?:-webkit-)?keyframes)/i.test(prelude)) plain2 = false;
-          open.push(holders.length);
+          open2.push(holders.length);
           made2.push([holders.length, prelude]);
           holders.push(holder());
         },
         close: () => {
-          open.pop();
+          open2.pop();
         },
         decl: (prop, value, sure) => {
-          const h = holders[open.length ? open[open.length - 1] || 0 : top];
+          const h = holders[open2.length ? open2[open2.length - 1] || 0 : top];
           if (h) declare(h, prop, value, sure);
           if (prop === "d") sheetVertices = Math.max(sheetVertices, vertices(prop, value));
         }
@@ -1821,12 +1821,12 @@
         tests += testsBy.get(name) || 0;
       });
       if (tests <= MAX_SELECTOR_TESTS) {
-        const under2 = /* @__PURE__ */ new Map();
+        const under3 = /* @__PURE__ */ new Map();
         let left = MAX_ANCESTOR_TESTS;
         let guessed = false;
         const hasAbove = (i, compound) => {
           const k = compound.join(" ");
-          let has3 = under2.get(k);
+          let has3 = under3.get(k);
           if (!has3) {
             left -= n * compound.length;
             if (left < 0) {
@@ -1839,7 +1839,7 @@
               const names = namesOf[p];
               if (has3[p] || names && compound.every((x) => names.has(x))) has3[j] = 1;
             }
-            under2.set(k, has3);
+            under3.set(k, has3);
           }
           return has3[i] === 1;
         };
@@ -2098,7 +2098,7 @@
       if (end2 < 0) return bad("has an XML declaration that is never closed");
       i = end2 + 2;
     }
-    const open = [];
+    const open2 = [];
     const root = /* @__PURE__ */ Object.create(null);
     let sawRoot = false;
     const els = [];
@@ -2110,7 +2110,7 @@
     for (; ; ) {
       const lt = s.indexOf("<", i);
       const text = s.slice(textFrom, lt < 0 ? s.length : lt);
-      if (!open.length) {
+      if (!open2.length) {
         for (let k = 0; k < text.length; k++) if (!isSpace(text.charAt(k))) return bad(sawRoot ? "holds text after the root `</svg>`" : "does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
       } else if (style !== null) {
         const p = entityProblem(text);
@@ -2130,7 +2130,7 @@
         continue;
       }
       if (s.startsWith("<![CDATA[", lt)) {
-        if (!open.length) return bad("has a CDATA section outside the `<svg>` element");
+        if (!open2.length) return bad("has a CDATA section outside the `<svg>` element");
         const end2 = s.indexOf("]]>", lt + 9);
         if (end2 < 0) return bad("has a CDATA section that is never closed");
         if (style !== null) style += s.slice(lt + 9, end2);
@@ -2143,7 +2143,7 @@
         const end2 = s.indexOf(">", lt + 2);
         if (end2 < 0) return bad("has a closing tag that is never closed");
         const name2 = s.slice(lt + 2, end2).trim();
-        const top = open.pop();
+        const top = open2.pop();
         parents.pop();
         if (top !== name2) return bad("has `</" + name2 + ">` where " + (top === void 0 ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)");
         if (style !== null) {
@@ -2158,7 +2158,7 @@
       const nm = NAME.exec(s.slice(lt + 1, lt + 201));
       if (!nm) return bad("has a `<` that starts no tag (write it `&lt;`)");
       const name = nm[0];
-      if (sawRoot && !open.length) return bad("holds content after the root `</svg>`");
+      if (sawRoot && !open2.length) return bad("holds content after the root `</svg>`");
       if (!sawRoot && name !== "svg") return bad("does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
       if (style !== null) return bad("holds `<" + name + ">` inside a `<style>` (a style holds CSS text only: move the element out, or write a `<` of the CSS as `&lt;`)");
       const colon = name.lastIndexOf(":");
@@ -2216,14 +2216,14 @@
       if (!closed) return bad("has a tag `<" + name + ">` that is never closed");
       sawRoot = true;
       if (!selfClosed) {
-        open.push(name);
+        open2.push(name);
         parents.push(els.length - 1);
         if (local === "style") style = "";
       }
       i = textFrom = j;
     }
     if (!sawRoot) return bad("does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
-    if (open.length) return bad("has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)");
+    if (open2.length) return bad("has `<" + (open2[open2.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)");
     const expanded = expansionProblem(els, foreign ? sheets.map(({ css }) => ({ css, plain: false })) : sheets, MAX_SVG_ELEMENTS);
     if (expanded !== null) return bad(expanded);
     return { root };
@@ -2596,8 +2596,8 @@
     if (!keys.length) return "is empty";
     for (const k of keys) {
       if (fields2.indexOf(k) < 0) {
-        const near4 = nearestNames(k, fields2);
-        return "." + k + ": not a field a variable binds to here" + (near4.length ? "; closest: " + quoteList(near4) : "");
+        const near6 = nearestNames(k, fields2);
+        return "." + k + ": not a field a variable binds to here" + (near6.length ? "; closest: " + quoteList(near6) : "");
       }
       if (typeof v[k] !== "string" || !String(v[k]).trim()) return "." + k + " must be a variable's name, key or id";
     }
@@ -2774,11 +2774,11 @@
       const at3 = path + "." + k;
       const rule = Object.prototype.hasOwnProperty.call(rules, k) ? rules[k] : void 0;
       if (rule === void 0) {
-        const near4 = nearestNames(k, Object.keys(rules).filter((r) => {
+        const near6 = nearestNames(k, Object.keys(rules).filter((r) => {
           const x = rules[r];
           return x !== void 0 && !isRefuse(x);
         }));
-        out.push(at3 + ": not a field the write accepts" + (near4.length ? "; closest: " + quoteList(near4) : ""));
+        out.push(at3 + ": not a field the write accepts" + (near6.length ? "; closest: " + quoteList(near6) : ""));
       } else if (isRefuse(rule)) {
         out.push(at3 + ": a read field a write cannot set yet" + (rule.refuse ? " \u2014 " + rule.refuse : ""));
       } else {
@@ -2854,8 +2854,8 @@
     }
     if (kind === "SVG") return has3("color") ? 0 : 1;
     if (kind === "TEXT") {
-      const styled = isObj4(n.styles) && n.styles.text !== void 0;
-      if (!styled) c++;
+      const styled2 = isObj4(n.styles) && n.styles.text !== void 0;
+      if (!styled2) c++;
       if (n.fills === void 0 && !has3("fills") && !paintStyled("fill") && isObj4(n.font) && n.font.color !== void 0) c++;
     }
     const st = isObj4(n.strokes) ? n.strokes : null;
@@ -2863,7 +2863,7 @@
       if (Array.isArray(st.colors) && !has3("strokes") && !paintStyled("stroke")) c += st.colors.length;
       if (st.weight !== void 0 && !has3("strokeWeight")) c++;
       if (isObj4(st.weights)) {
-        for (const [side2, field] of STROKE_SIDES) if (st.weights[side2] !== void 0 && !has3(field)) c++;
+        for (const [side2, field2] of STROKE_SIDES) if (st.weights[side2] !== void 0 && !has3(field2)) c++;
       }
     }
     c += rawEffects(n);
@@ -2961,8 +2961,8 @@
     children: "a copy's layers come from its source; change them with `edits` (a layer's name or id \u2192 its fields)"
   };
   function runProblems(n, runs, say2) {
-    const joined = runs.map((r) => r.text).join("");
-    if (n.text !== void 0 && n.text !== joined) say2("`text` is not the runs joined (" + JSON.stringify(joined.length > 60 ? joined.slice(0, 60) + "\u2026" : joined) + "); leave `text` out with `runs`, or make the two match");
+    const joined3 = runs.map((r) => r.text).join("");
+    if (n.text !== void 0 && n.text !== joined3) say2("`text` is not the runs joined (" + JSON.stringify(joined3.length > 60 ? joined3.slice(0, 60) + "\u2026" : joined3) + "); leave `text` out with `runs`, or make the two match");
     for (const k of ["href", "list", "indent"]) if (n[k] !== void 0) say2("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
     if (isObj4(n.propRefs) && n.propRefs.characters !== void 0) say2("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
     for (const p of runParagraphs(runs)) {
@@ -2976,7 +2976,7 @@
       }
     }
   }
-  function runSummary(runs, nodeFont, styled) {
+  function runSummary(runs, nodeFont, styled2) {
     const out = { fonts: [], textStyles: [], variables: [], unbound: 0, unset: [], faded: [] };
     const partial = runs.filter((r) => r.text.length > 0).length > 1;
     const add = (list, v) => {
@@ -2985,7 +2985,7 @@
     const base2 = { family: typeof (nodeFont && nodeFont.family) === "string" ? String(nodeFont && nodeFont.family) : void 0, weight: typeof (nodeFont && nodeFont.weight) === "string" ? String(nodeFont && nodeFont.weight) : void 0 };
     runs.forEach((r, i) => {
       const f = r.font || {};
-      const overStyle = styled || r.textStyle !== void 0;
+      const overStyle = styled2 || r.textStyle !== void 0;
       if (r.textStyle !== void 0) add(out.textStyles, r.textStyle);
       const fills = r.tokens && r.tokens.fills;
       const fill = typeof fills === "string" ? fills : Array.isArray(fills) ? fills[0] : void 0;
@@ -3104,8 +3104,8 @@
         tooMany = true;
         return;
       }
-      const label8 = isObj4(n) ? ex.labels.get(n) : void 0;
-      const path = label8 !== void 0 ? label8 : at3;
+      const label9 = isObj4(n) ? ex.labels.get(n) : void 0;
+      const path = label9 !== void 0 ? label9 : at3;
       if (!isObj4(n)) {
         problems.push(path + ": must be a node object");
         return;
@@ -3155,8 +3155,8 @@
             const want = PROP_REF_TYPES[f];
             const has3 = comp.defs.get(prop);
             if (has3 === void 0) {
-              const near4 = nearestNames(prop, [...comp.defs.keys()]);
-              say2(at4 + " names '" + prop + "', which the component does not declare in its root's `props`" + (near4.length ? "; closest: " + quoteList(near4) : comp.defs.size ? "; it declares " + quoteList([...comp.defs.keys()]) : " (it declares none)"));
+              const near6 = nearestNames(prop, [...comp.defs.keys()]);
+              say2(at4 + " names '" + prop + "', which the component does not declare in its root's `props`" + (near6.length ? "; closest: " + quoteList(near6) : comp.defs.size ? "; it declares " + quoteList([...comp.defs.keys()]) : " (it declares none)"));
               continue;
             }
             comp.used.add(prop);
@@ -3232,10 +3232,10 @@
       if (isObj4(n.layout) && n.layout.display === void 0 && n.layout.mode === void 0) say2('`layout` needs `display: "flex"` (or `mode: "absolute"` for none)');
       handleOf(n, say2);
       if (problems.length === before && kind !== null && kind !== "CLONE") {
-        const styled = isObj4(n.styles) && typeof n.styles.text === "string";
+        const styled2 = isObj4(n.styles) && typeof n.styles.text === "string";
         if (kind === "TEXT") {
           summary.texts++;
-          if (styled) {
+          if (styled2) {
             const set = isObj4(n.font) ? STYLE_FONT_FIELDS.filter((k) => isObj4(n.font) && n.font[k] !== void 0) : [];
             if (set.length) summary.warnings.push(path + ": " + set.map((k) => "`font." + k + "`").join(", ") + " " + (set.length === 1 ? "is" : "are") + " set by the text style, so " + (set.length === 1 ? "it is" : "they are") + " not set");
           } else {
@@ -3247,7 +3247,7 @@
             }
           }
           if (Array.isArray(n.runs)) {
-            const r = runSummary(n.runs, isObj4(n.font) ? n.font : void 0, styled);
+            const r = runSummary(n.runs, isObj4(n.font) ? n.font : void 0, styled2);
             for (const f of r.fonts) {
               const key = f.family + "|" + f.weight;
               if (!seenFonts.has(key)) {
@@ -3267,7 +3267,7 @@
         if (typeof n.handle === "string" && n.handle) summary.handles.push(n.handle);
         if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
         if (isCompRoot) for (const c of propDefComponents(n)) addRef(summary.refs.components, c);
-        if (styled && isObj4(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
+        if (styled2 && isObj4(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
         if (isObj4(n.styles)) {
           for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
         }
@@ -3339,13 +3339,13 @@
     if (typeof h === "number") return h + " tall, " + other(spec.widthMode, "width");
     return "";
   }
-  function describeTree(spec, place2, s) {
+  function describeTree(spec, place3, s) {
     const sized = sizePhrase(spec);
     const size2 = sized ? " " + sized : "";
     const al = spec.layout && spec.layout.display === "flex" ? ", " + (spec.layout.flexDirection === "column" ? "vertical" : "horizontal") + " auto-layout" : "";
     const nodes = s.frames + s.texts + s.instances + s.svgs + s.clones;
     const plural6 = (n, one) => n + " " + one + (n === 1 ? "" : "s");
-    const p = place2 || {};
+    const p = place3 || {};
     const at3 = spec.x !== void 0 || spec.y !== void 0 ? " at " + (spec.x !== void 0 ? spec.x : "auto") + "," + (spec.y !== void 0 ? spec.y : "auto") : "";
     const where = describePlace(p) + (p.section !== void 0 ? (at3 ? at3 + " inside it" : ", placed beside the frames already in it") + " (the section grows if needed)" : at3 || ", placed beside the existing frames");
     const edited = (n) => {
@@ -3485,8 +3485,8 @@
       if (why !== void 0) problems.push(at3 + ": a patch cannot set it \u2014 " + why);
       else if (tree !== void 0) problems.push(at3 + ": a read field a patch cannot set yet" + (isRefuse(tree) && tree.refuse ? " \u2014 " + tree.refuse : ""));
       else {
-        const near4 = nearestNames(k, PATCH_FIELD_NAMES);
-        problems.push(at3 + ": not a field a patch sets" + (near4.length ? "; closest: " + quoteList(near4) : ""));
+        const near6 = nearestNames(k, PATCH_FIELD_NAMES);
+        problems.push(at3 + ": not a field a patch sets" + (near6.length ? "; closest: " + quoteList(near6) : ""));
       }
     }
     problems.push(...objectProblems(Object.fromEntries(Object.entries(set).filter(([k]) => Object.prototype.hasOwnProperty.call(PATCH_FIELDS, k))), PATCH_FIELDS, path));
@@ -3769,8 +3769,8 @@
         if (!keys.length) return "is empty";
         for (const k of keys) {
           if (TEXT_STYLE_TOKEN_FIELDS.indexOf(k) < 0) {
-            const near4 = nearestNames(k, TEXT_STYLE_TOKEN_FIELDS);
-            return "." + k + ": not a text style field a variable binds to" + (near4.length ? "; closest: " + quoteList(near4) : "");
+            const near6 = nearestNames(k, TEXT_STYLE_TOKEN_FIELDS);
+            return "." + k + ": not a text style field a variable binds to" + (near6.length ? "; closest: " + quoteList(near6) : "");
           }
           const x = v[k];
           if (x !== null && (typeof x !== "string" || !x.trim())) return "." + k + " must be a variable's name, key or id, or null to unbind";
@@ -3804,8 +3804,8 @@
       const why = Object.prototype.hasOwnProperty.call(NOT_STYLED, k) ? NOT_STYLED[k] : void 0;
       if (why !== void 0) problems.push(at3 + ": a style edit cannot set it \u2014 " + why);
       else {
-        const near4 = nearestNames(k, STYLE_FIELD_NAMES);
-        problems.push(at3 + ": not a field a style edit sets" + (near4.length ? "; closest: " + quoteList(near4) : ""));
+        const near6 = nearestNames(k, STYLE_FIELD_NAMES);
+        problems.push(at3 + ": not a field a style edit sets" + (near6.length ? "; closest: " + quoteList(near6) : ""));
       }
     }
     problems.push(...objectProblems(Object.fromEntries(Object.entries(set).filter(([k]) => Object.prototype.hasOwnProperty.call(STYLE_FIELDS, k))), STYLE_RULE_TABLE, path));
@@ -3961,8 +3961,8 @@
         continue;
       }
       if (!isTypeName(type)) {
-        const near4 = typeof type === "string" ? nearestNames(type, VARIABLE_TYPE_NAMES) : [];
-        problems.push(rp + "[1]: the type of '" + name + "' must be one of " + VARIABLE_TYPE_NAMES.join(" | ") + (near4.length ? "; closest: " + quoteList(near4) : ""));
+        const near6 = typeof type === "string" ? nearestNames(type, VARIABLE_TYPE_NAMES) : [];
+        problems.push(rp + "[1]: the type of '" + name + "' must be one of " + VARIABLE_TYPE_NAMES.join(" | ") + (near6.length ? "; closest: " + quoteList(near6) : ""));
         continue;
       }
       const was = names.get(name);
@@ -3976,7 +3976,7 @@
         continue;
       }
       let ok = true;
-      const values = [];
+      const values2 = [];
       for (const [j, cell] of cells.entries()) {
         const cp = rp + "[" + (j + 2) + "]";
         const bad = checkSourceValue(cell);
@@ -3992,9 +3992,9 @@
           ok = false;
           continue;
         }
-        values.push(value);
+        values2.push(value);
       }
-      if (ok) summary.rows.push({ name, type, values });
+      if (ok) summary.rows.push({ name, type, values: values2 });
     }
     if (problems.length) return { problems, summary };
     const byName2 = /* @__PURE__ */ new Map();
@@ -4022,14 +4022,14 @@
   function tableLoop(rows, byName2, width) {
     for (let m = 0; m < width; m++) {
       for (const start of rows) {
-        const chain = [start];
+        const chain2 = [start];
         const seen = /* @__PURE__ */ new Set([start]);
         for (let cur = start; ; ) {
           const v = cur.values[m];
           const next = v !== void 0 && typeof v === "object" ? byName2.get(v.aliasOf) : void 0;
           if (!next || next === cur) break;
-          chain.push(next);
-          if (next === start) return "the aliases " + chain.map((r) => "'" + r.name + "'").join(" \u2192 ") + " make a loop" + (width > 1 ? " (mode " + (m + 1) + ")" : "");
+          chain2.push(next);
+          if (next === start) return "the aliases " + chain2.map((r) => "'" + r.name + "'").join(" \u2192 ") + " make a loop" + (width > 1 ? " (mode " + (m + 1) + ")" : "");
           if (seen.has(next)) break;
           seen.add(next);
           cur = next;
@@ -4055,8 +4055,8 @@
       }
       const extra = Object.keys(s).filter((k) => k !== "name" && k !== "kind" && k !== "set" && s[k] !== void 0);
       for (const k of extra) {
-        const near4 = nearestNames(k, ["name", "kind", "set"]);
-        problems.push(sp + "." + k + ": not a field of a style row (it is {name, kind, set}" + (near4.length ? "; closest: " + quoteList(near4) : "") + ")");
+        const near6 = nearestNames(k, ["name", "kind", "set"]);
+        problems.push(sp + "." + k + ": not a field of a style row (it is {name, kind, set}" + (near6.length ? "; closest: " + quoteList(near6) : "") + ")");
       }
       if (!nonEmpty3(s.name)) {
         problems.push(sp + ".name: must be the style's name (a non-empty string)");
@@ -4616,9 +4616,9 @@
   var isBool = (v) => typeof v === "boolean";
   var isStr2 = (v) => typeof v === "string";
   var isNum5 = (v) => typeof v === "number";
-  function opt(a, key, ok, what, label8 = key) {
+  function opt(a, key, ok, what, label9 = key) {
     const v = a[key];
-    return v === void 0 || ok(v) ? null : `\`${label8}\` is not ${what}`;
+    return v === void 0 || ok(v) ? null : `\`${label9}\` is not ${what}`;
   }
   function first(errs) {
     for (const e of errs) if (e !== null) return e;
@@ -4820,9 +4820,9 @@
   ];
   async function nodeStyles(node) {
     const names = await Promise.all(
-      STYLE_FIELDS2.map(([field]) => {
-        if (!(field in node)) return Promise.resolve(void 0);
-        const id = anyProp(node, field);
+      STYLE_FIELDS2.map(([field2]) => {
+        if (!(field2 in node)) return Promise.resolve(void 0);
+        const id = anyProp(node, field2);
         return typeof id === "string" || id === figma.mixed ? styleName(id) : Promise.resolve(void 0);
       })
     );
@@ -4970,11 +4970,11 @@
         try {
           const v = localById.get(id) || await run().varName.obj(id);
           if (!v || v.variableCollectionId === coll.id) return;
-          const values = await v.valuesByModeForCollectionAsync(coll);
+          const values2 = await v.valuesByModeForCollectionAsync(coll);
           const list = extensionsOf.get(id);
-          if (list) list.push({ coll, values });
-          else extensionsOf.set(id, [{ coll, values }]);
-          for (const raw of Object.values(values)) extensionAliases.push(...aliasIds(raw));
+          if (list) list.push({ coll, values: values2 });
+          else extensionsOf.set(id, [{ coll, values: values2 }]);
+          for (const raw of Object.values(values2)) extensionAliases.push(...aliasIds(raw));
         } catch (e) {
           unreadable++;
         }
@@ -5009,27 +5009,27 @@
     };
     const extensionRecord = async (v, { coll, values: raws }) => {
       const e = coll;
-      const nameOf = (modeId) => {
+      const nameOf2 = (modeId) => {
         const m = e.modes.find((x) => x.modeId === modeId);
         return m ? m.name : modeId;
       };
       const entries = await Promise.all(Object.entries(raws).map(async ([modeId, raw]) => ({ modeId, raw, value: await resolveModeValue(raw, v.resolvedType) })));
       const overridden = e.variableOverrides && e.variableOverrides[v.id] || {};
-      const values = {};
+      const values2 = {};
       for (const { modeId, raw, value } of entries) {
         reportBrokenAliases(v, aliasIds(raw));
-        values[nameOf(modeId)] = value;
+        values2[nameOf2(modeId)] = value;
       }
-      return { collection: coll.name, ...ifDefined("collectionKey", coll.key || void 0), values, overrides: Object.keys(overridden).filter((m) => m in raws).map(nameOf) };
+      return { collection: coll.name, ...ifDefined("collectionKey", coll.key || void 0), values: values2, overrides: Object.keys(overridden).filter((m) => m in raws).map(nameOf2) };
     };
     for (const v of localVars.concat(remoteVars)) {
-      const values = {};
+      const values2 = {};
       let hasAlias = false;
       const modes = await Promise.all(Object.entries(v.valuesByMode).map(async ([modeId, raw]) => ({ modeId, raw, value: await resolveModeValue(raw, v.resolvedType) })));
       for (const { modeId, raw, value } of modes) {
         if (isVariableAlias(raw) || toComposed(raw)) hasAlias = true;
         reportBrokenAliases(v, isVariableAlias(raw) ? [raw.id] : aliasIds(raw));
-        values[modeName2[modeId] || modeId] = value;
+        values2[modeName2[modeId] || modeId] = value;
       }
       const coll = collOf(v.variableCollectionId);
       const collKey = coll ? coll.key : void 0;
@@ -5042,7 +5042,7 @@
         // ALL_SCOPES is Figma's default catch-all (it pollutes every picker — see the hygiene flag below),
         // so it does NOT count as a meaningful scope; otherwise almost every variable would read semantic.
         tier: hasAlias ? "semantic" : v.scopes && v.scopes.some((s) => s !== "ALL_SCOPES") ? "semantic" : "primitive",
-        values
+        values: values2
       };
       if (v.scopes && v.scopes.length) rec.scopes = v.scopes;
       putNonEmpty(rec, "codeSyntax", v.codeSyntax);
@@ -7354,8 +7354,8 @@
             const node = await serializeVariant(v);
             const o = { id: v.id, name: v.name };
             if (v.key) o.key = v.key;
-            const values = variantValues(v);
-            if (values) o.values = values;
+            const values2 = variantValues(v);
+            if (values2) o.values = values2;
             if (node) o.node = node;
             out.push(o);
           } catch (e) {
@@ -8212,27 +8212,27 @@
     const one = isObj8(first2) ? typeof first2.color === "string" ? first2.color : first2.type === "image" ? "image" : isObj8(first2.tokens) && typeof first2.tokens.color === "string" ? "variable '" + first2.tokens.color + "'" : typeof first2.type === "string" ? first2.type : "paint" : "paint";
     return one + (v.length > 1 ? " +" + (v.length - 1) : "");
   }
-  function valueText(field, v) {
+  function valueText(field2, v) {
     if (v === void 0) return "\u2014";
     if (v === null) return "none";
-    if (typeof v === "number") return field === "opacity" ? Math.round(v * 100) + "%" : String(Math.round(v * 100) / 100);
-    if (typeof v === "boolean") return field === "hidden" ? v ? "hidden" : "shown" : v ? "on" : "off";
-    if (typeof v === "string") return field === "text" || field === "characters" || field === "runs" ? "\u201C" + cut(v) + "\u201D" : cut(v);
-    if (field === "runs" && Array.isArray(v)) return "\u201C" + cut(v.map((r) => isObj8(r) && typeof r.text === "string" ? r.text : "").join("")) + "\u201D in " + v.length + " styled run" + (v.length === 1 ? "" : "s");
-    if (Array.isArray(v)) return field === "fills" || field === "strokes" || field === "paints" || field === "fill" ? paintsText(v) : cut(v.map((x) => valueText("", x)).join(", "));
+    if (typeof v === "number") return field2 === "opacity" ? Math.round(v * 100) + "%" : String(Math.round(v * 100) / 100);
+    if (typeof v === "boolean") return field2 === "hidden" ? v ? "hidden" : "shown" : v ? "on" : "off";
+    if (typeof v === "string") return field2 === "text" || field2 === "characters" || field2 === "runs" ? "\u201C" + cut(v) + "\u201D" : cut(v);
+    if (field2 === "runs" && Array.isArray(v)) return "\u201C" + cut(v.map((r) => isObj8(r) && typeof r.text === "string" ? r.text : "").join("")) + "\u201D in " + v.length + " styled run" + (v.length === 1 ? "" : "s");
+    if (Array.isArray(v)) return field2 === "fills" || field2 === "strokes" || field2 === "paints" || field2 === "fill" ? paintsText(v) : cut(v.map((x) => valueText("", x)).join(", "));
     if (isObj8(v)) {
       if (typeof v.aliasOf === "string") return "alias of '" + v.aliasOf + "'";
-      if (field === "box" && (typeof v.w === "number" || typeof v.h === "number")) return (typeof v.w === "number" ? v.w : "\u2026") + "\xD7" + (typeof v.h === "number" ? v.h : "\u2026");
-      if (field === "strokes" && Array.isArray(v.paints)) return paintsText(v.paints) + (typeof v.weight === "number" ? ", " + v.weight + " px" : "");
+      if (field2 === "box" && (typeof v.w === "number" || typeof v.h === "number")) return (typeof v.w === "number" ? v.w : "\u2026") + "\xD7" + (typeof v.h === "number" ? v.h : "\u2026");
+      if (field2 === "strokes" && Array.isArray(v.paints)) return paintsText(v.paints) + (typeof v.weight === "number" ? ", " + v.weight + " px" : "");
       return cut(Object.keys(v).map((k) => k + " " + valueText(k, v[k])).join(", "));
     }
     return cut(String(v));
   }
-  function oldText(field, reads) {
+  function oldText(field2, reads) {
     const seen = /* @__PURE__ */ new Set();
     for (const r of reads) {
-      if (!r || !r.old || !(field in r.old)) return void 0;
-      seen.add(valueText(field, r.old[field]));
+      if (!r || !r.old || !(field2 in r.old)) return void 0;
+      seen.add(valueText(field2, r.old[field2]));
     }
     if (!seen.size) return void 0;
     return seen.size === 1 ? [...seen][0] : "mixed";
@@ -8518,6 +8518,7 @@
     for (const { run: run2, start, end: end2 } of placed) {
       if (run2.textStyle === void 0) continue;
       const style = d.textStyle(run2.textStyle);
+      if (d.leaving) d.leaving();
       await t.setRangeTextStyleIdAsync(start, end2, style.id);
       d.still();
     }
@@ -8529,6 +8530,7 @@
           const font = { family: style.fontName.family, style: f.weight };
           const key = font.family + "|" + font.style;
           if (!loadedHere.has(key)) {
+            if (d.leaving) d.leaving();
             const failed = await figma.loadFontAsync(font).then(() => false, () => true);
             d.still();
             if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
@@ -8547,6 +8549,7 @@
           if (axis !== null) throw new Error(axis);
           const key = font.family + "|" + font.style;
           if (!d.loaded && !loadedHere.has(key)) {
+            if (d.leaving) d.leaving();
             const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
             d.still();
             if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
@@ -8780,6 +8783,276 @@
     return result(!allowed2());
   }
 
+  // ../bridge/src/tree-match.ts
+  var editedIn = (o) => o.edited === true || o.children.some(editedIn);
+  var kindOf = (s) => nodeKind(s) || "FRAME";
+  var MAX_WORDS = 2e3;
+  function wordsOf(s, kids2) {
+    const own4 = [];
+    if (kindOf(s) === "TEXT") own4.push(textOf(s));
+    if (s.component !== void 0) own4.push(s.component);
+    for (const k of Object.keys(s.props || {})) {
+      const v = s.props[k];
+      if (typeof v === "string") own4.push(v);
+    }
+    return own4.concat(kids2).filter((x) => x !== "").join(" ").slice(0, MAX_WORDS);
+  }
+  function bigrams(text) {
+    const t = " " + text.toLowerCase().replace(/\s+/g, " ").trim() + " ";
+    const words2 = /* @__PURE__ */ new Map();
+    if (t.length < 3) return { words: words2, count: 0 };
+    for (let i = 0; i + 1 < t.length; i++) {
+      const b = t.slice(i, i + 2);
+      words2.set(b, (words2.get(b) || 0) + 1);
+    }
+    return { words: words2, count: t.length - 1 };
+  }
+  function matcher(fieldsOf, say2) {
+    const side2 = (s, kids2, said2) => {
+      const f = fieldsOf(s);
+      const fields2 = /* @__PURE__ */ new Map();
+      for (const k of Object.keys(f)) if (f[k] !== void 0) fields2.set(k, say2(f[k]));
+      const text = wordsOf(s, said2);
+      const whole3 = JSON.stringify([kindOf(s), [...fields2].sort((a, b) => a[0] < b[0] ? -1 : 1), say2(s.propRefs), kids2.map((k) => k.whole)]);
+      return { side: { spec: s, kind: kindOf(s), fields: fields2, whole: whole3, ...bigrams(text) }, text };
+    };
+    const ofNew = (s) => {
+      const kids2 = (s.children || []).map(ofNew);
+      return side2(s, kids2.map((k) => k.side), kids2.map((k) => k.text));
+    };
+    const ofOld = (o) => {
+      const kids2 = o.children.map(ofOld);
+      return side2(o.spec, kids2.map((k) => k.side), kids2.map((k) => k.text));
+    };
+    return { ofNew, ofOld };
+  }
+  function shared(a, b) {
+    if (!a.count || !b.count) return 0;
+    let n = 0;
+    for (const [w, k] of a.words) n += Math.min(k, b.words.get(w) || 0);
+    const s = 2 * n / (a.count + b.count);
+    return s < 0.35 ? 0 : s;
+  }
+  function alike(a, b) {
+    const keys = /* @__PURE__ */ new Set([...a.fields.keys(), ...b.fields.keys()]);
+    if (!keys.size) return 1;
+    let n = 0;
+    for (const k of keys) if (a.fields.get(k) === b.fields.get(k)) n++;
+    return n / keys.size;
+  }
+  function score(o, n) {
+    if (o.spec.name !== void 0 && n.spec.name !== void 0 && o.spec.name !== n.spec.name) return null;
+    if (o.kind !== n.kind) return 0.1;
+    const f = alike(o, n);
+    return 1 + 4 * (o.count || n.count ? shared(o, n) : f) + 0.5 * f;
+  }
+  var CLOSE = 0.6;
+  var MAX_CELLS = 25e4;
+  function increasing(seq3) {
+    const best = [], back = [];
+    let end2 = -1;
+    seq3.forEach((x, i) => {
+      best[i] = 1;
+      back[i] = -1;
+      for (let j = 0; j < i; j++) if (seq3[j] < x && best[j] + 1 > best[i]) {
+        best[i] = best[j] + 1;
+        back[i] = j;
+      }
+      if (end2 < 0 || best[i] > best[end2]) end2 = i;
+    });
+    const out = [];
+    for (let i = end2; i >= 0; i = back[i]) out.unshift(i);
+    return out;
+  }
+  function align(rows, cols, worth, close) {
+    const w = [];
+    for (let i = 0; i < rows; i++) {
+      const r = [];
+      for (let j = 0; j < cols; j++) r.push(worth(i, j));
+      w.push(r);
+    }
+    const grid = () => Array.from({ length: rows + 1 }, () => new Array(cols + 1).fill(0));
+    const at3 = (g, i, j) => g[i][j];
+    const cell = (i, j) => w[i][j];
+    const head = grid(), tail = grid();
+    for (let i = 1; i <= rows; i++) for (let j = 1; j <= cols; j++) {
+      const c = cell(i - 1, j - 1);
+      head[i][j] = Math.max(at3(head, i - 1, j), at3(head, i, j - 1), c === null ? 0 : at3(head, i - 1, j - 1) + c);
+    }
+    for (let i = rows - 1; i >= 0; i--) for (let j = cols - 1; j >= 0; j--) {
+      const c = cell(i, j);
+      tail[i][j] = Math.max(at3(tail, i + 1, j), at3(tail, i, j + 1), c === null ? 0 : at3(tail, i + 1, j + 1) + c);
+    }
+    const pairs = [];
+    for (let i = 0, j = 0; i < rows && j < cols; ) {
+      const c = cell(i, j);
+      if (c !== null && Math.abs(at3(tail, i, j) - (c + at3(tail, i + 1, j + 1))) < 1e-9) {
+        pairs.push([i, j]);
+        i++;
+        j++;
+      } else if (at3(tail, i + 1, j) >= at3(tail, i, j + 1)) i++;
+      else j++;
+    }
+    const most = at3(head, rows, cols);
+    return {
+      pairs,
+      rivals(j) {
+        const out = [];
+        for (let i = 0; i < rows; i++) {
+          const c = cell(i, j);
+          if (c !== null && at3(head, i, j) + c + at3(tail, i + 1, j + 1) >= most - close) out.push(i);
+        }
+        return out;
+      }
+    };
+  }
+  function matchChildren(olds, news, fieldsOf, say2) {
+    const of = news.map(() => null);
+    const used = /* @__PURE__ */ new Set();
+    const unsure = [];
+    const byPlace = [];
+    const pair = (j, i) => {
+      of[j] = i;
+      used.add(i);
+    };
+    const old = (i) => olds[i];
+    const done = () => ({ pairs: of.map((i) => i === null ? null : old(i)), unsure, byPlace });
+    news.forEach((n2, j) => {
+      if (n2.handle === void 0) return;
+      const i = olds.findIndex((o2, k) => !used.has(k) && o2.spec.handle === n2.handle);
+      if (i >= 0) pair(j, i);
+    });
+    const counted = (names) => {
+      const m2 = /* @__PURE__ */ new Map();
+      for (const x of names) if (x !== void 0) m2.set(x, (m2.get(x) || 0) + 1);
+      return m2;
+    };
+    const inNew = counted(news.map((n2) => n2.name)), inOld = counted(olds.map((o2) => o2.spec.name));
+    const byName2 = /* @__PURE__ */ new Map();
+    olds.forEach((o2, i) => {
+      if (o2.spec.name !== void 0 && !used.has(i) && o2.spec.handle === void 0) byName2.set(o2.spec.name, i);
+    });
+    news.forEach((n2, j) => {
+      if (of[j] !== null || n2.name === void 0 || inNew.get(n2.name) !== 1 || inOld.get(n2.name) !== 1) return;
+      const i = byName2.get(n2.name);
+      if (i !== void 0) pair(j, i);
+    });
+    const freeOld = () => olds.map((_, i) => i).filter((i) => !used.has(i) && old(i).spec.handle === void 0);
+    const freeNew = () => news.map((_, j) => j).filter((j) => of[j] === null);
+    if (!freeOld().length || !freeNew().length) return done();
+    const m = matcher(fieldsOf, say2);
+    const os = /* @__PURE__ */ new Map(), ns = /* @__PURE__ */ new Map();
+    for (const i of freeOld()) os.set(i, m.ofOld(old(i)).side);
+    for (const j of freeNew()) ns.set(j, m.ofNew(news[j]).side);
+    const O = (i) => os.get(i), N = (j) => ns.get(j);
+    const edited = /* @__PURE__ */ new Map();
+    const isEdited = (i) => {
+      let e = edited.get(i);
+      if (e === void 0) {
+        e = editedIn(old(i));
+        edited.set(i, e);
+      }
+      return e;
+    };
+    const groups = /* @__PURE__ */ new Map();
+    const group = (k) => {
+      let g = groups.get(k);
+      if (!g) {
+        g = { olds: [], news: [] };
+        groups.set(k, g);
+      }
+      return g;
+    };
+    for (const i of freeOld()) group(O(i).whole).olds.push(i);
+    for (const j of freeNew()) group(N(j).whole).news.push(j);
+    const alone = freeOld(), wanted2 = freeNew();
+    const fewer = alone.length > wanted2.length;
+    const doubtful = /* @__PURE__ */ new Set();
+    if (alone.length * wanted2.length <= MAX_CELLS) {
+      for (const [a, b] of align(alone.length, wanted2.length, (a2, b2) => {
+        const i = alone[a2], j = wanted2[b2];
+        return O(i).whole === N(j).whole ? (fewer ? isEdited(i) : a2 === b2) ? 1.001 : 1 : null;
+      }, 0).pairs) pair(wanted2[b], alone[a]);
+    }
+    for (const g of groups.values()) {
+      const rest = g.olds.filter((i) => !used.has(i)).sort((a, b) => Number(isEdited(b)) - Number(isEdited(a)) || a - b);
+      for (const j2 of g.news) {
+        if (of[j2] !== null) continue;
+        const i = rest.shift();
+        if (i === void 0) break;
+        pair(j2, i);
+      }
+      const lost = rest.filter(isEdited);
+      if (fewer && g.news.length && g.olds.some(isEdited)) for (const i of rest) doubtful.add(i);
+      const j = g.news[0];
+      if (lost.length && j !== void 0) unsure.push({ child: j, olds: g.olds.map(old) });
+    }
+    const kept = of.map((i, j) => [i, j]).filter((p) => p[0] !== null);
+    const fixed = increasing(kept.map(([i]) => i)).map((k) => kept[k]);
+    let from = [-1, -1];
+    for (const to of [...fixed, [olds.length, news.length]]) {
+      const a = freeOld().filter((i) => i > from[0] && i < to[0]);
+      const b = freeNew().filter((j) => j > from[1] && j < to[1]);
+      from = to;
+      if (!a.length || !b.length) continue;
+      if (a.length * b.length > MAX_CELLS) {
+        if (a.some(isEdited)) {
+          unsure.push({ child: b[0], olds: a.filter(isEdited).map(old) });
+          continue;
+        }
+        a.forEach((i, k) => {
+          const j = b[k];
+          if (j !== void 0 && score(O(i), N(j)) !== null) pair(j, i);
+        });
+        continue;
+      }
+      const best = align(a.length, b.length, (x, y) => score(O(a[x]), N(b[y])), CLOSE);
+      const got = new Map(best.pairs.map(([x, y]) => [x, y])), by = new Map(best.pairs.map(([x, y]) => [y, x]));
+      const like = (x, y) => {
+        const i = a[x], j = b[y];
+        return O(i).kind === N(j).kind && score(O(i), N(j)) !== null ? O(i).count || N(j).count ? shared(O(i), N(j)) : alike(O(i), N(j)) : 0;
+      };
+      const crossed = /* @__PURE__ */ new Set();
+      a.forEach((i, x) => {
+        if (!isEdited(i)) return;
+        const mineAt = got.get(x), mine = mineAt === void 0 ? 0 : like(x, mineAt);
+        b.forEach((j, y) => {
+          if (y === mineAt || crossed.has(x)) return;
+          const s = like(x, y), other = by.get(y);
+          if (s > mine + 0.01 && (mineAt !== void 0 || s > 0.5) && (other === void 0 || s > like(other, y) + 0.01)) {
+            crossed.add(x);
+            unsure.push({ child: j, olds: [old(i)].concat(other === void 0 ? [] : [old(a[other])]) });
+          }
+        });
+      });
+      for (const [x, y] of best.pairs) {
+        const i = a[x], j = b[y];
+        pair(j, i);
+        if (crossed.has(x)) continue;
+        const rivals = best.rivals(y).map((r) => a[r]);
+        const words2 = O(i).count || N(j).count ? shared(O(i), N(j)) : alike(O(i), N(j));
+        if (doubtful.has(i)) unsure.push({ child: j, olds: groups.get(O(i).whole).olds.map(old) });
+        else if (rivals.length > 1 && rivals.some(isEdited)) unsure.push({ child: j, olds: rivals.map(old) });
+        else if (words2 === 0 && isEdited(i)) {
+          if (a.length === 1 && b.length === 1) byPlace.push(j);
+          else unsure.push({ child: j, olds: [old(i)] });
+        }
+      }
+    }
+    const o = freeOld(), n = freeNew();
+    if (o.length * n.length <= MAX_CELLS) for (const j of n) {
+      const likely = o.filter((i2) => !used.has(i2) && O(i2).kind === N(j).kind && O(i2).count > 0 && score(O(i2), N(j)) !== null && shared(O(i2), N(j)) >= 0.5).sort((x, y) => shared(O(y), N(j)) - shared(O(x), N(j)) || x - y);
+      const i = likely[0], next = likely[1];
+      if (i === void 0) continue;
+      if (next !== void 0 && 4 * (shared(O(i), N(j)) - shared(O(next), N(j))) <= CLOSE && likely.some(isEdited) || doubtful.has(i)) {
+        unsure.push({ child: j, olds: likely.map(old) });
+        continue;
+      }
+      pair(j, i);
+    }
+    return done();
+  }
+
   // ../bridge/src/tree-diff.ts
   var EXTRA_FIELDS = ["x", "y", "absolute", "grow", "alignSelf", "clip", "sizeLimits", "strokesInLayout"];
   function valueProps(p) {
@@ -8869,7 +9142,8 @@
       if (changed.indexOf("name") >= 0 && b.name === void 0) return "its name was dropped";
     }
     if (kind === "TEXT") {
-      for (const f of ["font", "runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
+      if (changed.indexOf("font") >= 0 && (Array.isArray(a.runs) || Array.isArray(b.runs))) return "the font of a text with runs changed";
+      for (const f of ["runs", "href", "list", "indent", "truncate", "maxLines", "widthMode", "heightMode"]) if (changed.indexOf(f) >= 0) return "`" + f + "` changed";
       if (styleOf(a, "text") !== void 0 && styleOf(b, "text") === void 0) return "its text style was dropped";
       const paintOrTextStyles = (s) => without(s.styles, ["effect"]);
       const stylesChanged = changed.indexOf("styles") >= 0 && !same(paintOrTextStyles(a), paintOrTextStyles(b));
@@ -8954,7 +9228,8 @@
       touch(axis);
     }
     const bFill = styleOf(b, "fill");
-    if (kind !== "INSTANCE" && (has3("fills") || !same(at3.fills, bt.fills) || bFill !== styleOf(a, "fill"))) {
+    const fontColor = (s) => kind === "TEXT" && !s.fills && !(s.tokens && s.tokens.fills !== void 0) && s.font ? s.font.color : void 0;
+    if (kind !== "INSTANCE" && (has3("fills") || !same(at3.fills, bt.fills) || bFill !== styleOf(a, "fill") || fontColor(a) !== fontColor(b))) {
       if (b.fills) set.fills = b.fills;
       else if (bt.fills !== void 0) tokens.fills = bt.fills;
       else set.fills = kind === "TEXT" ? [{ type: "solid", color: b.font && b.font.color !== void 0 ? b.font.color : "#000000" }] : [];
@@ -9012,6 +9287,11 @@
     }
     return { set, extras, fields: fields2 };
   }
+  function fontChange(a, b) {
+    const own4 = (s) => without(s.font, styleOf(b, "text") !== void 0 ? ["color", "weightValue", "fontStyle", "size", "family", "weight", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"] : ["color", "weightValue", "fontStyle"]) || {};
+    const from = own4(a), to = own4(b);
+    return same(from, to) ? null : { from, to };
+  }
   function layoutOf(b) {
     const l = b.layout;
     if (!l || l.display !== "flex") return { mode: "absolute" };
@@ -9033,63 +9313,39 @@
     }
     return out;
   }
-  function match(olds, news, variants) {
+  function matchVariants(olds, news) {
     const out = news.map(() => null);
     const used = /* @__PURE__ */ new Set();
     news.forEach((n, i) => {
       if (n.handle === void 0) return;
-      const j = olds.findIndex((o, k) => !used.has(k) && o.spec.handle === n.handle);
+      const j = olds.findIndex((o, k2) => !used.has(k2) && o.spec.handle === n.handle);
       if (j >= 0) {
         out[i] = olds[j] || null;
         used.add(j);
       }
     });
-    if (variants) {
-      news.forEach((n, i) => {
-        if (out[i] || n.name === void 0) return;
-        const j = olds.findIndex((o, k2) => !used.has(k2) && o.spec.name === n.name);
-        if (j >= 0) {
-          out[i] = olds[j] || null;
-          used.add(j);
-        }
-      });
-      let k = 0;
-      for (let i = 0; i < news.length; i++) {
-        if (out[i]) continue;
-        while (k < olds.length && used.has(k)) k++;
-        const o = olds[k];
-        if (!o) break;
-        out[i] = o;
-        used.add(k);
-        k++;
-      }
-      return out;
-    }
-    const count2 = (list, name, of) => list.filter((x) => of(x) === name).length;
     news.forEach((n, i) => {
       if (out[i] || n.name === void 0) return;
-      if (count2(news, n.name, (x) => x.name) !== 1 || count2(olds, n.name, (o) => o.spec.name) !== 1) return;
-      const j = olds.findIndex((o, k) => !used.has(k) && o.spec.name === n.name && o.spec.handle === void 0);
+      const j = olds.findIndex((o, k2) => !used.has(k2) && o.spec.name === n.name);
       if (j >= 0) {
         out[i] = olds[j] || null;
         used.add(j);
       }
     });
-    let next = 0;
-    news.forEach((n, i) => {
-      if (out[i]) return;
-      while (next < olds.length && (used.has(next) || olds[next] && olds[next].spec.handle !== void 0)) next++;
-      const o = olds[next];
-      if (!o) return;
-      if (n.name !== void 0 && o.spec.name !== void 0 && n.name !== o.spec.name) return;
+    let k = 0;
+    for (let i = 0; i < news.length; i++) {
+      if (out[i]) continue;
+      while (k < olds.length && used.has(k)) k++;
+      const o = olds[k];
+      if (!o) break;
       out[i] = o;
-      used.add(next);
-      next++;
-    });
+      used.add(k);
+      k++;
+    }
     return out;
   }
   function planUpdate(old, spec) {
-    const plan = { updates: [], builds: [], removals: [], orders: [], stamps: [], handles: [], kept: [] };
+    const plan = { updates: [], builds: [], removals: [], orders: [], stamps: [], handles: [], kept: [], unsure: [], byPlace: [] };
     visit(old, spec, "tree", plan, null);
     return plan;
   }
@@ -9109,13 +9365,23 @@
     }
     if (changed.length) {
       const t = translate(kind, old.spec, spec, changed);
-      if (t.fields.length) plan.updates.push({ ref: old.ref, spec, fields: t.fields, set: Object.keys(t.set).length ? t.set : null, extras: t.extras, path });
+      const font = kind === "TEXT" && changed.indexOf("font") >= 0 ? fontChange(old.spec, spec) : null;
+      if (font) t.fields.push("font");
+      if (t.fields.length) plan.updates.push({ ref: old.ref, spec, fields: t.fields, set: Object.keys(t.set).length ? t.set : null, extras: t.extras, ...font ? { font } : {}, path });
     }
     if (!same(old.spec, ownSpec(spec))) plan.stamps.push({ ref: old.ref, spec: ownSpec(spec) });
     if (spec.handle !== void 0 && spec.handle !== old.spec.handle) plan.handles.push({ handle: spec.handle, ref: old.ref });
     if (kind !== "FRAME") return;
     const news = spec.children || [];
-    const pairs = match(old.children, news, path === "tree" && spec.type === "COMPONENT_SET");
+    const found = path === "tree" && spec.type === "COMPONENT_SET" ? null : matchChildren(old.children, news, (s) => compared(s, nodeKind(s) || "FRAME"), canonical2);
+    const pairs = found ? found.pairs : matchVariants(old.children, news);
+    if (found) {
+      for (const u of found.unsure) plan.unsure.push({ path: path + ".children[" + u.child + "]", refs: u.olds.map((o) => o.ref) });
+      for (const j of found.byPlace) {
+        const o = pairs[j];
+        if (o) plan.byPlace.push({ path: path + ".children[" + j + "]", ref: o.ref });
+      }
+    }
     const order = [];
     let built = false;
     news.forEach((n, i) => {
@@ -9128,7 +9394,7 @@
         return;
       }
       order.push({ build: plan.builds.length });
-      plan.builds.push({ parent: old.ref, spec: n, replaces: o ? o.ref : null, path: at3 });
+      plan.builds.push({ parent: old.ref, spec: n, replaces: o ? o.ref : null, ...o && why !== null ? { was: o.spec, why } : {}, path: at3 });
       built = true;
     });
     const kept = new Set(pairs.filter((p) => p !== null).map((p) => p.ref));
@@ -9144,6 +9410,308 @@
     const b = compared(n, kind);
     const changed = Object.keys(a).concat(Object.keys(b).filter((k) => !(k in a))).filter((k) => !same(a[k], b[k]));
     return rebuildReason(kind, o.spec, n, changed);
+  }
+
+  // src/kept.ts
+  var isObj10 = (v) => typeof v === "object" && v !== null;
+  var getF = (n, k) => Reflect.get(n, k);
+  function canonical3(v) {
+    if (v === void 0) return "undefined";
+    if (typeof v === "symbol") return "mixed";
+    if (v === null || typeof v !== "object") return JSON.stringify(v);
+    if (Array.isArray(v)) return "[" + v.map(canonical3).join(",") + "]";
+    return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canonical3(getF(v, k))).join(",") + "}";
+  }
+  var same2 = (a, b) => a === b || canonical3(a) === canonical3(b);
+  function meaning(v) {
+    if (Array.isArray(v)) return v.map(meaning);
+    if (!isObj10(v)) return v;
+    const bound = getF(v, "boundVariables");
+    const out = {};
+    for (const k of Object.keys(v)) if (!isObj10(bound) || !isObj10(getF(bound, k))) out[k] = meaning(getF(v, k));
+    return out;
+  }
+  function fontUnder(font, family, style) {
+    if (!isObj10(font)) return font;
+    const out = {};
+    for (const k of Object.keys(font)) if (!(k === "family" && family) && !(k !== "family" && style)) out[k] = getF(font, k);
+    return out;
+  }
+  var unsaid = (key) => "?" + key;
+  function watch(on) {
+    const parts = /* @__PURE__ */ new Map();
+    const seen = (h, v) => canonical3(h.part.view ? h.part.view(v) : meaning(v));
+    const get = (key) => {
+      const h = parts.get(key);
+      if (!h) throw new Error("'" + key + "' is not watched");
+      return h;
+    };
+    const keep2 = (h, say2) => {
+      if (h.kept) return;
+      h.kept = true;
+      h.said = say2;
+    };
+    return {
+      on,
+      add(p) {
+        if (!parts.has(p.key)) parts.set(p.key, { part: p, was: p.read(), kept: false, said: false, back: false });
+      },
+      has: (key) => parts.has(key),
+      was: (key) => get(key).was,
+      settle(only) {
+        for (const h of parts.values()) {
+          const v = seen(h, h.part.read());
+          if (!only || only.indexOf(h.part.key) >= 0) {
+            if (!h.theirs) h.after = { v };
+          } else if (h.after && v !== h.after.v) h.theirs = true;
+        }
+      },
+      decide(pass, ties = []) {
+        const before = pass.kept.get(on);
+        const left = pass.left.get(on);
+        for (const h of parts.values()) {
+          const now = h.part.read();
+          h.now = now;
+          h.kept = false;
+          h.said = false;
+          h.back = false;
+          if (before && before.has(h.part.key)) {
+            keep2(h, before.has(unsaid(h.part.key)) && seen(h, now) !== seen(h, h.was) && h.part.label !== void 0);
+            if (h.said) before.delete(unsaid(h.part.key));
+            continue;
+          }
+          if (!h.after) continue;
+          const v = seen(h, now);
+          if (v !== h.after.v && !(left && left.get(h.part.key) === v)) {
+            keep2(h, v !== seen(h, h.was) && h.part.label !== void 0);
+            h.back = v === seen(h, h.was);
+          }
+        }
+        for (const [a, b] of ties) {
+          const x = parts.get(a), y = parts.get(b);
+          if (x && y && x.kept && !x.back) keep2(y, false);
+        }
+        for (const h of parts.values()) {
+          if (!h.kept) continue;
+          let set = pass.kept.get(on);
+          if (!set) {
+            set = /* @__PURE__ */ new Set();
+            pass.kept.set(on, set);
+          }
+          set.add(h.part.key);
+          if (h.back) set.add(unsaid(h.part.key));
+        }
+      },
+      to(key) {
+        const h = get(key);
+        return h.kept ? h.now : h.was;
+      },
+      kept: (key) => get(key).kept,
+      finish(pass) {
+        const out = [];
+        const labels = /* @__PURE__ */ new Set();
+        let left = pass.left.get(on);
+        if (!left) {
+          left = /* @__PURE__ */ new Map();
+          pass.left.set(on, left);
+        }
+        for (const h of parts.values()) {
+          const v = seen(h, h.part.read());
+          left.set(h.part.key, v);
+          const label9 = h.part.label;
+          if (!h.said || label9 === void 0 || labels.has(label9)) continue;
+          labels.add(label9);
+          const value = h.part.show ? h.part.show(h.now) : "";
+          out.push(label9 + (value ? " " + value : "") + (v === seen(h, h.now) ? "" : " (not quite as it was: it depended on what was put back)"));
+        }
+        return out;
+      }
+    };
+  }
+  var listed = (parts) => {
+    const own4 = parts.map((p) => "its " + p);
+    return own4.length > 1 ? own4.slice(0, -1).join(", ") + " and " + own4[own4.length - 1] : own4.join("");
+  };
+  var keptSentence = (who, parts) => who + " keeps " + listed(parts) + ", changed since";
+  var joined = (sentences) => sentences.length ? sentences.join("; ") : void 0;
+  var quoted = (s) => {
+    const t = String(s);
+    return "\u201C" + (t.length > 40 ? t.slice(0, 39) + "\u2026" : t) + "\u201D";
+  };
+  var SIZING_OF = { width: "layoutSizingHorizontal", height: "layoutSizingVertical" };
+  function readAxis(n, k) {
+    const sizing2 = getF(n, SIZING_OF[k]);
+    const auto = n.type === "TEXT" ? n.textAutoResize : "NONE";
+    const follows = sizing2 === "FILL" || sizing2 === "HUG" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height";
+    return { size: n[k], sizing: sizing2, bound: boundId(n, k), follows };
+  }
+  var fine = (n) => Math.round(n * 1e3) / 1e3;
+  var axisView = (v) => {
+    const a = v;
+    return a.follows ? { follows: a.sizing === "FILL" ? "FILL" : "HUG" } : a.bound !== null ? { bound: a.bound } : { size: fine(a.size) };
+  };
+  var axisShown = (v) => {
+    const a = v;
+    return a.sizing === "FILL" ? "(fill)" : String(Math.round(a.size * 100) / 100);
+  };
+  function addSize(w, n) {
+    for (const k of ["width", "height"]) w.add({ key: k, label: k, read: () => readAxis(n, k), view: axisView, show: axisShown });
+  }
+  function sizeTo(w, n) {
+    const of = (k) => {
+      const to = w.to(k);
+      const now = readAxis(n, k);
+      return to.follows && now.follows && to.sizing === now.sizing ? n[k] : to.size;
+    };
+    return { width: of("width"), height: of("height") };
+  }
+  var sizingTo = (w, k) => w.to(k).sizing;
+  var sizingField = (k) => SIZING_OF[k];
+  function inFlow(n) {
+    const p = n.parent;
+    return !!p && "layoutMode" in p && p.layoutMode !== "NONE" && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE");
+  }
+  function addPlace(w, n) {
+    const flows = () => inFlow(n);
+    for (const k of ["x", "y"]) w.add({
+      key: k,
+      label: "position",
+      read: () => ({ v: n[k], flows: flows() }),
+      view: (v) => {
+        const c = v;
+        return c.flows ? "flow" : fine(c.v);
+      }
+    });
+  }
+  var coordTo = (w, k) => w.to(k).v;
+  function boundId(n, k) {
+    const bv = "boundVariables" in n ? getF(n, "boundVariables") : void 0;
+    const a = isObj10(bv) ? getF(bv, k) : void 0;
+    const id = isObj10(a) ? getF(a, "id") : void 0;
+    return typeof id === "string" ? id : null;
+  }
+  function addField(w, n, k, label9) {
+    w.add({ key: k, label: label9, read: () => ({ v: getF(n, k), bound: boundId(n, k) }), view: (v) => {
+      const f = v;
+      return f.bound !== null ? { bound: f.bound } : { v: meaning(f.v) };
+    } });
+  }
+  var fieldTo = (w, k) => w.to(k).v;
+  function addStyled(w, n, k, link, label9) {
+    w.add({
+      key: k,
+      label: label9,
+      read: () => ({ v: getF(n, k), style: link in n ? getF(n, link) : void 0 }),
+      view: (v) => {
+        const s = v;
+        return typeof s.style === "string" && s.style ? { style: s.style } : { v: meaning(s.v) };
+      }
+    });
+  }
+  var styledTo = (w, k) => w.to(k);
+
+  // src/hand-edits.ts
+  var near = (a, b) => Math.abs(a - b) <= 0.6 / 255;
+  function wordsEdited(n, s) {
+    return !(s.propRefs && s.propRefs.characters !== void 0) && n.characters !== textOf(s);
+  }
+  function isSolid(p, hex2, opacity) {
+    const c = parseHexColor(hex2);
+    if (!p || !c || p.type !== "SOLID" || p.visible === false) return false;
+    const alpha = (c.a === void 0 ? 1 : c.a) * (opacity === void 0 ? 1 : opacity);
+    return near(p.color.r, c.r) && near(p.color.g, c.g) && near(p.color.b, c.b) && near(p.opacity === void 0 ? 1 : p.opacity, alpha);
+  }
+  function madeBy(now, style, c) {
+    const p = now[0];
+    if (style !== "" || now.length !== 1 || !p || p.type !== "SOLID") return false;
+    const isBound = !!p.boundVariables && !!p.boundVariables.color;
+    return c.token ? isBound : !isBound && isSolid(p, c.color === void 0 ? "#000000" : c.color, void 0);
+  }
+  function paintsEdited(now, style, s, text) {
+    if (s.styles && s.styles.fill !== void 0) return style === "";
+    if (style !== "") return true;
+    const bound = s.tokens && s.tokens.fills;
+    const names = bound === void 0 ? [] : typeof bound === "string" ? [bound] : bound;
+    const want = s.fills ? s.fills : names.length ? names.map((v) => ({ type: "solid", tokens: { color: v } })) : text ? [{ type: "solid", color: s.font && s.font.color !== void 0 ? s.font.color : "#000000" }] : [];
+    if (now.length !== want.length) return true;
+    return want.some((f, i) => {
+      const p = now[i];
+      if (f.type === "image") return !p || p.type !== "IMAGE";
+      const isBound = !!p && p.type === "SOLID" && !!p.boundVariables && !!p.boundVariables.color;
+      if (f.tokens && f.tokens.color !== void 0) return !isBound;
+      return isBound || !isSolid(p, f.color === void 0 ? "#000000" : f.color, f.opacity);
+    });
+  }
+  function runColourEdited(n, s) {
+    if (n.characters !== textOf(s) || !n.characters.length) return false;
+    const now = n.getStyledTextSegments(["fills", "fillStyleId"]);
+    return placeRuns(s.runs || []).some(({ run: run2, start, end: end2 }) => {
+      const token = !!(run2.tokens && run2.tokens.fills !== void 0), color = run2.font && run2.font.color;
+      const want = token ? { token } : color !== void 0 ? { color } : null;
+      return now.some((r) => {
+        const style = typeof r.fillStyleId === "string" ? r.fillStyleId : "";
+        return r.start < end2 && r.end > start && (want ? !madeBy(r.fills, style, want) : paintsEdited(r.fills, style, s, true));
+      });
+    });
+  }
+  function colourEdited(n, s) {
+    if (n.type === "TEXT" && Array.isArray(s.runs)) return runColourEdited(n, s);
+    if (!("fills" in n) || n.type !== "TEXT" && n.type !== "FRAME" || s.svg !== void 0 || s.svgFile !== void 0 || s.clone !== void 0) return false;
+    const style = "fillStyleId" in n ? n.fillStyleId : "";
+    if (n.fills === figma.mixed || style === figma.mixed) return true;
+    return paintsEdited(n.fills, typeof style === "string" ? style : "", s, n.type === "TEXT");
+  }
+  function fontEdited(n, s) {
+    if (Array.isArray(s.runs) || s.styles && s.styles.text !== void 0) return false;
+    const f = fontOf(s.font);
+    return n.fontName === figma.mixed || n.fontSize === figma.mixed || n.fontName.family !== f.family || n.fontName.style !== f.weight || s.font !== void 0 && s.font.size !== void 0 && Math.abs(n.fontSize - s.font.size) > 1e-3;
+  }
+  function handEdited(n, s) {
+    if (n.type === "TEXT" && wordsEdited(n, s)) return true;
+    if (colourEdited(n, s) || n.type === "TEXT" && fontEdited(n, s)) return true;
+    if (s.name !== void 0 && n.name !== s.name) return true;
+    if (!(s.propRefs && s.propRefs.visible !== void 0) && n.visible === (s.hidden === true)) return true;
+    if ("opacity" in n && boundId(n, "opacity") === null && !(s.tokens && s.tokens.opacity !== void 0) && Math.abs(n.opacity - (s.opacity !== void 0 ? s.opacity : 1)) > 1e-3) return true;
+    return false;
+  }
+  var WORDS = "put the words it has now in the spec";
+  var fillOf = (s) => JSON.stringify([Array.isArray(s.runs) ? s.runs.map((r) => [r.text, r.font && r.font.color || null, r.tokens && r.tokens.fills || null]) : null, s.fills || null, s.tokens && s.tokens.fills || null, s.styles && s.styles.fill || null, s.fills || !s.font ? null : s.font.color || null]);
+  function carriedFrom(n, was, next) {
+    const out = {};
+    if (wordsEdited(n, was) && textOf(was) === textOf(next) && n.characters !== textOf(next)) {
+      if (Array.isArray(next.runs)) return { problem: "its words were changed by hand to \u201C" + n.characters + "\u201D, and the spec's `runs` say the old ones", way: WORDS };
+      if (!n.characters.length) return { problem: "its words were deleted by hand, and the spec still has them", way: "leave the text out of the spec, or give it other words" };
+      out.words = n.characters;
+    }
+    if (fillOf(was) === fillOf(next) && colourEdited(n, was)) {
+      if (n.fills === figma.mixed && (out.words !== void 0 ? out.words : textOf(next)) !== n.characters) return { problem: "part of it was coloured by hand, and the spec's new words leave that colour no place", way: "give the text `fills` (or `runs` with colours) that say what it should be" };
+      out.colour = true;
+    }
+    if (!Array.isArray(next.runs) && JSON.stringify(was.font || null) === JSON.stringify(next.font || null) && fontEdited(n, was)) out.font = true;
+    if (was.name !== void 0 && was.name === next.name && n.name !== was.name) out.name = n.name;
+    return Object.keys(out).length ? out : null;
+  }
+  async function carryOver(from, to, c, still) {
+    if (c.name !== void 0) to.name = c.name;
+    if (c.words !== void 0) to.characters = c.words;
+    if (!c.colour) return;
+    if (from.fills !== figma.mixed) {
+      setFills(to, from.fills.slice());
+      const style = from.fillStyleId;
+      if (typeof style === "string" && style) {
+        await to.setFillStyleIdAsync(style);
+        still();
+      }
+      return;
+    }
+    if (from.characters !== to.characters) return;
+    for (const r of from.getStyledTextSegments(["fills", "fillStyleId"])) {
+      to.setRangeFills(r.start, r.end, r.fills.slice());
+      if (r.fillStyleId) {
+        await to.setRangeFillStyleIdAsync(r.start, r.end, r.fillStyleId);
+        still();
+      }
+    }
   }
 
   // src/keyed-store.ts
@@ -9171,7 +9739,7 @@
   function writeIndex(key, id) {
     figma.root.setPluginData(indexEntry(key), id);
   }
-  var isObj10 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj11 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var holds = (n) => n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET";
   function readOld(n, key) {
     let spec;
@@ -9180,7 +9748,7 @@
     } catch {
       return null;
     }
-    if (!isObj10(spec)) return null;
+    if (!isObj11(spec)) return null;
     const children = [];
     if (holds(n)) {
       for (const c of n.children) {
@@ -9189,7 +9757,7 @@
         if (o) children.push(o);
       }
     }
-    return { ref: n, spec, children };
+    return { ref: n, spec, children, ...handEdited(n, spec) ? { edited: true } : {} };
   }
 
   // src/node-lookup.ts
@@ -9648,8 +10216,8 @@
       const hits = keys.indexOf(name) >= 0 ? [name] : keys.filter((k) => bare2(k) === name);
       const key = hits[0];
       if (key === void 0) {
-        const near4 = nearestNames(name, keys.map(bare2));
-        errors.push("component '" + component + "' has no property '" + name + "'" + (near4.length ? "; closest: " + quoteList(near4) : keys.length ? "" : " (it has none)"));
+        const near6 = nearestNames(name, keys.map(bare2));
+        errors.push("component '" + component + "' has no property '" + name + "'" + (near6.length ? "; closest: " + quoteList(near6) : keys.length ? "" : " (it has none)"));
         continue;
       }
       if (hits.length > 1) {
@@ -9661,8 +10229,8 @@
       if (def.type === "VARIANT") {
         const options = def.variantOptions || [];
         if (typeof value !== "string" || options.indexOf(value) < 0) {
-          const near4 = typeof value === "string" ? nearestNames(value, options) : options.slice(0, 3);
-          errors.push("property '" + name + "' of '" + component + "' has no value " + JSON.stringify(value) + (near4.length ? "; closest: " + quoteList(near4) : ""));
+          const near6 = typeof value === "string" ? nearestNames(value, options) : options.slice(0, 3);
+          errors.push("property '" + name + "' of '" + component + "' has no value " + JSON.stringify(value) + (near6.length ? "; closest: " + quoteList(near6) : ""));
           continue;
         }
       } else if (def.type === "BOOLEAN") {
@@ -9794,8 +10362,8 @@
         if (isKey(ref2)) {
           const inUse = await remoteVariableByKey(ref2);
           if (inUse) return { ok: inUse };
-          const listed = (await libraryVariables()).filter((v) => v.key === ref2)[0];
-          if (listed) libraryTypes.set(ref2, listed.resolvedType);
+          const listed2 = (await libraryVariables()).filter((v) => v.key === ref2)[0];
+          if (listed2) libraryTypes.set(ref2, listed2.resolvedType);
           return { later: () => figma.variables.importVariableByKeyAsync(ref2) };
         }
         const m = matchByName(ref2, locals, (v) => v.name);
@@ -9810,8 +10378,8 @@
           return { later: () => figma.variables.importVariableByKeyAsync(one.key) };
         }
         if (lib.length > 1) return { error: "variable '" + ref2 + "' matches " + lib.length + " library variables \u2014 pass one's key: " + lib.slice(0, 3).map((v) => "'" + v.name + "' in '" + v.libraryName + "' (" + v.key + ")").join(", ") };
-        const near4 = nearestNames(ref2, [...locals.map((v) => v.name), ...(await libraryVariables()).map((v) => v.name)]);
-        return none("variable", ref2, near4, "in this file or an enabled library");
+        const near6 = nearestNames(ref2, [...locals.map((v) => v.name), ...(await libraryVariables()).map((v) => v.name)]);
+        return none("variable", ref2, near6, "in this file or an enabled library");
       },
       async style(ref2, type) {
         const what = type === "TEXT" ? "text style" : type === "PAINT" ? "paint style" : "effect style";
@@ -10035,7 +10603,7 @@
     }
     return out;
   }
-  var newRestorePass = () => ({ kept: /* @__PURE__ */ new Map() });
+  var newRestorePass = () => ({ kept: /* @__PURE__ */ new Map(), left: /* @__PURE__ */ new Map(), texts: /* @__PURE__ */ new Map() });
   var RestoreStopped = class extends Error {
   };
   async function restoreChanges(changes, allowed2) {
@@ -10099,7 +10667,8 @@
       }
     }
     const notBack = left.filter((c) => restored.indexOf(c) < 0 && asBefore(c));
-    const gone = left.filter((c) => wentWithNode(c) || notBack.indexOf(c) >= 0 && leftBehind(c) !== null);
+    const own4 = (c) => restored.indexOf(c) >= 0 && c.on !== void 0 && ours.has(c.on.id);
+    const gone = left.filter((c) => wentWithNode(c) && !own4(c) || notBack.indexOf(c) >= 0 && leftBehind(c) !== null);
     const back = notBack.filter((c) => gone.indexOf(c) < 0);
     restored.push(...back);
     const settled = /* @__PURE__ */ new Set([...gone, ...back]);
@@ -10108,7 +10677,7 @@
     const kept = stop ? stop.rest.filter((c) => !settled.has(c)) : [];
     if (stop && kept.length) failed.push("'Allow edits' was turned off while the batch was being put back, so " + countChanges(kept).replace(/ earlier /g, " ") + " stay applied" + stop.tail);
     const done = /* @__PURE__ */ new Set([...restored, ...gone]);
-    return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)) };
+    return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)), whole: !stop && !failures.some(([c]) => !settled.has(c)) };
   }
   function countChanges(changes) {
     const counts = /* @__PURE__ */ new Map();
@@ -10144,20 +10713,342 @@
     return to;
   }
 
+  // src/card-guard.ts
+  var ShownChanged = class extends Error {
+    constructor(message, fields2 = [], op) {
+      super(message);
+      this.fields = fields2;
+      this.op = op;
+    }
+  };
+  var UNREADABLE = "?";
+  function nameOf(e, field2, now) {
+    if (e.card.has(field2) || !e.ids) return e.key + "\n" + field2;
+    let id = field2.replace(/^(order|props|definitions) /, "");
+    for (let n = 0; n < 100 && !e.card.has(id); n++) {
+      const parent = /^\["([^"]*)"/.exec(now[id] || "");
+      if (!parent || parent[1] === void 0) return e.key + "\n+";
+      id = parent[1];
+    }
+    return e.key + "\n+ " + id;
+  }
+  var held = null;
+  var loose = /* @__PURE__ */ new Set();
+  var current3 = -1;
+  var near2 = null;
+  var on0 = /* @__PURE__ */ new Map();
+  function guardWith(entries, unchecked = /* @__PURE__ */ new Set()) {
+    loose = unchecked;
+    held = entries ? [...entries].map((e) => ({ ...e, card: new Set(Object.keys(e.value)) })) : null;
+    current3 = -1;
+    near2 = null;
+    on0 = /* @__PURE__ */ new Map();
+    for (const e of held || []) if (e.on) {
+      const l = on0.get(idOf(e.on));
+      if (l) l.push(e);
+      else on0.set(idOf(e.on), [e]);
+    }
+  }
+  var guarded = () => held !== null;
+  var idOf = (o) => String(Reflect.get(o, "id"));
+  function chain(o) {
+    const out = [];
+    let n = o;
+    while (typeof n === "object" && n !== null && Reflect.get(n, "removed") !== true) {
+      out.push(idOf(n));
+      n = Reflect.get(n, "parent");
+    }
+    return out;
+  }
+  var isNode = (o) => "parent" in o;
+  function isSource(o) {
+    let n = o;
+    if (!isNode(o)) return true;
+    while (typeof n === "object" && n !== null && Reflect.get(n, "removed") !== true) {
+      const t = Reflect.get(n, "type");
+      if (t === "COMPONENT" || t === "COMPONENT_SET") return true;
+      n = Reflect.get(n, "parent");
+    }
+    return false;
+  }
+  var open = (e) => e.op >= current3 || !!e.ids;
+  function around(on) {
+    if (!held) return [];
+    return isSource(on) ? held.filter(open) : beside(on);
+  }
+  function beside(on) {
+    if (!held) return [];
+    if (!isNode(on)) return held.filter((e) => open(e) && e.on === on);
+    if (!near2) {
+      near2 = /* @__PURE__ */ new Map();
+      const put2 = (id, e) => {
+        let s = near2.get(id);
+        if (!s) {
+          s = /* @__PURE__ */ new Set();
+          near2.set(id, s);
+        }
+        s.add(e);
+      };
+      for (const e of held) {
+        if (!e.on || e.gone()) continue;
+        for (const id of !isNode(e.on) ? [idOf(e.on)] : chain(e.on)) put2(id, e);
+        if (e.ids) for (const id of e.ids()) put2(id, e);
+      }
+    }
+    const out = new Set(near2.get(idOf(on)) || []);
+    for (const id of chain(on).slice(1)) for (const e of on0.get(id) || []) out.add(e);
+    return [...out].filter(open);
+  }
+  function differs(e, moved = []) {
+    if (e.gone()) return [];
+    const now = e.now();
+    if (now[UNREADABLE] !== void 0) return e.card.has(UNREADABLE) ? [] : [UNREADABLE];
+    const all = Object.keys(now).concat(Object.keys(e.value).filter((k) => now[k] === void 0));
+    return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === void 0 && moved.indexOf("+") >= 0) && !(loose.size && loose.has(nameOf(e, k, now))));
+  }
+  function checkAll(list, moved = [], near0 = /* @__PURE__ */ new Set()) {
+    const may = (e) => near0.has(e) ? moved : [];
+    const bad = list.filter((e) => differs(e, may(e)).length)[0];
+    if (!bad) return;
+    const fields2 = [];
+    for (const e of (held || []).filter(open)) {
+      const now = e.gone() ? {} : e.now();
+      for (const k of differs(e, may(e))) fields2.push(nameOf(e, k, now));
+    }
+    throw new ShownChanged(bad.who + " changed while the write was being applied", fields2);
+  }
+  var expectNow = (e) => {
+    if (e.gone()) return;
+    const now = e.now();
+    if (now[UNREADABLE] === void 0) e.value = now;
+  };
+  function startOp(op, checked = false) {
+    current3 = op;
+    if (!checked) checkAll((held || []).filter((e) => e.op === op && !e.ids));
+  }
+  function stillAsShown(on) {
+    checkAll(around(on));
+  }
+  function asLeft(on) {
+    for (const e of around(on)) expectNow(e);
+  }
+  function backFrom(on, moved = []) {
+    const fields2 = moved.length ? moved.concat(idOf(on)) : moved;
+    const all = around(on);
+    checkAll(all, fields2, new Set(beside(on)));
+    for (const e of all) expectNow(e);
+  }
+  function stillGoing(op) {
+    checkAll((held || []).filter((e) => e.op === op && !!e.ids));
+  }
+  function swapped(then, now) {
+    return then && now ? Object.keys(then).filter((k) => now[k] !== void 0 && now[k] !== then[k]) : [];
+  }
+  async function stillMains() {
+    const going = (held || []).filter((e2) => !!e2.ids && !!e2.readMains && !e2.gone());
+    const now = await Promise.all(going.map((e2) => e2.readMains ? e2.readMains() : Promise.resolve({})));
+    const fields2 = [];
+    let first2 = null;
+    going.forEach((e2, i) => {
+      const own4 = swapped(e2.mains, now[i]).map((k) => e2.key + "\n" + k).filter((k) => !loose.has(k));
+      if (own4.length && !first2) first2 = e2;
+      fields2.push(...own4);
+    });
+    const e = first2;
+    if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields2, e.op);
+  }
+  function joined2(into, made2) {
+    if (!held) return;
+    const id = idOf(made2);
+    const others = (order) => JSON.stringify(JSON.parse(order || "[]").filter((x) => x !== id));
+    for (const e of on0.get(idOf(into)) || []) {
+      if (e.value.order === void 0 || e.gone()) continue;
+      const order = e.now().order;
+      if (order !== void 0 && others(order) === others(e.value.order)) e.value = { ...e.value, order };
+    }
+  }
+  function layersMoved() {
+    near2 = null;
+  }
+  function changesOf(op) {
+    return (held || []).filter((e) => e.op === op && !!e.on && !e.ids).map((e) => e.on);
+  }
+  function flowAdded(id) {
+    for (const e of held || []) {
+      if (e.op <= current3 || !e.on || idOf(e.on) !== id || e.value.flow === void 0 || e.gone()) continue;
+      const flow = e.now().flow;
+      if (flow !== void 0) e.value = { ...e.value, flow };
+    }
+  }
+
+  // src/text-merge.ts
+  var FONT = ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "paragraphSpacing", "paragraphIndent", "listSpacing", "textStyleId", "textStyleOverrides", "boundVariables"];
+  var DECORATION2 = ["textDecoration", "textDecorationStyle", "textDecorationOffset", "textDecorationThickness", "textDecorationColor", "textDecorationSkipInk"];
+  var FILL2 = { key: "fills", label: "colour", fields: ["fills", "fillStyleId"] };
+  var LIST = { key: "list", label: "list settings", fields: ["listOptions", "indentation"] };
+  var WRAP = { key: "wrap", label: "text wrapping", fields: ["textWrapStyle"] };
+  var LISTS = { key: "lists", label: "", fields: [...LIST.fields, ...WRAP.fields] };
+  var STYLED = [{ key: "font", label: "font", fields: [...FONT, ...DECORATION2, "hyperlink"] }, FILL2, LIST, WRAP];
+  var PLAIN = [{ key: "font", label: "font", fields: FONT }, { key: "decoration", label: "decoration", fields: DECORATION2 }, { key: "link", label: "link", fields: ["hyperlink"] }, FILL2, LIST, WRAP];
+  var DECIDES = { fontSize: "fontSize", letterSpacing: "letterSpacing", lineHeight: "lineHeight", paragraphSpacing: "paragraphSpacing", paragraphIndent: "paragraphIndent" };
+  var isObj12 = (v) => typeof v === "object" && v !== null;
+  function view(g, r) {
+    const out = {};
+    const styled2 = g.key === "font" && typeof r.textStyleId === "string" && r.textStyleId !== "" && !(Array.isArray(r.textStyleOverrides) && r.textStyleOverrides.length);
+    const bound = (k) => isObj12(r.boundVariables) && !!r.boundVariables[k];
+    const hidden2 = /* @__PURE__ */ new Set();
+    if (isObj12(r.boundVariables)) for (const k of Object.keys(r.boundVariables)) {
+      const f = DECIDES[k];
+      if (f !== void 0 && r.boundVariables[k]) hidden2.add(f);
+    }
+    for (const f of g.fields) {
+      const v = r[f];
+      if (v === void 0 || v === null || hidden2.has(f)) continue;
+      if (styled2 && f !== "textStyleId") continue;
+      if (f === "fills" && typeof r.fillStyleId === "string" && r.fillStyleId !== "") continue;
+      if (f === "textStyleOverrides" && Array.isArray(v) && !v.length) continue;
+      if (f === "boundVariables" && isObj12(v) && !Object.keys(v).length) continue;
+      if ((f === "textStyleId" || f === "fillStyleId") && v === "") continue;
+      out[f] = f === "boundVariables" ? v : f === "fontName" ? fontUnder(v, bound("fontFamily"), bound("fontStyle") || bound("fontWeight")) : meaning(v);
+    }
+    return canonical3(out);
+  }
+  function runsMean(t, what) {
+    const g = what === "fills" ? FILL2 : what === "lists" ? LISTS : STYLED[0];
+    const out = [];
+    for (const r of t.runs) {
+      const v = view(g, r), last3 = out[out.length - 1];
+      if (last3 && last3[1] === v) last3[0] = r.end;
+      else out.push([r.end, v]);
+    }
+    return out.length > 1 ? canonical3([t.chars, out]) : canonical3(out.map((x) => x[1]));
+  }
+  function carry(runs, from, to) {
+    if (from === to) return runs.slice();
+    if (!to.length) return [];
+    if (!from.length) return whole(runs[0], to.length);
+    const most = Math.min(from.length, to.length);
+    let head = 0;
+    while (head < most && from.charCodeAt(head) === to.charCodeAt(head)) head++;
+    let tail = 0;
+    while (tail < most - head && from.charCodeAt(from.length - 1 - tail) === to.charCodeAt(to.length - 1 - tail)) tail++;
+    const cut2 = from.length - tail;
+    const end2 = to.length - tail;
+    const at3 = (b) => {
+      if (b === 0) return 0;
+      if (b < head || b === head && cut2 > head) return b;
+      return b <= cut2 ? end2 : b + (to.length - from.length);
+    };
+    return runs.map((r) => ({ ...r, start: at3(r.start), end: at3(r.end) })).filter((r) => r.end > r.start);
+  }
+  var whole = (r, len) => r && len ? [{ ...r, start: 0, end: len }] : [];
+  var uniform = (g, runs) => runs.every((r) => {
+    const first2 = runs[0];
+    return !!first2 && view(g, r) === view(g, first2);
+  });
+  var covering = (runs, i) => runs.filter((r) => r.start <= i && i < r.end)[0];
+  var cuts = (lists, len) => {
+    const at3 = /* @__PURE__ */ new Set([0, len]);
+    for (const l of lists) for (const r of l) {
+      at3.add(r.start);
+      at3.add(r.end);
+    }
+    return [...at3].filter((x) => x >= 0 && x <= len).sort((a, b) => a - b);
+  };
+  function equal(g, a, b, len) {
+    const at3 = cuts([a, b], len);
+    return at3.every((s, i) => {
+      if (i === at3.length - 1) return true;
+      const x = covering(a, s), y = covering(b, s);
+      return x === void 0 || y === void 0 || view(g, x) === view(g, y);
+    });
+  }
+  function withPart(base2, from, what) {
+    const g = what === "fills" ? FILL2 : STYLED[0];
+    const theirs = carry(from.runs, from.chars, base2.chars);
+    const at3 = cuts([base2.runs, theirs], base2.chars.length);
+    if (at3.length < 2) return base2;
+    const runs = [];
+    for (let i = 0; i + 1 < at3.length; i++) {
+      const start = at3[i], end2 = at3[i + 1];
+      const r = { ...covering(base2.runs, start) || {}, start, end: end2 };
+      const src = covering(theirs, start);
+      if (src) {
+        for (const f of g.fields) if (f in src) r[f] = src[f];
+      }
+      runs.push(r);
+    }
+    return { chars: base2.chars, runs };
+  }
+  function mergeText(was, after, now, silent, left) {
+    const groups = [was, after, now].some((t) => t.runs.some((r) => typeof r.textStyleId === "string" && r.textStyleId !== "")) ? STYLED : PLAIN;
+    const kept = /* @__PURE__ */ new Set();
+    const said2 = [];
+    const base2 = left && left.chars === now.chars ? left : after;
+    const back = /* @__PURE__ */ new Set();
+    const news = (k) => silent.has("?" + k);
+    let chars = silent.has("characters") || now.chars !== base2.chars;
+    if (now.chars === was.chars && !silent.has("characters")) {
+      if (chars) back.add("characters");
+      chars = false;
+    }
+    const len = now.chars.length;
+    const mine = carry(base2.runs, base2.chars, now.chars);
+    for (const g of groups) {
+      if (silent.has(g.key)) {
+        kept.add(g.key);
+        if (news(g.key) && !(now.chars === was.chars && equal(g, was.runs, now.runs, len))) said2.push(g.label);
+        continue;
+      }
+      if (equal(g, mine, now.runs, len)) continue;
+      if (now.chars === was.chars && equal(g, was.runs, now.runs, len)) {
+        back.add(g.key);
+        continue;
+      }
+      kept.add(g.key);
+    }
+    const wrote = was.chars !== after.chars;
+    if (!chars && now.chars !== was.chars) {
+      for (const g of groups) if (kept.has(g.key) && !uniform(g, now.runs)) chars = true;
+    }
+    if (chars) {
+      kept.add("characters");
+      if (!silent.has("characters") || news("characters") && now.chars !== was.chars) said2.unshift("text " + quoted(now.chars));
+    }
+    for (const g of groups) if (kept.has(g.key) && !silent.has(g.key)) said2.push(g.label);
+    if (!kept.size) return { chars: was.chars, runs: was.runs, whole: true, kept, back, said: said2 };
+    const to = chars ? now.chars : was.chars;
+    const from = groups.map((g) => {
+      if (kept.has(g.key)) return to === now.chars ? now.runs : whole(now.runs[0], to.length);
+      if (to === was.chars) return was.runs;
+      if (!wrote) return carry(was.runs, was.chars, to);
+      if (uniform(g, was.runs) && was.runs.length) return whole(was.runs[0], to.length);
+      if (!equal(g, now.runs, whole(was.runs[0], len), len) || !uniform(g, was.runs)) said2.push(g.label + " as this write set it (the old one has no place in these words)");
+      return now.runs;
+    });
+    const at3 = cuts(from, to.length);
+    const runs = [];
+    for (let i = 0; i + 1 < at3.length; i++) {
+      const start = at3[i], end2 = at3[i + 1];
+      const r = { start, end: end2 };
+      groups.forEach((g, k) => {
+        const src = covering(from[k] || [], start) || covering(now.runs, start);
+        for (const f of g.fields) if (src && f in src) r[f] = src[f];
+      });
+      const last3 = runs[runs.length - 1];
+      if (last3 && groups.every((g) => view(g, last3) === view(g, r))) last3.end = end2;
+      else runs.push(r);
+    }
+    return { chars: to, runs, whole: false, kept, back, said: said2 };
+  }
+
   // src/patch.ts
-  var getF = (n, k) => Reflect.get(n, k);
+  var getF2 = (n, k) => Reflect.get(n, k);
   function setF(n, k, v) {
     if (!Reflect.set(n, k, v)) throw new Error("cannot set " + k);
   }
   function bindField(node, k, v) {
     node.setBoundVariable(k, v);
-  }
-  function boundId(node, k) {
-    const bv = "boundVariables" in node ? node.boundVariables : void 0;
-    const a = bv && typeof bv === "object" ? getF(bv, k) : void 0;
-    if (!a || typeof a !== "object") return null;
-    const id = getF(a, "id");
-    return typeof id === "string" ? id : null;
   }
   var has = (node, k) => k in node;
   var isFlex2 = (n) => !!n && "layoutMode" in n && n.layoutMode !== "NONE";
@@ -10177,8 +11068,8 @@
   function unfit(node, set) {
     const kind = [];
     const state = [];
-    const say2 = (list) => (field, m) => {
-      list.push("set." + field + ": " + m);
+    const say2 = (list) => (field2, m) => {
+      list.push("set." + field2 + ": " + m);
     };
     const fixed = say2(kind), now = say2(state);
     const what = "'" + node.name + "' is a " + node.type;
@@ -10396,12 +11287,12 @@
         for (const e of mapped.errors) bad("set.props: " + e);
         return null;
       }
-      const held = [];
+      const held2 = [];
       if (librarySwaps) for (const k of Object.keys(mapped.ok)) {
         const d = Object.prototype.hasOwnProperty.call(defs, k) ? defs[k] : void 0;
         const v = mapped.ok[k];
         if (!d || d.type !== "INSTANCE_SWAP" || typeof v !== "string" || !isKey(v) || "ok" in await swapTarget(v)) continue;
-        held.push([k, v]);
+        held2.push([k, v]);
         delete mapped.ok[k];
       }
       const swapErr = await swapIds(mapped.ok, defs, mname, swapTarget);
@@ -10409,8 +11300,8 @@
         bad("set.props: " + swapErr);
         return null;
       }
-      for (const [k, v] of held) mapped.ok[k] = v;
-      if (held.length) swapsLater = held.map(([k]) => k);
+      for (const [k, v] of held2) mapped.ok[k] = v;
+      if (held2.length) swapsLater = held2.map(([k]) => k);
       if (gone()) return null;
       if (!later2) {
         const v = await variantProblem(node, mapped.ok);
@@ -10438,15 +11329,8 @@
     if (misfits.length) return null;
     return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...swapsLater ? { swapsLater } : {}, ...fontsLater && node.type === "TEXT" ? { fontsLater: true } : {} };
   }
-  function canonical3(v) {
-    if (v === void 0) return "undefined";
-    if (v === null || typeof v !== "object") return JSON.stringify(v);
-    if (Array.isArray(v)) return "[" + v.map(canonical3).join(",") + "]";
-    return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canonical3(getF(v, k))).join(",") + "}";
-  }
-  var same2 = (a, b) => a === b || canonical3(a) === canonical3(b);
   function putBack(n, k, v) {
-    if (!same2(getF(n, k), v)) setF(n, k, v);
+    if (!same2(getF2(n, k), v)) setF(n, k, v);
   }
   var LAYOUT_PROPS = [
     "layoutMode",
@@ -10505,10 +11389,10 @@
     listSpacing: null,
     hyperlink: "HYPERLINK"
   };
-  var overrideNames = (r) => (r.textStyleOverrides || []).map((o) => typeof o === "string" ? o : o && typeof o === "object" ? String(getF(o, "type")) : "").filter((x) => x !== "");
+  var overrideNames = (r) => (r.textStyleOverrides || []).map((o) => typeof o === "string" ? o : o && typeof o === "object" ? String(getF2(o, "type")) : "").filter((x) => x !== "");
   var TEXT_BINDABLE = ["fontFamily", "fontSize", "fontStyle", "fontWeight", "letterSpacing", "lineHeight", "paragraphSpacing", "paragraphIndent"];
   var call = (t, name, args) => {
-    const fn = getF(t, name);
+    const fn = getF2(t, name);
     if (typeof fn !== "function") throw new Error("this Figma version has no TextNode." + name);
     return Reflect.apply(fn, t, args);
   };
@@ -10529,11 +11413,15 @@
     }
     return out;
   }
+  var restoring = (n, kept) => async (allowed2, _ours, pass) => {
+    const parts = await kept.restore(allowed2, pass);
+    return parts.length ? keptSentence("'" + n.name + "' (" + n.id + ")", parts) : void 0;
+  };
   var checker = (allowed2) => () => {
     if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
   };
   function keep(n, keys) {
-    return keys.filter((k) => k in n).map((k) => [k, getF(n, k)]);
+    return keys.filter((k) => k in n).map((k) => [k, getF2(n, k)]);
   }
   async function variablesById(ids) {
     const out = /* @__PURE__ */ new Map();
@@ -10549,6 +11437,22 @@
     }
     return out;
   }
+  var fontId = (f) => f.family + "|" + f.style;
+  var TEXT_KEYS = ["characters", "font", "decoration", "link", "fills", "list", "wrap"];
+  var groupKey = (f) => f === "fills" || f === "fillStyleId" ? "fills" : f === "listOptions" || f === "indentation" ? "list" : f === "textWrapStyle" ? "wrap" : f === "hyperlink" ? "link" : f.indexOf("textDecoration") === 0 ? "decoration" : "font";
+  function readText(t) {
+    const chars = t.characters;
+    if (chars.length) return { chars, runs: t.getStyledTextSegments([...SEGMENT_FIELDS]).map((r) => ({ ...r })) };
+    const own4 = {};
+    for (const [k, v] of keep(t, [...RANGE_PROPS.map(([f]) => f), "textStyleId", "fillStyleId"])) if (v !== figma.mixed) own4[k] = v;
+    const bound = {};
+    for (const f of TEXT_BINDABLE) {
+      const id = boundId(t, f);
+      if (id !== null) bound[f] = { id };
+    }
+    return { chars, runs: [{ ...own4, boundVariables: bound, start: 0, end: 0 }] };
+  }
+  var asSegment = (r) => r;
   async function keepText(t, still = () => {
   }) {
     const fonts = await fontsToKeep(t);
@@ -10558,57 +11462,121 @@
       still();
       if (failed) throw new Error("'" + t.name + "' uses the font '" + f.family + " " + f.style + "', which is not available, so a change to it could not be put back");
     }
-    const chars = t.characters;
-    const runs = chars.length ? t.getStyledTextSegments([...SEGMENT_FIELDS]) : [];
-    const nodeProps = keep(t, NODE_TEXT_PROPS).filter(([, v]) => v !== figma.mixed);
-    const whole = chars.length ? null : {
+    const loaded3 = new Set(fonts.map(fontId));
+    const read = () => readText(t);
+    const was = read();
+    const nodeParts = watch(t);
+    for (const k of NODE_TEXT_PROPS) if (k in t && getF2(t, k) !== figma.mixed) addField(nodeParts, t, k, "font");
+    const whole3 = was.chars.length ? null : {
       props: keep(t, RANGE_PROPS.map(([f]) => f)).filter(([, v]) => v !== figma.mixed && v !== null),
       textStyleId: t.textStyleId,
       fillStyleId: t.fillStyleId,
       bound: TEXT_BINDABLE.map((f) => [f, boundId(t, f)])
     };
-    const ids = [];
-    for (const r of runs) for (const f of TEXT_BINDABLE) {
-      const a = r.boundVariables && r.boundVariables[f];
-      if (a) ids.push(a.id);
-    }
-    if (whole) {
-      for (const [, id] of whole.bound) if (id) ids.push(id);
+    const boundIds2 = (x) => {
+      const ids2 = [];
+      for (const r of x.runs) for (const f of TEXT_BINDABLE) {
+        const a = asSegment(r).boundVariables;
+        const v = a && a[f];
+        if (v) ids2.push(v.id);
+      }
+      return ids2;
+    };
+    const ids = boundIds2(was);
+    if (whole3) {
+      for (const [, id] of whole3.bound) if (id) ids.push(id);
     }
     const vars = await variablesById(ids);
-    return async (allowed2) => {
+    let after = null;
+    const theirs = /* @__PURE__ */ new Set();
+    const settle = (moved) => {
+      const now = read();
+      nodeParts.settle(moved && moved.indexOf("font") < 0 ? [] : void 0);
+      if (!after) {
+        after = now;
+        return;
+      }
+      if (moved) {
+        for (const k of ["font", "fills"]) if (moved.indexOf(k) >= 0) after = withPart(after, now, k);
+        for (const k of mergeText(after, after, now, /* @__PURE__ */ new Set()).kept) theirs.add(k);
+        return;
+      }
+      if (!theirs.size) {
+        after = now;
+        return;
+      }
+      if (!theirs.has("characters")) after = { chars: now.chars, runs: withPart(now, after, theirs.has("fills") ? "fills" : "font").runs };
+      else for (const k of ["font", "fills"]) if (!theirs.has(k)) after = withPart(after, now, k);
+    };
+    const restore = async (allowed2, pass = newRestorePass()) => {
       const stop = checker(allowed2);
       const check = () => {
         stop();
         stillToRestore(t);
       };
+      let now = read();
+      if (after && !same2(now, after)) {
+        for (const f of await fontsToKeep(t)) {
+          if (loaded3.has(fontId(f))) continue;
+          const failed = await figma.loadFontAsync(f).then(() => false, () => true);
+          check();
+          if (failed) throw new Error("it was changed since, and uses the font '" + f.family + " " + f.style + "', which is not available");
+          loaded3.add(fontId(f));
+        }
+        for (const [id, v] of await variablesById(boundIds2(now).filter((x) => !vars.has(x)))) vars.set(id, v);
+        check();
+        now = read();
+      }
+      const silent = pass.kept.get(t) || /* @__PURE__ */ new Set();
+      pass.kept.set(t, silent);
+      const mine = /* @__PURE__ */ new Set();
+      for (const k of TEXT_KEYS) for (const key of [k, unsaid(k)]) if (silent.has("text:" + key)) mine.add(key);
+      const m = mergeText(was, after || now, now, mine, pass.texts.get(t));
+      nodeParts.decide(pass);
+      for (const k of m.kept) {
+        silent.add("text:" + k);
+        silent.delete("text:" + unsaid(k));
+      }
+      for (const k of m.back) if (!m.kept.has(k)) {
+        silent.add("text:" + k);
+        silent.add("text:" + unsaid(k));
+      }
+      await putBackText(m, allowed2, check);
+      pass.texts.set(t, read());
+      return m.said.concat(nodeParts.finish(pass).filter((x) => m.said.indexOf(x) < 0));
+    };
+    const putBackText = async (m, _allowed, check) => {
+      const chars = m.chars;
+      const runs = m.runs.map(asSegment);
+      const nodeProps = NODE_TEXT_PROPS.filter((k) => nodeParts.has(k) && !m.kept.has("font")).map((k) => [k, fieldTo(nodeParts, k)]);
       if (t.characters !== chars) t.characters = chars;
-      if (whole) {
-        const style = typeof whole.textStyleId === "string" ? whole.textStyleId : null;
+      if (whole3 && !chars.length) {
+        const theirs2 = (f) => m.kept.has(groupKey(f));
+        const style = typeof whole3.textStyleId === "string" && !theirs2("textStyleId") ? whole3.textStyleId : null;
         if (style !== null && t.textStyleId !== style) {
           await t.setTextStyleIdAsync(style);
           check();
         }
-        for (const [k, v] of whole.props) putBack(t, k, v);
-        if (typeof whole.fillStyleId === "string" && t.fillStyleId !== whole.fillStyleId) {
-          await t.setFillStyleIdAsync(whole.fillStyleId);
+        for (const [k, v] of whole3.props) if (!theirs2(k)) putBack(t, k, v);
+        if (typeof whole3.fillStyleId === "string" && !theirs2("fillStyleId") && t.fillStyleId !== whole3.fillStyleId) {
+          await t.setFillStyleIdAsync(whole3.fillStyleId);
           check();
         }
-        for (const [f, id] of whole.bound) {
-          if (boundId(t, f) === id) continue;
+        for (const [f, id] of whole3.bound) {
+          if (boundId(t, f) === id || theirs2("boundVariables")) continue;
           const v = id ? vars.get(id) : null;
           if (v !== void 0) t.setBoundVariable(f, v);
         }
         for (const [k, v] of nodeProps) putBack(t, k, v);
         return;
       }
-      if (same2(t.getStyledTextSegments([...SEGMENT_FIELDS]), runs)) {
+      if (m.whole && same2(readText(t).runs, m.runs)) {
         for (const [k, v] of nodeProps) putBack(t, k, v);
         return;
       }
       const first2 = runs[0];
-      const fills0 = first2 ? getF(first2, "fills") : void 0;
-      if (isList(fills0) && runs.every((r) => same2(getF(r, "fills"), fills0))) {
+      const fills0 = first2 ? getF2(first2, "fills") : void 0;
+      if (isList(fills0) && runs.every((r) => same2(getF2(r, "fills"), fills0))) {
         const now = t.fills;
         if (!same2(now, fills0)) setFills(t, fills0.slice());
       }
@@ -10627,7 +11595,7 @@
             const keepsStyle = kind === "TEXT_DECORATION" || kind === "HYPERLINK";
             if (!keepsStyle && (kind === null || kind === void 0 || !kind.split("|").some((k) => had.indexOf(k) >= 0))) continue;
           }
-          const want = getF(r, f);
+          const want = getF2(r, f);
           if (want === void 0 || want === null && NULLABLE_ONLY_READ.indexOf(f) >= 0) continue;
           const got = call(t, "getRange" + suffix, [s, e]);
           if ((got === null || got === void 0) && (want === null || want === void 0)) continue;
@@ -10650,155 +11618,281 @@
       }
       for (const [k, v] of nodeProps) putBack(t, k, v);
     };
+    return { settle, restore };
   }
-  function keepStyleLink(n, field) {
-    const old = field in n ? getF(n, field) : void 0;
-    if (typeof old !== "string") return null;
-    return async (check) => {
-      if (getF(n, field) === old) return;
-      if (field === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(old);
-      else if (field === "strokeStyleId" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(old);
-      else if (field === "effectStyleId" && "setEffectStyleIdAsync" in n) await n.setEffectStyleIdAsync(old);
-      check();
-    };
+  async function putStyleLink(n, field2, want, check) {
+    if (typeof want !== "string" || getF2(n, field2) === want) return;
+    if (field2 === "fillStyleId" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(want);
+    else if (field2 === "strokeStyleId" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(want);
+    else if (field2 === "effectStyleId" && "setEffectStyleIdAsync" in n) await n.setEffectStyleIdAsync(want);
+    check();
+  }
+  var LABELS = {
+    itemSpacing: "gap",
+    counterAxisSpacing: "gap",
+    paddingTop: "padding",
+    paddingRight: "padding",
+    paddingBottom: "padding",
+    paddingLeft: "padding",
+    strokeWeight: "stroke weight",
+    strokeTopWeight: "stroke weight",
+    strokeRightWeight: "stroke weight",
+    strokeBottomWeight: "stroke weight",
+    strokeLeftWeight: "stroke weight",
+    strokeAlign: "stroke alignment",
+    cornerRadius: "corner radius",
+    topLeftRadius: "corner radius",
+    topRightRadius: "corner radius",
+    bottomRightRadius: "corner radius",
+    bottomLeftRadius: "corner radius",
+    opacity: "opacity",
+    visible: "visibility",
+    name: "name",
+    clipsContent: "clipping",
+    minWidth: "size limits",
+    maxWidth: "size limits",
+    minHeight: "size limits",
+    maxHeight: "size limits",
+    textAutoResize: "resizing"
+  };
+  var labelOf = (k) => LABELS[k] || "auto-layout";
+  function putField(w, n, k) {
+    const v = fieldTo(w, k);
+    if (v === figma.mixed) return;
+    if (!w.kept(k)) {
+      putBack(n, k, v);
+      return;
+    }
+    try {
+      putBack(n, k, v);
+    } catch {
+    }
+  }
+  function putSizing(w, n, fits) {
+    for (const k of ["width", "height"]) {
+      const v = sizingTo(w, k);
+      if (typeof v !== "string" || !fits(v)) continue;
+      if (!w.kept(k)) {
+        putBack(n, sizingField(k), v);
+        continue;
+      }
+      try {
+        putBack(n, sizingField(k), v);
+      } catch {
+      }
+    }
   }
   async function snapshot(t, still) {
     const n = t.node;
     const set = t.set;
     const tok = set.tokens || {};
+    const w = watch(n);
     const steps2 = [];
-    const before = new Map(NUMBER_TOKEN_FIELDS.filter((k) => k in n).map((k) => [k, boundId(n, k)]));
+    const ties = [];
+    const bindable = NUMBER_TOKEN_FIELDS.filter((k) => k in n);
+    for (const k of bindable) {
+      w.add({ key: "bind:" + k, read: () => boundId(n, k) });
+      ties.push([k, "bind:" + k]);
+    }
     steps2.push(() => {
-      for (const [k, id] of before) if (id === null && boundId(n, k) !== null) bindField(n, k, null);
+      for (const k of bindable) if (w.to("bind:" + k) === null && boundId(n, k) !== null) bindField(n, k, null);
     });
     if (t.props && n.type === "INSTANCE") {
-      const old = {};
       const shown4 = (k) => {
         const p = n.componentProperties[k];
-        return p ? JSON.stringify([p.value, p.boundVariables && p.boundVariables.value ? p.boundVariables.value.id : null]) : "";
+        return p ? { value: p.value, alias: p.boundVariables && p.boundVariables.value ? p.boundVariables.value : null } : null;
       };
-      const was = /* @__PURE__ */ new Map();
-      for (const k of Object.keys(t.props)) {
-        const p = n.componentProperties[k];
-        if (!p) continue;
-        Object.defineProperty(old, k, { value: p.boundVariables && p.boundVariables.value ? p.boundVariables.value : p.value, enumerable: true, writable: true, configurable: true });
-        was.set(k, shown4(k));
-      }
+      const view2 = (v) => {
+        const x = v;
+        return x && [x.alias ? null : x.value, x.alias ? x.alias.id : null];
+      };
+      const keys = Object.keys(t.props).filter((k) => shown4(k) !== null);
+      for (const k of keys) w.add({ key: "prop:" + k, label: "property '" + k.replace(/#[^#]*$/, "") + "'", read: () => shown4(k), view: view2 });
       steps2.push(() => {
-        if ([...was].some(([k, v]) => shown4(k) !== v)) n.setProperties(old);
+        const old = {};
+        let differs2 = false;
+        for (const k of keys) {
+          const to = w.to("prop:" + k);
+          if (!to || w.kept("prop:" + k)) continue;
+          if (!same2(view2(shown4(k)), view2(to))) differs2 = true;
+          Object.defineProperty(old, k, { value: to.alias || to.value, enumerable: true, writable: true, configurable: true });
+        }
+        if (differs2) n.setProperties(old);
       });
     }
-    const LIMITS2 = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
-    const limitsTouched = LIMITS2.some((k) => tok[k] !== void 0);
+    const LIMITS3 = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
+    const limitsTouched = LIMITS3.some((k) => tok[k] !== void 0);
     const sizeTouched = set.box !== void 0 || set.widthMode !== void 0 || set.heightMode !== void 0 || set.layout !== void 0 || set.props !== void 0 || set.autoResize !== void 0 || set.text !== void 0 || set.runs !== void 0 || set.styles !== void 0 || tok.width !== void 0 || tok.height !== void 0 || limitsTouched;
+    const kids2 = [];
     if (set.layout) {
-      const props = keep(n, LAYOUT_PROPS);
+      const props = LAYOUT_PROPS.filter((k) => k in n);
+      for (const k of props) addField(w, n, k, labelOf(k));
+      if (props.length && fieldTo(w, "layoutMode") === "NONE") for (const k of props) ties.push(["layoutMode", k]);
       steps2.push(() => {
-        for (const [k, v] of props) putBack(n, k, v);
+        for (const k of props) putField(w, n, k);
       });
       if ("children" in n) {
-        const kids2 = n.children.map((k) => ({ k, at: keep(k, ["layoutPositioning", "layoutGrow", "layoutAlign"]), w: k.width, h: k.height, sizing: keep(k, ["layoutSizingHorizontal", "layoutSizingVertical"]), x: k.x, y: k.y }));
+        const FLOW = ["layoutPositioning", "layoutGrow", "layoutAlign"];
+        const all = n.children.map((k) => {
+          const kid = watch(k);
+          for (const f of FLOW) if (f in k) addField(kid, k, f, "place in the auto-layout");
+          addSize(kid, k);
+          addPlace(kid, k);
+          kids2.push(kid);
+          return { k, kid };
+        });
         steps2.push(() => {
           const flex = isFlex2(t.node);
-          for (const c of kids2) {
-            if (flex) for (const [k, v] of c.at) putBack(c.k, k, v);
-            if ((c.k.width !== c.w || c.k.height !== c.h) && "resize" in c.k) c.k.resize(c.w, c.h);
-            if (flex) for (const [k, v] of c.sizing) putBack(c.k, k, v);
-            putBack(c.k, "x", c.x);
-            putBack(c.k, "y", c.y);
+          for (const { k, kid } of all) {
+            if (k.removed || k.parent !== t.node) continue;
+            if (flex) {
+              for (const f of FLOW) if (kid.has(f)) putField(kid, k, f);
+            }
+            const to = sizeTo(kid, k);
+            if ((k.width !== to.width || k.height !== to.height) && "resize" in k) k.resize(to.width, to.height);
+            if (flex) putSizing(kid, k, () => true);
+            putBack(k, "x", coordTo(kid, "x"));
+            putBack(k, "y", coordTo(kid, "y"));
           }
         });
       }
     }
     if (sizeTouched && "resize" in n) {
-      const w = t.node.width, h = t.node.height;
-      const sizing2 = keep(n, ["layoutSizingHorizontal", "layoutSizingVertical"]);
-      const auto = keep(n, ["textAutoResize"]);
-      const limits = limitsTouched ? keep(n, LIMITS2) : [];
+      addSize(w, n);
+      const auto = "textAutoResize" in n;
+      if (auto) {
+        addField(w, n, "textAutoResize", labelOf("textAutoResize"));
+        ties.push(["width", "textAutoResize"], ["height", "textAutoResize"]);
+      }
+      const limits = limitsTouched ? LIMITS3.filter((k) => k in n) : [];
+      for (const k of limits) addField(w, n, k, labelOf(k));
       steps2.push(() => {
-        for (const [k, v] of limits) putBack(n, k, v);
-        if ((n.width !== w || n.height !== h) && "resize" in n) n.resize(w, h);
+        for (const k of limits) putField(w, n, k);
+        const to = sizeTo(w, n);
+        if ((n.width !== to.width || n.height !== to.height) && "resize" in n) n.resize(to.width, to.height);
         const inFlex = isFlex2(t.node.parent);
-        for (const [k, v] of sizing2) {
-          if (v === "FILL" && !inFlex) continue;
-          if (v === "HUG" && t.node.type !== "TEXT" && !isFlex2(t.node)) continue;
-          if (v === "FIXED" && !inFlex && !isFlex2(t.node)) continue;
-          putBack(n, k, v);
-        }
-        for (const [k, v] of auto) putBack(n, k, v);
+        putSizing(w, n, (v) => {
+          if (v === "FILL" && !inFlex) return false;
+          if (v === "HUG" && t.node.type !== "TEXT" && !isFlex2(t.node)) return false;
+          return !(v === "FIXED" && !inFlex && !isFlex2(t.node));
+        });
+        if (auto) putField(w, n, "textAutoResize");
       });
     }
     const plain2 = [];
-    const links = [];
+    const add = (keys) => {
+      for (const k of keys) if (k in n && plain2.indexOf(k) < 0) {
+        addField(w, n, k, labelOf(k));
+        plain2.push(k);
+      }
+    };
     const textStyles = set.styles !== void 0 && (set.styles.text !== void 0 || set.styles.fill !== void 0 || set.styles.stroke !== void 0);
     const textRuns = n.type === "TEXT" && (set.text !== void 0 || set.runs !== void 0 || textStyles || set.fills !== void 0 || tok.fills !== void 0);
-    const notMixed = ([, v]) => v !== figma.mixed;
     const paintStyle = (k) => set.styles !== void 0 && set.styles[k] !== void 0;
-    if ((set.fills !== void 0 || tok.fills !== void 0 || paintStyle("fill")) && !textRuns) {
-      plain2.push(...keep(n, ["fills"]).filter(notMixed));
-      const link = keepStyleLink(n, "fillStyleId");
-      if (link) links.push(link);
+    const styled2 = [];
+    const putStyled = (k) => {
+      const v = styledTo(w, k).v;
+      if (v !== figma.mixed) putBack(n, k, v);
+    };
+    if ((set.fills !== void 0 || tok.fills !== void 0 || paintStyle("fill")) && !textRuns && "fills" in n) {
+      addStyled(w, n, "fills", "fillStyleId", "fill");
+      styled2.push(["fills", "fillStyleId"]);
     }
     if (set.strokes !== void 0 || tok.strokes !== void 0 || paintStyle("stroke") || tok.strokeWeight !== void 0 || tok.strokeTopWeight !== void 0 || tok.strokeRightWeight !== void 0 || tok.strokeBottomWeight !== void 0 || tok.strokeLeftWeight !== void 0) {
-      plain2.push(...keep(n, STROKE_PROPS).filter(notMixed));
-      const link = keepStyleLink(n, "strokeStyleId");
-      if (link) links.push(link);
+      if ("strokes" in n) {
+        addStyled(w, n, "strokes", "strokeStyleId", "stroke");
+        styled2.push(["strokes", "strokeStyleId"]);
+      }
+      add(STROKE_PROPS);
     }
-    const effects = [];
-    let effectLink = null;
-    if ((set.effects !== void 0 || set.styles !== void 0 && set.styles.effect !== void 0) && "effects" in n) {
-      effects.push(...keep(n, ["effects"]));
-      effectLink = keepStyleLink(n, "effectStyleId");
-    }
-    if (set.radius !== void 0 || CORNER_PROPS.some((k) => tok[k] !== void 0)) plain2.push(...keep(n, ["cornerRadius", ...CORNER_PROPS]).filter(notMixed));
-    if (set.opacity !== void 0 || tok.opacity !== void 0) plain2.push(...keep(n, ["opacity"]));
-    if (set.hidden !== void 0) plain2.push(...keep(n, ["visible"]));
-    if (set.name !== void 0) plain2.push(...keep(n, ["name"]));
-    const geometry = ["width", "height", ...LIMITS2];
-    for (const k of Object.keys(tok)) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0 && k in n) plain2.push(...keep(n, [k]));
+    const effects = (set.effects !== void 0 || set.styles !== void 0 && set.styles.effect !== void 0) && "effects" in n;
+    if (effects) addStyled(w, n, "effects", "effectStyleId", "effects");
+    if (set.radius !== void 0 || CORNER_PROPS.some((k) => tok[k] !== void 0)) add(["cornerRadius", ...CORNER_PROPS]);
+    if (set.opacity !== void 0 || tok.opacity !== void 0) add(["opacity"]);
+    if (set.hidden !== void 0) add(["visible"]);
+    if (set.name !== void 0) add(["name"]);
+    const geometry = ["width", "height", ...LIMITS3];
+    for (const k of Object.keys(tok)) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0) add([k]);
     const clipWas = t.clipWas;
-    if (clipWas !== void 0 && "clipsContent" in n) steps2.push(() => {
-      putBack(n, "clipsContent", clipWas);
-    });
+    if (clipWas !== void 0 && "clipsContent" in n) {
+      const set0 = n.clipsContent;
+      steps2.push(() => {
+        if (n.clipsContent === set0) putBack(n, "clipsContent", clipWas);
+      });
+    }
     steps2.push(() => {
-      for (const [k, v] of plain2) putBack(n, k, v);
+      for (const [k] of styled2) putStyled(k);
+      for (const k of plain2) putField(w, n, k);
     });
-    for (const link of links) steps2.push(link);
-    if (textRuns && n.type === "TEXT") {
-      const text = await keepText(n, still);
-      steps2.push((check) => text(() => {
+    for (const [k, link] of styled2) steps2.push((check) => putStyleLink(n, link, styledTo(w, k).style, check));
+    const text = textRuns && n.type === "TEXT" ? await keepText(n, still) : null;
+    const said2 = [];
+    if (text) steps2.push(async (check, pass) => {
+      said2.push(...await text.restore(() => {
         check();
         return true;
-      }));
-    }
-    if (effects.length) steps2.push(() => {
-      for (const [k, v] of effects) putBack(n, k, v);
+      }, pass));
     });
-    if (effectLink) steps2.push(effectLink);
-    steps2.push(() => {
-      for (const [k, id] of before) {
-        if (id === null || boundId(n, k) === id) continue;
-        const v = t.bound.get(id);
+    else if (n.type === "TEXT") w.add({ key: "words", label: "text", read: () => n.characters, show: quoted });
+    if (effects) {
+      steps2.push(() => putStyled("effects"));
+      steps2.push((check) => putStyleLink(n, "effectStyleId", styledTo(w, "effects").style, check));
+    }
+    steps2.push(async (check) => {
+      for (const k of bindable) {
+        const id = w.to("bind:" + k);
+        if (typeof id !== "string" || boundId(n, k) === id) continue;
+        let v = t.bound.get(id) || null;
+        if (!v) {
+          v = await figma.variables.getVariableByIdAsync(id);
+          check();
+        }
         if (v) bindField(n, k, v);
       }
     });
-    return async (allowed2) => {
-      const stop = checker(allowed2);
-      const check = () => {
-        stop();
-        stillToRestore(n);
-      };
-      const failed = [];
-      for (const step of steps2) {
-        check();
-        try {
-          await step(check);
-        } catch (e) {
-          if (e instanceof RestoreStopped) throw e;
-          failed.push(errMsg(e));
+    return {
+      settle(moved) {
+        w.settle(moved && moved.concat(moved.indexOf("font") >= 0 ? ["width", "height"] : []));
+        if (!moved) {
+          for (const k of kids2) if (inDocument(k.on)) k.settle();
         }
+        if (text) text.settle(moved);
+      },
+      async restore(allowed2, pass = newRestorePass()) {
+        const stop = checker(allowed2);
+        const check = () => {
+          stop();
+          stillToRestore(n);
+        };
+        const failed = [];
+        check();
+        w.decide(pass, ties);
+        const here = kids2.filter((k) => {
+          const c = k.on;
+          return !c.removed && c.parent === n;
+        });
+        for (const k of here) k.decide(pass);
+        for (const step of steps2) {
+          check();
+          try {
+            await step(check, pass);
+          } catch (e) {
+            if (e instanceof RestoreStopped) throw e;
+            failed.push(errMsg(e));
+          }
+        }
+        check();
+        const own4 = said2.splice(0);
+        const parts = own4.concat(w.finish(pass).filter((x) => own4.indexOf(x) < 0));
+        for (const k of here) {
+          const c = k.on;
+          if (c.removed) continue;
+          const kept = k.finish(pass);
+          if (kept.length) parts.push("child '" + c.name + "' (" + c.id + ") with its " + kept.join(" and "));
+        }
+        if (failed.length) throw new Error(failed.concat(parts.length ? ["kept, changed since: " + parts.join(", ")] : []).join("; "));
+        return parts;
       }
-      if (failed.length) throw new Error(failed.join("; "));
     };
   }
   var ALIGN_MAIN = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", "space-between": "SPACE_BETWEEN", "space-evenly": "SPACE_EVENLY", "space-around": "SPACE_AROUND" };
@@ -10814,8 +11908,17 @@
   var bindPaint = (t, p, ref2) => ref2 === void 0 ? p : figma.variables.setBoundVariableForPaint(p, "color", variable(t, ref2));
   var unbindPaints = (paints3) => paints3.map((p) => p.type === "SOLID" && p.boundVariables && p.boundVariables.color ? figma.variables.setBoundVariableForPaint(p, "color", null) : p);
   var fillPaints = (t, fills) => fills.map((f) => f.type === "image" ? imagePaint(f) : bindPaint(t, solid(f.color === void 0 ? "#000000" : f.color, f.opacity), f.tokens && f.tokens.color));
-  async function setFields(t, consent2) {
+  async function setFields(t, consent2, kept) {
     const n = t.node;
+    const leave = () => {
+      asLeft(n);
+      if (kept) kept.settle();
+    };
+    const back = (moved = []) => {
+      consent2();
+      if (kept) kept.settle(moved);
+      backFrom(n, moved.indexOf("font") >= 0 ? moved.concat("size") : moved);
+    };
     const { set } = t;
     const tok = set.tokens || {};
     if (t.props && n.type === "INSTANCE") {
@@ -10861,11 +11964,11 @@
       if (fixable && box.h !== void 0) setF(n, "layoutSizingVertical", "FIXED");
       n.resize(box.w !== void 0 ? box.w : n.width, box.h !== void 0 ? box.h : n.height);
     }
-    for (const [axis, field] of [["widthMode", "layoutSizingHorizontal"], ["heightMode", "layoutSizingVertical"]]) {
+    for (const [axis, field2] of [["widthMode", "layoutSizingHorizontal"], ["heightMode", "layoutSizingVertical"]]) {
       const m = set[axis];
       if (m === void 0) continue;
       if (m === "fixed" && !isFlex2(n.parent) && !isFlex2(n)) continue;
-      setF(n, field, SIZING[m]);
+      setF(n, field2, SIZING[m]);
     }
     if (typeof set.radius === "number") setF(n, "cornerRadius", set.radius);
     else if (set.radius) {
@@ -10903,32 +12006,36 @@
       if (ref2 === void 0) continue;
       const style = t.refs.paintStyles.get(ref2);
       if (!style) throw new Error("paint style '" + ref2 + "' was not resolved before the batch ran");
+      leave();
       if (k === "fill" && "setFillStyleIdAsync" in n) await n.setFillStyleIdAsync(style.id);
       else if (k === "stroke" && "setStrokeStyleIdAsync" in n) await n.setStrokeStyleIdAsync(style.id);
-      consent2();
+      back([k === "fill" ? "fills" : "strokes"]);
     }
     if (set.effects && "effects" in n) n.effects = set.effects.map((e) => boundEffect(e, t.refs.variables));
     const effectRef = set.styles && set.styles.effect;
     if (effectRef !== void 0 && "setEffectStyleIdAsync" in n) {
       const style = t.refs.effectStyles.get(effectRef);
       if (!style) throw new Error("effect style '" + effectRef + "' was not resolved before the batch ran");
+      leave();
       await n.setEffectStyleIdAsync(style.id);
-      consent2();
+      back(["effects"]);
     }
     if (n.type === "TEXT") {
       const styleRef = set.styles && set.styles.text;
       if (styleRef !== void 0) {
         const style = t.refs.textStyles.get(styleRef);
         if (!style) throw new Error("text style '" + styleRef + "' was not resolved before the batch ran");
+        leave();
         await n.setTextStyleIdAsync(style.id);
-        consent2();
+        back(["font"]);
       }
       if (set.text !== void 0 || set.runs) n.characters = textOf(set);
       if (set.runs) {
+        leave();
         const style = styleRef !== void 0 ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
-        consent2();
+        back();
         const f = n.fontName;
-        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, { ...runDeps(t.refs, consent2, !t.fontsLater), runsAt: "set.runs" }, true);
+        await applyRuns(n, set.runs, f !== figma.mixed ? { family: f.family, weight: f.style } : void 0, style, { ...runDeps(t.refs, () => back(["font", "fills"]), !t.fontsLater), leaving: leave, runsAt: "set.runs" }, true);
       }
       if (set.autoResize !== void 0) n.textAutoResize = AUTO_RESIZE[set.autoResize];
     }
@@ -10958,9 +12065,9 @@
         }
       }
     }
-    const held = holding(node, consent2);
-    held();
-    await setFields(on, held);
+    const held2 = holding(node, consent2);
+    held2();
+    await setFields(on, held2);
   }
   async function applyPatch(t, consent2, allowed2, changes) {
     const still = () => stillInDocument(t.node);
@@ -10979,20 +12086,24 @@
     const kept = await snapshot(t, still);
     still();
     consent2();
-    const restore = async (ok) => {
+    const back = restoring(t.node, kept);
+    const restore = async (ok, ours, pass) => {
       stillToRestore(t.node);
-      await kept(ok);
+      return back(ok, ours, pass);
     };
     const applied = { id: t.node.id };
     if (t.unbound) applied.unbound = t.unbound;
     const change = { applied, kind: "patched node", what: "the changes to '" + t.node.name + "' (" + t.node.id + ")", on: t.node, restore };
     changes.push(change);
     try {
-      await setFields(t, holding(t.node, consent2));
+      stillAsShown(t.node);
+      await setFields(t, holding(t.node, consent2), kept);
+      asLeft(t.node);
+      kept.settle();
     } catch (e) {
       if (allowed2()) {
         try {
-          await restore(allowed2);
+          await restore(allowed2, null);
           changes.splice(changes.indexOf(change), 1);
         } catch {
         }
@@ -11022,8 +12133,8 @@
     const first2 = hits[0];
     if (hits.length === 1 && first2) return { ok: first2 };
     if (hits.length > 1) return { error: "matches " + hits.length + " layers of " + label(source) + "; name one by its id: " + hits.slice(0, 3).map(label).join(", ") };
-    const near4 = nearestNames(ref2, all.map((n) => n.name));
-    return { error: "no layer of " + label(source) + " is named '" + ref2 + "'" + (near4.length ? "; closest: " + quoteList(near4) : "") };
+    const near6 = nearestNames(ref2, all.map((n) => n.name));
+    return { error: "no layer of " + label(source) + " is named '" + ref2 + "'" + (near6.length ? "; closest: " + quoteList(near6) : "") };
   }
   function pageOf2(n) {
     let p = n.parent;
@@ -11248,6 +12359,7 @@
   function fileChanged() {
     if (steps.calls) steps.after = true;
   }
+  var propertyCalls = () => steps.calls;
   function propertyUndoSteps() {
     if (!steps.calls) return 1;
     const later2 = steps.after || steps.changes !== null && steps.changes.length > steps.mark;
@@ -11289,15 +12401,15 @@
     } catch {
       return null;
     }
-    let current4;
+    let current5;
     try {
-      current4 = owner.componentPropertyDefinitions;
+      current5 = owner.componentPropertyDefinitions;
     } catch {
-      current4 = {};
+      current5 = {};
     }
     const have = /* @__PURE__ */ new Map();
-    for (const key of Object.keys(current4)) {
-      const d = current4[key];
+    for (const key of Object.keys(current5)) {
+      const d = current5[key];
       if (!d || d.type === "VARIANT") continue;
       const name = bareName(key);
       if (!have.has(name)) have.set(name, { key, type: d.type, defaultValue: d.defaultValue, ...d.preferredValues ? { preferredValues: d.preferredValues } : {} });
@@ -11461,14 +12573,14 @@
   }
   function removeDefs(p, consent2, gone) {
     const out = [];
-    let current4;
+    let current5;
     try {
-      current4 = p.owner.componentPropertyDefinitions;
+      current5 = p.owner.componentPropertyDefinitions;
     } catch {
-      current4 = {};
+      current5 = {};
     }
     for (const r of p.remove) {
-      if (!own2(current4, r.key)) continue;
+      if (!own2(current5, r.key)) continue;
       consent2();
       p.owner.deleteComponentProperty(r.key);
       propertyCalled();
@@ -11611,31 +12723,31 @@
     spacing: ["ALL_SCOPES", "GAP"],
     radius: ["ALL_SCOPES", "CORNER_RADIUS"]
   };
-  var WORDS = {
+  var WORDS2 = {
     fill: ["bg", "background", "surface", "fill"],
     text: ["text", "fg", "foreground", "content"],
     stroke: ["border", "stroke", "outline", "divider"],
     spacing: ["space", "spacing", "gap", "padding", "inset", "gutter"],
     radius: ["radius", "radii", "round", "corner"]
   };
-  function wordsOf(name) {
+  function wordsOf2(name) {
     return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== "");
   }
-  var hasWordFor = (name, kind) => wordsOf(name).some((w) => WORDS[kind].some((k) => w.indexOf(k) === 0));
+  var hasWordFor = (name, kind) => wordsOf2(name).some((w) => WORDS2[kind].some((k) => w.indexOf(k) === 0));
   var allows = (v, kind) => v.scopes.some((s) => SCOPES[kind].indexOf(s) >= 0);
   function canonicalHex(hex2) {
     const c = parseHexColor(hex2);
     if (!c) return null;
     return formatHex({ r: c.r * 255, g: c.g * 255, b: c.b * 255, a: c.a === void 0 ? 1 : c.a });
   }
-  var isObj11 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj13 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var NUMBER_TOLERANCE = 0.01;
   function resolveAll(list) {
     const byRef = /* @__PURE__ */ new Map();
     for (const v of list) if (!byRef.has(v.ref)) byRef.set(v.ref, v);
     const out = /* @__PURE__ */ new Map();
     for (const v of list) {
-      const chain = [];
+      const chain2 = [];
       let at3 = v;
       let value = null;
       const seen = /* @__PURE__ */ new Set();
@@ -11649,11 +12761,11 @@
           value = at3.value === void 0 ? null : at3.value;
           break;
         }
-        chain.push(at3.aliasOf);
+        chain2.push(at3.aliasOf);
         at3 = byRef.get(at3.aliasOf);
         if (!at3) value = null;
       }
-      out.set(v.ref, { value, chain });
+      out.set(v.ref, { value, chain: chain2 });
     }
     return out;
   }
@@ -11685,11 +12797,11 @@
     };
   }
   function textFont(font) {
-    if (isObj11(font.variationSettings) && Object.keys(font.variationSettings).length) return null;
+    if (isObj13(font.variationSettings) && Object.keys(font.variationSettings).length) return null;
     const size2 = typeof font.size === "number" ? font.size : 12;
-    const lh = isObj11(font.lineHeight) ? font.lineHeight : null;
+    const lh = isObj13(font.lineHeight) ? font.lineHeight : null;
     const lineHeight = !lh || lh.unit === "auto" ? null : typeof lh.value !== "number" ? null : lh.unit === "percent" ? lh.value * size2 / 100 : lh.value;
-    const ls = isObj11(font.letterSpacing) ? font.letterSpacing : null;
+    const ls = isObj13(font.letterSpacing) ? font.letterSpacing : null;
     const letterSpacing = !ls || typeof ls.value !== "number" ? 0 : ls.unit === "percent" ? ls.value * size2 / 100 : ls.value;
     return {
       family: typeof font.family === "string" ? font.family : DEFAULT_FONT.family,
@@ -11701,18 +12813,18 @@
       decoration: typeof font.decoration === "string" ? font.decoration : "none"
     };
   }
-  var near = (a, b) => Math.abs(a - b) < NUMBER_TOLERANCE;
-  var sameFont = (a, b) => a.family === b.family && a.style === b.style && near(a.size, b.size) && (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near(a.lineHeight, b.lineHeight)) && near(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
+  var near3 = (a, b) => Math.abs(a - b) < NUMBER_TOLERANCE;
+  var sameFont = (a, b) => a.family === b.family && a.style === b.style && near3(a.size, b.size) && (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near3(a.lineHeight, b.lineHeight)) && near3(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
   function textStyleEntry(ref2, name, s) {
     const lineHeight = s.lineHeight.unit === "AUTO" || typeof s.lineHeight.value !== "number" ? null : s.lineHeight.unit === "PERCENT" ? s.lineHeight.value * s.size / 100 : s.lineHeight.value;
     const letterSpacing = s.letterSpacing.unit === "PERCENT" ? s.letterSpacing.value * s.size / 100 : s.letterSpacing.value;
     return { ref: ref2, name, family: s.family, style: s.style, size: s.size, lineHeight, letterSpacing, textCase: s.textCase.toLowerCase(), decoration: s.textDecoration.toLowerCase() };
   }
   function sameEffect(a, b) {
-    if (a.type !== b.type || !near(a.radius, b.radius)) return false;
+    if (a.type !== b.type || !near3(a.radius, b.radius)) return false;
     if (!("color" in a) || !("color" in b)) return !("color" in a) && !("color" in b);
     const hex2 = canonicalHex(a.color);
-    return hex2 !== null && hex2 === canonicalHex(b.color) && near(a.offset.x, b.offset.x) && near(a.offset.y, b.offset.y) && near(a.spread === void 0 ? 0 : a.spread, b.spread === void 0 ? 0 : b.spread) && a.behindNode === true === (b.behindNode === true);
+    return hex2 !== null && hex2 === canonicalHex(b.color) && near3(a.offset.x, b.offset.x) && near3(a.offset.y, b.offset.y) && near3(a.spread === void 0 ? 0 : a.spread, b.spread === void 0 ? 0 : b.spread) && a.behindNode === true === (b.behindNode === true);
   }
   var sameEffects = (a, b) => a.length === b.length && a.every((e, i) => {
     const f = b[i];
@@ -11726,22 +12838,22 @@
     const copy2 = JSON.parse(JSON.stringify(spec));
     const outcome = { bound: 0, ambiguous: { count: 0, samples: [] }, styles: { count: 0, samples: [] } };
     const color = chooser(table.colors, (a, b) => a === b);
-    const number = chooser(table.numbers, (a, b) => typeof a === "number" && typeof b === "number" && near(a, b));
-    const unsure = (path, field, value, many) => {
+    const number = chooser(table.numbers, (a, b) => typeof a === "number" && typeof b === "number" && near3(a, b));
+    const unsure = (path, field2, value, many) => {
       outcome.ambiguous.count++;
-      if (outcome.ambiguous.samples.length < AMBIGUOUS_SAMPLES) outcome.ambiguous.samples.push({ path, field, value, candidates: many.slice(0, 3).map((v) => v.name) });
+      if (outcome.ambiguous.samples.length < AMBIGUOUS_SAMPLES) outcome.ambiguous.samples.push({ path, field: field2, value, candidates: many.slice(0, 3).map((v) => v.name) });
     };
-    const choose = (pick, value, kind, path, field) => {
+    const choose = (pick, value, kind, path, field2) => {
       const p = pick(value, kind);
       if ("one" in p) return p.one.ref;
       if ("many" in p) {
-        unsure(path, field, value, p.many);
+        unsure(path, field2, value, p.many);
         return null;
       }
       return false;
     };
-    const bindOne = (pick, value, kind, path, field) => {
-      const r = choose(pick, value, kind, path, field);
+    const bindOne = (pick, value, kind, path, field2) => {
+      const r = choose(pick, value, kind, path, field2);
       return r === false ? null : r;
     };
     const paintStyles = table.paintStyles || [];
@@ -11796,7 +12908,7 @@
           } else if (ref2 === false && hex2 !== null) paintStyleNode(n, hex2, path, "fill");
         }
         if (!(n.styles && n.styles.text !== void 0)) {
-          const want = textFont(isObj11(font) ? font : {});
+          const want = textFont(isObj13(font) ? font : {});
           if (want) {
             const hits = table.textStyles.filter((s) => sameFont(s, want));
             const one = hits[0];
@@ -11871,7 +12983,7 @@
             for (const [, f] of CORNERS2) tk[f] = ref2;
             outcome.bound++;
           }
-        } else if (isObj11(r)) {
+        } else if (isObj13(r)) {
           for (const [k, f] of CORNERS2) {
             const v = r[k];
             if (typeof v !== "number" || t[f] !== void 0) continue;
@@ -12141,30 +13253,30 @@
   }
   var wanted = (spec, fp) => ({ x: spec.x !== void 0 ? spec.x + fp.dx : void 0, y: spec.y !== void 0 ? spec.y + fp.dy : void 0 });
   function wholePixels(v) {
-    const near4 = Math.round(v);
-    return near4 === v ? [v] : [near4, near4 > v ? Math.floor(v) : Math.ceil(v), v];
+    const near6 = Math.round(v);
+    return near6 === v ? [v] : [near6, near6 > v ? Math.floor(v) : Math.ceil(v), v];
   }
-  function anchored(spec, box, fp, held, floor = -Infinity) {
+  function anchored(spec, box, fp, held2, floor = -Infinity) {
     const clear = (vs, d, at3) => vs.filter((v) => v + d >= Math.min(floor, at3) - 1e-6);
     const xs = spec.x !== void 0 ? [spec.x] : clear(wholePixels(box.x - fp.dx), fp.dx, box.x);
     const ys = spec.y !== void 0 ? [spec.y] : clear(wholePixels(box.y - fp.dy), fp.dy, box.y);
     for (const x of xs) {
       for (const y of ys) {
         const covers = { x: x + fp.dx, y: y + fp.dy, width: fp.width, height: fp.height };
-        if (!held.some((b) => overlaps(covers, b))) return { x, y };
+        if (!held2.some((b) => overlaps(covers, b))) return { x, y };
       }
     }
     const first2 = (vs, none) => vs.length && vs[0] !== void 0 ? vs[0] : none;
     return { x: first2(xs, Math.round(box.x - fp.dx)), y: first2(ys, Math.round(box.y - fp.dy)) };
   }
-  function besideHeld(held, at3, w, h, pad, floor = -Infinity) {
-    if (!held.length) return { x: at3.x !== void 0 ? at3.x : pad, y: at3.y !== void 0 ? at3.y : pad };
-    const top = Math.max(floor, Math.min(...held.map((b) => b.y)));
-    if (at3.x === void 0) return { x: Math.max(floor, Math.max(...held.map((b) => b.x + b.width)) + PLACE_GAP), y: at3.y !== void 0 ? at3.y : top };
+  function besideHeld(held2, at3, w, h, pad, floor = -Infinity) {
+    if (!held2.length) return { x: at3.x !== void 0 ? at3.x : pad, y: at3.y !== void 0 ? at3.y : pad };
+    const top = Math.max(floor, Math.min(...held2.map((b) => b.y)));
+    if (at3.x === void 0) return { x: Math.max(floor, Math.max(...held2.map((b) => b.x + b.width)) + PLACE_GAP), y: at3.y !== void 0 ? at3.y : top };
     const x = at3.x;
     if (at3.y !== void 0) return { x, y: at3.y };
-    if (!held.some((b) => overlaps({ x, y: top, width: w, height: h }, b))) return { x, y: top };
-    const column = held.filter((b) => b.x < x + w && x < b.x + b.width);
+    if (!held2.some((b) => overlaps({ x, y: top, width: w, height: h }, b))) return { x, y: top };
+    const column = held2.filter((b) => b.x < x + w && x < b.x + b.width);
     return { x, y: Math.max(floor, Math.max(...column.map((b) => b.y + b.height)) + PLACE_GAP) };
   }
   function grownBox(box, needW, needH) {
@@ -12236,8 +13348,8 @@
      *  beside what is on the page (besideHeld). */
     onPage(h, spec, fp) {
       if (spec.x !== void 0 && spec.y !== void 0) return { x: spec.x, y: spec.y };
-      const held = this.itemsOf(h).map((i) => i.box);
-      return anchored(spec, besideHeld(held, wanted(spec, fp), fp.width, fp.height, 0), fp, held);
+      const held2 = this.itemsOf(h).map((i) => i.box);
+      return anchored(spec, besideHeld(held2, wanted(spec, fp), fp.width, fp.height, 0), fp, held2);
     }
     /** Where a node covering `fp` lands in a section (its x/y, in the section's coordinates), by the spec's x/y and what
      *  the section holds: with neither, beside what it holds, or on a new row below when that would run the section into
@@ -12245,13 +13357,13 @@
      *  spec does not give (a row starts at the leftmost layer's edge, or at the margin when that is further left). */
     inSection(h, spec, fp) {
       if (spec.x !== void 0 && spec.y !== void 0) return { x: spec.x, y: spec.y };
-      const held = this.itemsOf(h).map((i) => i.box);
+      const held2 = this.itemsOf(h).map((i) => i.box);
       const w = fp.width, ht = fp.height;
-      if (!held.length || spec.x !== void 0 || spec.y !== void 0) return anchored(spec, besideHeld(held, wanted(spec, fp), w, ht, SECTION_PAD, SECTION_PAD), fp, held, SECTION_PAD);
-      const beside = besideHeld(held, {}, w, ht, SECTION_PAD, SECTION_PAD);
-      if (!this.runsInto(h, beside, w, ht)) return anchored(spec, beside, fp, held, SECTION_PAD);
-      const below2 = { x: Math.max(SECTION_PAD, Math.min(...held.map((b) => b.x))), y: Math.max(SECTION_PAD, Math.max(...held.map((b) => b.y + b.height)) + PLACE_GAP) };
-      return anchored(spec, this.runsInto(h, below2, w, ht) ? beside : below2, fp, held, SECTION_PAD);
+      if (!held2.length || spec.x !== void 0 || spec.y !== void 0) return anchored(spec, besideHeld(held2, wanted(spec, fp), w, ht, SECTION_PAD, SECTION_PAD), fp, held2, SECTION_PAD);
+      const beside2 = besideHeld(held2, {}, w, ht, SECTION_PAD, SECTION_PAD);
+      if (!this.runsInto(h, beside2, w, ht)) return anchored(spec, beside2, fp, held2, SECTION_PAD);
+      const below2 = { x: Math.max(SECTION_PAD, Math.min(...held2.map((b) => b.x))), y: Math.max(SECTION_PAD, Math.max(...held2.map((b) => b.y + b.height)) + PLACE_GAP) };
+      return anchored(spec, this.runsInto(h, below2, w, ht) ? beside2 : below2, fp, held2, SECTION_PAD);
     }
     /** Whether section `h`, grown to hold a box of `w`×`ht` at `at`, would run into one of its neighbours. */
     runsInto(h, at3, w, ht) {
@@ -12373,6 +13485,7 @@
     const placed = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);
     if (!placed) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
     (section || page).appendChild(root);
+    joined2(section || page, root);
     root.x = placed.x;
     root.y = placed.y;
     const grown = [];
@@ -12380,14 +13493,14 @@
       const kept = [];
       for (const g of grown.slice().reverse()) {
         if (g.s.removed) continue;
-        const held = pass.kept.get(g.s) || /* @__PURE__ */ new Set();
-        const heldW = held.has("width"), heldH = held.has("height");
-        const keepW = g.toW !== g.w && !heldW && !near2(g.s.width, g.toW), keepH = g.toH !== g.h && !heldH && !near2(g.s.height, g.toH);
+        const held2 = pass.kept.get(g.s) || /* @__PURE__ */ new Set();
+        const heldW = held2.has("width"), heldH = held2.has("height");
+        const keepW = g.toW !== g.w && !heldW && !near4(g.s.width, g.toW), keepH = g.toH !== g.h && !heldH && !near4(g.s.height, g.toH);
         const w = keepW || heldW || g.toW === g.w ? g.s.width : g.w, h = keepH || heldH || g.toH === g.h ? g.s.height : g.h;
-        if (!near2(w, g.s.width) || !near2(h, g.s.height)) g.s.resizeWithoutConstraints(w, h);
-        if (keepW) held.add("width");
-        if (keepH) held.add("height");
-        if (held.size) pass.kept.set(g.s, held);
+        if (!near4(w, g.s.width) || !near4(h, g.s.height)) g.s.resizeWithoutConstraints(w, h);
+        if (keepW) held2.add("width");
+        if (keepH) held2.add("height");
+        if (held2.size) pass.kept.set(g.s, held2);
         if (keepW || keepH) {
           kept.push("the section " + label3(g.s) + " was resized after this batch grew it to " + g.toW + "\xD7" + g.toH + ", so it keeps its " + (keepW && keepH ? "size, " + g.s.width + "\xD7" + g.s.height : keepW ? "width, " + g.s.width : "height, " + g.s.height));
         }
@@ -12398,8 +13511,10 @@
       for (const g of placed.grows) {
         const s = g.holder.node;
         if (!s || s.type !== "SECTION") continue;
+        stillAsShown(s);
         grown.push({ s, w: s.width, h: s.height, toW: g.width, toH: g.height });
         s.resizeWithoutConstraints(g.width, g.height);
+        asLeft(s);
       }
     } catch (e) {
       try {
@@ -12413,16 +13528,16 @@
       for (const g of grown) {
         if (g.s.removed) continue;
         const grewW = g.toW !== g.w, grewH = g.toH !== g.h;
-        const sameW = grewW && near2(g.s.width, g.toW), sameH = grewH && near2(g.s.height, g.toH);
+        const sameW = grewW && near4(g.s.width, g.toW), sameH = grewH && near4(g.s.height, g.toH);
         if (!sameW && !sameH) continue;
-        const whole = (sameW || !grewW) && (sameH || !grewH);
-        out.push("the section " + label3(g.s) + " it grew to " + g.toW + "\xD7" + g.toH + " keeps " + (whole ? "that size" : sameW ? "the width it grew to, " + g.toW : "the height it grew to, " + g.toH));
+        const whole3 = (sameW || !grewW) && (sameH || !grewH);
+        out.push("the section " + label3(g.s) + " it grew to " + g.toW + "\xD7" + g.toH + " keeps " + (whole3 ? "that size" : sameW ? "the width it grew to, " + g.toW : "the height it grew to, " + g.toH));
       }
       return out;
     };
     return { undo, left, warnings: placed.warnings };
   }
-  var near2 = (a, b) => Math.abs(a - b) < 5e-3;
+  var near4 = (a, b) => Math.abs(a - b) < 5e-3;
   var NEW_SECTION = SECTION_PAD * 2;
   var NEW_FRAME = 100;
   function leftIn(n, ours) {
@@ -12517,8 +13632,8 @@
     const origin = canvas.originOf(placed.holder);
     const spot = { pageId: page.id, x: origin.x + placed.x, y: origin.y + placed.y };
     if (s) return { lands: "in " + (s.node ? "" : "a new ") + "section '" + s.name + "'" + pageText, spot };
-    const beside = spec.x === void 0 && spec.y === void 0 && page.children.length > 0;
-    return { lands: (beside ? "right of the existing frames" : "at " + placed.x + ", " + placed.y) + pageText, spot };
+    const beside2 = spec.x === void 0 && spec.y === void 0 && page.children.length > 0;
+    return { lands: (beside2 ? "right of the existing frames" : "at " + placed.x + ", " + placed.y) + pageText, spot };
   }
   function pageHolding(n) {
     let p = n.parent;
@@ -12544,8 +13659,8 @@
       let p = loaded3.get(key);
       if (!p) {
         p = figma.loadFontAsync({ family, style: weight }).then(() => null, async () => {
-          const near4 = nearestNames(family + " " + weight, await availableNames());
-          return "font '" + family + " " + weight + "' is not available in this file" + (near4.length ? "; closest: " + quoteList(near4) : "");
+          const near6 = nearestNames(family + " " + weight, await availableNames());
+          return "font '" + family + " " + weight + "' is not available in this file" + (near6.length ? "; closest: " + quoteList(near6) : "");
         });
         loaded3.set(key, p);
       }
@@ -12612,9 +13727,9 @@
       if (bad !== null) out.push(bad);
     };
     for (const { s, path } of textsOf(spec, "tree", labels, [])) {
-      const styled = s.styles && s.styles.text !== void 0;
-      if (!styled) check(s.font && s.font.variationSettings, fontOf(s.font).family, path);
-      if (!styled) (s.runs || []).forEach((r, i) => {
+      const styled2 = s.styles && s.styles.text !== void 0;
+      if (!styled2) check(s.font && s.font.variationSettings, fontOf(s.font).family, path);
+      if (!styled2) (s.runs || []).forEach((r, i) => {
         if (r.textStyle === void 0 && r.font) check(r.font.variationSettings, runFontName(r.font, s.font).family, path + ".runs[" + i + "]");
       });
     }
@@ -12832,9 +13947,9 @@
     for (const [text, spec, style] of made2.rich.slice(from.rich)) {
       const runs = runsOf(spec);
       if (!runs) continue;
-      const held = holding(text, consent2);
-      held();
-      await applyRuns(text, runs, spec.font, style, runDeps(made2.refs, held));
+      const held2 = holding(text, consent2);
+      held2();
+      await applyRuns(text, runs, spec.font, style, runDeps(made2.refs, held2));
     }
     for (const p of made2.patches.slice(from.patches)) {
       await patchCopy(p.target, p.node, consent2);
@@ -13423,28 +14538,52 @@
     const from = node.parent;
     if (!from || !("insertChild" in from)) throw new Error("node " + label4(node) + " has no parent to move it from");
     const at3 = from.children.indexOf(node);
-    const x = node.x, y = node.y, w = node.width, h = node.height;
-    const sizing2 = "layoutSizingHorizontal" in node ? { h: node.layoutSizingHorizontal, v: node.layoutSizingVertical } : null;
+    const w = watch(node);
+    let left = null;
+    let made2 = /* @__PURE__ */ new Set();
+    const inMade = () => {
+      for (let p = node.parent; p; p = p.parent) if (made2.has(p.id)) return true;
+      return false;
+    };
+    w.add({ key: "place", label: "place", read: () => {
+      if (left && inMade()) return "as moved";
+      if (!left || node.parent !== parent) return node.parent ? node.parent.id : null;
+      const l = left, at4 = parent.children.indexOf(node);
+      return parent.children.every((c, i) => c === node || !l.beside.has(c) || l.before.has(c) === i < at4) ? "as moved" : "reordered";
+    } });
+    addSize(w, node);
+    addPlace(w, node);
     if (t.index === void 0) parent.appendChild(node);
     else parent.insertChild(t.index, node);
+    const put2 = parent.children.indexOf(node);
+    left = { beside: new Set(parent.children), before: new Set(parent.children.slice(0, put2)) };
+    w.settle();
     const applied = { id: node.id, parentId: parent.id };
     return {
       applied,
       kind: "moved node",
       what: "the move of " + label4(node),
       on: node,
-      restore() {
-        from.insertChild(Math.min(at3, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
-        if ((node.width !== w || node.height !== h) && "resize" in node) node.resize(w, h);
-        if (sizing2 && "layoutSizingHorizontal" in node) {
+      restore(_allowed, ours, pass = newRestorePass()) {
+        made2 = ours;
+        w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"]]);
+        if (!w.kept("place")) {
+          from.insertChild(Math.min(at3, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
+          const to = sizeTo(w, node);
+          if ((node.width !== to.width || node.height !== to.height) && "resize" in node) node.resize(to.width, to.height);
           const inFlex = !!node.parent && "layoutMode" in node.parent && node.parent.layoutMode !== "NONE";
           const ownFlex = "layoutMode" in node && node.layoutMode !== "NONE";
           const fits = (m) => m === "FILL" ? inFlex : m === "HUG" ? ownFlex || node.type === "TEXT" : inFlex || ownFlex;
-          if (node.layoutSizingHorizontal !== sizing2.h && fits(sizing2.h)) node.layoutSizingHorizontal = sizing2.h;
-          if (node.layoutSizingVertical !== sizing2.v && fits(sizing2.v)) node.layoutSizingVertical = sizing2.v;
+          for (const k of ["width", "height"]) {
+            const mode = sizingTo(w, k), f = sizingField(k);
+            if (typeof mode === "string" && Reflect.get(node, f) !== mode && fits(mode)) Reflect.set(node, f, mode);
+          }
+          const x = coordTo(w, "x"), y = coordTo(w, "y");
+          if (node.x !== x) node.x = x;
+          if (node.y !== y) node.y = y;
         }
-        if (node.x !== x) node.x = x;
-        if (node.y !== y) node.y = y;
+        const parts = w.finish(pass);
+        return parts.length ? keptSentence(label4(node), parts) : void 0;
       }
     };
   }
@@ -13483,7 +14622,7 @@
       const m = movedTo.get(x.id);
       return m !== void 0 ? m : x.parent;
     };
-    const under2 = (x) => {
+    const under3 = (x) => {
       const seen2 = /* @__PURE__ */ new Set();
       for (let p = x; p && !seen2.has(p.id); p = up(p)) {
         if (p.id === n.id) return true;
@@ -13494,7 +14633,7 @@
     const candidates = [...walk(n), ...[...moves.values()].flatMap((m) => walk(m.node))];
     const seen = /* @__PURE__ */ new Set();
     const out = [];
-    for (const c of candidates) if (!seen.has(c.id) && under2(c)) {
+    for (const c of candidates) if (!seen.has(c.id) && under3(c)) {
       seen.add(c.id);
       out.push(c);
     }
@@ -13503,7 +14642,7 @@
 
   // src/sources.ts
   var isKey2 = (ref2) => /^[0-9a-f]{40}$/i.test(ref2);
-  var getF2 = (o, k) => Reflect.get(o, k);
+  var getF3 = (o, k) => Reflect.get(o, k);
   function libraryOwned(what, library) {
     return what + " lives in " + (library ? "the library '" + library + "'" : "another library file (Figma does not tell plugins which)") + ", not in this file \u2014 change it in that library and publish it; this file then takes the update";
   }
@@ -13611,10 +14750,10 @@
         if (planned && m.kind === "none") return { error: "style '" + ref2 + "' is new in this batch (" + plannedWhere(planned) + "): give its fields in that row" };
         if (m.kind === "one") return { ok: m.item };
         if (m.kind === "many") return { error: "style '" + ref2 + "' matches " + m.matches.length + " styles \u2014 pass one's key or id: " + m.matches.slice(0, 3).map((st) => "'" + st.name + "' (" + st.type.toLowerCase() + ", " + st.id + ")").join(", ") };
-        const near4 = nearestNames(ref2, pool.map((st) => st.name));
+        const near6 = nearestNames(ref2, pool.map((st) => st.name));
         const elsewhere = kind ? all.filter((st) => st.name === ref2)[0] : void 0;
         if (elsewhere) return { error: "'" + ref2 + "' is a " + elsewhere.type.toLowerCase() + " style, and these fields are a " + kind + " style's" };
-        return { error: (kind ? kind + " " : "") + "style '" + ref2 + "' matches no style of this file (a library style is changed in its library)" + (near4.length ? "; closest: " + quoteList(near4) : "") };
+        return { error: (kind ? kind + " " : "") + "style '" + ref2 + "' matches no style of this file (a library style is changed in its library)" + (near6.length ? "; closest: " + quoteList(near6) : "") };
       }
     };
   }
@@ -13645,9 +14784,9 @@
       modes.push({ modeId: only.modeId, name: only.name, value: op.value });
       return { modes };
     }
-    const values = op.values || {};
-    for (const name of Object.keys(values)) {
-      const value = values[name];
+    const values2 = op.values || {};
+    for (const name of Object.keys(values2)) {
+      const value = values2[name];
       if (value === void 0) continue;
       const m = matchByName(name, coll.modes, (x) => x.name, (x) => [x.modeId]);
       if (m.kind === "one") {
@@ -13673,8 +14812,8 @@
     return "a " + String(type).toLowerCase() + " variable cannot be written yet";
   }
   function aliasOf(x) {
-    if (!x || typeof x !== "object" || getF2(x, "type") !== "VARIABLE_ALIAS") return null;
-    const id = getF2(x, "id");
+    if (!x || typeof x !== "object" || getF3(x, "type") !== "VARIABLE_ALIAS") return null;
+    const id = getF3(x, "id");
     return typeof id === "string" ? id : null;
   }
   function aliasesIn(graph, v) {
@@ -13867,8 +15006,8 @@
             fontNow.set(st.id, after);
           }
           if (tok.fontFamily !== void 0 || tok.fontStyle !== void 0 || tok.fontWeight !== void 0) fontUnknown.add(st.id);
-          for (const field of Object.keys(bv)) {
-            const a = bv[field];
+          for (const field2 of Object.keys(bv)) {
+            const a = bv[field2];
             if (!a) continue;
             let v = null;
             try {
@@ -13876,7 +15015,7 @@
             } catch {
               v = null;
             }
-            if (v) bound.push({ field, variable: v });
+            if (v) bound.push({ field: field2, variable: v });
           }
         }
         styles.set(index, { style: st, set, refs: empty(), font, bound });
@@ -13915,11 +15054,17 @@
   function applyVariable(t, consent2) {
     const v = t.variable;
     const kept = [];
-    const restore = (allowed2) => {
+    const w = watch(v);
+    const several = t.modes.length > 1;
+    for (const m of t.modes) w.add({ key: "mode:" + m.modeId, label: several ? "value in mode '" + m.name + "'" : "value", read: () => v.valuesByMode[m.modeId] });
+    const restore = (allowed2, _ours, pass = newRestorePass()) => {
+      w.decide(pass);
       for (const k of kept.slice().reverse()) {
         if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
-        if (k.value !== void 0) v.setValueForMode(k.modeId, k.value);
+        if (k.value !== void 0 && !w.kept("mode:" + k.modeId)) v.setValueForMode(k.modeId, k.value);
       }
+      const parts = w.finish(pass);
+      return parts.length ? keptSentence("the variable '" + v.name + "'", parts) : void 0;
     };
     try {
       for (const m of t.modes) {
@@ -13941,6 +15086,7 @@
       }
       throw e;
     }
+    w.settle();
     const applied = { id: v.id, modes: t.modes.map((m) => m.name) };
     return { applied, kind: "variable change", what: "the values of the variable '" + v.name + "'", restore };
   }
@@ -13955,13 +15101,14 @@
     const copy2 = (v) => v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v;
     if (st.type === "PAINT") out.paints = st.paints.slice();
     if (st.type === "EFFECT") out.effects = st.effects.slice();
-    if (st.type === "TEXT") for (const k of ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "paragraphSpacing", "paragraphIndent"]) out[k] = copy2(getF2(st, k));
+    if (st.type === "TEXT") for (const k of ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "paragraphSpacing", "paragraphIndent"]) out[k] = copy2(getF3(st, k));
     return out;
   }
   function putBack2(o, k, v) {
-    if (JSON.stringify(getF2(o, k)) === JSON.stringify(v)) return;
+    if (JSON.stringify(getF3(o, k)) === JSON.stringify(v)) return;
     if (!Reflect.set(o, k, v)) throw new Error("cannot set " + k);
   }
+  var STYLE_LABELS = { fontName: "font", fontSize: "font size", lineHeight: "line height", letterSpacing: "letter spacing", textCase: "case", textDecoration: "decoration", paragraphSpacing: "paragraph spacing", paragraphIndent: "paragraph indent" };
   async function applyStyle(t, consent2) {
     const st = t.style;
     const set = t.set;
@@ -13974,34 +15121,53 @@
         }
       }
     }
+    const w = watch(st);
     const old = keepStyle(st);
-    const restore = (allowed2) => {
+    const fields2 = Object.keys(old);
+    const boundTo = (k) => {
+      const b = st.type === "TEXT" ? (st.boundVariables || {})[k] : void 0;
+      return b ? b.id : null;
+    };
+    for (const k of fields2) {
+      const by = k === "fontName" ? ["fontFamily", "fontStyle", "fontWeight"] : [k];
+      w.add({ key: k, label: STYLE_LABELS[k] || k, read: () => ({ v: keepStyle(st)[k], bound: by.map(boundTo) }), view: (x) => {
+        const f = x;
+        return { bound: f.bound, v: k === "fontName" ? fontUnder(f.v, !!f.bound[0], !!(f.bound[1] || f.bound[2])) : f.bound[0] ? null : meaning(f.v) };
+      } });
+    }
+    const holder2 = (k) => k === "fontFamily" || k === "fontStyle" || k === "fontWeight" ? "fontName" : k;
+    const mine = (k) => !w.has(holder2(k)) || !w.kept(holder2(k));
+    const restore = (allowed2, _ours, pass = newRestorePass()) => {
       const check = () => {
         if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
       };
       check();
-      if (st.type === "PAINT") putBack2(st, "paints", old.paints);
-      if (st.type === "EFFECT") putBack2(st, "effects", old.effects);
+      w.decide(pass);
+      if (st.type === "PAINT" && mine("paints")) putBack2(st, "paints", old.paints);
+      if (st.type === "EFFECT" && mine("effects")) putBack2(st, "effects", old.effects);
       if (st.type === "TEXT") {
         const was = new Set(t.bound.map((b) => b.field));
         const nowBound = st.boundVariables || {};
-        for (const k of Object.keys(nowBound)) if (nowBound[k] && !was.has(k)) {
+        for (const k of Object.keys(nowBound)) if (nowBound[k] && !was.has(k) && mine(k)) {
           check();
           st.setBoundVariable(k, null);
         }
-        for (const k of ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "paragraphSpacing", "paragraphIndent"]) putBack2(st, k, old[k]);
+        for (const k of ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "paragraphSpacing", "paragraphIndent"]) if (mine(k)) putBack2(st, k, old[k]);
         const now = st.boundVariables || {};
         for (const b of t.bound) {
           check();
           const a = now[b.field];
-          if (!a || a.id !== b.variable.id) st.setBoundVariable(b.field, b.variable);
+          if (mine(b.field) && (!a || a.id !== b.variable.id)) st.setBoundVariable(b.field, b.variable);
         }
       }
-      putBack2(st, "description", old.description);
-      putBack2(st, "name", old.name);
+      if (mine("description")) putBack2(st, "description", old.description);
+      if (mine("name")) putBack2(st, "name", old.name);
+      const parts = w.finish(pass);
+      return parts.length ? keptSentence("the style '" + st.name + "'", parts) : void 0;
     };
     try {
       consent2();
+      stillAsShown(st);
       if (set.name !== void 0) st.name = set.name;
       if (set.description !== void 0) st.description = set.description;
       if (st.type === "PAINT" && set.paints) {
@@ -14034,6 +15200,7 @@
         const fam = tok.fontFamily ? t.refs.variables.get(tok.fontFamily) : void 0;
         const sty = tok.fontStyle ? t.refs.variables.get(tok.fontStyle) : void 0;
         const weight = tok.fontWeight !== void 0 && tok.fontWeight !== null;
+        asLeft(st);
         if (fam || sty || weight) {
           const families = [st.fontName.family];
           const styles = [st.fontName.style];
@@ -14056,6 +15223,7 @@
             }
           }
         }
+        backFrom(st);
         for (const k of Object.keys(tok)) {
           const ref2 = tok[k];
           if (ref2 === void 0) continue;
@@ -14076,6 +15244,8 @@
       }
       throw e;
     }
+    w.settle();
+    asLeft(st);
     return { applied: { id: st.id }, kind: "style change", what: "the " + st.type.toLowerCase() + " style '" + st.name + "'", restore };
   }
   function boundIds(node, out) {
@@ -14085,26 +15255,26 @@
         for (const x of v) walk(x, depth + 1);
         return;
       }
-      if (getF2(v, "type") === "VARIABLE_ALIAS") {
-        const id = getF2(v, "id");
+      if (getF3(v, "type") === "VARIABLE_ALIAS") {
+        const id = getF3(v, "id");
         if (typeof id === "string") out.add(id);
         return;
       }
-      for (const k of Object.keys(v)) walk(getF2(v, k), depth + 1);
+      for (const k of Object.keys(v)) walk(getF3(v, k), depth + 1);
     };
     try {
-      walk(getF2(node, "boundVariables"), 0);
+      walk(getF3(node, "boundVariables"), 0);
     } catch {
     }
     for (const k of ["fills", "strokes", "effects"]) {
       let list = null;
       try {
-        list = getF2(node, k);
+        list = getF3(node, k);
       } catch {
         list = null;
       }
       if (Array.isArray(list)) {
-        for (const p of list) if (p && typeof p === "object") walk(getF2(p, "boundVariables"), 0);
+        for (const p of list) if (p && typeof p === "object") walk(getF3(p, "boundVariables"), 0);
       }
     }
   }
@@ -14121,18 +15291,18 @@
         for (const x of v) scan(x);
         return;
       }
-      if (getF2(v, "type") === "VARIABLE_ALIAS") {
-        const id = getF2(v, "id");
+      if (getF3(v, "type") === "VARIABLE_ALIAS") {
+        const id = getF3(v, "id");
         if (typeof id === "string") out.add(id);
         return;
       }
-      for (const k of Object.keys(v)) scan(getF2(v, k));
+      for (const k of Object.keys(v)) scan(getF3(v, k));
     };
-    scan(getF2(st, "boundVariables"));
+    scan(getF3(st, "boundVariables"));
     for (const k of ["paints", "effects", "layoutGrids"]) {
-      const list = getF2(st, k);
+      const list = getF3(st, k);
       if (Array.isArray(list)) {
-        for (const p of list) if (p && typeof p === "object") scan(getF2(p, "boundVariables"));
+        for (const p of list) if (p && typeof p === "object") scan(getF3(p, "boundVariables"));
       }
     }
     return out;
@@ -14369,7 +15539,7 @@
   }
 
   // src/keyed.ts
-  var isObj12 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj14 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var label5 = (n) => "'" + n.name + "' (" + n.id + ")";
   async function findResult(key) {
     const id = readIndex(key);
@@ -14463,7 +15633,7 @@
     };
     for (const [index, op] of ops.entries()) {
       const comp = op.op === "createTree" ? componentRootOf(op.tree) : null;
-      if (op.op !== "createTree" || !isObj12(op.tree) || typeof op.tree.key !== "string" && !comp) continue;
+      if (op.op !== "createTree" || !isObj14(op.tree) || typeof op.tree.key !== "string" && !comp) continue;
       const key = comp ? componentKey(comp.name) : String(op.tree.key);
       const what = comp ? "component '" + comp.name + "'" : "tree.key '" + key + "'";
       const bad = (message) => {
@@ -14519,6 +15689,17 @@
       }
       const plan = planUpdate(old, t.spec);
       const before = problems.length;
+      for (const u of plan.unsure) {
+        bad(u.path + (u.refs.length > 1 ? " could be any of " + u.refs.slice(0, 3).map(label5).join(", ") + (u.refs.length > 3 ? " and " + (u.refs.length - 3) + " more" : "") : " shares only its place with " + u.refs.map(label5).join("")) + ", and the designer changed " + (u.refs.length > 1 ? "one of them" : "it") + " by hand, so the update could put their edit on the wrong layer; send the spec sent last time again with a `handle` on each of these layers (it changes nothing), then send this one with the same handles");
+      }
+      const carried = /* @__PURE__ */ new Map();
+      for (const [i, b] of plan.builds.entries()) {
+        const from = b.replaces;
+        if (!from || from.type !== "TEXT" || nodeKind(b.spec) !== "TEXT" || !b.was) continue;
+        const c = carriedFrom(from, b.was, b.spec);
+        if (c && "problem" in c) bad(b.path + ": " + label5(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
+        else if (c) carried.set(i, c);
+      }
       const legacy = [];
       for (const b of plan.builds) {
         const l = b.replaces ? legacyIn(b.replaces, key) : null;
@@ -14560,6 +15741,15 @@
           }
         }
       }
+      for (const u of plan.updates) {
+        if (!u.font || u.ref.type !== "TEXT" || goneFrom(u.ref, bad, "node", u.path + ": ")) continue;
+        const fonts = await fontsToKeep(u.ref);
+        for (const f of fonts) {
+          const m = await loadFont(f);
+          if (goneFrom(u.ref, bad, "node", u.path + ": ")) break;
+          if (m) bad(u.path + " (" + label5(u.ref) + "): it uses the " + m + ", so it cannot be changed");
+        }
+      }
       const patches = /* @__PURE__ */ new Map();
       for (const [i, u] of plan.updates.entries()) {
         if (!u.set) continue;
@@ -14575,7 +15765,7 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
+      if (problems.length === before) t.update = { key, root, plan, patches, carried, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
     }
     return { problems };
   }
@@ -14630,7 +15820,7 @@
   async function keyedImpact(ops, own4, warn) {
     const steps2 = [];
     for (const [index, op] of ops.entries()) {
-      if (op.op !== "createTree" || !isObj12(op.tree)) continue;
+      if (op.op !== "createTree" || !isObj14(op.tree)) continue;
       const comp = componentRootOf(op.tree);
       if (typeof op.tree.key !== "string" && !comp) continue;
       try {
@@ -14677,44 +15867,52 @@
   var PLACE_FIELDS = ["absolute", "grow", "alignSelf"];
   var BEFORE_FIELDS = [...PLACE_FIELDS, "clip"];
   var AFTER_FIELDS = ["sizeLimits", "strokesInLayout", "x", "y"];
-  function boundTo(n, k) {
-    const bv = "boundVariables" in n ? n.boundVariables : void 0;
-    const a = isObj12(bv) ? bv[k] : void 0;
-    return isObj12(a) && typeof a.id === "string" ? a.id : null;
-  }
+  var EXTRA_LABELS = { clipsContent: "clipping", minWidth: "size limits", maxWidth: "size limits", minHeight: "size limits", maxHeight: "size limits", strokesIncludedInLayout: "strokes in the layout", x: "position", y: "position" };
   function applyExtras(n, s, fields2, only, variables, changes) {
     const todo = only.filter((f) => fields2.indexOf(f) >= 0);
     if (!todo.length) return;
+    const w = watch(n);
     const kept = [];
     const limits = todo.indexOf("sizeLimits") >= 0;
-    const bound = limits ? LIMITS.map((k) => [k, boundTo(n, k)]) : [];
-    const size2 = limits ? { w: n.width, h: n.height, sizing: ["layoutSizingHorizontal", "layoutSizingVertical"].map((k) => [k, k in n ? Reflect.get(n, k) : void 0]) } : null;
+    if (limits) {
+      for (const k of LIMITS) if (k in n) addField(w, n, k, "size limits");
+      addSize(w, n);
+    }
     changes.push({
       applied: { id: n.id },
       kind: "updated node",
       what: "the place, clipping or size limits of " + label5(n),
       on: n,
-      async restore(allowed2) {
-        for (const [k, v] of kept.slice().reverse()) if (k !== "clipsContent" || Reflect.get(n, k) !== v) Reflect.set(n, k, v);
-        if (size2) {
-          if ((n.width !== size2.w || n.height !== size2.h) && "resize" in n) n.resize(size2.w, size2.h);
-          for (const [k, v] of size2.sizing) if (v !== void 0 && Reflect.get(n, k) !== v) Reflect.set(n, k, v);
+      async restore(allowed2, _ours, pass = newRestorePass()) {
+        w.decide(pass);
+        for (const k of kept.slice().reverse()) if (!w.kept(k) && (k !== "clipsContent" || Reflect.get(n, k) !== fieldTo(w, k))) Reflect.set(n, k, fieldTo(w, k));
+        if (limits) {
+          const to = sizeTo(w, n);
+          if ((n.width !== to.width || n.height !== to.height) && "resize" in n) n.resize(to.width, to.height);
+          for (const k of ["width", "height"]) {
+            const v = sizingTo(w, k);
+            if (v !== void 0 && Reflect.get(n, sizingField(k)) !== v) Reflect.set(n, sizingField(k), v);
+          }
         }
-        for (const [k, id] of bound) {
-          if (boundTo(n, k) === id) continue;
+        for (const k of limits ? LIMITS : []) {
+          if (!w.has(k) || w.kept(k)) continue;
+          const id = w.to(k).bound;
+          if (boundId(n, k) === id) continue;
           const v = id ? await figma.variables.getVariableByIdAsync(id) : null;
           stillToRestore(n);
           if (id && !allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
           n.setBoundVariable(k, v);
         }
+        const parts = w.finish(pass);
+        return parts.length ? keptSentence(label5(n), parts) : void 0;
       }
     });
     const put2 = (k, v) => {
       if (!(k in n)) return;
-      const was = Reflect.get(n, k);
-      if (was === v) return;
+      if (Reflect.get(n, k) === v) return;
+      addField(w, n, k, EXTRA_LABELS[k] || "place in the auto-layout");
       if (!Reflect.set(n, k, v)) throw new Error("cannot set " + k);
-      kept.push([k, was]);
+      kept.push(k);
     };
     const parent = n.parent;
     const onPage = !parent || parent.type === "PAGE";
@@ -14729,11 +15927,60 @@
         for (const k of LIMITS) {
           const ref2 = s.tokens && s.tokens[k];
           const v = ref2 !== void 0 ? variables.get(ref2) : void 0;
-          if (v && boundTo(n, k) !== v.id) n.setBoundVariable(k, v);
+          if (v && boundId(n, k) !== v.id) n.setBoundVariable(k, v);
         }
       } else if (f === "strokesInLayout") put2("strokesIncludedInLayout", s.strokesInLayout === true);
       else if ((f === "x" || f === "y") && s[f] !== void 0 && (onPage || !inFlex || s.absolute === true)) put2(f, s[f]);
     }
+    w.settle();
+  }
+  var ALIGN_H = { left: "LEFT", center: "CENTER", right: "RIGHT", justified: "JUSTIFIED" };
+  async function applyFont(n, from, to, consent2, changes) {
+    const still = () => stillInDocument(n);
+    const kept = await keepText(n, still);
+    still();
+    consent2();
+    stillAsShown(n);
+    const w = watch(n);
+    for (const k of ["textAlignHorizontal", "textAlignVertical"]) if (k in n) addField(w, n, k, "alignment");
+    addSize(w, n);
+    const back = restoring(n, kept);
+    changes.push({
+      applied: { id: n.id },
+      kind: "updated node",
+      what: "the font of " + label5(n),
+      on: n,
+      async restore(allowed2, ours, pass = newRestorePass()) {
+        w.decide(pass);
+        const text = await back(allowed2, ours, pass);
+        stillToRestore(n);
+        for (const k of ["textAlignHorizontal", "textAlignVertical"]) if (w.has(k) && !w.kept(k) && n[k] !== fieldTo(w, k)) Reflect.set(n, k, fieldTo(w, k));
+        const size2 = sizeTo(w, n);
+        if (n.width !== size2.width || n.height !== size2.height) {
+          const auto = n.textAutoResize;
+          n.resize(size2.width, size2.height);
+          if (n.textAutoResize !== auto) n.textAutoResize = auto;
+        }
+        const parts = w.finish(pass);
+        return joined([...text ? [text] : [], ...parts.length ? [keptSentence(label5(n), parts)] : []]);
+      }
+    });
+    const differs2 = (k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]);
+    if (differs2("family") || differs2("weight") || differs2("variationSettings")) {
+      const { family, weight } = fontOf(to);
+      const vs = to.variationSettings;
+      n.fontName = vs && Object.keys(vs).length ? { family, style: weight, variationSettings: vs } : { family, style: weight };
+    }
+    if (differs2("size")) n.fontSize = to.size !== void 0 ? to.size : 12;
+    if (differs2("lineHeight")) n.lineHeight = to.lineHeight ? LINE_HEIGHT(to.lineHeight) : { unit: "AUTO" };
+    if (differs2("letterSpacing")) n.letterSpacing = to.letterSpacing ? LETTER_SPACING(to.letterSpacing) : { unit: "PERCENT", value: 0 };
+    if (differs2("case")) n.textCase = to.case ? TEXT_CASE(to.case) : "ORIGINAL";
+    if (differs2("decoration")) n.textDecoration = to.decoration ? DECORATION(to.decoration) : "NONE";
+    if (differs2("align")) n.textAlignHorizontal = ALIGN_H[to.align || "left"];
+    if (differs2("valign")) n.textAlignVertical = to.valign === "center" ? "CENTER" : to.valign === "bottom" ? "BOTTOM" : "TOP";
+    kept.settle();
+    w.settle();
+    asLeft(n);
   }
   var childOf = (n, parent) => !n.removed && n.parent === parent;
   function arrange(parent, want) {
@@ -14763,16 +16010,28 @@
     const putBack4 = () => {
       arrange(parent, was.filter((c) => childOf(c, parent)));
     };
+    let left = null;
+    const reordered = () => {
+      if (!left) return false;
+      const now = parent.children.filter((c) => (left || []).indexOf(c) >= 0);
+      const then = left.filter((c) => now.indexOf(c) >= 0);
+      return now.some((c, i) => c !== then[i]);
+    };
     const change = {
       applied: { id: parent.id },
       kind: "reordered frame",
       what: "the order of the layers in " + label5(parent),
       on: parent,
-      restore: putBack4
+      restore() {
+        if (reordered()) return keptSentence(label5(parent), ["layer order"]);
+        putBack4();
+        return void 0;
+      }
     };
     changes.push(change);
     try {
       arrange(parent, want);
+      left = parent.children.slice();
     } catch (e) {
       if (allowed2()) {
         try {
@@ -14803,14 +16062,23 @@
   async function applyUpdate(t, u, consent2, allowed2, changes) {
     const { plan, key } = u;
     const changed = [];
+    if (u.component) stillAsShown(u.root);
     const unwired = u.component ? unwireGoing(u.component.defs, consent2, changes) : [];
+    if (u.component) asLeft(u.root);
     for (const [i, up] of plan.updates.entries()) {
       const p = u.patches.get(i);
       stillInDocument(up.ref);
       if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
+      stillAsShown(up.ref);
       if (up.extras.length) {
         consent2();
         applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes);
+        asLeft(up.ref);
+      }
+      if (up.font && up.ref.type === "TEXT") {
+        consent2();
+        await applyFont(up.ref, up.font.from, up.font.to, consent2, changes);
+        stillInDocument(up.ref);
       }
       if (p) {
         consent2();
@@ -14820,14 +16088,18 @@
         stillInDocument(up.ref);
         consent2();
         applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes);
+        asLeft(up.ref);
       }
       changed.push({ id: up.ref.id, ...up.spec.handle !== void 0 ? { handle: up.spec.handle } : {}, fields: up.fields });
     }
     const made2 = newMade(t.refs, t.clones);
     const built = [];
-    for (const b of plan.builds) {
+    for (const w of plan.byPlace) if (inDocument(w.ref)) t.landed.push(w.path + ": " + label5(w.ref) + " was taken for this child by its place alone (they share no words), and keeps what the designer changed on it by hand that the spec does not set; if it is another layer, give it a `handle`");
+    for (const [i, b] of plan.builds.entries()) {
       consent2();
       const from = madeFrom(made2);
+      stillAsShown(b.parent);
+      const beside2 = inDocument(b.parent) ? b.parent.children.slice() : [];
       const n = await buildSubtree(b.spec, b.parent, made2, consent2, changes);
       const mine = madeNodes(made2, from);
       const owns = [n, ...mine];
@@ -14835,6 +16107,26 @@
         takeBack(owns, ours);
       } });
       stampAll(made2, key, from.pairs);
+      if (guarded() && inDocument(b.parent)) {
+        const now = b.parent.children.filter((c2) => beside2.indexOf(c2) >= 0);
+        if (beside2.filter((c2) => now.indexOf(c2) >= 0).some((c2, k) => c2 !== now[k])) throw new ShownChanged(label5(b.parent) + " changed while the write was being applied");
+        backFrom(b.parent, ["order", "order " + b.parent.id, "+"]);
+      }
+      const c = u.carried.get(i);
+      const old = b.replaces;
+      if (c && old && old.type === "TEXT" && n.type === "TEXT") {
+        const still = () => {
+          stillInDocument(old);
+          stillInDocument(n);
+          consent2();
+          if (inDocument(b.parent)) backFrom(b.parent, [n.id]);
+        };
+        still();
+        await carryOver(old, n, c, still);
+        still();
+        const kept2 = [...c.words !== void 0 ? ["the words " + quoted(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []];
+        t.landed.push(b.path + ": " + label5(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept2.length ? " with " + (kept2.length > 1 ? kept2.slice(0, -1).join(", ") + " and " + kept2[kept2.length - 1] : kept2.join("")) + " the designer had given it by hand" : "") + (c.font ? (kept2.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
+      }
       built.push(n);
     }
     for (const k of plan.kept) stillInDocument(k.ref);
@@ -14842,7 +16134,9 @@
     const replaced = plan.builds.map((b) => b.replaces);
     for (const o of plan.orders) {
       consent2();
+      stillAsShown(o.parent);
       applyOrder(o, built, replaced, allowed2, changes);
+      asLeft(o.parent);
     }
     if (plan.stamps.length) {
       consent2();
@@ -14870,9 +16164,13 @@
             root.layoutSizingVertical = sizing2.v;
           }
         } });
+        stillAsShown(root);
         arrangeVariants(root, t.spec, built.filter((n) => n.type === "COMPONENT" && n.parent === root));
+        asLeft(root);
       }
+      stillAsShown(root);
       const synced = syncComponent(u.component.defs, unwired, made2.pairs, consent2, changes);
+      asLeft(root);
       props = synced.props;
       rewired = synced.rewired;
     }
@@ -15120,15 +16418,15 @@
       const scoped = await layersIn(rule, bad, shown4 ? shown4.selection : void 0);
       const hits = await matchesOf(rule, scoped.hits, bad);
       if (problems.length > before) continue;
-      const match2 = matchOf(op, hits);
-      matches.set(index, match2);
+      const match = matchOf(op, hits);
+      matches.set(index, match);
       const what = "its rule (" + describeWhere(rule.where) + ") matches ";
       if (hits.length > MAX_RULE_MATCHES) {
         bad(what + hits.length + " layers on " + describeScope(rule.scope) + ", over " + MAX_RULE_MATCHES + ": narrow it (another kind, a name) or its scope (pages, the selection)");
         continue;
       }
       if (mode.kind === "approved") {
-        if (shown4 !== void 0 && shown4.token !== match2.token) {
+        if (shown4 !== void 0 && shown4.token !== match.token) {
           bad("the layers its rule matches are not the ones the card showed (" + String(tokenCount(shown4.token)) + " then, " + hits.length + " now, or on other pages): send it again");
           continue;
         }
@@ -15137,11 +16435,11 @@
           bad(what + "no layer on " + describeScope(rule.scope) + ": nothing to change (a dry run shows what it matches)");
           continue;
         }
-        if (op.token === void 0 && match2.needsToken) {
+        if (op.token === void 0 && match.needsToken) {
           bad(what + hits.length + " layers (over " + RULE_TOKEN_MIN + "): dry-run the batch first (dryRun: true) and send this op again with the `token` its `match` gives");
           continue;
         }
-        if (op.token !== void 0 && op.token !== match2.token) {
+        if (op.token !== void 0 && op.token !== match.token) {
           const was = tokenCount(op.token);
           const why = was === null ? "a token it did not give" : was === hits.length ? was + " then and now: other layers, or a token from before the plugin was reloaded or from another file" : was + " then, " + hits.length + " now";
           bad("the layers its rule matches changed since the dry run that gave its token (" + why + "): dry-run it again and send the new `token`");
@@ -15170,7 +16468,7 @@
         continue;
       }
       uses.push(...patchUses(index, set).map((u) => ({ ...u, op: op.op })));
-      targets.set(index, { matches: resolved, match: match2, ids: hits.map((h) => h.node.id), ...scoped.selection ? { selection: scoped.selection } : {} });
+      targets.set(index, { matches: resolved, match, ids: hits.map((h) => h.node.id), ...scoped.selection ? { selection: scoped.selection } : {} });
     }
     const r = uses.length ? await resolveRefs(uses, loadFont) : null;
     if (r) {
@@ -15186,8 +16484,8 @@
     for (const [index, op] of ops.entries()) {
       if (op.op !== "patchWhere") continue;
       const said2 = problems.filter((p) => p.index === index).map((p) => p.message);
-      const match2 = matches.get(index);
-      out.push({ index, op: op.op, ...match2 ? { match: match2 } : {}, ...said2.length ? { problem: said2.join("; ") } : {} });
+      const match = matches.get(index);
+      out.push({ index, op: op.op, ...match ? { match } : {}, ...said2.length ? { problem: said2.join("; ") } : {} });
     }
     return out;
   }
@@ -15218,15 +16516,15 @@
     }
     return steps2;
   }
-  var getF3 = (o, k) => Reflect.get(o, k);
+  var getF4 = (o, k) => Reflect.get(o, k);
   function aliasId(x) {
-    if (!x || typeof x !== "object" || getF3(x, "type") !== "VARIABLE_ALIAS") return null;
-    const id = getF3(x, "id");
+    if (!x || typeof x !== "object" || getF4(x, "type") !== "VARIABLE_ALIAS") return null;
+    const id = getF4(x, "id");
     return typeof id === "string" ? id : null;
   }
   function hexOfRgba(x) {
     if (!x || typeof x !== "object") return null;
-    const r = getF3(x, "r"), g = getF3(x, "g"), b = getF3(x, "b"), a = getF3(x, "a");
+    const r = getF4(x, "r"), g = getF4(x, "g"), b = getF4(x, "b"), a = getF4(x, "a");
     if (typeof r !== "number" || typeof g !== "number" || typeof b !== "number") return null;
     return formatHex({ r: r * 255, g: g * 255, b: b * 255, a: typeof a === "number" ? a : 1 });
   }
@@ -15328,13 +16626,13 @@
     }
     const styles = /* @__PURE__ */ new Map();
     const hasAxes = (st) => {
-      const vs = getF3(st.fontName, "variationSettings");
+      const vs = getF4(st.fontName, "variationSettings");
       return !!vs && typeof vs === "object" && Object.keys(vs).length > 0;
     };
     const changesVariables = ops.some((o) => o.op === "setVariable") || targets.some((t) => t.kind === "variables" && t.rows.some((r) => r.existing !== null));
     const boundFields = (st) => {
-      const bv = getF3(st, "boundVariables");
-      return !!bv && typeof bv === "object" && Object.keys(bv).some((k) => getF3(bv, k) !== void 0 && getF3(bv, k) !== null);
+      const bv = getF4(st, "boundVariables");
+      return !!bv && typeof bv === "object" && Object.keys(bv).some((k) => getF4(bv, k) !== void 0 && getF4(bv, k) !== null);
     };
     const steady = (st) => !changesVariables || !boundFields(st);
     const plainParagraph = (st) => !hasAxes(st) && !st.paragraphIndent && !st.paragraphSpacing && !st.listSpacing && (st.leadingTrim === void 0 || st.leadingTrim === "NONE");
@@ -15454,11 +16752,11 @@
     return out;
   }
   function plainColor(c) {
-    const src = getF3(c, "sourceColor");
+    const src = getF4(c, "sourceColor");
     if (src === void 0 || src === null) return true;
-    if (typeof src !== "object" || getF3(src, "space") !== "SRGB") return false;
+    if (typeof src !== "object" || getF4(src, "space") !== "SRGB") return false;
     const byte = (v) => typeof v === "number" ? Math.round(v * 255) : null;
-    return byte(getF3(src, "r")) === byte(c.r) && byte(getF3(src, "g")) === byte(c.g) && byte(getF3(src, "b")) === byte(c.b);
+    return byte(getF4(src, "r")) === byte(c.r) && byte(getF4(src, "g")) === byte(c.g) && byte(getF4(src, "b")) === byte(c.b);
   }
   async function paintStyleTable(targets, edited) {
     return styleCandidates(await figma.getLocalPaintStylesAsync(), "paint", targets, edited, (st) => {
@@ -15477,8 +16775,8 @@
     const out = [];
     for (const e of list) {
       if (e.visible === false) return null;
-      const bv = getF3(e, "boundVariables");
-      if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF3(bv, k))) return null;
+      const bv = getF4(e, "boundVariables");
+      if (bv && typeof bv === "object" && Object.keys(bv).some((k) => getF4(bv, k))) return null;
       if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
         if (e.blendMode !== void 0 && e.blendMode !== "NORMAL") return null;
         if (!plainColor(e.color)) return null;
@@ -15487,7 +16785,7 @@
         const base2 = { color, offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, spread: e.spread === void 0 ? 0 : e.spread };
         out.push(e.type === "DROP_SHADOW" ? { type: "drop_shadow", ...base2, ...e.showShadowBehindNode === true ? { behindNode: true } : {} } : { type: "inner_shadow", ...base2 });
       } else if (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") {
-        const kind = getF3(e, "blurType");
+        const kind = getF4(e, "blurType");
         if (kind !== void 0 && kind !== "NORMAL") return null;
         out.push({ type: e.type === "LAYER_BLUR" ? "layer_blur" : "background_blur", radius: e.radius });
       } else return null;
@@ -15518,9 +16816,9 @@
     for (let p = n; p; p = p.parent) if (p.id === of.id) return true;
     return false;
   }
-  var wiredTo = (n, field) => {
+  var wiredTo = (n, field2) => {
     const refs2 = "componentPropertyReferences" in n ? n.componentPropertyReferences : null;
-    const k = refs2 ? refs2[field] : void 0;
+    const k = refs2 ? refs2[field2] : void 0;
     return typeof k === "string" ? k : void 0;
   };
   function pairLayers(frame, comp, path, defs, p) {
@@ -15794,10 +17092,10 @@
       this.reason = reason;
     }
   };
-  var getF4 = (o, k) => Reflect.get(o, k);
+  var getF5 = (o, k) => Reflect.get(o, k);
   function aliasId2(x) {
-    if (!x || typeof x !== "object" || getF4(x, "type") !== "VARIABLE_ALIAS") return null;
-    const id = getF4(x, "id");
+    if (!x || typeof x !== "object" || getF5(x, "type") !== "VARIABLE_ALIAS") return null;
+    const id = getF5(x, "id");
     return typeof id === "string" ? id : null;
   }
   var STYLE_TYPE = { paint: "PAINT", text: "TEXT", effect: "EFFECT" };
@@ -16013,8 +17311,8 @@
         const st = s.existing && s.existing.type === "TEXT" ? s.existing : null;
         const bv = st ? st.boundVariables || {} : {};
         if (st) {
-          for (const field of Object.keys(bv)) {
-            const a = bv[field];
+          for (const field2 of Object.keys(bv)) {
+            const a = bv[field2];
             if (!a) continue;
             let v = null;
             try {
@@ -16022,7 +17320,7 @@
             } catch {
               v = null;
             }
-            if (v) s.bound.push({ field, variable: v });
+            if (v) s.bound.push({ field: field2, variable: v });
           }
         }
         const tok = s.row.set.tokens || {};
@@ -16101,9 +17399,9 @@
         }
       }
       if (found === null) continue;
-      const chain = [from];
-      for (let k = found; k !== void 0 && k !== from; k = back.get(k)) chain.splice(1, 0, k);
-      const label8 = async (k) => {
+      const chain2 = [from];
+      for (let k = found; k !== void 0 && k !== from; k = back.get(k)) chain2.splice(1, 0, k);
+      const label9 = async (k) => {
         const r = byKey.get(k);
         if (r) return "'" + r.name + "'";
         let v = null;
@@ -16115,7 +17413,7 @@
         return v ? "'" + v.name + "'" : k.slice(3);
       };
       const names = [];
-      for (const k of chain.concat([from])) names.push(await label8(k));
+      for (const k of chain2.concat([from])) names.push(await label9(k));
       out.push({ index: start.op, op: "createVariables", message: "variables[" + start.index + "]: the aliases " + names.join(" \u2192 ") + " make a loop" });
       break;
     }
@@ -16146,36 +17444,73 @@
     const createdVars = [];
     const kept = [];
     const cleared = [];
+    const cells0 = /* @__PURE__ */ new Map();
     const applied = {};
     const change = {
       applied,
       kind: "created variable table",
       what: "the variables of the collection '" + t.name + "'",
-      restore(allowed2) {
+      // A value the designer changed since stays, and is said (kept.ts); so does a collection this made that they have put
+      // a variable of their own in, or changed a mode the table added to.
+      async restore(allowed2, _ours, pass = newRestorePass()) {
         const check = () => {
           if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
         };
-        if (made2 && coll) {
+        const said2 = [];
+        for (const w of cells0.values()) w.decide(pass);
+        const mine = (v, modeId) => {
+          const w = cells0.get(v);
+          return !w || !w.has("mode:" + modeId) || !w.kept("mode:" + modeId);
+        };
+        const taken = createdVars.filter((v) => {
+          const w = cells0.get(v);
+          return !!w && Object.keys(v.valuesByMode).some((m) => w.has("mode:" + m) && w.kept("mode:" + m));
+        });
+        const own4 = new Set(createdVars.filter((v) => taken.indexOf(v) < 0).map((v) => v.id));
+        const theirs = coll && made2 ? coll.variableIds.filter((id) => !own4.has(id)) : [];
+        if (made2 && coll && !theirs.length) {
           check();
           coll.remove();
         } else {
+          if (theirs.length) said2.push("the collection '" + t.name + "' stays: " + theirs.length + (theirs.length === 1 ? " variable" : " variables") + " in it " + (theirs.length === 1 ? "was" : "were") + " added or changed since");
           for (const k of kept.slice().reverse()) {
             check();
-            if (k.value !== void 0) k.v.setValueForMode(k.modeId, k.value);
+            if (k.value !== void 0 && taken.indexOf(k.v) < 0 && mine(k.v, k.modeId)) k.v.setValueForMode(k.modeId, k.value);
           }
           for (const v of createdVars.slice().reverse()) {
+            if (taken.indexOf(v) >= 0) continue;
             check();
             v.remove();
           }
           for (const m of added.slice().reverse()) {
             check();
-            if (coll) coll.removeMode(m.id);
+            if (!coll) continue;
+            const now = coll.modes.filter((x) => x.modeId === m.id)[0];
+            if (!now) continue;
+            let used = now.name !== m.name;
+            for (const [v, w] of cells0) if (w.has("mode:" + m.id) && w.kept("mode:" + m.id) && !own4.has(v.id)) used = true;
+            for (const id of used ? [] : coll.variableIds) {
+              const v = await figma.variables.getVariableByIdAsync(id);
+              check();
+              if (v && !own4.has(id) && !(cells0.get(v) && cells0.get(v).has("mode:" + m.id)) && !same2(v.valuesByMode[m.id], v.valuesByMode[coll.defaultModeId])) {
+                used = true;
+                break;
+              }
+            }
+            if (used) said2.push("the mode '" + now.name + "' this batch added to '" + t.name + "' stays: it was changed since");
+            else coll.removeMode(m.id);
           }
         }
         for (const k of cleared.slice().reverse()) {
           check();
-          k.v.setValueForMode(k.modeId, k.value);
+          if (mine(k.v, k.modeId)) k.v.setValueForMode(k.modeId, k.value);
         }
+        for (const [v, w] of cells0) {
+          if (own4.has(v.id)) continue;
+          const parts = w.finish(pass);
+          if (parts.length) said2.push(keptSentence("the variable '" + v.name + "'", parts));
+        }
+        return joined(said2);
       }
     };
     changes.push(change);
@@ -16277,6 +17612,16 @@
       if (!v) throw new Error("variable '" + r.name + "' was not made");
       outcome.push([v.id, !r.existing ? "created" : JSON.stringify(v.valuesByMode) === before.get(r) ? "unchanged" : "updated"]);
     }
+    for (const k of [...kept, ...cleared]) {
+      let w = cells0.get(k.v);
+      if (!w) {
+        w = watch(k.v);
+        cells0.set(k.v, w);
+      }
+      const mode = c.modes.filter((m) => m.modeId === k.modeId)[0];
+      w.add({ key: "mode:" + k.modeId, label: "value" + (mode && c.modes.length > 1 ? " in mode '" + mode.name + "'" : ""), read: () => k.v.valuesByMode[k.modeId] });
+    }
+    for (const w of cells0.values()) w.settle();
     applied.result = made2 ? "created" : added.length ? "updated" : "unchanged";
     if (added.length && !made2) applied.modesAdded = added.map((m) => m.name);
     applied.rows = outcome;
@@ -16290,12 +17635,17 @@
       applied,
       kind: "created style table",
       what: "the styles of a createStyles table",
-      async restore(allowed2, ours) {
-        for (const e of edits.slice().reverse()) await e.restore(allowed2, ours);
+      async restore(allowed2, ours, pass) {
+        const said2 = [];
+        for (const e of edits.slice().reverse()) {
+          const kept = await e.restore(allowed2, ours, pass);
+          if (kept) said2.push(kept);
+        }
         for (const st of made2.slice().reverse()) {
           if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
           st.remove();
         }
+        return joined(said2);
       }
     };
     changes.push(change);
@@ -16355,7 +17705,7 @@
     }
     return JSON.stringify(parsed);
   }
-  var near3 = (a, b) => typeof a === "number" && Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(b));
+  var near5 = (a, b) => typeof a === "number" && Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(b));
   var nearChannel = (a, b) => typeof a === "number" && Math.abs(a - b) <= 0.5 / 255;
   function knownTarget(target, refs2) {
     if (!target) return null;
@@ -16379,16 +17729,16 @@
         const c = typeof want === "string" ? parseHexColor(want) : null;
         if (!c || typeof now !== "object" || now === null) return true;
         const a = c.a === void 0 ? 1 : c.a;
-        if (!nearChannel(getF4(now, "r"), c.r) || !nearChannel(getF4(now, "g"), c.g) || !nearChannel(getF4(now, "b"), c.b) || !nearChannel(getF4(now, "a") === void 0 ? 1 : getF4(now, "a"), a)) return true;
+        if (!nearChannel(getF5(now, "r"), c.r) || !nearChannel(getF5(now, "g"), c.g) || !nearChannel(getF5(now, "b"), c.b) || !nearChannel(getF5(now, "a") === void 0 ? 1 : getF5(now, "a"), a)) return true;
         continue;
       }
-      if (typeof want === "number" ? !near3(now, want) : now !== want) return true;
+      if (typeof want === "number" ? !near5(now, want) : now !== want) return true;
     }
     return false;
   }
-  var boundId2 = (o, field) => {
-    const b = o && typeof o === "object" ? getF4(o, "boundVariables") : void 0;
-    return b && typeof b === "object" ? aliasId2(getF4(b, field)) : null;
+  var boundId2 = (o, field2) => {
+    const b = o && typeof o === "object" ? getF5(o, "boundVariables") : void 0;
+    return b && typeof b === "object" ? aliasId2(getF5(b, field2)) : null;
   };
   function styleRowChanges(s, refs2) {
     const st = s.existing;
@@ -16421,13 +17771,13 @@
       if (st.effects.length !== set.effects.length) return true;
       for (const [i, e] of set.effects.entries()) {
         const was = st.effects[i];
-        if (!was || was.visible === false || e.tokens && Object.keys(e.tokens).length || getF4(was, "boundVariables") && Object.keys(getF4(was, "boundVariables")).length) return true;
+        if (!was || was.visible === false || e.tokens && Object.keys(e.tokens).length || getF5(was, "boundVariables") && Object.keys(getF5(was, "boundVariables")).length) return true;
         const want = effectOf(e);
-        if (was.type !== want.type || !near3(getF4(was, "radius"), getF4(want, "radius"))) return true;
+        if (was.type !== want.type || !near5(getF5(was, "radius"), getF5(want, "radius"))) return true;
         if (want.type === "DROP_SHADOW" || want.type === "INNER_SHADOW") {
           const w = was;
-          if (!nearChannel(w.color.r, want.color.r) || !nearChannel(w.color.g, want.color.g) || !nearChannel(w.color.b, want.color.b) || !nearChannel(w.color.a, want.color.a) || !near3(w.offset.x, want.offset.x) || !near3(w.offset.y, want.offset.y) || !near3(w.spread === void 0 ? 0 : w.spread, want.spread === void 0 ? 0 : want.spread) || w.blendMode !== void 0 && w.blendMode !== "NORMAL") return true;
-          if (want.type === "DROP_SHADOW" && getF4(w, "showShadowBehindNode") === true !== want.showShadowBehindNode) return true;
+          if (!nearChannel(w.color.r, want.color.r) || !nearChannel(w.color.g, want.color.g) || !nearChannel(w.color.b, want.color.b) || !nearChannel(w.color.a, want.color.a) || !near5(w.offset.x, want.offset.x) || !near5(w.offset.y, want.offset.y) || !near5(w.spread === void 0 ? 0 : w.spread, want.spread === void 0 ? 0 : want.spread) || w.blendMode !== void 0 && w.blendMode !== "NORMAL") return true;
+          if (want.type === "DROP_SHADOW" && getF5(w, "showShadowBehindNode") === true !== want.showShadowBehindNode) return true;
         }
       }
     }
@@ -16441,19 +17791,19 @@
         const f = fontAfter(st.fontName, set);
         if (f.family !== st.fontName.family || f.style !== st.fontName.style) return true;
       }
-      if (set.size !== void 0 && (isBound("fontSize") || !near3(st.fontSize, set.size))) return true;
+      if (set.size !== void 0 && (isBound("fontSize") || !near5(st.fontSize, set.size))) return true;
       const lh = set.lineHeight;
       if (lh) {
         if (isBound("lineHeight")) return true;
         const now = st.lineHeight;
-        if (lh.unit === "auto" ? now.unit !== "AUTO" : now.unit !== LINE_UNIT[lh.unit] || !near3(now.value, lh.value === void 0 ? 0 : lh.value)) return true;
+        if (lh.unit === "auto" ? now.unit !== "AUTO" : now.unit !== LINE_UNIT[lh.unit] || !near5(now.value, lh.value === void 0 ? 0 : lh.value)) return true;
       }
       const ls = set.letterSpacing;
-      if (ls && (isBound("letterSpacing") || st.letterSpacing.unit !== LINE_UNIT[ls.unit] || !near3(st.letterSpacing.value, ls.value))) return true;
+      if (ls && (isBound("letterSpacing") || st.letterSpacing.unit !== LINE_UNIT[ls.unit] || !near5(st.letterSpacing.value, ls.value))) return true;
       if (set.case !== void 0 && st.textCase !== CASES[set.case]) return true;
       if (set.decoration !== void 0 && st.textDecoration !== DECORATIONS[set.decoration]) return true;
-      if (set.paragraphSpacing !== void 0 && (isBound("paragraphSpacing") || !near3(st.paragraphSpacing, set.paragraphSpacing))) return true;
-      if (set.paragraphIndent !== void 0 && (isBound("paragraphIndent") || !near3(st.paragraphIndent, set.paragraphIndent))) return true;
+      if (set.paragraphSpacing !== void 0 && (isBound("paragraphSpacing") || !near5(st.paragraphSpacing, set.paragraphSpacing))) return true;
+      if (set.paragraphIndent !== void 0 && (isBound("paragraphIndent") || !near5(st.paragraphIndent, set.paragraphIndent))) return true;
       const tok = set.tokens || {};
       for (const k of Object.keys(tok)) {
         const ref2 = tok[k];
@@ -16485,11 +17835,14 @@
     const start = /* @__PURE__ */ new Map();
     for (const t of tables) for (const r of t.rows) if (r.existing) start.set(r.existing, JSON.stringify(r.existing.valuesByMode));
     let first2 = true;
+    for (const [index] of ordered) startOp(index);
     for (const [index, t] of ordered) {
       try {
+        startOp(index, true);
         const clear = t.kind === "variables" && first2 ? tables : [];
         if (t.kind === "variables") first2 = false;
         rows.set(index, t.kind === "variables" ? applyVariables(t, res.refs, consent2, changes, clear, start) : await applyStyles(t, res.refs, consent2, changes));
+        if (t.kind === "variables") for (const v of changesOf(index)) asLeft(v);
       } catch (e) {
         throw new CreateFailed(index, e);
       }
@@ -16588,9 +17941,9 @@
     return p.filter((x) => x.visible !== false).map((x) => x.type === "SOLID" ? { type: "solid", color: hexOf(x.color, x.opacity) } : { type: x.type === "IMAGE" ? "image" : x.type.toLowerCase() });
   }
   var isNum7 = (v) => typeof v === "number";
-  function oldOf(node, field, to) {
+  function oldOf(node, field2, to) {
     const r = node;
-    switch (field) {
+    switch (field2) {
       case "name":
         return node.name;
       case "hidden":
@@ -16734,7 +18087,7 @@
             const old = {};
             const mixed = [];
             for (const k of Object.keys(set)) {
-              let shared;
+              let shared2;
               let seen = "";
               let ok = true;
               for (const p of r.matches) {
@@ -16746,14 +18099,14 @@
                 const key = JSON.stringify(v);
                 if (seen === "") {
                   seen = key;
-                  shared = v;
+                  shared2 = v;
                 } else if (key !== seen) {
                   mixed.push(k);
                   ok = false;
                   break;
                 }
               }
-              if (ok && seen !== "") old[k] = shared;
+              if (ok && seen !== "") old[k] = shared2;
             }
             read.old = old;
             if (mixed.length) read.mixed = mixed;
@@ -17026,14 +18379,14 @@
   // src/review-picture.ts
   var isScene = (n) => !!n && n.type !== "PAGE" && n.type !== "DOCUMENT";
   function screenOf(n) {
-    const chain = [n];
+    const chain2 = [n];
     let p = n.parent;
     while (isScene(p) && p.type !== "SECTION") {
-      chain.push(p);
+      chain2.push(p);
       p = p.parent;
     }
-    for (let i = chain.length - 1; i >= 0; i--) {
-      const c = chain[i];
+    for (let i = chain2.length - 1; i >= 0; i--) {
+      const c = chain2[i];
       if (c && !tooTall(c.width, c.height)) return c;
     }
     return n;
@@ -17293,7 +18646,7 @@
   function backFailed(failed, card) {
     return landedResult(failedAfter(failed, card.back), card.landed);
   }
-  var current3 = null;
+  var current4 = null;
   var seq = 0;
   var FINISHED_KEEP = 20;
   var FINISHED_MS = 30 * 6e4;
@@ -17303,7 +18656,7 @@
     return last2;
   }
   function waitingTicket() {
-    return current3 ? current3.ticket : null;
+    return current4 ? current4.ticket : null;
   }
   function remember(ticket, r, unseen) {
     const outcome = r.refused ? r.refused : r.ok ? "applied" : "failed";
@@ -17334,19 +18687,35 @@
     const outcome = new Promise((res) => {
       settle = res;
     });
-    const card = { ticket, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, ending: false, closed: false, outcome, settle, done: false, waiters: [], idle: void 0, cap: void 0, opened: Date.now() };
-    current3 = card;
+    const card = { ticket, shown: ticket, showing: 1, input, state: "waiting", previewed: null, landed: { imported: 0, images: 0 }, back: null, chain: Promise.resolve(), queued: 0, picture: null, ending: false, closed: false, outcome, settle, done: false, waiters: [], idle: void 0, cap: void 0, opened: Date.now() };
+    current4 = card;
     card.cap = setTimeout(() => endLater(card, { end: "timed-out" }), REVIEW_CARD_MAX_MS);
+    postCard(card);
+    clearErrorToast();
+    toast("Design Twin: Claude Code wants to change this file \u2014 review it in the plugin window.");
+    return card;
+  }
+  function postCard(card) {
+    const input = card.input;
+    const up = Date.now() - card.opened;
     const lines = input.lines.map((l, i) => {
       const s = input.shows[i];
       return { head: l.head, rows: l.rows, ...l.tail !== void 0 ? { tail: l.tail } : {}, ...s && s.ids.length ? { show: { n: s.ids.length, total: s.total } } : s && s.spot ? { show: { n: 0, total: 0, spot: true } } : {} };
     });
-    post2({ type: "review", id: ticket, lines, details: input.details, why: input.why, previewable: input.previewable, waitMs: REVIEW_CARD_MAX_MS });
-    clearErrorToast();
-    toast("Design Twin: Claude Code wants to change this file \u2014 review it in the plugin window.");
-    last2 = { ticket, at: (/* @__PURE__ */ new Date()).toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
+    post2({ type: "review", id: card.shown, lines, details: input.details, why: input.why, previewable: input.previewable, waitMs: up < 1e3 ? REVIEW_CARD_MAX_MS : Math.max(0, REVIEW_CARD_MAX_MS - up) });
+    last2 = { ticket: card.ticket, at: (/* @__PURE__ */ new Date()).toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
     if (input.goes && (input.goes.deleted.length || input.goes.removed.length)) void drawGoes(card, input.goes);
-    return card;
+  }
+  function refresh(card, s) {
+    card.input = { ...card.input, ...s.stale, why: s.stale.why || card.input.why };
+    card.landed = mergeLanded(card.landed, s.landed);
+    card.closed = false;
+    card.shown = card.ticket + "/" + ++card.showing;
+    card.picture = null;
+    card.ending = card.queued > 0;
+    postCard(card);
+    const names = s.changed.slice(0, 3).join(", ") + (s.changed.length > 3 ? " and " + (s.changed.length - 3) + " more" : "");
+    setState(card, "waiting", "Not applied: " + names + " changed while this card was up. It shows what the file has now \u2014 check it, then answer again." + (s.notes.length ? " What had started was taken back: " + s.notes.join("; ") + "." : ""));
   }
   function act(card, step) {
     card.queued++;
@@ -17367,18 +18736,18 @@
   }
   function postEnd(card, e) {
     card.closed = true;
-    post2({ type: "review-end", id: card.ticket, end: e });
+    post2({ type: "review-end", id: card.shown, end: e });
   }
   function setState(card, state, note) {
     card.state = state;
-    post2({ type: "review-state", id: card.ticket, state, ...note ? { note } : {} });
+    post2({ type: "review-state", id: card.shown, state, ...note ? { note } : {} });
   }
   function finish2(card, r) {
     if (card.done) return;
     card.done = true;
     if (card.idle !== void 0) clearTimeout(card.idle);
     if (card.cap !== void 0) clearTimeout(card.cap);
-    if (current3 === card) current3 = null;
+    if (current4 === card) current4 = null;
     const seen = card.waiters.length > 0;
     remember(card.ticket, r, !seen);
     for (const w of card.waiters.splice(0)) w(r);
@@ -17388,20 +18757,31 @@
     if (card.done) return;
     const msg = () => postEnd(card, e.end);
     if (e.end === "approved" || e.end === "kept") {
-      msg();
-      sinceApproval = 0;
+      let told = false;
+      const approved = () => {
+        if (told) return;
+        told = true;
+        msg();
+      };
       let r2;
       if (e.end === "kept" && card.previewed) {
+        approved();
         r2 = card.previewed.result;
         card.input.announce(r2);
       } else {
-        setState(card, "busy");
+        setState(card, "busy", "Applying\u2026");
         try {
-          r2 = await card.input.apply(card.landed);
+          r2 = await card.input.apply(card.landed, approved);
         } catch (e2) {
           r2 = landedResult({ ok: false, applied: [], error: "the approved write could not run: " + errMsg(e2) }, card.landed);
         }
+        if ("stale" in r2) {
+          refresh(card, r2);
+          return;
+        }
+        approved();
       }
+      sinceApproval = 0;
       finish2(card, r2);
       return;
     }
@@ -17442,10 +18822,14 @@
     return { ok: false, applied: [], refused: "unreviewed", unreviewed: e.end, error: unreviewedMessage(e.end, e.end === "expired" ? REVIEW_IDLE_MS : REVIEW_CARD_MAX_MS) };
   }
   function answerReview(id, action, reason) {
-    const card = current3;
-    if (!card || card.ticket !== id) return;
+    const card = current4;
+    if (!card || card.shown !== id) return;
     if (action === "apply" || action === "keep" || action === "reject") card.ending = true;
     void act(card, async () => {
+      if (card.shown !== id) {
+        if (!card.queued) card.ending = false;
+        return;
+      }
       if (action === "apply" || action === "keep") {
         await end(card, card.previewed ? { end: "kept" } : { end: "approved" });
         return;
@@ -17481,6 +18865,10 @@
           p = await card.input.preview(card.landed, { first: first2, go: () => !card.ending && !card.done });
         } catch (e2) {
           p = { result: landedResult({ ok: false, applied: [], error: "the preview could not run: " + errMsg(e2) }, card.landed), putBack: async () => BACK, landed: card.landed };
+        }
+        if (p !== null && "stale" in p) {
+          refresh(card, p);
+          return;
         }
         if (p === null || p.skipped) {
           if (p && p.landed) card.landed = mergeLanded(card.landed, p.landed);
@@ -17534,8 +18922,8 @@
     });
   }
   async function showLines(id, index) {
-    const card = current3;
-    if (!card || card.ticket !== id) return "That review has ended.";
+    const card = current4;
+    if (!card || card.shown !== id) return "That review has ended.";
     const pick = index < 0 ? card.input.shows : card.input.shows.slice(index, index + 1);
     const ids = [];
     let total = 0;
@@ -17553,7 +18941,7 @@
     return n ? "Showing " + n + (total > n ? " of " + total : "") + " layer" + (n === 1 ? "" : "s") + "." : "Those layers are not in the file any more.";
   }
   function endReviews(e) {
-    const card = current3;
+    const card = current4;
     if (card) void endLater(card, { end: e });
   }
   function holdOf(holdMs) {
@@ -17593,7 +18981,7 @@
     return card.outcome;
   }
   async function answerTicket(ticket, holdMs, cancel) {
-    const card = current3 && current3.ticket === ticket ? current3 : null;
+    const card = current4 && current4.ticket === ticket ? current4 : null;
     if (card && !card.done) {
       if (cancel) void endLater(card, { end: "withdrawn" });
       return hold(card, holdMs);
@@ -17611,9 +18999,9 @@
   }
   var side = (d) => d.png ? { png: d.png } : { note: NO_PICTURE[d.note || "failed"] };
   function postPicture(card, pic = card.picture) {
-    if (!pic || pic !== card.picture || card.done || card.closed || current3 !== card) return;
+    if (!pic || pic !== card.picture || card.done || card.closed || current4 !== card) return;
     const rows = pic.ids.map((id) => ({ name: pic.names.get(id) || "", before: pic.before.get(id) || {}, after: pic.after.get(id) || {} }));
-    const m = { type: "review-picture", id: card.ticket, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
+    const m = { type: "review-picture", id: card.shown, kind: pic.kind, rows, more: pic.more, drawing: pic.drawing, putBack: pic.putBack };
     post2(m);
   }
   async function beforePicture(card) {
@@ -17667,7 +19055,7 @@
   async function drawGoes(card, goes) {
     try {
       const all = [...goes.deleted, ...goes.removed];
-      const stop = () => card.done || card.closed || card.ending || current3 !== card;
+      const stop = () => card.done || card.closed || card.ending || current4 !== card;
       const start = Date.now();
       const picked = await layersOf2(all, stop, start);
       const pic = { kind: "goes", ids: picked.ids, names: picked.names, before: /* @__PURE__ */ new Map(), after: /* @__PURE__ */ new Map(), more: picked.more, seen: picked.ids, drawing: true, putBack: false };
@@ -17684,1361 +19072,6 @@
     } catch (e) {
       console.error("[export] could not draw what the write deletes:", e);
     }
-  }
-
-  // src/variable-modes.ts
-  var isModeOp = (op) => op.op === "setVariableMode" || op.op === "clearVariableMode";
-  async function resolveModeOps(ops) {
-    const targets = /* @__PURE__ */ new Map();
-    const problems = [];
-    let locals = null;
-    let library = null;
-    const localCollections = async () => {
-      if (!locals) locals = await figma.variables.getLocalVariableCollectionsAsync();
-      return locals;
-    };
-    const libraryCollections = async () => {
-      if (library) return library;
-      try {
-        library = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
-      } catch {
-        library = [];
-      }
-      return library;
-    };
-    for (const [index, op] of ops.entries()) {
-      if (!isModeOp(op)) continue;
-      const bad = (message) => {
-        problems.push({ index, op: op.op, message });
-      };
-      const nodeId = op.nodeId || "";
-      const ref2 = op.collection || "";
-      const nd = await nodeById(nodeId);
-      let node = null;
-      if (!nd) bad("no node with id '" + nodeId + "' (invalid or removed)");
-      else if (!("setExplicitVariableModeForCollection" in nd)) bad("node '" + nd.name + "' is a " + nd.type + ", which cannot carry a variable mode");
-      else node = nd;
-      const coll = await resolveCollection(ref2, localCollections, libraryCollections);
-      if ("error" in coll) {
-        bad(coll.error);
-        continue;
-      }
-      const collection = coll.ok;
-      let modeId = null;
-      if (op.op === "setVariableMode") {
-        const mode = resolveMode(op.mode || "", collection);
-        if ("error" in mode) {
-          bad(mode.error);
-          continue;
-        }
-        modeId = mode.ok;
-      }
-      if (node) targets.set(index, { node, collection, modeId });
-    }
-    return { targets, problems };
-  }
-  async function resolveCollection(ref2, localCollections, libraryCollections) {
-    let byId = null;
-    try {
-      byId = ref2 ? await figma.variables.getVariableCollectionByIdAsync(ref2) : null;
-    } catch {
-      byId = null;
-    }
-    if (byId) return { ok: byId };
-    const locals = await localCollections();
-    const m = matchByName(ref2, locals, (c) => c.name, (c) => [c.id, c.key]);
-    if (m.kind === "one") return { ok: m.item };
-    if (m.kind === "many") {
-      return { error: "collection '" + ref2 + "' matches " + m.matches.length + " local collections \u2014 pass one's id: " + m.matches.slice(0, 3).map((c) => "'" + c.name + "' (" + c.id + ")").join(", ") };
-    }
-    const lib = (await libraryCollections()).filter((c) => c.name === ref2 || c.key === ref2);
-    if (lib.length) {
-      const from = [...new Set(lib.map((c) => c.libraryName))];
-      return { error: "collection '" + ref2 + "' is in the library " + quoteList(from) + ", and a library collection's mode can be set only once this file uses one of its variables (a write cannot import one yet) \u2014 use a local collection, or bind one of its variables in this file first" };
-    }
-    return { error: "collection '" + ref2 + "' matches no local variable collection" + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "; this file has none") };
-  }
-  function resolveMode(ref2, collection) {
-    const m = matchByName(ref2, collection.modes, (md) => md.name, (md) => [md.modeId]);
-    if (m.kind === "one") return { ok: m.item.modeId };
-    if (m.kind === "many") {
-      return { error: "mode '" + ref2 + "' appears " + m.matches.length + " times in collection '" + collection.name + "' \u2014 pass its modeId: " + m.matches.slice(0, 3).map((md) => "'" + md.name + "' (" + md.modeId + ")").join(", ") };
-    }
-    return { error: "mode '" + ref2 + "' is not in collection '" + collection.name + "'" + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "") };
-  }
-  function modeName(collection, modeId) {
-    if (modeId === void 0 || modeId === null) return INHERITED;
-    const m = collection.modes.find((md) => md.modeId === modeId);
-    return m ? m.name : modeId;
-  }
-  function applyMode(t) {
-    const { node, collection, modeId } = t;
-    stillInDocument(node);
-    const prev = (node.explicitVariableModes || {})[collection.id];
-    if (modeId === null) node.clearExplicitVariableModeForCollection(collection);
-    else node.setExplicitVariableModeForCollection(collection, modeId);
-    return {
-      applied: { id: node.id, collection: collection.name, from: modeName(collection, prev), to: modeName(collection, modeId) },
-      kind: "variable mode change",
-      what: "the '" + collection.name + "' mode on node " + node.id,
-      on: node,
-      restore() {
-        if (prev === void 0) node.clearExplicitVariableModeForCollection(collection);
-        else node.setExplicitVariableModeForCollection(collection, prev);
-      }
-    };
-  }
-
-  // src/reactions.ts
-  var isProtoOp = (op) => op.op === "setReactions" || op.op === "setFlowStart" || op.op === "clearFlowStart";
-  var TOP_TYPES = ["FRAME", "COMPONENT", "INSTANCE"];
-  var label7 = (n) => "'" + n.name + "' (" + n.id + ")";
-  function atTop(n) {
-    const p = n.parent;
-    return !!p && (p.type === "PAGE" || p.type === "SECTION");
-  }
-  function topOf(n) {
-    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.type !== "SECTION" && atTop(a)) return a;
-    return null;
-  }
-  function topFrames(page) {
-    const out = [];
-    const walk = (parent) => {
-      for (const c of parent.children) {
-        if (c.type === "SECTION") walk(c);
-        else if (TOP_TYPES.indexOf(c.type) >= 0) out.push(c);
-      }
-    };
-    walk(page);
-    return out;
-  }
-  function layersIn2(top) {
-    const out = [];
-    const walk = (n) => {
-      if (!("children" in n) || n.type === "INSTANCE") return;
-      for (const c of n.children) {
-        out.push(c);
-        walk(c);
-      }
-    };
-    walk(top);
-    return out;
-  }
-  function variantOf2(n) {
-    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.type === "COMPONENT" && a.parent && a.parent.type === "COMPONENT_SET") return a;
-    return null;
-  }
-  function placesFor(node, page, nav) {
-    if (nav === "scroll_to") {
-      const top = variantOf2(node) || topOf(node);
-      if (!top) return { error: "scroll_to scrolls within the frame the layer is in, and " + label7(node) + " is in none" };
-      return { list: layersIn2(top).filter((c) => c.id !== node.id), what: "layer inside '" + top.name + "' (scroll_to stays in the layer's own frame)" };
-    }
-    if (nav === "change_to") {
-      const v = variantOf2(node);
-      if (!v || !v.parent || v.parent.type !== "COMPONENT_SET") return { error: "change_to switches an interactive component to another variant, and " + label7(node) + " is not a variant of a component set or inside one" };
-      const set = v.parent;
-      return { list: set.children.filter((c) => c.type === "COMPONENT"), what: "variant of '" + set.name + "' (change_to goes to a variant of the same set)" };
-    }
-    return { list: topFrames(page), what: "frame at the top of page '" + page.name + "' (a prototype goes to a frame on the layer's own page, or in a section on it)" };
-  }
-  function notAmong(n, node, page, nav, what) {
-    const pg = n.type === "PAGE" ? null : pageHolding(n);
-    if (nav !== "change_to" && pg && pg.id !== page.id) return label7(n) + " is on page '" + pg.name + "'; a prototype connection stays on its own page ('" + page.name + "')";
-    if (n.id === node.id && nav === "scroll_to") return label7(n) + " is the layer itself; scroll_to goes to another layer of its frame";
-    return label7(n) + " is a " + n.type + (nav === "scroll_to" || nav === "change_to" ? "" : n.parent ? " inside '" + n.parent.name + "'" : "") + ", not a " + what;
-  }
-  async function resolveDestination(ref2, node, page) {
-    const at3 = ref2.path + ": ";
-    const places = placesFor(node, page, ref2.navigation);
-    if ("error" in places) return { error: at3 + places.error };
-    if (ref2.id !== void 0) {
-      const n = await nodeById(ref2.id);
-      if (!n) return { error: at3 + "destination: " + noNode(ref2.id) };
-      const hit = places.list.filter((c) => c.id === n.id)[0];
-      if (!hit) return { error: at3 + "destination " + notAmong(n, node, page, ref2.navigation, places.what) };
-      if (ref2.name !== void 0 && ref2.name !== hit.name) return { error: at3 + "`destinationId` '" + ref2.id + "' is '" + hit.name + "', but `destination` says '" + ref2.name + "'; give one, or both naming the same node" };
-      return { node: hit };
-    }
-    const name = ref2.name || "";
-    const m = matchByName(name, places.list, (c) => c.name);
-    if (m.kind === "one") return { node: m.item };
-    if (m.kind === "many") return { error: at3 + "destination '" + name + "' names " + m.matches.length + " of them (each a " + places.what + ") \u2014 pass one's id: " + m.matches.slice(0, 3).map(label7).join(", ") };
-    return { error: at3 + "destination '" + name + "' matches no " + places.what + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "") };
-  }
-  var TRIGGER_TYPES = {
-    on_click: "ON_CLICK",
-    on_hover: "ON_HOVER",
-    on_press: "ON_PRESS",
-    after_timeout: "AFTER_TIMEOUT",
-    mouse_enter: "MOUSE_ENTER",
-    mouse_leave: "MOUSE_LEAVE",
-    mouse_up: "MOUSE_UP",
-    mouse_down: "MOUSE_DOWN",
-    on_key_down: "ON_KEY_DOWN"
-  };
-  var DEVICE_TYPES = { keyboard: "KEYBOARD", xbox_one: "XBOX_ONE", ps4: "PS4", switch_pro: "SWITCH_PRO", unknown_controller: "UNKNOWN_CONTROLLER" };
-  var NAV_TYPES = { navigate: "NAVIGATE", swap: "SWAP", overlay: "OVERLAY", scroll_to: "SCROLL_TO", change_to: "CHANGE_TO" };
-  var EASING_TYPES = {
-    ease_in: "EASE_IN",
-    ease_out: "EASE_OUT",
-    ease_in_and_out: "EASE_IN_AND_OUT",
-    linear: "LINEAR",
-    ease_in_back: "EASE_IN_BACK",
-    ease_out_back: "EASE_OUT_BACK",
-    ease_in_and_out_back: "EASE_IN_AND_OUT_BACK",
-    custom_cubic_bezier: "CUSTOM_CUBIC_BEZIER",
-    gentle: "GENTLE",
-    quick: "QUICK",
-    bouncy: "BOUNCY",
-    slow: "SLOW",
-    custom_spring: "CUSTOM_SPRING"
-  };
-  var SIMPLE_TYPES = { dissolve: "DISSOLVE", smart_animate: "SMART_ANIMATE", scroll_animate: "SCROLL_ANIMATE" };
-  var DIRECTIONAL_TYPES = { move_in: "MOVE_IN", move_out: "MOVE_OUT", push: "PUSH", slide_in: "SLIDE_IN", slide_out: "SLIDE_OUT" };
-  var DIRECTION_TYPES = { left: "LEFT", right: "RIGHT", top: "TOP", bottom: "BOTTOM" };
-  function figmaTrigger(r) {
-    const t = r.trigger || "on_click";
-    switch (t) {
-      // Seconds, as Figma's plugin API takes them and the read export writes them.
-      case "after_timeout":
-        return { type: "AFTER_TIMEOUT", timeout: r.timeout || 0 };
-      // No `deprecatedVersion`: the typings declare it, Figma's setReactionsAsync refuses it (seen live).
-      case "mouse_enter":
-      case "mouse_leave":
-        return { type: TRIGGER_TYPES[t], delay: r.delay || 0 };
-      case "mouse_up":
-      case "mouse_down":
-        return { type: TRIGGER_TYPES[t], delay: r.delay || 0 };
-      case "on_key_down":
-        return { type: "ON_KEY_DOWN", device: DEVICE_TYPES[r.device || "keyboard"], keyCodes: (r.keyCodes || []).slice() };
-      case "on_click":
-      case "on_hover":
-      case "on_press":
-      default:
-        return { type: TRIGGER_TYPES[t] };
-    }
-  }
-  function figmaEasing(t) {
-    const e = { type: EASING_TYPES[t.easing || DEFAULT_EASING] };
-    if (t.cubicBezier && e.type === "CUSTOM_CUBIC_BEZIER") e.easingFunctionCubicBezier = { x1: t.cubicBezier.x1, y1: t.cubicBezier.y1, x2: t.cubicBezier.x2, y2: t.cubicBezier.y2 };
-    if (t.spring && e.type === "CUSTOM_SPRING") e.easingFunctionSpring = { mass: t.spring.mass, stiffness: t.spring.stiffness, damping: t.spring.damping, initialVelocity: t.spring.initialVelocity };
-    return e;
-  }
-  function figmaTransition(t) {
-    if (!t) return null;
-    const duration = t.duration === void 0 ? DEFAULT_DURATION : t.duration;
-    const easing = figmaEasing(t);
-    switch (t.type) {
-      case "move_in":
-      case "move_out":
-      case "push":
-      case "slide_in":
-      case "slide_out":
-        return { type: DIRECTIONAL_TYPES[t.type], direction: DIRECTION_TYPES[t.direction || "left"], matchLayers: t.matchLayers === true, easing, duration };
-      case "dissolve":
-      case "smart_animate":
-      case "scroll_animate":
-      default:
-        return { type: SIMPLE_TYPES[t.type], easing, duration };
-    }
-  }
-  function figmaAction(a, destId) {
-    switch (a.type) {
-      case "back":
-        return { type: "BACK" };
-      case "close":
-        return { type: "CLOSE" };
-      case "url":
-        return a.openInNewTab === void 0 ? { type: "URL", url: a.url || "" } : { type: "URL", url: a.url || "", openInNewTab: a.openInNewTab };
-      case "node":
-      default: {
-        const o = {
-          type: "NODE",
-          destinationId: destId || null,
-          navigation: NAV_TYPES[a.navigation || "navigate"],
-          transition: figmaTransition(a.transition)
-        };
-        if (a.preserveScroll !== void 0) o.preserveScrollPosition = a.preserveScroll;
-        if (a.resetScroll !== void 0) o.resetScrollPosition = a.resetScroll;
-        if (a.resetVideo !== void 0) o.resetVideoPosition = a.resetVideo;
-        if (a.resetInteractive !== void 0) o.resetInteractiveComponents = a.resetInteractive;
-        if (a.overlayOffset) o.overlayRelativePosition = { x: a.overlayOffset.x, y: a.overlayOffset.y };
-        return o;
-      }
-    }
-  }
-  async function resolvePrototypeOps(ops) {
-    const targets = /* @__PURE__ */ new Map();
-    const problems = [];
-    const flows = /* @__PURE__ */ new Map();
-    for (const [index, op] of ops.entries()) {
-      if (!isProtoOp(op)) continue;
-      const bad = (message) => {
-        problems.push({ index, op: op.op, message });
-      };
-      const nodeId = op.nodeId || "";
-      const nd = await nodeById(nodeId);
-      if (!nd) {
-        bad(noNode(nodeId));
-        continue;
-      }
-      if (nd.type === "DOCUMENT" || nd.type === "PAGE") {
-        bad(label7(nd) + " is a " + nd.type + "; " + (op.op === "setReactions" ? "prototype interactions are on a layer" : "a flow starts from a frame"));
-        continue;
-      }
-      const node = nd;
-      const page = pageHolding(node);
-      if (!page) {
-        bad(noNode(nodeId));
-        continue;
-      }
-      await page.loadAsync();
-      if (goneFrom(node, bad) || goneFrom(page, bad, "page")) continue;
-      const name = node.name;
-      if (op.op === "setReactions") {
-        if (!("setReactionsAsync" in node)) {
-          bad(label7(node) + " is a " + node.type + ", which has no prototype interactions");
-          continue;
-        }
-        const list = isReactionList(op.reactions) ? op.reactions : null;
-        if (!list) {
-          bad("the reactions are not valid (checked before the batch): " + checkReactions(op.reactions).problems.join("; "));
-          continue;
-        }
-        const refs2 = checkReactions(list).summary.destinations;
-        const dests = [];
-        let failed = false;
-        for (const ref2 of refs2) {
-          const d = await resolveDestination(ref2, node, page);
-          if ("error" in d) {
-            bad(d.error);
-            failed = true;
-            continue;
-          }
-          dests.push(d.node);
-        }
-        if (goneFrom(node, bad)) continue;
-        for (const d of dests) if (goneFrom(d, bad, "destination")) failed = true;
-        if (failed) continue;
-        let k = 0;
-        for (const [ri, r] of list.entries()) for (const [ai, a] of r.actions.entries()) {
-          if (a.type !== "node") continue;
-          const d = dests[k++];
-          if (!a.overlayOffset || !d) continue;
-          const pos = "overlayPositionType" in d ? d.overlayPositionType : void 0;
-          if (pos !== "MANUAL") bad("reactions[" + ri + "].actions[" + ai + "].overlayOffset: the overlay '" + d.name + "' is positioned " + (pos ? pos.toLowerCase().replace(/_/g, " ") : "in the centre (the default)") + ", and an offset applies only to one set to Manual (a frame's overlay position is set in Figma's Prototype panel; plugins cannot)");
-        }
-        k = 0;
-        const reactions = list.map((r) => ({ trigger: figmaTrigger(r), actions: r.actions.map((a) => {
-          if (a.type !== "node") return figmaAction(a, void 0);
-          const d = dests[k++];
-          return figmaAction(a, d ? d.id : void 0);
-        }) }));
-        targets.set(index, { kind: "reactions", node, name, reactions, dests, destNames: dests.map((d) => d.name) });
-        continue;
-      }
-      if (!atTop(node) || TOP_TYPES.indexOf(node.type) < 0) {
-        bad(label7(node) + " is a " + node.type + (node.parent && !atTop(node) ? " inside '" + node.parent.name + "'" : "") + "; a flow starts from a frame at the top of its page, or in a section on it");
-        continue;
-      }
-      let points = flows.get(page.id);
-      if (!points) {
-        points = (page.flowStartingPoints || []).map((p) => ({ nodeId: p.nodeId, name: p.name }));
-        flows.set(page.id, points);
-      }
-      const mine = points.filter((p) => p.nodeId === node.id)[0];
-      const was = mine ? mine.name : null;
-      if (op.op === "clearFlowStart") {
-        if (!mine) {
-          bad(label7(node) + " starts no flow on page '" + page.name + "'" + (points.length ? " (its flows: " + quoteList(points.map((p) => p.name)) + ")" : ""));
-          continue;
-        }
-        targets.set(index, { kind: "flow", node, name, page, flow: null, was });
-        flows.set(page.id, points.filter((p) => p.nodeId !== node.id));
-        continue;
-      }
-      const flow = op.name || "";
-      const clash = points.filter((p) => p.name === flow && p.nodeId !== node.id)[0];
-      if (clash) {
-        bad("page '" + page.name + "' already has a flow '" + flow + "' (it starts at " + clash.nodeId + "); flows are told apart by name \u2014 pick another");
-        continue;
-      }
-      targets.set(index, { kind: "flow", node, name, page, flow, was });
-      flows.set(page.id, mine ? points.map((p) => p.nodeId === node.id ? { nodeId: p.nodeId, name: flow } : p) : points.concat([{ nodeId: node.id, name: flow }]));
-    }
-    return { targets, problems };
-  }
-  function destinationIds(t) {
-    return t.kind === "reactions" ? t.dests.map((d) => d.id) : [];
-  }
-  function plain(v) {
-    if (Array.isArray(v)) return v.map(plain);
-    if (v && typeof v === "object") {
-      const o = {};
-      for (const k of Object.keys(v)) o[k] = plain(Reflect.get(v, k));
-      return o;
-    }
-    return v;
-  }
-  async function applyReactions(t, consent2, changes) {
-    const { node } = t;
-    stillInDocument(node);
-    for (const d of t.dests) stillInDocument(d, "destination");
-    const prev = plain(node.reactions);
-    const page = pageHolding(node);
-    const flowKey = (p) => p.nodeId + "\0" + p.name;
-    const flowsBefore = page ? page.flowStartingPoints.map(flowKey) : [];
-    consent2();
-    try {
-      await node.setReactionsAsync(plain(t.reactions));
-    } catch (e) {
-      if (!inDocument(node)) throw new Error(noNode(node.id));
-      throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
-    }
-    const holders = /* @__PURE__ */ new Set();
-    for (let n = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
-    const added = page && inDocument(page) && flowsBefore.length === 0 ? page.flowStartingPoints.filter((p) => flowsBefore.indexOf(flowKey(p)) < 0 && holders.has(p.nodeId)).slice(0, 1).map((p) => ({ nodeId: p.nodeId, name: p.name })) : [];
-    const applied = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
-    const firstAdded = added[0];
-    if (firstAdded) applied.flowAdded = firstAdded.name;
-    const change = {
-      applied,
-      kind: "prototype change",
-      what: "the prototype interactions of '" + t.name + "' (" + node.id + ")",
-      on: node,
-      async restore(allowed2) {
-        await node.setReactionsAsync(prev);
-        if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
-        if (page && firstAdded && inDocument(page)) {
-          const gone = flowKey(firstAdded);
-          const now = page.flowStartingPoints;
-          if (now.some((p) => flowKey(p) === gone)) page.flowStartingPoints = now.filter((p) => flowKey(p) !== gone).map((p) => ({ nodeId: p.nodeId, name: p.name }));
-        }
-      }
-    };
-    changes.push(change);
-    stillInDocument(node);
-    for (const d of t.dests) stillInDocument(d, "destination");
-    return change.applied;
-  }
-  function applyFlow(t) {
-    const { node, page } = t;
-    stillInDocument(node);
-    stillInDocument(page, "page");
-    const prev = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
-    const mine = prev.filter((p) => p.nodeId === node.id)[0];
-    let next;
-    if (t.flow === null) {
-      if (!mine) throw new Error("'" + t.name + "' starts no flow on page '" + page.name + "' any more (an earlier op of the batch changed its flows)");
-      next = prev.filter((p) => p.nodeId !== node.id);
-    } else {
-      const flow = t.flow;
-      const clash = prev.filter((p) => p.name === flow && p.nodeId !== node.id)[0];
-      if (clash) throw new Error("page '" + page.name + "' has a flow '" + flow + "' already (it starts at " + clash.nodeId + "; an earlier op of the batch made it)");
-      next = mine ? prev.map((p) => p.nodeId === node.id ? { nodeId: p.nodeId, name: flow } : p) : prev.concat([{ nodeId: node.id, name: flow }]);
-    }
-    page.flowStartingPoints = next;
-    const applied = { id: node.id };
-    if (t.flow !== null) applied.flow = t.flow;
-    if (mine) applied.from = mine.name;
-    const wrote = t.flow;
-    const at3 = mine ? prev.indexOf(mine) : -1;
-    return {
-      applied,
-      kind: "flow change",
-      what: "the flow starting points of page '" + page.name + "'",
-      on: node,
-      // Only this frame's entry goes back, and only while it is what the op left: the page's other flows (another
-      // editor's, added or changed since) stay as they are now.
-      restore() {
-        if (page.removed) return;
-        const now = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
-        const entry = now.filter((p) => p.nodeId === node.id)[0];
-        if (wrote === null) {
-          if (!mine || entry || now.some((p) => p.name === mine.name)) return;
-          now.splice(Math.min(at3, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
-        } else {
-          if (!entry || entry.name !== wrote) return;
-          if (mine) {
-            if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return;
-            entry.name = mine.name;
-          } else now.splice(now.indexOf(entry), 1);
-        }
-        page.flowStartingPoints = now;
-      }
-    };
-  }
-
-  // src/writes.ts
-  function solidPaint(hex2, what) {
-    const c = parseHexColor(hex2);
-    if (!c) throw new Error(what + ": '" + String(hex2) + "' is not a valid colour \u2014 expected " + HEX_COLOR_HINT);
-    const p = { type: "SOLID", color: { r: c.r, g: c.g, b: c.b } };
-    if (c.a !== void 0) p.opacity = c.a;
-    return p;
-  }
-  async function loadNodeFonts(node) {
-    const len = node.characters.length;
-    const fonts = len > 0 ? node.getRangeAllFontNames(0, len) : node.fontName !== figma.mixed ? [node.fontName] : [];
-    await Promise.all(fonts.map((f) => figma.loadFontAsync(f)));
-  }
-  var parentGone = (parentId) => "parent '" + parentId + "' not found (invalid or removed id)";
-  async function resolveParent(parentId) {
-    if (!parentId) return figma.currentPage;
-    const p = await nodeById(parentId);
-    if (!p) throw new Error(parentGone(parentId));
-    if (!("appendChild" in p)) throw new Error("parent '" + p.name + "' (" + p.type + ") cannot have children");
-    for (let a = p; a; a = a.parent) {
-      if (a.type === "INSTANCE") throw new Error("parent '" + p.name + "' is " + (a === p ? "an instance" : "inside the instance '" + a.name + "'") + ", which cannot take new children");
-    }
-    if (p.type === "PAGE") {
-      await p.loadAsync();
-      if (!inDocument(p)) throw new Error(parentGone(parentId));
-    }
-    return p;
-  }
-  var EditsRevoked = class extends Error {
-  };
-  var previewWanted = null;
-  var cardStopped = () => !!previewWanted && !previewWanted();
-  var notWhole = /* @__PURE__ */ new WeakSet();
-  var previewAllowed = () => !cardStopped() && editsAllowedNow();
-  function consent() {
-    if (cardStopped()) throw new Error("the review ended before this preview landed");
-    if (!editsAllowedNow()) throw new EditsRevoked("'Allow edits' was turned off in the Design Twin plugin partway through this batch \u2014 the ops before this one were applied. Tick 'Allow edits' in the plugin window, then retry the rest.");
-  }
-  function createdNode(n) {
-    markCreated(n);
-    return { applied: { id: n.id }, kind: "created node", what: "the new node '" + n.name + "' (" + n.id + ")", on: n, made: true, owns: [n], restore(_allowed, ours) {
-      takeBack([n], ours);
-    } };
-  }
-  async function applyWrite(op, { mode, proto, tree, patch, move, variable: variable3, style, rule, swap }, changes) {
-    switch (op.op) {
-      case "createFrame": {
-        const parent = await resolveParent(op.parentId);
-        const fill = op.fill ? solidPaint(op.fill, "createFrame fill") : null;
-        consent();
-        const f = figma.createFrame();
-        const change = createdNode(f);
-        changes.push(change);
-        if (op.name) f.name = op.name;
-        if (op.width && op.height) f.resize(op.width, op.height);
-        if (op.layoutMode) f.layoutMode = op.layoutMode;
-        if (op.itemSpacing != null) f.itemSpacing = op.itemSpacing;
-        if (op.padding) {
-          f.paddingTop = op.padding[0];
-          f.paddingRight = op.padding[1];
-          f.paddingBottom = op.padding[2];
-          f.paddingLeft = op.padding[3];
-        }
-        if (fill) f.fills = [fill];
-        parent.appendChild(f);
-        return change.applied;
-      }
-      case "createText": {
-        const parent = await resolveParent(op.parentId);
-        const fill = op.fill ? solidPaint(op.fill, "createText fill") : null;
-        consent();
-        const t = figma.createText();
-        const change = createdNode(t);
-        changes.push(change);
-        try {
-          await figma.loadFontAsync(t.fontName);
-        } catch (e) {
-          if (editsAllowedNow()) {
-            takeBack([t]);
-            changes.pop();
-          }
-          throw e;
-        }
-        if (!editsAllowedNow()) {
-          takeBack([t]);
-          changes.pop();
-          consent();
-        }
-        if (previewWanted) consent();
-        if (!inDocument(parent)) {
-          takeBack([t]);
-          changes.pop();
-          throw new Error(op.parentId ? parentGone(op.parentId) : noNode(parent.id, "page"));
-        }
-        if (!inDocument(t)) {
-          changes.pop();
-          throw new Error(noNode(t.id));
-        }
-        t.characters = op.text || "";
-        if (op.fontSize) t.fontSize = op.fontSize;
-        if (fill) t.fills = [fill];
-        parent.appendChild(t);
-        return change.applied;
-      }
-      // setFill/setText THROW rather than no-op. nodeById resolves to null for an invalid or
-      // removed id (and for invisible instance children when skipInvisibleInstanceChildren is on), and
-      // not every node type carries fills/characters. Returning {id} in those cases reported a write
-      // that never happened — over MCP the agent reads that as success and builds on a false premise.
-      case "setFill": {
-        const nd = op.nodeId ? await nodeById(op.nodeId) : null;
-        if (!nd) throw new Error("setFill: no node with id '" + op.nodeId + "' (invalid or removed)");
-        if (!("fills" in nd)) throw new Error("setFill: node '" + nd.name + "' (" + nd.type + ") has no fills");
-        const paint = solidPaint(op.color, "setFill color");
-        consent();
-        if (nd.type === "TEXT") {
-          const restore = await keepText(nd, () => stillInDocument(nd, "node", "setFill: "));
-          stillInDocument(nd, "node", "setFill: ");
-          consent();
-          nd.fills = [paint];
-          const change2 = { applied: ifDefined("id", op.nodeId), kind: "fill change", what: "the fill of '" + nd.name + "' (" + nd.id + ")", on: nd, restore };
-          changes.push(change2);
-          return change2.applied;
-        }
-        const target = nd;
-        const old = target.fills;
-        const oldStyle = target.fillStyleId;
-        target.fills = [paint];
-        const change = {
-          applied: ifDefined("id", op.nodeId),
-          kind: "fill change",
-          what: "the fill of '" + nd.name + "' (" + nd.id + ")",
-          on: nd,
-          // The paints, then the paint style they came from (setting paints detaches it).
-          async restore(allowed2) {
-            target.fills = old;
-            if (typeof oldStyle === "string" && oldStyle && target.fillStyleId !== oldStyle) {
-              await target.setFillStyleIdAsync(oldStyle);
-              if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
-            }
-          }
-        };
-        changes.push(change);
-        return change.applied;
-      }
-      case "setText": {
-        const nd = op.nodeId ? await nodeById(op.nodeId) : null;
-        if (!nd) throw new Error("setText: no node with id '" + op.nodeId + "' (invalid or removed)");
-        if (nd.type !== "TEXT") throw new Error("setText: node '" + nd.name + "' is a " + nd.type + ", not TEXT");
-        await loadNodeFonts(nd);
-        const still = () => stillInDocument(nd, "node", "setText: ");
-        still();
-        consent();
-        const restore = await keepText(nd, still);
-        still();
-        consent();
-        nd.characters = op.text || "";
-        const change = { applied: ifDefined("id", op.nodeId), kind: "text change", what: "the text of '" + nd.name + "' (" + nd.id + ")", on: nd, restore };
-        changes.push(change);
-        return change.applied;
-      }
-      // Resolved up front with the rest of the batch: here the target is known to exist and the names to match.
-      case "setVariableMode":
-      case "clearVariableMode": {
-        if (!mode) throw new Error(op.op + ": the op was not resolved before the batch ran");
-        consent();
-        const change = applyMode(mode);
-        changes.push(change);
-        return change.applied;
-      }
-      // Resolved up front: the node and every destination exist and are of the kind their navigation goes to (reactions.ts).
-      // Each keeps what it replaces.
-      case "setReactions": {
-        if (!proto || proto.kind !== "reactions") throw new Error("setReactions: the op was not resolved before the batch ran");
-        consent();
-        return applyReactions(proto, consent, changes);
-      }
-      case "setFlowStart":
-      case "clearFlowStart": {
-        if (!proto || proto.kind !== "flow") throw new Error(op.op + ": the op was not resolved before the batch ran");
-        consent();
-        const change = applyFlow(proto);
-        changes.push(change);
-        return change.applied;
-      }
-      // Resolved up front: its page exists, its fonts are loaded and its names resolved, so the build makes every node
-      // without an await; only setting text styles awaits, and consent is checked after each (tree.ts buildTree). The
-      // tree lands whole or not at all.
-      case "createTree": {
-        if (!tree) throw new Error("createTree: the op was not resolved before the batch ran");
-        const gone = treeGone(tree);
-        if (gone !== null) throw new Error(gone);
-        consent();
-        if (tree.update) return applyUpdate(tree, tree.update, consent, editsAllowedNow, changes);
-        const made2 = await makeDest(tree.dest, consent, changes);
-        const lost = destGone(tree.dest);
-        if (lost !== null) throw new Error(lost);
-        consent();
-        const change = await buildTree(tree, consent, changes);
-        changes.push(change);
-        return made2.page || made2.section ? { ...change.applied, ...made2.page ? { pageCreated: made2.page } : {}, ...made2.section ? { sectionCreated: made2.section } : {} } : change.applied;
-      }
-      // Resolved up front: the node exists and has every field, the names resolved and the fonts loaded. The values it
-      // replaces are kept; it puts itself back if it throws partway (patch.ts).
-      case "patch": {
-        if (!patch) throw new Error("patch: the op was not resolved before the batch ran");
-        consent();
-        return (await applyPatch(patch, consent, editsAllowedNow, changes)).applied;
-      }
-      // Resolved up front (rules.ts): every layer the rule matches, each a patch whose node, fields, fonts and names
-      // resolved. Each keeps what it replaces, so a failure on any of them puts back all of them with the rest of the batch.
-      case "patchWhere": {
-        if (!rule) throw new Error("patchWhere: the op was not resolved before the batch ran");
-        const group = {};
-        const named2 = (t, e) => new Error("'" + t.name + "' (" + t.node.id + "), one of the " + rule.matches.length + " layers its rule matches: " + errMsg(e));
-        for (const t of rule.matches) {
-          consent();
-          try {
-            (await applyPatch(t, consent, editsAllowedNow, changes)).group = group;
-          } catch (e) {
-            if (e instanceof EditsRevoked) throw e;
-            throw named2(t, e);
-          }
-        }
-        for (const t of rule.matches) {
-          try {
-            stillInDocument(t.node);
-          } catch (e) {
-            throw named2(t, e);
-          }
-        }
-        const first2 = rule.matches[0];
-        return { matched: rule.matches.length, pages: rule.match.pages.length, ...first2 && first2.unbound ? { unbound: first2.unbound } : {} };
-      }
-      case "move": {
-        if (!move) throw new Error("move: the op was not resolved before the batch ran");
-        consent();
-        const change = applyMove(move);
-        changes.push(change);
-        return change.applied;
-      }
-      // Source edits (sources.ts), resolved up front: a local variable or style, its modes, values, fonts and names. Each
-      // keeps what it replaces and puts itself back if it throws partway.
-      case "setVariable": {
-        if (!variable3) throw new Error("setVariable: the op was not resolved before the batch ran");
-        consent();
-        const change = applyVariable(variable3, consent);
-        changes.push(change);
-        return change.applied;
-      }
-      case "setStyle": {
-        if (!style) throw new Error("setStyle: the op was not resolved before the batch ran");
-        consent();
-        const change = await applyStyle(style, consent);
-        changes.push(change);
-        return change.applied;
-      }
-      // Resolved up front (swaps.ts): the instance lands where the layer is, carrying over what matches; the layer itself is
-      // removed with the deletes, after every other op.
-      case "replaceWithInstance": {
-        if (!swap) throw new Error("replaceWithInstance: the op was not resolved before the batch ran");
-        return applySwap(swap, consent, changes);
-      }
-      // Deletes are not run here: gatedWrites runs them after every other op (a deleted node cannot be brought back).
-      case "delete":
-        throw new Error("delete: deletes run after the rest of the batch");
-      // Nor are the create tables: gatedWrites runs them before every other op (creates.ts applyCreates).
-      case "createVariables":
-      case "createStyles":
-        throw new Error(op.op + ": the create tables run before the rest of the batch");
-      default:
-        throw new Error("unknown write op: " + op.op);
-    }
-  }
-  async function applyWrites(ops, images) {
-    const s = await submitWrites(ops, images);
-    return "done" in s ? s.done : outcomeOf(s.card);
-  }
-  async function submitWrites(ops, images) {
-    const list = Array.isArray(ops) ? ops : [];
-    const r = await runBatch(list, images, "submit", NO_EXPECT);
-    if ("skipped" in r) return { done: notApplied() };
-    return "card" in r ? r : { done: r.result };
-  }
-  var landedOf = (out) => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
-  var NO_EXPECT = /* @__PURE__ */ new Map();
-  async function runBatch(list, images, mode, expect, prior, go) {
-    const out = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
-    const landed = () => landedOf(out);
-    if (list.length) commitUndo();
-    let r;
-    previewWanted = mode === "preview" && go ? go : null;
-    try {
-      r = await gatedWrites(list, images, mode, out, expect);
-    } catch (e) {
-      if (mode !== "preview" && list.length) announceThrown(e, out.changes.length > 0 || hasLanded(landed()));
-      throw e;
-    } finally {
-      previewWanted = null;
-    }
-    if (list.length) commitUndo();
-    if ("card" in r) return r;
-    if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r) && !notWhole.has(r)) return { skipped: landed() };
-    const all = landed();
-    r = landedResult(r, all);
-    if (mode !== "preview" && list.length) announce(r, all);
-    if (mode === "submit" && list.length && r.refused !== "waiting") {
-      rememberWrite(r);
-      if (r.applied.length) countUnreviewed(out.layers);
-    }
-    return { result: r, changes: out.changes, landed: all };
-  }
-  function commitUndo() {
-    try {
-      figma.commitUndo();
-    } catch (e) {
-      console.error("[export] figma.commitUndo failed:", e);
-    }
-  }
-  function announce(r, landed) {
-    const n = r.applied.length;
-    const edits = n + " edit" + (n === 1 ? "" : "s");
-    const some = landed && hasLanded(landed) ? landed : null;
-    let text = null;
-    if (r.refused === "waiting") {
-      say(WAITING, 0, false, false);
-      return;
-    }
-    const kept = r.ok ? void 0 : keptLine.get(r);
-    if (kept) text = kept.text + (some ? " " + kept.lead + " had already " + landedText(some) + "; that stays." : "");
-    else if (r.refused === "edits-off") text = n ? "Design Twin applied " + edits + ", then stopped \u2014 'Allow edits' was turned off." + (some ? " It had already " + landedText(some) + "." : "") : "Design Twin refused an edit request \u2014 'Allow edits' is off." + (some ? " No layer changed, but it had already " + landedText(some) + "." : "");
-    else if (r.refused === "rejected") text = some ? "Design Twin did not apply the edit request \u2014 it was rejected. No layer changed, but its preview had already " + landedText(some) + "." : "Design Twin did not apply the edit request \u2014 it was rejected. Nothing changed.";
-    else if (r.refused === "unreviewed") text = "Design Twin did not apply an edit request: " + (r.error || "nobody reviewed it.");
-    else if (r.ok && n) text = "Design Twin applied " + edits + " to this file.";
-    else if (!r.ok && n) text = "Design Twin applied " + edits + " that could not be put back after one failed: " + (r.error || "unknown error");
-    else if (!r.ok && r.restored && r.restored.length) text = "Design Twin undid " + r.restored.length + " earlier change" + (r.restored.length === 1 ? "" : "s") + " after an edit failed" + (some ? ", but it had already " + landedText(some) + ": " + refusalReason(r.error) : ": " + (r.error || "unknown error"));
-    else if (!r.ok) text = some ? "Design Twin refused an edit request \u2014 no layer changed, but it had already " + landedText(some) + ": " + refusalReason(r.error) : REFUSED + refusalReason(r.error);
-    if (text === null) return;
-    say(text, n, r.ok);
-  }
-  var REFUSED = "Design Twin refused an edit request \u2014 nothing changed: ";
-  var WAITING = "Design Twin refused another edit request while one waits for your review \u2014 nothing changed.";
-  function announceRefused(error) {
-    say(REFUSED + refusalReason(error), 0, false);
-  }
-  function announceWaiting() {
-    toast(WAITING, true);
-  }
-  function say(text, applied, ok, toasts = true) {
-    if (toasts) toast(text, !ok);
-    const m = { type: "writes", applied, ok, text };
-    figma.ui.postMessage(m);
-  }
-  function announceThrown(e, landed) {
-    say(landed ? "Design Twin could not finish an edit request: " + errMsg(e) + " \u2014 some of it may be in the file." : "Design Twin could not run an edit request \u2014 nothing changed: " + errMsg(e), 0, false);
-  }
-  async function gatedWrites(list, images, mode, out, expect) {
-    try {
-      return await batchWrites(list, images, mode, out, expect);
-    } finally {
-      setBatchPlan(null);
-      setBatchImages(null);
-    }
-  }
-  async function batchWrites(list, images, mode, out, expect) {
-    const applied = [];
-    const waiting = mode === "submit" && list.length ? waitingTicket() : null;
-    if (waiting !== null) return { ok: false, applied, refused: "waiting", error: waitingMessage(waiting) };
-    if (list.length && !await editsAllowed()) {
-      return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-    }
-    if (list.length && figma.editorType === "dev") {
-      const first2 = list[0];
-      return {
-        ok: false,
-        applied,
-        failedAt: 0,
-        ...ifDefined("failedOp", first2 && first2.op),
-        error: "the file is open in Dev Mode, which is read-only for plugins \u2014 switch to Design mode (Shift+D) and re-run the plugin to write. Reads and exports work in Dev Mode."
-      };
-    }
-    for (const [i, op] of list.entries()) {
-      const bad = writeOpError(op, i);
-      if (bad !== null) return { ok: false, applied, failedAt: i, ...ifDefined("failedOp", op && op.op), error: bad };
-    }
-    const badSwaps = swapBatchError(list);
-    if (badSwaps !== null) return { ok: false, applied, error: badSwaps };
-    const badTable = imageTableError(images);
-    if (badTable !== null) return { ok: false, applied, error: badTable + ". Nothing was changed." };
-    const imgs = await checkImages(list, images);
-    const resolveBatch = async () => {
-      setBatchPlan(null);
-      const creates2 = await resolveCreateOps(list);
-      setBatchPlan(creates2.plan);
-      const modes2 = await resolveModeOps(list);
-      const protos2 = await resolvePrototypeOps(list);
-      const trees2 = await resolveTreeOps(list, await bindTreeOps(list, creates2));
-      const keyed = await resolveKeyed(list, trees2.targets);
-      const patches2 = await resolvePatchOps(list);
-      const rules2 = await resolveRuleOps(list, mode === "submit" ? { kind: "submit" } : { kind: "approved", expect });
-      const structure2 = await resolveStructureOps(list, (i) => changesBefore(list, i));
-      const sources2 = await resolveSourceOps(list);
-      const swaps2 = await resolveSwapOps(list);
-      const problems2 = [
-        ...swaps2.problems,
-        ...imgs.problems,
-        ...creates2.problems,
-        ...modes2.problems,
-        ...protos2.problems,
-        ...trees2.problems,
-        ...keyed.problems,
-        ...patches2.problems,
-        ...rules2.problems,
-        ...structure2.problems,
-        ...sources2.problems,
-        ...deleteConflicts(list, structure2.deletes, structure2.moves, protos2.targets),
-        ...nestedDeletes(list, structure2.deletes, structure2.moves),
-        ...removalConflicts(list, trees2.targets, structure2.moves, protos2.targets),
-        ...moveConflicts(list, protos2.targets, structure2.moves),
-        ...keyedDeleteConflicts(trees2.targets, structure2.deletes, structure2.moves),
-        ...sectionDeleteConflicts(trees2.targets, structure2.deletes, structure2.moves),
-        ...ruleConflicts(rules2.targets, trees2.targets, structure2.deletes, structure2.moves)
-      ].sort((a, b) => a.index - b.index);
-      return { creates: creates2, modes: modes2, protos: protos2, trees: trees2, patches: patches2, rules: rules2, structure: structure2, sources: sources2, swaps: swaps2, problems: problems2 };
-    };
-    const { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems } = await resolveBatch();
-    const firstProblem = problems[0];
-    if (firstProblem) {
-      const changedNote = mode === "submit" ? "" : "the file changed while the write waited for review: ";
-      return { ok: false, applied, failedAt: firstProblem.index, failedOp: firstProblem.op, error: changedNote + batchRefusal(problems, { landed: landedOf(out) }) };
-    }
-    for (const [i, d] of swapRemovals(swaps.targets)) structure.deletes.set(i, d);
-    const firstSwap = [...swaps.targets.keys()][0];
-    if (firstSwap !== void 0) {
-      try {
-        checkDeleteLimit(structure.deletes.values());
-      } catch (e) {
-        return { ok: false, applied, failedAt: firstSwap, failedOp: "replaceWithInstance", error: batchRefusal([{ index: firstSwap, op: "replaceWithInstance", message: errMsg(e) }], { landed: landedOf(out) }) };
-      }
-    }
-    if (mode === "submit" && list.length) {
-      const reads = await readBatch(list, { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets });
-      out.layers = reads.layers;
-      const bulkByRule = rules.targets.size > 0;
-      const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
-      if (decision.wait) {
-        if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-        const lines = cardLines(list, reads.ops.map((o) => o.read));
-        const shows = lines.map((l) => {
-          const ids = [];
-          let total = 0;
-          let spot;
-          for (const i of l.ops) {
-            const o = reads.ops[i];
-            if (!o) continue;
-            total += o.ids.length;
-            for (const id of o.ids) if (ids.length < SHOW_CAP && ids.indexOf(id) < 0) ids.push(id);
-            if (!spot && o.spot) spot = o.spot;
-          }
-          return { ids, total: Math.max(total, ids.length), ...spot ? { spot } : {} };
-        });
-        const keyedResend = [...trees.targets.values()].some((t) => !!t.update);
-        const shown4 = /* @__PURE__ */ new Map();
-        for (const [i, t] of rules.targets) shown4.set(i, { token: t.match.token, ...t.selection ? { selection: t.selection } : {} });
-        const card = openCard({
-          ops: list,
-          lines,
-          shows,
-          details: reviewLines(list),
-          why: decision.reason,
-          previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
-          // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
-          // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
-          pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],
-          moved: [...structure.moves.values()].map((m) => m.node.id),
-          pictureOwn: [...structure.moves.values()].filter((m) => m.parent.type === "PAGE" || m.parent.type === "SECTION").map((m) => m.node.id),
-          goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => t.update ? removalsOf(t.update).map((n) => n.id) : []) },
-          // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
-          apply: (prior) => queueWork(async () => {
-            const r = await runBatch(list, images, "approved", shown4, prior);
-            return "card" in r || "skipped" in r ? notApplied() : r.result;
-          }),
-          preview: (prior, hooks) => queueWork(async () => {
-            if (hooks && !await hooks.first()) return null;
-            const r = await runBatch(list, images, "preview", shown4, prior, hooks ? hooks.go : void 0);
-            if ("skipped" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }), landed: r.skipped, skipped: true };
-            if ("card" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }) };
-            const changes2 = r.changes;
-            const made2 = [];
-            for (const c of changes2) if (c.owns) for (const n of c.owns) made2.push(n.id);
-            return { result: r.result, putBack: () => queueWork(() => putBack3(changes2)), landed: r.landed, made: made2 };
-          }),
-          announce
-        });
-        return { card };
-      }
-    }
-    if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
-    let madeImages = [];
-    if (imgs.pending.length) {
-      const m = await makeImages(imgs.pending, previewAllowed);
-      out.landed.images += m.loaded;
-      if (m.revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-      setBatchImages(m.made);
-      madeImages = m.images;
-      const firstBad = m.problems[0];
-      if (firstBad) return { ok: false, applied, failedAt: firstBad.index, failedOp: firstBad.op, error: batchRefusal(m.problems, { landed: landedOf(out) }) };
-    }
-    const changes = out.changes;
-    countPropertySteps(changes);
-    const rows = list.map(() => void 0);
-    const swapped = /* @__PURE__ */ new Set();
-    const fail = async (i, op, e) => {
-      const revoked = e instanceof EditsRevoked;
-      const off = revoked || !editsAllowedNow();
-      const { restored, failed, gone: gone2, stays } = off ? { restored: [], failed: [], ...staying(changes) } : await restoreChanges(changes, editsAllowedNow);
-      const kept = !revoked && off && stays.length ? "; 'Allow edits' was turned off before the batch could put back its " + countChanges(stays) + ", so they stay applied" : "";
-      const r = {
-        ok: false,
-        // What stays: every change not put back (a patch stopped partway included), and the deletes already run.
-        applied: [...stays.map((c) => c.applied), ...rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped.has(j)))],
-        failedAt: i,
-        failedOp: op && op.op,
-        error: errMsg(e) + [...failed, ...gone2.map(goneSentence)].map((s) => "; " + s).join("") + kept,
-        ...revoked ? { refused: "edits-off" } : {},
-        ...restored.length ? { restored: restoredRows(restored.slice().reverse()) } : {}
-      };
-      const left = gone2.filter(leftSomething).map(goneSentence);
-      if (failed.length || stays.length || left.length || kept) notWhole.add(r);
-      if (left.length && !r.applied.length && !restored.length) {
-        keptLine.set(r, {
-          text: (revoked ? "Design Twin stopped \u2014 'Allow edits' was turned off" : "Design Twin could not apply an edit request (" + errMsg(e) + ")") + ", and not all of it could be put back: " + left.join("; ") + ".",
-          lead: "It"
-        });
-      }
-      return r;
-    };
-    const refuseLate = async (late) => {
-      const firstLate = late[0];
-      const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
-      const r = {
-        ok: false,
-        applied: stays.map((c) => c.applied),
-        ...firstLate ? { failedAt: firstLate.index, failedOp: firstLate.op } : {},
-        error: batchRefusal(late, { landed: landedOf(out), failed }),
-        ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
-      };
-      if (failed.length || stays.length) notWhole.add(r);
-      return r;
-    };
-    const stoppedByCard = async () => {
-      const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
-      const r = {
-        ok: false,
-        applied: stays.map((c) => c.applied),
-        error: "the review ended before this preview landed" + failed.map((f) => "; " + f).join(""),
-        ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
-      };
-      if (failed.length || stays.length) notWhole.add(r);
-      return r;
-    };
-    const revokedAfterCreates = () => ({
-      ok: false,
-      applied: changes.map((c) => c.applied),
-      refused: "edits-off",
-      error: "'Allow edits' was turned off in the Design Twin plugin once this batch's create tables had run: they stay applied (listed in `applied`), and nothing else ran. Tick 'Allow edits' in the plugin window, then retry the rest."
-    });
-    if (creates.targets.size) {
-      if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-      if (creates.importCount) {
-        const { problems: late, revoked, imported } = await creates.imports(previewAllowed);
-        out.landed.imported += imported || 0;
-        if (revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-        const firstLate = late[0];
-        if (firstLate) return { ok: false, applied, failedAt: firstLate.index, failedOp: firstLate.op, error: batchRefusal(late, { landed: landedOf(out) }) };
-      }
-      try {
-        for (const [i, row] of await applyCreates(creates, consent, changes)) rows[i] = row;
-      } catch (e) {
-        const at3 = e instanceof CreateFailed ? e.index : list.findIndex(isCreateOp);
-        const op = list[at3];
-        if (op) return fail(at3, op, e instanceof CreateFailed ? e.reason : e);
-        throw e;
-      }
-    }
-    for (const step of [trees, patches, rules, sources]) {
-      if (!step.importCount) continue;
-      if (cardStopped()) return stoppedByCard();
-      if (!editsAllowedNow()) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-      const { problems: late, revoked, imported } = await step.imports(previewAllowed);
-      out.landed.imported += imported || 0;
-      if (revoked && cardStopped() && editsAllowedNow()) return stoppedByCard();
-      if (revoked) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
-      if (late.length) return refuseLate(late);
-    }
-    const warnings = [...trees.targets].reduce((all, [i, t]) => all.concat(t.summary.warnings.map((w) => "ops[" + i + "]." + w)), []);
-    for (const [i, op] of list.entries()) if ((op.op === "patch" || op.op === "patchWhere") && isPatchSet(op.set)) for (const w of checkPatch(op.set).summary.warnings) warnings.push("ops[" + i + "]." + w);
-    takeRunWarnings();
-    for (const [i, op] of list.entries()) {
-      if (op.op === "delete" || isCreateOp(op)) continue;
-      try {
-        rows[i] = await applyWrite(op, {
-          mode: modes.targets.get(i),
-          proto: protos.targets.get(i),
-          tree: trees.targets.get(i),
-          patch: patches.targets.get(i),
-          move: structure.moves.get(i),
-          variable: sources.variables.get(i),
-          style: sources.styles.get(i),
-          rule: rules.targets.get(i),
-          swap: swaps.targets.get(i)
-        }, changes);
-      } catch (e) {
-        return fail(i, op, e);
-      }
-      const bound = trees.targets.get(i);
-      const row = rows[i];
-      if (bound && bound.bind && row) {
-        row.bind = bound.bind;
-        delete row.unbound;
-      }
-      if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
-      for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
-    }
-    const orphans = /* @__PURE__ */ new Map();
-    for (const [i, t] of trees.targets) {
-      const op = list[i];
-      if (!op || !t.update) continue;
-      try {
-        orphans.set(i, await orphanWarnings(removalsOf(t.update)));
-      } catch (e) {
-        return fail(i, op, e);
-      }
-    }
-    for (const [i, t] of structure.deletes) {
-      const op = list[i];
-      if (!op) continue;
-      try {
-        checkDelete(t);
-      } catch (e) {
-        return fail(i, op, e);
-      }
-    }
-    if (mode === "submit" && firstDeleteIndex(structure.deletes) !== void 0 && existingDeleteCount(structure.deletes.values()) > 0) {
-      const at3 = firstDeleteIndex(structure.deletes);
-      const op = at3 === void 0 ? void 0 : list[at3];
-      if (at3 !== void 0 && op) return fail(at3, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
-    }
-    if (mode === "submit") for (const [i, t] of structure.deletes) {
-      const op = list[i];
-      const main = mainRemovedWith(t.node);
-      if (op && main) return fail(i, op, new Error("the delete would now change the main component '" + main.name + "' (a layer was moved while the batch ran), so it needs the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
-    }
-    const firstDelete = [...structure.deletes.keys()][0];
-    const firstDeleteOp = firstDelete === void 0 ? void 0 : list[firstDelete];
-    if (firstDelete !== void 0 && firstDeleteOp) {
-      try {
-        checkDeleteLimit(structure.deletes.values());
-      } catch (e) {
-        return fail(firstDelete, firstDeleteOp, e);
-      }
-    }
-    for (const [i, t] of trees.targets) {
-      const op = list[i];
-      if (!op || !t.update) continue;
-      try {
-        stillInDocument(t.update.root);
-        for (const n of removalsOf(t.update)) checkRemoval(t.update, n);
-      } catch (e) {
-        return fail(i, op, e);
-      }
-    }
-    for (const [i, t] of structure.deletes) {
-      const op = list[i];
-      if (!op) continue;
-      try {
-        consent();
-        const removed = applyDelete(t);
-        fileChanged();
-        const made2 = op.op === "replaceWithInstance" ? rows[i] : void 0;
-        if (made2) {
-          swapped.add(i);
-          const at3 = changes.findIndex((c) => c.applied === made2);
-          if (at3 >= 0) changes.splice(at3, 1);
-        } else rows[i] = removed;
-      } catch (e) {
-        const r = await fail(i, op, e);
-        const gone2 = rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped.has(j))).length;
-        return gone2 ? { ...r, error: r.error + "; " + gone2 + " node(s) deleted before it cannot be brought back by the plugin (the designer's Cmd-Z in Figma takes back the whole batch, the deletes included)" } : r;
-      }
-    }
-    const gone = [];
-    const goneRows = [];
-    const lostWith = async (i, op, e) => {
-      const r = await fail(i, op, e);
-      const deleted = rows.filter((a) => a !== void 0 && a.deleted === true).length;
-      const lost = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
-      return lost.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost.join(", ") } : r;
-    };
-    for (const [i, t] of trees.targets) {
-      const op = list[i];
-      if (!op || !t.update) continue;
-      const row = rows[i];
-      if (row) {
-        const n = removalCount(t.update);
-        if (n) row.removed = n;
-        else delete row.removed;
-      }
-      for (const m of orphans.get(i) || []) warnings.push("ops[" + i + "]: " + m);
-      try {
-        for (const n of removalsOf(t.update)) {
-          if (!inDocument(n)) continue;
-          consent();
-          const what = (n.type === "COMPONENT" && n.parent && n.parent.type === "COMPONENT_SET" ? "variant '" : "'") + n.name + "' (" + n.id + ")";
-          const id = n.id;
-          n.remove();
-          fileChanged();
-          gone.push(what);
-          goneRows.push({ id, deleted: true });
-        }
-      } catch (e) {
-        return lostWith(i, op, e);
-      }
-    }
-    for (const [i, t] of trees.targets) {
-      const op = list[i];
-      const comp = t.update ? t.update.component : void 0;
-      if (!op || !comp || !comp.defs.remove.length) continue;
-      const row = rows[i];
-      const owner = comp.defs.owner;
-      try {
-        const names = removeDefs(comp.defs, consent, (name) => {
-          gone.push("the property '" + name + "' of '" + owner.name + "'");
-          goneRows.push({ id: owner.id, propsRemoved: [name] });
-        });
-        if (row) {
-          if (names.length) row.propsRemoved = names;
-          else delete row.propsRemoved;
-        }
-      } catch (e) {
-        return lostWith(i, op, e);
-      }
-    }
-    const done = rows.filter((a) => a !== void 0);
-    const undo = propertyUndoSteps();
-    return { ok: true, applied: done, ...warnings.length ? { warnings } : {}, ...undo > 1 ? { undoSteps: undo, undoNote: undoNote(undo) } : {}, ...madeImages.length ? { images: madeImages } : {} };
-  }
-  function notApplied() {
-    return { ok: false, applied: [], error: "the write could not run. Nothing was changed." };
-  }
-  async function putBack3(changes) {
-    commitUndo();
-    const { restored, failed, stays, gone } = await restoreChanges(changes, editsAllowedNow);
-    commitUndo();
-    const went = gone.map(goneSentence);
-    const left = gone.filter(leftSomething).map(goneSentence);
-    if (!failed.length && !left.length) return { failed: null, gone: went, restored: restored.length };
-    const r = { ok: false, applied: stays.map((c) => c.applied), error: "The preview of this write could not all be put back: " + [...failed, ...went].join("; ") + (stays.length ? " \u2014 what stays is listed in `applied`." : ".") };
-    if (!stays.length) keptLine.set(r, { text: left.length ? "Design Twin could not put all of the preview back: " + [...left, ...failed].join("; ") + "." : "Design Twin put the preview back, but kept what you changed since: " + failed.join("; ") + ".", lead: "Its preview" });
-    return { failed: r, gone: went, restored: restored.length };
-  }
-  function undoNote(steps2) {
-    return "Figma records each component property a write declares, edits or deletes as its own undo step, so this write takes " + steps2 + " Undos (Cmd-Z) to take back fully; each Undo takes back the part of the write after the previous property call (a new component still being built when a step ended is left hidden).";
-  }
-  function keyedDeleteConflicts(targets, deletes, moves) {
-    const out = [];
-    for (const [i, t] of targets) {
-      if (!t.update) continue;
-      const touched = touchedBy(t.update);
-      for (const [d, del] of deletes) {
-        for (const id of idsDeletedWith(del.node, moves)) {
-          if (!touched.has(id)) continue;
-          out.push({ index: d, op: "delete", message: "it deletes '" + id + "', part of the result the keyed re-send in ops[" + i + "] updates (deletes run after every other op); drop one of the two" });
-          break;
-        }
-      }
-    }
-    return out;
-  }
-  function firstDeleteIndex(deletes) {
-    return [...deletes.keys()].sort((a, b) => a - b)[0];
-  }
-  function sectionDeleteConflicts(targets, deletes, moves) {
-    const out = [];
-    if (!deletes.size) return out;
-    const gone = /* @__PURE__ */ new Map();
-    for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
-    for (const [i, t] of targets) {
-      const sec = t.dest.section ? t.dest.section.node : null;
-      const by = sec ? gone.get(sec.id) : void 0;
-      if (sec && by !== void 0) out.push({ index: i, op: "createTree", message: "it lands in section '" + sec.name + "' (" + sec.id + "), which ops[" + by + "] of this batch deletes (deletes run after every other op); drop one of the two" });
-    }
-    return out;
-  }
-  function removalConflicts(list, targets, moves, protos) {
-    const gone = /* @__PURE__ */ new Map();
-    for (const [i, t] of targets) {
-      if (!t.update) continue;
-      for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
-    }
-    const out = [];
-    if (!gone.size) return out;
-    for (const [index, op] of list.entries()) {
-      for (const k of ["nodeId", "parentId"]) {
-        const id = op[k];
-        const by = id === void 0 ? void 0 : gone.get(id);
-        if (by === void 0 || by === index) continue;
-        out.push({ index, op: op.op, message: "`" + k + "` '" + String(id) + "' is removed by the keyed re-send in ops[" + by + "] (its spec no longer has it; removals run after every other op); drop one of the two" });
-        break;
-      }
-      const t = protos.get(index);
-      const lost = t ? destinationIds(t).filter((id) => gone.has(id))[0] : void 0;
-      if (lost !== void 0) out.push({ index, op: op.op, message: "destination '" + lost + "' is removed by the keyed re-send in ops[" + String(gone.get(lost)) + "] (its spec no longer has it; removals run after every other op); drop one of the two" });
-    }
-    return out;
-  }
-  function moveConflicts(list, protos, moves) {
-    const out = [];
-    if (!moves.size || !protos.size) return out;
-    const moved = /* @__PURE__ */ new Map();
-    for (const [i, m] of moves) for (const n of [m.node, ...nodesBelow(m.node)]) if (!moved.has(n.id)) moved.set(n.id, i);
-    for (const [index, t] of protos) {
-      const op = list[index] ? String(list[index].op) : "setReactions";
-      const own4 = moved.get(t.node.id);
-      if (own4 !== void 0) {
-        out.push({ index, op, message: "'" + t.name + "' (" + t.node.id + ") is moved by ops[" + own4 + "] of this batch (it, or a layer above it), so what it may link to or start is not known until it lands; do it in a later batch" });
-        continue;
-      }
-      const hit = destinationIds(t).filter((id) => moved.has(id))[0];
-      if (hit !== void 0) out.push({ index, op, message: "destination '" + hit + "' is moved by ops[" + String(moved.get(hit)) + "] of this batch (it, or a layer above it), so where it may be linked from is not known until it lands; wire it in a later batch" });
-    }
-    return out;
-  }
-  function ruleConflicts(rules, trees, deletes, moves) {
-    if (!rules.size) return [];
-    const gone = /* @__PURE__ */ new Map();
-    for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
-    for (const [i, t] of trees) {
-      if (!t.update) continue;
-      for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
-    }
-    const out = [];
-    if (!gone.size) return out;
-    for (const [index, r] of rules) {
-      for (const id of r.ids) {
-        const by = gone.get(id);
-        if (by === void 0) continue;
-        out.push({ index, op: "patchWhere", message: "its rule matches '" + id + "', which ops[" + by + "] of this batch removes (removals run after every other op); narrow the rule or drop one of the two" });
-        break;
-      }
-    }
-    return out;
-  }
-  function deleteConflicts(list, deletes, moves, protos) {
-    const gone = /* @__PURE__ */ new Map();
-    for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
-    const out = [];
-    for (const [index, op] of list.entries()) {
-      for (const k of ["nodeId", "parentId"]) {
-        const id = op[k];
-        const by = id === void 0 ? void 0 : gone.get(id);
-        if (by === void 0 || by === index) continue;
-        out.push({ index, op: op.op, message: "`" + k + "` '" + String(id) + "' is deleted by ops[" + by + "] of this batch (deletes run after every other op); drop one of the two" });
-        break;
-      }
-      const t = protos.get(index);
-      const lost = t ? destinationIds(t).filter((id) => gone.has(id))[0] : void 0;
-      if (lost !== void 0) out.push({ index, op: op.op, message: "destination '" + lost + "' is deleted by ops[" + String(gone.get(lost)) + "] of this batch (deletes run after every other op); drop one of the two" });
-    }
-    return out;
   }
 
   // ../bridge/src/change-feed.ts
@@ -19235,6 +19268,18 @@
       console.error("[export] change feed: no stylechange:", e);
     }
   }
+  function watchToo(page) {
+    try {
+      watchPage(page, false);
+    } catch (e) {
+      console.error("[export] change feed: could not watch a page:", e);
+    }
+  }
+  var feedNow = () => seq2;
+  function touchedSince(since, from, ids) {
+    if (evictedThrough > since) return true;
+    return ring.some((r) => r.seq > since && r.kind === "node" && r.type !== "create" && ids.has(r.id) && Date.parse(r.at) >= from);
+  }
   function getChanges(since) {
     const from = since === void 0 || since === 0 ? base : since;
     const first2 = ring[0];
@@ -19248,6 +19293,1927 @@
     for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {}, ...r.ancestors ? { ancestors: r.ancestors.slice() } : {} });
     const dropped = from < base || from < evictedThrough || from > seq2;
     return { cursor: seq2, oldest: first2 ? first2.seq : seq2 + 1, dropped, watching: { startedAt, pages }, changes };
+  }
+
+  // src/review-compare.ts
+  var getF6 = (n, k) => k in n ? Reflect.get(n, k) : void 0;
+  var isObj15 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var label7 = (n) => "'" + n.name + "'";
+  var LAYOUT = ["layoutMode", "layoutWrap", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems", "counterAxisAlignItems", "counterAxisAlignContent", "itemReverseZIndex"];
+  var STROKES = ["strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign"];
+  var CORNERS3 = ["cornerRadius", "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"];
+  var LIMITS2 = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
+  var FIELDS = {
+    name: ["name"],
+    hidden: ["visible"],
+    opacity: ["opacity"],
+    layout: LAYOUT,
+    radius: CORNERS3,
+    autoResize: ["textAutoResize"],
+    absolute: ["layoutPositioning"],
+    grow: ["layoutGrow"],
+    alignSelf: ["layoutAlign"],
+    clip: ["clipsContent"],
+    sizeLimits: LIMITS2,
+    strokesInLayout: ["strokesIncludedInLayout"],
+    x: ["x"],
+    y: ["y"]
+  };
+  function field(n, k) {
+    const bound = boundId(n, k);
+    return bound !== null ? { bound } : meaning(getF6(n, k));
+  }
+  function styled(n, k, link) {
+    const style = getF6(n, link);
+    return typeof style === "string" && style ? { style } : { v: meaning(getF6(n, k)) };
+  }
+  function under2(n, set) {
+    const out = {};
+    const add = (keys) => {
+      for (const k of keys) if (k in n) out[k] = field(n, k);
+    };
+    const fills = () => {
+      if (n.type === "TEXT") out.fills = runsMean(readText(n), "fills");
+      else if ("fills" in n) out.fills = styled(n, "fills", "fillStyleId");
+    };
+    const strokes = () => {
+      if ("strokes" in n) out.strokes = styled(n, "strokes", "strokeStyleId");
+      add(STROKES);
+    };
+    const effects = () => {
+      if ("effects" in n) out.effects = styled(n, "effects", "effectStyleId");
+    };
+    const font = () => {
+      if (n.type === "TEXT") out.font = [runsMean(readText(n), "font"), n.leadingTrim, n.hangingPunctuation, n.hangingList];
+    };
+    const size2 = () => {
+      const w = watch(n);
+      addSize(w, n);
+      out.size = ["width", "height"].map((a) => {
+        const x = w.was(a);
+        return x.follows ? [x.sizing] : [x.sizing, x.bound !== null ? x.bound : Math.round(x.size * 1e3) / 1e3];
+      });
+      if (n.type === "TEXT") add(["textAutoResize"]);
+    };
+    for (const k of Object.keys(set)) {
+      if (set[k] === void 0) continue;
+      const known = FIELDS[k];
+      if (known) add(known);
+      else if (k === "text" || k === "runs") {
+        if (n.type !== "TEXT") continue;
+        out.characters = n.characters;
+        if (k === "runs" || readText(n).runs.length > 1) {
+          font();
+          fills();
+          out.lists = runsMean(readText(n), "lists");
+        }
+      } else if (k === "font") {
+        font();
+        if (n.type === "TEXT") add(["textAlignHorizontal", "textAlignVertical"]);
+      } else if (k === "fills") fills();
+      else if (k === "strokes") strokes();
+      else if (k === "effects") effects();
+      else if (k === "box" || k === "widthMode" || k === "heightMode") size2();
+      else if (k === "props" && n.type === "INSTANCE" && isObj15(set.props)) {
+        let now;
+        try {
+          now = n.componentProperties;
+        } catch {
+          out.props = "unreadable";
+          continue;
+        }
+        out.props = Object.keys(set.props).map((p) => {
+          const key = Object.keys(now).filter((x) => x === p || x.replace(/#[^#]*$/, "") === p)[0];
+          const v = key === void 0 ? void 0 : now[key];
+          return v ? [p, v.value, v.boundVariables && v.boundVariables.value ? v.boundVariables.value.id : null] : [p];
+        });
+      } else if (k === "styles" && isObj15(set.styles)) {
+        const s = set.styles;
+        if (s.text !== void 0) font();
+        if (s.fill !== void 0) fills();
+        if (s.stroke !== void 0) strokes();
+        if (s.effect !== void 0) effects();
+      } else if (k === "tokens" && isObj15(set.tokens)) {
+        for (const f of Object.keys(set.tokens)) if (f === "fills") fills();
+        else if (f === "strokes") strokes();
+        else if (f === "width" || f === "height") size2();
+        else add([f]);
+      }
+    }
+    return out;
+  }
+  var ALL = { name: 1, hidden: 1, opacity: 1, layout: 1, strokes: 1, radius: 1, effects: 1, autoResize: 1, absolute: 1, grow: 1, alignSelf: 1, clip: 1, sizeLimits: 1, strokesInLayout: 1, fills: 1, runs: 1, font: 1 };
+  var REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "descriptionMarkdown", "documentationLinks", "constrainProportions", "handleMirroring", "variableWidthStrokeProperties", "complexStrokeProperties", "transformModifiers", "transform3d", "transformOrigin", "scene3d", "textPathStartData", "characters", "fontName", "fontSize", "openTypeFeatures"];
+  function relative(net, w, h) {
+    const at3 = (v, all) => typeof v === "number" ? Math.round(v / (all || 1) * 1e3) / 1e3 + 0 : v;
+    const point = (p) => isObj15(p) ? { ...p, x: at3(p.x, w), y: at3(p.y, h) } : p;
+    const list = (v) => Array.isArray(v) ? v : [];
+    return meaning({ ...net, vertices: list(net.vertices).map(point), segments: list(net.segments).map((g) => isObj15(g) ? { ...g, tangentStart: point(g.tangentStart), tangentEnd: point(g.tangentEnd) } : g) });
+  }
+  var grouped = (n) => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
+  function place2(x, root, sized = true) {
+    if (grouped(x)) return "group";
+    const top = x === root;
+    const out = [];
+    let group = null;
+    let frame = x.parent;
+    while (frame && grouped(frame) && !(group && group === root)) {
+      group = frame;
+      frame = frame.parent;
+    }
+    const from = group && (group === root || inFlow(group)) ? group : null;
+    const flows = inFlow(x);
+    const held2 = getF6(x, "constraints");
+    const near6 = (v) => Math.round(v * 10) / 10;
+    let resized = false;
+    for (const [at3, size2, side2, sizing2] of [["x", "width", "horizontal", "layoutSizingHorizontal"], ["y", "height", "vertical", "layoutSizingVertical"]]) {
+      const by = !flows && !from && isObj15(held2) && frame && size2 in frame ? held2[side2] : "MIN";
+      const all = Number(frame ? getF6(frame, size2) : 0), v = x[at3] - (from ? from[at3] : 0), own4 = x[size2];
+      const follows = by === "STRETCH" || by === "SCALE";
+      if (follows || getF6(x, sizing2) === "FILL" || getF6(x, sizing2) === "HUG") resized = true;
+      if (!top && !flows) out.push(by === "MAX" ? ["end", near6(all - v)] : by === "CENTER" ? ["mid", near6(v - all / 2)] : by === "STRETCH" ? [near6(v), near6(all - v - own4)] : by === "SCALE" && all ? [Math.round(v / all * 1e4), Math.round(own4 / all * 1e4)] : near6(v));
+      if (!follows && sized) {
+        const w = watch(x);
+        addSize(w, x);
+        const a = w.was(size2);
+        out.push(a.follows ? "follows" : a.bound !== null ? a.bound : near6(a.size));
+      }
+    }
+    const m = getF6(x, "relativeTransform");
+    if (Array.isArray(m)) out.push(m.map((row) => Array.isArray(row) ? row.slice(0, 2).map((v) => typeof v === "number" ? Math.round(v * 1e3) / 1e3 + 0 : v) : null));
+    let net;
+    try {
+      net = getF6(x, "vectorNetwork");
+    } catch {
+      net = void 0;
+    }
+    if (isObj15(net)) out.push(resized ? relative(net, x.width, x.height) : meaning(net));
+    else {
+      let paths;
+      try {
+        paths = getF6(x, "vectorPaths");
+      } catch {
+        paths = void 0;
+      }
+      if (paths !== void 0) {
+        const text = canonical3(meaning(paths));
+        out.push(resized ? text.replace(/-?[0-9.]+(e-?[0-9]+)?/g, "#") : text);
+      }
+    }
+    return out;
+  }
+  function overridesOf(x) {
+    try {
+      return x.overrides || [];
+    } catch {
+      return null;
+    }
+  }
+  function ownLayers(n, out = [], within4 = false) {
+    const slot = n.type === "SLOT";
+    if (!within4 || slot) out.push(n);
+    if ("children" in n) for (const c of n.children) ownLayers(c, out, within4 && !slot || n.type === "INSTANCE" && overridesOf(n) !== null);
+    return out;
+  }
+  var UNLISTED = ["explicitVariableModes", "annotations"];
+  async function mainsBelow(n) {
+    const out = {};
+    await Promise.all(nodesBelow(n).map(async (x) => {
+      if (x.type !== "INSTANCE" || typeof x.getMainComponentAsync !== "function") return;
+      const id = x.id;
+      let main = null;
+      try {
+        main = await x.getMainComponentAsync();
+      } catch {
+        main = null;
+      }
+      out["main " + id] = main ? main.id : "none";
+    }));
+    return out;
+  }
+  function instance(x, root) {
+    const changed = overridesOf(x) || [];
+    const below2 = /* @__PURE__ */ new Map();
+    const unlisted = [];
+    for (const c of nodesBelow(x)) {
+      below2.set(c.id, c);
+      const set = UNLISTED.map((k) => {
+        let v;
+        try {
+          v = getF6(c, k);
+        } catch {
+          v = null;
+        }
+        return typeof v === "object" && v !== null && Object.keys(v).length ? [k, meaning(v)] : null;
+      }).filter((v) => v !== null);
+      if (set.length) unlisted.push([c.id, set]);
+    }
+    const said2 = [];
+    let sized = false;
+    for (const o of changed) {
+      const at3 = below2.get(o.id);
+      if (o.id === x.id && o.overriddenFields.some((f) => f === "width" || f === "height")) sized = true;
+      said2.push([o.id, o.overriddenFields.slice().sort().map((f) => {
+        if (!at3) return [f];
+        if (at3.type === "TEXT" && (f === "characters" || f === "text")) return [f, at3.characters];
+        if (at3.type === "TEXT" && f === "styledTextSegments") return [f, runsMean(readText(at3), "font"), runsMean(readText(at3), "fills"), runsMean(readText(at3), "lists")];
+        let v;
+        try {
+          v = getF6(at3, f);
+        } catch {
+          v = null;
+        }
+        return [f, f === "componentProperties" ? values(v) : f === "x" || f === "y" || f === "relativeTransform" || at3 === x && (f === "width" || f === "height") ? null : meaning(v)];
+      })]);
+    }
+    return [place2(x, root, sized), unlisted, said2.sort((a, b) => canonical3(a) < canonical3(b) ? -1 : 1), ["name", "visible", "opacity", "blendMode", "rotation", "locked", "constraints", "layoutPositioning", "layoutGrow", "layoutAlign", "layoutSizingHorizontal", "layoutSizingVertical", "targetAspectRatio", "devStatus", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "isExposedInstance"].map((k) => {
+      try {
+        return meaning(getF6(x, k));
+      } catch {
+        return null;
+      }
+    })];
+  }
+  function definitions(c) {
+    const defs = c.componentPropertyDefinitions;
+    return Object.keys(defs).map((k) => {
+      const d = defs[k];
+      return d && d.type !== "VARIANT" ? [k, meaning(d)] : null;
+    }).filter((d) => d !== null);
+  }
+  var values = (p) => isObj15(p) ? Object.keys(p).map((k) => {
+    const v = p[k];
+    return [k, isObj15(v) ? v.value : null];
+  }) : null;
+  function whole2(n) {
+    const all = {};
+    for (const x of ownLayers(n)) {
+      const out = [x.parent && x !== n ? x.parent.id : null, x.type];
+      all[x.id] = out;
+      if (x.type === "PAGE" || x.type === "DOCUMENT") continue;
+      if (x.type === "INSTANCE") {
+        out.push(instance(x, n));
+        let p;
+        try {
+          p = x.componentProperties;
+        } catch {
+          p = null;
+        }
+        all["props " + x.id] = values(p);
+        continue;
+      }
+      if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
+      if (x.type === "COMPONENT" || x.type === "COMPONENT_SET") {
+        try {
+          all["definitions " + x.id] = definitions(x);
+        } catch {
+        }
+      }
+      out.push(under2(x, ALL), place2(x, n), getF6(x, "layoutSizingHorizontal"), getF6(x, "layoutSizingVertical"));
+      for (const k of REST) {
+        let v;
+        try {
+          v = getF6(x, k);
+        } catch {
+          v = null;
+        }
+        if (v !== void 0) out.push(k, meaning(v));
+      }
+    }
+    return all;
+  }
+  function sectionsAround(s, moves) {
+    const out = [];
+    const walk = (n) => {
+      for (let p = n; p && p.type === "SECTION" && out.indexOf(p) < 0; p = p.parent) {
+        out.push(p);
+        for (const m of moves.values()) if (m.node === p) walk(m.parent);
+      }
+    };
+    walk(s);
+    return out;
+  }
+  var layerGone = (on) => on !== null && "parent" in on && !inDocument(on);
+  async function fileValues(list, t) {
+    const out = /* @__PURE__ */ new Map();
+    const put2 = (op, id, who, value, on = null, ids) => {
+      const now = () => {
+        let v;
+        try {
+          v = value();
+        } catch {
+          v = { [UNREADABLE]: true };
+        }
+        const r = {};
+        for (const k of Object.keys(v)) r[k] = canonical3(v[k]);
+        return r;
+      };
+      out.set(op + ":" + id, { key: op + ":" + id, op, who, on, value: now(), now, gone: () => layerGone(on), ...ids ? { ids } : {} });
+    };
+    const main = (n) => {
+      const c = mainComponentOf(n);
+      return c ? c.id : null;
+    };
+    const layer = (op, n, value, key = n.id, ids) => {
+      if (inDocument(n)) put2(op, key, label7(n), value, n, ids);
+      else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
+    };
+    const where = (n) => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: spot(n) });
+    const spot = (n) => {
+      if (!grouped(n)) return place2(n, figma.root);
+      for (let g = n; g && grouped(g); g = g.parent) if (inFlow(g)) return "flow";
+      return [Math.round(n.x * 10) / 10, Math.round(n.y * 10) / 10];
+    };
+    const mains = [];
+    const going = (op, n, key = n.id) => {
+      const had = new Set(nodesBelow(n).map((x) => x.id));
+      const page = pageHolding(n);
+      const flows = () => page ? (page.flowStartingPoints || []).filter((f) => had.has(f.nodeId)).map((f) => [f.nodeId, f.name]) : null;
+      layer(op, n, () => ({ ...n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n), flows: flows(), ...whole2(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+      const e = out.get(op + ":" + key);
+      if (!e || !inDocument(n)) return;
+      const read2 = () => mainsBelow(n);
+      mains.push(read2().then((m) => {
+        out.set(e.key, { ...e, had, mains: m, readMains: read2 });
+      }));
+    };
+    const read = async (i, op) => {
+      const p = t.patches.get(i);
+      if (p) layer(i, p.node, () => ({ main: main(p.node), ...under2(p.node, { ...p.set }) }));
+      const r = t.rules.get(i);
+      if (r) for (const m of r.matches) layer(i, m.node, () => ({ main: main(m.node), ...under2(m.node, { ...m.set }) }));
+      if ((op.op === "setFill" || op.op === "setText") && op.nodeId) {
+        const n = await nodeById(op.nodeId);
+        if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") layer(i, n, () => ({ main: main(n), ...under2(n, op.op === "setFill" ? { fills: true } : { text: true }) }));
+      }
+      const mode = t.modes.get(i);
+      if (mode) layer(i, mode.node, () => ({ main: main(mode.node), mode: (mode.node.explicitVariableModes || {})[mode.collection.id] }));
+      const proto = t.protos.get(i);
+      if (proto) layer(i, proto.node, () => proto.kind === "reactions" ? { main: main(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) });
+      const move = t.moves.get(i);
+      if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
+      if (move && inDocument(move.parent) && (move.index !== void 0 || move.node.parent === move.parent)) layer(i, move.parent, () => ({ order: move.parent.children.map((c) => c.id) }), "into " + move.parent.id);
+      const v = t.variables.get(i);
+      if (v) put2(i, v.variable.id, "'" + v.variable.name + "'", () => ({ values: v.modes.map((m) => v.variable.valuesByMode[m.modeId]) }), v.variable);
+      const st = t.styles.get(i);
+      if (st) put2(i, st.style.id, "'" + st.style.name + "'", () => ({ style: comparableStyle(st.style) }), st.style);
+      const made2 = t.creates ? t.creates.targets.get(i) : void 0;
+      if (made2 && made2.kind === "variables") for (const row of made2.rows) {
+        const x = row.existing;
+        if (x) put2(i, x.id, "'" + row.name + "'", () => ({ values: x.valuesByMode }), x);
+      }
+      if (made2 && made2.kind === "styles") for (const row of made2.rows) {
+        const x = row.existing;
+        if (x) put2(i, x.id, "'" + x.name + "'", () => ({ style: comparableStyle(x) }), x);
+      }
+      const gone = t.deletes.get(i) || (t.swaps ? t.swaps.get(i) : void 0);
+      if (gone) going(i, gone.node);
+      const tree = t.trees.get(i);
+      const u = tree ? tree.update : void 0;
+      if (tree && !u && tree.dest.section) for (const held2 of sectionsAround(tree.dest.section.node, t.moves)) {
+        layer(i, held2, () => ({ size: [Math.round(held2.width * 100) / 100, Math.round(held2.height * 100) / 100] }), "section " + held2.id);
+      }
+      if (u) {
+        layer(i, u.root, () => ({ root: u.root.id, main: main(u.root) }), "result");
+        for (const x of u.plan.updates) {
+          const direct = {};
+          for (const e of x.extras) direct[e] = true;
+          layer(i, x.ref, () => under2(x.ref, { ...x.set || {}, ...direct, ...x.font ? { font: true } : {} }));
+        }
+        if (u.component) {
+          const owner = u.component.defs.owner;
+          layer(i, owner, () => ({ definitions: definitions(owner), ...owner.type === "COMPONENT_SET" && u.plan.builds.length ? under2(owner, { box: true }) : {} }), "defs");
+          for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ wiring: getF6(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
+        }
+        for (const n of removalsOf(u)) going(i, n, "gone " + n.id);
+        for (const o of u.plan.orders) layer(i, o.parent, () => ({ order: "children" in o.parent ? o.parent.children.map((c) => c.id) : [] }), "order " + o.parent.id);
+      }
+      if ((op.op === "createFrame" || op.op === "createText") && op.parentId) {
+        const n = await nodeById(op.parentId);
+        if (n) layer(i, n, () => ({ main: main(n) }));
+      }
+    };
+    for (const [i, op] of list.entries()) {
+      try {
+        await read(i, op);
+      } catch {
+        put2(i, "unread", "", () => ({}));
+      }
+    }
+    await Promise.all(mains);
+    return out;
+  }
+  function changedSince(then, now, skip = () => false) {
+    const out = [];
+    const add = (e) => {
+      if (!skip(e.op) && out.indexOf(e.who) < 0) out.push(e.who);
+    };
+    for (const [k, e] of now) {
+      const was = then.get(k);
+      if (!e.gone() && (!was || canonical3(was.value) !== canonical3(e.value) || swapped(was.mains, e.mains).length)) add(e);
+    }
+    for (const [k, e] of then) if (!now.has(k)) add(e);
+    return out.length ? out : null;
+  }
+
+  // src/variable-modes.ts
+  var isModeOp = (op) => op.op === "setVariableMode" || op.op === "clearVariableMode";
+  async function resolveModeOps(ops) {
+    const targets = /* @__PURE__ */ new Map();
+    const problems = [];
+    let locals = null;
+    let library = null;
+    const localCollections = async () => {
+      if (!locals) locals = await figma.variables.getLocalVariableCollectionsAsync();
+      return locals;
+    };
+    const libraryCollections = async () => {
+      if (library) return library;
+      try {
+        library = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
+      } catch {
+        library = [];
+      }
+      return library;
+    };
+    for (const [index, op] of ops.entries()) {
+      if (!isModeOp(op)) continue;
+      const bad = (message) => {
+        problems.push({ index, op: op.op, message });
+      };
+      const nodeId = op.nodeId || "";
+      const ref2 = op.collection || "";
+      const nd = await nodeById(nodeId);
+      let node = null;
+      if (!nd) bad("no node with id '" + nodeId + "' (invalid or removed)");
+      else if (!("setExplicitVariableModeForCollection" in nd)) bad("node '" + nd.name + "' is a " + nd.type + ", which cannot carry a variable mode");
+      else node = nd;
+      const coll = await resolveCollection(ref2, localCollections, libraryCollections);
+      if ("error" in coll) {
+        bad(coll.error);
+        continue;
+      }
+      const collection = coll.ok;
+      let modeId = null;
+      if (op.op === "setVariableMode") {
+        const mode = resolveMode(op.mode || "", collection);
+        if ("error" in mode) {
+          bad(mode.error);
+          continue;
+        }
+        modeId = mode.ok;
+      }
+      if (node) targets.set(index, { node, collection, modeId });
+    }
+    return { targets, problems };
+  }
+  async function resolveCollection(ref2, localCollections, libraryCollections) {
+    let byId = null;
+    try {
+      byId = ref2 ? await figma.variables.getVariableCollectionByIdAsync(ref2) : null;
+    } catch {
+      byId = null;
+    }
+    if (byId) return { ok: byId };
+    const locals = await localCollections();
+    const m = matchByName(ref2, locals, (c) => c.name, (c) => [c.id, c.key]);
+    if (m.kind === "one") return { ok: m.item };
+    if (m.kind === "many") {
+      return { error: "collection '" + ref2 + "' matches " + m.matches.length + " local collections \u2014 pass one's id: " + m.matches.slice(0, 3).map((c) => "'" + c.name + "' (" + c.id + ")").join(", ") };
+    }
+    const lib = (await libraryCollections()).filter((c) => c.name === ref2 || c.key === ref2);
+    if (lib.length) {
+      const from = [...new Set(lib.map((c) => c.libraryName))];
+      return { error: "collection '" + ref2 + "' is in the library " + quoteList(from) + ", and a library collection's mode can be set only once this file uses one of its variables (a write cannot import one yet) \u2014 use a local collection, or bind one of its variables in this file first" };
+    }
+    return { error: "collection '" + ref2 + "' matches no local variable collection" + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "; this file has none") };
+  }
+  function resolveMode(ref2, collection) {
+    const m = matchByName(ref2, collection.modes, (md) => md.name, (md) => [md.modeId]);
+    if (m.kind === "one") return { ok: m.item.modeId };
+    if (m.kind === "many") {
+      return { error: "mode '" + ref2 + "' appears " + m.matches.length + " times in collection '" + collection.name + "' \u2014 pass its modeId: " + m.matches.slice(0, 3).map((md) => "'" + md.name + "' (" + md.modeId + ")").join(", ") };
+    }
+    return { error: "mode '" + ref2 + "' is not in collection '" + collection.name + "'" + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "") };
+  }
+  function modeName(collection, modeId) {
+    if (modeId === void 0 || modeId === null) return INHERITED;
+    const m = collection.modes.find((md) => md.modeId === modeId);
+    return m ? m.name : modeId;
+  }
+  function applyMode(t) {
+    const { node, collection, modeId } = t;
+    stillInDocument(node);
+    const prev = (node.explicitVariableModes || {})[collection.id];
+    const key = "mode:" + collection.id;
+    const w = watch(node);
+    w.add({ key, label: "'" + collection.name + "' mode", read: () => (node.explicitVariableModes || {})[collection.id], show: (v) => modeName(collection, typeof v === "string" ? v : null) });
+    if (modeId === null) node.clearExplicitVariableModeForCollection(collection);
+    else node.setExplicitVariableModeForCollection(collection, modeId);
+    w.settle();
+    return {
+      applied: { id: node.id, collection: collection.name, from: modeName(collection, prev), to: modeName(collection, modeId) },
+      kind: "variable mode change",
+      what: "the '" + collection.name + "' mode on node " + node.id,
+      on: node,
+      // Only while it is still the mode this set: one the designer picked since stays, and is said.
+      restore(_allowed, _ours, pass = newRestorePass()) {
+        w.decide(pass);
+        const to = w.to(key);
+        if (!w.kept(key)) {
+          if (to === void 0) node.clearExplicitVariableModeForCollection(collection);
+          else node.setExplicitVariableModeForCollection(collection, String(to));
+        }
+        const parts = w.finish(pass);
+        return parts.length ? keptSentence("node " + node.id, parts) : void 0;
+      }
+    };
+  }
+
+  // src/reactions.ts
+  var isProtoOp = (op) => op.op === "setReactions" || op.op === "setFlowStart" || op.op === "clearFlowStart";
+  var TOP_TYPES = ["FRAME", "COMPONENT", "INSTANCE"];
+  var label8 = (n) => "'" + n.name + "' (" + n.id + ")";
+  function atTop(n) {
+    const p = n.parent;
+    return !!p && (p.type === "PAGE" || p.type === "SECTION");
+  }
+  function topOf(n) {
+    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.type !== "SECTION" && atTop(a)) return a;
+    return null;
+  }
+  function topFrames(page) {
+    const out = [];
+    const walk = (parent) => {
+      for (const c of parent.children) {
+        if (c.type === "SECTION") walk(c);
+        else if (TOP_TYPES.indexOf(c.type) >= 0) out.push(c);
+      }
+    };
+    walk(page);
+    return out;
+  }
+  function layersIn2(top) {
+    const out = [];
+    const walk = (n) => {
+      if (!("children" in n) || n.type === "INSTANCE") return;
+      for (const c of n.children) {
+        out.push(c);
+        walk(c);
+      }
+    };
+    walk(top);
+    return out;
+  }
+  function variantOf2(n) {
+    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.type === "COMPONENT" && a.parent && a.parent.type === "COMPONENT_SET") return a;
+    return null;
+  }
+  function placesFor(node, page, nav) {
+    if (nav === "scroll_to") {
+      const top = variantOf2(node) || topOf(node);
+      if (!top) return { error: "scroll_to scrolls within the frame the layer is in, and " + label8(node) + " is in none" };
+      return { list: layersIn2(top).filter((c) => c.id !== node.id), what: "layer inside '" + top.name + "' (scroll_to stays in the layer's own frame)" };
+    }
+    if (nav === "change_to") {
+      const v = variantOf2(node);
+      if (!v || !v.parent || v.parent.type !== "COMPONENT_SET") return { error: "change_to switches an interactive component to another variant, and " + label8(node) + " is not a variant of a component set or inside one" };
+      const set = v.parent;
+      return { list: set.children.filter((c) => c.type === "COMPONENT"), what: "variant of '" + set.name + "' (change_to goes to a variant of the same set)" };
+    }
+    return { list: topFrames(page), what: "frame at the top of page '" + page.name + "' (a prototype goes to a frame on the layer's own page, or in a section on it)" };
+  }
+  function notAmong(n, node, page, nav, what) {
+    const pg = n.type === "PAGE" ? null : pageHolding(n);
+    if (nav !== "change_to" && pg && pg.id !== page.id) return label8(n) + " is on page '" + pg.name + "'; a prototype connection stays on its own page ('" + page.name + "')";
+    if (n.id === node.id && nav === "scroll_to") return label8(n) + " is the layer itself; scroll_to goes to another layer of its frame";
+    return label8(n) + " is a " + n.type + (nav === "scroll_to" || nav === "change_to" ? "" : n.parent ? " inside '" + n.parent.name + "'" : "") + ", not a " + what;
+  }
+  async function resolveDestination(ref2, node, page) {
+    const at3 = ref2.path + ": ";
+    const places = placesFor(node, page, ref2.navigation);
+    if ("error" in places) return { error: at3 + places.error };
+    if (ref2.id !== void 0) {
+      const n = await nodeById(ref2.id);
+      if (!n) return { error: at3 + "destination: " + noNode(ref2.id) };
+      const hit = places.list.filter((c) => c.id === n.id)[0];
+      if (!hit) return { error: at3 + "destination " + notAmong(n, node, page, ref2.navigation, places.what) };
+      if (ref2.name !== void 0 && ref2.name !== hit.name) return { error: at3 + "`destinationId` '" + ref2.id + "' is '" + hit.name + "', but `destination` says '" + ref2.name + "'; give one, or both naming the same node" };
+      return { node: hit };
+    }
+    const name = ref2.name || "";
+    const m = matchByName(name, places.list, (c) => c.name);
+    if (m.kind === "one") return { node: m.item };
+    if (m.kind === "many") return { error: at3 + "destination '" + name + "' names " + m.matches.length + " of them (each a " + places.what + ") \u2014 pass one's id: " + m.matches.slice(0, 3).map(label8).join(", ") };
+    return { error: at3 + "destination '" + name + "' matches no " + places.what + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "") };
+  }
+  var TRIGGER_TYPES = {
+    on_click: "ON_CLICK",
+    on_hover: "ON_HOVER",
+    on_press: "ON_PRESS",
+    after_timeout: "AFTER_TIMEOUT",
+    mouse_enter: "MOUSE_ENTER",
+    mouse_leave: "MOUSE_LEAVE",
+    mouse_up: "MOUSE_UP",
+    mouse_down: "MOUSE_DOWN",
+    on_key_down: "ON_KEY_DOWN"
+  };
+  var DEVICE_TYPES = { keyboard: "KEYBOARD", xbox_one: "XBOX_ONE", ps4: "PS4", switch_pro: "SWITCH_PRO", unknown_controller: "UNKNOWN_CONTROLLER" };
+  var NAV_TYPES = { navigate: "NAVIGATE", swap: "SWAP", overlay: "OVERLAY", scroll_to: "SCROLL_TO", change_to: "CHANGE_TO" };
+  var EASING_TYPES = {
+    ease_in: "EASE_IN",
+    ease_out: "EASE_OUT",
+    ease_in_and_out: "EASE_IN_AND_OUT",
+    linear: "LINEAR",
+    ease_in_back: "EASE_IN_BACK",
+    ease_out_back: "EASE_OUT_BACK",
+    ease_in_and_out_back: "EASE_IN_AND_OUT_BACK",
+    custom_cubic_bezier: "CUSTOM_CUBIC_BEZIER",
+    gentle: "GENTLE",
+    quick: "QUICK",
+    bouncy: "BOUNCY",
+    slow: "SLOW",
+    custom_spring: "CUSTOM_SPRING"
+  };
+  var SIMPLE_TYPES = { dissolve: "DISSOLVE", smart_animate: "SMART_ANIMATE", scroll_animate: "SCROLL_ANIMATE" };
+  var DIRECTIONAL_TYPES = { move_in: "MOVE_IN", move_out: "MOVE_OUT", push: "PUSH", slide_in: "SLIDE_IN", slide_out: "SLIDE_OUT" };
+  var DIRECTION_TYPES = { left: "LEFT", right: "RIGHT", top: "TOP", bottom: "BOTTOM" };
+  function figmaTrigger(r) {
+    const t = r.trigger || "on_click";
+    switch (t) {
+      // Seconds, as Figma's plugin API takes them and the read export writes them.
+      case "after_timeout":
+        return { type: "AFTER_TIMEOUT", timeout: r.timeout || 0 };
+      // No `deprecatedVersion`: the typings declare it, Figma's setReactionsAsync refuses it (seen live).
+      case "mouse_enter":
+      case "mouse_leave":
+        return { type: TRIGGER_TYPES[t], delay: r.delay || 0 };
+      case "mouse_up":
+      case "mouse_down":
+        return { type: TRIGGER_TYPES[t], delay: r.delay || 0 };
+      case "on_key_down":
+        return { type: "ON_KEY_DOWN", device: DEVICE_TYPES[r.device || "keyboard"], keyCodes: (r.keyCodes || []).slice() };
+      case "on_click":
+      case "on_hover":
+      case "on_press":
+      default:
+        return { type: TRIGGER_TYPES[t] };
+    }
+  }
+  function figmaEasing(t) {
+    const e = { type: EASING_TYPES[t.easing || DEFAULT_EASING] };
+    if (t.cubicBezier && e.type === "CUSTOM_CUBIC_BEZIER") e.easingFunctionCubicBezier = { x1: t.cubicBezier.x1, y1: t.cubicBezier.y1, x2: t.cubicBezier.x2, y2: t.cubicBezier.y2 };
+    if (t.spring && e.type === "CUSTOM_SPRING") e.easingFunctionSpring = { mass: t.spring.mass, stiffness: t.spring.stiffness, damping: t.spring.damping, initialVelocity: t.spring.initialVelocity };
+    return e;
+  }
+  function figmaTransition(t) {
+    if (!t) return null;
+    const duration = t.duration === void 0 ? DEFAULT_DURATION : t.duration;
+    const easing = figmaEasing(t);
+    switch (t.type) {
+      case "move_in":
+      case "move_out":
+      case "push":
+      case "slide_in":
+      case "slide_out":
+        return { type: DIRECTIONAL_TYPES[t.type], direction: DIRECTION_TYPES[t.direction || "left"], matchLayers: t.matchLayers === true, easing, duration };
+      case "dissolve":
+      case "smart_animate":
+      case "scroll_animate":
+      default:
+        return { type: SIMPLE_TYPES[t.type], easing, duration };
+    }
+  }
+  function figmaAction(a, destId) {
+    switch (a.type) {
+      case "back":
+        return { type: "BACK" };
+      case "close":
+        return { type: "CLOSE" };
+      case "url":
+        return a.openInNewTab === void 0 ? { type: "URL", url: a.url || "" } : { type: "URL", url: a.url || "", openInNewTab: a.openInNewTab };
+      case "node":
+      default: {
+        const o = {
+          type: "NODE",
+          destinationId: destId || null,
+          navigation: NAV_TYPES[a.navigation || "navigate"],
+          transition: figmaTransition(a.transition)
+        };
+        if (a.preserveScroll !== void 0) o.preserveScrollPosition = a.preserveScroll;
+        if (a.resetScroll !== void 0) o.resetScrollPosition = a.resetScroll;
+        if (a.resetVideo !== void 0) o.resetVideoPosition = a.resetVideo;
+        if (a.resetInteractive !== void 0) o.resetInteractiveComponents = a.resetInteractive;
+        if (a.overlayOffset) o.overlayRelativePosition = { x: a.overlayOffset.x, y: a.overlayOffset.y };
+        return o;
+      }
+    }
+  }
+  async function resolvePrototypeOps(ops) {
+    const targets = /* @__PURE__ */ new Map();
+    const problems = [];
+    const flows = /* @__PURE__ */ new Map();
+    for (const [index, op] of ops.entries()) {
+      if (!isProtoOp(op)) continue;
+      const bad = (message) => {
+        problems.push({ index, op: op.op, message });
+      };
+      const nodeId = op.nodeId || "";
+      const nd = await nodeById(nodeId);
+      if (!nd) {
+        bad(noNode(nodeId));
+        continue;
+      }
+      if (nd.type === "DOCUMENT" || nd.type === "PAGE") {
+        bad(label8(nd) + " is a " + nd.type + "; " + (op.op === "setReactions" ? "prototype interactions are on a layer" : "a flow starts from a frame"));
+        continue;
+      }
+      const node = nd;
+      const page = pageHolding(node);
+      if (!page) {
+        bad(noNode(nodeId));
+        continue;
+      }
+      await page.loadAsync();
+      if (goneFrom(node, bad) || goneFrom(page, bad, "page")) continue;
+      const name = node.name;
+      if (op.op === "setReactions") {
+        if (!("setReactionsAsync" in node)) {
+          bad(label8(node) + " is a " + node.type + ", which has no prototype interactions");
+          continue;
+        }
+        const list = isReactionList(op.reactions) ? op.reactions : null;
+        if (!list) {
+          bad("the reactions are not valid (checked before the batch): " + checkReactions(op.reactions).problems.join("; "));
+          continue;
+        }
+        const refs2 = checkReactions(list).summary.destinations;
+        const dests = [];
+        let failed = false;
+        for (const ref2 of refs2) {
+          const d = await resolveDestination(ref2, node, page);
+          if ("error" in d) {
+            bad(d.error);
+            failed = true;
+            continue;
+          }
+          dests.push(d.node);
+        }
+        if (goneFrom(node, bad)) continue;
+        for (const d of dests) if (goneFrom(d, bad, "destination")) failed = true;
+        if (failed) continue;
+        let k = 0;
+        for (const [ri, r] of list.entries()) for (const [ai, a] of r.actions.entries()) {
+          if (a.type !== "node") continue;
+          const d = dests[k++];
+          if (!a.overlayOffset || !d) continue;
+          const pos = "overlayPositionType" in d ? d.overlayPositionType : void 0;
+          if (pos !== "MANUAL") bad("reactions[" + ri + "].actions[" + ai + "].overlayOffset: the overlay '" + d.name + "' is positioned " + (pos ? pos.toLowerCase().replace(/_/g, " ") : "in the centre (the default)") + ", and an offset applies only to one set to Manual (a frame's overlay position is set in Figma's Prototype panel; plugins cannot)");
+        }
+        k = 0;
+        const reactions = list.map((r) => ({ trigger: figmaTrigger(r), actions: r.actions.map((a) => {
+          if (a.type !== "node") return figmaAction(a, void 0);
+          const d = dests[k++];
+          return figmaAction(a, d ? d.id : void 0);
+        }) }));
+        targets.set(index, { kind: "reactions", node, name, reactions, dests, destNames: dests.map((d) => d.name) });
+        continue;
+      }
+      if (!atTop(node) || TOP_TYPES.indexOf(node.type) < 0) {
+        bad(label8(node) + " is a " + node.type + (node.parent && !atTop(node) ? " inside '" + node.parent.name + "'" : "") + "; a flow starts from a frame at the top of its page, or in a section on it");
+        continue;
+      }
+      let points = flows.get(page.id);
+      if (!points) {
+        points = (page.flowStartingPoints || []).map((p) => ({ nodeId: p.nodeId, name: p.name }));
+        flows.set(page.id, points);
+      }
+      const mine = points.filter((p) => p.nodeId === node.id)[0];
+      const was = mine ? mine.name : null;
+      if (op.op === "clearFlowStart") {
+        if (!mine) {
+          bad(label8(node) + " starts no flow on page '" + page.name + "'" + (points.length ? " (its flows: " + quoteList(points.map((p) => p.name)) + ")" : ""));
+          continue;
+        }
+        targets.set(index, { kind: "flow", node, name, page, flow: null, was });
+        flows.set(page.id, points.filter((p) => p.nodeId !== node.id));
+        continue;
+      }
+      const flow = op.name || "";
+      const clash = points.filter((p) => p.name === flow && p.nodeId !== node.id)[0];
+      if (clash) {
+        bad("page '" + page.name + "' already has a flow '" + flow + "' (it starts at " + clash.nodeId + "); flows are told apart by name \u2014 pick another");
+        continue;
+      }
+      targets.set(index, { kind: "flow", node, name, page, flow, was });
+      flows.set(page.id, mine ? points.map((p) => p.nodeId === node.id ? { nodeId: p.nodeId, name: flow } : p) : points.concat([{ nodeId: node.id, name: flow }]));
+    }
+    return { targets, problems };
+  }
+  function destinationIds(t) {
+    return t.kind === "reactions" ? t.dests.map((d) => d.id) : [];
+  }
+  function plain(v) {
+    if (Array.isArray(v)) return v.map(plain);
+    if (v && typeof v === "object") {
+      const o = {};
+      for (const k of Object.keys(v)) o[k] = plain(Reflect.get(v, k));
+      return o;
+    }
+    return v;
+  }
+  async function applyReactions(t, consent2, changes) {
+    const { node } = t;
+    stillInDocument(node);
+    for (const d of t.dests) stillInDocument(d, "destination");
+    const prev = plain(node.reactions);
+    const page = pageHolding(node);
+    const flowKey = (p) => p.nodeId + "\0" + p.name;
+    const flowsBefore = page ? page.flowStartingPoints.map(flowKey) : [];
+    consent2();
+    const w = watch(node);
+    w.add({ key: "reactions", label: "prototype interactions", read: () => plain(node.reactions) });
+    stillAsShown(node);
+    try {
+      await node.setReactionsAsync(plain(t.reactions));
+    } catch (e) {
+      if (!inDocument(node)) throw new Error(noNode(node.id));
+      throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
+    }
+    const holders = /* @__PURE__ */ new Set();
+    for (let n = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
+    const added = page && inDocument(page) && flowsBefore.length === 0 ? page.flowStartingPoints.filter((p) => flowsBefore.indexOf(flowKey(p)) < 0 && holders.has(p.nodeId)).slice(0, 1).map((p) => ({ nodeId: p.nodeId, name: p.name })) : [];
+    const applied = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
+    const firstAdded = added[0];
+    if (firstAdded) applied.flowAdded = firstAdded.name;
+    if (!removedWith(node)) {
+      backFrom(node, ["reactions", "flow"]);
+      if (firstAdded) flowAdded(firstAdded.nodeId);
+      w.settle();
+    }
+    const change = {
+      applied,
+      kind: "prototype change",
+      what: "the prototype interactions of '" + t.name + "' (" + node.id + ")",
+      on: node,
+      async restore(allowed2, _ours, pass = newRestorePass()) {
+        w.decide(pass);
+        if (w.kept("reactions")) {
+          const parts = w.finish(pass);
+          return parts.length ? keptSentence("'" + t.name + "' (" + node.id + ")", parts) : void 0;
+        }
+        await node.setReactionsAsync(prev);
+        if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
+        if (page && firstAdded && inDocument(page)) {
+          const gone = flowKey(firstAdded);
+          const now = page.flowStartingPoints;
+          if (now.some((p) => flowKey(p) === gone)) page.flowStartingPoints = now.filter((p) => flowKey(p) !== gone).map((p) => ({ nodeId: p.nodeId, name: p.name }));
+        }
+        w.finish(pass);
+        return void 0;
+      }
+    };
+    changes.push(change);
+    stillInDocument(node);
+    for (const d of t.dests) stillInDocument(d, "destination");
+    return change.applied;
+  }
+  function applyFlow(t) {
+    const { node, page } = t;
+    stillInDocument(node);
+    stillInDocument(page, "page");
+    const prev = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
+    const mine = prev.filter((p) => p.nodeId === node.id)[0];
+    let next;
+    if (t.flow === null) {
+      if (!mine) throw new Error("'" + t.name + "' starts no flow on page '" + page.name + "' any more (an earlier op of the batch changed its flows)");
+      next = prev.filter((p) => p.nodeId !== node.id);
+    } else {
+      const flow = t.flow;
+      const clash = prev.filter((p) => p.name === flow && p.nodeId !== node.id)[0];
+      if (clash) throw new Error("page '" + page.name + "' has a flow '" + flow + "' already (it starts at " + clash.nodeId + "; an earlier op of the batch made it)");
+      next = mine ? prev.map((p) => p.nodeId === node.id ? { nodeId: p.nodeId, name: flow } : p) : prev.concat([{ nodeId: node.id, name: flow }]);
+    }
+    page.flowStartingPoints = next;
+    const applied = { id: node.id };
+    if (t.flow !== null) applied.flow = t.flow;
+    if (mine) applied.from = mine.name;
+    const wrote = t.flow;
+    const at3 = mine ? prev.indexOf(mine) : -1;
+    return {
+      applied,
+      kind: "flow change",
+      what: "the flow starting points of page '" + page.name + "'",
+      on: node,
+      // Only this frame's entry goes back, and only while it is what the op left: the page's other flows (another
+      // editor's, added or changed since) stay as they are now. A flow of this frame's changed since stays too, and is said.
+      restore() {
+        if (page.removed) return void 0;
+        const now = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
+        const entry = now.filter((p) => p.nodeId === node.id)[0];
+        if (wrote === null) {
+          if (!mine || entry && entry.name === mine.name) return void 0;
+          if (entry) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
+          if (now.some((p) => p.name === mine.name)) return "the flow '" + mine.name + "' of '" + t.name + "' (" + node.id + ") was not started again: another flow took that name since";
+          now.splice(Math.min(at3, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
+        } else {
+          if (!entry && !mine) return void 0;
+          if (!entry) return "'" + t.name + "' (" + node.id + ") starts no flow, changed since";
+          if (mine && entry.name === mine.name) return void 0;
+          if (entry.name !== wrote) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
+          if (mine) {
+            if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return "'" + t.name + "' (" + node.id + ") keeps its flow '" + wrote + "': another flow took the name '" + mine.name + "' since";
+            entry.name = mine.name;
+          } else now.splice(now.indexOf(entry), 1);
+        }
+        page.flowStartingPoints = now;
+        return void 0;
+      }
+    };
+  }
+
+  // src/writes.ts
+  function solidPaint(hex2, what) {
+    const c = parseHexColor(hex2);
+    if (!c) throw new Error(what + ": '" + String(hex2) + "' is not a valid colour \u2014 expected " + HEX_COLOR_HINT);
+    const p = { type: "SOLID", color: { r: c.r, g: c.g, b: c.b } };
+    if (c.a !== void 0) p.opacity = c.a;
+    return p;
+  }
+  async function loadNodeFonts(node) {
+    const len = node.characters.length;
+    const fonts = len > 0 ? node.getRangeAllFontNames(0, len) : node.fontName !== figma.mixed ? [node.fontName] : [];
+    await Promise.all(fonts.map((f) => figma.loadFontAsync(f)));
+  }
+  var parentGone = (parentId) => "parent '" + parentId + "' not found (invalid or removed id)";
+  async function resolveParent(parentId) {
+    if (!parentId) return figma.currentPage;
+    const p = await nodeById(parentId);
+    if (!p) throw new Error(parentGone(parentId));
+    if (!("appendChild" in p)) throw new Error("parent '" + p.name + "' (" + p.type + ") cannot have children");
+    for (let a = p; a; a = a.parent) {
+      if (a.type === "INSTANCE") throw new Error("parent '" + p.name + "' is " + (a === p ? "an instance" : "inside the instance '" + a.name + "'") + ", which cannot take new children");
+    }
+    if (p.type === "PAGE") {
+      await p.loadAsync();
+      if (!inDocument(p)) throw new Error(parentGone(parentId));
+    }
+    return p;
+  }
+  var EditsRevoked = class extends Error {
+  };
+  var previewWanted = null;
+  var cardStopped = () => !!previewWanted && !previewWanted();
+  var notWhole = /* @__PURE__ */ new WeakSet();
+  var previewAllowed = () => !cardStopped() && editsAllowedNow();
+  function consent() {
+    if (cardStopped()) throw new Error("the review ended before this preview landed");
+    if (!editsAllowedNow()) throw new EditsRevoked("'Allow edits' was turned off in the Design Twin plugin partway through this batch \u2014 the ops before this one were applied. Tick 'Allow edits' in the plugin window, then retry the rest.");
+  }
+  function createdNode(n) {
+    markCreated(n);
+    return { applied: { id: n.id }, kind: "created node", what: "the new node '" + n.name + "' (" + n.id + ")", on: n, made: true, owns: [n], restore(_allowed, ours) {
+      takeBack([n], ours);
+    } };
+  }
+  async function applyWrite(op, { mode, proto, tree, patch, move, variable: variable3, style, rule, swap }, changes) {
+    switch (op.op) {
+      case "createFrame": {
+        const parent = await resolveParent(op.parentId);
+        const fill = op.fill ? solidPaint(op.fill, "createFrame fill") : null;
+        consent();
+        const f = figma.createFrame();
+        const change = createdNode(f);
+        changes.push(change);
+        if (op.name) f.name = op.name;
+        if (op.width && op.height) f.resize(op.width, op.height);
+        if (op.layoutMode) f.layoutMode = op.layoutMode;
+        if (op.itemSpacing != null) f.itemSpacing = op.itemSpacing;
+        if (op.padding) {
+          f.paddingTop = op.padding[0];
+          f.paddingRight = op.padding[1];
+          f.paddingBottom = op.padding[2];
+          f.paddingLeft = op.padding[3];
+        }
+        if (fill) f.fills = [fill];
+        stillAsShown(parent);
+        parent.appendChild(f);
+        asLeft(parent);
+        return change.applied;
+      }
+      case "createText": {
+        const parent = await resolveParent(op.parentId);
+        const fill = op.fill ? solidPaint(op.fill, "createText fill") : null;
+        consent();
+        const t = figma.createText();
+        const change = createdNode(t);
+        changes.push(change);
+        try {
+          await figma.loadFontAsync(t.fontName);
+        } catch (e) {
+          if (editsAllowedNow()) {
+            takeBack([t]);
+            changes.pop();
+          }
+          throw e;
+        }
+        if (!editsAllowedNow()) {
+          takeBack([t]);
+          changes.pop();
+          consent();
+        }
+        if (previewWanted) consent();
+        if (!inDocument(parent)) {
+          takeBack([t]);
+          changes.pop();
+          throw new Error(op.parentId ? parentGone(op.parentId) : noNode(parent.id, "page"));
+        }
+        if (!inDocument(t)) {
+          changes.pop();
+          throw new Error(noNode(t.id));
+        }
+        t.characters = op.text || "";
+        if (op.fontSize) t.fontSize = op.fontSize;
+        if (fill) t.fills = [fill];
+        joined2(parent, t);
+        stillAsShown(parent);
+        parent.appendChild(t);
+        asLeft(parent);
+        return change.applied;
+      }
+      // setFill/setText THROW rather than no-op. nodeById resolves to null for an invalid or
+      // removed id (and for invisible instance children when skipInvisibleInstanceChildren is on), and
+      // not every node type carries fills/characters. Returning {id} in those cases reported a write
+      // that never happened — over MCP the agent reads that as success and builds on a false premise.
+      case "setFill": {
+        const nd = op.nodeId ? await nodeById(op.nodeId) : null;
+        if (!nd) throw new Error("setFill: no node with id '" + op.nodeId + "' (invalid or removed)");
+        if (!("fills" in nd)) throw new Error("setFill: node '" + nd.name + "' (" + nd.type + ") has no fills");
+        const paint = solidPaint(op.color, "setFill color");
+        consent();
+        if (nd.type === "TEXT") {
+          const kept = await keepText(nd, () => stillInDocument(nd, "node", "setFill: "));
+          stillInDocument(nd, "node", "setFill: ");
+          consent();
+          stillAsShown(nd);
+          nd.fills = [paint];
+          asLeft(nd);
+          kept.settle();
+          const change2 = { applied: ifDefined("id", op.nodeId), kind: "fill change", what: "the fill of '" + nd.name + "' (" + nd.id + ")", on: nd, restore: restoring(nd, kept) };
+          changes.push(change2);
+          return change2.applied;
+        }
+        const target = nd;
+        const w = watch(target);
+        addStyled(w, target, "fills", "fillStyleId", "fill");
+        stillAsShown(target);
+        target.fills = [paint];
+        asLeft(target);
+        w.settle();
+        const change = {
+          applied: ifDefined("id", op.nodeId),
+          kind: "fill change",
+          what: "the fill of '" + nd.name + "' (" + nd.id + ")",
+          on: nd,
+          // The paints, then the paint style they came from (setting paints detaches it) — unless the designer has given it
+          // another fill since: that one stays, and is said.
+          async restore(allowed2, _ours, pass = newRestorePass()) {
+            w.decide(pass);
+            if (!w.kept("fills")) {
+              const old = styledTo(w, "fills");
+              target.fills = old.v;
+              if (typeof old.style === "string" && old.style && target.fillStyleId !== old.style) {
+                await target.setFillStyleIdAsync(old.style);
+                if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
+              }
+            }
+            const parts = w.finish(pass);
+            return parts.length ? keptSentence("'" + nd.name + "' (" + nd.id + ")", parts) : void 0;
+          }
+        };
+        changes.push(change);
+        return change.applied;
+      }
+      case "setText": {
+        const nd = op.nodeId ? await nodeById(op.nodeId) : null;
+        if (!nd) throw new Error("setText: no node with id '" + op.nodeId + "' (invalid or removed)");
+        if (nd.type !== "TEXT") throw new Error("setText: node '" + nd.name + "' is a " + nd.type + ", not TEXT");
+        await loadNodeFonts(nd);
+        const still = () => stillInDocument(nd, "node", "setText: ");
+        still();
+        consent();
+        const kept = await keepText(nd, still);
+        still();
+        consent();
+        stillAsShown(nd);
+        nd.characters = op.text || "";
+        asLeft(nd);
+        kept.settle();
+        const change = { applied: ifDefined("id", op.nodeId), kind: "text change", what: "the text of '" + nd.name + "' (" + nd.id + ")", on: nd, restore: restoring(nd, kept) };
+        changes.push(change);
+        return change.applied;
+      }
+      // Resolved up front with the rest of the batch: here the target is known to exist and the names to match.
+      case "setVariableMode":
+      case "clearVariableMode": {
+        if (!mode) throw new Error(op.op + ": the op was not resolved before the batch ran");
+        consent();
+        stillAsShown(mode.node);
+        const change = applyMode(mode);
+        asLeft(mode.node);
+        changes.push(change);
+        return change.applied;
+      }
+      // Resolved up front: the node and every destination exist and are of the kind their navigation goes to (reactions.ts).
+      // Each keeps what it replaces.
+      case "setReactions": {
+        if (!proto || proto.kind !== "reactions") throw new Error("setReactions: the op was not resolved before the batch ran");
+        consent();
+        return applyReactions(proto, consent, changes);
+      }
+      case "setFlowStart":
+      case "clearFlowStart": {
+        if (!proto || proto.kind !== "flow") throw new Error(op.op + ": the op was not resolved before the batch ran");
+        consent();
+        stillAsShown(proto.node);
+        const change = applyFlow(proto);
+        asLeft(proto.node);
+        changes.push(change);
+        return change.applied;
+      }
+      // Resolved up front: its page exists, its fonts are loaded and its names resolved, so the build makes every node
+      // without an await; only setting text styles awaits, and consent is checked after each (tree.ts buildTree). The
+      // tree lands whole or not at all.
+      case "createTree": {
+        if (!tree) throw new Error("createTree: the op was not resolved before the batch ran");
+        const gone = treeGone(tree);
+        if (gone !== null) throw new Error(gone);
+        consent();
+        if (tree.update) return applyUpdate(tree, tree.update, consent, editsAllowedNow, changes);
+        const made2 = await makeDest(tree.dest, consent, changes);
+        const lost = destGone(tree.dest);
+        if (lost !== null) throw new Error(lost);
+        consent();
+        const change = await buildTree(tree, consent, changes);
+        changes.push(change);
+        return made2.page || made2.section ? { ...change.applied, ...made2.page ? { pageCreated: made2.page } : {}, ...made2.section ? { sectionCreated: made2.section } : {} } : change.applied;
+      }
+      // Resolved up front: the node exists and has every field, the names resolved and the fonts loaded. The values it
+      // replaces are kept; it puts itself back if it throws partway (patch.ts).
+      case "patch": {
+        if (!patch) throw new Error("patch: the op was not resolved before the batch ran");
+        consent();
+        return (await applyPatch(patch, consent, editsAllowedNow, changes)).applied;
+      }
+      // Resolved up front (rules.ts): every layer the rule matches, each a patch whose node, fields, fonts and names
+      // resolved. Each keeps what it replaces, so a failure on any of them puts back all of them with the rest of the batch.
+      case "patchWhere": {
+        if (!rule) throw new Error("patchWhere: the op was not resolved before the batch ran");
+        const group = {};
+        const named2 = (t, e) => new Error("'" + t.name + "' (" + t.node.id + "), one of the " + rule.matches.length + " layers its rule matches: " + errMsg(e));
+        for (const t of rule.matches) {
+          consent();
+          try {
+            (await applyPatch(t, consent, editsAllowedNow, changes)).group = group;
+          } catch (e) {
+            if (e instanceof EditsRevoked || e instanceof ShownChanged) throw e;
+            throw named2(t, e);
+          }
+        }
+        for (const t of rule.matches) {
+          try {
+            stillInDocument(t.node);
+          } catch (e) {
+            throw named2(t, e);
+          }
+        }
+        const first2 = rule.matches[0];
+        return { matched: rule.matches.length, pages: rule.match.pages.length, ...first2 && first2.unbound ? { unbound: first2.unbound } : {} };
+      }
+      case "move": {
+        if (!move) throw new Error("move: the op was not resolved before the batch ran");
+        consent();
+        const moved = (inDocument(move.node) ? [move.node, move.node.parent, move.parent] : []).filter((n) => n !== null && inDocument(n));
+        for (const n of moved) stillAsShown(n);
+        const change = applyMove(move);
+        layersMoved();
+        for (const n of moved) asLeft(n);
+        changes.push(change);
+        return change.applied;
+      }
+      // Source edits (sources.ts), resolved up front: a local variable or style, its modes, values, fonts and names. Each
+      // keeps what it replaces and puts itself back if it throws partway.
+      case "setVariable": {
+        if (!variable3) throw new Error("setVariable: the op was not resolved before the batch ran");
+        consent();
+        stillAsShown(variable3.variable);
+        const change = applyVariable(variable3, consent);
+        asLeft(variable3.variable);
+        changes.push(change);
+        return change.applied;
+      }
+      case "setStyle": {
+        if (!style) throw new Error("setStyle: the op was not resolved before the batch ran");
+        consent();
+        const change = await applyStyle(style, consent);
+        changes.push(change);
+        return change.applied;
+      }
+      // Resolved up front (swaps.ts): the instance lands where the layer is, carrying over what matches; the layer itself is
+      // removed with the deletes, after every other op.
+      case "replaceWithInstance": {
+        if (!swap) throw new Error("replaceWithInstance: the op was not resolved before the batch ran");
+        return applySwap(swap, consent, changes);
+      }
+      // Deletes are not run here: gatedWrites runs them after every other op (a deleted node cannot be brought back).
+      case "delete":
+        throw new Error("delete: deletes run after the rest of the batch");
+      // Nor are the create tables: gatedWrites runs them before every other op (creates.ts applyCreates).
+      case "createVariables":
+      case "createStyles":
+        throw new Error(op.op + ": the create tables run before the rest of the batch");
+      default:
+        throw new Error("unknown write op: " + op.op);
+    }
+  }
+  async function applyWrites(ops, images) {
+    const s = await submitWrites(ops, images);
+    return "done" in s ? s.done : outcomeOf(s.card);
+  }
+  async function submitWrites(ops, images) {
+    const list = Array.isArray(ops) ? ops : [];
+    const r = await runBatch(list, images, "submit", NO_EXPECT);
+    if ("skipped" in r || "stale" in r) return { done: notApplied() };
+    return "card" in r ? r : { done: r.result };
+  }
+  var landedOf = (out) => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
+  var NO_EXPECT = { rules: /* @__PURE__ */ new Map(), values: null };
+  async function runBatch(list, images, mode, expect, prior, go, approved) {
+    const out = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
+    const landed = () => landedOf(out);
+    if (list.length) commitUndo();
+    let r;
+    previewWanted = mode === "preview" && go ? go : null;
+    try {
+      r = await gatedWrites(list, images, mode, out, expect, approved);
+    } catch (e) {
+      if (approved) approved();
+      if (mode !== "preview" && list.length) announceThrown(e, out.changes.length > 0 || hasLanded(landed()));
+      throw e;
+    } finally {
+      previewWanted = null;
+    }
+    if (list.length) commitUndo();
+    if ("card" in r) return r;
+    if ("stale" in r) return { stale: r.stale, landed: landed() };
+    if (approved) approved();
+    if (go && !go() && !r.ok && !r.applied.length && !keptLine.has(r) && !notWhole.has(r)) return { skipped: landed() };
+    const all = landed();
+    r = landedResult(r, all);
+    if (mode !== "preview" && list.length) announce(r, all);
+    if (mode === "submit" && list.length && r.refused !== "waiting") {
+      rememberWrite(r);
+      if (r.applied.length) countUnreviewed(out.layers);
+    }
+    return { result: r, changes: out.changes, landed: all };
+  }
+  function commitUndo() {
+    try {
+      figma.commitUndo();
+    } catch (e) {
+      console.error("[export] figma.commitUndo failed:", e);
+    }
+  }
+  function announce(r, landed) {
+    const n = r.applied.length;
+    const edits = n + " edit" + (n === 1 ? "" : "s");
+    const some = landed && hasLanded(landed) ? landed : null;
+    let text = null;
+    if (r.refused === "waiting") {
+      say(WAITING, 0, false, false);
+      return;
+    }
+    const kept = r.ok ? void 0 : keptLine.get(r);
+    if (kept) text = kept.text + (some ? " " + kept.lead + " had already " + landedText(some) + "; that stays." : "");
+    else if (r.refused === "edits-off") text = n ? "Design Twin applied " + edits + ", then stopped \u2014 'Allow edits' was turned off." + (some ? " It had already " + landedText(some) + "." : "") : "Design Twin refused an edit request \u2014 'Allow edits' is off." + (some ? " No layer changed, but it had already " + landedText(some) + "." : "");
+    else if (r.refused === "rejected") text = some ? "Design Twin did not apply the edit request \u2014 it was rejected. No layer changed, but its preview had already " + landedText(some) + "." : "Design Twin did not apply the edit request \u2014 it was rejected. Nothing changed.";
+    else if (r.refused === "unreviewed") text = "Design Twin did not apply an edit request: " + (r.error || "nobody reviewed it.");
+    else if (r.ok && n) text = "Design Twin applied " + edits + " to this file.";
+    else if (!r.ok && n) text = "Design Twin applied " + edits + " that could not be put back after one failed: " + (r.error || "unknown error");
+    else if (!r.ok && r.restored && r.restored.length) text = "Design Twin undid " + r.restored.length + " earlier change" + (r.restored.length === 1 ? "" : "s") + " after an edit failed" + (some ? ", but it had already " + landedText(some) + ": " + refusalReason(r.error) : ": " + (r.error || "unknown error"));
+    else if (!r.ok) text = some ? "Design Twin refused an edit request \u2014 no layer changed, but it had already " + landedText(some) + ": " + refusalReason(r.error) : REFUSED + refusalReason(r.error);
+    if (text === null) return;
+    say(text, n, r.ok);
+  }
+  var REFUSED = "Design Twin refused an edit request \u2014 nothing changed: ";
+  var WAITING = "Design Twin refused another edit request while one waits for your review \u2014 nothing changed.";
+  function announceRefused(error) {
+    say(REFUSED + refusalReason(error), 0, false);
+  }
+  function announceWaiting() {
+    toast(WAITING, true);
+  }
+  function say(text, applied, ok, toasts = true) {
+    if (toasts) toast(text, !ok);
+    const m = { type: "writes", applied, ok, text };
+    figma.ui.postMessage(m);
+  }
+  function announceThrown(e, landed) {
+    say(landed ? "Design Twin could not finish an edit request: " + errMsg(e) + " \u2014 some of it may be in the file." : "Design Twin could not run an edit request \u2014 nothing changed: " + errMsg(e), 0, false);
+  }
+  async function gatedWrites(list, images, mode, out, expect, approved) {
+    const loose2 = /* @__PURE__ */ new Set();
+    for (let round2 = 0; ; round2++) {
+      let r;
+      try {
+        r = await batchWrites(list, images, mode, out, round2 ? { ...expect, loose: loose2, last: round2 >= MAX_ROUNDS } : expect, approved);
+      } finally {
+        setBatchPlan(null);
+        setBatchImages(null);
+        guardWith(null);
+      }
+      if (!("own" in r)) return r;
+      const known = loose2.size;
+      for (const f of r.own) loose2.add(f);
+      if (loose2.size === known) round2 = MAX_ROUNDS;
+      out.undoBefore = (out.undoBefore || 0) + r.steps;
+      out.prior = landedOf(out);
+      out.landed = { imported: 0, images: 0 };
+      out.changes = [];
+    }
+  }
+  var MAX_ROUNDS = 50;
+  var FEED_LAG_MS = 1e3;
+  async function batchWrites(list, images, mode, out, expect, approved) {
+    const applied = [];
+    const waiting = mode === "submit" && list.length ? waitingTicket() : null;
+    if (waiting !== null) return { ok: false, applied, refused: "waiting", error: waitingMessage(waiting) };
+    if (list.length && !await editsAllowed()) {
+      return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
+    }
+    if (list.length && figma.editorType === "dev") {
+      const first2 = list[0];
+      return {
+        ok: false,
+        applied,
+        failedAt: 0,
+        ...ifDefined("failedOp", first2 && first2.op),
+        error: "the file is open in Dev Mode, which is read-only for plugins \u2014 switch to Design mode (Shift+D) and re-run the plugin to write. Reads and exports work in Dev Mode."
+      };
+    }
+    for (const [i, op] of list.entries()) {
+      const bad = writeOpError(op, i);
+      if (bad !== null) return { ok: false, applied, failedAt: i, ...ifDefined("failedOp", op && op.op), error: bad };
+    }
+    const badSwaps = swapBatchError(list);
+    if (badSwaps !== null) return { ok: false, applied, error: badSwaps };
+    const badTable = imageTableError(images);
+    if (badTable !== null) return { ok: false, applied, error: badTable + ". Nothing was changed." };
+    const imgs = await checkImages(list, images);
+    const resolveBatch = async () => {
+      setBatchPlan(null);
+      const creates2 = await resolveCreateOps(list);
+      setBatchPlan(creates2.plan);
+      const modes2 = await resolveModeOps(list);
+      const protos2 = await resolvePrototypeOps(list);
+      const trees2 = await resolveTreeOps(list, await bindTreeOps(list, creates2));
+      const keyed = await resolveKeyed(list, trees2.targets);
+      const patches2 = await resolvePatchOps(list);
+      const rules2 = await resolveRuleOps(list, mode === "submit" ? { kind: "submit" } : { kind: "approved", expect: expect.rules });
+      const structure2 = await resolveStructureOps(list, (i) => changesBefore(list, i));
+      const sources2 = await resolveSourceOps(list);
+      const swaps2 = await resolveSwapOps(list);
+      const problems2 = [
+        ...swaps2.problems,
+        ...imgs.problems,
+        ...creates2.problems,
+        ...modes2.problems,
+        ...protos2.problems,
+        ...trees2.problems,
+        ...keyed.problems,
+        ...patches2.problems,
+        ...rules2.problems,
+        ...structure2.problems,
+        ...sources2.problems,
+        ...deleteConflicts(list, structure2.deletes, structure2.moves, protos2.targets),
+        ...nestedDeletes(list, structure2.deletes, structure2.moves),
+        ...removalConflicts(list, trees2.targets, structure2.moves, protos2.targets),
+        ...moveConflicts(list, protos2.targets, structure2.moves),
+        ...keyedDeleteConflicts(trees2.targets, structure2.deletes, structure2.moves),
+        ...sectionDeleteConflicts(trees2.targets, structure2.deletes, structure2.moves),
+        ...ruleConflicts(rules2.targets, trees2.targets, structure2.deletes, structure2.moves)
+      ].sort((a, b) => a.index - b.index);
+      return { creates: creates2, modes: modes2, protos: protos2, trees: trees2, patches: patches2, rules: rules2, structure: structure2, sources: sources2, swaps: swaps2, problems: problems2 };
+    };
+    const { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems } = await resolveBatch();
+    const firstProblem = problems[0];
+    if (firstProblem) {
+      const changedNote = mode === "submit" ? "" : "the file changed while the write waited for review: ";
+      return { ok: false, applied, failedAt: firstProblem.index, failedOp: firstProblem.op, error: changedNote + batchRefusal(problems, { landed: landedOf(out) }) };
+    }
+    for (const [i, d] of swapRemovals(swaps.targets)) structure.deletes.set(i, d);
+    const firstSwap = [...swaps.targets.keys()][0];
+    if (firstSwap !== void 0) {
+      try {
+        checkDeleteLimit(structure.deletes.values());
+      } catch (e) {
+        return { ok: false, applied, failedAt: firstSwap, failedOp: "replaceWithInstance", error: batchRefusal([{ index: firstSwap, op: "replaceWithInstance", message: errMsg(e) }], { landed: landedOf(out) }) };
+      }
+    }
+    const targets = { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets };
+    const bulkByRule = rules.targets.size > 0;
+    const readCard = async () => {
+      const reads = await readBatch(list, targets);
+      out.layers = reads.layers;
+      const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
+      const lines = cardLines(list, reads.ops.map((o) => o.read));
+      const shows = lines.map((l) => {
+        const ids = [];
+        let total = 0;
+        let spot;
+        for (const i of l.ops) {
+          const o = reads.ops[i];
+          if (!o) continue;
+          total += o.ids.length;
+          for (const id of o.ids) if (ids.length < SHOW_CAP && ids.indexOf(id) < 0) ids.push(id);
+          if (!spot && o.spot) spot = o.spot;
+        }
+        return { ids, total: Math.max(total, ids.length), ...spot ? { spot } : {} };
+      });
+      const keyedResend = [...trees.targets.values()].some((t) => !!t.update);
+      return {
+        wait: decision.wait,
+        view: {
+          lines,
+          shows,
+          details: reviewLines(list),
+          why: decision.wait ? decision.reason : "",
+          previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
+          // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
+          // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
+          pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],
+          moved: [...structure.moves.values()].map((m) => m.node.id),
+          pictureOwn: [...structure.moves.values()].filter((m) => m.parent.type === "PAGE" || m.parent.type === "SECTION").map((m) => m.node.id),
+          goes: { deleted: [...structure.deletes.values()].map((d) => d.node.id), removed: [...trees.targets.values()].flatMap((t) => t.update ? removalsOf(t.update).map((n) => n.id) : []) }
+        }
+      };
+    };
+    const staleCard = async (skip, waited2 = false) => {
+      if (!expect.values) return null;
+      const values2 = await fileValues(list, targets);
+      let changed = changedSince(expect.values, values2, skip);
+      const feed = waited2 && !expect.loose ? expect.feed : void 0;
+      if (feed) {
+        for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) changed = (changed || []).concat(e.who);
+      }
+      if (!changed && !skip) guardWith(values2.values(), expect.loose);
+      return changed ? { changed, values: values2, view: (await readCard()).view } : null;
+    };
+    if (mode === "submit" && list.length) {
+      const [values2, { view: view2, wait }] = await Promise.all([fileValues(list, targets), readCard()]);
+      if (wait) {
+        if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
+        const shown4 = /* @__PURE__ */ new Map();
+        for (const [i, t] of rules.targets) shown4.set(i, { token: t.match.token, ...t.selection ? { selection: t.selection } : {} });
+        for (const v of values2.values()) if (v.had && v.on) {
+          const page = pageHolding(v.on);
+          if (page) watchToo(page);
+        }
+        let from = { rules: shown4, values: values2, feed: { seq: feedNow(), at: Date.now() } };
+        const anew = (r) => {
+          from = { rules: shown4, values: r.stale.values, feed: { seq: feedNow(), at: Date.now() } };
+          return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed };
+        };
+        const card = openCard({
+          ops: list,
+          ...view2,
+          // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
+          apply: (prior, approved2) => queueWork(async () => {
+            const r = await runBatch(list, images, "approved", from, prior, void 0, approved2);
+            return "stale" in r ? anew(r) : "card" in r || "skipped" in r ? notApplied() : r.result;
+          }),
+          preview: (prior, hooks) => queueWork(async () => {
+            if (hooks && !await hooks.first()) return null;
+            const r = await runBatch(list, images, "preview", from, prior, hooks ? hooks.go : void 0);
+            if ("stale" in r) return anew(r);
+            if ("skipped" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }), landed: r.skipped, skipped: true };
+            if ("card" in r) return { result: notApplied(), putBack: async () => ({ failed: null, gone: [], restored: 0 }) };
+            const changes2 = r.changes;
+            const made2 = [];
+            for (const c of changes2) if (c.owns) for (const n of c.owns) made2.push(n.id);
+            return { result: r.result, putBack: () => queueWork(() => putBack3(changes2)), landed: r.landed, made: made2 };
+          }),
+          announce
+        });
+        return { card };
+      }
+    }
+    const stale = await staleCard(void 0, true);
+    if (stale) return { stale };
+    if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
+    if (approved) approved();
+    let madeImages = [];
+    if (imgs.pending.length) {
+      const m = await makeImages(imgs.pending, previewAllowed);
+      out.landed.images += m.loaded;
+      if (m.revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
+      setBatchImages(m.made);
+      madeImages = m.images;
+      const firstBad = m.problems[0];
+      if (firstBad) return { ok: false, applied, failedAt: firstBad.index, failedOp: firstBad.op, error: batchRefusal(m.problems, { landed: landedOf(out) }) };
+    }
+    const changes = out.changes;
+    countPropertySteps(changes);
+    const rows = list.map(() => void 0);
+    const swapped2 = /* @__PURE__ */ new Set();
+    const fail = async (i, op, e) => {
+      guardWith(null);
+      const revoked = e instanceof EditsRevoked;
+      const off = revoked || !editsAllowedNow();
+      const { restored, failed, gone: gone2, stays, whole: whole3 } = off ? { restored: [], failed: [], whole: false, ...staying(changes) } : await restoreChanges(changes, editsAllowedNow);
+      if (e instanceof ShownChanged && whole3 && !stays.length) {
+        const again = await staleCard();
+        guardWith(null);
+        if (again) return { stale: { ...again, notes: failed } };
+        if (!failed.length && !gone2.length && e.fields.length && !e.fields.some((f) => f.endsWith("\n" + UNREADABLE)) && !expect.last) return { own: e.fields, steps: propertyCalls() + changes.filter((c) => c.kind === "added property" || c.kind === "edited property").length };
+      }
+      const kept = !revoked && off && stays.length ? "; 'Allow edits' was turned off before the batch could put back its " + countChanges(stays) + ", so they stay applied" : "";
+      const r = {
+        ok: false,
+        // What stays: every change not put back (a patch stopped partway included), and the deletes already run.
+        applied: [...stays.map((c) => c.applied), ...rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped2.has(j)))],
+        failedAt: i,
+        failedOp: op && op.op,
+        error: errMsg(e) + [...failed, ...gone2.map(goneSentence)].map((s) => "; " + s).join("") + kept,
+        ...revoked ? { refused: "edits-off" } : {},
+        ...restored.length ? { restored: restoredRows(restored.slice().reverse()) } : {}
+      };
+      const left = gone2.filter(leftSomething).map(goneSentence);
+      if (failed.length || stays.length || left.length || kept) notWhole.add(r);
+      if (left.length && !r.applied.length && !restored.length) {
+        keptLine.set(r, {
+          text: (revoked ? "Design Twin stopped \u2014 'Allow edits' was turned off" : "Design Twin could not apply an edit request (" + errMsg(e) + ")") + ", and not all of it could be put back: " + left.join("; ") + ".",
+          lead: "It"
+        });
+      }
+      return r;
+    };
+    const refuseLate = async (late) => {
+      const firstLate = late[0];
+      const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
+      const r = {
+        ok: false,
+        applied: stays.map((c) => c.applied),
+        ...firstLate ? { failedAt: firstLate.index, failedOp: firstLate.op } : {},
+        error: batchRefusal(late, { landed: landedOf(out), failed }),
+        ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
+      };
+      if (failed.length || stays.length) notWhole.add(r);
+      return r;
+    };
+    const stoppedByCard = async () => {
+      const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
+      const r = {
+        ok: false,
+        applied: stays.map((c) => c.applied),
+        error: "the review ended before this preview landed" + failed.map((f) => "; " + f).join(""),
+        ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
+      };
+      if (failed.length || stays.length) notWhole.add(r);
+      return r;
+    };
+    const revokedAfterCreates = () => ({
+      ok: false,
+      applied: changes.map((c) => c.applied),
+      refused: "edits-off",
+      error: "'Allow edits' was turned off in the Design Twin plugin once this batch's create tables had run: they stay applied (listed in `applied`), and nothing else ran. Tick 'Allow edits' in the plugin window, then retry the rest."
+    });
+    if (creates.targets.size) {
+      if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
+      if (creates.importCount) {
+        const { problems: late, revoked, imported } = await creates.imports(previewAllowed);
+        out.landed.imported += imported || 0;
+        if (revoked) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
+        const firstLate = late[0];
+        if (firstLate) return { ok: false, applied, failedAt: firstLate.index, failedOp: firstLate.op, error: batchRefusal(late, { landed: landedOf(out) }) };
+      }
+      try {
+        for (const [i, row] of await applyCreates(creates, consent, changes)) rows[i] = row;
+      } catch (e) {
+        const at3 = e instanceof CreateFailed ? e.index : list.findIndex(isCreateOp);
+        const op = list[at3];
+        if (op) return fail(at3, op, e instanceof CreateFailed ? e.reason : e);
+        throw e;
+      }
+    }
+    for (const step of [trees, patches, rules, sources]) {
+      if (!step.importCount) continue;
+      if (cardStopped()) return stoppedByCard();
+      if (!editsAllowedNow()) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
+      const { problems: late, revoked, imported } = await step.imports(previewAllowed);
+      out.landed.imported += imported || 0;
+      if (revoked && cardStopped() && editsAllowedNow()) return stoppedByCard();
+      if (revoked) return changes.length ? revokedAfterCreates() : { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
+      if (late.length) return refuseLate(late);
+    }
+    if (imgs.pending.length || creates.importCount || [trees, patches, rules, sources].some((x) => x.importCount > 0)) {
+      const late = await staleCard((i) => creates.targets.has(i));
+      if (late) {
+        const { restored, failed, stays, whole: whole3 } = await restoreChanges(changes, editsAllowedNow);
+        if (whole3 && !stays.length) return { stale: { ...late, notes: failed } };
+        const r = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + failed.map((f) => "; " + f).join(""), ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {} };
+        notWhole.add(r);
+        return r;
+      }
+    }
+    const warnings = [...trees.targets].reduce((all, [i, t]) => all.concat(t.summary.warnings.map((w) => "ops[" + i + "]." + w)), []);
+    for (const [i, op] of list.entries()) if ((op.op === "patch" || op.op === "patchWhere") && isPatchSet(op.set)) for (const w of checkPatch(op.set).summary.warnings) warnings.push("ops[" + i + "]." + w);
+    takeRunWarnings();
+    for (const [i, op] of list.entries()) {
+      if (op.op === "delete" || isCreateOp(op)) continue;
+      try {
+        startOp(i);
+        rows[i] = await applyWrite(op, {
+          mode: modes.targets.get(i),
+          proto: protos.targets.get(i),
+          tree: trees.targets.get(i),
+          patch: patches.targets.get(i),
+          move: structure.moves.get(i),
+          variable: sources.variables.get(i),
+          style: sources.styles.get(i),
+          rule: rules.targets.get(i),
+          swap: swaps.targets.get(i)
+        }, changes);
+      } catch (e) {
+        return fail(i, op, e);
+      }
+      const bound = trees.targets.get(i);
+      const row = rows[i];
+      if (bound && bound.bind && row) {
+        row.bind = bound.bind;
+        delete row.unbound;
+      }
+      if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
+      for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
+    }
+    const orphans = /* @__PURE__ */ new Map();
+    for (const [i, t] of trees.targets) {
+      const op = list[i];
+      if (!op || !t.update) continue;
+      try {
+        orphans.set(i, await orphanWarnings(removalsOf(t.update)));
+      } catch (e) {
+        return fail(i, op, e);
+      }
+    }
+    try {
+      await stillMains();
+    } catch (e) {
+      const at3 = e instanceof ShownChanged && e.op !== void 0 ? e.op : 0;
+      const op = list[at3];
+      if (op) return fail(at3, op, e);
+      throw e;
+    }
+    for (const [i, t] of structure.deletes) {
+      const op = list[i];
+      if (!op) continue;
+      try {
+        checkDelete(t);
+        stillGoing(i);
+      } catch (e) {
+        return fail(i, op, e);
+      }
+    }
+    if (mode === "submit" && firstDeleteIndex(structure.deletes) !== void 0 && existingDeleteCount(structure.deletes.values()) > 0) {
+      const at3 = firstDeleteIndex(structure.deletes);
+      const op = at3 === void 0 ? void 0 : list[at3];
+      if (at3 !== void 0 && op) return fail(at3, op, new Error("a layer this plugin session did not create was put inside a node the batch deletes while it ran, so the delete would need the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
+    }
+    if (mode === "submit") for (const [i, t] of structure.deletes) {
+      const op = list[i];
+      const main = mainRemovedWith(t.node);
+      if (op && main) return fail(i, op, new Error("the delete would now change the main component '" + main.name + "' (a layer was moved while the batch ran), so it needs the designer's review; no delete ran \u2014 send the batch again (it will wait for their review)"));
+    }
+    const firstDelete = [...structure.deletes.keys()][0];
+    const firstDeleteOp = firstDelete === void 0 ? void 0 : list[firstDelete];
+    if (firstDelete !== void 0 && firstDeleteOp) {
+      try {
+        checkDeleteLimit(structure.deletes.values());
+      } catch (e) {
+        return fail(firstDelete, firstDeleteOp, e);
+      }
+    }
+    for (const [i, t] of trees.targets) {
+      const op = list[i];
+      if (!op || !t.update) continue;
+      try {
+        stillInDocument(t.update.root);
+        for (const n of removalsOf(t.update)) checkRemoval(t.update, n);
+        stillGoing(i);
+      } catch (e) {
+        return fail(i, op, e);
+      }
+    }
+    for (const [i, t] of structure.deletes) {
+      const op = list[i];
+      if (!op) continue;
+      try {
+        consent();
+        const removed = applyDelete(t);
+        fileChanged();
+        const made2 = op.op === "replaceWithInstance" ? rows[i] : void 0;
+        if (made2) {
+          swapped2.add(i);
+          const at3 = changes.findIndex((c) => c.applied === made2);
+          if (at3 >= 0) changes.splice(at3, 1);
+        } else rows[i] = removed;
+      } catch (e) {
+        const r = await fail(i, op, e);
+        if ("stale" in r || "own" in r) return r;
+        const gone2 = rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped2.has(j))).length;
+        return gone2 ? { ...r, error: r.error + "; " + gone2 + " node(s) deleted before it cannot be brought back by the plugin (the designer's Cmd-Z in Figma takes back the whole batch, the deletes included)" } : r;
+      }
+    }
+    const gone = [];
+    const goneRows = [];
+    const lostWith = async (i, op, e) => {
+      const r = await fail(i, op, e);
+      if ("stale" in r || "own" in r) return r;
+      const deleted = rows.filter((a) => a !== void 0 && a.deleted === true).length;
+      const lost = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
+      return lost.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost.join(", ") } : r;
+    };
+    for (const [i, t] of trees.targets) {
+      const op = list[i];
+      if (!op || !t.update) continue;
+      const row = rows[i];
+      if (row) {
+        const n = removalCount(t.update);
+        if (n) row.removed = n;
+        else delete row.removed;
+      }
+      for (const m of orphans.get(i) || []) warnings.push("ops[" + i + "]: " + m);
+      try {
+        for (const n of removalsOf(t.update)) {
+          if (!inDocument(n)) continue;
+          consent();
+          const what = (n.type === "COMPONENT" && n.parent && n.parent.type === "COMPONENT_SET" ? "variant '" : "'") + n.name + "' (" + n.id + ")";
+          const id = n.id;
+          n.remove();
+          fileChanged();
+          gone.push(what);
+          goneRows.push({ id, deleted: true });
+        }
+      } catch (e) {
+        return lostWith(i, op, e);
+      }
+    }
+    for (const [i, t] of trees.targets) {
+      const op = list[i];
+      const comp = t.update ? t.update.component : void 0;
+      if (!op || !comp || !comp.defs.remove.length) continue;
+      const row = rows[i];
+      const owner = comp.defs.owner;
+      try {
+        const names = removeDefs(comp.defs, consent, (name) => {
+          gone.push("the property '" + name + "' of '" + owner.name + "'");
+          goneRows.push({ id: owner.id, propsRemoved: [name] });
+        });
+        if (row) {
+          if (names.length) row.propsRemoved = names;
+          else delete row.propsRemoved;
+        }
+      } catch (e) {
+        return lostWith(i, op, e);
+      }
+    }
+    const done = rows.filter((a) => a !== void 0);
+    const undo = propertyUndoSteps() + (out.undoBefore || 0);
+    return { ok: true, applied: done, ...warnings.length ? { warnings } : {}, ...undo > 1 ? { undoSteps: undo, undoNote: undoNote(undo) } : {}, ...madeImages.length ? { images: madeImages } : {} };
+  }
+  function notApplied() {
+    return { ok: false, applied: [], error: "the write could not run. Nothing was changed." };
+  }
+  async function putBack3(changes) {
+    commitUndo();
+    const { restored, failed, stays, gone } = await restoreChanges(changes, editsAllowedNow);
+    commitUndo();
+    const went = gone.map(goneSentence);
+    const left = gone.filter(leftSomething).map(goneSentence);
+    if (!failed.length && !left.length) return { failed: null, gone: went, restored: restored.length };
+    const r = { ok: false, applied: stays.map((c) => c.applied), error: "The preview of this write could not all be put back: " + [...failed, ...went].join("; ") + (stays.length ? " \u2014 what stays is listed in `applied`." : ".") };
+    if (!stays.length) keptLine.set(r, { text: left.length ? "Design Twin could not put all of the preview back: " + [...left, ...failed].join("; ") + "." : "Design Twin put the preview back, but kept what you changed since: " + failed.join("; ") + ".", lead: "Its preview" });
+    return { failed: r, gone: went, restored: restored.length };
+  }
+  function undoNote(steps2) {
+    return "Figma records each component property a write declares, edits or deletes as its own undo step, so this write takes " + steps2 + " Undos (Cmd-Z) to take back fully; each Undo takes back the part of the write after the previous property call (a new component still being built when a step ended is left hidden).";
+  }
+  function keyedDeleteConflicts(targets, deletes, moves) {
+    const out = [];
+    for (const [i, t] of targets) {
+      if (!t.update) continue;
+      const touched = touchedBy(t.update);
+      for (const [d, del] of deletes) {
+        for (const id of idsDeletedWith(del.node, moves)) {
+          if (!touched.has(id)) continue;
+          out.push({ index: d, op: "delete", message: "it deletes '" + id + "', part of the result the keyed re-send in ops[" + i + "] updates (deletes run after every other op); drop one of the two" });
+          break;
+        }
+      }
+    }
+    return out;
+  }
+  function firstDeleteIndex(deletes) {
+    return [...deletes.keys()].sort((a, b) => a - b)[0];
+  }
+  function sectionDeleteConflicts(targets, deletes, moves) {
+    const out = [];
+    if (!deletes.size) return out;
+    const gone = /* @__PURE__ */ new Map();
+    for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
+    for (const [i, t] of targets) {
+      const sec = t.dest.section ? t.dest.section.node : null;
+      const by = sec ? gone.get(sec.id) : void 0;
+      if (sec && by !== void 0) out.push({ index: i, op: "createTree", message: "it lands in section '" + sec.name + "' (" + sec.id + "), which ops[" + by + "] of this batch deletes (deletes run after every other op); drop one of the two" });
+    }
+    return out;
+  }
+  function removalConflicts(list, targets, moves, protos) {
+    const gone = /* @__PURE__ */ new Map();
+    for (const [i, t] of targets) {
+      if (!t.update) continue;
+      for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
+    }
+    const out = [];
+    if (!gone.size) return out;
+    for (const [index, op] of list.entries()) {
+      for (const k of ["nodeId", "parentId"]) {
+        const id = op[k];
+        const by = id === void 0 ? void 0 : gone.get(id);
+        if (by === void 0 || by === index) continue;
+        out.push({ index, op: op.op, message: "`" + k + "` '" + String(id) + "' is removed by the keyed re-send in ops[" + by + "] (its spec no longer has it; removals run after every other op); drop one of the two" });
+        break;
+      }
+      const t = protos.get(index);
+      const lost = t ? destinationIds(t).filter((id) => gone.has(id))[0] : void 0;
+      if (lost !== void 0) out.push({ index, op: op.op, message: "destination '" + lost + "' is removed by the keyed re-send in ops[" + String(gone.get(lost)) + "] (its spec no longer has it; removals run after every other op); drop one of the two" });
+    }
+    return out;
+  }
+  function moveConflicts(list, protos, moves) {
+    const out = [];
+    if (!moves.size || !protos.size) return out;
+    const moved = /* @__PURE__ */ new Map();
+    for (const [i, m] of moves) for (const n of [m.node, ...nodesBelow(m.node)]) if (!moved.has(n.id)) moved.set(n.id, i);
+    for (const [index, t] of protos) {
+      const op = list[index] ? String(list[index].op) : "setReactions";
+      const own4 = moved.get(t.node.id);
+      if (own4 !== void 0) {
+        out.push({ index, op, message: "'" + t.name + "' (" + t.node.id + ") is moved by ops[" + own4 + "] of this batch (it, or a layer above it), so what it may link to or start is not known until it lands; do it in a later batch" });
+        continue;
+      }
+      const hit = destinationIds(t).filter((id) => moved.has(id))[0];
+      if (hit !== void 0) out.push({ index, op, message: "destination '" + hit + "' is moved by ops[" + String(moved.get(hit)) + "] of this batch (it, or a layer above it), so where it may be linked from is not known until it lands; wire it in a later batch" });
+    }
+    return out;
+  }
+  function ruleConflicts(rules, trees, deletes, moves) {
+    if (!rules.size) return [];
+    const gone = /* @__PURE__ */ new Map();
+    for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
+    for (const [i, t] of trees) {
+      if (!t.update) continue;
+      for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
+    }
+    const out = [];
+    if (!gone.size) return out;
+    for (const [index, r] of rules) {
+      for (const id of r.ids) {
+        const by = gone.get(id);
+        if (by === void 0) continue;
+        out.push({ index, op: "patchWhere", message: "its rule matches '" + id + "', which ops[" + by + "] of this batch removes (removals run after every other op); narrow the rule or drop one of the two" });
+        break;
+      }
+    }
+    return out;
+  }
+  function deleteConflicts(list, deletes, moves, protos) {
+    const gone = /* @__PURE__ */ new Map();
+    for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
+    const out = [];
+    for (const [index, op] of list.entries()) {
+      for (const k of ["nodeId", "parentId"]) {
+        const id = op[k];
+        const by = id === void 0 ? void 0 : gone.get(id);
+        if (by === void 0 || by === index) continue;
+        out.push({ index, op: op.op, message: "`" + k + "` '" + String(id) + "' is deleted by ops[" + by + "] of this batch (deletes run after every other op); drop one of the two" });
+        break;
+      }
+      const t = protos.get(index);
+      const lost = t ? destinationIds(t).filter((id) => gone.has(id))[0] : void 0;
+      if (lost !== void 0) out.push({ index, op: op.op, message: "destination '" + lost + "' is deleted by ops[" + String(gone.get(lost)) + "] of this batch (deletes run after every other op); drop one of the two" });
+    }
+    return out;
   }
 
   // src/bridge.ts
@@ -19440,10 +21406,10 @@
   figma.showUI(__html__, { width: 360, height: 380, themeColors: true });
   console.log("[export] main.ts loaded (main thread)");
   var post3 = (m) => figma.ui.postMessage(m);
-  async function runExport(label8, collect, toFiles) {
+  async function runExport(label9, collect, toFiles) {
     let r;
     try {
-      r = await serializeRun(collect, { source: "ui", label: label8 });
+      r = await serializeRun(collect, { source: "ui", label: label9 });
     } catch (e) {
       post3({ type: "error", message: errMsg(e) });
       return;
