@@ -3906,6 +3906,7 @@ function shellCommands(src, opts = {}) {
   const stack = [];
   let words = [], word = "", inWord = false, quote = null;
   let last = null, op = "", pipe = false;
+  let parens = 0;
   const endWord = () => {
     if (inWord) words.push(word);
     word = "";
@@ -3914,7 +3915,7 @@ function shellCommands(src, opts = {}) {
   const endCmd = () => {
     endWord();
     if (words.length) {
-      last = { words, piped: pipe ? last : null, op };
+      last = { words, piped: pipe ? last : null, op, sub: parens > 0 || stack.length > 0 };
       cmds.push(last);
       op = "";
       pipe = false;
@@ -3923,6 +3924,8 @@ function shellCommands(src, opts = {}) {
   };
   const separate = (sep) => {
     endCmd();
+    if (sep === "(") parens++;
+    else if (sep === ")" && parens > 0) parens--;
     if (sep === "|") pipe = true;
     else if (pipe && (sep === ";" || sep === "&" || sep === "(")) return;
     else if (sep !== "(" && sep !== ")") pipe = false;
@@ -4063,7 +4066,7 @@ function sessionClaim({ payload, cwd, open, all, bad }) {
     return { kind: "unscoped", plans: [...open] };
   }
   const shellCwd = typeof payload.cwd === "string" && payload.cwd ? payload.cwd : cwd;
-  const wrote = (rel) => scan.writes.some((w) => sameFile2({ ...w, base: w.base || shellCwd }, rel, cwd));
+  const wrote = (rel) => scan.writes.some((w) => sameFile2(w, rel, cwd) || !w.base && sameFile2({ ...w, base: shellCwd }, rel, cwd));
   const relOf2 = (file2) => path19.relative(cwd, path19.resolve(file2));
   const listers = /* @__PURE__ */ new Map();
   for (const p of open) for (const f of new Set(p.plan.files || [])) listers.set(f, (listers.get(f) || 0) + 1);
@@ -4222,7 +4225,7 @@ function isStale2(file, now = Date.now()) {
 function findPlans(cwd) {
   return nodeArtefacts(cwd, { planDir: path20.join(cwd, PLAN_DIR) }).plans();
 }
-function projectRoot(cwd) {
+function projectRoots(cwd) {
   const home = path20.resolve(os4.homedir());
   const up = (from) => {
     const start = path20.resolve(from);
@@ -4233,7 +4236,9 @@ function projectRoot(cwd) {
     return null;
   };
   const session = process.env.CLAUDE_PROJECT_DIR;
-  return up(cwd) ?? (session ? up(session) : null) ?? cwd;
+  const here = up(cwd), own = session ? up(session) : null;
+  if (here === null) return [own ?? cwd];
+  return own !== null && own !== here ? [here, own] : [here];
 }
 function isOpen(p, cwd) {
   return !isStale2(p.file) && planStatus(cwd).open(p.plan);
@@ -4679,7 +4684,7 @@ async function main(argv) {
   if (statusMode) {
     setPhase("computing plan status");
     const found = planArgs.length ? planArgs.map((f) => readPlan(path20.resolve(f))) : null;
-    const { plans, bad } = found ? { plans: found.filter(isPlanFile), bad: found.filter((p) => !isPlanFile(p)) } : findPlans(projectRoot(process.cwd()));
+    const { plans, bad } = found ? { plans: found.filter(isPlanFile), bad: found.filter((p) => !isPlanFile(p)) } : findPlans(projectRoots(process.cwd())[0]);
     const show = (f) => {
       const r = path20.relative(process.cwd(), f);
       return r.startsWith("..") ? f : r;
@@ -4742,14 +4747,20 @@ async function main(argv) {
     }
   } else {
     const shellCwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
-    const cwd = projectRoot(shellCwd);
     const show = (f) => path20.relative(shellCwd, f);
     setPhase("finding open plans in design/plan/");
-    const { plans, bad } = findPlans(cwd);
+    const look = (cwd2) => {
+      const { plans: plans2, bad: bad2 } = findPlans(cwd2);
+      const open2 = plans2.filter((p) => isOpen(p, cwd2));
+      return { cwd: cwd2, plans: plans2, bad: bad2, open: open2, claim: sessionClaim({ payload: input, cwd: cwd2, open: open2, all: plans2, bad: bad2 }) };
+    };
+    const [first, ...others] = projectRoots(shellCwd);
+    let at = look(first);
+    const claims = (x) => x.claim.kind === "claimed" && x.claim.plans.length + x.claim.unreadable.length > 0;
+    if (at.claim.kind !== "unscoped" && !claims(at)) at = others.map(look).find(claims) ?? at;
+    const { cwd, plans, bad, open, claim: claim2 } = at;
     hookCwd = cwd;
     hookPlans = plans;
-    const open = plans.filter((p) => isOpen(p, cwd));
-    const claim2 = sessionClaim({ payload: input, cwd, open, all: plans, bad });
     const unreadable = claim2.kind === "claimed" ? claim2.unreadable : [];
     const fixIt = `fix it (${scriptCmd("plan-skeleton")} rewrites the skeleton fields and keeps what you filled)`;
     for (const b of bad) if (!unreadable.includes(b)) say(`verify-build: warning: ${show(b.file)} ${b.error} \u2014 it was NOT checked; ${fixIt}`);

@@ -535,6 +535,16 @@ check("a plan paused on a user question (awaiting-user) does not block the stop,
     const root = project(files, bad), away = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-away-"));
     return gate(away).status === 0 && !planOf(root).verification?.hook && gate(away, {}, { CLAUDE_PROJECT_DIR: root }).status === 2;
   })());
+  check("[subfolder] a shell in a neighbouring project: the plan the session wrote in its own is still the one checked", (() => {
+    const own = project(files, bad), other = project({ "src/x.tsx": "" }, { ...bad, files: ["src/x.tsx"] }), t = path.join(own, "t.jsonl");
+    fs.writeFileSync(t, toolUse("Write", { file_path: path.join(own, "src", "ui", "a.tsx"), content: "x" }));
+    return gate(path.join(other, "src"), { transcript_path: t }, { CLAUDE_PROJECT_DIR: own }).status === 2 && !planOf(other).verification?.hook;
+  })());
+  check("[subfolder] a plan created from the root (an entry with no cwd) is still claimed after a cd", (() => {
+    const root = project(files, bad), t = path.join(root, "t.jsonl");
+    fs.writeFileSync(t, toolUse("Bash", { command: "bun plan-skeleton.ts --out design/plan/login.json" }));
+    return gate(path.join(root, "src"), { transcript_path: t }).status === 2;
+  })());
   check("[subfolder] --status with no plan named finds the same plans", (() => {
     const root = project(files, bad);
     const r = runSync(process.execPath, [HOOK, "--status", "--json"], { cwd: path.join(root, "src") });

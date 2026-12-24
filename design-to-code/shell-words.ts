@@ -5,8 +5,8 @@
 export type Words = string[];
 
 /** One simple command with what stands around it: `piped`, the command whose output it reads (`a | b`), and `op`, what
- *  came before it on the line ("" for the first; a newline reads as ";"). */
-export interface ShellCommand { words: Words; piped: ShellCommand | null; op: "" | ";" | "&" | "&&" | "||" | "|" | "(" | ")" }
+ *  came before it on the line ("" for the first; a newline reads as ";"). `sub`: it runs in a subshell, `( … )` or a substitution. */
+export interface ShellCommand { words: Words; piped: ShellCommand | null; op: "" | ";" | "&" | "&&" | "||" | "|" | "(" | ")"; sub: boolean }
 
 /** A command line as simple commands of words: shellCommands() without what stands around each. */
 export const simpleCommands = (src: string, opts: { powershell?: boolean } = {}): Words[] => shellCommands(src, opts).map((c) => c.words);
@@ -28,14 +28,16 @@ export function shellCommands(src: string, opts: { powershell?: boolean } = {}):
   let words: Words = [], word = "", inWord = false, quote: string | null = null;
   // the last command of this frame, the operator since it, and whether its output is piped into the next one
   let last: ShellCommand | null = null, op: ShellCommand["op"] = "", pipe = false;
+  let parens = 0; // open `( … )` subshells
   const endWord = (): void => { if (inWord) words.push(word); word = ""; inWord = false; };
   const endCmd = (): void => {
     endWord();
-    if (words.length) { last = { words, piped: pipe ? last : null, op }; cmds.push(last); op = ""; pipe = false; }
+    if (words.length) { last = { words, piped: pipe ? last : null, op, sub: parens > 0 || stack.length > 0 }; cmds.push(last); op = ""; pipe = false; }
     words = [];
   };
   const separate = (sep: ShellCommand["op"]): void => {
     endCmd();
+    if (sep === "(") parens++; else if (sep === ")" && parens > 0) parens--; // a `case` pattern's `)` closes none
     // after `|`, a newline, the `&` of `|&` and an opening parenthesis leave the pipe standing: `a | (b`, `a |⏎ b`
     if (sep === "|") pipe = true;
     else if (pipe && (sep === ";" || sep === "&" || sep === "(")) return;

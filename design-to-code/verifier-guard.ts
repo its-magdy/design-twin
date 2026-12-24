@@ -216,16 +216,13 @@ function parentOnly(args: Words): boolean {
 // Does `text` (a command line, or a substitution's raw text) look PIDs up by name, pattern or port? `pgrep -P <pid>` and
 // `ps -p <pid>` do not.
 function lookupByPattern(text: string, ps = false): boolean {
-  return simpleCommands(text, { powershell: ps }).some((w) => { // a $( … ) / backtick in `text` is lifted out as a command of its own
-    const p = prog(w[0] ?? "");
-    if ((p === "get-process" || p === "gps") && /^-(id|pid)$/i.test(w[1] ?? "") && w.length === 3) return false; // Get-Process -Id <pid>: no pattern
-    return isLookup(w);
-  });
+  return simpleCommands(text, { powershell: ps }).some(isLookup); // a $( … ) / backtick in `text` is lifted out as a command of its own
 }
 
 // Is this one command (its program first) a PID lookup by name, pattern or port?
 function isLookup(w: Words): boolean {
   const p = prog(w[0] ?? "");
+  if ((p === "get-process" || p === "gps") && /^-(id|pid)$/i.test(w[1] ?? "") && w.length === 3) return false; // Get-Process -Id <pid>: no pattern
   if (!PID_LOOKUPS.has(p) && !PS_LOOKUPS.has(p)) return false;
   return !((p === "pgrep" && parentOnly(w.slice(1))) || (p === "ps" && psByPid(w.slice(1))));
 }
@@ -306,7 +303,9 @@ function unwrap(cmd: Words, ps: boolean): { words: Words | null; keywords: strin
     while (i < words.length && isAssign(words[i] ?? "")) i++;
     words = words.slice(i);
     const first = words[0] ?? "";
-    if ((ps ? PS_KEYWORDS : KEYWORDS).has(ps ? first.toLowerCase() : first)) { keywords.push(first); words = words.slice(1); continue; }
+    let k = 0;
+    while (k < words.length && (ps ? PS_KEYWORDS : KEYWORDS).has(ps ? (words[k] ?? "").toLowerCase() : words[k] ?? "")) k++;
+    if (k) { keywords.push(...new Set(words.slice(0, k))); words = words.slice(k); continue; }
     if (!ps && first === "function") { words = words.slice(2); continue; } // function <name> { …
     const p = prog(first);
     const valued = WRAPPER_VALUED[p];
@@ -329,25 +328,25 @@ const MAX_KNOWN = 4096;
 // pipe or a redirect (its own, or the loop's `done < <(pgrep x)`), and PowerShell's `$v = …` / `foreach ($v in …)`. A
 // value it cannot tell is unknown, and an unknown one is no reason to refuse (`kill $DEV_PID`). Not followed: a file, a function's
 // arguments, a variable from an earlier call.
+/** A loop: the command that opens it, its `done`, and the loop around it. */
+interface Loop { start: ShellCommand; end: ShellCommand | null; outer: Loop | null }
+
 class Vars {
   private readonly fed = new Set<string>(); // filled from a PID lookup
   private readonly text = new Map<string, string>(); // holding known text
   private depth = 0; // open if / loop / case blocks: an assignment inside one may not have run
   private readonly ps: boolean;
-  private readonly loops = new Map<ShellCommand, ShellCommand[]>(); // a command → the loops around it, innermost first (start, and its `done`)
+  private readonly loops = new Map<ShellCommand, Loop>(); // a command → the innermost loop around it
   constructor(cmds: readonly ShellCommand[], ps: boolean, outer?: Vars) {
     this.ps = ps;
     if (outer) { outer.fed.forEach((v) => this.fed.add(v)); outer.text.forEach((t, v) => this.text.set(v, t)); }
     if (ps) return;
-    const open: Array<{ start: ShellCommand; inside: ShellCommand[] }> = [];
+    let loop: Loop | null = null;
     for (const c of cmds) {
-      if (c.words[0] === "done") {
-        const l = open.pop();
-        if (l) for (const x of l.inside) this.loops.set(x, [...(this.loops.get(x) ?? []), l.start, c]);
-      }
+      if (loop && c.words[0] === "done") { loop.end = c; loop = loop.outer; }
       const { words, keywords } = unwrap(c.words, false);
-      if (keywords.some((k) => k === "while" || k === "until") || /^(for|select)$/.test(words?.[0] ?? "")) open.push({ start: c, inside: [] });
-      for (const l of open) l.inside.push(c);
+      if (keywords.some((k) => k === "while" || k === "until") || /^(for|select)$/.test(words?.[0] ?? "")) loop = { start: c, end: null, outer: loop };
+      if (loop) this.loops.set(c, loop);
     }
   }
 
@@ -373,9 +372,12 @@ class Vars {
   private inputIsLookup(c: ShellCommand): boolean {
     const redirect = (x: ShellCommand): boolean => x.words.some((w) => w.startsWith("<"));
     const read = (x: ShellCommand): boolean => x.words.some((w, i) => (w.startsWith("<") || (x.words[i - 1] ?? "").startsWith("<")) && this.holdsLookup(w));
-    for (const x of [c, ...(this.loops.get(c) ?? [])]) {
-      if (redirect(x)) return read(x);
-      if (x.piped) return this.pipedFrom(x);
+    // its own redirect or pipe, else that of the nearest loop around it which has one
+    if (redirect(c)) return read(c);
+    if (c.piped) return this.pipedFrom(c);
+    for (let l = this.loops.get(c) ?? null; l; l = l.outer) {
+      if (l.end && redirect(l.end)) return read(l.end);
+      if (l.start.piped) return this.pipedFrom(l.start);
     }
     return false;
   }
@@ -383,7 +385,8 @@ class Vars {
   private set(name: string, fed: boolean, text: string | null, sure: boolean): void {
     const v = this.key(name);
     if (fed) this.fed.add(v); else if (sure) this.fed.delete(v);
-    if (text === null) this.text.delete(v); else this.text.set(v, text);
+    // an assignment that may not have run leaves a variable that already held another text unknown
+    if (text === null || (!sure && this.text.has(v) && this.text.get(v) !== text)) this.text.delete(v); else this.text.set(v, text);
   }
 
   /** Take in what `c` does to the variables (called for each command in order, after its own verdict). */
@@ -398,7 +401,7 @@ class Vars {
     const { words, keywords } = unwrap(c.words, false);
     const head = words?.[0] ?? "";
     if (/^(fi|done|esac)$/.test(head)) this.depth = Math.max(0, this.depth - 1);
-    const sure = this.depth === 0 && c.op !== "&&" && c.op !== "||" && !keywords.length;
+    const sure = this.depth === 0 && !c.sub && c.op !== "&&" && c.op !== "||" && !keywords.length;
     if (keywords.some((k) => k === "if" || k === "while" || k === "until") || /^(for|select|case)$/.test(head)) this.depth++;
     if (words === null) return;
     // assignments that stay: a command of nothing else, or a declaration's
@@ -467,7 +470,7 @@ function commandVerdict(cmd: Words, line: string, depth: number, ps: boolean, va
     return c >= 0 && depth < 4 ? bashVerdict(args.slice(c + 1).join(" "), depth + 1, true) : null; // cmd has no backslash escapes: PowerShell quoting reads its paths
   }
 
-  if (p === "killall" || (p === "pkill" && !parentOnly(args))) return REASON.kill;
+  if (p === "killall" || (p === "pkill" && (!parentOnly(args) || args.some((a) => vars.holdsLookup(a))))) return REASON.kill;
   if (p === "fuser" && args.some((a) => /^-[a-z]*k/i.test(a))) return REASON.kill;
   // `/IM` from cmd or PowerShell, `//IM` from Git Bash (which would otherwise rewrite `/IM` as a path), `-IM`
   if (p === "taskkill" && args.some((a) => /^(\/\/?|-)(im|fi)$/i.test(a))) return REASON.kill;

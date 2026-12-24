@@ -80,6 +80,7 @@ function shellCommands(src, opts = {}) {
   const stack = [];
   let words = [], word = "", inWord = false, quote = null;
   let last = null, op = "", pipe = false;
+  let parens = 0;
   const endWord = () => {
     if (inWord) words.push(word);
     word = "";
@@ -88,7 +89,7 @@ function shellCommands(src, opts = {}) {
   const endCmd = () => {
     endWord();
     if (words.length) {
-      last = { words, piped: pipe ? last : null, op };
+      last = { words, piped: pipe ? last : null, op, sub: parens > 0 || stack.length > 0 };
       cmds.push(last);
       op = "";
       pipe = false;
@@ -97,6 +98,8 @@ function shellCommands(src, opts = {}) {
   };
   const separate = (sep) => {
     endCmd();
+    if (sep === "(") parens++;
+    else if (sep === ")" && parens > 0) parens--;
     if (sep === "|") pipe = true;
     else if (pipe && (sep === ";" || sep === "&" || sep === "(")) return;
     else if (sep !== "(" && sep !== ")") pipe = false;
@@ -656,14 +659,11 @@ function parentOnly(args) {
   return parent;
 }
 function lookupByPattern(text, ps = false) {
-  return simpleCommands(text, { powershell: ps }).some((w) => {
-    const p = prog(w[0] ?? "");
-    if ((p === "get-process" || p === "gps") && /^-(id|pid)$/i.test(w[1] ?? "") && w.length === 3) return false;
-    return isLookup(w);
-  });
+  return simpleCommands(text, { powershell: ps }).some(isLookup);
 }
 function isLookup(w) {
   const p = prog(w[0] ?? "");
+  if ((p === "get-process" || p === "gps") && /^-(id|pid)$/i.test(w[1] ?? "") && w.length === 3) return false;
   if (!PID_LOOKUPS.has(p) && !PS_LOOKUPS.has(p)) return false;
   return !(p === "pgrep" && parentOnly(w.slice(1)) || p === "ps" && psByPid(w.slice(1)));
 }
@@ -736,9 +736,11 @@ function unwrap(cmd, ps) {
     while (i < words.length && isAssign(words[i] ?? "")) i++;
     words = words.slice(i);
     const first = words[0] ?? "";
-    if ((ps ? PS_KEYWORDS : KEYWORDS).has(ps ? first.toLowerCase() : first)) {
-      keywords.push(first);
-      words = words.slice(1);
+    let k = 0;
+    while (k < words.length && (ps ? PS_KEYWORDS : KEYWORDS).has(ps ? (words[k] ?? "").toLowerCase() : words[k] ?? "")) k++;
+    if (k) {
+      keywords.push(...new Set(words.slice(0, k)));
+      words = words.slice(k);
       continue;
     }
     if (!ps && first === "function") {
@@ -767,7 +769,7 @@ var Vars = class {
   // open if / loop / case blocks: an assignment inside one may not have run
   ps;
   loops = /* @__PURE__ */ new Map();
-  // a command → the loops around it, innermost first (start, and its `done`)
+  // a command → the innermost loop around it
   constructor(cmds, ps, outer) {
     this.ps = ps;
     if (outer) {
@@ -775,15 +777,15 @@ var Vars = class {
       outer.text.forEach((t, v) => this.text.set(v, t));
     }
     if (ps) return;
-    const open = [];
+    let loop = null;
     for (const c of cmds) {
-      if (c.words[0] === "done") {
-        const l = open.pop();
-        if (l) for (const x of l.inside) this.loops.set(x, [...this.loops.get(x) ?? [], l.start, c]);
+      if (loop && c.words[0] === "done") {
+        loop.end = c;
+        loop = loop.outer;
       }
       const { words, keywords } = unwrap(c.words, false);
-      if (keywords.some((k) => k === "while" || k === "until") || /^(for|select)$/.test(words?.[0] ?? "")) open.push({ start: c, inside: [] });
-      for (const l of open) l.inside.push(c);
+      if (keywords.some((k) => k === "while" || k === "until") || /^(for|select)$/.test(words?.[0] ?? "")) loop = { start: c, end: null, outer: loop };
+      if (loop) this.loops.set(c, loop);
     }
   }
   names(w) {
@@ -809,9 +811,11 @@ var Vars = class {
   inputIsLookup(c) {
     const redirect = (x) => x.words.some((w) => w.startsWith("<"));
     const read = (x) => x.words.some((w, i) => (w.startsWith("<") || (x.words[i - 1] ?? "").startsWith("<")) && this.holdsLookup(w));
-    for (const x of [c, ...this.loops.get(c) ?? []]) {
-      if (redirect(x)) return read(x);
-      if (x.piped) return this.pipedFrom(x);
+    if (redirect(c)) return read(c);
+    if (c.piped) return this.pipedFrom(c);
+    for (let l = this.loops.get(c) ?? null; l; l = l.outer) {
+      if (l.end && redirect(l.end)) return read(l.end);
+      if (l.start.piped) return this.pipedFrom(l.start);
     }
     return false;
   }
@@ -819,7 +823,7 @@ var Vars = class {
     const v = this.key(name);
     if (fed) this.fed.add(v);
     else if (sure) this.fed.delete(v);
-    if (text === null) this.text.delete(v);
+    if (text === null || !sure && this.text.has(v) && this.text.get(v) !== text) this.text.delete(v);
     else this.text.set(v, text);
   }
   /** Take in what `c` does to the variables (called for each command in order, after its own verdict). */
@@ -834,7 +838,7 @@ var Vars = class {
     const { words, keywords } = unwrap(c.words, false);
     const head = words?.[0] ?? "";
     if (/^(fi|done|esac)$/.test(head)) this.depth = Math.max(0, this.depth - 1);
-    const sure = this.depth === 0 && c.op !== "&&" && c.op !== "||" && !keywords.length;
+    const sure = this.depth === 0 && !c.sub && c.op !== "&&" && c.op !== "||" && !keywords.length;
     if (keywords.some((k) => k === "if" || k === "while" || k === "until") || /^(for|select|case)$/.test(head)) this.depth++;
     if (words === null) return;
     const assigns = !words.length ? c.words : /^(export|local|declare|typeset|readonly)$/.test(head) || /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(head) ? words : [];
@@ -896,7 +900,7 @@ function commandVerdict(cmd, line, depth, ps, vars = new Vars([], ps)) {
     const c = args.findIndex((a) => /^\/[ck]$/i.test(a));
     return c >= 0 && depth < 4 ? bashVerdict(args.slice(c + 1).join(" "), depth + 1, true) : null;
   }
-  if (p === "killall" || p === "pkill" && !parentOnly(args)) return REASON.kill;
+  if (p === "killall" || p === "pkill" && (!parentOnly(args) || args.some((a) => vars.holdsLookup(a)))) return REASON.kill;
   if (p === "fuser" && args.some((a) => /^-[a-z]*k/i.test(a))) return REASON.kill;
   if (p === "taskkill" && args.some((a) => /^(\/\/?|-)(im|fi)$/i.test(a))) return REASON.kill;
   if (p === "stop-process" || p === "spps") return psStopIsPatternKill(args, line, vars) ? REASON.kill : null;

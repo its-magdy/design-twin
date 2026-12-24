@@ -181,6 +181,9 @@ const SHAPES: ReadonlyArray<readonly [refused: string, allowed: string]> = [
   ["pgrep node | while read p; do if true; then kill $p; fi; done", "pgrep node | while read p; do echo $p; done; kill $DEV_PID"],
   ["mapfile -t P < <(pgrep node); kill \"${P[@]}\"", "mapfile -t P < pids.txt; kill \"${P[@]}\""], ["pgrep node | { read p; kill $p; }", "cat dev.pid | { read p; kill $p; }"],
   ["PIDS=$(pgrep node); bash -c \"kill $PIDS\"", "bash -c \"kill $DEV_PID\""], ["PIDS=$(pgrep node); eval \"kill $PIDS\"", "eval \"kill $DEV_PID\""],
+  ["PID=$(pgrep -o vite); (PID=$(cat dev.pid)); kill \"$PID\"", "PID=$(pgrep -o vite); PID=$(cat dev.pid); kill \"$PID\""],
+  ["P=$(pgrep -o node); pkill -P \"$P\"", "P=$(cat dev.pid); pkill -P \"$P\""],
+  ["if true; then TOOL=npm; fi; $TOOL install", "TOOL=echo; if false; then TOOL=npm; fi; \"$TOOL\" install"],
   // the group and the children of a recorded PID: what the refusal itself recommends
   ["PGID=$(ps -o pgid= -C node); kill -- -$PGID", "PGID=$(ps -o pgid= -p \"$DEV_PID\" | tr -d ' '); kill -- -$PGID"],
   ["CHILDREN=$(pgrep -P 1 node); kill $CHILDREN", "CHILDREN=$(pgrep -P $DEV_PID); kill $CHILDREN $DEV_PID"], ["pkill -P $DEV_PID node", "pkill -P $DEV_PID"],
@@ -194,10 +197,10 @@ const SHAPES: ReadonlyArray<readonly [refused: string, allowed: string]> = [
 ];
 for (const [no, ok] of SHAPES) { check(`refused: ${JSON.stringify(no)}`, denied(bash(no))); check(`  allowed: ${JSON.stringify(ok)}`, allowed(bash(ok))); }
 
-check("a variable that doubles itself, 300 nested substitutions and 300 nested loops are answered at once", (() => {
+check("a variable that doubles itself, 300 nested substitutions and 3000 nested loops are answered at once", (() => {
   const t0 = performance.now();
   const doubled = bashVerdict("A=xxxxxxxx; " + "A=$A$A; ".repeat(60) + "kill 4242"), nested = bashVerdict("P=" + "$(echo ".repeat(300) + "x" + ")".repeat(300) + "; kill $P");
-  const loops = bashVerdict("while read x; do ".repeat(300) + "kill $x; " + "done; ".repeat(300));
+  const loops = bashVerdict("while read x; do ".repeat(3000) + "kill $x; " + "done; ".repeat(3000));
   return doubled === null && nested === null && loops === null && performance.now() - t0 < 3000;
 })());
 
@@ -311,7 +314,7 @@ const PS_OK: readonly string[] = [
   "node x.js 2>&1", "node x.js > $null", "node x.js 2> $null",
   "Set-Content src/App.tsx x", "Copy-Item a.json design/verify/a.json", "echo 'Stop-Process -Name node'", "npm ls playwright", "npx vite --port 5174",
   "pwsh -NoProfile -Command \"Get-Process -Id 4242\"", "if ($ok) { Stop-Process -Id 4242 }",
-  "try { Stop-Process -Id 4242 } catch { }", "$p = Start-Process node -PassThru; Stop-Process -Id $p.Id", "$ids = Get-Process node; Write-Output $ids; Stop-Process -Id $devPid",
+  "try { Stop-Process -Id 4242 } catch { }", "$p = Start-Process node -PassThru; Stop-Process -Id $p.Id", "$p = Get-Process -Id 4242; Stop-Process -Id $p.Id", "$ids = Get-Process node; Write-Output $ids; Stop-Process -Id $devPid",
 ];
 for (const c of PS_OK) check(c, allowed(ps(c)));
 

@@ -129,8 +129,9 @@ function findPlans(cwd: string): { plans: PlanFile[]; bad: BadPlan[] } {
 // The project a hook payload's (or a shell's) cwd is in. Claude Code reports the directory its shell is in NOW, and a `cd src`
 // carries over, so the plans are looked for from there up: the nearest directory whose design/plan/ holds a plan, going no
 // higher than the repository (a `.git`) and never up into the home directory. None there (the shell left the project): the
-// same from CLAUDE_PROJECT_DIR, which Claude Code sets for a hook. None at all: the cwd itself, with no plans.
-function projectRoot(cwd: string): string {
+// same from CLAUDE_PROJECT_DIR, which Claude Code sets for a hook. None at all: the cwd itself, with no plans. Both, when
+// they differ: the shell may be in a neighbouring project while the session built in its own (main() asks which it claimed).
+function projectRoots(cwd: string): [string, ...string[]] {
   const home = path.resolve(os.homedir());
   const up = (from: string): string | null => {
     const start = path.resolve(from);
@@ -141,7 +142,9 @@ function projectRoot(cwd: string): string {
     return null;
   };
   const session = process.env.CLAUDE_PROJECT_DIR;
-  return up(cwd) ?? (session ? up(session) : null) ?? cwd;
+  const here = up(cwd), own = session ? up(session) : null;
+  if (here === null) return [own ?? cwd];
+  return own !== null && own !== here ? [here, own] : [here];
 }
 
 // OPEN = the hook still has work on this plan (plan-status.ts open) and it is in the hook's scope: touched within
@@ -673,7 +676,7 @@ async function main(argv: string[]): Promise<number> {
   if (statusMode) {
     setPhase("computing plan status");
     const found = planArgs.length ? planArgs.map((f) => readPlan(path.resolve(f))) : null;
-    const { plans, bad } = found ? { plans: found.filter(isPlanFile), bad: found.filter((p): p is BadPlan => !isPlanFile(p)) } : findPlans(projectRoot(process.cwd()));
+    const { plans, bad } = found ? { plans: found.filter(isPlanFile), bad: found.filter((p): p is BadPlan => !isPlanFile(p)) } : findPlans(projectRoots(process.cwd())[0]);
     const show = (f: string): string => { const r = path.relative(process.cwd(), f); return r.startsWith("..") ? f : r; };
     // An unreadable plan whose raw JSON holds a closed status is given up on, as the Stop hook treats it: skipped, not unreadable
     for (const b of bad) {
@@ -732,14 +735,21 @@ async function main(argv: string[]): Promise<number> {
   } else {
     // (a hook payload's cwd is a string; anything else falls back to the process cwd)
     const shellCwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
-    const cwd = projectRoot(shellCwd);
     // a plan as the agent's shell reaches it: the messages give commands to run
     const show = (f: string): string => path.relative(shellCwd, f);
     setPhase("finding open plans in design/plan/");
-    const { plans, bad } = findPlans(cwd);
+    const look = (cwd: string) => {
+      const { plans, bad } = findPlans(cwd);
+      const open = plans.filter((p) => isOpen(p, cwd));
+      return { cwd, plans, bad, open, claim: sessionClaim({ payload: input, cwd, open, all: plans, bad }) };
+    };
+    const [first, ...others] = projectRoots(shellCwd);
+    let at = look(first);
+    // the project whose plans this session wrote, when the one its shell is in has none of its own
+    const claims = (x: typeof at): boolean => x.claim.kind === "claimed" && x.claim.plans.length + x.claim.unreadable.length > 0;
+    if (at.claim.kind !== "unscoped" && !claims(at)) at = others.map(look).find(claims) ?? at;
+    const { cwd, plans, bad, open, claim } = at;
     hookCwd = cwd; hookPlans = plans;
-    const open = plans.filter((p) => isOpen(p, cwd));
-    const claim = sessionClaim({ payload: input, cwd, open, all: plans, bad });
     // A plan the hook cannot read is not checked — say so on every stop rather than skip it silently. One this session
     // wrote is its claim, and blocks: a warning on a stop that passes reaches no one (stderr on exit 0 is discarded).
     const unreadable = claim.kind === "claimed" ? claim.unreadable : [];
