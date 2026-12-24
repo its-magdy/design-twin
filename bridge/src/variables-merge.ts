@@ -337,3 +337,46 @@ export function docExportedAt(slices: SliceEntry[] | null | undefined): string |
   const times = (Array.isArray(slices) ? slices : []).map((s) => s && typeof s.at === "string" ? s.at : null).filter((t): t is string => Boolean(t));
   return times.length ? times.reduce((mx, t) => (t > mx ? t : mx)) : null;
 }
+
+/**
+ * The library variables an earlier pull of the SAME Figma file read and this one did not, added to this pull's catalog.
+ * Figma lists only the variables a file defines; a library's are found through what the walked layers bind, so walking
+ * page B alone finds none of the ones only page A uses, and writing its catalog as it is would lose page A's tokens.
+ * `prevRaw`: design-system/tokens.json as it was. Local variables are always read in full, so a missing one is a
+ * deleted one and is not kept. A library variable both pulls read is the new read's, plus the extended collections
+ * (`extensions`) only the earlier one saw. The caller decides whether the two are one file, and skips an all-pages walk.
+ */
+export function keepLibraryVariables(prevRaw: unknown, next: { collections: VariableCollection[]; variables: Variable[] }): { collections: VariableCollection[]; variables: Variable[]; kept: number } {
+  const prev = asMergedDoc(prevRaw);
+  const collections = next.collections.slice(), variables = next.variables.slice();
+  const at = new Map<string, number>();
+  variables.forEach((v, i) => { if (!at.has(varId(v))) at.set(varId(v), i); });
+  const wanted = new Set<string>();
+  const want = (key: string | undefined, name: string | undefined): void => { wanted.add(collId({ key, name })); };
+  let kept = 0;
+  for (const v of Array.isArray(prev?.variables) ? prev.variables : []) {
+    if (!v || v.remote !== true) continue;
+    const i = at.get(varId(v));
+    const now = i === undefined ? undefined : variables[i];
+    if (i === undefined || now === undefined) {
+      at.set(varId(v), variables.length);
+      variables.push(v);
+      want(v.collectionKey, v.collection);
+      for (const e of v.extensions ?? []) want(e.collectionKey, e.collection);
+      kept++;
+      continue;
+    }
+    const seen = new Set((now.extensions ?? []).map((e) => collId({ key: e.collectionKey, name: e.collection })));
+    const missing = (v.extensions ?? []).filter((e) => !seen.has(collId({ key: e.collectionKey, name: e.collection })));
+    if (!missing.length || now.remote !== true) continue;
+    variables[i] = { ...now, extensions: [...(now.extensions ?? []), ...missing] };
+    for (const e of missing) want(e.collectionKey, e.collection);
+  }
+  const have = new Set(collections.map(collId));
+  for (const c of Array.isArray(prev?.collections) ? prev.collections : []) {
+    if (!c || have.has(collId(c)) || !(wanted.has(collId(c)) || wanted.has(collId({ name: c.name })))) continue;
+    have.add(collId(c));
+    collections.push(c);
+  }
+  return { collections, variables, kept };
+}

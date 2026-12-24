@@ -74,7 +74,7 @@ export function safe(id: unknown): string {
 // Each cap leaves room for what is added after the name, and no more, so a path that worked keeps its name:
 /** a stem: `.assets.json`, verify's variant and report tails, atomic-write.ts's `.tmp-<pid>-<random>` */
 const MAX_STEM = 180;
-/** a page directory: uniqueDir's `_<n>` */
+/** a page directory: pickPageDir's `_<n>` */
 const MAX_PAGE_DIR = 245;
 /** an asset's base name: the content suffixes the plugin and the bridge add to a taken name, and the extension */
 export const MAX_ASSET_NAME = 230;
@@ -98,8 +98,49 @@ export function nodeStem(name: unknown, id: unknown): string {
   return fitName(safe(name), MAX_STEM - tail.length) + tail;
 }
 
-/** A page's directory name under pages/, before uniqueDir's `_2` for two pages that share one. */
+/** A page's directory name under pages/, before pickPageDir's `_2` for two pages that share one. */
 const pageDirName = (page: unknown): string => fitName(safe(page), MAX_PAGE_DIR);
+
+/** A directory under pages/ and the page it holds. Read off disk by the bridge (export-indexes.ts); a directory whose
+ *  page nothing says has neither `page` nor `pageId`. */
+export interface KnownPageDir {
+  dir: string;
+  page?: string | null;
+  pageId?: string | null;
+  /** the keys of the Figma files its rows came from: page ids repeat across files */
+  fileKeys?: readonly string[];
+}
+/** The page a directory is picked for. */
+export interface PageIdentity { page?: string | null | undefined; pageId?: string | null | undefined; fileKey?: string | null | undefined }
+
+// Whether `d` holds this page: the same pageId, whatever either is called now. Without an id on one side (an export
+// from before page ids) the name decides. Two files' pages can share an id, so file keys that differ keep them apart;
+// file NAMES do not, since a renamed file would then leave its pages behind in a second directory.
+function holdsPage(d: KnownPageDir, p: PageIdentity): boolean {
+  if (p.fileKey && d.fileKeys && d.fileKeys.length && d.fileKeys.indexOf(p.fileKey) < 0) return false;
+  return p.pageId && d.pageId ? p.pageId === d.pageId : (p.page || "") === (d.page || "");
+}
+
+/**
+ * The directory of one page: the one of its name's family (`<base>`, `<base>_2`, …) that already holds it, else the
+ * first name of the family no other page has. safe() folds distinct names together ("Design System" / "Design/System",
+ * every name in a non-Latin script of one length), two pages can have one name, and names that differ only by case are
+ * one directory on a case-insensitive disk — each of these used to put a second page's index over the first's.
+ */
+export function pickPageDir(base: string, page: PageIdentity, known: readonly KnownPageDir[]): string {
+  const low = base.toLowerCase();
+  const inFamily = (dir: string): boolean => {
+    const d = dir.toLowerCase();
+    return d === low || (d.slice(0, low.length + 1) === low + "_" && /^[1-9]\d*$/.test(d.slice(low.length + 1)));
+  };
+  const own = known.filter((d) => inFamily(d.dir) && holdsPage(d, page))[0];
+  if (own) return own.dir;
+  const taken = new Set(known.map((d) => d.dir.toLowerCase()));
+  if (!taken.has(low)) return base;
+  let i = 2;
+  while (taken.has(low + "_" + i)) i++;
+  return base + "_" + i;
+}
 
 // The inverse of safe() over a node id. safe() folds both of an id's separators to "_" — the ":" inside
 // each "<digits>:<digits>" pair and the ";" that chains an instance sublayer's path — so the inverse
@@ -249,28 +290,18 @@ interface PageBucket {
 /**
  * @param layersDoc  the collector's layersDoc ({layers, index, ...manifest fields})
  * @param sep        path separator: "/" for real directories, "__" for flat download names
+ * @param onDisk     the page directories an export already holds, so a page keeps its own and takes no other's
+ *                   (none for a download, which starts from nothing)
  */
-export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: string): PageLayout {
+export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: string, onDisk: readonly KnownPageDir[] = []): PageLayout {
   const doc: LayersDoc = layersDoc || {};
   const { layers, index, ...rest } = doc;
   const join = (...parts: string[]): string => ["pages"].concat(parts).join(sep);
   const byPage = new Map<string, PageBucket>(); // page IDENTITY (id, or name pre-pageId) -> { dir, entries: [{...index[i], file}] }
   const pages: PageBucket[] = [];
   const layerFiles: Array<PageLayoutFile<LayerFile>> = [];
-  // safe() folds every non-alphanumeric to "_", so DISTINCT page names collide ("Design System" /
-  // "Design/System" / "Design-System" all -> "Design_System"). Sharing a directory meant the second
-  // page's index.json OVERWROTE the first's, leaving the first page's layer files on disk but absent
-  // from every index — invisible to any agent following the manifest. Layer filenames already carry
-  // an id suffix for exactly this reason; page dirs get the same.
-  const usedDirs = new Set<string>();
-  const uniqueDir = (name: string): string => {
-    const base = pageDirName(name) || "page";
-    if (!usedDirs.has(base)) { usedDirs.add(base); return base; }
-    let i = 2;
-    while (usedDirs.has(base + "_" + i)) i++;
-    usedDirs.add(base + "_" + i);
-    return base + "_" + i;
-  };
+  // Every directory taken so far, each with its page: those on disk, then the ones this walk picks (pickPageDir).
+  const known: KnownPageDir[] = onDisk.slice();
   (layers || []).forEach((l, i) => {
     const pageName = l.page || "(no page)";
     // Bucket on the page ID, not its name. Figma's Plugin API documents NO uniqueness constraint on
@@ -278,14 +309,16 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
     // pages really can both be called "Screens" — collect.ts's resolveOne refuses an ambiguous name
     // for that reason. Keyed by name, those two DISTINCT pages merged into one bucket: one dir, one
     // index listing both, and a pageDirs entry claiming a layer count for a page that doesn't exist
-    // as one page in Figma. uniqueDir() never fired, because only one bucket was ever created.
+    // as one page in Figma. no second directory was made, because only one bucket was ever created.
     // Fall back to the name when pageId is absent so exports written before it still lay out.
     const key = l.pageId || "name:" + pageName;
     let bucket = byPage.get(key);
     if (!bucket) {
-      // The DIRECTORY still comes from the name (dirs are for humans reading the tree); uniqueDir()
-      // suffixes the duplicate, exactly as it already did for distinct names that fold alike.
-      const dir = uniqueDir(pageName);
+      // The DIRECTORY still comes from the name (dirs are for humans reading the tree); pickPageDir
+      // suffixes the duplicate, exactly as it does for distinct names that fold alike.
+      const identity: PageIdentity = { page: pageName, pageId: l.pageId, fileKey: doc.sourceFileKey };
+      const dir = pickPageDir(pageDirName(pageName) || "page", identity, known);
+      known.push({ dir, page: pageName, pageId: l.pageId || null, ...(doc.sourceFileKey ? { fileKeys: [doc.sourceFileKey] } : {}) });
       // `index` is a POINTER, like every layer entry's `file`, not something the consumer reassembles
       // from `dir` — a consumer rebuilding `pages/<dir>/index.json` would be right on exactly one of
       // the two layouts. Emitting the real relative path on both makes the rule uniform: open
@@ -315,8 +348,9 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
     // hand-built layersDoc ever runs short, the row is undefined and the entry is written without its
     // name/id, exactly as the spread of undefined always did. Object.assign (not a spread) because it
     // keeps that runtime while its typing (`{} & (Row | undefined) & …`) drops the undefined branch;
-    // same keys, same order, same values as `{ ...row, title, texts, ...rowSrc, file }`.
-    bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...ifDefined("unreadable", lost || undefined), ...rowSrc, file: join(bucket.dir, base) }));
+    // same keys, same order, same values as `{ ...row, title, texts, …, file }`. `exportedAt` is the walk's, on each row:
+    // a later walk of another page keeps the row in the root index, under a stamp that is not this row's.
+    bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...ifDefined("unreadable", lost || undefined), ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc, file: join(bucket.dir, base) }));
   });
   // `pageId` is what makes two same-named entries tellable apart by a consumer — without it the only
   // difference between them would be the disambiguating "_2" on a directory name, which is a
@@ -401,14 +435,17 @@ export interface ScreenPaths {
   rootIndex: string;
 }
 
-export function screenPaths(screenDoc: ScreenPathsInput, sep: string): ScreenPaths {
+/** `pick`: the page directories already on disk and the Figma file's key, so the page keeps its own directory and takes
+ *  no other's (pickPageDir). Without it the directory is the page's name alone. */
+export function screenPaths(screenDoc: ScreenPathsInput, sep: string, pick?: { onDisk: readonly KnownPageDir[]; fileKey?: string | undefined }): ScreenPaths {
   const join = (...parts: string[]): string => ["pages"].concat(parts).join(sep);
   const inner = screenDoc.screen && typeof screenDoc.screen === "object" ? screenDoc.screen : undefined;
   const page = screenDoc.page || (inner && inner.page);
   const pageId = screenDoc.pageId || (inner && inner.pageId);
   // An export written before the plugin emitted page identity still has to land somewhere, and
   // somewhere PREDICTABLE — a bucket named for what it is beats inventing a page that was never read.
-  const dir = page ? pageDirName(page) : NO_PAGE_DIR;
+  const base0 = page ? pageDirName(page) : NO_PAGE_DIR;
+  const dir = pick ? pickPageDir(base0, { page, pageId, fileKey: pick.fileKey }, pick.onDisk) : base0;
   // The root node's id when the reply names none: the index row (write-out.ts writeScreen) is keyed on that same id,
   // so the file's stem and its row always name one node.
   const root = inner && inner.nodes ? inner.nodes[0] : undefined;
@@ -474,9 +511,9 @@ const isObjectLike = (x: unknown): x is Record<string, unknown> => !!x && typeof
 //   - two rows of which the incoming one is unstamped are one node only when both name the same page: the same pageId
 //     and the same page name.
 // Beside an unstamped row, or for an unstamped incoming row, no pageId on the incoming row keeps the row. A truthy non-object has no `.file`, so it is kept.
-const samePage = (l: Record<string, unknown>, entry: ScreenIndexRow): boolean =>
+const samePage = (l: Record<string, unknown>, entry: Pick<ScreenIndexRow, "page" | "pageId">): boolean =>
   !!entry.pageId && l.pageId === entry.pageId && (l.page ?? null) === (entry.page ?? null);
-const sameFigmaFile = (l: Record<string, unknown>, entry: ScreenIndexRow): boolean => {
+export const sameFigmaFile = (l: Record<string, unknown>, entry: Pick<ScreenIndexRow, "page" | "pageId" | "sourceFile" | "sourceFileKey">): boolean => {
   if (l.sourceFile && entry.sourceFile) {
     return l.sourceFileKey && entry.sourceFileKey ? l.sourceFileKey === entry.sourceFileKey : l.sourceFile === entry.sourceFile;
   }

@@ -13,12 +13,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { buildPageLayout, screenPaths, mergeScreenIndex, mergeRootIndex, deriveTitle, collectTexts } from "./pages-layout.ts";
+import { buildPageLayout, screenPaths, mergeScreenIndex, mergeRootIndex, deriveTitle, sameFigmaFile, collectTexts } from "./pages-layout.ts";
 import type { ScreenPaths, ScreenIndexRow } from "./pages-layout.ts";
-import { buildDesignSystemLayout } from "./design-system-layout.ts";
+import { buildDesignSystemLayout, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from "./design-system-layout.ts";
 import type { DesignSystemLayout } from "./design-system-layout.ts";
 import { buildLibraryLayout, mergeLibrariesIndex, ROOT, INDEX } from "./library-layout.ts";
-import { mergeVariablesDoc } from "./variables-merge.ts";
+import { keepLibraryVariables, mergeVariablesDoc } from "./variables-merge.ts";
+import { mergeWalk, readPriorIndexes, readToMerge, setAside, staleLines } from "./export-indexes.ts";
+import type { PriorIndexes } from "./export-indexes.ts";
+import { withFileLock } from "./file-lock.ts";
+import type { HeldLock } from "./file-lock.ts";
 import { sha1Hex, normalizeForCompare, ContentIndex, contentKey, fileKeyCache, type ContentKey } from "./asset-compare.ts";
 import { isRasterShell } from "./svg-normalize.ts";
 import { collectGraphics, reuseHiddenAssets, usesByPointer } from "./asset-owners.ts";
@@ -26,14 +30,14 @@ import { FileMemo } from "./file-memo.ts";
 import type { FileMemoOptions } from "./file-memo.ts";
 import type { AssetContext, AssetOwner, Graphic, ReuseResult } from "./asset-owners.ts";
 import { MERGED_VARIABLES_FILE } from "./project-layout.ts";
-import { exportRoot } from "./export-reader.ts";
+import { exportRoot, readDesignSystemStamp } from "./export-reader.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
 import { namedLayers, unreadableIn } from "./unreadable.ts";
 import { errMsg, errCode } from "./errmsg.ts";
 import { pngSize } from "./png.ts";
 import { COMPACT_CHARS_PER_TOKEN, exportJsonText } from "./json-size.ts";
 import { QUICK_KEYS, SCHEMA_DOC_NAME, SCHEMA_MARKER } from "./quick-keys.ts";
-import type { Asset, DesignSystemDoc, IrNode, LayersDoc, Manifest, PagesRootIndex, VariablesDoc, LibraryCounts } from "./doc-types.ts";
+import type { Asset, DesignSystemDoc, IrNode, LayersDoc, Manifest, PagesRootIndex, VariablesDoc, LibraryCounts, LibraryManifest } from "./doc-types.ts";
 import type { DesignSystemReply, ExportReply, FullExportReply, ScreenReply, ScreenshotReply } from "./commands.ts";
 
 // ---- what the plugin hands this module (the `r` of every writer below): the per-command replies of
@@ -130,6 +134,37 @@ function assertInsideCwd(outDir?: string | null, what = "outDir"): string {
   );
 }
 
+// One pull at a time writes to an export directory. Two at once (a CLI pull beside the MCP server's, two terminals)
+// used to read the same index or variables.json and each write back only its own rows, so one pull's were lost; asset
+// names and page directories are chosen from what is on disk, so they raced too. Each write-out therefore runs whole
+// under one lock, `<export>/.write.lock`: the slow part (Figma's read) is over by then, and what is left is file writes.
+// `held` is the lock of the write running now (the writers are synchronous, so there is never more than one here).
+const WRITE_LOCK = ".write.lock";
+const WRITE_LOCK_WAIT_MS = 60_000;
+let held: HeldLock | null = null;
+function locked<T>(dir: string, write: () => T): T {
+  return withFileLock(path.join(dir, WRITE_LOCK), (lock) => {
+    held = lock;
+    try { return write(); } finally { held = null; }
+  }, { waitMs: WRITE_LOCK_WAIT_MS });
+}
+
+/** A write's warnings: each printed as it is found, and returned to the caller (`wrote.warnings`) — an MCP client sees
+ *  no log. */
+interface Warnings { readonly lines: string[]; add(line: string): void }
+const warnings = (log?: Log): Warnings => {
+  const lines: string[] = [];
+  return { lines, add: (line) => { lines.push(line); if (log) log("warn  " + line); } };
+};
+const warned = (w: Warnings): { warnings?: string[] } => (w.lines.length ? { warnings: w.lines } : {});
+// The plugin's own warnings (`manifest.warnings`: a failed asset, a missing font, a skipped layer). `lost`: the
+// unreadable layers were already named from the tree (unreadableLines), so the manifest's lines about them are left out.
+const MARKED_RE = /\(marked `(?:propsU|u)nreadable`/;
+function manifestWarnings(manifest: Partial<Manifest> | null | undefined, w: Warnings, lost: readonly string[]): void {
+  const list: unknown[] = manifest && Array.isArray(manifest.warnings) ? manifest.warnings : [];
+  for (const line of list) if (typeof line === "string" && line && !(lost.length && MARKED_RE.test(line))) w.add(line);
+}
+
 // quiet: layer files are written by the hundred and get ONE summary line instead of one line each.
 //
 // Written through atomic-write.ts (a tmp file beside the target, then a rename): a run killed mid-write
@@ -141,6 +176,7 @@ function assertInsideCwd(outDir?: string | null, what = "outDir"): string {
 function writeJson(dir: string, name: string, obj: unknown, quiet?: boolean, log?: Log, keep?: string[]): void {
   const file = path.join(dir, name);
   const text = exportJsonText(obj);
+  if (held) held.assertMine(); // a write that stalled so long that another took its lock writes nothing more
   if (keep) { const prev = keepPrevCopy(file, text); if (prev) keep.push(prev); }
   writeFileAtomic(file, text);
   if (!quiet && log) log("wrote " + file);
@@ -179,12 +215,18 @@ function writeSchemaDoc(dir: string, log?: Log): void {
 // the plugin's browser-download twin builds from too (with "__" instead of "/"), so the two writers
 // cannot drift. This function only creates directories and writes bytes.
 //
+// The indexes MERGE with what earlier pulls left (export-indexes.ts mergeWalk): the page indexes and the root index keep
+// every other screen's row. `meta` is the walk's own index, not the merged one: what this pull wrote.
+//
 // `replaced`: when passed, every layer file already on disk before this write is pushed onto it (absolute path,
 // once each) — the files this write replaces.
-function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: Log, keep?: string[], replaced?: string[]): { meta: PagesRootIndex; layerFiles: number; pageDirs: number; rootIndex: string } {
+function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: Log, keep?: string[], replaced?: string[], w: Warnings = warnings(log)): { meta: PagesRootIndex; layerFiles: number; pageDirs: number; rootIndex: string } {
   const pdir = path.join(dir, "pages");
   fs.mkdirSync(pdir, { recursive: true }); // guarantee pages/ exists even for a zero-layer run
-  const { meta, layerFiles, indexFiles, rootIndex } = buildPageLayout(layersDoc, "/");
+  const prior = readPriorIndexes(dir);
+  const built = buildPageLayout(layersDoc, "/", prior.dirs);
+  const { meta, layerFiles, rootIndex } = built;
+  const { indexFiles, root, stale, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)));
   for (const p of meta.pageDirs) fs.mkdirSync(path.join(pdir, p.dir), { recursive: true }); // once per PAGE, not per layer
   const seen = new Set<string>();
   for (const f of layerFiles) {
@@ -195,17 +237,57 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
     }
     writeJson(dir, f.path, f.data, true, undefined, keep);
   }
+  keepBroken(dir, [...indexFiles.map((f) => f.path), rootIndex], prior, w);
   for (const f of indexFiles) writeJson(dir, f.path, f.data, false, log, keep);
-  writeJson(dir, rootIndex, meta, false, log, keep);
+  writeJson(dir, rootIndex, root, false, log, keep);
+  if (replacedFromOther.length) w.add(otherFileLine(replacedFromOther));
+  for (const l of staleLines(stale)) w.add(l);
   if (log) log("wrote " + layerFiles.length + " layer file(s) across " + meta.pageDirs.length + " page dir(s) under " + pdir);
   return { meta, layerFiles: layerFiles.length, pageDirs: meta.pageDirs.length, rootIndex };
 }
 
+// The unusable indexes among those about to be written, copied aside first and said.
+function keepBroken(dir: string, files: readonly string[], prior: PriorIndexes, w: Warnings): void {
+  for (const rel of files) {
+    const why = prior.broken.get(rel);
+    if (why) w.add(`${rel} ${why} — kept as ${setAside(path.join(dir, rel))}, and written again from the export's other indexes`);
+  }
+}
+const otherFileLine = (files: readonly string[]): string =>
+  `${files.length} screen file(s) of another Figma file had the same page, name and node id and were replaced: ${files.slice(0, 3).join(", ")}${files.length > 3 ? ", …" : ""}. ` +
+  "Give each Figma file its own output directory to keep both";
+
 // The design-system twin of writePages: the SPLIT (which keys land in which file, the local/library
 // component partition, the slim manifest) lives in design-system-layout.ts, which the plugin's
 // browser-download path builds from too, so the two writers cannot drift. This only writes bytes.
-function writeDesignSystem(dir: string, designSystem: DesignSystemDoc | null | undefined, log?: Log, keep?: string[]): DesignSystemLayout["counts"] {
-  const built = buildDesignSystemLayout(designSystem, "/");
+//
+// One export holds ONE file's catalog, so a second file's replaces it — said, naming both. A pull of the same file keeps
+// the library variables earlier pulls read and this one did not reach (variables-merge.ts keepLibraryVariables), unless
+// `o.complete`: a walk of every page reached all there are. Figma gives this plugin no file key as a rule, so two files
+// are told apart by name; a key, when there is one, decides, and is kept in design-system.json (`sourceFileKey`).
+function writeDesignSystem(dir: string, designSystem: DesignSystemDoc | null | undefined, log?: Log, keep?: string[], o: { fileKey?: string | undefined; complete?: boolean; warn?: Warnings } = {}): DesignSystemLayout["counts"] {
+  const w = o.warn ?? warnings(log);
+  const before = readDesignSystemStamp(dir).stamp;
+  const manifestBefore = readJsonOr(path.join(dir, DESIGN_SYSTEM_FILES.MANIFEST), null);
+  const keyBefore = isRecord(manifestBefore) && typeof manifestBefore.sourceFileKey === "string" ? manifestBefore.sourceFileKey : undefined;
+  const name = designSystem ? designSystem.file : undefined;
+  const sameFile = keyBefore && o.fileKey ? keyBefore === o.fileKey : before && before.file && name ? before.file === name : undefined;
+  if (sameFile === false) {
+    w.add(`design-system/ held the design system of '${before?.file ?? "another file"}'${before?.exportedAt ? ` (pulled ${before.exportedAt})` : ""} and now holds '${name ?? "this file"}''s — ` +
+      "one export directory holds one design system. Pull each Figma file into its own output directory; ignore this if the file was only renamed");
+  }
+  let doc = designSystem;
+  if (doc && sameFile && !o.complete) {
+    const prev = readJsonOr(path.join(dir, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES.TOKENS), null);
+    const { collections, variables, kept } = keepLibraryVariables(prev, { collections: doc.collections ?? [], variables: doc.variables ?? [] });
+    doc = { ...doc, collections, variables };
+    if (kept) {
+      const said = `${kept} library variable(s) that this pull did not reach were kept from an earlier pull of this file, with the values read then — pull the pages that use them (or --all-pages) to refresh them`;
+      doc.hygiene = [...(doc.hygiene ?? []), said];
+      if (log) log("info  " + said);
+    }
+  }
+  const built = buildDesignSystemLayout(doc, "/");
   fs.mkdirSync(path.join(dir, built.dir), { recursive: true });
   // COMPONENT_SET detail files land one level deeper, at manifest.files.componentsDir — only created
   // when at least one entry actually produced a detail file (variantVisuals opt-in).
@@ -215,9 +297,11 @@ function writeDesignSystem(dir: string, designSystem: DesignSystemDoc | null | u
   if (componentsDir && built.files.some((f) => f.path.startsWith(componentsDir + "/"))) {
     fs.mkdirSync(path.join(dir, componentsDir), { recursive: true });
   }
-  for (const f of built.files) writeJson(dir, f.path, f.data, false, log, keep);
-  const counts = built.counts;
-  return counts;
+  for (const f of built.files) {
+    const data = f.path === DESIGN_SYSTEM_FILES.MANIFEST && o.fileKey ? { ...f.data, sourceFileKey: o.fileKey } : f.data;
+    writeJson(dir, f.path, data, false, log, keep);
+  }
+  return built.counts;
 }
 
 // The library twin of writeDesignSystem. Writes into libraries/<slug>-<fileKey8>/ — a tree that by
@@ -228,7 +312,7 @@ function writeDesignSystem(dir: string, designSystem: DesignSystemDoc | null | u
 // ever WRITES, so a file a previous export produced and this one did not stays on disk, stale yet
 // carrying a believable old timestamp. Rather than delete files a read command did not create, we diff
 // this run's pointer map against the previous index and REPORT what is now orphaned. The user decides.
-function writeLibrary(dir: string, designSystem: DesignSystemDoc | null | undefined, log?: Log, keep?: string[]): { dir: string; counts: LibraryCounts; publish: Record<string, number> | undefined; orphans: string[] } {
+function writeLibrary(dir: string, designSystem: DesignSystemDoc | null | undefined, log?: Log, keep?: string[], w: Warnings = warnings(log)): { dir: string; counts: LibraryCounts; publish: Record<string, number> | undefined; orphans: string[] } {
   const built = buildLibraryLayout(designSystem, "/");
   const ldir = path.join(dir, built.dir);
 
@@ -255,12 +339,29 @@ function writeLibrary(dir: string, designSystem: DesignSystemDoc | null | undefi
   // Merge, never overwrite: each library is its own plugin run in its own file, so exporting library B
   // must not erase library A's row.
   const rootIndex = path.join(dir, ROOT, INDEX);
-  let prevRoot: unknown = null;
-  try { prevRoot = JSON.parse(fs.readFileSync(rootIndex, "utf8")) as unknown; } catch { /* first export */ }
+  const before = readToMerge(rootIndex, (d) => isRecord(d) && Array.isArray(d.libraries));
+  let prevRoot = before.doc;
+  if (before.broken) {
+    w.add(`${ROOT}/${INDEX} ${before.broken} — kept as ${setAside(rootIndex)}, and written again from each library's own ${INDEX}`);
+    prevRoot = librariesOnDisk(dir);
+  }
   writeJson(dir, ROOT + "/" + INDEX, mergeLibrariesIndex(prevRoot, built), false, log, keep);
 
   return { dir: built.dir, counts: built.counts, publish: built.manifest.publish, orphans };
 }
+
+// libraries/index.json again, from the index each library's directory holds.
+function librariesOnDisk(dir: string): unknown {
+  let index: unknown = null;
+  let names: string[] = [];
+  try { names = fs.readdirSync(path.join(dir, ROOT)).sort(); } catch { /* no libraries */ }
+  for (const dirName of names) {
+    const manifest = readJsonOr(path.join(dir, ROOT, dirName, INDEX), null);
+    if (isLibraryManifest(manifest)) index = mergeLibrariesIndex(index, { dirName, manifest });
+  }
+  return index;
+}
+const isLibraryManifest = (x: unknown): x is LibraryManifest => isRecord(x) && isRecord(x.files) && isRecord(x.counts);
 
 // A flattened illustration arrives as one SVG with thousands of <path> elements. The live run hit a
 // 2.47 MB empty-state graphic that inlined into a 2.71 MB JS bundle — moving that ONE file to a URL
@@ -667,7 +768,10 @@ const REF_DIR = "assets";
 // carried PNG bytes.
 // `opts.keepPrev`: a change report, like the other writers' — always empty: writeAssets never replaces a file with
 // different bytes, so a screenshot has nothing to keep.
-function writeScreenshot(outDir: string | null | undefined, r: ScreenshotReply, log?: Log, opts?: { scale?: number | undefined; keepPrev?: boolean | undefined }): { outDir: string; reference: string; png?: { w: number; h: number }; wrote: { screenshot: true; assets: number; reference: string }; changes?: ChangeReport } {
+function writeScreenshot(...args: Parameters<typeof screenshotInto>): ReturnType<typeof screenshotInto> {
+  return locked(resolveOutDir(args[0]), () => screenshotInto(...args));
+}
+function screenshotInto(outDir: string | null | undefined, r: ScreenshotReply, log?: Log, opts?: { scale?: number | undefined; keepPrev?: boolean | undefined }): { outDir: string; reference: string; png?: { w: number; h: number }; wrote: { screenshot: true; assets: number; reference: string }; changes?: ChangeReport } {
   const dir = resolveOutDir(outDir);
   fs.mkdirSync(dir, { recursive: true });
   const scale = opts && typeof opts.scale === "number" && opts.scale > 0 ? opts.scale : undefined;
@@ -696,7 +800,10 @@ function writeScreenshot(outDir: string | null | undefined, r: ScreenshotReply, 
 // Assets need nothing: writeAssets never overwrites a file with different bytes.
 // Under keepPrev the result also carries `changes` (ChangeReport): those .prev paths, every pages/ layer file that was
 // on disk before this write, and the .prev files earlier spills left (prevFilesUnder) — for the spill's note.
-function writeExport(outDir: string | null | undefined, r: Stamped<FullExportReply | DesignSystemReply>, log?: Log, opts?: { keepPrev?: boolean | undefined }) {
+function writeExport(...args: Parameters<typeof exportInto>): ReturnType<typeof exportInto> {
+  return locked(resolveOutDir(args[0]), () => exportInto(...args));
+}
+function exportInto(outDir: string | null | undefined, r: Stamped<FullExportReply | DesignSystemReply>, log?: Log, opts?: { keepPrev?: boolean | undefined }) {
   const dir = resolveOutDir(outDir);
   const keep: string[] | undefined = opts && opts.keepPrev ? [] : undefined;
   const replaced: string[] = [];
@@ -712,19 +819,20 @@ function writeExport(outDir: string | null | undefined, r: Stamped<FullExportRep
   // A library catalog is routed by the PRODUCER's own flag (`source.role`), not by a CLI-side guess:
   // the plugin is the only thing that knows which file it ran in, and misrouting would overwrite the
   // design file's catalog with a library's.
+  const w = warnings(log);
   const isLib = !!(r.designSystem.source && r.designSystem.source.role === "library");
   if (isLib) {
-    const lib = writeLibrary(dir, r.designSystem, log, keep);
-    return { outDir: dir, wrote: { library: lib.dir, libraryCounts: lib.counts, publish: lib.publish, orphans: lib.orphans, ...kept() }, ...changes() };
+    const lib = writeLibrary(dir, r.designSystem, log, keep, w);
+    return { outDir: dir, wrote: { library: lib.dir, libraryCounts: lib.counts, publish: lib.publish, orphans: lib.orphans, ...warned(w), ...kept() }, ...changes() };
   }
-  const ds = writeDesignSystem(dir, r.designSystem, log, keep);
+  // The page walk half, present on a full pull only — narrowed on the field that IS the walk.
+  const full: Stamped<FullExportReply> | null = "layersDoc" in r ? r : null;
+  const ds = writeDesignSystem(dir, r.designSystem, log, keep, { fileKey: r.sourceFileKey, complete: !!full && full.layersDoc.scope === "all-pages", warn: w });
   // On a file that CONSUMES a library, the variables flagged `remote` are only the library ones something
   // here references — not that library's catalog. Say so while the pull's log is being read.
   const vars = r.designSystem.variables || [];
   const remoteVars = vars.filter((v) => v && v.remote === true).length;
   if (log && remoteVars) log(`info  ${remoteVars} of ${vars.length} variables come from a library this file consumes — not that library's catalog: open the library file and run \`dtwin pull --as-library "<name>"\` (CLI) to pull the catalog itself`);
-  // The page walk half, present on a full pull only — narrowed on the field that IS the walk.
-  const full: Stamped<FullExportReply> | null = "layersDoc" in r ? r : null;
   // figma-pull.ts resolves which connected Figma file this pull talked to and stamps it as
   // `r.sourceFile`/`r.sourceFileKey` (the plugin itself has no reason to know its own bridge-side
   // connection id). Forward it onto layersDoc so buildPageLayout can carry it onto every per-page
@@ -746,11 +854,12 @@ function writeExport(outDir: string | null | undefined, r: Stamped<FullExportRep
     const reuse = reuseHiddenAssets(roots, { pointerExists: exactExists(dir), filePosed: svgPosed(dir) });
     lost = unreadableLines(roots);
     if (log) for (const l of lost) log("warn  " + l);
+    manifestWarnings(full.layersDoc.manifest, w, lost);
     if (log && reuse.hidden) log(`info  ${reuse.hidden} hidden graphic(s) not exported (\`assetSkipped:"hidden"\`); ${reuse.reused} reuse a visible twin's file`);
     const hn = hiddenNodesLine(full.layersDoc.manifest);
     if (log && hn) log(hn);
   }
-  const pages = full ? writePages(dir, full.layersDoc, log, keep, keep ? replaced : undefined) : null;
+  const pages = full ? writePages(dir, full.layersDoc, log, keep, keep ? replaced : undefined, w) : null;
   if (full && log) { const d = danglingPointers(dir, full.layersDoc); if (d.length) log(`warn  ${d.length} asset pointer(s) name a file that is not on disk: ${d.slice(0, 3).join(", ")}${d.length > 3 ? ", …" : ""}`); }
   return {
     outDir: dir,
@@ -762,6 +871,7 @@ function writeExport(outDir: string | null | undefined, r: Stamped<FullExportRep
       assets,
       assetsSkipped: full ? full.assets.length - assets : 0,
       ...ifDefined("unreadable", lost.length ? lost : undefined),
+      ...warned(w),
       ...kept(),
     },
     index: pages ? pages.meta : undefined,
@@ -864,9 +974,14 @@ function otherScreenTrees(dir: string, ownAssets: string, keys: ReadonlySet<stri
 // kept as `<screen>.json.prev` (one level, replaced by the next one) and `wrote.prev` names it. The MCP server
 // sets it only on an implicit spill — an explicit pull overwriting its own file is the point of the pull. Under it the
 // result also carries `changes` (ChangeReport): that .prev, or — when this write kept none — the one an earlier spill left.
-function writeScreen(outDir: string | null | undefined, r: Stamped<ScreenReply>, log?: Log, opts?: { keepPrev?: boolean | undefined }) {
+function writeScreen(...args: Parameters<typeof screenInto>): ReturnType<typeof screenInto> {
+  return locked(resolveOutDir(args[0]), () => screenInto(...args));
+}
+function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, log?: Log, opts?: { keepPrev?: boolean | undefined }) {
   const dir = resolveOutDir(outDir);
-  const paths = screenPaths(r, "/");
+  const w = warnings(log);
+  const prior = readPriorIndexes(dir);
+  const paths = screenPaths(r, "/", { onDisk: prior.dirs, fileKey: r.sourceFile ? r.sourceFileKey : undefined });
   fs.mkdirSync(path.join(dir, "pages", paths.dir), { recursive: true });
   writeSchemaDoc(dir, log);
 
@@ -904,12 +1019,13 @@ function writeScreen(outDir: string | null | undefined, r: Stamped<ScreenReply>,
   }
   if (log) { const d = danglingPointers(dir, r.screen.nodes); if (d.length) log(`warn  ${d.length} asset pointer(s) name a file that is not on disk: ${d.slice(0, 3).join(", ")}${d.length > 3 ? ", …" : ""}`); }
   // `variables` is always on a real screen reply; a hand-built one (the tests) may omit it.
-  const variables = r.variables ? writeScreenVariables(dir, paths, r.variables, log) : null;
+  const variables = r.variables ? writeScreenVariables(dir, paths, r.variables, log, w) : null;
   const assetIndex = writeScreenAssets(dir, paths, r.assets, r.screen.nodes, contentIndex);
   // A screen whose icons largely fell back to raw geometry
   // (figma-plugin/src/assets.ts geometryOf) instead of a real SVG export gets a warning AT PULL TIME,
   // not only if someone happens to go looking in manifest.assetsGeometry later.
   const lost = unreadableLines(r.screen.nodes || []);
+  manifestWarnings(r.screen.manifest, w, lost);
   if (log) {
     for (const l of lost) log("warn  " + l);
     const gw = assetsGeometryWarning(r.screen.manifest, r.screen.nodes);
@@ -966,9 +1082,13 @@ function writeScreen(outDir: string | null | undefined, r: Stamped<ScreenReply>,
     ...ifDefined("w", root.box && root.box.w),
     ...ifDefined("h", root.box && root.box.h),
   };
-  const pageIndex = mergeScreenIndex(readJsonOr(path.join(dir, paths.index), null), Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
+  const pageBefore = prior.pageIndex(paths.dir);
+  const over = pageBefore && Array.isArray(pageBefore.layers) ? pageBefore.layers.find((l: unknown) => isRecord(l) && l.file === entry.file) : undefined;
+  if (isRecord(over) && over.sourceFile && entry.sourceFile && !sameFigmaFile(over, entry)) w.add(otherFileLine([entry.file]));
+  keepBroken(dir, [paths.index, paths.rootIndex], prior, w);
+  const pageIndex = mergeScreenIndex(pageBefore, Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
   writeJson(dir, paths.index, pageIndex, true);
-  writeJson(dir, paths.rootIndex, mergeRootIndex(readJsonOr(path.join(dir, paths.rootIndex), null), paths, pageIndex.layers.length, entry), true);
+  writeJson(dir, paths.rootIndex, mergeRootIndex(prior.root, paths, pageIndex.layers.length, entry), true);
   if (log) log(`indexed ${paths.screen} in ${paths.rootIndex} (page '${paths.page || "unfiled"}' now holds ${pageIndex.layers.length} screen(s))`);
 
   return {
@@ -984,6 +1104,7 @@ function writeScreen(outDir: string | null | undefined, r: Stamped<ScreenReply>,
       assetIndex: assetIndex || undefined,
       assetsSkipped: Array.isArray(r.assets) ? r.assets.length - assets : 0,
       ...ifDefined("unreadable", lost.length ? lost : undefined),
+      ...warned(w),
     },
     ...(keep ? { changes: { kept: [...keep], replaced: [], earlier: !prev && fs.existsSync(path.join(dir, paths.screen) + ".prev") ? [path.join(dir, paths.screen) + ".prev"] : [] } } : {}),
   };
@@ -1024,6 +1145,7 @@ function unstampedJson(s: string): string | null {
   void _drop;
   void _gen;
   if (Array.isArray(rest.libraries)) rest.libraries = rest.libraries.map(withoutExportedAt);
+  if (Array.isArray(rest.layers)) rest.layers = rest.layers.map(withoutExportedAt); // the page indexes' rows
   return JSON.stringify(rest);
 }
 
@@ -1236,11 +1358,16 @@ function writeScreenAssets(dir: string, paths: ScreenPaths, assets: Asset[] | nu
 // — pulling screen B would delete screen A's tokens. It accumulates:
 // the raw per-pull slice is kept verbatim under variables/<Screen>.json, and variables.json is the
 // union of every slice, keyed on each variable's Figma key. See variables-merge.ts for the rules.
-function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
+function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log, w: Warnings = warnings(log)): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
   writeJson(dir, paths.variables, slice, true);
 
   const target = path.join(dir, MERGED_VARIABLES_FILE);
-  let prev: unknown = readJsonOr(target, null);
+  const before = readToMerge(target, (d) => isRecord(d) && (Array.isArray(d.variables) || Array.isArray(d.collections)));
+  let prev = before.doc;
+  if (before.broken) {
+    prev = variablesFromSlices(dir, paths.variables);
+    w.add(`${MERGED_VARIABLES_FILE} ${before.broken} — kept as ${setAside(target)}, and written again from the screens' own .vars.json files`);
+  }
   const { doc, stats } = mergeVariablesDoc(prev, slice, { screen: paths.base, file: paths.screen });
   writeJson(dir, MERGED_VARIABLES_FILE, doc, true);
 
@@ -1269,6 +1396,27 @@ function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesD
     }
   }
   return { total: doc.variables.length, fromThisScreen: Array.isArray(slice.variables) ? slice.variables.length : 0, added: stats.added, conflicts: stats.conflicts.length, screens: doc._slices.length };
+}
+
+// The union again, from the slice each screen keeps beside it (all but `own`, this pull's: it is merged next), oldest
+// first so the newest value wins as it did; null when there is none.
+function variablesFromSlices(dir: string, own: string): unknown {
+  const slices: Array<{ slice: VariablesDoc; file: string; screen: string; at: string }> = [];
+  for (const d of fs.readdirSync(path.join(dir, "pages"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
+    for (const name of fs.readdirSync(path.join(dir, "pages", d)).sort()) {
+      const rel = `pages/${d}/${name}`;
+      if (!name.endsWith(".vars.json") || rel === own) continue;
+      const slice = readJsonOr(path.join(dir, rel), null);
+      if (!isRecord(slice)) continue;
+      const screen = name.slice(0, -".vars.json".length), file = `pages/${d}/${screen}.json`;
+      const doc = readJsonOr(path.join(dir, file), null);
+      const at = isRecord(doc) && typeof doc.exportedAt === "string" ? doc.exportedAt : fs.statSync(path.join(dir, rel)).mtime.toISOString();
+      slices.push({ slice, file, screen, at });
+    }
+  }
+  let union: unknown = null;
+  for (const { slice, ...from } of slices.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) union = mergeVariablesDoc(union, slice, from).doc;
+  return union;
 }
 
 // Dispatch on the RESULT shape, so each export tool forwards whatever the plugin sent without
