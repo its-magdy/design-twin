@@ -475,6 +475,31 @@ void (async () => {
     const dryOn = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
     ok("[EDITS] dryRun with edits on reports editsAllowed:true and no refusal", dryOn.editsAllowed === true && dryOn.wouldRefuse === undefined);
     ok("[EDITS] a batch with no source edit never asks the plugin to count (writeImpact)", editsPlugin.commands("writeImpact").length === 0);
+    // A mistyped argument is refused by name, never dropped: a dropped `dry_run` made the preview a real write.
+    const sentBefore = editsPlugin.commands("write").length;
+    for (const [args, says] of [
+      [{ ops: card, dry_run: true }, /figma_write does not take `dry_run` \(did you mean `dryRun`\?\).*nothing in the file was changed/],
+      [{ ops: card, dryrun: true }, /`dryrun` \(did you mean `dryRun`\?\)/],
+      [{ ops: card, "dry-run": true }, /`dry-run` \(did you mean `dryRun`\?\)/],
+      [{ ops: [{ ...card[0], dryRun: true }] }, /`ops\[0\]\.dryRun`: a dry run is asked for beside `ops`/],
+      [{ ops: [{ ...card[0], dry_run: true }] }, /`ops\[0\]\.dry_run`/],
+      [{ ops: "createFrame", dryRun: true }, /ops/],
+    ] as Array<[Record<string, unknown>, RegExp]>) {
+      const r = await client.callTool({ name: "figma_write", arguments: args });
+      ok(`[ARGS] ${JSON.stringify(args)} is refused by name and writes nothing (got ${firstText(r).slice(0, 160)})`,
+        r.isError === true && says.test(firstText(r)) && editsPlugin.commands("write").length === sentBefore);
+    }
+    const strOps = await client.callTool({ name: "figma_write", arguments: { ops: JSON.stringify(card), dryRun: true } });
+    ok("[ARGS] `ops` as a JSON string is read as the list it spells", !strOps.isError && (JSON.parse(firstText(strOps)) as WritePreview).creates === 1);
+    ok("[ARGS] …and the published schema is still an array of ops", write.inputSchema.properties?.ops !== undefined && (write.inputSchema.properties.ops as { type?: string }).type === "array");
+    for (const [name, args, says] of [
+      ["figma_export_full", { pages: ["Screens"] }, /figma_export_full does not take `pages` \(did you mean `page`\?\).*Nothing was run/],
+      ["figma_list_clients", { client: "x" }, /figma_list_clients does not take `client`; its arguments are none/],
+    ] as Array<[string, Record<string, unknown>, RegExp]>) {
+      const r = await client.callTool({ name, arguments: args });
+      ok(`[ARGS] ${name} refuses an argument it does not have (got ${firstText(r).slice(0, 160)})`, r.isError === true && says.test(firstText(r)));
+    }
+    ok("[ARGS] every tool publishes a closed argument list", tools.every((t) => (t.inputSchema as { additionalProperties?: unknown }).additionalProperties === false));
     const sourceOps = [{ op: "setVariable", variable: "color/brand", value: "#2563eb" }, { op: "setStyle", style: "Core", set: { paints: [{ type: "solid", color: "#ffffff" }] } }];
     const writesBeforeDry = editsPlugin.commands("write").length;
     const drySource = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: sourceOps } }))) as WritePreview;

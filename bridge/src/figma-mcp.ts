@@ -14,11 +14,11 @@
 // bridge modules are imported directly, typed by their own source.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { AnySchema, ZodRawShapeCompat } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { MCP_TOOLS, planeOf, type McpToolName } from "./mcp-tools.ts";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { z } from "zod";
+import { z, type ZodRawShape } from "zod";
+import { nearestNames } from "./name-match.ts";
 
 // The bridge core. `request`'s `timeoutMs` (3rd) is server-core's default-120s budget: exports on a
 // real design-system file routinely run longer than that — the dtwin CLI scales its own default
@@ -300,12 +300,11 @@ const formatShape = {
 };
 
 // Shared by every export tool, so the pair cannot end up declared on some and not others — the exact
-// failure mode the readOptsShape comment below records for skipAssets (Zod strips undeclared keys, so
-// an option a tool forgets to declare is silently dropped before the handler sees it).
+// failure mode the readOptsShape comment below records for skipAssets (an option a tool forgets to declare was silently
+// dropped before the handler saw it; it is refused by name now, registerTool).
 // WHICH connected Figma file a tool talks to. Declared on every tool that reaches the plugin, for the
-// same reason writeShape is shared: a tool that forgets to declare it has the argument silently
-// STRIPPED by Zod before the handler runs, so `client` would be accepted and ignored — routing the
-// call to whatever file the bridge picked, with no error to notice.
+// same reason writeShape is shared: a tool that forgets to declare it would refuse `client`, and could not be pointed at
+// one of several connected files.
 // An array parameter that also accepts what some clients actually send for one — a JSON-encoded array
 // string ('["1:2"]'; Claude Code has stringified array/object args on their way to tools/call)
 // or a bare string where a one-element array was meant — including one that starts with "[" but does not
@@ -335,17 +334,15 @@ const writeShape = {
 // ---- read options, per export tool (opt-in; each costs extra Plugin-API work) ----
 // DERIVED from bridge/src/read-opts.ts — the ONE registry the CLI flag table and the plugin's own run reads
 // come from too — rather than a fifth hand-written list of the same names and help text. A restated
-// literal is how skipAssets went missing on two of the three export tools: the MCP SDK validates args
-// with z.object(inputSchema) and hands the callback `parseResult.data`, and Zod's default object mode
-// STRIPS unknown keys — so an option a tool's schema does not declare is silently dropped before the
-// handler ever sees it. Each tool declares exactly the options its read scope takes (the rows' `scopes`),
+// literal is how skipAssets went missing on two of the three export tools: an option a tool's schema does not
+// declare never reaches its handler (dropped silently then, refused by name now: registerTool). Each tool declares exactly the options its read scope takes (the rows' `scopes`),
 // so what reaches the handler is what the read plan forwards.
 function readOptsShapeFor<K extends ReadScopeKind>(kind: K): Record<ReadOptNameFor<K>, z.ZodOptional<z.ZodBoolean>> {
   return Object.fromEntries(readOptsFor(kind).map((o) => [o.name, z.boolean().optional().describe(o.describe)])) as Record<ReadOptNameFor<K>, z.ZodOptional<z.ZodBoolean>>;
 }
 
-// The read plan, or a refusal: unreachable while each tool declares only its scope's options (the SDK strips
-// the rest first), and an error naming them if a schema ever declares more than its scope takes.
+// The read plan, or a refusal: unreachable while each tool declares only its scope's options (the rest is
+// refused first), and an error naming them if a schema ever declares more than its scope takes.
 function planned<P extends ReadPlan>(p: P | ReadRefusal): P {
   if ("refused" in p) throw new Error(`${p.refused.join(", ")} ${p.refused.length > 1 ? "are read options" : "is a read option"} that a ${p.scope} export does not read`);
   return p;
@@ -367,14 +364,32 @@ const server = new McpServer({ name: "designtwin", version: pkg.version });
 // docs test read): a registration whose readOnlyHint disagrees with the list's plane stops the server at start-up, and
 // so does a tool in the list that was never registered (checked once all are, below).
 const registered = new Set<McpToolName>();
-function registerTool<I extends undefined | ZodRawShapeCompat | AnySchema = undefined>(
+// The arguments are STRICT: one the tool does not declare is refused by name, before the handler runs. Zod's default
+// strips it instead, and `figma_write {ops, dry_run: true}` was then a real write. A tool that takes none is given an
+// empty object to be strict about (the SDK checks nothing otherwise).
+function registerTool<S extends ZodRawShape>(
   name: McpToolName,
-  config: { description: string; inputSchema?: I; annotations: ToolAnnotations },
-  cb: ToolCallback<I>,
+  config: { description: string; inputSchema?: S; annotations: ToolAnnotations },
+  cb: ToolCallback<ReturnType<typeof z.strictObject<S>>>,
 ): void {
   if ((config.annotations.readOnlyHint === true) !== (planeOf(name) === "read")) throw new Error(`${name}: its readOnlyHint disagrees with its plane in MCP_TOOLS (${planeOf(name) ?? "?"})`);
   registered.add(name);
-  server.registerTool(name, config, cb);
+  const shape = (config.inputSchema ?? {}) as S;
+  const inputSchema = z.strictObject(shape, { error: (issue) => (issue.code === "unrecognized_keys" ? unknownArgs(name, issue.keys, Object.keys(shape)) : undefined) });
+  server.registerTool<ZodRawShape, typeof inputSchema>(name, { description: config.description, annotations: config.annotations, inputSchema }, cb);
+}
+/** Why a call with arguments the tool does not take is refused: each by name, with the one it was likely meant to be. */
+function unknownArgs(tool: McpToolName, keys: readonly string[], known: readonly string[]): string {
+  const said = keys.map((k) => {
+    const near = nearestArg(k, known);
+    return `\`${k}\`${near === null ? "" : ` (did you mean \`${near}\`?)`}`;
+  });
+  return `${tool} does not take ${said.join(", ")}; its arguments are ${known.length ? known.join(", ") : "none"}. Nothing was run${planeOf(tool) === "write" ? " and nothing in the file was changed" : ""}.`;
+}
+/** An argument name without its case, dashes and underscores: `dry_run`, `dry-run` and `DryRun` are all `dryRun`. */
+const plainArg = (k: string): string => k.replace(/[-_\s]/g, "").toLowerCase();
+function nearestArg(key: string, known: readonly string[]): string | null {
+  return known.find((k) => plainArg(k) === plainArg(key)) ?? nearestNames(key, known)[0] ?? null;
 }
 
 registerTool(
@@ -1026,6 +1041,12 @@ const writeOpsSchema = z.array(writeOpShape)
   // 50 ops is several screens' worth of frames/text, and a larger job is simply several calls.
   .max(MAX_WRITE_OPS, `at most ${MAX_WRITE_OPS} ops per call — split a larger job into several calls (writes cannot be undone from here)`)
   .describe(`Ordered list of write operations (each must have an \`op\` field). At most ${MAX_WRITE_OPS} per call.`);
+// …and the same list as a JSON string, which some clients send for an array (tolerantStringArray). A string that is not
+// a JSON array is refused as it is: there is no bare form of a batch.
+const tolerantWriteOps = z.preprocess((v: unknown): unknown => {
+  if (typeof v !== "string") return v;
+  try { const p: unknown = JSON.parse(v); return Array.isArray(p) ? p : v; } catch { return v; }
+}, writeOpsSchema);
 
 registerTool(
   "figma_write",
@@ -1052,7 +1073,7 @@ registerTool(
     inputSchema: {
       ...clientShape,
       // Constrain `op` to the ops the plugin actually implements (writeOpsSchema). Optional only for a ticket poll.
-      ops: writeOpsSchema.optional(),
+      ops: tolerantWriteOps.optional(),
       // A write waiting for the designer's review, asked about again (or withdrawn): figma-plugin/src/review.ts.
       ticket: z.string().optional(),
       cancel: z.boolean().optional(),
@@ -1086,6 +1107,9 @@ registerTool(
       return writeAnswer(sent, seeds);
     }
     if (a.cancel) return errorResult("`cancel` withdraws a write waiting for review: send it with that write's `ticket`.");
+    // An op keeps fields its row does not read, so a dry run asked for inside one would be dropped like a mistyped argument.
+    const inOp = (a.ops ?? []).flatMap((o, i) => Object.keys(o).filter((k) => plainArg(k) === "dryrun").map((k) => `ops[${i}].${k}`))[0];
+    if (inOp !== undefined) return errorResult(`\`${inOp}\`: a dry run is asked for beside \`ops\`, for the whole batch: figma_write {ops, dryRun: true}. Nothing was changed.`);
     if (!a.ops) return errorResult("`ops` is missing: send the batch to apply (or `ticket`, to ask again about a write waiting for the designer's review).");
     // A spec given by path is read into the op first, so it meets every check below exactly as the same spec inline.
     const loaded = loadSpecFiles(a.ops, (p, what) => assertInsideCwd(p, what));
