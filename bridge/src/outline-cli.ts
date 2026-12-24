@@ -6,7 +6,7 @@ import { errMsg } from "./errmsg.ts";
 import { CliExit, exitCli } from "./stdio.ts";
 import { OUTLINE_HELP } from "./cli-commands.ts";
 import { screenOutline } from "./outline.ts";
-import type { ScreenExport } from "./doc-types.ts";
+import type { LayerFile, ScreenExport } from "./doc-types.ts";
 
 function args_(args: string[]): { file: string; budget: number } {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { budget: { type: "string" }, help: { type: "boolean", short: "h" } } });
@@ -26,6 +26,19 @@ function fail(message: string): never {
   return exitCli(1);
 }
 
+/** The screen in a file a pull wrote: a --node pull's document (`nodes[]`), or a --page / --all-pages walk's layer file,
+ *  which holds the same node tree as `tree` beside the layer's name and id (pages-layout.ts layerFiles). */
+function screenOf(raw: ScreenExport | LayerFile): ScreenExport {
+  if (typeof raw === "object" && raw !== null) {
+    if ("nodes" in raw && Array.isArray(raw.nodes)) return raw;
+    if ("tree" in raw && typeof raw.tree === "object" && raw.tree !== null) {
+      const { name, id, tree, reference, ...rest } = raw;
+      return { ...rest, screen: name, nodeId: id, nodes: [reference && !tree.reference ? { ...tree, reference } : tree] };
+    }
+  }
+  throw new Error("no nodes[] or tree: not a screen or layer a pull wrote (pages/<Page>/<Screen>__<id>.json)");
+}
+
 export function main(args: string[]): void {
   let parsed: { file: string; budget: number };
   try {
@@ -37,8 +50,7 @@ export function main(args: string[]): void {
   const { file, budget } = parsed;
   let doc: ScreenExport;
   try {
-    doc = JSON.parse(fs.readFileSync(file, "utf8")) as ScreenExport;
-    if (!Array.isArray(doc.nodes)) throw new Error("no nodes[]: not a screen export (pages/<Page>/<Screen>__<id>.json)");
+    doc = screenOf(JSON.parse(fs.readFileSync(file, "utf8")) as ScreenExport | LayerFile);
   } catch (e) {
     fail(`cannot read ${file}: ${errMsg(e)}`);
   }

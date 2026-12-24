@@ -1925,7 +1925,7 @@ function readExportIndex(exportRoot) {
   if (!pageIndexFlows) {
     const walked = /* @__PURE__ */ new Set();
     const settings = Array.isArray(rootDoc?.pageSettings) ? rootDoc.pageSettings : [];
-    for (const s of settings) if (isRecord(s)) walked.add(pageKey(s.pageId, s.page));
+    for (const s of settings) if (isRecord(s) && (s.exportedAt === void 0 || s.exportedAt === rootDoc?.exportedAt)) walked.add(pageKey(s.pageId, s.page));
     const names = /* @__PURE__ */ new Set();
     if (typeof rootDoc?.page === "string" && rootDoc.page) names.add(rootDoc.page);
     const pages = Array.isArray(rootDoc?.pages) ? rootDoc.pages : [];
@@ -2120,6 +2120,56 @@ function modeFor(modes, name, key) {
   return own !== void 0 ? own : modes[name];
 }
 
+// design-to-code/token-naming.ts
+var KEY_TAG_LEN = 8;
+var SUFFIX_SEP = { css: "-", native: "_" };
+var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
+var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
+var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
+  ...Object.values(TW_NAMESPACE),
+  "colors",
+  "space",
+  "rounded",
+  "font-size",
+  "font-weight",
+  "leading",
+  "tracking",
+  "shadow",
+  "bg",
+  "border",
+  "fill",
+  "stroke",
+  "ring",
+  "outline",
+  "gap",
+  "gap-x",
+  "gap-y",
+  "p",
+  "px",
+  "py",
+  "pt",
+  "pr",
+  "pb",
+  "pl",
+  "m",
+  "mx",
+  "my",
+  "mt",
+  "mr",
+  "mb",
+  "ml",
+  "w",
+  "h",
+  "size",
+  "inset",
+  "top",
+  "left",
+  "right",
+  "bottom"
+])].sort((a, b) => b.length - a.length);
+var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
+var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
+
 // design-to-code/variable-resolve.ts
 function extensionOverrides(v) {
   const out = [];
@@ -2133,7 +2183,7 @@ function extensionOverrides(v) {
 }
 function extensionValue(v, req) {
   for (const e of v.extensions || []) {
-    const want = modeFor(req.byCollection, e.collection, e.collectionKey);
+    const want = req.brand ? req.brand(e) ? req.mode : void 0 : modeFor(req.byCollection, e.collection, e.collectionKey);
     if (want === void 0) continue;
     const values = e.values || {};
     const lower = want.toLowerCase();

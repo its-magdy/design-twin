@@ -31,6 +31,12 @@ function versionOlder(a: Version, b: Version): boolean {
   if (aPatch !== bPatch) return aPatch < bPatch;
   return false;
 }
+/** Whether `version` is newer than this package's. An unreadable one is not. */
+export function newerThanBridge(version: unknown): boolean {
+  const v = parseVersion(version), b = parseVersion(BRIDGE_VERSION);
+  return !!v && !!b && versionOlder(b, v);
+}
+
 // `null` means "nothing to warn about" — the plugin reported a version, and it isn't older than this
 // CLI/MCP. Everything else IS worth a warn, including a MISSING version: a real daemon + a real Figma plugin
 // both running code from before version reporting would say nothing if the logic only compared two

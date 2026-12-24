@@ -20,7 +20,7 @@
 //     words what it says (a suite passes a fake observer). server-core is loaded only by the observer's own
 //     probe bridge; the one server-core helper doctor needs, daemonRowStalenessNote, lives in staleness.ts.
 //
-//   dtwin doctor            # human report; exit 1 only if a check is ✗
+//   dtwin doctor            # human report; exit 1 if a check is ✗, or could not run
 //   dtwin doctor --wait 30  # wait longer for the plugin to connect (default 10s)
 //   dtwin doctor --json     # { ok, checks: [{ id, title, status, detail, next, skipped }] }
 
@@ -35,7 +35,7 @@ import type { ExportSource, ExportVerdict } from "./export-verdict.ts";
 import { errMsg } from "./errmsg.ts";
 import { ifDefined } from "./json-util.ts";
 import * as LAYOUT from "./project-layout.ts";
-import { isOurMcpEntry, mcpEntryProblems, PROFILES, readMcpJson } from "./init.ts";
+import { isOurMcpEntry, mcpEntryProblems, mcpEntryUnset, PROFILES, readMcpJson, unsetNote } from "./init.ts";
 import { daemonRowStalenessNote } from "./staleness.ts";
 import { describeState, pluginState } from "./plugin-install.ts";
 import type { PluginState } from "./plugin-install.ts";
@@ -357,11 +357,15 @@ function checkProfile(cwd: string): Check {
 
 // Everything about the project in `cwd`. Several checks, none of them ✗: doctor is also run outside a
 // project (to debug the connection), where all of this is legitimately absent.
-function checkProject(cwd: string, now: number = Date.now()): Check[] {
+function checkProject(cwd: string, now: number = Date.now(), env: NodeJS.ProcessEnv = process.env): Check[] {
   const out: Check[] = [];
+  // FIGMA_EXPORT_DIR moves the export for pulls and readers alike (export-reader.ts exportRoot), design/ or not.
+  const movedTo = env.FIGMA_EXPORT_DIR || null;
+  const moved = movedTo === null ? [] : [ok("layout", "Layout", `exports are written to and read from ${path.resolve(cwd, movedTo)} (FIGMA_EXPORT_DIR)`), ...exportChecks(readExportVerdict(path.resolve(cwd, movedTo), now), movedTo)];
   const designDir = path.join(cwd, LAYOUT.DESIGN_DIR);
   if (!fs.existsSync(designDir)) {
     out.push(warn("project", "Project", `no design/ in ${cwd}`, "run `dtwin init` in the root of the project you are building (skip this if you are only testing the connection)"));
+    out.push(...moved);
   } else {
     const hasTarget = fs.existsSync(path.join(cwd, LAYOUT.TARGET_FILE));
     out.push(hasTarget ? ok("project", "Project", "design/ and design/target.json present") : warn("project", "Project", "design/ present, but no design/target.json", "run `dtwin init` (it detects the stack), or build-screen will ask on first run"));
@@ -370,7 +374,8 @@ function checkProject(cwd: string, now: number = Date.now()): Check[] {
     // Which layout this project uses, said out loud. A project created before the export/ split keeps
     // working, but "where do my files land" must never be a thing the user has to infer.
     const ex = LAYOUT.findExportDir(cwd);
-    if (ex.layout === "legacy-flat") {
+    if (movedTo !== null) out.push(...moved);
+    else if (ex.layout === "legacy-flat") {
       out.push(warn("layout", "Layout", "this project uses the older flat layout — exports live directly in design/, beside your hand-owned target.json / plan / audit",
         "it keeps working as is. To adopt the current split, move the export into design/export/ (pages/, design-system/, assets/, variables.json, libraries/) so `rm -rf design/export` can never take your decisions with it"));
     } else if (ex.layout === "export-subdir" && ex.parallelLegacy) {
@@ -382,7 +387,7 @@ function checkProject(cwd: string, now: number = Date.now()): Check[] {
         "the two trees can disagree (e.g. two different variables.json). Move anything real out of the stray design/pages, design/assets, design/variables.json, design/design-system into design/export/, then remove them — never `dtwin pull design ...` (that outDir already contains export/); use `dtwin pull --node <id>` etc."));
     }
 
-    out.push(...exportChecks(readExportVerdict(ex.dir, now), ex.rel));
+    if (movedTo === null) out.push(...exportChecks(readExportVerdict(ex.dir, now), ex.rel));
 
     const map = LAYOUT.findMapFile(cwd);
     out.push(
@@ -406,12 +411,14 @@ function checkProject(cwd: string, now: number = Date.now()): Check[] {
     }
     if (servers) {
       const found = servers;
-      const mine = Object.keys(found).find((k) => isOurMcpEntry(found[k]));
+      const mine = Object.keys(found).find((k) => isOurMcpEntry(found[k], env));
       // Registered, but it cannot start (init.ts mcpEntryProblems): Claude Code would show the server failed and offer no
       // tools, with nothing here to say why. A ✗, not a note — and init --mcp is the repair (it rewrites that entry).
-      const broken = mine === undefined ? [] : mcpEntryProblems(found[mine], { cwd });
+      const broken = mine === undefined ? [] : mcpEntryProblems(found[mine], { cwd, env });
+      const unset = mine === undefined ? [] : mcpEntryUnset(found[mine], env);
       if (!mine) out.push(ok("mcp", "MCP registration", "not registered in .mcp.json (optional — `dtwin init --mcp` adds it)"));
       else if (broken.length) out.push(fail("mcp", "MCP registration", `registered as "${mine}" in .mcp.json, but Claude Code cannot reliably start it as written: ${broken.join("; ")}`, "run `dtwin init --mcp` from the install you use — it rewrites that entry to this bun and its figma-mcp.ts — then restart Claude Code"));
+      else if (unset.length) out.push(warn("mcp", "MCP registration", `registered as "${mine}" in .mcp.json, but its paths were not checked: ${unsetNote(unset)}`, "set it where you start Claude Code (or give the entry a default: ${NAME:-value})"));
       else if (mine === "designtwin") out.push(ok("mcp", "MCP registration", 'registered as "designtwin" in .mcp.json'));
       else out.push(warn("mcp", "MCP registration", `registered under the legacy key "${mine}" — it still works, but new setups use "designtwin" ("figma" collides with Figma's own MCP server)`, `rename the "${mine}" key in .mcp.json to "designtwin", then restart Claude Code`));
     }
@@ -496,7 +503,8 @@ async function run({ cwd = process.cwd(), waitSec = 10, onCheck, onWait, setting
     } else if ("heldBy" in seen) {
       pluginCheck = checkPlugin({ skipped: `port ${s.port} is held by something else, and probing it would disturb it`, ...(seen.heldBy === "websocket" ? { next: "if that is the MCP server, ask Claude Code to call figma_status — it reports the plugin connection" } : {}) });
     } else if (s.token.ok && s.token.resolved.source === "ephemeral") {
-      pluginCheck = checkPlugin({ skipped: "there is no token yet, and doctor never creates one", next: "run `dtwin init`, paste the token into the plugin, then run doctor again" });
+      // ✗, not a note: with no token here and no daemon holding one, nothing can connect until init has run.
+      pluginCheck = { ...checkPlugin({ skipped: "there is no token yet, and doctor never creates one", next: "run `dtwin init`, paste the token into the plugin, then run doctor again" }), status: "fail" };
     } else {
       if (onWait) onWait(waitSec);
       pluginCheck = checkPlugin(await look.watch(waitSec * 1000), waitSec);
@@ -506,7 +514,7 @@ async function run({ cwd = process.cwd(), waitSec = 10, onCheck, onWait, setting
   if (tok.shadowed) add(checkToken(tok, pluginCheck, viaDaemon));
   add(checkPluginFiles(pluginState()));
 
-  add(...checkProject(cwd));
+  add(...checkProject(cwd, Date.now(), env));
   return { ok: reportOk(checks), checks };
 }
 
@@ -524,6 +532,8 @@ const MARK: Record<Check["status"], string> = { ok: "✓", warn: "!", fail: "✗
 const formatCheck = (c: Check) => `${MARK[c.status]} ${c.title}: ${c.detail}` + (c.next ? `\n    → ${c.next}` : "");
 function verdict(report: Report): string {
   const n = (s: Check["status"]) => report.checks.filter((c) => c.status === s).length;
+  const notRun = report.checks.filter((c) => c.skipped).map((c) => c.title);
+  if (!n("fail") && notRun.length) return `Not a pass (exit 1): ${notRun.join(", ")} could not be checked, see above; ${n("warn")} note(s).`;
   return n("fail") ? `${n("fail")} problem(s) to fix${n("warn") ? `, ${n("warn")} note(s)` : ""}.` : n("warn") ? `No blocking problems; ${n("warn")} note(s) above.` : "All good.";
 }
 
@@ -536,7 +546,7 @@ async function main(argv: string[]): Promise<void> {
     if (a === undefined) continue; // cannot happen: i < argv.length
     if (a === "--json") json = true;
     else if (a === "--help" || a === "-h") {
-      console.log("dtwin doctor [--wait <seconds>] [--json]\n\n  Checks the whole setup and says what to do next: Bun version, bridge token, daemon, port,\n  whether the Figma plugin can connect (and whether it has the right token), and the project in\n  the current directory. Changes nothing: no token is created, no file is written.\n  --wait N   seconds to wait for the plugin to connect (default 10; it retries every second); once it has,\n             up to ~6.5 s more so every open file is seen and named\n  --json     machine output: { ok, checks: [{ id, title, status, detail, next, skipped }] }\n\n  Exit code 1 only when a check is ✗ (a note, !, is not a failure).");
+      console.log("dtwin doctor [--wait <seconds>] [--json]\n\n  Checks the whole setup and says what to do next: Bun version, bridge token, daemon, port,\n  whether the Figma plugin can connect (and whether it has the right token), and the project in\n  the current directory. Changes nothing: no token is created, no file is written.\n  --wait N   seconds to wait for the plugin to connect (default 10; it retries every second); once it has,\n             up to ~6.5 s more so every open file is seen and named\n  --json     machine output: { ok, checks: [{ id, title, status, detail, next, skipped }] }\n\n  Exit code 1 when a check is ✗, or when the plugin check could not run (the port is held by another program);\n  the last line says which. Any other note (!) is not a failure.");
       exitCli(0);
     } else if (a === "--wait" || a.startsWith("--wait=")) {
       const v = a === "--wait" ? argv[++i] : a.slice("--wait=".length);

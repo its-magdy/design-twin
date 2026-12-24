@@ -93,7 +93,7 @@ The profile has the stack's syntax; these are the facts behind it, and the commo
 Work the steps in order and track them; each ends on what it names.
 
 0. **Resolve the target.** `design/target.json` `profile` if set; else detect: `package.json` deps (`react-native` →
-   react-native; `tailwindcss` → web-tailwind; `*.module.css` → web-css-modules), `*.xcodeproj`/`Package.swift` →
+   react-native; `tailwindcss` → web-tailwind; `*.module.css` → web-css-modules; both web profiles write React, so ask for Vue, Angular, …), `*.xcodeproj`/`Package.swift` →
    swiftui, Compose in `build.gradle(.kts)` → android-compose, `pubspec.yaml` with flutter → flutter. Confirm the guess
    and **write it into `design/target.json`** (`profile: null` means nobody decided yet) so the next audit and build
    agree. Load the bundled profile, then `design/profile.md` if the project has one — the project's own rules, which win

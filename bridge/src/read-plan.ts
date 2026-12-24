@@ -28,6 +28,11 @@ import type { Commands, ExportCmd } from "./commands.ts";
 export type { ReadScopeKind } from "./read-opts.ts";
 
 /** One read: a scope and what it needs to name its target. */
+/** The largest screenshot scale: the most Figma's own image endpoint takes (0.01 to 4,
+ *  developers.figma.com/docs/rest-api/file-endpoints). Past it a frame is a PNG of hundreds of megapixels, which can
+ *  take the Figma window down with it. */
+export const MAX_SCREENSHOT_SCALE = 4;
+
 export type ReadScope =
   | { kind: "node"; nodeId: string }
   | { kind: "selection" }

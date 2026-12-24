@@ -50,7 +50,8 @@ import type { Cmd, Commands, ListChildrenReply, ListLibrariesReply, ListPagesRep
 // (its own header). --children's raw token is not handed straight to the plugin, whose only
 // normalisation is replace(/-/g, ":") — a pasted design URL would work through the MCP twin
 // (figma_list_children calls parseNodeId) and fail here. Same input, same answer, one parser.
-import { toNodeId } from "./node-id.ts";
+import { linkFile, parseNodeId, toNodeId } from "./node-id.ts";
+import { routeForLink } from "./link-route.ts";
 import { changesView } from "./change-feed.ts";
 // write-out.ts is the ONE writer, shared with the MCP export tools' writeToDisk path — so a file
 // pulled through the CLI and the same file pulled through MCP land in the same layout, by
@@ -63,7 +64,7 @@ import type { ReadRun } from "./read-run.ts";
 import { READ_OPTS } from "./read-opts.ts";
 import type { ReadOptName } from "./read-opts.ts";
 // What a pull SENDS — command, arguments, budget, label — is the read plan's, shared with the MCP export tools.
-import { planRead } from "./read-plan.ts";
+import { MAX_SCREENSHOT_SCALE, planRead } from "./read-plan.ts";
 import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScope } from "./read-plan.ts";
 // daemon.ts holds the bridge open across invocations. Every ordinary command below goes through the bridge
 // holder (bridge-holder.ts), which asks it for a connection FIRST and falls back to opening its own bridge — so the
@@ -111,6 +112,7 @@ ${COMMAND_SUMMARY}
   while doing so.
   A command is only recognised as the FIRST argument: \`dtwin design\` still pulls into ./design.
   For an outDir spelled like a command, write \`dtwin pull list\` or \`dtwin ./list\`.
+  With no outDir a pull lands in FIGMA_EXPORT_DIR, else design/export.
 
 Full reference:
   dtwin init [--mcp]          # set up the project you are BUILDING: design/, target.json, the bridge
@@ -334,7 +336,7 @@ function readArgs(args: string[]) {
   // --scale <n>: override collectReference's default (auto, capped at 2048px on the longest side). Only
   // meaningful paired with --screenshot — refused standalone, the same silent-loss class as a read
   // option combined with --list.
-  const BAD_SCALE = "--scale expects a positive number";
+  const BAD_SCALE = `--scale expects a positive number, at most ${MAX_SCREENSHOT_SCALE}`;
   // A missing VALUE is distinct from a missing FLAG, and takeValues makes that structural: `--timeout`
   // with nothing after it (or another flag after it) throws here rather than leaving `undefined` for the
   // validator's own `!== undefined` guard to EXEMPT — which is how the flag once got silently ignored
@@ -365,10 +367,17 @@ function readArgs(args: string[]) {
   // output directory is named after, and a silent default is a directory the user did not choose.
   const values = new Map<CommandId, string[]>();
   const modifier = new Map<ValueModifier, string>();
+  // The value as typed, for the one command that takes a node: a pasted link also says which FILE the id is in.
+  let link: string | null = null;
   for (const f of VALUE_READ_ORDER) {
     const row = COMMAND_ROWS.find((r) => r.flag === f);
     if (row?.value) {
-      const taken = takeValues(args, f, row.value.missing, consumedIdx).map((x) => (row.value?.nodeId ? toNodeId(x) : x));
+      const typed = takeValues(args, f, row.value.missing, consumedIdx);
+      // The same id in two files is two layers, which oneValue (it compares the ids) cannot see.
+      const files = row.value.nodeId ? [...new Set(typed.flatMap((x) => linkFile(x)?.key ?? []))] : [];
+      if (files.length > 1) throw new UsageError(`${f} takes one value, got links to ${files.length} files (${files.join(", ")}) — run the command once for each.`);
+      if (row.value.nodeId) link = typed.find((x) => linkFile(x) !== null) ?? link;
+      const taken = typed.map((x) => (row.value?.nodeId ? toNodeId(x) : x));
       const one = row.value.many ? undefined : oneValue(f, taken);
       const v = one === undefined ? taken : [one];
       if (v.length) values.set(row.id, v);
@@ -382,7 +391,7 @@ function readArgs(args: string[]) {
         continue;
       }
       if (f !== "--scale") continue;
-      if (!(Number(v) > 0)) throw new UsageError(`${BAD_SCALE}, got '${v}'`);
+      if (!(Number(v) > 0 && Number(v) <= MAX_SCREENSHOT_SCALE)) throw new UsageError(`${BAD_SCALE}, got '${v}'`);
       // Refused here while reading, not in validateArgs: this error comes before the outDir warning.
       if (!values.has("screenshot")) throw new UsageError("--scale only applies to --screenshot — pass both, or drop --scale.");
     }
@@ -482,8 +491,11 @@ function readArgs(args: string[]) {
   // Default: design/export — dtwin writes only there, so `rm -rf design/export && re-pull` cannot take
   // the component map, the plan or the audit with it. A project created under the older flat layout
   // keeps working: its export is still found (bridge/src/project-layout.ts findExportDir).
-  const userOutDir = args.find((a, i) => !a.startsWith("--") && !consumedIdx.has(i));
-  const outDir = userOutDir ||
+  // An empty one (`dtwin "$OUT"`, unset) names nothing. What else is not a folder is argConflict's to refuse.
+  const positionals = args.filter((a, i) => a !== "" && !a.startsWith("--") && !consumedIdx.has(i));
+  const userOutDir = positionals[0];
+  // FIGMA_EXPORT_DIR moves that default, as it does for the MCP tools and every reader (export-reader.ts exportRoot).
+  const outDir = userOutDir || process.env.FIGMA_EXPORT_DIR ||
     (LAYOUT.findExportDir(process.cwd()).layout === "legacy-flat" ? LAYOUT.DESIGN_DIR : LAYOUT.EXPORT_DIR);
 
   const json = args.includes("--json");
@@ -496,7 +508,7 @@ function readArgs(args: string[]) {
     nodeId: valueOf("node"), childrenId: valueOf("children"), screenshotId: valueOf("screenshot"), asLibrary: valueOf("asLibrary"), pageSel: values.get("page") ?? [],
     allPages: given.some((r) => r.id === "allPages"),
     listDepth,
-    scale, since, client, tokenFile, json, timeoutOverrideMs, listTimeoutMs, connectWaitMs, outDir, userOutDir,
+    scale, since, client, tokenFile, json, timeoutOverrideMs, listTimeoutMs, connectWaitMs, outDir, userOutDir, positionals, link,
   };
 }
 
@@ -552,7 +564,7 @@ function refusedReadOpts(row: CommandRow, p: ParsedArgs): string[] {
 // another family's (or beside read options), the read options a command's read does not take, and the two
 // modifiers only some commands take. Each refusal exists because the alternative is SILENT loss — one of
 // the two things typed would run, and the other would vanish without a word.
-function argConflict(p: ParsedArgs): string | null {
+function argConflict(p: ParsedArgs, exists: (p: string) => boolean = fs.existsSync): string | null {
   const flag = (r: CommandRow): string => r.flag ?? "";
   const typed = (f: Family | "readOpts"): string[] => (f === "readOpts" ? p.readOptFlagsGiven : p.given.filter((r) => r.family === f).map(flag));
   for (const g of GUARDS) {
@@ -578,6 +590,27 @@ function argConflict(p: ParsedArgs): string | null {
       if (refused.length) return g.say(cmd, refused);
     }
   }
+  return strayWord(p, exists);
+}
+
+// The words that are neither a flag nor its value. One of them can be the output folder; every other kind of word used to
+// become it, or to vanish, and a full pull ran: a pasted link, a node id, a second word, a word after a command that
+// writes nothing. `./name` (or a folder that exists) says an id-shaped name IS the folder.
+function strayWord(p: ParsedArgs, exists: (p: string) => boolean): string | null {
+  const typed = p.command.flag === null ? "" : `\`${p.command.flag}\` `;
+  const takesNode = p.command.value?.nodeId === true;
+  const node = p.positionals.find((w) => !path.isAbsolute(w) && !/^\.{1,2}[\\/]/.test(w) && (/^https?:\/\//i.test(w) || /(^|\.)figma\.com\//i.test(w) || /(^|[?&])node-id=/.test(w) || (!/[\\/]/.test(w) && parseNodeId(w) !== undefined && !/^\d+$/.test(w))) && !exists(w));
+  if (node !== undefined) {
+    const id = parseNodeId(node);
+    if (id === undefined) return `'${node}' is a link, not an output folder, and it names no layer. In Figma, right-click the frame, Copy link to selection, then: dtwin pull --node '<link>' (or \`dtwin pull\` for the page that is open).`;
+    if (takesNode) return `${typed}takes one node, and '${node}' is a second one, not an output folder — run the command once for each.`;
+    const shape = /[/=]/.test(node) ? "a Figma link" : "a node id";
+    return `'${node}' is ${shape}, not an output folder. To pull that layer: dtwin pull --node '${node}'   (its picture alone: dtwin screenshot '${node}')${shape === "a node id" ? `. For a folder of that name: ./${node}` : ""}`;
+  }
+  const [first] = p.positionals;
+  if (first === undefined) return null;
+  if (!FAMILIES[p.command.family].writes) return `${typed}writes no files, so it takes no output folder — '${p.positionals.join(" ")}' would be ignored. Drop it.`;
+  if (p.positionals.length > 1) return `one output folder per command, got ${p.positionals.length} (${p.positionals.map((w) => `'${w}'`).join(", ")}) — quote a name that has spaces in it, or drop the extra words.`;
   return null;
 }
 
@@ -586,7 +619,7 @@ function argConflict(p: ParsedArgs): string | null {
 // warnings). Nothing is printed here; `exists` is the filesystem probe for the outDir trap.
 function validateArgs(p: ParsedArgs, exists: (p: string) => boolean = fs.existsSync): { warnings: string[]; error: string | null } {
   const trap = outDirWarning(p.userOutDir, exists);
-  return { warnings: trap ? [trap] : [], error: argConflict(p) };
+  return { warnings: trap ? [trap] : [], error: argConflict(p, exists) };
 }
 
 // readArgs + the combination guards, throwing the refusal as a UsageError: the one-call form the test
@@ -916,7 +949,7 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
     console.error("[dtwin] " + sentence(runPlugin));
     console.error("[dtwin] tip: --serve keeps this connection open so later pulls skip the reconnect.");
   }
-  const route = createRoute(async () => up, { connectWaitMs, oneShot: true });
+  const route = routeForLink(createRoute(async () => up, { connectWaitMs, oneShot: true }), parsed.link);
   // Our own bridge spends the connect window here, once, before anything is sent — timed for the done line.
   // --list-clients IS meaningful with nothing ever connecting ("which files can I talk to?" → "none, open
   // one"), but with no daemon running it is talking to a bridge it JUST opened, and every plugin window

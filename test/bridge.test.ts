@@ -3616,7 +3616,7 @@ void (async () => {
   ok("[verbs] doctor / init / mcp are left for figma-pull.js to route", tr("doctor", "--json") === "doctor --json" && VERBS.includes("doctor"));
   ok("[verbs] seed is a verb, left for figma-pull.ts to route untranslated",
     VERBS.includes("seed") && tr("seed") === "seed" && tr("seed", "src", "design", "--dry-run") === "seed src design --dry-run");
-  // `seed` is a SHORT verb, so (like `list`/`stop`) only a dropped or extra last letter is a near-miss:
+  // `seed` is a SHORT verb, so (like `list`/`stop`) only one slip of the fingers is a near-miss (verbs.ts shortTypo):
   // `seeds`/`see` get the suggestion, while `feed`/`need`/`sed` stay ordinary outDirs.
   ok("[verbs] a near-miss of `seed` gets a did-you-mean, other one-edit words do not",
     /did you mean `dtwin seed`\?/.test(verbErr("seeds")?.message ?? "") && /did you mean `dtwin seed`\?/.test(verbErr("see")?.message ?? "")
@@ -3964,8 +3964,8 @@ void (async () => {
   ok("[doctor-cli] --json prints one parseable report and nothing else on stdout", docReport.checks.length >= 6);
   ok("[doctor-cli] exit code is 1 only when a check failed", docJson.status === (docReport.ok ? 0 : 1));
   ok("[doctor-cli] with no token, the plugin probe is SKIPPED rather than minting one",
-    byId(docReport.checks, "plugin").status === "warn" && byId(docReport.checks, "token").status === "warn");
-  ok("[doctor-cli] ok is false while the plugin check is a 'not checked' warn, not just on an outright fail",
+    byId(docReport.checks, "plugin").status === "fail" && byId(docReport.checks, "token").status === "warn");
+  ok("[doctor-cli] ok is false while the plugin check could not run, and it says so",
     docReport.ok === false && byId(docReport.checks, "plugin").skipped === true && /not checked/.test(byId(docReport.checks, "plugin").detail));
   ok("[doctor-cli] and it left no token file behind — doctor has no side effects", !fs.existsSync(path.join(docDir, "bridge-token")));
   const docHuman = runDoctor([]);
