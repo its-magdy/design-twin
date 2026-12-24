@@ -229,7 +229,8 @@ async function settle(page: Page, url: string, ready: string | null, timeout: nu
   const s = await within(page.evaluate(scrollThrough, { capMs }).catch(() => null), deadline, `scrolling through the page (${timeout} ms)`);
   if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and could only be scrolled through to ${s.reached} px (at most ${Math.round(capMs / 1000)} s): content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
   if (s && s.grew > 1) notes.push(`the page grew by ${Math.round(s.grew)} px when it was scrolled: content it only shows when scrolled to may be missing from what was added`);
-  const end = Math.min(deadline, Date.now() + IMAGE_WAIT_MS);
+  // (an image that never ends takes at most half of what is left: the quiet DOM and the fonts still get their turn)
+  const end = Date.now() + Math.min(IMAGE_WAIT_MS, left() / 2);
   const eager = async (): Promise<number> => await within(page.evaluate(eagerImages), deadline, `making the page's images load (${timeout} ms)`);
   for (let loading = await eager(); loading > 0 && Date.now() < end; loading = await eager()) await sleep(100);
   // a quiet DOM: no mutation for QUIET_MS (at most QUIET_CAP_MS)
