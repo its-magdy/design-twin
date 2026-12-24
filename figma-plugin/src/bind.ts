@@ -45,11 +45,11 @@ export async function bindTreeOps(ops: readonly WriteOp[], creates: CreateResolu
   return out;
 }
 
-/** The dry run's half of binding (the `writeImpact` command): for each `bind: true` createTree, what the file would bind,
- *  instance and leave raw. Reads only. */
-export async function bindImpact(ops: readonly WriteOp[], creates: CreateResolution | null): Promise<WriteImpactStep[]> {
+/** The dry run's half of binding (the `writeImpact` command): for each `bind: true` createTree, as bindTreeOps bound it,
+ *  what the file would bind, instance and leave raw. */
+export function bindImpact(bound: ReadonlyMap<number, BoundSpec>): WriteImpactStep[] {
   const steps: WriteImpactStep[] = [];
-  for (const [index, b] of await bindTreeOps(ops, creates)) {
+  for (const [index, b] of bound) {
     const { summary } = checkTree(b.spec);
     steps.push({ index, op: "createTree", bind: bindCounts(b.outcome, summary.instances, summary.unbound) });
   }

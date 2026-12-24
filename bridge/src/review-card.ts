@@ -12,6 +12,7 @@
 // Ops that set the same fields to the same values become one line ("30 layers: …"); old values that differ between
 // the layers read "mixed".
 import type { WriteOp } from "./commands.ts";
+import { skippedLocked, type LockedLayers } from "./lock-spec.ts";
 import { formatHex, parseHexColor } from "./hex-color.ts";
 import { checkPatch, isPatchSet } from "./patch-spec.ts";
 import { checkRule, describeWhere } from "./rule-spec.ts";
@@ -37,6 +38,8 @@ export interface OpRead {
   follows?: number;
   /** what follows it could not all be read: `follows` is what was found, not all there may be */
   followsUnread?: boolean;
+  /** a main component: how many of those are locked (they follow it all the same) */
+  followsLocked?: number;
   /** a new tree: where it lands ("right of the existing frames", "at 40, 120"), and on which page when not the current */
   lands?: string;
   /** a keyed createTree re-send or a component re-send: what it updates in place, by name; a create table: the existing
@@ -53,6 +56,8 @@ export interface OpRead {
   /** patchWhere: how many layers the rule matches, and how many on each page (in the file's order) */
   matched?: number;
   pages?: Array<{ page: string; count: number }>;
+  /** patchWhere: the locked layers the rule fits, which it skips */
+  skipped?: LockedLayers;
   /** patchWhere: the fields whose old value differs between the matches (they read "mixed"; `old` has the shared ones) */
   mixed?: string[];
   /** setReactions: each node action's destination by the name the file has, in the op's order */
@@ -199,8 +204,9 @@ const named = (kind: string, r: OpRead | undefined): string => (r && r.name ? ki
 /** A follow count in words, for a source edit's tail. What could not be read is never "nothing uses it". */
 const followTail = (r: OpRead | undefined): string | undefined => {
   if (!r || (typeof r.follows !== "number" && !r.followsUnread)) return undefined;
-  if (r.followsUnread) return r.follows ? "at least " + plural(r.follows, "layer follows", "layers follow") + " (not all of what uses it could be read)" : "what uses it could not be read";
-  return r.follows ? plural(r.follows, "layer follows", "layers follow") : "nothing uses it yet";
+  const locked = r.followsLocked ? (r.follows === 1 ? ", and it is locked" : ", " + r.followsLocked + " of them locked") : "";
+  if (r.followsUnread) return r.follows ? "at least " + plural(r.follows, "layer follows", "layers follow") + locked + " (not all of what uses it could be read)" : "what uses it could not be read";
+  return r.follows ? plural(r.follows, "layer follows", "layers follow") + locked : "nothing uses it yet";
 };
 
 /** The start of a source edit's line on a layer in a main component: "Main component 'Card', layer 'Title'". */
@@ -261,7 +267,8 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         const pages = r && r.pages ? r.pages : [];
         const shown = pages.slice(0, 3).map((p) => "'" + p.page + "' (" + p.count + ")").join(", ");
         const more = pages.length > 3 ? " and " + plural(pages.length - 3, "more page") : "";
-        lines.push({ head: count + " matching " + describeWhere(rule.where), rows, ...(pages.length ? { tail: "on " + shown + more } : {}), ops: [i] });
+        const tail = [...(pages.length ? ["on " + shown + more] : []), ...(r && r.skipped ? [skippedLocked(r.skipped)] : [])].join("; ");
+        lines.push({ head: count + " matching " + describeWhere(rule.where), rows, ...(tail ? { tail } : {}), ops: [i] });
         return;
       }
       case "setFill":

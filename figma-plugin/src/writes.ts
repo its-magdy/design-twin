@@ -19,7 +19,8 @@ import { toast } from "./toast";
 import { applyMode, resolveModeOps, type ModeTarget } from "./variable-modes";
 import { applyFlow, applyReactions, destinationIds, resolvePrototypeOps, type ProtoTarget } from "./reactions";
 import { buildTree, resolveTreeOps, treeGone, type TreeTarget } from "./tree";
-import { destGone, makeDest, pageHolding } from "./places";
+import { destGone, intoLockedProblems, makeDest, pageHolding } from "./places";
+import { guardLocks, refuseIntoLocked, stillUnlocked } from "./locks";
 import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, touchedBy } from "./keyed";
 import { countPropertySteps, fileChanged, orphanWarnings, propertyCalls, propertyUndoSteps, removeDefs } from "./component-build";
 import { applyPatch, changesBefore, keepText, resolvePatchOps, restoring, type PatchTarget } from "./patch";
@@ -35,6 +36,7 @@ import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedRe
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
 import { imageTableError, type ImageTable } from "../../bridge/src/image-spec.ts";
+import { lockedLayers, lockedLine } from "../../bridge/src/lock-spec.ts";
 import { inDocument, nodeById, noNode, stillInDocument, takeBack } from "./node-lookup";
 import { applySwap, resolveSwapOps, swapRemovals, type SwapTarget } from "./swaps";
 
@@ -76,6 +78,7 @@ async function resolveParent(parentId?: string): Promise<ChildrenMixin & BaseNod
   for (let a: BaseNode | null = p; a; a = a.parent) {
     if (a.type === "INSTANCE") throw new Error("parent '" + p.name + "' is " + (a === p ? "an instance" : "inside the instance '" + a.name + "'") + ", which cannot take new children");
   }
+  refuseIntoLocked(p);
   // manifest documentAccess is "dynamic-page": appendChild on a PageNode requires the page to be
   // loaded first, or it throws. The read plane already does this (collect.ts / components.ts).
   if (p.type === "PAGE") {
@@ -176,6 +179,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       t.characters = op.text || "";
       if (op.fontSize) t.fontSize = op.fontSize;
       if (fill) t.fills = [fill];
+      refuseIntoLocked(parent); // locked during it: put back with the rest
       joined(parent, t); // made on the page it goes into, before its font was awaited
       stillAsShown(parent);
       parent.appendChild(t);
@@ -200,6 +204,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
         stillInDocument(nd, "node", "setFill: ");
         consent();
         stillAsShown(nd);
+        stillUnlocked(nd);
         nd.fills = [paint];
         asLeft(nd);
         kept.settle();
@@ -211,6 +216,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       const w = watch(target);
       addStyled(w, target, "fills", "fillStyleId", "fill");
       stillAsShown(target);
+      stillUnlocked(target);
       target.fills = [paint];
       asLeft(target);
       w.settle();
@@ -248,6 +254,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       still();
       consent();
       stillAsShown(nd);
+      stillUnlocked(nd);
       nd.characters = op.text || "";
       asLeft(nd);
       kept.settle();
@@ -261,6 +268,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       if (!mode) throw new Error(op.op + ": the op was not resolved before the batch ran");
       consent();
       stillAsShown(mode.node);
+      stillUnlocked(mode.node);
       const change = applyMode(mode);
       asLeft(mode.node);
       changes.push(change);
@@ -332,7 +340,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       // as missing (node-lookup.ts), never counted as applied.
       for (const t of rule.matches) { try { stillInDocument(t.node); } catch (e) { throw named(t, e); } }
       const first = rule.matches[0];
-      return { matched: rule.matches.length, pages: rule.match.pages.length, ...(first && first.unbound ? { unbound: first.unbound } : {}) };
+      return { matched: rule.matches.length, pages: rule.match.pages.length, ...(first && first.unbound ? { unbound: first.unbound } : {}), ...ifDefined("skippedLocked", rule.match.locked) };
     }
     case "move": {
       if (!move) throw new Error("move: the op was not resolved before the batch ran");
@@ -428,9 +436,10 @@ interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: La
 const landedOf = (out: RunOut): Landed => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
 /** What a card was made from: each patchWhere op's matches (op index → its token and the selection it looked in, rules.ts),
  *  which on approval must still match, and what the file held under everything the batch overwrites (review-compare.ts;
- *  null before there is a card): other by then, the card is made anew and nothing runs. */
-interface Expect { rules: ReadonlyMap<number, ShownRule>; values: FileValues | null; /** where the change feed was as the card went up, and when */ feed?: { seq: number; at: number }; /** fields not checked again while the batch runs, and whether this is its last run (gatedWrites) */ loose?: ReadonlySet<string>; last?: boolean }
-const NO_EXPECT: Expect = { rules: new Map(), values: null };
+ *  null before there is a card): other by then, the card is made anew and nothing runs; the locked layers it named, by id
+ *  (locks.ts: no other locked layer is changed). */
+interface Expect { rules: ReadonlyMap<number, ShownRule>; values: FileValues | null; locks: ReadonlySet<string>; /** where the change feed was as the card went up, and when */ feed?: { seq: number; at: number }; /** fields not checked again while the batch runs, and whether this is its last run (gatedWrites) */ loose?: ReadonlySet<string>; last?: boolean }
+const NO_EXPECT: Expect = { rules: new Map(), values: null, locks: new Set() };
 
 // `prior`: what the card's earlier previews of this batch landed (review.ts card.landed), which their put-backs left in
 // the file: a refusal or failure of this run says it, as it says what this run landed itself.
@@ -565,7 +574,7 @@ async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const loose = new Set<string>();
   for (let round = 0; ; round++) {
     let r: Awaited<ReturnType<typeof batchWrites>>;
-    try { r = await batchWrites(list, images, mode, out, round ? { ...expect, loose, last: round >= MAX_ROUNDS } : expect, approved); } finally { setBatchPlan(null); setBatchImages(null); guardWith(null); }
+    try { r = await batchWrites(list, images, mode, out, round ? { ...expect, loose, last: round >= MAX_ROUNDS } : expect, approved); } finally { setBatchPlan(null); setBatchImages(null); guardWith(null); guardLocks(null); }
     if (!("own" in r)) return r;
     // Read other than expected partway, and with the batch put back the file is just what the card shows: nobody edited it,
     // Figma moved it as the batch ran (a layout, an instance, a constraint). Run again from there, those very fields no
@@ -588,7 +597,7 @@ const MAX_ROUNDS = 50;
  *  just before (an earlier write, a batch put back). Edits made that soon are still seen by what they changed. */
 const FEED_LAG_MS = 1000;
 /** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
-interface StaleCard { view: CardView; values: FileValues; changed: string[]; notes?: string[] }
+interface StaleCard { view: CardView; values: FileValues; locks: ReadonlySet<string>; changed: string[]; notes?: string[] }
 
 async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard } | { own: readonly string[]; steps: number }> {
   const applied: AppliedWrite[] = [];
@@ -654,7 +663,9 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const sources = await resolveSourceOps(list);
     // A swap (a batch of its own): the layer, the component and what the instance carries over (swaps.ts).
     const swaps = await resolveSwapOps(list);
-    const problems = [...swaps.problems, ...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
+    // A new layer into a locked parent or section (locks.ts); an update in place lands nowhere.
+    const locked = await intoLockedProblems(list, (i) => { const t = trees.targets.get(i); return t && !t.update && !keyed.problems.some((p) => p.index === i) ? t.dest : null; });
+    const problems = [...swaps.problems, ...locked, ...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
       ...removalConflicts(list, trees.targets, structure.moves, protos.targets), ...moveConflicts(list, protos.targets, structure.moves), ...keyedDeleteConflicts(trees.targets, structure.deletes, structure.moves), ...sectionDeleteConflicts(trees.targets, structure.deletes, structure.moves),
       ...ruleConflicts(rules.targets, trees.targets, structure.deletes, structure.moves)].sort((a, b) => a.index - b.index);
     return { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems };
@@ -682,12 +693,12 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const targets = { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets };
   const bulkByRule = rules.targets.size > 0;
   /** The batch as a card shows it, read from the file as it is now, and whether it waits. */
-  const readCard = async (): Promise<{ view: CardView; wait: boolean }> => {
+  const readCard = async (): Promise<{ view: CardView; wait: boolean; locks: ReadonlySet<string> }> => {
     const reads = await readBatch(list, targets);
     out.layers = reads.layers;
-    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
+    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
     const lines = cardLines(list, reads.ops.map((o) => o.read));
-    const shows = lines.map((l) => {
+    const shows: CardView["shows"] = lines.map((l) => {
       const ids: string[] = [];
       let total = 0;
       let spot: { pageId: string; x: number; y: number } | undefined;
@@ -700,9 +711,16 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       }
       return { ids, total: Math.max(total, ids.length), ...(spot ? { spot } : {}) };
     });
+    // One line for the batch's locked layers, first; its Show me is those layers.
+    const locks = reads.locked.map((l) => l.id);
+    if (locks.length) {
+      lines.unshift({ head: lockedLine(lockedLayers(reads.locked)), rows: [], ops: [] });
+      shows.unshift({ ids: locks.slice(0, SHOW_CAP), total: locks.length, again: true });
+    }
     const keyedResend = [...trees.targets.values()].some((t) => !!t.update);
     return {
       wait: decision.wait,
+      locks: new Set(locks),
       view: {
         lines, shows, details: reviewLines(list), why: decision.wait ? decision.reason : "",
         previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
@@ -730,12 +748,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // A swap's plan (what is kept, what is lost) was read as this run resolved: read again, so the new card says what
     // changed since, during the run too.
     if (swaps.targets.size) for (const [i, now] of (await resolveSwapOps(list)).targets) { const t = swaps.targets.get(i); if (t) t.plan = now.plan; }
-    return { changed, values, view: (await readCard()).view };
+    const { view, locks } = await readCard();
+    return { changed, values, view, locks };
   };
   if (mode === "submit" && list.length) {
     // Started before the card's own reads, which can take a while: a change during them is then seen at Apply, never
     // missed.
-    const [values, { view, wait }] = await Promise.all([fileValues(list, targets), readCard()]);
+    const [values, { view, wait, locks }] = await Promise.all([fileValues(list, targets), readCard()]);
     if (wait) {
       // Unticked while the batch resolved: refused now, with no card (main.ts ends only a card that is already up).
       if (!editsAllowedNow()) return { ok: false, applied, refused: "edits-off", error: EDITS_OFF_MESSAGE };
@@ -745,8 +764,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       for (const [i, t] of rules.targets) shown.set(i, { token: t.match.token, ...(t.selection ? { selection: t.selection } : {}) });
       // The pages those layers are on, watched from here if nobody has opened them.
       for (const v of values.values()) if (v.had && v.on) { const page = pageHolding(v.on as BaseNode); if (page) watchToo(page); }
-      let from: Expect = { rules: shown, values, feed: { seq: feedNow(), at: Date.now() } };
-      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values, feed: { seq: feedNow(), at: Date.now() } }; return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed }; };
+      let from: Expect = { rules: shown, values, locks, feed: { seq: feedNow(), at: Date.now() } };
+      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values, locks: r.stale.locks, feed: { seq: feedNow(), at: Date.now() } }; return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed }; };
       const card = openCard({
         ops: list, ...view,
         // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.
@@ -780,6 +799,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // A preview the card no longer wants (an answer or a withdrawal queued while it resolved): nothing of it runs.
   if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
   if (approved) approved();
+  // The locked layers the designer was told of (none, when the batch did not wait); one more stops it (locks.ts).
+  guardLocks(expect.locks);
   // The images from disk are made only now (images.ts makeImages): the whole batch resolved, and a batch that waits for
   // the designer was approved (resolved again then, against the file as it is) or is being previewed — so a batch
   // refused, rejected or withdrawn before it runs loads none. Making one hands its bytes to Figma (no node), so "Allow
@@ -999,6 +1020,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     try {
       stillInDocument(t.update.root);
       for (const n of removalsOf(t.update)) checkRemoval(t.update, n);
+      const defs = t.update.component && t.update.component.defs;
+      if (defs && defs.remove.length) stillUnlocked(defs.owner);
       stillGoing(i);
     } catch (e) { return fail(i, op, e); }
   }

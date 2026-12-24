@@ -35,6 +35,7 @@ import { newRestorePass, RestoreStopped, type Change, type OpProblem, type Resto
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
+import { lockedAround } from "./locks";
 import { changesBefore } from "./patch";
 import { replaceProblem } from "./reactions";
 import { componentHolding, layerNodesDeletedWith, layersDeletedWith, mainsAmong, movedComponents, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
@@ -182,7 +183,8 @@ function layerChanged(op: WriteOp): string | undefined {
   if (op.op === "createFrame" || op.op === "createText") return op.parentId || undefined;
   return LAYER_OPS.indexOf(op.op) >= 0 ? op.nodeId || undefined : undefined;
 }
-const LAYER_OPS: ReadonlyArray<WriteOp["op"]> = ["patch", "setVariableMode", "clearVariableMode", "setReactions", "setFill", "setText"];
+/** The ops that set a layer's own values, named by `nodeId`. */
+export const LAYER_OPS: ReadonlyArray<WriteOp["op"]> = ["patch", "setVariableMode", "clearVariableMode", "setReactions", "setFill", "setText"];
 /** Why a change to `node` would change a library's component (refused), or null. */
 export function libraryComponentProblem(node: BaseNode): string | null {
   const c = componentOf(node);
@@ -757,12 +759,12 @@ async function projectAliases(op: WriteOp, v: Variable, lookups: Lookups, graph:
   }
 }
 
-/** The instances that follow a change of `c` (every variant's, for a component set). */
-async function instancesOf(c: ComponentNode | ComponentSetNode, warn: (m: string) => void, keep?: Set<string>): Promise<number> {
+/** The instances that follow a change of `c` (every variant's, for a component set). `locked` gets the locked ones. */
+async function instancesOf(c: ComponentNode | ComponentSetNode, warn: (m: string) => void, keep?: Set<string>, locked?: Set<string>): Promise<number> {
   const mains = c.type === "COMPONENT_SET" ? c.children.filter((k): k is ComponentNode => k.type === "COMPONENT") : [c];
   let n = 0;
   for (const m of mains) {
-    try { const found = await m.getInstancesAsync(); n += found.length; if (keep) for (const x of found) keep.add(x.id); } catch (e) {
+    try { const found = await m.getInstancesAsync(); n += found.length; if (keep) for (const x of found) { keep.add(x.id); if (locked && lockedAround(x)) locked.add(x.id); } } catch (e) {
       warn("the instances of '" + m.name + "' could not be read (" + errMsg(e) + "), so they are not counted");
     }
   }
@@ -775,22 +777,23 @@ export type FollowedSource = { variable: Variable } | { style: BaseStyle } | { c
 /** The layers that follow a change of one source, by id — writeImpact's own walk with the ids kept: a variable's layers
  *  (directly, through an alias or a style), a style's users, a main component's instances. For the review card's count
  *  and its Show me (figma-plugin/src/review-reads.ts). The batch's earlier alias edits are not projected here (the dry
- *  run's count does that); a page that cannot be read counts low, said by `warn`. */
-export async function followersOf(source: FollowedSource, warn: (m: string) => void): Promise<Set<string>> {
-  const [f] = await followersOfMany([source], warn);
+ *  run's count does that); a page that cannot be read counts low, said by `warn`. `locked` gets the instances of a main
+ *  component that are locked. */
+export async function followersOf(source: FollowedSource, warn: (m: string) => void, locked?: Set<string>): Promise<Set<string>> {
+  const [f] = await followersOfMany([source], warn, locked);
   return f || new Set<string>();
 }
 
 /** followersOf for many sources at once, one set per source in order: the variables among them share one read of the
  *  variable and style lists and one walk of each page (a create table's changed rows), not one per source. */
-export async function followersOfMany(sources: readonly FollowedSource[], warn: (m: string) => void): Promise<Array<Set<string>>> {
+export async function followersOfMany(sources: readonly FollowedSource[], warn: (m: string) => void, locked?: Set<string>): Promise<Array<Set<string>>> {
   const out: Array<Set<string>> = [];
   const vars: Variable[] = [];
   const keeps: Array<Set<string>> = [];
   for (const source of sources) {
     const keep = new Set<string>();
     out.push(keep);
-    if ("component" in source) await instancesOf(source.component, warn, keep);
+    if ("component" in source) await instancesOf(source.component, warn, keep, locked);
     else if ("style" in source) await consumersOf(source.style, keep, warn);
     else { vars.push(source.variable); keeps.push(keep); }
   }
@@ -800,14 +803,14 @@ export async function followersOfMany(sources: readonly FollowedSource[], warn: 
 
 /** The main components the removal of `node` takes away (this session's: no other may go, structure.ts), and the instances
  *  of them that stay, outside the batch's `deletes`. Taking one is a source edit whatever the count, as a patch of one is. */
-export async function mainsTaken(node: BaseNode, deletes: Iterable<DeleteTarget>, moves: ReadonlyMap<number, MoveTarget>, warn: (m: string) => void): Promise<{ mains: Array<ComponentNode | ComponentSetNode>; follows: Set<string> }> {
+export async function mainsTaken(node: BaseNode, deletes: Iterable<DeleteTarget>, moves: ReadonlyMap<number, MoveTarget>, warn: (m: string) => void, locked?: Set<string>): Promise<{ mains: Array<ComponentNode | ComponentSetNode>; follows: Set<string> }> {
   const mains = mainsAmong(layerNodesDeletedWith(node, moves));
   const follows = new Set<string>();
   if (!mains.length) return { mains, follows };
   const gone = new Set<string>();
   for (const d of deletes) for (const id of layersDeletedWith(d.node, moves)) gone.add(id);
   const found = new Set<string>();
-  for (const c of mains) await instancesOf(c, warn, found);
+  for (const c of mains) await instancesOf(c, warn, found, locked);
   for (const id of found) {
     // An instance inside another ("I<outermost>;…") goes with the outermost one.
     const top = id.charAt(0) === "I" ? id.slice(1).split(";")[0] : id;

@@ -4,12 +4,13 @@
 import { check, report } from "./assert.ts";
 import { countLayers, previewOffered, REVIEW_LAYER_LIMIT, reviewDecision, type ReviewFacts } from "../bridge/src/review-policy.ts";
 import { cardLines, lineText, valueText, type CardLine } from "../bridge/src/review-card.ts";
+import { lockedLayers, lockedLine, type LockedLayers } from "../bridge/src/lock-spec.ts";
 import { NO_PICTURE, PICTURE_H, PICTURE_MAX, PICTURE_W, pictureScale, rankScreens, tooTall } from "../bridge/src/review-picture.ts";
 import { describeTree, sizePhrase } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { writeOpError, writeOpPreview, type WriteOp } from "../bridge/src/commands.ts";
 
-const facts = (f: Partial<ReviewFacts> = {}): ReviewFacts => ({ checkbox: false, sourceEdits: 0, bulkByRule: false, existingDeletes: 0, layers: 0, sinceApproval: 0, ...f });
+const facts = (f: Partial<ReviewFacts> = {}): ReviewFacts => ({ checkbox: false, sourceEdits: 0, bulkByRule: false, lockedLayers: 0, existingDeletes: 0, layers: 0, sinceApproval: 0, ...f });
 
 console.log("\nwhen a write waits:");
 check("the limit is 25 layers, fixed", REVIEW_LAYER_LIMIT === 25);
@@ -19,6 +20,8 @@ const src = reviewDecision(facts({ sourceEdits: 1 }));
 check("the box clear: a source edit still waits, saying other layers follow it", src.wait && /variable, style or main component that other layers follow/.test(src.reason));
 check("…and a bulk change by rule (#171's hook)", reviewDecision(facts({ bulkByRule: true })).wait && /picks by a rule/.test(reviewDecision(facts({ bulkByRule: true })).reason));
 check("over the limit in one batch waits; exactly the limit does not", reviewDecision(facts({ layers: 26 })).wait && /it changes 26 existing layers \(over 25\)/.test(reviewDecision(facts({ layers: 26 })).reason) && !reviewDecision(facts({ layers: 25 })).wait);
+const lock = reviewDecision(facts({ lockedLayers: 1 }));
+check("the box clear: a change of a locked layer still waits, however few (decision 27)", lock.wait && lock.reason === "it changes 1 locked layer" && reviewDecision(facts({ lockedLayers: 3 })).reason === "it changes 3 locked layers");
 const del = reviewDecision(facts({ existingDeletes: 1, layers: 1 }));
 check("the box clear: a delete of a layer the session did not create still waits, saying only Undo brings it back (decision 24)",
   del.wait && del.reason === "it deletes 1 existing layer (only Undo in Figma brings it back)"
@@ -140,6 +143,11 @@ says("…before what follows", resend([{ updates: "Home", component: "Card", rem
 const varLine = (r: NonNullable<Parameters<typeof cardLines>[1]>[number]): string => firstLine(cardLines([{ op: "setVariable", variable: "gap", value: 8 }], [{ name: "gap", old: { Default: 4 }, ...r }]));
 says("followers that cannot be read are not 'nothing uses it yet'", varLine({ follows: 0, followsUnread: true }), "Variable 'gap': 4 → 8 — what uses it could not be read");
 says("…and a count that may be low says so", varLine({ follows: 2, followsUnread: true }), "Variable 'gap': 4 → 8 — at least 2 layers follow (not all of what uses it could be read)");
+const ruleLine = (skipped: LockedLayers): string => firstLine(cardLines([{ op: "patchWhere", where: { name: "Row" }, set: { opacity: 0.5 } }], [{ matched: 2, pages: [{ page: "Home", count: 2 }], skipped }]));
+says("a rule's skipped locked layers", ruleLine({ count: 2, layers: [{ id: "1:1", name: "Row" }, { id: "1:2", name: "Row", inside: "Panel" }] }), "2 layers matching name 'Row': opacity → 50% — on 'Home' (2); skips 2 locked layers: 'Row', 'Row' (inside the locked 'Panel')");
+says("the batch's locked layers, the names capped", lockedLine(lockedLayers(["A", "B", "C", "D", "E", "F", "G"].map((name) => ({ id: name, name })))), "Changes 7 locked layers: 'A', 'B', 'C', 'D', 'E' and 2 more");
+says("a main component's locked instances", firstLine(cardLines([patch("5:1", { radius: 8 })], [{ name: "Button", component: "Button", old: { radius: 4 }, follows: 12, followsLocked: 3 }])), "Main component 'Button': radius 4 → 8 — 12 layers follow, 3 of them locked");
+says("…the only one", firstLine(cardLines([patch("5:1", { radius: 8 })], [{ name: "Button", component: "Button", old: { radius: 4 }, follows: 1, followsLocked: 1 }])), "Main component 'Button': radius 4 → 8 — 1 layer follows, and it is locked");
 
 console.log("\nwhat Figma refuses fails the dry run:");
 const refusal = (o: Record<string, unknown>): string => String(writeOpError(o, 0));
