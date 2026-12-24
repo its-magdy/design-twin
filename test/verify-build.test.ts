@@ -1709,6 +1709,7 @@ console.log("behaviour/a11y in the Stop hook (warnings only):");
       ["a page walk's export, the missing row another Figma file's of the same name, by the key of the export's page", { [OLD]: doc("Crates", "File A") }, [{ ...row(OTHER, "File A", "keyB") }, pageRow("Pots", "File A", "keyA")], OLD],
       ["…with nothing on its page to tell, the name shared by two keys", { [OLD]: doc("Crates", "File A") }, [row(OTHER, "File A", "keyB"), { ...otherRow, id: "9:8", file: "pages/R/Lids__9_8.json", sourceFileKey: "keyA" }, otherRow], OLD],
       ["two page indexes, the earlier pull's file missing", { [OLD]: doc("Crates", "File A"), ...pageIndexes("2026-10-02T00:00:00Z", "2026-10-01T00:00:00Z") }, [], OLD],
+      ["a pull that wrote the export and stopped before the indexes: the export is dated after the missing row", { [OLD]: JSON.stringify({ ...screenExport([{ type: "FRAME", id: "80:1", name: "Crates" }], { screen: "Crates", nodeId: "80:1", exportedAt: "2026-10-03T00:00:00Z" }), sourceFile: "File A" }), ...pageIndexes("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z") }, [], OLD],
       ["two page indexes, the missing row undated", { [OLD]: doc("Crates", "File A"), ...pageIndexes("2026-10-02T00:00:00Z") }, [], OLD],
       ["a row with no file", { [OLD]: doc("Crates") }, [{ id: "80:1", name: "Crates" }], OLD],
       ["the node is not in the index", { [OLD]: doc("Crates") }, [{ id: "9:9", name: "Lids", file: "pages/Q/Lids__9_9.json" }], OLD],

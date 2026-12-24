@@ -3702,7 +3702,8 @@ function locateExport(plan, planFile, cwd, cache) {
   }
   if (!hit) return null;
   const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.newerLeftOutOf(row) : void 0;
-  if (newer && !tryRow(newer).doc) {
+  const readAt = Date.parse(hit.doc && screenExportOf(hit.doc)?.exportedAt || "");
+  if (newer && !tryRow(newer).doc && !(readAt >= Date.parse(newer.exportedAt ?? ""))) {
     staleFile = path17.relative(cwd, hit.file).split(path17.sep).join("/");
     row = newer;
     hit = unread(newer);

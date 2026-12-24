@@ -162,9 +162,11 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
   }
   if (!hit && row) { const now = tryRow(row); if (now.doc) { hit = now; headerId = row.id; } }
   if (!hit) return null;
-  // the row read is an older pull of the screen, and the newer one's file is gone or cannot be read
+  // the row read is an older pull of the screen, and the newer one's file is gone or cannot be read (an export that is
+  // itself dated no earlier is current whatever its row says: a pull stopped before it wrote the indexes)
   const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.newerLeftOutOf(row) : undefined;
-  if (newer && !tryRow(newer).doc) {
+  const readAt = Date.parse((hit.doc && screenExportOf(hit.doc)?.exportedAt) || "");
+  if (newer && !tryRow(newer).doc && !(readAt >= Date.parse(newer.exportedAt ?? ""))) {
     staleFile = path.relative(cwd, hit.file).split(path.sep).join("/");
     row = newer;
     hit = unread(newer);
