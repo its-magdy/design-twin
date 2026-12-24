@@ -209,6 +209,13 @@ function paintOver(base, n) {
   }
   return { color, complex, token };
 }
+var layerOpacity = (n) => typeof n.opacity === "number" ? Math.min(1, Math.max(0, n.opacity)) : 1;
+var fade = (base, c, o) => compositeOver({ ...c, a: o }, base);
+function laidOver(base, n) {
+  const o = layerOpacity(n), p = o > 0 ? paintOver(base, n) : base;
+  if (o >= 1 || p === base) return p;
+  return { color: p.color && fade(base.color || WHITE, p.color, o), complex: base.complex || p.complex, token: null };
+}
 var INK_TYPES = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "LINE", "FRAME", "INSTANCE", "GROUP", "COMPONENT"]);
 function isIconInk(n) {
   if (!(n.asset || n.geometry || n.assetSkipped) || !INK_TYPES.has(String(n.type))) return false;
@@ -236,7 +243,7 @@ function walk(root, fn, prune, opts) {
     if (!node || typeof node !== "object") return;
     const hidden = isHidden(node, parentHidden);
     if (hidden && prune) return;
-    const backdrop = memo(() => beneath().reduce(paintOver, under()));
+    const backdrop = memo(() => beneath().reduce(laidOver, under()));
     const parentFrame = ancestors[ancestors.length - 1];
     const frame = { node, hidden, get backdrop() {
       return backdrop();

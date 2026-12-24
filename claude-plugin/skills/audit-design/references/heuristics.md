@@ -30,7 +30,7 @@ layer binds; cross-file warnings carry a `confirm` question (also in `questions[
 | `fake-status-bar` / `fake-home-indicator` | warning | mobile only; within 2 levels of root, name/component matches status bar / 9:41 / battery (h ≤ 64) or home indicator (h ≤ 40) | screenshot |
 | `small-touch-target` | warning | tappable node (`reactions` with click/press/tap/drag, control-like component instance, or control-like frame name) with `box` below web 24 / iOS 44 / Android 48 / RN 44 / Flutter 48; children of an already-checked tappable are skipped | a larger parent may be the real hit area |
 | `fixed-size-text` | warning | TEXT with no `autoResize`, `truncate`, or `maxLines` | single-word labels in hugging parents are lower risk |
-| `low-contrast` | warning (info if background assumed white) | WCAG ratio of text color composited over ancestor fills (+ earlier non-TEXT, non-icon siblings under it in non-auto-layout parents or under an `absolute` child; a sibling whose page box does not overlap is skipped) below 4.5 (3 for ≥24px or ≥18.66px bold). The message quotes the layer's text beside its name | overlapping siblings in auto layout aren't composited |
+| `low-contrast` | warning (info if background assumed white) | WCAG ratio of text color composited over ancestor fills (+ earlier non-TEXT, non-icon siblings under it in non-auto-layout parents or under an `absolute` child; a sibling whose page box does not overlap is skipped), each at its layer `opacity`, below 4.5 (3 for ≥24px or ≥18.66px bold). Text in a disabled variant is exempt. The message quotes the layer's text beside its name, and the layer opacity when it is part of the number | overlapping siblings in auto layout aren't composited |
 | `contrast-manual` | info | an image/gradient/video is in the background stack | eyedropper the screenshot |
 | `missing-component-states` | warning (info when the catalog row is sampled from instances — `components.library.json`) | control kind from component name → required states vs variant option values + boolean prop names. Lookup (the row's `catalog`/`matchedBy` say which hit): by KEY in `--catalog`, the `--design-system` dir's catalog (`components.local.json`, or a library dir's `components.json`), then each `libraries/<dir>/components.json` beside the export; else by NAME in the same order (a discovered library only if it shares a variable collection with the screen; rows sharing a name are read together), plus the states `components.library.json` saw in use; else `components.library.json` alone (sampled → info) | the state may be a separate component or a boolean |
 | `component-states-unchecked` | warning | a control (not an icon exported as an asset) that no catalog defines — its states were not checked; also asked as a question | pass the catalog that defines it (usually a library export) |
@@ -66,10 +66,11 @@ danger/destructive; selected = selected/checked/on/active/current; loading = loa
 hover = hover/hovered. Focus and loading are still worth asking about even when not "required".
 
 ## Known false positives
-- **Screen states** are detected by layer NAMES (loading/skeleton/spinner, empty/no results, error/
-  failed/offline/retry) across the exported layers only. States on another page or another file show
+- **Screen states** are detected by layer names and copy (loading/skeleton/spinner, empty/no results, error/
+  failed/offline/retry, "404", "HTTP 500") across the exported layers only. "Placeholder" is not read as loading, and a
+  number in copy ("1,500 customers") or a bare "500" is not read as an error. States on another page or another file show
   as `not-found` — look there before asking.
-- **Contrast** ignores node `opacity` on ancestors, text shadows, and overlapping siblings inside auto
+- **Contrast** of text in several colours is judged by its first run only. It ignores blend modes, text shadows, and overlapping siblings inside auto
   layout. White text in a component whose background is an instance-level override may be
   mis-composited — check the screenshot.
 - **Touch targets** use the visual `box`; a 24px icon inside a padded 44pt row is fine if the row is the
