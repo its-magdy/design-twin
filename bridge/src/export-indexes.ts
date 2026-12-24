@@ -93,7 +93,6 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     return t;
   };
   const guessed = new Set<unknown>(); // rows dated by their file alone: nothing else says when they were pulled
-  const overRoot = new Set<unknown>(); // rows that took the place of one the root lists
   const pulled = (row: unknown): { at: string | undefined; written: number } =>
     ({ at: isRecord(row) && !guessed.has(row) ? str(row.exportedAt) ?? undefined : undefined, written: writtenAt(fileOf(row)) });
   const dated = (row: unknown): unknown => {
@@ -116,17 +115,18 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
 
   const rows: unknown[] = [];
   const at = new Map<unknown, number[]>(); // node id -> where its rows are in `rows`
+  const sameScreen = (a: unknown, b: unknown): boolean => isRecord(a) && isRecord(b) && (sameScreenRow(a, asRow(b)) || sameScreenRow(b, asRow(a)));
+  const inRoot = (row: unknown): boolean => rootRows.some((r) => sameScreen(r, row));
   const add = (row: unknown): void => {
     const id = isRecord(row) ? row.id : undefined;
-    const same = (at.get(id) ?? []).find((i) => { const k = rows[i]; return isRecord(k) && isRecord(row) && (sameScreenRow(k, asRow(row)) || sameScreenRow(row, asRow(k))); });
+    const same = (at.get(id) ?? []).find((i) => sameScreen(rows[i], row));
     if (same !== undefined) {
       const was = rows[same];
-      // as export-reader.ts reads them: a row dated by its file alone gives way to the root's, whatever that file's time
-      const weak = (r: unknown): boolean => guessed.has(r), firm = (r: unknown): boolean => !weak(r) && writtenAt(fileOf(r)) >= 0 && (listed.has(fileOf(r)) || overRoot.has(r));
-      if (firm(was) && weak(row) ? false : (firm(row) && weak(was)) || pulledLater(pulled(row), pulled(was))) {
-        if (listed.has(fileOf(was)) || overRoot.has(was)) overRoot.add(row);
-        rows[same] = row;
-      }
+      // as export-reader.ts reads them: of a screen the root lists, a row dated by its file alone gives way to any other
+      // whose file is there, whatever that file's time
+      const firm = (r: unknown): boolean => !guessed.has(r) && writtenAt(fileOf(r)) >= 0 && inRoot(r);
+      const [a, b] = [firm(row) && guessed.has(was), firm(was) && guessed.has(row)];
+      if (a || (!b && pulledLater(pulled(row), pulled(was)))) rows[same] = row;
       return;
     }
     at.set(id, [...(at.get(id) ?? []), rows.length]);
