@@ -249,7 +249,7 @@ export const cases: Case[] = [{
     const unread = await component("Unread");
     unread.getInstancesAsync = async () => { throw new Error("in Figma: not now"); };
     const u = await both(w, [{ op: "delete", nodeId: id(unread) }]);
-    ok(`[FORCED-DELETE] its instances cannot be read: it waits (${u.why})`, FORCED.test(u.why) && u.dry === 0);
+    ok(`[FORCED-DELETE] its instances cannot be read: it waits, and the card never says "nothing uses it yet" (${u.text})`, FORCED.test(u.why) && u.dry === 0 && /what uses it could not be read/.test(u.text) && !/nothing uses it/.test(u.text));
 
     // A set this session made: named once, for all its variants.
     const made = await write(w, [{ op: "createTree", tree: { type: "COMPONENT_SET", name: "Pill", variant: { children: [{ name: "Dot" }] }, columns: ["State"], rows: [["Off"], ["On"]] } }]);
@@ -339,5 +339,31 @@ export const cases: Case[] = [{
     const yes = await world();
     const done = await write(yes, ops(yes));
     ok("[FORCED] …approved, both land", done.ok && JSON.stringify(yes.n.card.explicitVariableModes) === JSON.stringify({ [THEME.id]: "8:1" }) && Array.isArray(yes.n.card.reactions) && yes.n.card.reactions.length === 1);
+  },
+}, {
+  name: "the card's old values: a paint's opacity and variable, a bound number, and the layers a keyed re-send removes",
+  async run() {
+    const w = await world();
+    const { n } = w;
+    await w.send({ type: "set-review-writes", on: true });
+    const ink = { type: "VARIABLE_ALIAS", id: "VariableID:8:2" };
+    const blue = { r: 0x3b / 255, g: 0x82 / 255, b: 0xf6 / 255 };
+    const BLUE = { type: "solid", color: "#3b82f6" };
+    n.plain.fills = [{ type: "SOLID", visible: true, opacity: 1, color: blue }];
+    const dim = await both(w, [{ op: "patch", nodeId: id(n.plain), set: { fills: [{ ...BLUE, opacity: 0.5 }] } }]);
+    ok(`[CARD] a fill whose opacity alone changes says so (${dim.text})`, /"from":"#3b82f6"/.test(dim.text) && /"to":"#3b82f6 at 50%"/.test(dim.text));
+    n.plain.fills = [{ type: "SOLID", visible: true, opacity: 1, color: blue, boundVariables: { color: ink } }];
+    for (const op of [{ op: "patch", nodeId: id(n.plain), set: { fills: [BLUE] } }, { op: "setFill", nodeId: id(n.plain), color: "#3b82f6" }] as WriteOp[]) {
+      n.plain.fills = [{ type: "SOLID", visible: true, opacity: 1, color: blue, boundVariables: { color: ink } }];
+      const x = await both(w, [op]);
+      ok(`[CARD] ${op.op}: the variable a colour is bound to is named (${x.text})`, /"from":"variable 'color\/ink' \(#3b82f6\)"/.test(x.text));
+    }
+    n.plain.opacity = 0.5; // first: a raw value unbinds the field
+    n.plain.boundVariables = { opacity: ink };
+    const raw = await both(w, [{ op: "patch", nodeId: id(n.plain), set: { opacity: 0.5 } }]);
+    ok(`[CARD] a raw value over a bound one: the binding it drops is said (${raw.text})`, /"field":"opacity"/.test(raw.text) && /"from":"variable 'color\/ink' \(50%\)"/.test(raw.text));
+    const made = await write(w, [{ op: "createTree", tree: { key: "list", name: "List", children: [{ name: "One", children: [{ text: "a" }] }, { name: "Two" }] } }]);
+    const fewer = await both(w, [{ op: "createTree", tree: { key: "list", name: "List", children: [{ name: "Two" }] } }]);
+    ok(`[CARD] a keyed re-send says how many layers it removes, the ones inside included (${made.error ?? fewer.text})`, fewer.r.ok && /Updates 'List' in place/.test(fewer.text) && /removes 2 layers/.test(fewer.text));
   },
 }];

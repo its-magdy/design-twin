@@ -726,7 +726,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (feed) for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) changed = (changed || []).concat(e.who);
     // As the card shows it: each op checks its own layers once more, right before it changes them (card-guard.ts).
     if (!changed && !skip) guardWith(values.values(), expect.loose);
-    return changed ? { changed, values, view: (await readCard()).view } : null;
+    if (!changed) return null;
+    // A swap's plan (what is kept, what is lost) was read as this run resolved: read again, so the new card says what
+    // changed since, during the run too.
+    if (swaps.targets.size) for (const [i, now] of (await resolveSwapOps(list)).targets) { const t = swaps.targets.get(i); if (t) t.plan = now.plan; }
+    return { changed, values, view: (await readCard()).view };
   };
   if (mode === "submit" && list.length) {
     // Started before the card's own reads, which can take a while: a change during them is then seen at Apply, never

@@ -426,7 +426,10 @@ screens.
     of it the designer reviews the agent's writes in the plugin window (`figma-plugin/src/review.ts`). As built (#174):
     - **The card** lists the batch in plain words, grouped: "30 layers: radius 6 → 20, opacity 100% → 80%", "Variable
       'color/accent': #3b82f6 → #16a34a — 40 layers follow", "New frame 'Settings card', 320 wide, height hugs content —
-      lands right of the existing frames". Old → new values, with a colour swatch for a colour; no node ids, no
+      lands right of the existing frames". Old → new values, with a colour swatch for a colour; a colour with its opacity and
+      any value with the variable it is bound to now ("variable 'color/accent' (#3b82f6) → #16a34a at 50%"); two values
+      whose short forms read the same are shown where they differ. A keyed re-send says how many layers it removes, and
+      followers that could not be read are said, never "nothing uses it yet". No node ids, no
       schematic (a rendered before/after picture is decision 26). The lines come from `bridge/src/review-card.ts` (pure) over what the plugin reads of the
       resolved batch (`figma-plugin/src/review-reads.ts`: names, current values, followers, landing spot); the dry run's
       `change` sentences (`commands.ts` `reviewLines`) sit behind a collapsed **Details**. The card says why the batch
@@ -582,7 +585,8 @@ screens.
       "Frame 'Home': flow start none → 'Main'", with destinations by the names the file has. The dry run says the
       same in a sentence, and that the destinations are checked when applied.
     - **Seen live.** Figma refuses the typings' `deprecatedVersion` on a mouse enter or leave trigger (so it is never
-      sent: a hover is written with the current behaviour) and an `on_drag` trigger (refused by name). A page with no
+      sent: a hover is written with the current behaviour) and an `on_drag` trigger (refused by name). So a `setReactions`
+      on a layer that has a drag now is refused before anything runs: the put-back could not restore it. A page with no
       flow gets one ("Flow 1", at the layer's top frame) with its first connection: the reply names it (`flowAdded`)
       and the op's put-back removes it. Only that flow is the op's (the page had none, and it starts at the layer's own
       frame); one another editor adds meanwhile is never taken back. A flow op's put-back undoes only its own frame's
