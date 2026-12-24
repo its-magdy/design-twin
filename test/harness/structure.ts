@@ -341,12 +341,12 @@ export const cases: Case[] = [{
     const also = { name: "Also gone", handle: "a", box };
     const keep = { name: "Kept", handle: "k", box };
     const stays = { name: "Stays", handle: "s", box };
-    const K = (children: unknown[]): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children } }) as WriteOp;
+    const K = (children: unknown[]): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children } });
     const first = K([gone, also, keep, stays, { text: "Old", name: "T", handle: "t" }]);
     const added = { name: "New", handle: "n", box, children: [{ name: "New child", box }] };
     const again = K([keep, stays, { text: "Old", name: "T", handle: "t" }, added]);
     type Into = "Gone" | "Inside" | "Stays";
-    const run = async (o: { resend?: WriteOp; what?: string; into?: Into; more?: (id: (name: string) => string) => WriteOp[]; review?: boolean }) => {
+    const run = async (o: { resend?: WriteOp; what?: string; into?: Into; again?: boolean; before?: (id: (name: string) => string) => WriteOp[]; more?: (id: (name: string) => string) => WriteOp[] }) => {
       const w = await designerWorld();
       const seed = await write(w, [first, { op: "createTree", tree: { name: "Else", children: [{ text: "x", handle: "x" }] } }, { op: "createTree", tree: { name: "Scratch" } }]);
       if (!seed.ok) throw new Error(String(seed.error));
@@ -355,14 +355,14 @@ export const cases: Case[] = [{
       const before = w.alive().map((n) => String(n.id)).sort();
       let on = false;
       w.hooks.onStyle = async () => {
-        if (on) return;
+        if (on && !o.again) return; // `again`: in the approved run too, not only in the card's preview
         on = true;
         if (o.what === undefined) return;
         const n = of(o.what), f = of(o.into ?? "Gone");
         if (!n || !f) throw new Error("nothing to move");
         (f.appendChild as (c: FakeNode) => void)(n);
       };
-      const r = await write(w, [o.resend ?? again, { op: "patch", nodeId: seed.applied[1]?.handles?.x ?? "?", set: { styles: { text: "Body" } } }, ...(o.more ? o.more(id) : [])]);
+      const r = await write(w, [o.resend ?? again, ...(o.before ? o.before(id) : []), { op: "patch", nodeId: seed.applied[1]?.handles?.x ?? "?", set: { styles: { text: "Body" } } }, ...(o.more ? o.more(id) : [])]);
       w.hooks.onStyle = undefined;
       if (!on) throw new Error("the edit never ran");
       return { r, has: (name: string) => !!of(name), same: w.alive().map((n) => String(n.id)).sort().join() === before.join() };
@@ -375,6 +375,16 @@ export const cases: Case[] = [{
     }
     const del = await run({ what: "New", more: (id) => [{ op: "delete", nodeId: id("Scratch") }] });
     ok(`[RESEND-RACE] …and no delete of the batch ran either (${del.r.error ?? "ok"})`, refused(del, "New") && del.has("Scratch"));
+    // Moved out of the dropped frame by the batch itself, changed there, then dragged back in: planned as going, named by an op.
+    for (const [what, op] of [
+      ["patched", (id) => ({ op: "patch", nodeId: id("Inside"), set: { opacity: 0.5 } })],
+      ["matched by a rule", () => ({ op: "patchWhere", where: { name: "Inside" }, scope: "file", set: { opacity: 0.5 } })],
+      ["only moved", null],
+    ] as Array<[string, ((id: (name: string) => string) => WriteOp) | null]>) for (const back of [true, false]) {
+      const x = await run({ ...(back ? { what: "Inside", into: "Gone", again: true } : {}), before: (id) => [{ op: "move", nodeId: id("Inside"), parentId: id("Stays") }, ...(op ? [op(id)] : [])] });
+      if (back) ok(`[RESEND-RACE] a layer the batch moved out (${what}), dragged back in: refused, nothing removed (${x.r.error ?? "ok"})`, x.r.ok === false && x.r.applied.length === 0 && x.same && /removed by the keyed re-send|of this batch removes/.test(x.r.error ?? "") && /moved while the batch ran; nothing was removed/.test(x.r.error ?? ""));
+      else ok(`[RESEND-RACE] a layer the batch moved out (${what}) and left there: the re-send lands and it stays (${x.r.error ?? "ok"})`, x.r.ok === true && !x.has("Gone") && x.has("Inside"));
+    }
     // Built anew (a frame that is now a text): the old one goes as a dropped one does.
     const anew = K([{ text: "now a text", name: "Gone", handle: "g" }, also, keep, stays, { text: "Old", name: "T", handle: "t" }, added]);
     const swapped = await run({ resend: anew, what: "Kept", into: "Inside" });

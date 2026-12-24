@@ -22067,6 +22067,9 @@
         return fail(i, op, e);
       }
     }
+    const lost = [...removalConflicts(list, trees.targets, none, protos.targets), ...ruleConflicts(rules.targets, trees.targets, /* @__PURE__ */ new Map(), none)][0];
+    const lostOp = lost ? list[lost.index] : void 0;
+    if (lost && lostOp) return fail(lost.index, lostOp, new Error(lost.message + " (a layer was moved while the batch ran; nothing was removed)"));
     for (const [i, t] of structure.deletes) {
       const op = list[i];
       if (!op) continue;
@@ -22093,8 +22096,8 @@
       const r = await fail(i, op, e);
       if ("stale" in r || "own" in r) return r;
       const deleted = rows.filter((a) => a !== void 0 && a.deleted === true).length;
-      const lost = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
-      return lost.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost.join(", ") } : r;
+      const lost2 = (deleted ? [deleted + " node(s) deleted"] : []).concat(gone);
+      return lost2.length ? { ...r, applied: r.applied.concat(goneRows), error: r.error + "; already gone before it, which cannot be brought back: " + lost2.join(", ") } : r;
     };
     for (const [i, t] of trees.targets) {
       const op = list[i];
@@ -22195,7 +22198,7 @@
     const gone = /* @__PURE__ */ new Map();
     for (const [i, t] of targets) {
       if (!t.update) continue;
-      for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
+      for (const n of removalsOf(t.update).filter(inDocument)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
     }
     const out = [];
     if (!gone.size) return out;
@@ -22236,7 +22239,7 @@
     for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
     for (const [i, t] of trees) {
       if (!t.update) continue;
-      for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
+      for (const n of removalsOf(t.update).filter(inDocument)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
     }
     const out = [];
     if (!gone.size) return out;

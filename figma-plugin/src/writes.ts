@@ -1039,6 +1039,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       stillGoing(i);
     } catch (e) { return fail(i, op, e); }
   }
+  // …and one planned to go that the batch itself moved out, then changed, is refused if someone moved it back in: the
+  // conflicts refused as the batch resolved, asked of the file as it is.
+  const lost = [...removalConflicts(list, trees.targets, none, protos.targets), ...ruleConflicts(rules.targets, trees.targets, new Map(), none)][0];
+  const lostOp = lost ? list[lost.index] : undefined;
+  if (lost && lostOp) return fail(lost.index, lostOp, new Error(lost.message + " (a layer was moved while the batch ran; nothing was removed)"));
   for (const [i, t] of structure.deletes) {
     const op = list[i];
     if (!op) continue;
@@ -1191,7 +1196,7 @@ function removalConflicts(list: readonly WriteOp[], targets: ReadonlyMap<number,
   const gone = new Map<string, number>();
   for (const [i, t] of targets) {
     if (!t.update) continue;
-    for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
+    for (const n of removalsOf(t.update).filter(inDocument)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i);
   }
   const out: OpProblem[] = [];
   if (!gone.size) return out;
@@ -1236,7 +1241,7 @@ function ruleConflicts(rules: ReadonlyMap<number, RuleTarget>, trees: ReadonlyMa
   if (!rules.size) return [];
   const gone = new Map<string, number>();
   for (const [i, t] of deletes) for (const id of idsDeletedWith(t.node, moves)) if (!gone.has(id)) gone.set(id, i);
-  for (const [i, t] of trees) { if (!t.update) continue; for (const n of removalsOf(t.update)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i); }
+  for (const [i, t] of trees) { if (!t.update) continue; for (const n of removalsOf(t.update).filter(inDocument)) for (const id of idsDeletedWith(n, moves)) if (!gone.has(id)) gone.set(id, i); }
   const out: OpProblem[] = [];
   if (!gone.size) return out;
   for (const [index, r] of rules) {

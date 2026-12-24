@@ -382,7 +382,8 @@ screens.
     after the batch's last awaits (the orphan counts) and are checked again right before the first one: a layer the
     designer put in a node about to go refuses them. So does one of the key's own layers (just built, or kept) that was in
     no node to be removed when the update was planned (`KeyedUpdate.goes`, #349): it would go too, and the reply would
-    still list it. The resolve before the first op holds nodes across awaits too (a
+    still list it. So does a layer another op of the batch names or matches: one it moved out of such a node and someone
+    moved back in. The resolve before the first op holds nodes across awaits too (a
     page load, a font load); one gone by then is refused as missing with the rest. (A removed node's handle reads only
     its `id`, `removed` and `type`; Figma throws on reading anything else, so the check comes first.) An op that fails
     partway puts back what it already did, a keyed re-send's reorder included, so a refusal that says nothing changed is
