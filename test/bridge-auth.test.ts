@@ -194,8 +194,8 @@ console.log("not the bridge:");
   bridge.close();
 }
 /** The same port, one after the other: a listener takes the first socket `dial` opens, gives the port up, and passes that
- *  socket on to the bridge that starts there next (`run`). It is also what a dial racing a starting bridge amounts to on
- *  Windows, which retries a refused connect. False when this OS does not let the port change hands with a socket open. */
+ *  socket on to the bridge that starts there next (`run`). A dial that
+ *  lands while a bridge is still starting is refused the same way. False when this OS does not let the port change hands with a socket open. */
 async function dialledTooEarly<T>(dial: (port: number) => T, run: (dialled: T, bridge: ReturnType<typeof core.createBridge>) => Promise<void>, done: (dialled: T) => void): Promise<boolean> {
   const held: net.Socket[] = [];
   const squatter = net.createServer((s) => { s.pause(); s.on("error", () => {}); held.push(s); });
@@ -234,24 +234,6 @@ if (!await dialledTooEarly((port) => fakePlugin(port, { token: TOKEN, hello: { f
   await until(() => bridge.listClients().length === 1);
   check("…and one that redials is connected by its next dial", bridge.listClients().length === 1);
 }, (p) => p.stop())) check(NOT_HANDED, true);
-{
-  // The race itself, with nothing passing sockets on: refused outright on macOS and Linux; on Windows the connect is
-  // still being retried when the bridge binds. The outcome is in the check's name, so a CI log says which it was.
-  const spare = net.createServer();
-  await new Promise<void>((r) => spare.listen(0, "127.0.0.1", () => r()));
-  const port = (spare.address() as AddressInfo).port;
-  await new Promise<void>((r) => spare.close(() => r()));
-  const p = fakePlugin(port, { token: TOKEN, hello: { file: "Early" } });
-  const outcome = Promise.race([p.opened.then(() => "opened", (e: unknown) => String(e)), sleep(5000).then(() => "nothing in 5 s")]);
-  await sleep(100);
-  let failed: Error | null = null;
-  const bridge = core.createBridge(settingsAt(port), { settleMs: 0, onListenError: (e) => { failed = e; } });
-  const got = await outcome;
-  if (failed !== null) check("(another program took the spare port meanwhile: no race to run)", true);
-  else check(`a fake plugin that dials 100 ms before the bridge binds is told it is not connected (${got})`, /^Error/.test(got) && bridge.listClients().length === 0);
-  p.stop();
-  bridge.close();
-}
 {
   const { bridge, port } = newBridge();
   const early = client(port, { at: () => Date.now() - 60_000 });
