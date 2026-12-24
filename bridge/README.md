@@ -1282,7 +1282,8 @@ model nothing to send, and a corrected one is sent again by the same path. The C
 the MCP server. One such script ships with the Claude Code plugin: `<scripts>/capture-page.js --url <url> [--width
 1280,390] [--map <codeconnect.local.json>] [--no-instances] [--no-bind]` renders a page in the project's Playwright and
 writes a spec per width (and its images) under `design/capture/`, printing the `treeFile` ops that land it, each with
-`bind: true` (`--no-bind`: without). An element the component map names (`design/codeconnect.local.json`, a root
+`bind: true` (`--no-bind`: without). It scrolls through the page once first, and its summary line counts what was skipped,
+dropped and approximated at each width. An element the component map names (`design/codeconnect.local.json`, a root
 `codeconnect.local.json`, or `--map`; by its `data-component` — `Export` or `module#Export`, its props in `data-props`
 JSON — else the component a React development build rendered it with) is an instance of the map's Figma component (by
 its key, else its id, else its name), its props read back through the map's `props` and `variantOverrides`. The report

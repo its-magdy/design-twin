@@ -4,11 +4,13 @@
 // types no node. Flags and exit codes: --help.
 //
 // How: one fresh browser context per width (the probe's context options and init script: no animations, the page
-// runtime window.__dt). The page is loaded, its fonts, --ready and a quiet DOM waited for, its lazy images made eager.
+// runtime window.__dt). The page is loaded, its fonts and --ready waited for, it is scrolled through once (what it reveals on scroll shows), its lazy images made
+// eager, a quiet DOM waited for.
 // The walker (probe-capture.ts) gives the visible element tree with its layout facts; the probe's reader (probe-page.ts
 // measureElements) gives every visual value; Chromium says, over CDP, which font family it actually drew each text with.
 // Images the page loaded are saved as they are when Figma takes them (PNG, JPEG, GIF, ≤ 8 MB, ≤ 4096 px), anything else
-// (WebP, AVIF, SVG, an inline <svg>, a <canvas>, a <video>) as a PNG screenshot of that element alone; files go to
+// (WebP, AVIF, SVG, an inline <svg>, a <canvas>, a <video>) as a PNG screenshot of that element alone (nothing over or behind
+// it, transparent where it draws nothing); files go to
 // <out>/images/<sha256>.<ext>, named by their bytes. The converter (capture-spec.ts) turns it into a spec, which must pass
 // the tree spec's own check before anything is written. Nothing is written unless every width converted.
 //
@@ -27,7 +29,7 @@ import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
-import { eagerImages, hideChildren, walkCapture, type WalkEl, type WalkOutput, type WalkRun } from "./probe-capture.ts";
+import { eagerImages, hideChildren, scrollThrough, showAlone, walkCapture, type WalkEl, type WalkOutput, type WalkRun } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
@@ -59,7 +61,7 @@ const USAGE =
   "      [--map <codeconnect.local.json>] [--no-instances] [--no-bind]\n" +
   "      opens <url> (local or remote) in the PROJECT's Playwright (chromium) at each --width (px; default 1280) with a\n" +
   "      --height px viewport (default 800), waits for its load, its fonts, --ready (a selector that must be visible; default\n" +
-  "      none) and a quiet DOM, and captures the whole document's height — or only the --root element's box. It writes, under\n" +
+  "      none), scrolls through it once (content shown on scroll), waits for a quiet DOM, and captures the whole document's height — or only the --root element's box. It writes, under\n" +
   "      --out (default design/capture, inside --project, the directory the MCP server is started in; default cwd):\n" +
   "        <name>@<width>.json   a tree spec per width, for figma_write {op:\"createTree\", treeFile:\"…\"}\n" +
   "        images/<sha256>.<ext> every image the spec paints (PNG, JPEG or GIF as the page loaded it; anything else as a PNG\n" +
@@ -72,7 +74,7 @@ const USAGE =
   "        <name>@<width>.candidates/<n>-<tag>.tree.json   a COMPONENT spec per part repeated with no component (a card, a\n" +
   "                              row), a TEXT property per text that differs; making it does not replace the occurrences (map\n" +
   "                              the new component to its code, then capture again)\n" +
-  "      and prints one summary line, then the figma_write ops as JSON (several widths: one batch, all or nothing).\n" +
+  "      and prints one summary line (with how much was skipped, dropped and approximated), then the figma_write ops as JSON (several widths: one batch, all or nothing).\n" +
   "      --name: the files' slug (letters, digits, . _ -; default from the URL's path, else its host). The root of each spec\n" +
   "      is the frame '<name> @<width>' keyed capture:<name>@<width>, so sending it again updates that frame in place.\n" +
   "      Flex and grid become auto-layout, text real text in the font Chromium drew it with (a font the Figma file lacks is\n" +
@@ -108,7 +110,7 @@ const USAGE =
 
 /** The most elements the walk keeps: far past a spec's node cap, so a refused capture still says how big the page is. */
 const MAX_WALK = 5000;
-const QUIET_MS = 500, QUIET_CAP_MS = 10_000, IMAGE_WAIT_MS = 5_000, CLOSE_MS = 5_000;
+const SCROLL_CAP_MS = 10_000, QUIET_MS = 500, QUIET_CAP_MS = 10_000, IMAGE_WAIT_MS = 5_000, CLOSE_MS = 5_000;
 
 /** Why a capture stopped (exit 4 or 5), with nothing written. */
 export class CaptureError extends Error {
@@ -204,7 +206,9 @@ export function nameFromUrl(url: string): string {
 // ---------------------------------------------------------------- loading the page
 // Every wait is bounded by one deadline, --timeout from the start: Playwright's own waits get what is left of it, a
 // page.evaluate (no timeout of its own) races it (within).
-async function settle(page: Page, url: string, ready: string | null, timeout: number): Promise<void> {
+// Returns what the report should say about it.
+async function settle(page: Page, url: string, ready: string | null, timeout: number): Promise<string[]> {
+  const notes: string[] = [];
   const deadline = Date.now() + timeout;
   // never 0: to Playwright a 0 timeout is none
   const left = (): number => Math.max(1, deadline - Date.now());
@@ -219,8 +223,14 @@ async function settle(page: Page, url: string, ready: string | null, timeout: nu
       throw new CaptureError(`--ready ${ready} was not visible within ${timeout} ms (${firstLine(e)})`, 4);
     }
   }
-  // the whole height is captured, not the first screen: lazy images load now
-  const end = Math.min(deadline, Date.now() + IMAGE_WAIT_MS);
+  // the whole height is captured, not the first screen: what the page shows once it is scrolled to is there first (at most
+  // half of what is left of --timeout), and lazy images load now
+  const capMs = Math.min(SCROLL_CAP_MS, left() / 2);
+  const s = await within(page.evaluate(scrollThrough, { capMs }).catch(() => null), deadline, `scrolling through the page (${timeout} ms)`);
+  if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and could only be scrolled through to ${s.reached} px (at most ${Math.round(capMs / 1000)} s): content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
+  if (s && s.grew > 1) notes.push(`the page grew by ${Math.round(s.grew)} px when it was scrolled: content it only shows when scrolled to may be missing from what was added`);
+  // (an image that never ends takes at most half of what is left: the quiet DOM and the fonts still get their turn)
+  const end = Date.now() + Math.min(IMAGE_WAIT_MS, left() / 2);
   const eager = async (): Promise<number> => await within(page.evaluate(eagerImages), deadline, `making the page's images load (${timeout} ms)`);
   for (let loading = await eager(); loading > 0 && Date.now() < end; loading = await eager()) await sleep(100);
   // a quiet DOM: no mutation for QUIET_MS (at most QUIET_CAP_MS)
@@ -233,6 +243,7 @@ async function settle(page: Page, url: string, ready: string | null, timeout: nu
     tick();
   })`).catch(() => undefined), deadline, `waiting for a quiet DOM (${timeout} ms)`);
   await fonts();
+  return notes;
 }
 
 // ---------------------------------------------------------------- reading the values
@@ -319,23 +330,27 @@ class Images {
     }
     return b ? this.keep(b) : null;
   }
-  /** A PNG of the element alone (its children hidden when `hide`), or null when it cannot be taken or is too big. */
+  /** A PNG of the element alone — nothing over it or behind it, transparent where it draws nothing; its children hidden too
+   *  when `hide` — or null when it cannot be taken or is too big. */
   async screenshot(p: string, hide: boolean): Promise<Kept | null> {
     try {
       return await keptShot(async () => {
         if (hide) await within(this.page.evaluate(hideChildren, { path: p, hide: true }), this.deadline, "hiding an element's content for its screenshot");
-        return await byPath(this.page, p).screenshot({ timeout: Math.min(this.timeout, this.left()), animations: "disabled", scale: "css" });
+        await within(this.page.evaluate(showAlone, { path: p, alone: true }), this.deadline, "hiding what is around an element for its screenshot");
+        return await byPath(this.page, p).screenshot({ timeout: Math.min(this.timeout, this.left()), animations: "disabled", scale: "css", omitBackground: true });
       }, (b) => this.keep(b), this.deadline);
     } finally {
       // a restore that fails in time leaves only this element's styles changed (the page is read, not kept); one that
       // runs out of --timeout is the read's timeout
-      if (hide) {
-        await within(this.page.evaluate(hideChildren, { path: p, hide: false }), this.deadline, "restoring an element after its screenshot").catch((e: unknown) => {
+      const back = async (undo: Promise<boolean>): Promise<void> => {
+        await within(undo, this.deadline, "restoring an element after its screenshot").catch((e: unknown) => {
           if (e instanceof CaptureError) throw e;
           const late = pastDeadline(this.deadline, "restoring an element after its screenshot");
           if (late) throw late;
         });
-      }
+      };
+      await back(this.page.evaluate(showAlone, { path: p, alone: false }));
+      if (hide) await back(this.page.evaluate(hideChildren, { path: p, hide: false }));
     }
   }
 }
@@ -350,8 +365,8 @@ function fitOf(fit: string, img: Kept, box: { w: number; h: number }): { scaleMo
   return same ? { scaleMode: "fill" } : { scaleMode: "fill", note: "a stretched image (object-fit fill) → fill (cropped)" };
 }
 function bgFitOf(size: string, repeat: string, img: Kept, box: { w: number; h: number }): { scaleMode: CapImage["scaleMode"]; scale?: number; note?: string } {
-  const s = size.split(",")[0]?.trim() || "auto";
-  const r = repeat.split(",")[0]?.trim() || "repeat";
+  const s = size.trim() || "auto";
+  const r = repeat.trim() || "repeat";
   if (s === "cover") return { scaleMode: "fill" };
   if (s === "contain") return { scaleMode: "fit" };
   if (!/no-repeat/.test(r) && (s === "auto" || s === "auto auto")) return { scaleMode: "tile", scale: 1 };
@@ -384,7 +399,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     page.on("response", (r) => {
       if (r.request().resourceType() === "image" && r.ok()) loaded.set(r.url(), r.body().catch(() => null));
     });
-    await settle(page, o.url, o.ready, o.timeout);
+    const notes = await settle(page, o.url, o.ready, o.timeout);
     // reading it — the walk, the measurement, the fonts drawn, the images — gets one --timeout of its own
     const deadline = Date.now() + o.timeout;
     const walked: WalkOutput = await within(page.evaluate(walkCapture, { root: o.root, maxElements: MAX_WALK, identity: o.map !== null, components: o.map ? o.map.names : [] }), deadline, `reading the page's elements (${o.timeout} ms)`);
@@ -400,13 +415,15 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const rootRect = walked.root.rect;
     const measured: MeasureResult[] = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true }), deadline, `measuring the page's elements (${o.timeout} ms)`);
     const byPathM = new Map<string, MeasureResult>(measured.map((m) => [m.nodeId, m]));
-    const notes: string[] = [];
     const gone = measured.filter((m) => !m.found).length;
     if (gone) notes.push(`${gone} element(s) were gone by the time they were measured (the page changed while it was read)`);
 
     // the family Chromium drew each text with: a text element's own, a run's parent's
     const textPaths = new Set<string>();
-    for (const e of els) if (e.text || e.control || e.children.some((c) => c.kind === "run")) textPaths.add(e.path);
+    for (const e of els) {
+      if (e.text || e.control || e.children.some((c) => c.kind === "run" && !c.marker)) textPaths.add(e.path);
+      for (const c of e.children) if (c.kind === "run" && c.marker) textPaths.add(c.marker.of);
+    }
     const families = await within(renderedFamilies(context, page, [...textPaths]), deadline, `reading the fonts the page drew (${o.timeout} ms)`);
 
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
@@ -436,7 +453,14 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const align = str(s.strokeAlign);
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
-    const runText = (r: WalkRun, parent: WalkEl): CapText => ({ kind: "text", text: r.text, rect: r.rect, lines: r.lines, font: fontOf(parent) });
+    const runText = (r: WalkRun, parent: WalkEl): CapText => {
+      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, font: fontOf(parent), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
+      const m = r.marker;
+      const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
+      if (!m || !item) return t;
+      // a list marker: its item's font, its own colour, never the item's alignment or decoration
+      return { ...t, marker: true, font: { ...fontOf(item), color: m.color || str(styleOf(item).color) || t.font.color, textAlign: "start", textTransform: "none", textDecoration: "none" } };
+    };
     // the instances: the component map read in the write direction (code-usage.ts figmaUsageOf)
     // counts by user names: prototype-free records (a component called `constructor` counts from zero)
     const instances: InstanceReport = { count: 0, byComponent: nullProto<number>(), warnings: [], moreWarnings: 0 };
@@ -483,10 +507,10 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       }
       if (e.text) {
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
-        el.text = { kind: "text", text: e.text.drawn ?? (str(s.text) || ""), rect: e.text.rect, lines: e.text.lines, font: fontOf(e), ...(e.text.mixed ? { mixed: true } : {}) };
+        el.text = { kind: "text", text: e.text.drawn ?? (str(s.text) || ""), rect: e.text.rect, lines: e.text.lines, font: fontOf(e), ...(e.text.mixed ? { mixed: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: true };
+      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {
         let k: Kept | null = null, from: CapImage["from"] = "source";
@@ -498,14 +522,25 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         if (!k) { k = await images.screenshot(e.path, false); from = "screenshot"; }
         if (k) el.image = { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from, ...(from === "source" ? fitOf(e.objectFit, k, e.rect) : { scaleMode: "fill" as const }) };
       }
-      const bgUrl = e.backgroundImages[0];
-      if (bgUrl && !e.media) {
-        const k = await images.source(bgUrl);
-        if (k) el.backgroundImage = { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", ...bgFitOf(e.backgroundSize, e.backgroundRepeat, k, e.rect) };
-        else {
+      if (e.backgroundImages.length && !e.media) {
+        // each url() layer as the page loaded it; one Figma does not take and the element's whole background is a screenshot
+        const layers: CapImage[] = [];
+        for (const b of e.backgroundImages) {
+          const k = await images.source(b.url);
+          if (!k) break;
+          layers.push({ file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", ...bgFitOf(b.size, b.repeat, k, e.rect) });
+        }
+        const [top, ...under] = layers;
+        if (top && layers.length === e.backgroundImages.length) {
+          el.backgroundImage = top;
+          if (under.length) el.moreBackgroundImages = under;
+        } else {
           const shot = await images.screenshot(e.path, e.children.length > 0 || e.text !== null);
-          if (shot) el.backgroundImage = { file: images.fileOf(shot), sha256: shot.sha, w: shot.w, h: shot.h, from: "screenshot", scaleMode: "fill" };
-          else el.dropped.push("image");
+          if (shot) {
+            el.backgroundImage = { file: images.fileOf(shot), sha256: shot.sha, w: shot.w, h: shot.h, from: "screenshot", scaleMode: "fill" };
+            // its gradients are in the picture
+            el.dropped = el.dropped.filter((d) => d !== "gradient");
+          } else el.dropped.push("image");
         }
       }
       for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : runText(c, e));
@@ -535,6 +570,14 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     // bounded too: a page stuck in a script must not keep the capture from returning
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => undefined);
   }
+}
+
+/** The first line of stdout: per width what was captured, and how much was not captured as it is on the page. */
+export function summaryLine(name: string, results: readonly WidthResult[], fonts: number, reportRel: string): string {
+  const sum = (o: Record<string, number>): number => Object.values(o).reduce((a, n) => a + n, 0);
+  const total = (o: CaptureStats["dropped"]): number => Object.values(o).reduce((a, t) => a + t.count, 0);
+  const per = results.map((r) => `${r.doc.width}: ${r.stats.nodes} nodes (${r.stats.frames} frames, ${r.stats.texts} texts, ${r.stats.instances} instances, ${r.stats.images} images, ${r.candidates.length} candidate components; ${sum(r.skipped)} skipped, ${total(r.stats.dropped)} dropped, ${total(r.stats.approximated)} approximated)`).join(" · ");
+  return `${TOOL}: ${name} — ${per}; ${fonts} font${fonts === 1 ? "" : "s"} → ${reportRel}`;
 }
 
 // ---------------------------------------------------------------- the CLI
@@ -686,8 +729,7 @@ export async function main(argv: string[]): Promise<number> {
     ops,
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");
-  const per = results.map((r) => `${r.doc.width}: ${r.stats.nodes} nodes (${r.stats.frames} frames, ${r.stats.texts} texts, ${r.stats.instances} instances, ${r.stats.images} images, ${r.candidates.length} candidate components)`).join(" · ");
-  console.log(`${TOOL}: ${name} — ${per}; ${fonts.length} font${fonts.length === 1 ? "" : "s"} → ${reportRel}`);
+  console.log(summaryLine(name, results, fonts.length, reportRel));
   console.log(JSON.stringify({ ops }));
   return 0;
 }
