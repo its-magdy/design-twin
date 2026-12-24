@@ -1670,6 +1670,43 @@ function findingIds(findings) {
   });
 }
 
+// design-to-code/text-runs.ts
+var BLANK = /^[\s\u200b-\u200d\u2060\ufeff]*$/;
+function paintOf(font, fills) {
+  let solids = [], byEye = false;
+  const paints = Array.isArray(fills) && fills.length ? fills : font.color ? [{ type: "solid", color: font.color }] : [];
+  for (const p of paints) {
+    if (!p || p.visible === false || p.opacity === 0) continue;
+    if (p.type !== "solid") {
+      byEye = true;
+      continue;
+    }
+    const c = parseHex(p.color);
+    if (!c || c.a <= 0) continue;
+    if (p.blend) byEye = true;
+    else if (c.a >= 1) {
+      solids = [c];
+      byEye = false;
+    } else solids.push(c);
+  }
+  return { solids, byEye };
+}
+function drawnRuns(n) {
+  const out = [];
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    if (!r || typeof r.text !== "string" || BLANK.test(r.text)) continue;
+    const font = r.font || {};
+    const paint = paintOf(font, r.fills);
+    if (!paint.byEye && !paint.solids.length && font.color) continue;
+    out.push({ text: r.text, font, tokens: r.tokens || {}, ...paint, key: r.fills?.length ? JSON.stringify(r.fills) : colorKey(font.color) ?? "" });
+  }
+  return out;
+}
+function colouredRuns(n) {
+  const runs = drawnRuns(n);
+  return new Set(runs.map((r) => r.key)).size > 1 ? runs : null;
+}
+
 // design-to-code/control-kind.ts
 var TOGGLE_WORD = /\b(checkbox|check box|radio|switch|toggle)\b/i;
 function controlKind(name) {
@@ -2605,11 +2642,12 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
       walkVisible(root, (n, ctx) => {
         const bgToken = ctx.backdrop.token;
         if (n.type !== "TEXT" || !bgToken) return;
-        const fg = n.tokens && (n.tokens.fills || n.tokens.textRangeFills) || (n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean);
-        if (!fg || typeof fg !== "string") return;
-        const key = fg + "|" + bgToken;
-        const pair = getOrInit(pairs, key, () => ({ fg, bg: bgToken, nodes: [], sample: n.name }));
-        if (pair.nodes.length < 4) pair.nodes.push(n.id);
+        const own = n.tokens && (n.tokens.fills || n.tokens.textRangeFills) || (n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean);
+        for (const { fg } of runTokens(n) ?? [{ fg: own }]) {
+          if (!fg || typeof fg !== "string") continue;
+          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name }));
+          if (pair.nodes.length < 4 && !pair.nodes.includes(n.id)) pair.nodes.push(n.id);
+        }
       });
     }
   }
@@ -2648,6 +2686,13 @@ function textToken(n) {
   for (const x of [t.fills, t.textRangeFills, fillToken(n), tt.fills]) if (typeof x === "string" && x) return x;
   return null;
 }
+function runTokens(n) {
+  const runs = n.type === "TEXT" ? colouredRuns(n) : null;
+  return runs && runs.flatMap((r) => {
+    const t = r.tokens.fills, fg = Array.isArray(t) && t.length === 1 ? t[0] : t;
+    return typeof fg === "string" && fg && !r.byEye && r.solids.length === 1 ? [{ fg, font: r.font }] : [];
+  });
+}
 function colourBindings(n) {
   const out = [];
   const add = (x) => {
@@ -2656,6 +2701,13 @@ function colourBindings(n) {
   for (const [k, v] of Object.entries(n.tokens || {})) if (/fill|stroke/i.test(k)) add(v);
   for (const f of n.fills || []) add(f && f.tokens && f.tokens.color);
   add((n.textTokens || {}).fills);
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    add(r?.tokens?.fills);
+    for (const p of Array.isArray(r?.fills) ? r.fills : []) {
+      add(p?.tokens?.color);
+      if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens?.color);
+    }
+  }
   return out;
 }
 function mixedModeBindings(screens, variables, tokens, push) {
@@ -2726,8 +2778,7 @@ function mixedModeBindings(screens, variables, tokens, push) {
 var LARGE_TEXT_PX = 24;
 var LARGE_BOLD_TEXT_PX = 18.66;
 var NON_TEXT_CONTRAST = 3;
-function isLargeText(n) {
-  const f = n.font;
+function isLargeText(f) {
   const size = f && typeof f.size === "number" ? f.size : 0;
   const bold = !!f && (typeof f.weightValue === "number" ? f.weightValue >= 700 : /(^|\s)(extra\s*)?(bold|black|heavy)/i.test(f.weight || "") && !/semi|demi/i.test(f.weight || ""));
   return size >= LARGE_TEXT_PX || size >= LARGE_BOLD_TEXT_PX && bold;
@@ -2767,8 +2818,8 @@ function contrastRendered(screens, variables, tokens, push) {
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
-          const fg = textToken(n);
-          if (fg && above) check("text", fg, above, isLargeText(n) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
+          for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: n.font }])
+            if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {
           const st = n.tokens && n.tokens.strokes;
           const w = n.strokes ? Math.max(n.strokes.weight || 0, ...Object.values(n.strokes.weights || {}).map((x) => x || 0)) : 0;

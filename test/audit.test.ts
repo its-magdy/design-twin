@@ -1252,4 +1252,37 @@ console.log("input fields: border on an inner frame:");
   check("[states] a frame named '500 Screen' still is", states([frame("500 Screen")]).error === "designed");
 }
 
+// ---- a text in several colours is judged part by part (#315)
+{
+  type Runs = NonNullable<NodeInput["runs"]>;
+  const solid = (color: string) => ({ type: "solid" as const, color });
+  const gradient = { type: "gradient" as const, kind: "GRADIENT_LINEAR" as const, stops: [{ pos: 0, color: "#ffffff" }, { pos: 1, color: "#eeeeee" }] };
+  const part = (text: string, color?: string, extra: Partial<Runs[number]> = {}, size = 14): Runs[number] => ({ text, font: { size, ...(color ? { color } : {}) }, ...extra });
+  const mixed = (runs: Runs, extra: Partial<NodeInput> = {}): NodeInput => ({ id: "63:2", type: "TEXT", name: "Label", text: runs.map((r) => r.text).join(""), autoResize: "width_and_height", font: runs[0]?.font ?? {}, runs, ...extra });
+  const on = (n: NodeInput, fill = "#ffffff") => audit(g4([{ id: "63:1", type: "FRAME", name: "Checkout", fills: [solid(fill)], children: [n] }], "Checkout"), { platform: "web" });
+  const low = (runs: Runs, extra?: Partial<NodeInput>) => codes(on(mixed(runs, extra)), "low-contrast");
+  const eye = (runs: Runs) => codes(on(mixed(runs)), "contrast-manual");
+  const white = low([part("Total ", "#000000"), part("due now", "#ffffff")]);
+  check("[runs] black then white on white: the white part is reported, by its words", white.length === 1 && white[0]?.ratio === 1 && white[0].severity === "warning" && /on the part "due now"/.test(white[0].message));
+  check("[runs] a correct text in two colours reports nothing", low([part("Total ", "#000000"), part("due", "#b00020")]).length === 0 && eye([part("Total ", "#000000"), part("due", "#b00020")]).length === 0);
+  const three = low([part("a1", "#000000"), part("b2", "#bbbbbb"), part("c3", "#ffffff")]);
+  check("[runs] two failing parts are one finding: the worst first, the other named", three.length === 1 && three[0]?.ratio === 1 && /on the part "c3".*also "b2" 1\.92:1/.test(three[0].message));
+  check("[runs] each part by its own size: #888888 passes at 28px and fails at 14px", low([part("Big", "#888888", {}, 28), part("small", "#000000")]).length === 0 && low([part("Big", "#000000", {}, 28), part("small", "#888888")]).length === 1);
+  check("[runs] a part's opacity counts with the layer's", low([part("a", "#000000"), part("b", "#333333")], { opacity: 0.4 }).length === 1);
+  check("[runs] spaces in another colour, and a transparent part, are no finding", low([part("Total", "#000000"), part(" \n", "#ffffff"), part("x", "#ffffff00")]).length === 0);
+  const g = eye([part("Total ", "#000000"), part("due", undefined, { fills: [gradient] })]);
+  check("[runs] a part painted with a gradient → check by eye, naming the part", g.length === 1 && /"due"/.test(g[0]?.message ?? "") && low([part("Total ", "#000000"), part("due", undefined, { fills: [gradient] })]).length === 0);
+  check("[runs] …an image too; not one under an opaque solid", eye([part("a", "#000000"), part("b", undefined, { fills: [{ type: "image" }] })]).length === 1 && eye([part("a", "#000000"), part("b", "#222222", { fills: [gradient, solid("#222222")] })]).length === 0);
+  check("[runs] …and the plain part beside it is still measured", low([part("a", "#ffffff"), part("b", undefined, { fills: [gradient] })]).length === 1);
+  const stack = low([part("a", "#000000"), part("b", "#ffffff80", { fills: [solid("#000000"), solid("#ffffff80")] })]);
+  check("[runs] stacked solids are measured together (#808080, 3.95:1), not by the top one", stack.length === 1 && Math.abs((stack[0]?.ratio ?? 0) - 3.95) < 0.05 && /#808080/.test(stack[0]?.message ?? ""));
+  check("[runs] an export from before runs[].fills: a part with no colour stated is not guessed", low([part("a", "#000000"), part("b")]).length === 0 && eye([part("a", "#000000"), part("b")]).length === 0);
+  // one colour in several formats: word for word what the same text without runs gives
+  const bare = (n: NodeInput) => { const { runs: _, ...rest } = n; return rest as NodeInput; };
+  const same = (n: NodeInput): boolean => ["low-contrast", "contrast-manual"].every((c) => JSON.stringify(codes(on(n), c as "low-contrast")) === JSON.stringify(codes(on(bare(n)), c as "low-contrast")));
+  check("[runs] one colour in bold and regular is judged as before", ["#bbbbbb", "#000000", "#ffffff"].every((c) => same(mixed([part("Total ", c, { font: { size: 14, color: c, weight: "Bold" } }), part("due", c)]))));
+  const odd: unknown = [null, { text: "a" }, { text: "b", font: { color: "#ffffff" }, fills: "x" }];
+  check("[runs] runs that are not whole are read as far as they go, not a crash", on(mixed([part("a", "#000000")], { runs: odd as Runs })).findings.length >= 0);
+}
+
 report();

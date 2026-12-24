@@ -47,6 +47,7 @@ import { isLayerFile, isScreenDoc, isScreenExport, screenRoots } from "./export-
 import type { Rgba } from "./color.ts";
 import { SEVERITY_ORDER, crossCheck } from "./cross-check-core.ts";
 import { crossCheckInputOf, readScreenInputs, withCatalog } from "./screen-inputs.ts";
+import { colouredRuns, firstColour } from "./text-runs.ts";
 import { controlKind, outermostControl, isDisabledLayer, DISABLED_WORD } from "./control-kind.ts";
 import type { CrossCheckScreen } from "./cross-check-core.ts";
 import { readDocFile, readOptionalDoc, readSplitFile } from "./catalog-input.ts";
@@ -146,6 +147,8 @@ function pickerCue(inst: IrNode): string | null {
 const WHITE: Rgba = { r: 255, g: 255, b: 255, a: 1 };
 const CONTROL_WORD = /\b(button|btn|checkbox|check box|radio|switch|toggle|input|text ?field|textfield|textarea)\b/i;
 const cite = (node: IrNode): string => { const t = textOf(node); return `'${node.name}'${t ? ` ("${t}")` : ""}`; };
+/** A part of a text, in quotes, for a message. */
+const quoted = (text: string): string => { const t = text.replace(/\s+/g, " ").trim(); return `"${t.length > 24 ? t.slice(0, 23) + "…" : t}"`; };
 const textExtra = (node: IrNode): { text?: string } => ifDefined("text", textOf(node) ?? undefined);
 // State synonyms, matched against VARIANT option values and BOOLEAN prop names (real files name the
 // property "Property 1" and put the state in the value, so the value is what carries the meaning).
@@ -612,6 +615,7 @@ function visit(ac: AuditCtx, node: IrNode, w: WalkContext, ctx: WalkCtx): void {
   if (node.type === "TEXT") {
     const runs: RunLike[] = Array.isArray(node.runs) && node.runs.length ? node.runs : [{ ...ifDefined("font", node.font), ...ifDefined("tokens", node.textTokens), ...ifDefined("textStyle", node.styles && node.styles.text) }];
     for (const r of runs) {
+      if (!r) continue;
       const typoBound = !!(r.textStyle || (node.styles && node.styles.text) || (r.tokens && (r.tokens.fontSize || r.tokens.fontFamily || r.tokens.lineHeight)) || (node.textTokens && (node.textTokens.fontSize || node.textTokens.fontFamily)));
       tally("typography", typoBound);
       if (r.font && r.font.color) {
@@ -721,23 +725,43 @@ function textChecks(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): voi
   }
   // Contrast against what it sits on (visible-tree.ts: the ancestors and the siblings beneath, composited). WCAG exempts
   // an inactive component's text, which kits draw by fading it (boundaryCheck and cross-check exempt it too).
-  const fg = parseHex(font.color);
-  if (!fg || isDisabledLayer(node) || w.ancestors.some((a) => isDisabledLayer(a.node))) return;
+  const runs = colouredRuns(node); // in several colours: each part is judged on its own
+  const colour = firstColour(node), fg = parseHex(colour);
+  if (!(fg || runs) || isDisabledLayer(node) || w.ancestors.some((a) => isDisabledLayer(a.node))) return;
   const opacity = w.ancestors.reduce((o, a) => o * layerOpacity(a.node), layerOpacity(node));
   if (opacity <= 0) return; // renders nothing
   const { color: bg } = w.backdrop;
-  const size = typeof font.size === "number" ? font.size : null;
-  const bold = (font.weightValue || 0) >= 700 || /bold|black|heavy/i.test(font.weight || "");
-  const large = size != null && (size >= 24 || (size >= 18.66 && bold));
-  const need = large ? 3 : 4.5;
+  const isLarge = (f: FontSpec): boolean => {
+    const size = typeof f.size === "number" ? f.size : null;
+    const bold = (f.weightValue || 0) >= 700 || /bold|black|heavy/i.test(f.weight || "");
+    return size != null && (size >= 24 || (size >= 18.66 && bold));
+  };
+  const needs = (f: FontSpec): number => (isLarge(f) ? 3 : 4.5);
+  const need = runs ? Math.max(...runs.map((r) => needs(r.font))) : needs(font);
   const assumed = !bg;
   const base = bg || WHITE;
   const behind = throughLayers(base, w.ancestors);
   if (w.backdrop.complex || behind.complex) { add("info", "contrast-manual", `${cite(node)} sits on a gradient/image — check text contrast manually (needs ${need}:1)`, node, here, textExtra(node)); return; }
-  const ink = over({ ...fg, a: fg.a * layerOpacity(node) }, base);
-  const ratio = contrastRatio(throughLayers(ink, w.ancestors).color, behind.color);
+  const ratioOf = (ink: Rgba): number => contrastRatio(throughLayers(ink, w.ancestors).color, behind.color);
+  if (runs) {
+    // one finding per layer (its id is the code and the node): the part that falls shortest, then the others
+    const byEye = runs.filter((r) => r.byEye);
+    if (byEye.length) add("info", "contrast-manual", `${cite(node)} has ${byEye.length > 1 ? "parts" : "a part"} painted with a gradient, an image or a blended colour (${byEye.map((r) => quoted(r.text)).join(", ")}) — check text contrast manually (needs ${Math.max(...byEye.map((r) => needs(r.font)))}:1)`, node, here, textExtra(node));
+    const low = runs.filter((r) => !r.byEye && r.solids.length).map((r) => {
+      const drawn = r.solids.reduce((under, c) => over(c, under), base);
+      return { r, need: needs(r.font), ratio: ratioOf(over({ ...drawn, a: layerOpacity(node) }, base)), colour: r.solids.length > 1 ? formatHex(drawn) : r.font.color };
+    }).filter((x) => x.ratio < x.need).sort((a, b) => a.ratio / a.need - b.ratio / b.need);
+    const worst = low[0];
+    if (worst) {
+      const rest = low.slice(1).map((x) => `${quoted(x.r.text)} ${r1(x.ratio)}:1 of ${x.need}:1 (${x.colour})`);
+      add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(worst.ratio)}:1 is below WCAG AA ${worst.need}:1 on the part ${quoted(worst.r.text)} (${worst.need === 3 ? "large" : "normal"} text, ${worst.colour}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})${rest.length ? `; also ${rest.join(", ")}` : ""}`, node, here, { ratio: r1(worst.ratio), required: worst.need, ...textExtra(node) });
+    }
+    return;
+  }
+  if (!fg) return;
+  const ratio = ratioOf(over({ ...fg, a: fg.a * layerOpacity(node) }, base));
   if (ratio < need) {
-    add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(ratio)}:1 is below WCAG AA ${need}:1 (${large ? "large" : "normal"} text, ${font.color}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})`, node, here, { ratio: r1(ratio), required: need, ...textExtra(node) });
+    add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(ratio)}:1 is below WCAG AA ${need}:1 (${need === 3 ? "large" : "normal"} text, ${colour}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})`, node, here, { ratio: r1(ratio), required: need, ...textExtra(node) });
   }
 }
 

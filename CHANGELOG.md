@@ -245,6 +245,13 @@ list of merged PRs.
   - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
     10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
+- A text in several colours is no longer judged by its first colour alone:
+  - The audit measures the contrast of each part and quotes the ones that fail. It says "check by eye" for a part painted
+    with a gradient or an image.
+  - Cross-check reads the variables of every part, gradient stops included, for the token pairs and for colours bound in
+    different modes.
+  - Verify lists the later parts' colours as not compared (`run colours`), so you know to check them by eye. It reads the
+    first part's colour where those words are: `<p><b>Total</b> due</p>` with the right colours is no longer reported.
 
 ## [0.3.1] - 2026-12-22
 

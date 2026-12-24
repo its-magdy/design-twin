@@ -832,6 +832,15 @@ else {
     tags("Stored Gamma").length === 0 && JSON.stringify(tags("Shown Gamma")) === '["select"]' && tags("Old note").length === 0 && JSON.stringify(tags("New note")) === '["textarea"]');
   check("a control candidate's ownText is its value (a tagged control's own text, the matcher's sharing/scoping rule), with no text range",
     out.text["Typed crate"]?.exact[0]?.ownText === "Typed crate" && out.text["Typed crate"]?.exact[0]?.rangeRect === null);
+  // a text in several colours (#315): the colour is the first part's, wherever the build put the element around it
+  await pg.setContent(`<!doctype html><html><body style="margin:0;color:rgb(51, 51, 51)"><p data-dt-node="81:1"><b style="color:rgb(176, 0, 32)">Total</b> due</p>` +
+    `<p data-dt-node="81:2">Total <b style="color:rgb(176, 0, 32)">due</b></p><p data-dt-node="81:3"><i style="position:absolute;color:rgb(0, 0, 255)">New:</i>Total <b style="color:rgb(176, 0, 32)">due</b></p>` +
+    `<p data-dt-node="81:4"><b style="color:rgb(176, 0, 32)">Sum</b> due</p></body>`);
+  await pg.evaluate(PAGE_RUNTIME);
+  const firsts = await pg.evaluate(measureElements, { frameRect: { x: 0, y: 0, w: 800, h: 600 }, keys: ["color"], items: ["81:1", "81:2", "81:3", "81:4"].flatMap((id) => [undefined, "Total "].map((colourOf) =>
+    ({ nodeId: id, path: `[data-dt-node="${id}"]`, isText: true, isPaint: false, isPlaceholder: false, sharesWith: null, ...(colourOf === undefined ? {} : { colourOf }) }))) });
+  const reads = firsts.map((r) => r.styles.color === "rgb(176, 0, 32)" ? "red" : r.styles.color === "rgb(51, 51, 51)" ? "grey" : String(r.styles.color));
+  check(`[runs] a text in several colours is read where its first part's words are, else (and for any other text) as before (got ${reads.join()})`, reads.join() === "grey,red,grey,grey,grey,grey,grey,grey");
   // the profiles' centre stroke (outline + offset −w/2) as Chromium computes it
   const [ring] = await pg.evaluate(measureElements, { frameRect: { x: fr?.x ?? 0, y: fr?.y ?? 0, w: 800, h: 600 }, keys: ["borderWidth", "borderColor"],
     items: [{ nodeId: "80:9", path: '[data-dt-node="80:9"]', isText: false, isPaint: false, isPlaceholder: false, sharesWith: null }] });

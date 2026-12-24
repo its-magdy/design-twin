@@ -17,7 +17,7 @@
 // Every decision — which element is a spec's, which frame root wins, what a null means — is in
 // probe-match.ts, which is pure and unit-tested without a browser.
 
-import type { PageCanvasContext, PageDocument, PageElement, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
+import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- the page, as far as these functions use it (page-dom.ts)
 declare const document: PageDocument;
@@ -349,6 +349,8 @@ export interface MeasureItem {
   sidesSpec?: number[];
   /** the design stacks solid fills on it: does the build lay anything over its background (styles.layersOver)? */
   layersSpec?: boolean;
+  /** the text is in several colours and the spec's is its first part's, these words: read it where they are */
+  colourOf?: string;
   /** the spec's x or width is the design's ink: the text's own ink is measured too (textBox.ink) */
   inkSpec?: boolean;
 }
@@ -443,6 +445,19 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     }
     const first = owners[0];
     return first ? { owner: first, mixed } : null;
+  };
+  /** the element whose own text starts with `words` (or is their start), the first in document order; null = none does */
+  const holderOf = (el: PageElement, words: string): PageElement | null => {
+    const flat = (t: string): string => t.replace(/\s+/g, " ").trim().toLowerCase();
+    const want = flat(words), kids = Array.from(el.children);
+    for (const n of controlText(el) === null ? Array.from(el.childNodes) : []) {
+      const child = n.nodeType === 3 ? undefined : kids.find((c) => (c as PageNode) === n);
+      const t = n.nodeType === 3 ? flat(n.nodeValue || "") : "";
+      if (t && (t.startsWith(want) || want.startsWith(t))) return el;
+      const found = child ? holderOf(child, words) : null;
+      if (found) return found;
+    }
+    return null;
   };
   const SHAPES = "path, rect, circle, ellipse, polygon, polyline, line, use, text";
   // a table's cells by row and column (spans filled in), in the order the rows are drawn: a header group first, a footer
@@ -884,7 +899,12 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         case "fontWeight": { const w = parseFloat(typoCs.getPropertyValue("font-weight")); put(k, Number.isFinite(w) ? w : null, "no numeric font-weight"); break; }
         case "lineHeight": { const v = typoCs.getPropertyValue("line-height"); put(k, v === "normal" ? null : px(v), "line-height: normal — its pixel value depends on the font's metrics"); break; }
         case "letterSpacing": { const v = typoCs.getPropertyValue("letter-spacing"); put(k, v === "normal" ? 0 : px(v), "no computed letter-spacing"); break; }
-        case "color": put(k, rgba(typoCs.getPropertyValue("color")), "no computed color"); break;
+        case "color": {
+          // (`<p><b>Total</b> due</p>`: the <p> owns text of its own, but the first part is the <b>'s)
+          const first = item.colourOf !== undefined ? holderOf(el, item.colourOf) : null;
+          put(k, rgba((first ? getComputedStyle(first) : typoCs).getPropertyValue("color")), "no computed color");
+          break;
+        }
         case "backgroundColor": {
           const bg = rgba(cs.getPropertyValue("background-color"));
           put(k, bg, "no computed background-color");

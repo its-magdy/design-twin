@@ -324,4 +324,33 @@ console.log("the same build served, publish, limits:");
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
+// ---------------------------------------------------------------- a text in several colours (#315)
+console.log("A text in several colours:");
+{
+  type Runs = NonNullable<NodeInput["runs"]>;
+  const part = (t: string, color?: string, extra: Partial<Runs[number]> = {}): Runs[number] => { const { color: _, ...f } = TXT; return { text: t, font: { ...f, ...(color ? { color } : {}) }, ...extra }; };
+  const mixed = (id: string, runs: Runs, extra: Partial<NodeInput> = {}): NodeInput => text(id, "Label", runs.map((r) => r.text).join(""), runs[0]?.font ?? TXT, { runs, ...extra });
+  const gradient = { type: "gradient" as const, kind: "GRADIENT_LINEAR" as const, stops: [{ pos: 0, color: "#ff0000" }] };
+  const e = expect1([
+    mixed("9:1", [part("Total ", "#333333"), part("due", "#b00020"), part(" now", "#333333"), part("!", "#0a7d32")]),
+    mixed("9:2", [part("Total ", "#333333"), part("due", "#333333", { font: { ...TXT, weight: "Bold" } })]),
+    mixed("9:3", [part("  ", "#0000ff"), part("Total", "#333333"), part(" ", "#ff0000")]),
+    mixed("9:4", [part("Total ", undefined, { fills: [gradient] }), part("due", "#b00020")]),
+    mixed("9:5", [part("Total ", "#333333"), part("due", undefined, { fills: [gradient] })]),
+    mixed("9:6", [part("Total ", "#333333"), part("due")]),
+    text("9:7", "Plain", "Total", TXT),
+  ]);
+  const listed = (id: string) => ncOn(e, id, "run colours");
+  check(`[runs] the later parts' colours are listed as not compared, each once (${JSON.stringify(listed("9:1")?.value)})`, JSON.stringify(listed("9:1")?.value) === '["#b00020ff","#0a7d32ff"]' && /by eye/.test(listed("9:1")?.why ?? ""));
+  check("[runs] the first part's colour is still expected, with its words", spec(e, "9:1")?.color === "#333333ff" && spec(e, "9:1")?.colorOf === "Total ");
+  check("[runs] one colour in two weights lists no colours and is expected as before", listed("9:2") === undefined && spec(e, "9:2")?.color === "#333333ff" && spec(e, "9:2")?.colorOf === undefined);
+  check("[runs] spaces have no colour: the words' one is expected", listed("9:3") === undefined && spec(e, "9:3")?.color === "#333333ff");
+  check("[runs] a gradient first part: no colour is expected, the later one is listed", spec(e, "9:4")?.color === undefined && JSON.stringify(listed("9:4")?.value) === '["#b00020ff"]' && ncOn(e, "9:4", "gradient fill") !== undefined);
+  check("[runs] a gradient later part is listed as a gradient only", listed("9:5") === undefined && ncOn(e, "9:5", "gradient fill") !== undefined);
+  check("[runs] an export from before runs[].fills: nothing is made up for a part without a colour", listed("9:6") === undefined && spec(e, "9:6")?.color === "#333333ff");
+  check("[runs] a plain text is as before", listed("9:7") === undefined && spec(e, "9:7")?.color === "#333333ff" && spec(e, "9:7")?.colorOf === undefined);
+  const right = compare(e, measured([node("9:1", { color: "rgb(51, 51, 51)" })])), wrong = compare(e, measured([node("9:1", { color: "rgb(255, 0, 0)" })]));
+  check("[runs] the first colour right → no colour delta; wrong → one", deltasOn(right, "9:1", /color/).length === 0 && deltasOn(wrong, "9:1", /color/).length === 1);
+}
+
 report();
