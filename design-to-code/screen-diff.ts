@@ -57,17 +57,20 @@ function fieldDiffs(key: string, before: unknown, after: unknown, category: Diff
 
 // id -> { node, parentId, path, childIds }
 // `parent`: the parent NODE (null on a root) — the format normaliser decides grid-child noise by it.
-interface IndexEntry { node: IrNode; parent: IrNode | null; parentId: string | null; path: string; childIds: string[] }
+// `canvas`: the root whose move on the canvas also moves this node's own x/y (the root itself, or a layer whose ancestors are
+// all groups: Figma gives a group's children coordinates of what holds the group), else null. An `absolute` root is a layer
+// pulled on its own, laid over its parent: its x/y is its place there, not on the canvas.
+interface IndexEntry { node: IrNode; parent: IrNode | null; parentId: string | null; path: string; childIds: string[]; canvas: IrNode | null }
 function index(doc: ScreenDoc): Map<string, IndexEntry> {
   const out = new Map<string, IndexEntry>();
-  const walk = (node: IrNode, parent: IrNode | null, trail: string[]): void => {
+  const walk = (node: IrNode, parent: IrNode | null, trail: string[], canvas: IrNode | null): void => {
     if (!node || typeof node !== "object" || node.id === undefined) return;
     const here = [...trail, node.name || node.type || node.id];
     const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)) });
-    for (const k of kids) walk(k, node, here);
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas });
+    for (const k of kids) walk(k, node, here, node.type === "GROUP" ? canvas : null);
   };
-  for (const r of screenRoots(doc)) walk(r, null, []);
+  for (const r of screenRoots(doc)) walk(r, null, [], r.absolute ? null : r);
   return out;
 }
 
@@ -119,12 +122,35 @@ function readCells(a: IrNode, b: IrNode): [IrNode, IrNode] {
   return [keep(a), keep(b)];
 }
 
+// Moved with its root and nowhere else (0.02: both ends of both offsets are rounded to 2 decimals).
+function movedWithCanvas(old: IndexEntry, neu: IndexEntry, key: "x" | "y"): boolean {
+  if (!old.canvas || !neu.canvas) return false;
+  const off = (e: IndexEntry, root: IrNode): number => (e.node[key] ?? 0) - (root[key] ?? 0);
+  return Math.abs(off(old, old.canvas) - off(neu, neu.canvas)) <= 0.02;
+}
+
+// `--no-assets` on ONE side: whether that graphic changed is unknown, so nothing about its file is compared. The other side
+// must be a graphic too (a file, its geometry, a hidden one, or a vector with nothing to paint or a frame with no area, which carry no mark):
+// a layer that became a graphic, or stopped being one, is a change.
+const ASSET_KEYS = new Set(["asset", "assetFrom", "assetSkipped", "geometry"]);
+const VECTORS = new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "LINE", "POLYGON", "ELLIPSE"]);
+const noArea = (n: IrNode): boolean => n.box?.w === 0 || n.box?.h === 0; // an icon frame that draws nothing: marked only by --no-assets
+const hasGraphic = (n: IrNode): boolean => n.asset !== undefined || n.geometry !== undefined;
+const skippedBeside = (a: IrNode, b: IrNode): boolean => a.assetSkipped === true && b.assetSkipped !== true && (hasGraphic(b) || b.assetSkipped === "hidden" || VECTORS.has(b.type) || noArea(b));
+const assetUnknown = (a: IrNode, b: IrNode): boolean => skippedBeside(a, b) || skippedBeside(b, a);
+// An exported file has the layer's transform drawn in, so it sits under `sourceTransform` there and bare on a skipped one.
+const bareTransform = (n: IrNode): IrNode => { const { sourceTransform, ...rest } = n; return { ...rest, ...sourceTransform }; };
+
 function nodeFields(old: IndexEntry, neu: IndexEntry, raw = false): FieldDiff[] {
-  const [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
+  let [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
+  const noAsset = assetUnknown(before, after);
+  if (noAsset) [before, after] = [bareTransform(before), bareTransform(after)];
   const fields: FieldDiff[] = [];
   const noProps = before.propsUnreadable || after.propsUnreadable; // unknown on one side: no property is known to have changed
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (noProps && (key === "props" || key === "propTokens" || key === "propsUnreadable")) continue;
+    if (noAsset && ASSET_KEYS.has(key)) continue;
+    if ((key === "x" || key === "y") && movedWithCanvas(old, neu, key)) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
   }
@@ -158,6 +184,7 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   const stub = (n: IrNode): boolean => n.unreadable !== undefined;
   const stubsNew = lostIn(B, stub), stubsOld = lostIn(A, stub), noPropsAny = [...new Map([...lostIn(A, (n) => !!n.propsUnreadable), ...lostIn(B, (n) => !!n.propsUnreadable)].map((l) => [l.id, l])).values()];
   const cellsAny = [...new Map([...lostIn(A, cellLost), ...lostIn(B, cellLost)].map((l) => [l.id, l])).values()];
+  const noAssets = [...B].flatMap(([id, b]) => { const a = A.get(id); return a && assetUnknown(a.node, b.node) && (hasGraphic(a.node) || hasGraphic(b.node)) ? [{ id, name: b.node.name }] : []; });
   const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
   const underStub = (idx: Map<string, IndexEntry>, e: IndexEntry): boolean => {
     for (let p: string | null | undefined = e.parentId; p !== null && p !== undefined; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
@@ -196,6 +223,15 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) — ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
+  // The export does not say what holds the pulled layer. A page walk's frame is on the canvas, and so is one whose x/y is its
+  // page position; any other may sit inside a frame that was not pulled, where a move counts.
+  const onPage = (doc: ScreenDoc, n: IrNode): boolean => "tree" in doc || (n.x === n.box?.x && n.y === n.box?.y);
+  for (const [id, b] of B) {
+    const a = A.get(id);
+    if (!a || stubIds.has(id) || a.canvas !== a.node || b.canvas !== b.node || (a.node.x === b.node.x && a.node.y === b.node.y) || (onPage(oldDoc, a.node) && onPage(newDoc, b.node))) continue;
+    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} → ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
+  }
+  if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) — not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
 }
