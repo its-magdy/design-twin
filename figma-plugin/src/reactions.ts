@@ -347,7 +347,8 @@ export async function giveReactions(node: ReactiveNode, list: readonly Reaction[
   return flow;
 }
 
-/** Apply a resolved setReactions op, keeping the reactions it replaces. Pushes its Change once Figma took the list. */
+/** Apply a resolved setReactions op, keeping the reactions it replaces. Its Change is pushed once Figma took the list,
+ *  before the checks that follow. */
 export async function applyReactions(t: ReactionTarget, consent: () => void, changes: Change[]): Promise<AppliedWrite> {
   const { node } = t;
   stillInDocument(node); // resolved before the batch ran: deleted since, it fails as its lookup would have
@@ -370,8 +371,7 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
   const applied: AppliedWrite = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
   const firstAdded = started();
   if (firstAdded) applied.flowAdded = firstAdded.name;
-  // A page's first connection starts a flow of its own (Figma's doing): a later op on that flow expects it.
-  if (!removedWith(node)) { backFrom(node, ["reactions", "flow"]); if (firstAdded) flowAdded(firstAdded.nodeId); w.settle(); }
+  if (!removedWith(node)) w.settle();
   const change: Change = {
     applied,
     kind: "prototype change",
@@ -389,9 +389,15 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
       return undefined;
     },
   };
+  // On the list before anything below can throw: the interactions are set, so the batch must be able to put them back.
   changes.push(change);
   // Deleted during the await: the change went with it (the put-back says so), and the op fails as missing.
   stillInDocument(node);
+  // Changed or locked during it: put back, and shown to the designer.
+  backFrom(node, ["reactions", "flow"]);
+  stillUnlocked(node);
+  // A page's first connection starts a flow of its own (Figma's doing): a later op on that flow expects it.
+  if (firstAdded) flowAdded(firstAdded.nodeId);
   for (const d of t.dests) stillInDocument(d, "destination");
   return change.applied;
 }

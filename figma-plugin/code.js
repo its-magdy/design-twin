@@ -14943,11 +14943,7 @@
     const applied = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
     const firstAdded = started();
     if (firstAdded) applied.flowAdded = firstAdded.name;
-    if (!removedWith(node)) {
-      backFrom(node, ["reactions", "flow"]);
-      if (firstAdded) flowAdded(firstAdded.nodeId);
-      w.settle();
-    }
+    if (!removedWith(node)) w.settle();
     const change = {
       applied,
       kind: "prototype change",
@@ -14968,6 +14964,9 @@
     };
     changes.push(change);
     stillInDocument(node);
+    backFrom(node, ["reactions", "flow"]);
+    stillUnlocked(node);
+    if (firstAdded) flowAdded(firstAdded.nodeId);
     for (const d of t.dests) stillInDocument(d, "destination");
     return change.applied;
   }

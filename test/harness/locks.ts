@@ -303,6 +303,74 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  name: "a layer locked during the very await that writes it: put back, and nothing passes without a card",
+  async run() {
+    const PAINT = "S:warm,", GLOW = "S:glow,";
+    const styled = async (): Promise<World> => {
+      const w = await world("approves", true);
+      for (const st of [{ id: PAINT, name: "Warm", key: "local-warm", type: "PAINT", paints: [{ type: "SOLID", color: { r: 1, g: 0, b: 0 } }] }, { id: GLOW, name: "Glow", key: "local-glow", type: "EFFECT", effects: [{ type: "LAYER_BLUR", blurType: "NORMAL", radius: 4, visible: true }] }]) {
+        w.scene.styles[st.id] = st;
+        (st.type === "PAINT" ? w.scene.localStyles.paint : w.scene.localStyles.effect).push(st);
+      }
+      return w;
+    };
+    const during = (n: FakeNode, setter: string, then: () => void): void => {
+      const real = n[setter] as (v: unknown) => Promise<void>;
+      let first = true;
+      n[setter] = async (v: unknown) => { await real(v); if (first) then(); first = false; };
+    };
+    const look = (n: FakeNode): string => JSON.stringify([n.reactions, n.fills, n.fillStyleId, n.strokes, n.strokeStyleId, n.effects, n.effectStyleId, n.name]);
+    for (const [what, setter, op] of [
+      ["prototype links", "setReactionsAsync", (n) => ({ op: "setReactions", nodeId: id(n), reactions: ON_CLICK_BACK })],
+      ["a paint style", "setFillStyleIdAsync", (n) => ({ op: "patch", nodeId: id(n), set: { styles: { fill: "Warm" } } })],
+      ["a stroke style", "setStrokeStyleIdAsync", (n) => ({ op: "patch", nodeId: id(n), set: { styles: { stroke: "Warm" } } })],
+      ["an effect style", "setEffectStyleIdAsync", (n) => ({ op: "patch", nodeId: id(n), set: { styles: { effect: "Glow" } } })],
+    ] as Array<[string, string, (n: FakeNode) => WriteOp]>) {
+      const w = await styled();
+      const { free, open, pin } = w.n;
+      const was = look(free);
+      during(free, setter, () => { open.locked = true; });
+      const r = await write(w, [op(free)]);
+      ok(`[LOCK] ${what}, no card: put back and refused (got ${r.error ?? "ok"})`, !r.ok && /'Free' \([^)]+\) was locked while the write was being applied/.test(String(r.error)) && r.applied.length === 0 && look(free) === was && cards(w).length === 0);
+      // With a card up for another layer: it comes back anew, naming this one, and then applies.
+      const v = await styled();
+      during(v.n.free, setter, () => { v.n.open.locked = true; });
+      const again = await write(v, [{ op: "patch", nodeId: id(v.n.pin), set: { opacity: 0.4 } }, op(v.n.free)]);
+      ok(`[LOCK] …under a card: a second one names it first (got ${JSON.stringify(cards(v).map((c) => linesOf(c)[0]))}, ${again.error ?? "ok"})`, again.ok && cards(v).length === 2 && /'Free' \(inside the locked 'Open'\)/.test(String(linesOf(cards(v)[1])[0])) && look(v.n.free) !== was);
+      const named = await styled();
+      const x = await both(named, [op(named.n.pin)]);
+      ok(`[LOCK] …a locked layer the designer was shown takes it (${x.r.error ?? "ok"})`, x.r.ok && cards(named).length === 1 && String(pin.name) === "Pin");
+    }
+    // …and rejected there instead, nothing of the first run is left.
+    const j = await world("real");
+    during(j.n.free, "setReactionsAsync", () => { j.n.open.locked = true; });
+    const up = await whileUp(j, [{ op: "patch", nodeId: id(j.n.pin), set: { opacity: 0.4 } }, { op: "setReactions", nodeId: id(j.n.free), reactions: ON_CLICK_BACK }], () => {});
+    const left = JSON.stringify(j.n.free.reactions);
+    await up.answer("reject");
+    ok(`[LOCK] prototype links under a card: taken back before it is shown anew, and rejected there (got ${left})`, up.r === null && left === "[]" && JSON.stringify(j.n.free.reactions) === "[]" && j.n.pin.opacity === 1);
+    // A swap gives its instance the layer's links: the layer locked meanwhile stays, and the instance goes.
+    const s = await world();
+    const comp = s.make("createComponent", "Chip");
+    s.n.free.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }];
+    const create = comp.createInstance as () => FakeNode;
+    comp.createInstance = () => { const n = create(); during(n, "setReactionsAsync", () => { s.n.open.locked = true; }); return n; };
+    const swap = await write(s, [{ op: "replaceWithInstance", nodeId: id(s.n.free), component: "Chip" }]);
+    ok(`[LOCK] a swapped layer locked as its links are given to the instance: refused, the instance taken back (got ${swap.error ?? "ok"}, ${names(s.n.open)})`, !swap.ok && /locked/.test(String(swap.error)) && names(s.n.open) === "Free,Note,Pin" && s.n.free.removed === false);
+    // The re-send's own awaits: a font, then a text style on a kept text.
+    const w = await styled();
+    const tree = (style: boolean): WriteOp => ({ op: "createTree", tree: { key: "home", name: "Home", children: [{ name: "Head", handle: "head", text: "Hi", ...(style ? { styles: { text: "Body" } } : {}) }] } });
+    const root = builtRoot(w, await write(w, [tree(false)]));
+    w.hooks.onStyle = async () => { root.locked = true; };
+    const r = await write(w, [tree(true)]);
+    ok(`[LOCK] a kept text of a re-send, as its text style is set: put back (got ${r.error ?? "ok"})`, !r.ok && /'Head' \([^)]+\) was locked while/.test(String(r.error)) && r.applied.length === 0 && byName(root, "Head")?.textStyleId === "");
+    // A layer built into a frame that is locked as the layer's own text style is set.
+    const b = await styled();
+    const home = builtRoot(b, await write(b, [{ op: "createTree", tree: { key: "home", name: "Home", children: [{ name: "One" }] } }]));
+    b.hooks.onStyle = async () => { home.locked = true; };
+    const into = await write(b, [{ op: "createTree", tree: { key: "home", name: "Home", children: [{ name: "One" }, { name: "New", text: "Hi", styles: { text: "Body" } }] } }]);
+    ok(`[LOCK] a layer built into a frame locked meanwhile: taken back (got ${into.error ?? "ok"})`, !into.ok && /the frame 'Home' \([^)]+\) is locked/.test(String(into.error)) && names(home) === "One");
+  },
+}, {
   name: "a re-send that adds or rebuilds a layer never moves a locked one beside it, nor the designer's own",
   async run() {
     type Kid = Record<string, unknown>;
