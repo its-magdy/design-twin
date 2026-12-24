@@ -71,6 +71,14 @@ function sourceOf(doc: ScreenDoc): { file: string; key: string | null } | null {
   if (!file) return null;
   return { file, key: exp?.sourceFileKey || null };
 }
+/** `src` with the key a page walk leaves out of a screen's export (it stamps the index rows alone): the one key every row
+ *  of the export's own page directory carries, a directory being one Figma file's (pages-layout.ts pickPageDir). */
+function keyedSource(src: { file: string; key: string | null } | null, file: string, exportDir: string, rows: readonly IndexRow[]): { file: string; key: string | null } | null {
+  if (!src || src.key) return src;
+  const dir = path.relative(exportDir, path.dirname(file)).split(path.sep).join("/") + "/";
+  const keys = new Set(rows.filter((r) => typeof r.file === "string" && r.file.startsWith(dir)).map((r) => r.sourceFileKey ?? null));
+  return keys.size === 1 ? { file: src.file, key: [...keys][0] ?? null } : src;
+}
 /** Whether an index row is of the Figma file `src` (the key decides when both carry one, else the file name, as
  *  pages-layout.ts reads two rows of one node); null when either side is unstamped. */
 function sameSource(r: IndexRow, src: { file: string; key: string | null } | null): boolean | null {
@@ -112,11 +120,12 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
   let hit: { file: string; doc: ScreenDoc | null } | null = tryFile(plan.file && /\.json$/i.test(plan.file) ? plan.file : null);
   const ix = exportIndexOf(exportDir, cache);
   const rows = ix.rows;
-  // a row's screen file: the index's pointer, read inside the export only
-  const tryRow = (r: IndexRow): { file: string; doc: ScreenDoc } | null => {
+  // a row's screen file: the index's pointer, read inside the export only; doc null when it cannot be read
+  const unread = (r: IndexRow): { file: string; doc: null } => ({ file: ix.fileOf(r) ?? path.resolve(exportDir, r.file), doc: null });
+  const tryRow = (r: IndexRow): { file: string; doc: ScreenDoc | null } => {
     const f = ix.fileOf(r);
     const doc = f === null ? null : readJsonOrNull(f, isScreenDoc);
-    return f !== null && doc ? { file: f, doc } : null;
+    return f !== null && doc ? { file: f, doc } : unread(r);
   };
   // the plan's node (node-artefacts.ts planNode), then — a lookup hint, not its identity — the id in its `screen` stem
   const ids = [planNode(plan, planFile), nodeIdFromStem(plan.screen)].filter((id): id is string => !!id);
@@ -131,11 +140,11 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
     // node ids repeat across Figma files: every row of the id that names a file (doc null: it cannot be read), and
     // whether one of them is the header's file
     const filed = (id ? rows.filter((r) => r.id === id && typeof r.file === "string" && r.file) : [])
-      .map((r): { r: IndexRow; now: { file: string; doc: ScreenDoc | null } } => ({ r, now: tryRow(r) ?? { file: ix.fileOf(r) ?? path.resolve(exportDir, r.file), doc: null } }));
+      .map((r) => ({ r, now: tryRow(r) }));
     const own = filed.find((x) => sameFile(x.now.file, header.file));
     if (own) { if (!row || row.id === id) row = own.r; }
     else {
-      const src = sourceOf(header.doc);
+      const src = keyedSource(sourceOf(header.doc), header.file, exportDir, rows);
       const fromSource = filed.filter((x) => sameSource(x.r, src) === true);
       // a row whose Figma file is unknown: an unstamped row; for an unstamped header, a stamped row too only when the
       // whole index is of one Figma file (else it may be another file's node)
@@ -144,13 +153,22 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
       // another Figma file, never a pick among several. Only one that can be read is a pick among some that cannot; with
       // none, every row of the header's Figma file says the same (its export is missing), a row of an unknown one only alone
       const candidates = fromSource.length ? fromSource : unknown, readable = candidates.filter((x) => x.now.doc);
-      const pick = readable.length === 1 ? readable[0] : !readable.length && (fromSource.length || unknown.length === 1) ? candidates[0] : undefined;
+      // (a name two Figma files share does not say whose missing export it is)
+      const shared = !!src && !src.key && new Set(rows.flatMap((r) => (r.sourceFile === src.file && r.sourceFileKey ? [r.sourceFileKey] : []))).size > 1;
+      const pick = readable.length === 1 ? readable[0] : !readable.length && (fromSource.length ? !shared : unknown.length === 1) ? candidates[0] : undefined;
       if (pick) { hit = pick.now; row = pick.r; staleFile = plan.file; }
       else { row = null; noRow = true; } // a row of the id may be another Figma file's
     }
   }
-  if (!hit && row) hit = tryRow(row);
+  if (!hit && row) { const now = tryRow(row); if (now.doc) { hit = now; headerId = row.id; } }
   if (!hit) return null;
+  // the row read is an older pull of the screen, and the newer one's file is gone
+  const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.missingNewerOf(row) : undefined;
+  if (newer) {
+    staleFile = path.relative(cwd, hit.file).split(path.sep).join("/");
+    row = newer;
+    hit = unread(newer);
+  }
   const root: IrNode | undefined = hit.doc ? screenRoots(hit.doc)[0] : undefined;
   const exp = hit.doc && screenExportOf(hit.doc);
   const nodeId = hit.doc ? docNodeId(hit.doc) : headerId;

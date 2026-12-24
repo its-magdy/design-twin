@@ -185,6 +185,9 @@ export interface ExportIndex {
   /** when the row's screen was pulled: its own `exportedAt`, else the root index's for a row the root index lists (a
    *  page walk stamps its root index once); undefined when neither is there */
   exportedAtOf(row: IndexRow): string | undefined;
+  /** a page index's row of the same screen, pulled later than `row` by its own date, whose file is missing: `rows` keeps
+   *  the row that has a file, so `row` is an older pull of the screen. undefined: none is known */
+  missingNewerOf(row: IndexRow): IndexRow | undefined;
 }
 
 // A page's identity: its id, else (an export from before page ids) its name — buildPageLayout's bucket key.
@@ -218,6 +221,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const byId = new Map<string, IndexRow[]>();
   const files = new Set<string>();
   const fromRoot = new Set<IndexRow>();
+  const lost: IndexRow[] = []; // page index rows whose file is not there, dropped beside another row of their screen
   // when the row's screen file was last written; -1 when it cannot be read (it loses to any row whose file is there)
   const written = new Map<IndexRow, number>();
   const writtenAt = (row: IndexRow): number => {
@@ -250,9 +254,10 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     const newer = (k: IndexRow): boolean => writtenAt(row) > writtenAt(k);
     const conflicts = candidates.filter((k) => (fromRoot.has(k) || !newer(k) ? sameScreen(row, k) : sameScreen(k, row)));
     if (!conflicts.length) { keep(row, false); return; }
-    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) return;
+    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) { if (hasFile(row) && writtenAt(row) < 0) lost.push(row); return; }
     const at = Math.min(...conflicts.map((k) => rows.indexOf(k))); // the earliest: removing the others leaves it in place
     for (const k of conflicts) {
+      if (hasFile(k) && writtenAt(k) < 0) lost.push(k);
       rows.splice(rows.indexOf(k), 1);
       const bucket = byId.get(k.id) ?? [];
       bucket.splice(bucket.indexOf(k), 1);
@@ -315,6 +320,11 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const rootStamp = rootDoc?.exportedAt || undefined;
   const label = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : undefined;
+  const exportedAtOf = (row: IndexRow): string | undefined => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined);
+  const missingNewerOf = (row: IndexRow): IndexRow | undefined => {
+    const at = Date.parse(exportedAtOf(row) ?? "");
+    return lost.find((l) => l.id === row.id && Date.parse(l.exportedAt ?? "") > at && (sameScreen(row, l) || sameScreen(l, row)));
+  };
   return {
     root,
     indexed: rootDoc !== null,
@@ -328,7 +338,8 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     flowsKnown,
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
-    exportedAtOf: (row) => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined),
+    exportedAtOf,
+    missingNewerOf,
   };
 }
 
