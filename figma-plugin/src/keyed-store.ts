@@ -75,22 +75,35 @@ export function readOld(n: SceneNode, key: string): OldNode<SceneNode> | null {
   const root = readNode(n, key);
   if (!root) return null;
   const byId = new Map<string, SceneNode>();
-  const walk = (o: OldNode<SceneNode>, see: (o: OldNode<SceneNode>, parent: OldNode<SceneNode> | null) => void, parent: OldNode<SceneNode> | null): void => { see(o, parent); for (const c of o.children) walk(c, see, o); };
-  walk(root, (o) => byId.set(o.ref.id, o.ref), null);
-  walk(root, (o, parent) => {
-    if (!parent) return;
-    const id = o.ref.getPluginData(PARENT_DATA);
-    if (id === "") o.home = null;
-    else if (id !== parent.ref.id) { const home = byId.get(id); if (home) o.home = home; }
-  }, null);
+  const walk = (o: OldNode<SceneNode>, see: (o: OldNode<SceneNode>) => void): void => { see(o); for (const c of o.children.concat(o.strays || [])) walk(c, see); };
+  walk(root, (o) => byId.set(o.ref.id, o.ref));
+  walk(root, (o) => {
+    if (o === root) return;
+    const id = o.ref.getPluginData(PARENT_DATA), home = byId.get(id);
+    if (id === "") o.home = "unknown";
+    else if (!home) o.home = "gone";
+    else if (!o.ref.parent || id !== o.ref.parent.id) o.home = { ref: home };
+  });
   return root;
+}
+/** The spec's own layers below a copy or a drawing `n`: moved into it (its own layers have no spec). */
+function movedInto(n: SceneNode, key: string): Array<OldNode<SceneNode>> {
+  const out: Array<OldNode<SceneNode>> = [];
+  if (n.type === "INSTANCE" || !("children" in n)) return out;
+  for (const c of n.children) {
+    const o = keyBuilt(c, key) ? readNode(c, key) : null;
+    if (o) out.push(o); else out.push(...movedInto(c, key));
+  }
+  return out;
 }
 function readNode(n: SceneNode, key: string): OldNode<SceneNode> | null {
   let spec: unknown;
   try { spec = JSON.parse(n.getPluginData(SPEC_DATA)) as unknown; } catch { return null; }
   if (!isObj(spec)) return null;
   const children: Array<OldNode<SceneNode>> = [];
-  if (holds(n)) {
+  const whole = spec.clone !== undefined || spec.svg !== undefined || spec.svgFile !== undefined;
+  const strays = whole ? movedInto(n, key) : [];
+  if (!whole && holds(n)) {
     for (const c of n.children) {
       // A layer the designer added (or a copy they made of one of the key's, which carries its stamp): not the spec's.
       if (!keyBuilt(c, key)) continue;
@@ -98,6 +111,6 @@ function readNode(n: SceneNode, key: string): OldNode<SceneNode> | null {
       if (o) children.push(o);
     }
   }
-  return { ref: n, spec, children, ...(handEdited(n, spec) ? { edited: true } : {}) };
+  return { ref: n, spec, children, ...(strays.length ? { strays } : {}), ...(handEdited(n, spec) ? { edited: true } : {}) };
 }
 

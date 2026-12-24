@@ -359,6 +359,73 @@ export const cases: Case[] = [{
       ok(`[KEEP-RESEND] ordinary: ${what} (${names}; ${String(r.error)})`, r.ok && names === left && !(r.warnings ?? []).some((x) => /not in/.test(x)) && (what !== "an edited layer that was not moved" || (named(w, "T") === t && t.characters === "Mine" && t.opacity === 0.5)));
     }
 
+    const fails = async (w: Awaited<ReturnType<typeof reviewed>>, what: string, op: { op: "createTree"; tree: Spec }, error: RegExp): Promise<void> => {
+      const was = state(w);
+      const r = await send(w, [op]);
+      ok(`[KEEP-RESEND] ${what}: refused, nothing changed (${String(r.error)})`, !r.ok && state(w) === was && error.test(r.error ?? ""));
+    };
+    // B out of A, then A into B: both go back at once.
+    {
+      const first = S({ name: "A", children: [{ name: "B", children: [T] }] });
+      const w = await world(first);
+      named(w, "T").characters = "Total due";
+      into(named(w, "B"), named(w, "S"));
+      into(named(w, "A"), named(w, "B"));
+      await fails(w, "two frames moved into each other, a layer in them edited", first, /'B' .* is in 'S' .* now, not in 'A'/);
+    }
+    // Moved by an op of the batch that re-sends the design: the frame on record is still the design's.
+    {
+      const first = S({ ...A, children: [T] }, B);
+      const w = await world(first);
+      const n = named(w, "T");
+      n.characters = "Total due";
+      const both = await send(w, [{ op: "move", nodeId: String(n.id), parentId: String(named(w, "B").id) }, first]);
+      if (!both.ok) throw new Error(String(both.error));
+      await fails(w, "moved by the batch of the last re-send", first, /'T' .* is in 'B' .* now, not in 'A'/);
+    }
+    // The frame it was in deleted since: the way the error names keeps it.
+    for (const t of [T, { ...T, handle: "t" }]) {
+      const first = S({ name: "A", children: [t] }, B);
+      const w = await world(first);
+      const n = named(w, "T");
+      n.characters = "Total due";
+      into(n, named(w, "B"));
+      call(named(w, "A"), "remove");
+      await fails(w, "moved, and its frame deleted", first, /'T' .* is in 'B' .* now, not where the spec has it.*the frame it was in is gone, so send the spec with this layer where it is now/);
+      const r = await send(w, [S({ name: "A" }, { ...B, children: [...(B.children as Spec[]), t] })]);
+      ok(`[KEEP-RESEND] …the spec with the layer where it is now: kept, edit and all (${String(r.error)})`, r.ok && named(w, "T") === n && n.characters === "Total due");
+    }
+    // Into a copy, whose own layers have no spec: a group's, and a frame's.
+    for (const kind of ["group", "frame"]) {
+      const w = await reviewed();
+      const drawn = await send(w, [{ op: "createTree", tree: { name: "Drawn", children: [{ name: "Shape" }] } }]);
+      const src = named(w, "Drawn");
+      if (!drawn.ok) throw new Error(String(drawn.error));
+      if (kind === "group") src.type = "GROUP";
+      const copy: Spec = { clone: String(src.id), name: "Copy" };
+      const first = await send(w, [S({ ...A, children: [T] }, copy)]);
+      if (!first.ok) throw new Error(String(first.error));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      into(n, named(w, "Copy"));
+      await fails(w, `moved into a copied ${kind} the spec drops (${String(named(w, "Copy").type)})`, S({ ...A, children: [T] }), /'T' .* is in 'Copy' .* now, not in 'A'/);
+    }
+    // Results of an older plugin, with no record: nothing moved is never taken for a move, and a move is said.
+    {
+      const w = await world(S({ name: "A", children: [T] }, { name: "B", children: [T] }));
+      const mine = kids(named(w, "B"))[0];
+      if (mine) mine.characters = "Mine";
+      older(w);
+      const r = await send(w, [S({ name: "A", children: [T, T] })]);
+      ok(`[KEEP-RESEND] older plugin, ordinary: a frame dropped with an edited twin of a layer added elsewhere: it lands (${String(r.error)})`, r.ok && kids(named(w, "A")).length === 2 && !w.alive().some((x) => x.name === "B"));
+      const first = S({ ...A, children: [T] }, B);
+      const v = await world(first);
+      into(named(v, "T"), named(v, "B"));
+      older(v);
+      const said = await send(v, [first]);
+      ok(`[KEEP-RESEND] older plugin, moved and not edited: built again, and said (${JSON.stringify(said.warnings)}; ${String(said.error)})`, said.ok && (said.warnings ?? []).some((x) => /'T' .* is in 'B' .* now, not in 'A'/.test(x)));
+    }
+
     // A batch that fails puts the records back: the next re-send still knows where the layer was built.
     {
       const w = await world(S(A, T, B));

@@ -6,6 +6,7 @@
 // The plugin records on each node the frame it was built in (`OldNode.home` when it is in another one now). The update is
 // planned a second time with those layers back in their frames, as if nobody had moved them: one that is matched there is
 // one the spec still has. A layer the spec now has where it was moved to (same handle, or the same spec) is where it belongs.
+// With that frame deleted since, or no record (an earlier build's result), a layer is known by its handle or its spec alone.
 //
 // Pure: the plugin bundle inlines it (ES2019 lib).
 import { canonical, ownSpec, planUpdate, type OldNode, type Plan } from "./tree-diff.ts";
@@ -14,8 +15,8 @@ import { nodeKind, type TreeNodeSpec } from "./tree-spec.ts";
 
 export interface Stray<T> {
   ref: T;
-  /** the frame the spec has it in */
-  home: T;
+  /** the frame the spec has it in; null when that one has to be built first */
+  home: T | null;
   /** where it is in the new spec ("tree.children[1]") */
   path: string;
   /** the designer changed it, or a layer in it that the new spec still has, by hand */
@@ -28,27 +29,34 @@ const wholeNew = (s: TreeNodeSpec): string => canonical([ownSpec(s), (s.children
 function walk<T>(o: OldNode<T>, see: (n: OldNode<T>) => void): void {
   see(o);
   for (const c of o.children) walk(c, see);
+  for (const c of o.strays || []) walk(c, see);
 }
 
 /** `old` with the layers of `back` in the frames they were built in (a copy). */
 function putHome<T>(old: OldNode<T>, back: ReadonlySet<T>): OldNode<T> {
-  const nodes = new Map<T, OldNode<T>>(), parents = new Map<T, OldNode<T>>();
+  // All are taken out first, then each is put in its frame once that one is in the tree again: one may have been moved
+  // into another (B out of A, then A into B).
+  const out: Array<OldNode<T>> = [];
+  const inTree = new Map<T, OldNode<T>>();
   const copy = (o: OldNode<T>): OldNode<T> => {
-    const c: OldNode<T> = { ...o, children: o.children.map(copy) };
-    nodes.set(c.ref, c);
-    for (const k of c.children) parents.set(k.ref, c);
+    const c: OldNode<T> = { ...o, children: [], strays: [] };
+    for (const [from, to] of [[o.children, c.children], [o.strays || [], c.strays as Array<OldNode<T>>]] as const) for (const k of from) {
+      const n = copy(k);
+      if (back.has(k.ref)) out.push(n); else to.push(n);
+    }
     return c;
   };
   const root = copy(old);
-  for (const ref of back) {
-    const n = nodes.get(ref) as OldNode<T>, from = parents.get(ref), to = nodes.get(n.home as T);
-    if (!from || !to) continue;
-    let below = false; // never into itself
-    walk(n, (x) => { if (x === to) below = true; });
-    if (below) continue;
-    from.children = from.children.filter((c) => c !== n);
-    to.children.push(n);
-    parents.set(ref, to);
+  const add = (to: OldNode<T>, n: OldNode<T>): void => { to.children.push(n); walk(n, (x) => inTree.set(x.ref, x)); };
+  walk(root, (x) => inTree.set(x.ref, x));
+  for (let rest = out; rest.length;) {
+    const next = rest.filter((n) => {
+      const to = typeof n.home === "object" ? inTree.get(n.home.ref) : undefined;
+      if (to) add(to, n);
+      return !to;
+    });
+    if (next.length === rest.length) break; // each waits for another: not where any was built
+    rest = next;
   }
   return root;
 }
@@ -57,17 +65,15 @@ function putHome<T>(old: OldNode<T>, back: ReadonlySet<T>): OldNode<T> {
  *  hand, take for another layer of the frame they are in now). */
 export function straysOf<T>(old: OldNode<T>, spec: TreeNodeSpec, plan: Plan<T>): Array<Stray<T>> {
   const out: Array<Stray<T>> = [];
-  const known = new Set<T>();
-  const moved: Array<OldNode<T>> = [], unrecorded: Array<OldNode<T>> = [];
-  walk(old, (n) => known.add(n.ref));
-  walk(old, (n) => { if (n.home === null) unrecorded.push(n); else if (n.home !== undefined && known.has(n.home)) moved.push(n); });
+  const olds: Array<OldNode<T>> = [];
+  walk(old, (n) => olds.push(n));
   const keptAs = new Map<T, TreeNodeSpec>(plan.kept.map((k) => [k.ref, k.spec] as const));
 
   const settled = (n: OldNode<T>): boolean => {
     const s = keptAs.get(n.ref);
     return s !== undefined && ((s.handle !== undefined && s.handle === n.spec.handle) || wholeOld(n) === wholeNew(s));
   };
-  const astray = moved.filter((n) => !settled(n));
+  const astray = olds.filter((n) => typeof n.home === "object" && !settled(n));
   if (astray.length) {
     const back = putHome(old, new Set(astray.map((n) => n.ref)));
     const nodes = new Map<T, OldNode<T>>();
@@ -87,24 +93,36 @@ export function straysOf<T>(old: OldNode<T>, spec: TreeNodeSpec, plan: Plan<T>):
       if (path === undefined) continue; // the spec dropped it
       let edited = false;
       walk(nodes.get(n.ref) as OldNode<T>, (x) => { if (x.edited === true && at.has(x.ref)) edited = true; });
-      if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: n.home as T, path, edited });
+      if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: typeof n.home === "object" ? n.home.ref : null, path, edited });
     }
   }
 
-  // A result an earlier build of the plugin made has no record. A layer changed by hand that would go, while the very same
-  // one (its handle, or the same spec, and only one on each side) would be built in a frame that stays, is taken for it.
-  const replaced = new Set<T>();
-  for (const b of plan.builds) if (b.replaces !== null) replaced.add(b.replaces);
-  const going = unrecorded.filter((n) => n !== old && !keptAs.has(n.ref) && !replaced.has(n.ref));
-  if (!going.some(editedIn)) return out;
-  const fresh = plan.builds.filter((b) => b.replaces === null).map((b) => ({ b, whole: wholeNew(b.spec) }));
-  const olds = going.map((n) => ({ n, whole: wholeOld(n) }));
-  for (const { b, whole } of fresh) {
-    const like = b.spec.handle !== undefined
-      ? olds.filter((o) => o.n.spec.handle === b.spec.handle && nodeKind(o.n.spec) === nodeKind(b.spec))
-      : fresh.filter((f) => f.whole === whole).length === 1 ? olds.filter((o) => o.whole === whole) : [];
-    const o = like[0];
-    if (o && like.length === 1 && editedIn(o.n)) out.push({ ref: o.n.ref, home: b.parent, path: b.path, edited: true });
+  // The others are known by their handle, or by the same spec, when only one layer of the old and of the new has it.
+  const news: Array<{ s: TreeNodeSpec; path: string; whole: string }> = [];
+  const list = (n: TreeNodeSpec, path: string): void => { news.push({ s: n, path, whole: wholeNew(n) }); (n.children || []).forEach((c, i) => list(c, path + ".children[" + i + "]")); };
+  const lone = olds.filter((n) => n !== old && (n.home === "gone" || n.home === "unknown") && !settled(n));
+  if (!lone.length) return out;
+  list(spec, "tree");
+  const wholes = olds.map(wholeOld);
+  const only = <X>(xs: readonly X[], is: (x: X) => boolean): X | null => { const f = xs.filter(is); return f.length === 1 ? f[0] as X : null; };
+  const twin = (n: OldNode<T>): { path: string } | null => {
+    if (n.spec.handle !== undefined) return only(news, (x) => x.s.handle === n.spec.handle && nodeKind(x.s) === nodeKind(n.spec));
+    const whole = wholeOld(n);
+    const same = wholes.filter((w) => w === whole).length === 1 ? only(news, (x) => x.whole === whole) : null;
+    // One that is known to have been moved may have been changed by the spec too: then by its name.
+    if (same || n.home !== "gone" || n.spec.name === undefined || !only(olds, (o) => o.spec.name === n.spec.name)) return same;
+    return only(news, (x) => x.s.name === n.spec.name && nodeKind(x.s) === nodeKind(n.spec));
+  };
+  const fresh = plan.builds.filter((b) => b.replaces === null);
+  for (const b of plan.builds) if (b.replaces !== null) keptAs.set(b.replaces, b.spec);
+  for (const n of lone) {
+    // An earlier build's result has no record of the frame: only a layer that would go, for one built in a frame that stays.
+    if (n.home === "unknown" && keptAs.has(n.ref)) continue;
+    const t = twin(n);
+    const b = t && fresh.filter((f) => (n.home === "gone" ? (t.path + ".").indexOf(f.path + ".") === 0 : t.path === f.path))[0];
+    if (!t || !b) continue;
+    const edited = editedIn(n);
+    if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: t.path === b.path ? b.parent : null, path: t.path, edited });
   }
   return out;
 }

@@ -1385,7 +1385,8 @@ same key comes back and the result is still in the file, it is updated instead o
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place;
 - a layer moved into another frame of the result since the last send, which the spec still has where it was: if it, or a
   layer in it, was changed by hand, the batch is refused, and the error gives the `move` that puts it back (send that in
-  a write of its own, then the spec again). With no change the plugin can tell, it is built again in its frame, the
+  a write of its own, then the spec again; with the frame it was in deleted, the error says to send the spec with the
+  layer where it is now). With no change the plugin can tell, it is built again in its frame, the
   moved one is removed, and `warnings` says so. A spec that has the layer where it was moved to keeps it there.
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses

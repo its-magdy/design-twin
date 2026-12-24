@@ -72,6 +72,8 @@ export interface KeyedUpdate {
   notRemoved?: SceneNode[];
   /** what the reply says of the layers built again in their frame because they were moved to another one (strays) */
   strayed: string[];
+  /** the frame each node of the result was in when the update was planned, by id */
+  frames: ReadonlyMap<string, string>;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -160,16 +162,22 @@ function upgradeStamps(plan: Plan<SceneNode>, key: string, changes: Change[]): v
   for (const n of todo) n.setPluginData(ID_DATA, n.id);
 }
 
-/** Record on each kept node the frame it is in now (its Change puts the old record back). */
-function recordParents(plan: Plan<SceneNode>, root: SceneNode, changes: Change[]): void {
+/** Record on each kept node the frame the plan has it in (`frames`, by node id), not the one it is in now: an op of the same
+ *  batch may have moved it since. Its Change puts the old record back. */
+function recordFrames(plan: Plan<SceneNode>, frames: ReadonlyMap<string, string>, changes: Change[]): void {
   const todo: Array<readonly [SceneNode, string, string]> = [];
   for (const { ref: n } of plan.kept) {
-    const was = n.getPluginData(PARENT_DATA), now = n.parent ? n.parent.id : "";
-    if (n !== root && was !== now) todo.push([n, was, now]);
+    const was = n.getPluginData(PARENT_DATA), now = frames.get(n.id);
+    if (now !== undefined && was !== now) todo.push([n, was, now]);
   }
   if (!todo.length) return;
   changes.push({ applied: {}, kind: "stored spec", what: "the frames recorded on an earlier result", restore() { for (const [n, was] of todo) if (!n.removed) n.setPluginData(PARENT_DATA, was); } });
   for (const [n, , now] of todo) n.setPluginData(PARENT_DATA, now);
+}
+/** The frame each node of an earlier result is in, by id. */
+function framesOf(old: OldNode<SceneNode>, out: Map<string, string> = new Map<string, string>()): Map<string, string> {
+  for (const c of old.children) { out.set(c.ref.id, old.ref.id); framesOf(c, out); }
+  return out;
 }
 
 /** The layers of a result moved out of the frame the new spec has them in (tree-stray.ts), of those the update takes away
@@ -180,11 +188,13 @@ function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNod
   for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
   for (const k of plan.kept) stays.add(k.ref.id);
   const lost: string[] = [], said: string[] = [];
-  const where = (s: Stray<SceneNode>): string => s.path + ": " + label(s.ref) + " is in " + (s.ref.parent ? label(s.ref.parent) : "no frame") + " now, not in " + label(s.home) + " where the spec has it";
+  const where = (s: Stray<SceneNode>): string => s.path + ": " + label(s.ref) + " is in " + (s.ref.parent ? label(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label(s.home) + " " : "") + "where the spec has it";
   for (const s of straysOf(old, spec, plan)) {
     // Dropped but left in place (stamped with no node id): nothing of it goes.
     if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
-    if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; in a write of its own, move it back (`{op: \"move\", nodeId: \"" + s.ref.id + "\", parentId: \"" + s.home.id + "\"}`), or delete it if the change may go, then send the spec again");
+    if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home
+      ? "in a write of its own, move it back (`{op: \"move\", nodeId: \"" + s.ref.id + "\", parentId: \"" + s.home.id + "\"}`), or delete it if the change may go, then send the spec again"
+      : "the frame it was in is gone, so send the spec with this layer where it is now, or in a write of its own delete it if the change may go, then send the spec again"));
     else said.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
   }
   return { lost, said };
@@ -368,7 +378,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }
-    if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, strayed: moved.said, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
+    if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, strayed: moved.said, frames: framesOf(old), ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
   }
   return { problems };
 }
@@ -918,7 +928,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   }
   consent();
   upgradeStamps(plan, key, changes);
-  recordParents(plan, u.root, changes);
+  recordFrames(plan, u.frames, changes);
   // A component: its new variants laid out in the set, its definitions and its layers' wiring brought to the spec.
   let props = new Map<string, string>();
   let rewired = 0;

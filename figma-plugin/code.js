@@ -10033,21 +10033,29 @@
     const root = readNode(n, key);
     if (!root) return null;
     const byId = /* @__PURE__ */ new Map();
-    const walk2 = (o, see, parent) => {
-      see(o, parent);
-      for (const c of o.children) walk2(c, see, o);
+    const walk2 = (o, see) => {
+      see(o);
+      for (const c of o.children.concat(o.strays || [])) walk2(c, see);
     };
-    walk2(root, (o) => byId.set(o.ref.id, o.ref), null);
-    walk2(root, (o, parent) => {
-      if (!parent) return;
-      const id = o.ref.getPluginData(PARENT_DATA);
-      if (id === "") o.home = null;
-      else if (id !== parent.ref.id) {
-        const home = byId.get(id);
-        if (home) o.home = home;
-      }
-    }, null);
+    walk2(root, (o) => byId.set(o.ref.id, o.ref));
+    walk2(root, (o) => {
+      if (o === root) return;
+      const id = o.ref.getPluginData(PARENT_DATA), home = byId.get(id);
+      if (id === "") o.home = "unknown";
+      else if (!home) o.home = "gone";
+      else if (!o.ref.parent || id !== o.ref.parent.id) o.home = { ref: home };
+    });
     return root;
+  }
+  function movedInto(n, key) {
+    const out = [];
+    if (n.type === "INSTANCE" || !("children" in n)) return out;
+    for (const c of n.children) {
+      const o = keyBuilt(c, key) ? readNode(c, key) : null;
+      if (o) out.push(o);
+      else out.push(...movedInto(c, key));
+    }
+    return out;
   }
   function readNode(n, key) {
     let spec;
@@ -10058,14 +10066,16 @@
     }
     if (!isObj11(spec)) return null;
     const children = [];
-    if (holds(n)) {
+    const whole3 = spec.clone !== void 0 || spec.svg !== void 0 || spec.svgFile !== void 0;
+    const strays2 = whole3 ? movedInto(n, key) : [];
+    if (!whole3 && holds(n)) {
       for (const c of n.children) {
         if (!keyBuilt(c, key)) continue;
         const o = readNode(c, key);
         if (o) children.push(o);
       }
     }
-    return { ref: n, spec, children, ...handEdited(n, spec) ? { edited: true } : {} };
+    return { ref: n, spec, children, ...strays2.length ? { strays: strays2 } : {}, ...handEdited(n, spec) ? { edited: true } : {} };
   }
 
   // src/node-lookup.ts
@@ -16565,45 +16575,47 @@
   function walk(o, see) {
     see(o);
     for (const c of o.children) walk(c, see);
+    for (const c of o.strays || []) walk(c, see);
   }
   function putHome(old, back) {
-    const nodes = /* @__PURE__ */ new Map(), parents = /* @__PURE__ */ new Map();
+    const out = [];
+    const inTree = /* @__PURE__ */ new Map();
     const copy2 = (o) => {
-      const c = { ...o, children: o.children.map(copy2) };
-      nodes.set(c.ref, c);
-      for (const k of c.children) parents.set(k.ref, c);
+      const c = { ...o, children: [], strays: [] };
+      for (const [from, to] of [[o.children, c.children], [o.strays || [], c.strays]]) for (const k of from) {
+        const n = copy2(k);
+        if (back.has(k.ref)) out.push(n);
+        else to.push(n);
+      }
       return c;
     };
     const root = copy2(old);
-    for (const ref2 of back) {
-      const n = nodes.get(ref2), from = parents.get(ref2), to = nodes.get(n.home);
-      if (!from || !to) continue;
-      let below2 = false;
-      walk(n, (x) => {
-        if (x === to) below2 = true;
-      });
-      if (below2) continue;
-      from.children = from.children.filter((c) => c !== n);
+    const add = (to, n) => {
       to.children.push(n);
-      parents.set(ref2, to);
+      walk(n, (x) => inTree.set(x.ref, x));
+    };
+    walk(root, (x) => inTree.set(x.ref, x));
+    for (let rest = out; rest.length; ) {
+      const next = rest.filter((n) => {
+        const to = typeof n.home === "object" ? inTree.get(n.home.ref) : void 0;
+        if (to) add(to, n);
+        return !to;
+      });
+      if (next.length === rest.length) break;
+      rest = next;
     }
     return root;
   }
   function straysOf(old, spec, plan) {
     const out = [];
-    const known = /* @__PURE__ */ new Set();
-    const moved = [], unrecorded = [];
-    walk(old, (n) => known.add(n.ref));
-    walk(old, (n) => {
-      if (n.home === null) unrecorded.push(n);
-      else if (n.home !== void 0 && known.has(n.home)) moved.push(n);
-    });
+    const olds = [];
+    walk(old, (n) => olds.push(n));
     const keptAs = new Map(plan.kept.map((k) => [k.ref, k.spec]));
     const settled = (n) => {
       const s = keptAs.get(n.ref);
       return s !== void 0 && (s.handle !== void 0 && s.handle === n.spec.handle || wholeOld(n) === wholeNew(s));
     };
-    const astray = moved.filter((n) => !settled(n));
+    const astray = olds.filter((n) => typeof n.home === "object" && !settled(n));
     if (astray.length) {
       const back = putHome(old, new Set(astray.map((n) => n.ref)));
       const nodes = /* @__PURE__ */ new Map();
@@ -16627,19 +16639,38 @@
         walk(nodes.get(n.ref), (x) => {
           if (x.edited === true && at3.has(x.ref)) edited = true;
         });
-        if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: n.home, path, edited });
+        if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: typeof n.home === "object" ? n.home.ref : null, path, edited });
       }
     }
-    const replaced = /* @__PURE__ */ new Set();
-    for (const b of plan.builds) if (b.replaces !== null) replaced.add(b.replaces);
-    const going = unrecorded.filter((n) => n !== old && !keptAs.has(n.ref) && !replaced.has(n.ref));
-    if (!going.some(editedIn)) return out;
-    const fresh = plan.builds.filter((b) => b.replaces === null).map((b) => ({ b, whole: wholeNew(b.spec) }));
-    const olds = going.map((n) => ({ n, whole: wholeOld(n) }));
-    for (const { b, whole: whole3 } of fresh) {
-      const like = b.spec.handle !== void 0 ? olds.filter((o2) => o2.n.spec.handle === b.spec.handle && nodeKind(o2.n.spec) === nodeKind(b.spec)) : fresh.filter((f) => f.whole === whole3).length === 1 ? olds.filter((o2) => o2.whole === whole3) : [];
-      const o = like[0];
-      if (o && like.length === 1 && editedIn(o.n)) out.push({ ref: o.n.ref, home: b.parent, path: b.path, edited: true });
+    const news = [];
+    const list = (n, path) => {
+      news.push({ s: n, path, whole: wholeNew(n) });
+      (n.children || []).forEach((c, i) => list(c, path + ".children[" + i + "]"));
+    };
+    const lone = olds.filter((n) => n !== old && (n.home === "gone" || n.home === "unknown") && !settled(n));
+    if (!lone.length) return out;
+    list(spec, "tree");
+    const wholes = olds.map(wholeOld);
+    const only = (xs, is) => {
+      const f = xs.filter(is);
+      return f.length === 1 ? f[0] : null;
+    };
+    const twin = (n) => {
+      if (n.spec.handle !== void 0) return only(news, (x) => x.s.handle === n.spec.handle && nodeKind(x.s) === nodeKind(n.spec));
+      const whole3 = wholeOld(n);
+      const same3 = wholes.filter((w) => w === whole3).length === 1 ? only(news, (x) => x.whole === whole3) : null;
+      if (same3 || n.home !== "gone" || n.spec.name === void 0 || !only(olds, (o) => o.spec.name === n.spec.name)) return same3;
+      return only(news, (x) => x.s.name === n.spec.name && nodeKind(x.s) === nodeKind(n.spec));
+    };
+    const fresh = plan.builds.filter((b) => b.replaces === null);
+    for (const b of plan.builds) if (b.replaces !== null) keptAs.set(b.replaces, b.spec);
+    for (const n of lone) {
+      if (n.home === "unknown" && keptAs.has(n.ref)) continue;
+      const t = twin(n);
+      const b = t && fresh.filter((f) => n.home === "gone" ? (t.path + ".").indexOf(f.path + ".") === 0 : t.path === f.path)[0];
+      if (!t || !b) continue;
+      const edited = editedIn(n);
+      if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: t.path === b.path ? b.parent : null, path: t.path, edited });
     }
     return out;
   }
@@ -16716,11 +16747,11 @@
     } });
     for (const n of todo) n.setPluginData(ID_DATA, n.id);
   }
-  function recordParents(plan, root, changes) {
+  function recordFrames(plan, frames, changes) {
     const todo = [];
     for (const { ref: n } of plan.kept) {
-      const was = n.getPluginData(PARENT_DATA), now = n.parent ? n.parent.id : "";
-      if (n !== root && was !== now) todo.push([n, was, now]);
+      const was = n.getPluginData(PARENT_DATA), now = frames.get(n.id);
+      if (now !== void 0 && was !== now) todo.push([n, was, now]);
     }
     if (!todo.length) return;
     changes.push({ applied: {}, kind: "stored spec", what: "the frames recorded on an earlier result", restore() {
@@ -16728,15 +16759,22 @@
     } });
     for (const [n, , now] of todo) n.setPluginData(PARENT_DATA, now);
   }
+  function framesOf(old, out = /* @__PURE__ */ new Map()) {
+    for (const c of old.children) {
+      out.set(c.ref.id, old.ref.id);
+      framesOf(c, out);
+    }
+    return out;
+  }
   function strays(old, spec, plan) {
     const goes = /* @__PURE__ */ new Set(), stays = /* @__PURE__ */ new Set();
     for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
     for (const k of plan.kept) stays.add(k.ref.id);
     const lost = [], said2 = [];
-    const where = (s) => s.path + ": " + label7(s.ref) + " is in " + (s.ref.parent ? label7(s.ref.parent) : "no frame") + " now, not in " + label7(s.home) + " where the spec has it";
+    const where = (s) => s.path + ": " + label7(s.ref) + " is in " + (s.ref.parent ? label7(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label7(s.home) + " " : "") + "where the spec has it";
     for (const s of straysOf(old, spec, plan)) {
       if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
-      if (s.edited) lost.push(where(s) + ', and it was changed by hand (or a layer in it was), so building it again there would lose that; in a write of its own, move it back (`{op: "move", nodeId: "' + s.ref.id + '", parentId: "' + s.home.id + '"}`), or delete it if the change may go, then send the spec again');
+      if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home ? 'in a write of its own, move it back (`{op: "move", nodeId: "' + s.ref.id + '", parentId: "' + s.home.id + '"}`), or delete it if the change may go, then send the spec again' : "the frame it was in is gone, so send the spec with this layer where it is now, or in a write of its own delete it if the change may go, then send the spec again"));
       else said2.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
     }
     return { lost, said: said2 };
@@ -16894,7 +16932,7 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, strayed: moved.said, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
+      if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, strayed: moved.said, frames: framesOf(old), ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
     }
     return { problems };
   }
@@ -17412,7 +17450,7 @@
     }
     consent2();
     upgradeStamps(plan, key, changes);
-    recordParents(plan, u.root, changes);
+    recordFrames(plan, u.frames, changes);
     let props = /* @__PURE__ */ new Map();
     let rewired = 0;
     if (u.component) {

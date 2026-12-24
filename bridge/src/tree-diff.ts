@@ -38,8 +38,11 @@ export interface OldNode<T> {
   children: Array<OldNode<T>>;
   /** the designer changed it by hand since (its words, its colour, …): it no longer is what `spec` made */
   edited?: boolean;
-  /** the frame it was built in, when it is in another one now; null when the result does not say (tree-stray.ts) */
-  home?: T | null;
+  /** tree-stray.ts: the frame it was built in, when it is in another one now; "gone" when that one is no longer in the
+   *  result; "unknown" when the result does not say (an earlier build of the plugin made it) */
+  home?: { ref: T } | "gone" | "unknown";
+  /** layers of the spec's moved into a copy or a drawing, which has no children of its own in a spec */
+  strays?: Array<OldNode<T>>;
 }
 
 /** The fields a re-send sets on the node itself, one Figma property each (no patch sets them). */
