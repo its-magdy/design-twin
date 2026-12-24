@@ -33,7 +33,7 @@ import { removalProblem, type DeleteTarget } from "./structure";
 import { createdThisSession, layersTaken, markCreated } from "./session";
 import { goneFrom, nodeById, stillInDocument, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
-import { giveReactions, hasUnwritable, writableReactions } from "./reactions";
+import { dropFlow, giveReactions, unwritable, writableReactions } from "./reactions";
 import { errMsg } from "./util";
 
 /** A change the instance takes over on one of its own layers, by its place below the instance (child indexes). */
@@ -51,6 +51,8 @@ export interface SwapTarget {
   fill: { h: boolean; v: boolean };
   /** the layer's own hidden state and opacity, where the component's differ, and its prototype interactions */
   root: { visible?: boolean; opacity?: number; reactions?: Reaction[] };
+  /** the instance's id, once made */
+  made?: string;
   plan: SwapPlan;
 }
 
@@ -109,10 +111,16 @@ const isBox = (n: SceneNode): boolean => n.type === "FRAME" || n.type === "GROUP
 /** A layer's own prototype interactions ([]: none, or a kind that has none). */
 const linksOf = (n: SceneNode): readonly Reaction[] => ("reactions" in n && n.reactions ? n.reactions : []);
 const sameLinks = (a: SceneNode, b: SceneNode): boolean => JSON.stringify(writableReactions(linksOf(a))) === JSON.stringify(writableReactions(linksOf(b)));
-/** The ids an interaction goes to. */
+/** The ids interactions go to, the ones in a conditional's branches included. */
 function goesTo(list: readonly Reaction[]): string[] {
   const out: string[] = [];
-  for (const r of list) for (const a of r.actions || (r.action ? [r.action] : [])) if (a.type === "NODE" && a.destinationId) out.push(a.destinationId);
+  const walk = (actions: readonly Action[]): void => {
+    for (const a of actions) {
+      if (a.type === "NODE" && a.destinationId) out.push(a.destinationId);
+      if (a.type === "CONDITIONAL") for (const b of a.conditionalBlocks) walk(b.actions);
+    }
+  };
+  for (const r of list) walk(r.actions || (r.action ? [r.action] : []));
   return out;
 }
 function belowIds(n: BaseNode, out: Set<string> = new Set<string>()): Set<string> {
@@ -133,12 +141,37 @@ function keepRoot(t: SwapTarget, gone: ReadonlySet<string>): void {
   if (bound && bound.opacity) lost.push("the variable its opacity is bound to");
   const links = linksOf(node);
   if (links.length && !sameLinks(node, main)) {
-    if (hasUnwritable(links)) lost.push("its prototype links (one starts on drag, which Figma lets no plugin write)");
-    else if (goesTo(links).some((id) => gone.has(id))) lost.push("its prototype links (one goes to a layer that is removed)");
-    else { t.root.reactions = writableReactions(links); carried.push("its prototype links"); }
+    const drags = links.filter(unwritable);
+    const dead = links.filter((r) => !unwritable(r) && goesTo([r]).some((id) => gone.has(id)));
+    const kept = links.filter((r) => drags.indexOf(r) < 0 && dead.indexOf(r) < 0);
+    if (kept.length) { t.root.reactions = writableReactions(kept); carried.push(kept.length === links.length ? "its prototype links" : kept.length + " of its " + links.length + " prototype links"); }
+    if (drags.length) lost.push("its prototype link on drag (Figma lets no plugin write one)");
+    if (dead.length) lost.push("its prototype link to a layer that is removed");
   }
   t.plan.carried = carried.concat(t.plan.carried);
   t.plan.lost = lost.concat(t.plan.lost);
+}
+/** Per page, the links from outside to the layers the swaps remove, read as they are now (the card names them; one added
+ *  since is seen before the layers go, review-compare.ts). The instances the batch itself makes are left out: one can have
+ *  its component's own link to such a layer. */
+export function linksToSwapped(swaps: ReadonlyMap<number, SwapTarget>): Array<{ op: number; page: PageNode; who: string; ids: ReadonlySet<string>; read: () => string[] }> {
+  const by = new Map<PageNode, { op: number; ids: Set<string>; names: string[]; targets: SwapTarget[] }>();
+  for (const [op, t] of swaps) {
+    const page = pageHolding(t.node);
+    if (!page) continue;
+    let e = by.get(page);
+    if (!e) { e = { op, ids: new Set<string>(), names: [], targets: [] }; by.set(page, e); }
+    belowIds(t.node, e.ids);
+    e.targets.push(t);
+    if (e.names.length < 3) e.names.push("'" + t.node.name + "'");
+  }
+  return [...by].map(([page, e]) => ({
+    op: e.op, page, ids: e.ids, who: "a prototype link to " + e.names.join(" or ") + (e.targets.length > e.names.length ? " or another layer it replaces" : ""),
+    read: () => {
+      const ours = (id: string): boolean => e.targets.some((t) => t.made !== undefined && (id === t.made || id.indexOf("I" + t.made + ";") === 0));
+      return linksOn(page).filter((l) => !e.ids.has(l.from.id) && !ours(l.from.id)).flatMap((l) => l.to.filter((id) => e.ids.has(id)).map((id) => l.from.id + " " + id)).sort();
+    },
+  }));
 }
 /** The links of the layer's page that go to it, or to a layer in it, from outside, and the flow it starts: a new layer
  *  takes neither over. */
@@ -327,8 +360,10 @@ export async function applySwap(t: SwapTarget, consent: () => void, changes: Cha
   const inst = t.main.createInstance();
   const keep = { h: inst.layoutSizingHorizontal, v: inst.layoutSizingVertical };
   markCreated(inst);
+  t.made = inst.id;
+  let flow: Awaited<ReturnType<typeof giveReactions>>;
   const applied: AppliedWrite = { id: inst.id, swapped: t.node.id, carried: t.plan.carried.length, lost: t.plan.lost.length };
-  changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) { takeBack([inst], ours); } });
+  changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) { const page = pageHolding(inst); takeBack([inst], ours); dropFlow(page, flow); } });
   parent.insertChild(parent.children.indexOf(t.node), inst);
   if (Object.keys(t.props).length) inst.setProperties(t.props);
   for (const o of t.overrides) {
@@ -356,7 +391,8 @@ export async function applySwap(t: SwapTarget, consent: () => void, changes: Cha
   if (t.root.opacity !== undefined) inst.opacity = t.root.opacity;
   if (t.root.visible !== undefined) inst.visible = t.root.visible;
   if (t.root.reactions) {
-    try { await giveReactions(inst, t.root.reactions); } catch (e) { throw new Error("Figma refused the prototype links of " + label(t.node) + " on its instance: " + errMsg(e)); }
+    try { flow = await giveReactions(inst, t.root.reactions); } catch (e) { throw new Error("Figma refused the prototype links of " + label(t.node) + " on its instance: " + errMsg(e)); }
+    if (flow) applied.flowAdded = flow.name;
     // The file can change during the await: asked again, as every op does after one of its own.
     consent();
     stillInDocument(t.node);

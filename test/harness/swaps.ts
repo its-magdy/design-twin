@@ -241,11 +241,16 @@ export const cases: Case[] = [{
     // What cannot be kept: a drag, a link to a layer that goes, an inner layer's link, a link to the layer, its flow.
     const kept = n.copy.reactions;
     n.copy.reactions = [link(id(n.plain), "ON_DRAG")];
-    ok("[SWAP-ROOT] a drag cannot be given to the instance: lost, and said", !!(await swapOf())?.lost.some((x) => /its prototype links \(one starts on drag/.test(x)));
+    ok("[SWAP-ROOT] a drag cannot be given to the instance: lost, and said", !!(await swapOf())?.lost.some((x) => /its prototype link on drag/.test(x)));
+    n.copy.reactions = [link(id(n.plain), "ON_DRAG"), link(id(n.plain))];
+    const some = await swapOf();
+    ok("[SWAP-ROOT] …the click beside it is kept (" + JSON.stringify(some?.carried) + ")", !!some?.carried.includes("1 of its 2 prototype links") && some.lost.some((x) => /its prototype link on drag/.test(x)));
+    n.copy.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "CONDITIONAL", conditionalBlocks: [{ actions: link(id(n.copy)).actions }] }] }];
+    ok("[SWAP-ROOT] a link in a conditional's branch to the layer itself is lost, not kept", !!(await swapOf())?.lost.some((x) => /to a layer that is removed/.test(x)));
     const icon = kids(n.copy)[2];
     if (!icon) throw new Error("no icon");
     n.copy.reactions = [link(id(icon))];
-    ok("[SWAP-ROOT] …nor a link to a layer that is removed", !!(await swapOf())?.lost.some((x) => /goes to a layer that is removed/.test(x)));
+    ok("[SWAP-ROOT] …nor a link to a layer that is removed", !!(await swapOf())?.lost.some((x) => /to a layer that is removed/.test(x)));
     n.copy.reactions = kept;
     icon.reactions = [link(id(n.plain))];
     n.plain.reactions = [link(id(n.copy))];
@@ -259,6 +264,17 @@ export const cases: Case[] = [{
     const links = inst && Array.isArray(inst.reactions) ? inst.reactions : [];
     ok("[SWAP-ROOT] approved: the instance is hidden, at 50%, with the link (" + (r.error ?? JSON.stringify(links)) + ")",
       r.ok && inst?.type === "INSTANCE" && inst.visible === false && inst.opacity === 0.5 && JSON.stringify(links) === JSON.stringify([{ ...link(id(n.plain)), trigger: { type: "MOUSE_ENTER", delay: 0 } }]));
-    ok("[SWAP-ROOT] …and no flow was started by giving it its link", (page.flowStartingPoints as unknown[]).length === 0);
+    ok("[SWAP-ROOT] …and the reply names the flow Figma started for it", r.applied[0]?.flowAdded === "Flow 1" && (page.flowStartingPoints as unknown[]).length === 1);
+    // Edits turned off while the links are being set, the designer adding a flow of their own meanwhile: it stays.
+    page.flowStartingPoints = [];
+    n.plain.reactions = [link(id(n.screen))];
+    w.hooks.onReactions = async () => {
+      w.hooks.onReactions = undefined;
+      page.flowStartingPoints = [{ nodeId: id(n.screen), name: "Mine" }];
+      await w.send({ type: "set-allow-edits", on: false });
+    };
+    const off = await write(w, [{ op: "replaceWithInstance", nodeId: id(n.plain), component: "Card" }]);
+    ok("[SWAP-ROOT] edits turned off meanwhile: the designer's own flow is not touched, the layer stays (" + JSON.stringify(off) + ")",
+      !off.ok && off.refused === "edits-off" && JSON.stringify(page.flowStartingPoints) === JSON.stringify([{ nodeId: id(n.screen), name: "Mine" }]) && parentOf(n.plain)?.id === id(n.screen));
   },
 }];

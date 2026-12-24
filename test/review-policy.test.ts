@@ -119,6 +119,8 @@ const fills = (from: unknown, to: unknown[]): string => firstLine(cardLines([pat
 const says = (what: string, got: string, want: string): void => { check(`${what} (got ${got})`, got === want); };
 says("a paint whose opacity alone changes", fills([solid("#3b82f6")], [solid("#3b82f6", { opacity: 0.5 })]), "Layer 'A': fills #3b82f6 → #3b82f6 at 50%");
 says("…given as the hex's fourth pair", fills([solid("#3b82f6", { opacity: 0.2 })], [solid("#3b82f680")]), "Layer 'A': fills #3b82f6 at 20% → #3b82f6 at 50%");
+says("…a short hex with a fourth digit, and an opacity of its own", fills([solid("#000")], [solid("#0008", { opacity: 0.5 })]), "Layer 'A': fills #000 → #000000 at 27%");
+says("a text bound to a variable, where the two differ", firstLine(cardLines([{ op: "setText", nodeId: "1:1", text: "x".repeat(60) + "NEW" }], [{ name: "T", old: { text: { boundTo: "copy", value: "x".repeat(60) + "OLD" } } }])), "Text 'T': text variable 'copy' (“…xxxxxxxxxxxxOLD”) → “…xxxxxxxxxxxxNEW”");
 says("a colour bound to a variable is named, with its value", fills([solid("#3b82f6", { tokens: { color: "color/accent" } })], [solid("#3b82f6")]), "Layer 'A': fills variable 'color/accent' (#3b82f6) → #3b82f6");
 says("…and so is one the patch binds", fills([solid("#3b82f6")], [solid("#3b82f6", { tokens: { color: "color/accent" } })]), "Layer 'A': fills #3b82f6 → variable 'color/accent' (#3b82f6)");
 says("a change below the first paint", fills([solid("#ffffff"), solid("#000000")], [solid("#ffffff"), solid("#111111")]), "Layer 'A': fills #ffffff + #000000 → #ffffff + #111111");

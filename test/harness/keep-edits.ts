@@ -348,6 +348,14 @@ export const cases: Case[] = [{
     call(old, "appendChild", text);
     await again(w, [{ op: "delete", nodeId: String(old.id) }], () => { text.characters = "Keep me"; }, "a layer to be deleted, a text in it written", "'Old'");
     ok("[COMPARE] …and it is still there", old.removed !== true);
+    // A link to a layer a swap replaces is lost with it: one wired while the card is up, the card never said.
+    const kit = await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Pellet", children: [{ name: "Dot" }] } }]);
+    const copy = w.figma.createFrame?.(), button = w.figma.createFrame?.();
+    if (!kit.ok || !copy || !button) throw new Error("no copy: " + String(kit.error));
+    copy.name = "Pellet copy"; button.name = "Button";
+    await again(w, [{ op: "replaceWithInstance", nodeId: String(copy.id), component: "Pellet" }], () => { button.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: String(copy.id), navigation: "NAVIGATE", transition: null }] }]; }, "a link wired to a layer to be replaced", "a prototype link to 'Pellet copy'");
+    const linked = [...w.posted].reverse().find((m) => m.type === "review")?.lines?.[0];
+    ok(`[COMPARE] …the card now names the link (${linked ? lineText({ ...linked, ops: [] }) : "none"})`, copy.removed !== true && !!linked && lineText({ ...linked, ops: [] }).includes("the prototype link to it from 'Button'"));
     // Every change waits now: a layer that joins a main component while its card is up is a source edit the card never said.
     const built = await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Tile", children: [{ name: "Inside" }] } }, { op: "createTree", tree: { name: "Holder", children: [{ name: "Loose" }] } }]);
     if (!built.ok) throw new Error(built.error);

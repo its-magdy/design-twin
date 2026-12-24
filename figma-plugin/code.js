@@ -8374,10 +8374,12 @@
   var isObj8 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var cut = (s, n = 40) => s.length > n ? s.slice(0, n - 1) + "\u2026" : s;
   var isBound = (v) => isObj8(v) && typeof v.boundTo === "string" && "value" in v;
+  var boundWords = (v, value) => "variable '" + v.boundTo + "' (" + value + ")";
   function colourText(hex2, opacity) {
-    const m = /^(#[0-9a-f]{6})([0-9a-f]{2})$/i.exec(hex2);
-    const a = (m && m[2] ? parseInt(m[2], 16) / 255 : 1) * (typeof opacity === "number" ? opacity : 1);
-    return (m && m[1] ? m[1] : hex2) + atOpacity(a);
+    const c = parseHexColor(hex2);
+    const alpha = c && c.a !== void 0 ? c.a : 1;
+    const solid2 = c && c.a !== void 0 ? formatHex({ r: c.r * 255, g: c.g * 255, b: c.b * 255, a: 1 }) : hex2;
+    return solid2 + atOpacity(alpha * (typeof opacity === "number" ? opacity : 1));
   }
   var atOpacity = (a) => Math.round(a * 100) < 100 ? " at " + Math.round(a * 100) + "%" : "";
   function paintText(p, max) {
@@ -8403,7 +8405,7 @@
   function valueText(field2, v, max = 40) {
     if (v === void 0) return "\u2014";
     if (v === null) return "none";
-    if (isBound(v)) return "variable '" + v.boundTo + "' (" + valueText(field2, v.value, max) + ")";
+    if (isBound(v)) return boundWords(v, valueText(field2, v.value, max));
     if (typeof v === "number") return field2 === "opacity" ? Math.round(v * 100) + "%" : String(Math.round(v * 100) / 100);
     if (typeof v === "boolean") return field2 === "hidden" ? v ? "hidden" : "shown" : v ? "on" : "off";
     const chars = charactersOf(field2, v);
@@ -8430,11 +8432,12 @@
   }
   function changeText(field2, from, to) {
     const short = { from: valueText(field2, from), to: valueText(field2, to) };
-    const a = charactersOf(field2, from), b = charactersOf(field2, to);
+    const held2 = isBound(from) ? from.value : from;
+    const a = charactersOf(field2, held2), b = charactersOf(field2, to);
     if (a !== null && b !== null) {
       if (a === b || cut(a) !== cut(b)) return short;
       const [x2, y2] = cutAtChange(a, b);
-      return { from: textWords(x2, from), to: textWords(y2, to) };
+      return { from: isBound(from) ? boundWords(from, textWords(x2, held2)) : textWords(x2, held2), to: textWords(y2, to) };
     }
     if (short.from !== short.to) return short;
     const wide = [valueText(field2, from, Infinity), valueText(field2, to, Infinity)];
@@ -17313,21 +17316,31 @@
     for (const r of out) if (r.trigger && "deprecatedVersion" in r.trigger) Reflect.deleteProperty(r.trigger, "deprecatedVersion");
     return out;
   }
-  function hasUnwritable(list) {
-    return list.some((r) => !!r.trigger && r.trigger.type === "ON_DRAG");
-  }
+  var unwritable = (r) => !!r.trigger && r.trigger.type === "ON_DRAG";
   function replaceProblem(node) {
-    return hasUnwritable(node.reactions) ? label6(node) + " has an on-drag interaction, which Figma does not let a plugin write: once replaced it could not be put back, so a write leaves this layer's interactions alone (change them in Figma's Prototype panel, or remove the drag there first)" : null;
+    return node.reactions.some(unwritable) ? label6(node) + " has an on-drag interaction, which Figma does not let a plugin write: once replaced it could not be put back, so a write leaves this layer's interactions alone (change them in Figma's Prototype panel, or remove the drag there first)" : null;
   }
-  async function giveReactions(node, list) {
-    const page = pageHolding(node);
+  var flowKey = (p) => p.nodeId + "\0" + p.name;
+  function flowWatch(node, page) {
     const none = !!page && page.flowStartingPoints.length === 0;
     const holders = /* @__PURE__ */ new Set();
     for (let n = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
+    return () => {
+      const p = page && none && inDocument(page) ? page.flowStartingPoints.filter((f) => holders.has(f.nodeId) && /^Flow \d+$/.test(f.name))[0] : void 0;
+      return p ? { nodeId: p.nodeId, name: p.name } : void 0;
+    };
+  }
+  function dropFlow(page, flow) {
+    if (!page || !flow || !inDocument(page)) return;
+    const now = page.flowStartingPoints;
+    if (now.some((p) => flowKey(p) === flowKey(flow))) page.flowStartingPoints = now.filter((p) => flowKey(p) !== flowKey(flow)).map((p) => ({ nodeId: p.nodeId, name: p.name }));
+  }
+  async function giveReactions(node, list) {
+    const started = flowWatch(node, pageHolding(node));
     await node.setReactionsAsync(writableReactions(list));
-    if (page && none && inDocument(page) && page.flowStartingPoints.some((f) => holders.has(f.nodeId))) {
-      page.flowStartingPoints = page.flowStartingPoints.filter((f) => !holders.has(f.nodeId)).map((f) => ({ nodeId: f.nodeId, name: f.name }));
-    }
+    const flow = started();
+    if (flow) flowAdded(flow.nodeId);
+    return flow;
   }
   async function applyReactions(t, consent2, changes) {
     const { node } = t;
@@ -17337,8 +17350,7 @@
     if (fixed !== null) throw new Error(fixed);
     const prev = writableReactions(node.reactions);
     const page = pageHolding(node);
-    const flowKey = (p) => p.nodeId + "\0" + p.name;
-    const flowsBefore = page ? page.flowStartingPoints.map(flowKey) : [];
+    const started = flowWatch(node, page);
     consent2();
     const w = watch(node);
     w.add({ key: "reactions", label: "prototype interactions", read: () => plain(node.reactions) });
@@ -17349,11 +17361,8 @@
       if (!inDocument(node)) throw new Error(noNode(node.id));
       throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
     }
-    const holders = /* @__PURE__ */ new Set();
-    for (let n = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
-    const added = page && inDocument(page) && flowsBefore.length === 0 ? page.flowStartingPoints.filter((p) => flowsBefore.indexOf(flowKey(p)) < 0 && holders.has(p.nodeId)).slice(0, 1).map((p) => ({ nodeId: p.nodeId, name: p.name })) : [];
     const applied = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
-    const firstAdded = added[0];
+    const firstAdded = started();
     if (firstAdded) applied.flowAdded = firstAdded.name;
     if (!removedWith(node)) {
       backFrom(node, ["reactions", "flow"]);
@@ -17373,11 +17382,7 @@
         }
         await node.setReactionsAsync(prev);
         if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
-        if (page && firstAdded && inDocument(page)) {
-          const gone = flowKey(firstAdded);
-          const now = page.flowStartingPoints;
-          if (now.some((p) => flowKey(p) === gone)) page.flowStartingPoints = now.filter((p) => flowKey(p) !== gone).map((p) => ({ nodeId: p.nodeId, name: p.name }));
-        }
+        dropFlow(page, firstAdded);
         w.finish(pass);
         return void 0;
       }
@@ -17493,7 +17498,13 @@
   var sameLinks = (a, b) => JSON.stringify(writableReactions(linksOf(a))) === JSON.stringify(writableReactions(linksOf(b)));
   function goesTo(list) {
     const out = [];
-    for (const r of list) for (const a of r.actions || (r.action ? [r.action] : [])) if (a.type === "NODE" && a.destinationId) out.push(a.destinationId);
+    const walk = (actions) => {
+      for (const a of actions) {
+        if (a.type === "NODE" && a.destinationId) out.push(a.destinationId);
+        if (a.type === "CONDITIONAL") for (const b of a.conditionalBlocks) walk(b.actions);
+      }
+    };
+    for (const r of list) walk(r.actions || (r.action ? [r.action] : []));
     return out;
   }
   function belowIds(n, out = /* @__PURE__ */ new Set()) {
@@ -17517,15 +17528,43 @@
     if (bound && bound.opacity) lost.push("the variable its opacity is bound to");
     const links = linksOf(node);
     if (links.length && !sameLinks(node, main)) {
-      if (hasUnwritable(links)) lost.push("its prototype links (one starts on drag, which Figma lets no plugin write)");
-      else if (goesTo(links).some((id) => gone.has(id))) lost.push("its prototype links (one goes to a layer that is removed)");
-      else {
-        t.root.reactions = writableReactions(links);
-        carried.push("its prototype links");
+      const drags = links.filter(unwritable);
+      const dead = links.filter((r) => !unwritable(r) && goesTo([r]).some((id) => gone.has(id)));
+      const kept = links.filter((r) => drags.indexOf(r) < 0 && dead.indexOf(r) < 0);
+      if (kept.length) {
+        t.root.reactions = writableReactions(kept);
+        carried.push(kept.length === links.length ? "its prototype links" : kept.length + " of its " + links.length + " prototype links");
       }
+      if (drags.length) lost.push("its prototype link on drag (Figma lets no plugin write one)");
+      if (dead.length) lost.push("its prototype link to a layer that is removed");
     }
     t.plan.carried = carried.concat(t.plan.carried);
     t.plan.lost = lost.concat(t.plan.lost);
+  }
+  function linksToSwapped(swaps) {
+    const by = /* @__PURE__ */ new Map();
+    for (const [op, t] of swaps) {
+      const page = pageHolding(t.node);
+      if (!page) continue;
+      let e = by.get(page);
+      if (!e) {
+        e = { op, ids: /* @__PURE__ */ new Set(), names: [], targets: [] };
+        by.set(page, e);
+      }
+      belowIds(t.node, e.ids);
+      e.targets.push(t);
+      if (e.names.length < 3) e.names.push("'" + t.node.name + "'");
+    }
+    return [...by].map(([page, e]) => ({
+      op: e.op,
+      page,
+      ids: e.ids,
+      who: "a prototype link to " + e.names.join(" or ") + (e.targets.length > e.names.length ? " or another layer it replaces" : ""),
+      read: () => {
+        const ours = (id) => e.targets.some((t) => t.made !== void 0 && (id === t.made || id.indexOf("I" + t.made + ";") === 0));
+        return linksOn(page).filter((l) => !e.ids.has(l.from.id) && !ours(l.from.id)).flatMap((l) => l.to.filter((id) => e.ids.has(id)).map((id) => l.from.id + " " + id)).sort();
+      }
+    }));
   }
   function lostLinksTo(t, own4, links) {
     const out = [];
@@ -17753,9 +17792,13 @@
     const inst = t.main.createInstance();
     const keep2 = { h: inst.layoutSizingHorizontal, v: inst.layoutSizingVertical };
     markCreated(inst);
+    t.made = inst.id;
+    let flow;
     const applied = { id: inst.id, swapped: t.node.id, carried: t.plan.carried.length, lost: t.plan.lost.length };
     changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label7(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) {
+      const page = pageHolding(inst);
       takeBack([inst], ours);
+      dropFlow(page, flow);
     } });
     parent.insertChild(parent.children.indexOf(t.node), inst);
     if (Object.keys(t.props).length) inst.setProperties(t.props);
@@ -17787,10 +17830,11 @@
     if (t.root.visible !== void 0) inst.visible = t.root.visible;
     if (t.root.reactions) {
       try {
-        await giveReactions(inst, t.root.reactions);
+        flow = await giveReactions(inst, t.root.reactions);
       } catch (e) {
         throw new Error("Figma refused the prototype links of " + label7(t.node) + " on its instance: " + errMsg(e));
       }
+      if (flow) applied.flowAdded = flow.name;
       consent2();
       stillInDocument(t.node);
       stillInDocument(inst, "instance");
@@ -20498,6 +20542,9 @@
         if (n) layer(i, n, () => ({ main: main(n) }));
       }
     };
+    if (t.swaps) for (const l of linksToSwapped(t.swaps)) {
+      put2(l.op, "links " + l.page.id, l.who, () => ({ links: l.read() }), null, () => l.ids);
+    }
     for (const [i, op] of list.entries()) {
       try {
         await read(i, op);

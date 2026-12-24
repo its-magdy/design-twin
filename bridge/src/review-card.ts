@@ -12,6 +12,7 @@
 // Ops that set the same fields to the same values become one line ("30 layers: …"); old values that differ between
 // the layers read "mixed".
 import type { WriteOp } from "./commands.ts";
+import { formatHex, parseHexColor } from "./hex-color.ts";
 import { checkPatch, isPatchSet } from "./patch-spec.ts";
 import { checkRule, describeWhere } from "./rule-spec.ts";
 import { checkStyleSet, isStyleSet } from "./source-spec.ts";
@@ -83,11 +84,15 @@ const cut = (s: string, n = 40): string => (s.length > n ? s.slice(0, n - 1) + "
 export interface BoundValue { boundTo: string; value: unknown }
 const isBound = (v: unknown): v is BoundValue => isObj(v) && typeof v.boundTo === "string" && "value" in v;
 
+const boundWords = (v: BoundValue, value: string): string => "variable '" + v.boundTo + "' (" + value + ")";
+
 /** A colour and its opacity ("#3b82f6 at 50%"): a hex's fourth pair and the paint's own opacity are one number here. */
 function colourText(hex: string, opacity: unknown): string {
-  const m = /^(#[0-9a-f]{6})([0-9a-f]{2})$/i.exec(hex);
-  const a = (m && m[2] ? parseInt(m[2], 16) / 255 : 1) * (typeof opacity === "number" ? opacity : 1);
-  return (m && m[1] ? m[1] : hex) + atOpacity(a);
+  const c = parseHexColor(hex);
+  const alpha = c && c.a !== undefined ? c.a : 1;
+  // Its own alpha is in the number, so out of the hex (a short form written long).
+  const solid = c && c.a !== undefined ? formatHex({ r: c.r * 255, g: c.g * 255, b: c.b * 255, a: 1 }) : hex;
+  return solid + atOpacity(alpha * (typeof opacity === "number" ? opacity : 1));
 }
 const atOpacity = (a: number): string => (Math.round(a * 100) < 100 ? " at " + Math.round(a * 100) + "%" : "");
 
@@ -122,7 +127,7 @@ function charactersOf(field: string, v: unknown): string | null {
 export function valueText(field: string, v: unknown, max = 40): string {
   if (v === undefined) return "—";
   if (v === null) return "none";
-  if (isBound(v)) return "variable '" + v.boundTo + "' (" + valueText(field, v.value, max) + ")";
+  if (isBound(v)) return boundWords(v, valueText(field, v.value, max));
   if (typeof v === "number") return field === "opacity" ? Math.round(v * 100) + "%" : String(Math.round(v * 100) / 100);
   if (typeof v === "boolean") return field === "hidden" ? (v ? "hidden" : "shown") : v ? "on" : "off";
   const chars = charactersOf(field, v);
@@ -155,11 +160,12 @@ function cutAtChange(a: string, b: string): [string, string] {
  *  do not. Then the part that differs is shown, so a change never reads "x → x". */
 export function changeText(field: string, from: unknown, to: unknown): { from: string; to: string } {
   const short = { from: valueText(field, from), to: valueText(field, to) };
-  const a = charactersOf(field, from), b = charactersOf(field, to);
+  const held = isBound(from) ? from.value : from; // a text bound to a variable: compared by its characters too
+  const a = charactersOf(field, held), b = charactersOf(field, to);
   if (a !== null && b !== null) {
     if (a === b || cut(a) !== cut(b)) return short;
     const [x, y] = cutAtChange(a, b);
-    return { from: textWords(x, from), to: textWords(y, to) };
+    return { from: isBound(from) ? boundWords(from, textWords(x, held)) : textWords(x, held), to: textWords(y, to) };
   }
   if (short.from !== short.to) return short;
   const wide = [valueText(field, from, Infinity), valueText(field, to, Infinity)] as const;
