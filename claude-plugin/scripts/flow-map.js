@@ -107,6 +107,21 @@ var STYLE_KIND_ROWS = {
 var STYLE_KINDS = Object.values(STYLE_KIND_ROWS);
 var DESIGN_SYSTEM_FILE_NAMES = [TOKENS, ...STYLE_KINDS.map((row) => row.file), COMPONENTS_LOCAL, COMPONENTS_LIBRARY, HYGIENE, MANIFEST];
 
+// bridge/src/screen-shape.ts
+function isIrNode(x) {
+  return isRecord(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
+}
+function isScreenExport(x) {
+  return isRecord(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
+}
+function isLayerFile(x) {
+  return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
+}
+function isScreenDoc(x) {
+  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
+}
+isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
+
 // bridge/src/read-json.ts
 import fs2 from "node:fs";
 
@@ -166,15 +181,17 @@ var isPagesRootIndex = /* @__PURE__ */ Object.assign(
   (x) => isRecord(x) && Array.isArray(x.pageDirs) && x.pageDirs.every((d) => isRecord(d) && optStr(d.dir) && optStr(d.index)) && (x.layers === void 0 || isRowList(x.layers)) && optStr(x.exportedAt),
   { expected: "the export's pages/index.json: an object with a `pageDirs` array (and `layers`, when present, an array of {id, name, file})" }
 );
-var isJsonObject = /* @__PURE__ */ Object.assign((x) => isRecord(x), { expected: "a JSON object" });
 var isPageIndex = /* @__PURE__ */ Object.assign(
   (x) => isRecord(x) && isRowList(x.layers),
   { expected: "a page index (pages/<Page>/index.json): an object with a `layers` array of {id, name, file}" }
 );
 var rootIndexFile = (exportRoot2) => path2.join(exportRoot2, PAGES, INDEX);
 function pulledLater(a, b) {
-  const ta = Date.parse(a.at ?? ""), tb = Date.parse(b.at ?? "");
-  return a.written >= 0 && b.written >= 0 && ta !== tb && !Number.isNaN(ta) && !Number.isNaN(tb) ? ta > tb : a.written > b.written;
+  const when = (x) => {
+    const t = Date.parse(x.at ?? "");
+    return Number.isNaN(t) ? x.written : t;
+  };
+  return a.written >= 0 && b.written >= 0 && when(a) !== when(b) ? when(a) > when(b) : a.written > b.written;
 }
 var pageKey = (pageId, page) => typeof pageId === "string" && pageId ? "id:" + pageId : "name:" + (typeof page === "string" && page ? page : "(no page)");
 function pageIndexFiles(root, pageDirs) {
@@ -205,6 +222,7 @@ function readExportIndex(exportRoot2) {
   const files = /* @__PURE__ */ new Set();
   const fromRoot = /* @__PURE__ */ new Set();
   const leftOut = [];
+  const overRoot = /* @__PURE__ */ new Set();
   const written = /* @__PURE__ */ new Map();
   const writtenAt = (row) => {
     let t = written.get(row);
@@ -238,7 +256,7 @@ function readExportIndex(exportRoot2) {
   const dateOf = (row) => Date.parse(exportedAtOf(row) ?? "");
   const readable = (row) => {
     const f = inside(root, row.file);
-    return f !== null && "doc" in readJson(f, isJsonObject);
+    return f !== null && "doc" in readJson(f, isScreenDoc);
   };
   const take = (row, isRoot) => {
     const candidates = [...byId.get(row.id) ?? [], ...hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : []];
@@ -246,7 +264,7 @@ function readExportIndex(exportRoot2) {
       if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
       return;
     }
-    const newer = (k) => fromRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const newer = (k) => fromRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : !(overRoot.has(k) && Number.isNaN(dateOf(row))) && pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
     const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
     if (!conflicts.length) {
       keep(row, false);
@@ -257,6 +275,7 @@ function readExportIndex(exportRoot2) {
       return;
     }
     const at = Math.min(...conflicts.map((k) => rows.indexOf(k)));
+    if (conflicts.some((k) => fromRoot.has(k) || overRoot.has(k))) overRoot.add(row);
     for (const k of conflicts) {
       if (hasFile(k)) leftOut.push(k);
       rows.splice(rows.indexOf(k), 1);
@@ -279,7 +298,11 @@ function readExportIndex(exportRoot2) {
     else flowsByPage.set(k, [fl]);
   }
   const fromRootFlows = new Set(flowsByPage.keys());
-  const flowsAt = new Map([...fromRootFlows].map((k) => [k, Date.parse(rootStamp ?? "")]));
+  const walkOf = (w) => ({
+    at: typeof w.exportedAt === "string" ? Date.parse(w.exportedAt) : NaN,
+    source: { ...typeof w.sourceFile === "string" ? { sourceFile: w.sourceFile } : {}, ...typeof w.sourceFileKey === "string" ? { sourceFileKey: w.sourceFileKey } : {} }
+  });
+  const flowsFrom = new Map([...fromRootFlows].map((k) => [k, walkOf(isRecord(rootDoc) ? rootDoc : {})]));
   let pageIndexFlows = false;
   for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
     const page = readJson(f, isPageIndex);
@@ -290,10 +313,11 @@ function readExportIndex(exportRoot2) {
     if (!Array.isArray(page.doc.flows)) continue;
     pageIndexFlows = true;
     const k = pageKey(page.doc.pageId, page.doc.page);
-    const walkedAt = isRecord(page.doc.walk) && typeof page.doc.walk.exportedAt === "string" ? Date.parse(page.doc.walk.exportedAt) : NaN;
-    if (flowsByPage.has(k) && !(walkedAt > (flowsAt.get(k) ?? NaN))) continue;
+    const walk2 = walkOf(isRecord(page.doc.walk) ? page.doc.walk : {}), had = flowsFrom.get(k);
+    const id = { page: typeof page.doc.page === "string" ? page.doc.page : null, pageId: typeof page.doc.pageId === "string" ? page.doc.pageId : null };
+    if (had && !(walk2.at > had.at && sameFigmaFile({ ...id, ...had.source }, { ...id, ...walk2.source }))) continue;
     flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
-    flowsAt.set(k, walkedAt);
+    flowsFrom.set(k, walk2);
     fromRootFlows.delete(k);
   }
   if (!pageIndexFlows) {
@@ -340,29 +364,12 @@ function readExportIndex(exportRoot2) {
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf,
-    newerLeftOutOf
+    newerLeftOutOf,
+    leftOut
   };
 }
 
-// design-to-code/types.ts
-function isJsonObject2(x) {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
-}
-
 // design-to-code/export-shape.ts
-function isIrNode(x) {
-  return isJsonObject2(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
-}
-function isScreenExport(x) {
-  return isJsonObject2(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
-}
-function isLayerFile(x) {
-  return isJsonObject2(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
-}
-function isScreenDoc(x) {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
 function screenRoots(doc) {
   if (isScreenExport(doc)) return doc.nodes;
   if (isLayerFile(doc)) return [doc.tree];

@@ -72,7 +72,7 @@ function sourceOf(doc: ScreenDoc): { file: string; key: string | null } | null {
   return { file, key: exp?.sourceFileKey || null };
 }
 /** `src` with the key a page walk leaves out of a screen's export (it stamps the index rows alone): the one key every row
- *  of the export's own page directory carries, a directory being one Figma file's (pages-layout.ts pickPageDir). */
+ *  of the export's own page directory carries (`rows`: also those a newer pull replaced), a directory being one Figma file's (pages-layout.ts pickPageDir). */
 function keyedSource(src: { file: string; key: string | null } | null, file: string, exportDir: string, rows: readonly IndexRow[]): { file: string; key: string | null } | null {
   if (!src || src.key) return src;
   const dir = path.relative(exportDir, path.dirname(file)).split(path.sep).join("/") + "/";
@@ -135,6 +135,7 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
   let staleFile: string | null = null;
   let noRow = false; // the header is kept and no row of its Figma file files it: no row, not one found by node id below
   let headerId: string | null = null;
+  let beside: IndexRow | null = null; // the row of a screen whose header export is kept as a later pull than the row's
   if (hit?.doc && plan.file) {
     const header = { file: hit.file, doc: hit.doc };
     const id = headerId = docNodeId(header.doc) || plan.nodeId || null;
@@ -145,7 +146,7 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
     const own = filed.find((x) => sameFile(x.now.file, header.file));
     if (own) { if (!row || row.id === id) row = own.r; }
     else {
-      const src = keyedSource(sourceOf(header.doc), header.file, exportDir, rows);
+      const src = keyedSource(sourceOf(header.doc), header.file, exportDir, [...rows, ...ix.leftOut]);
       const fromSource = filed.filter((x) => sameSource(x.r, src) === true);
       // a row whose Figma file is unknown: an unstamped row; for an unstamped header, a stamped row too only when the
       // whole index is of one Figma file (else it may be another file's node)
@@ -159,6 +160,7 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
       const pick = readable.length === 1 ? readable[0] : !readable.length && (fromSource.length ? !shared : unknown.length === 1) ? candidates[0] : undefined;
       const at = (doc: ScreenDoc | null): number => Date.parse((doc && screenExportOf(doc)?.exportedAt) || "");
       const headerIsLater = !!pick && at(header.doc) > (at(pick.now.doc) || Date.parse(ix.exportedAtOf(pick.r) ?? ""));
+      if (pick && headerIsLater) beside = pick.r;
       if (pick && !headerIsLater) { hit = pick.now; row = pick.r; staleFile = plan.file; }
       else { row = null; noRow = true; } // a row of the id may be another Figma file's, or an older pull
     }
@@ -167,7 +169,8 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
   if (!hit) return null;
   // the row read is an older pull of the screen, and the newer one's file is gone or cannot be read (an export that is
   // itself dated no earlier is current whatever its row says: a pull stopped before it wrote the indexes)
-  const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.newerLeftOutOf(row) : undefined;
+  const known = beside ?? (hit.doc && row && sameFile(tryRow(row).file, hit.file) ? row : null);
+  const newer = known ? ix.newerLeftOutOf(known) : undefined;
   const readAt = Date.parse((hit.doc && screenExportOf(hit.doc)?.exportedAt) || "");
   if (newer && !tryRow(newer).doc && !(readAt >= Date.parse(newer.exportedAt ?? ""))) {
     staleFile = path.relative(cwd, hit.file).split(path.sep).join("/");
