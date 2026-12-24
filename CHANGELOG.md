@@ -206,8 +206,8 @@ list of merged PRs.
   file it could not understand, and a mapping it left out (no component name, or a name another component has).
 - `dtwin seed` no longer replaces a `components.json` it cannot read (a merge conflict's markers, a trailing comma, a list
   instead of an object), which lost every `import` and `props` written by hand. It says why, writes nothing and exits 2.
-  The same goes for a file that is not UTF-8, and for one you save while the scan runs. A file saved with a UTF-8 byte
-  order mark is read now; it was replaced too.
+  The same goes for a file that is not UTF-8. A run about to write also stops when you saved the file while it was
+  scanning. A file saved with a UTF-8 byte order mark is read now; it was replaced too.
 - The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
   the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
 - The visual-verifier's guard reads more of what a shell command runs:
