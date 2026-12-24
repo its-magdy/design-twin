@@ -731,7 +731,11 @@ export interface Asset {
   from?: string[];
 }
 
-export interface Measurement {
+/** When a page walk read a `pageSettings` / `measurements` entry, and from which Figma file (pages-layout.ts): a later walk
+ *  of other pages keeps the entry in the root index, under a stamp that is not its own. Absent on older exports. */
+export interface PageEntryStamp { exportedAt?: string; sourceFile?: string; sourceFileKey?: string }
+
+export interface Measurement extends PageEntryStamp {
   page: string; pageId: string;
   start?: { nodeId?: string; side?: string }; end?: { nodeId?: string; side?: string };
   text?: string;
@@ -834,10 +838,14 @@ export interface IndexRow {
 }
 export interface PageDirEntry { page: string; pageId?: string; dir: string; index: string; layers: number }
 /** pages/<dir>/index.json. `flows`: the page's prototype flow starts as its walk read them (empty: none); absent on a
- *  page index written before page indexes carried them, or created by a single-screen pull (its flows were not read). */
-export interface PageIndex { page: string; pageId?: string; flows?: PrototypeFlow[]; layers: IndexRow[] }
+ *  page index written before page indexes carried them, or created by a single-screen pull (its flows were not read).
+ *  `pageSettings` (empty: the default canvas) and `measurements` (absent too when the walk did not read them) likewise.
+ *  `walk`: when, and from which file, the walk that wrote those lists read the page; a single-screen pull leaves it. */
+export interface PageIndex { page: string; pageId?: string; walk?: PageEntryStamp; flows?: PrototypeFlow[]; pageSettings?: PageSettings[]; measurements?: Measurement[]; layers: IndexRow[] }
 export interface PrototypeFlow { page: string; pageId: string; nodeId: string; name: string }
-export interface PageSettings { page: string; pageId: string; background?: Paint[]; prototypeBackground?: Paint[] }
+export interface PageSettings extends PageEntryStamp { page: string; pageId: string; background?: Paint[]; prototypeBackground?: Paint[] }
+/** One page a walk read. `measurements`: its redlines were read too (asked for, and Figma gave them). */
+export interface PageRead { page: string; pageId: string; measurements?: true }
 /** pages/index.json (pages-layout.ts meta + mergeRootIndex). `layers` is absent on the oldest exports. */
 export interface PagesRootIndex {
   pageDirs: PageDirEntry[];
@@ -846,6 +854,8 @@ export interface PagesRootIndex {
   scope?: "all-pages" | "page" | "current-page";
   page?: string;
   pages?: string[];
+  /** the pages the walk read, also those with no layers; not one that failed to load. Absent on older exports */
+  pagesRead?: PageRead[];
   flows?: PrototypeFlow[];
   pageSettings?: PageSettings[];
   measurements?: Measurement[];

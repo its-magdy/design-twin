@@ -2381,7 +2381,7 @@ function readExportIndex(exportRoot) {
   if (!pageIndexFlows) {
     const walked = /* @__PURE__ */ new Set();
     const settings = Array.isArray(rootDoc?.pageSettings) ? rootDoc.pageSettings : [];
-    for (const s of settings) if (isRecord(s)) walked.add(pageKey(s.pageId, s.page));
+    for (const s of settings) if (isRecord(s) && (s.exportedAt === void 0 || s.exportedAt === rootDoc?.exportedAt)) walked.add(pageKey(s.pageId, s.page));
     const names = /* @__PURE__ */ new Set();
     if (typeof rootDoc?.page === "string" && rootDoc.page) names.add(rootDoc.page);
     const pages = Array.isArray(rootDoc?.pages) ? rootDoc.pages : [];

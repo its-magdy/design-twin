@@ -88,6 +88,11 @@ list of merged PRs.
 - A pull no longer loses what earlier pulls into the same directory wrote:
   - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
     disk but `pages/index.json` no longer listed them.
+  - A `--page` pull keeps the canvas backgrounds (`pageSettings`) and Dev Mode measurements (`measurements`) of the pages
+    it did not read, in `pages/index.json`. Each entry says when it was read (`exportedAt`) and from which file, and each
+    page's own `index.json` has its page's. A page that is pulled again has only what that pull read: to keep its
+    measurements, pull it with `--measurements` again. Update the Figma plugin and
+    the CLI together. (#325)
   - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
     get their own, on later pulls too. Before, the second page's index replaced the first's.
   - Two pulls at once take turns writing, so neither loses index rows or variables.

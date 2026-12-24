@@ -322,5 +322,13 @@ export const cases: Case[] = [{
     pgC.getMeasurements = () => redline("a");
     const measDup = await w.api.collectFull({ page: ["p:A", "p:C"], measurements: true, css: false });
     ok("[MEAS] identical sets on two pages are both emitted, not de-duplicated", must(measDup.layersDoc.measurements, "measDup.layersDoc.measurements").length === 2);
+    // What the bridge merges by (#325): which pages were read, also one with nothing to show for it.
+    pgA.getMeasurements = () => [];
+    pgC.getMeasurements = () => { throw new Error("no"); };
+    const read = await w.api.collectFull({ page: ["p:A", "p:C"], measurements: true, css: false });
+    ok("[MEAS] pagesRead names every page read, and says whose redlines were (none is an answer, a failure is not)",
+      JSON.stringify(read.layersDoc.pagesRead) === JSON.stringify([{ page: "Screens", pageId: "p:A", measurements: true }, { page: "Archive", pageId: "p:C" }]));
+    const unasked = await w.api.collectFull({ page: ["p:A"], css: false });
+    ok("[MEAS] …without --measurements, only that it was read", JSON.stringify(unasked.layersDoc.pagesRead) === JSON.stringify([{ page: "Screens", pageId: "p:A" }]));
   },
 }];
