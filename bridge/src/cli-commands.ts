@@ -280,7 +280,8 @@ export const SEED_HELP =
   "  outDir     where components.json lives (default design)\n" +
   "  --dry-run  scan and report what it would add; write nothing\n\n" +
   "  Merges fill-missing-only: an existing entry's hand-authored fields are never overwritten, and\n" +
-  "  a components.json that is not valid JSON, or not an object, is refused and left as it is. A\n" +
+  "  a components.json that is not valid JSON, or not an object, is refused and left as it is. So is\n" +
+  "  one where an entry it would fill is not an object, such as \"Button\": \"src/Button.tsx\". A\n" +
   "  mapping that carries only a node id is named through <outDir>/design-system.json when one is\n" +
   "  there (export it first); without it, such a mapping is skipped. A warning names each one, and\n" +
   "  each Code Connect file it could not read. Fill in each entry's \"import\" and \"props\" by hand\n" +

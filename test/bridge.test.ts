@@ -405,6 +405,41 @@ console.log("\nseed-components — a components.json it cannot read is never rep
     ok(`[seed-map] ${what}: merged into, the hand-written entry kept`, r.status === 0 && Object.keys(map).join() === "Card,Button"
       && JSON.stringify(map.Card) === '{"import":"@acme/ui","props":{"Size":"size"}}' && r.text?.startsWith("\ufeff") === (bom !== ""));
   }
+
+  // An entry the run would fill that is not an object (#353), beside a good one, in a format a rewrite would change.
+  const notObjects: Array<[string, string]> = [
+    ['"src/Button.tsx"', "text"], ['""', "text"], ["7", "the number 7"], ["0", "the number 0"],
+    ["true", "true"], ["false", "false"], ['["src/Button.tsx"]', "a list"], ["[]", "a list"],
+  ];
+  for (const [i, [value, kind]] of notObjects.entries()) {
+    const text = `{ "Card": {"import":"@acme/ui"},\r\n   "Button": ${value} }`;
+    for (const args of [[], ["--dry-run"]]) {
+      const r = seedOver(`entry-${i}${args.length ? "-dry" : ""}`, text, args);
+      ok(`[seed-entry] "Button": ${value}${args.length ? " (--dry-run)" : ""}: refused by name, exit 2, the file untouched`,
+        r.status === 2 && r.text === text && r.files.length === 1 && r.stderr.trim().split("\n").length === 1
+        && r.stderr.startsWith(`[seed-components] error: ${path.join("design", "components.json")} has 1 entr(ies) that should be an object: "Button" is ${kind}. `)
+        && r.stderr.includes('write each one as { "component": '));
+    }
+  }
+  const seeded = '{"component":"Button","source":"Button.tsx","nodeId":"1:2","import":"","props":{}}';
+  const nul = seedOver("entry-null", '{ "Button": null }');
+  ok("[seed-entry] null is an entry not filled in yet: filled as before", nul.status === 0 && JSON.stringify(entries(nul.text).Button) === seeded);
+  const bare = seedOver("entry-empty-object", '{ "Button": {} }');
+  ok("[seed-entry] {}: filled as before", bare.status === 0 && JSON.stringify(entries(bare.text).Button) === '{"source":"Button.tsx","nodeId":"1:2","component":"Button"}');
+  const others = seedOver("entry-unmapped", '{ "$schema": "./map.schema.json", "Card": "src/Card.tsx", "Sizes": [1], "Old": null }');
+  ok("[seed-entry] entries no Code Connect file maps do not stop the run and are kept as they are", others.status === 0
+    && JSON.stringify(entries(others.text)) === `{"$schema":"./map.schema.json","Card":"src/Card.tsx","Sizes":[1],"Old":null,"Button":${seeded}}`);
+  // two mappings for one name are one entry, and every bad entry is in the one message
+  const several = path.join(tmp, "entry-several"), severalMap = path.join(several, "design", "components.json");
+  const severalText = '{"Button":"src/Button.tsx","Card":["x"],"Chip":{}}';
+  fs.mkdirSync(path.dirname(severalMap), { recursive: true });
+  fs.writeFileSync(severalMap, severalText);
+  for (const [file, name, id] of [["a", "Button", "1-2"], ["b", "Button", "1-2"], ["c", "Card", "3-4"], ["d", "Chip", "5-6"]] as const) {
+    fs.writeFileSync(path.join(several, `${file}.figma.tsx`), tpl(name, id, `${name}.tsx`));
+  }
+  const all = bunSync([seed, ".", "design"], { cwd: several, timeoutMs: 10000 });
+  ok("[seed-entry] several bad entries are all named, each once", all.status === 2 && fs.readFileSync(severalMap, "utf8") === severalText
+    && all.stderr.includes('has 2 entr(ies) that should be an object: "Button" is text, "Card" is a list. '));
 }
 
 console.log("\nseed-components — Code Connect batch files (.figma.batch.json):");

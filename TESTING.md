@@ -404,6 +404,7 @@ Paint/Text/Effect/Grid style system, plus custom animation styles), `components.
 seeds `design/components.json`. Verify it finds your mappings and fills `component`/`source`/`nodeId` without
 clobbering hand-authored fields, and that it warns about each Code Connect file it could not understand.
 Put a conflict marker in `design/components.json` and run it again: it must refuse, exit 2 and leave the file as it was.
+Do the same with a mapped component's entry written as text (`"Button": "src/Button.tsx"`): it must also name the entry.
 
 ---
 
