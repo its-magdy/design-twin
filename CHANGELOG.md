@@ -268,8 +268,7 @@ list of merged PRs.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of
-  the whole file. Before, it kept one line per pulled screen, each with that screen's count. A file that already has
-  several gets one on the next pull.
+  the whole file. Before, it kept the counts of the single screens. The next pull corrects a file that already has them.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
 - `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
