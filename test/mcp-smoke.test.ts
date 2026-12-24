@@ -483,6 +483,8 @@ void (async () => {
       [{ ops: card, "dry-run": true }, /`dry-run` \(did you mean `dryRun`\?\)/],
       [{ ops: [{ ...card[0], dryRun: true }] }, /`ops\[0\]\.dryRun`: a dry run is asked for beside `ops`/],
       [{ ops: [{ ...card[0], dry_run: true }] }, /`ops\[0\]\.dry_run`/],
+      [{ ops: [{ ...card[0], dryRnu: true }] }, /`ops\[0\]\.dryRnu`: a dry run is asked for beside `ops`/],
+      [{ ops: [{ ...card[0], widht: 10 }] }, /`ops\[0\]\.widht`: no op has this field \(did you mean `width`\?\)/],
       [{ ops: "createFrame", dryRun: true }, /ops/],
     ] as Array<[Record<string, unknown>, RegExp]>) {
       const r = await client.callTool({ name: "figma_write", arguments: args });

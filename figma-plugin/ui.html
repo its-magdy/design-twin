@@ -592,7 +592,7 @@ var DesignTwinRelay = (() => {
     var reviewId = null;
     var reviewPreviewable = false;
     // A colour value: its hex, alone or with what the card adds ("#3b82f6 at 50%", "#fff +1", "variable 'brand' (#3b82f6)").
-    var HEX = /^(?:variable '.*' \()?(#[0-9a-fA-F]{3,8})(?: at \d+%)?\)?(?: \+.*)?$/;
+    var HEX = /^(?:variable '.*' \()?(#[0-9a-fA-F]{3,8})(?: at (\d+)%)?\)?(?: \+.*)?$/;
     function span(text, cls) {
       var e = document.createElement("span");
       if (cls) e.className = cls;
@@ -602,7 +602,7 @@ var DesignTwinRelay = (() => {
     // A value, with a swatch in front when it is a colour.
     function valueInto(el, v) {
       var hex = HEX.exec(String(v));
-      if (hex) { var sw = span("", "rv-sw"); sw.style.background = hex[1]; var at = / at (\d+)%/.exec(String(v)); if (at) sw.style.opacity = String(at[1] / 100); el.appendChild(sw); }
+      if (hex) { var sw = span("", "rv-sw"); sw.style.background = hex[1]; if (hex[2]) sw.style.opacity = String(hex[2] / 100); el.appendChild(sw); }
       el.appendChild(span(v));
     }
     // One line: its head, its rows ("radius 6 → 20, fill ■#fff → ■#000"), its tail, and its Show me.

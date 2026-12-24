@@ -17562,8 +17562,9 @@
         e = { op, ids: /* @__PURE__ */ new Set(), names: [], targets: [] };
         by.set(page, e);
       }
-      belowIds(t.node, e.ids);
-      e.targets.push(t);
+      const own4 = belowIds(t.node);
+      for (const id of own4) e.ids.add(id);
+      e.targets.push({ t, own: own4 });
       if (e.names.length < 3) e.names.push("'" + t.node.name + "'");
     }
     return [...by].map(([page, e]) => ({
@@ -17572,8 +17573,13 @@
       ids: e.ids,
       who: "a prototype link to " + e.names.join(" or ") + (e.targets.length > e.names.length ? " or another layer it replaces" : ""),
       read: () => {
-        const ours = (id) => e.targets.some((t) => t.made !== void 0 && (id === t.made || id.indexOf("I" + t.made + ";") === 0));
-        return linksOn(page).filter((l) => !e.ids.has(l.from.id) && l.to.some((id) => e.ids.has(id)) && !ours(l.from.id)).map((l) => l.from.id).sort();
+        const ours = (id) => e.targets.some(({ t }) => t.made !== void 0 && (id === t.made || id.indexOf("I" + t.made + ";") === 0));
+        const out = [];
+        for (const l of linksOn(page)) {
+          if (ours(l.from.id)) continue;
+          for (const { t, own: own4 } of e.targets) if (!own4.has(l.from.id) && l.to.some((id) => own4.has(id))) out.push(l.from.id + " " + t.node.id);
+        }
+        return out.sort();
       }
     }));
   }

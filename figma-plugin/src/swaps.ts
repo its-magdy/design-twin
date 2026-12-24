@@ -158,22 +158,29 @@ function keepRoot(t: SwapTarget, gone: ReadonlySet<string>): void {
  *  since is seen before the layers go, review-compare.ts). The instances the batch itself makes are left out: one can have
  *  its component's own link to such a layer. */
 export function linksToSwapped(swaps: ReadonlyMap<number, SwapTarget>): Array<{ op: number; page: PageNode; who: string; ids: ReadonlySet<string>; read: () => string[] }> {
-  const by = new Map<PageNode, { op: number; ids: Set<string>; names: string[]; targets: SwapTarget[] }>();
+  const by = new Map<PageNode, { op: number; ids: Set<string>; names: string[]; targets: Array<{ t: SwapTarget; own: Set<string> }> }>();
   for (const [op, t] of swaps) {
     const page = pageHolding(t.node);
     if (!page) continue;
     let e = by.get(page);
     if (!e) { e = { op, ids: new Set<string>(), names: [], targets: [] }; by.set(page, e); }
-    belowIds(t.node, e.ids);
-    e.targets.push(t);
+    const own = belowIds(t.node);
+    for (const id of own) e.ids.add(id);
+    e.targets.push({ t, own });
     if (e.names.length < 3) e.names.push("'" + t.node.name + "'");
   }
   return [...by].map(([page, e]) => ({
     op: e.op, page, ids: e.ids, who: "a prototype link to " + e.names.join(" or ") + (e.targets.length > e.names.length ? " or another layer it replaces" : ""),
     read: () => {
-      const ours = (id: string): boolean => e.targets.some((t) => t.made !== undefined && (id === t.made || id.indexOf("I" + t.made + ";") === 0));
-      // The layers that link, each once: a second link from the same one is nothing new to the card.
-      return linksOn(page).filter((l) => !e.ids.has(l.from.id) && l.to.some((id) => e.ids.has(id)) && !ours(l.from.id)).map((l) => l.from.id).sort();
+      const ours = (id: string): boolean => e.targets.some(({ t }) => t.made !== undefined && (id === t.made || id.indexOf("I" + t.made + ";") === 0));
+      // The layers that link to each replaced one, once each, as the card says them: a second link between the same two is
+      // nothing new, one that goes to another replaced layer now is.
+      const out: string[] = [];
+      for (const l of linksOn(page)) {
+        if (ours(l.from.id)) continue;
+        for (const { t, own } of e.targets) if (!own.has(l.from.id) && l.to.some((id) => own.has(id))) out.push(l.from.id + " " + t.node.id);
+      }
+      return out.sort();
     },
   }));
 }

@@ -40,7 +40,7 @@ list of merged PRs.
 
 - A mistyped argument to an MCP tool is refused by name, before anything runs. `figma_write {ops, dry_run: true}` was
   applied for real, because the unknown argument was dropped; `figma_export_full {pages: […]}` exported the current page.
-  `dryRun` inside an op is refused too. `figma_write` also reads `ops` sent as a JSON string.
+  A field no op has is refused too, `dryRun` inside an op included. `figma_write` also reads `ops` sent as a JSON string.
 - A dry run reports variable names Figma refuses (with `.`, `{` or `}`, an empty part, or a part that starts with `$`) and negative widths, heights, font sizes and
   padding.
 - The review card says what it left out. Update the Figma plugin and the CLI together:

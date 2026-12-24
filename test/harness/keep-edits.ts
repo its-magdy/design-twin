@@ -368,9 +368,17 @@ export const cases: Case[] = [{
     const renewed = [...w.posted].reverse().find((m) => m.type === "review")?.lines?.[0];
     ok(`[COMPARE] a link wired while the swap runs: put back, and the new card names it (${renewed ? lineText({ ...renewed, ops: [] }) : "none"})`,
       late.removed !== true && stateOf(w)?.state === "waiting" && !!renewed && lineText({ ...renewed, ops: [] }).includes("the prototype link to it from 'Menu'"));
+    // The same link sent to another layer of the batch: each layer's losses are said on its own line, so the card is new.
+    const alpha = w.figma.createFrame?.(), beta = w.figma.createFrame?.(), menu = w.figma.createFrame?.();
+    if (!alpha || !beta || !menu) throw new Error("no createFrame");
+    alpha.name = "Alpha"; beta.name = "Beta"; menu.name = "Nav";
+    await press(w, during.card, "reject");
+    menu.reactions = to(alpha);
+    await again(w, [alpha, beta].map((n): WriteOp => ({ op: "replaceWithInstance", nodeId: String(n.id), component: "Pellet" })), () => { menu.reactions = to(beta); }, "a link sent to another layer to be replaced", "a prototype link to 'Alpha' or 'Beta'");
+    const third = await carded(w, [{ op: "replaceWithInstance", nodeId: String(late.id), component: "Pellet" }]);
     other.reactions = [...to(late), ...to(late)];
-    await press(w, during.card, "apply");
-    const swappedNow = await during.reply;
+    await press(w, third.card, "apply");
+    const swappedNow = await third.reply;
     ok(`[COMPARE] a second link from the same layer is nothing new: applied (${JSON.stringify(swappedNow)})`, swappedNow.ok && late.removed === true);
     // Every change waits now: a layer that joins a main component while its card is up is a source edit the card never said.
     const built = await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Tile", children: [{ name: "Inside" }] } }, { op: "createTree", tree: { name: "Holder", children: [{ name: "Loose" }] } }]);

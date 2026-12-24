@@ -767,7 +767,7 @@ registerTool(
 // the user already has; moves / deletes = reparents / removes a layer (docs/write-plane-spec.md decision 24).
 // The op schema is the wire contract (commands.ts WriteOp) spelled in Zod: `op` is constrained to the
 // ops the plugin implements — rejected at the boundary rather than round-tripped — and the fields
-// each op reads are typed. `.passthrough()` keeps a stray extra field flowing (the plugin ignores it).
+// each op reads are typed. `.passthrough()` keeps a stray field for the handler, which refuses it by name.
 // A fill/color is a hex colour: "red" or "#12" is refused here rather than painted as a wrong colour.
 const hexColor = z.string().regex(HEX_COLOR_RE, `must be ${HEX_COLOR_HINT}`);
 // createFrame/createText `fill` also takes "" (the plugin reads it as "no fill"); one regex alternative, so the
@@ -1107,9 +1107,14 @@ registerTool(
       return writeAnswer(sent, seeds);
     }
     if (a.cancel) return errorResult("`cancel` withdraws a write waiting for review: send it with that write's `ticket`.");
-    // An op keeps fields its row does not read, so a dry run asked for inside one would be dropped like a mistyped argument.
-    const inOp = (a.ops ?? []).flatMap((o, i) => Object.keys(o).filter((k) => plainArg(k) === "dryrun").map((k) => `ops[${i}].${k}`))[0];
-    if (inOp !== undefined) return errorResult(`\`${inOp}\`: a dry run is asked for beside \`ops\`, for the whole batch: figma_write {ops, dryRun: true}. Nothing was changed.`);
+    // A field no op has is refused by name, as an unknown argument is: ignored, a misspelt `dryRun` in an op made a write.
+    const stray = (a.ops ?? []).flatMap((o, i) => Object.keys(o).filter((k) => !Object.hasOwn(writeOpShape.shape, k)).map((k) => ({ k, at: `ops[${i}].${k}` })))[0];
+    if (stray) {
+      const near = nearestArg(stray.k, ["dryRun", ...Object.keys(writeOpShape.shape)]);
+      return errorResult(`\`${stray.at}\`: ` + (near === "dryRun"
+        ? "a dry run is asked for beside `ops`, for the whole batch: figma_write {ops, dryRun: true}"
+        : `no op has this field${near === null ? "" : ` (did you mean \`${near}\`?)`}`) + ". Nothing was changed.");
+    }
     if (!a.ops) return errorResult("`ops` is missing: send the batch to apply (or `ticket`, to ask again about a write waiting for the designer's review).");
     // A spec given by path is read into the op first, so it meets every check below exactly as the same spec inline.
     const loaded = loadSpecFiles(a.ops, (p, what) => assertInsideCwd(p, what));
