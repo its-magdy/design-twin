@@ -76,10 +76,11 @@ console.log("\nthe bridge, with two files open:");
 {
   const bridge = createBridge(settingsAt(0), { settleMs: 0, heartbeatMs: 0 });
   const port = must(bridge.boundPort(), "bound port");
+  let held: Promise<void> = Promise.resolve(); // what a ping waits for before it is answered
   const open = async (name: string) => {
     const m = mainThread(name);
     await m.ask();
-    const p = fakePlugin(port, { token: TOKEN, hello: helloFrame(m.said[0]), on: { ping: () => ({ pong: true, page: "Home", file: m.figma.root.name }) } });
+    const p = fakePlugin(port, { token: TOKEN, hello: helloFrame(m.said[0]), on: { ping: async () => { await held; return { pong: true, page: "Home", file: m.figma.root.name }; } } });
     await p.opened;
     return {
       p,
@@ -119,6 +120,16 @@ console.log("\nthe bridge, with two files open:");
 
   await second.rename("App");
   check("another file takes the old name: that name and its link mean this one now, not the file that had it", await read({ target: "App" }) === "c2 App" && await read({ link: "App" }) === "c2 App");
+
+  const asked = first.p.commands("ping").length;
+  let answer = (): void => {};
+  held = new Promise<void>((r) => { answer = r; });
+  const slow = read({ link: "Brochure" });
+  for (let i = 0; i < 400 && first.p.commands("ping").length < asked + 1; i++) await sleep(5);
+  await first.rename("Leaflet");
+  answer();
+  check("renamed while a linked read runs: the answer is still the linked file's", await slow === "c1 Leaflet");
+  check("…and the listing has the new name", listed() === "c1 Leaflet,c2 App");
 
   first.p.close();
   second.p.close();

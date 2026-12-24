@@ -56,8 +56,8 @@ list of merged PRs.
   (`--node`, `--children`, `--screenshot`, and the MCP tools that take a link). A link from before a
   file was renamed is refused as well: pass the bare id, or name the file with `--client`.
 - A file renamed while its plugin is connected goes by its new name within about a second, in `dtwin list clients`,
-  `--client`, pasted links and messages. `dtwin serve` and the MCP server kept the old name until the plugin was run
-  again. Update the Figma plugin to get this.
+  `--client`, pasted links and messages. `dtwin serve` and the MCP server kept the old name for as long as the plugin
+  stayed connected. Update the Figma plugin to get this.
 - `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
   and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
 - `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as

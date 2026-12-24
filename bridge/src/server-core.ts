@@ -1192,6 +1192,9 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
       return Promise.reject(e);
     }
     const conn = client;
+    // The name this request was routed by. The answer is that file's even if it is renamed before it lands, so a pasted
+    // link's check of who answered (link-route.ts) must not read the new name as another file.
+    const routedAs = conn.file;
     const id = "r" + nonce + "-" + ++seq;
     // The budget and the stall check are pending-requests.ts's (BUDGET, STALL); what each says when it runs out is here.
     const settled = pending.open({
@@ -1232,7 +1235,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
       // runtime kept: the one assertion below is that hand-off, not a guess about the plugin.
       const bad = replyShapeError(cmd, result);
       if (bad) throw new Error(`plugin replied with an unexpected shape for ${cmd}: ${bad}`);
-      return { reply: result as Commands[C]["reply"], client: describe(conn) };
+      return { reply: result as Commands[C]["reply"], client: { ...describe(conn), file: routedAs ?? conn.file } };
     });
   }
 
