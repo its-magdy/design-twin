@@ -14,12 +14,14 @@ import { planStatus } from "../design-to-code/plan-status.ts";
 import type { VerifyMeasured, VerifyReport } from "../design-to-code/types.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { main as verifyScreenMain } from "../design-to-code/verify-screen.ts";
+import { main as verifyBuildMain } from "../design-to-code/verify-build.ts";
 import { readStatus, stageDirOf } from "../design-to-code/verify-run.ts";
 import { check, report } from "./assert.ts";
 import { cliRunner } from "./cli-runner.ts";
 import { codeOfFiles, must, readFixture, screenExport } from "./fixtures.ts";
 
 const verifyScreen = cliRunner(path.join(import.meta.dirname, "..", "design-to-code", "verify-screen.ts"), verifyScreenMain);
+const verifyBuild = cliRunner(path.join(import.meta.dirname, "..", "design-to-code", "verify-build.ts"), verifyBuildMain);
 const S = "Garden_Plots__1_1";
 const PLAN = `design/plan/${S}.json`, EXPORT = `design/export/pages/Garden/${S}.json`;
 const EXP = `design/verify/${S}.expected.json`, MEAS = `design/verify/${S}.measured.json`, REP = `design/verify/${S}.report.json`;
@@ -411,6 +413,37 @@ console.log("a measured file written by hand (a native stack): the run's status 
   p.done();
 }
 
+// ---------------------------------------------------------------- the index files the screen under a file that is not there
+console.log("#342 — verified, then its index row moved to a file that is missing, the old export still on disk:");
+{
+  const p = project(), NEW = "design/export/pages/Garden/Plots_Renamed__1_1.json", INDEX = "design/export/pages/index.json";
+  const index = (file: string): void => p.put(INDEX, { pageDirs: [], layers: [{ id: "1:1", name: "Garden Plots", file: file.slice("design/export/".length) }] });
+  const GONE = `the export index files node 1:1 under ${NEW}, which is missing or cannot be read, so ${EXPORT} may be an older design and was not read — pull the screen again`;
+  index(EXPORT);
+  p.measure();
+  const r = p.compare();
+  check(`the index files it where it is: verified (got ${p.status().status}: ${p.status().reasons.join(" | ")})`, r.verdict === "pass" && p.status().status === "verified");
+  index(NEW);
+  const gone = p.status();
+  check(`filed under a missing file: unverified, saying which file and to pull it (got ${gone.status}: ${gone.reasons.join(" | ")})`, gone.status === "unverified" && gone.reasons.join() === GONE);
+  const cli = verifyBuild(["--status", PLAN], { cwd: p.root }).stdout;
+  check(`verify-build --status prints the same (got ${cli})`, cli.includes(GONE) && !/says pass/.test(cli));
+  p.put(REP, { ...r, exit: undefined, stderr: undefined, verdict: "incomplete" });
+  const inc = p.status();
+  check(`an incomplete report: the missing export first, then the report (got ${inc.reasons.join(" | ")})`, inc.status === "unverified" && inc.reasons[0] === GONE && inc.reasons.length === 2);
+  p.put(REP, { ...r, exit: undefined, stderr: undefined, verdict: "fail" });
+  check("a failing report stays failed", p.status().status === "failed");
+  p.rm(REP);
+  const none = p.status();
+  check(`no report: pull first, then verify-screen (got ${none.reasons.join(" | ")})`, none.reasons[0] === GONE && /no verify report found/.test(none.reasons[1] ?? ""));
+  p.put(REP, { ...r, exit: undefined, stderr: undefined });
+  p.put(NEW, exportDoc);
+  check(`pulled again, the design unchanged: verified (got ${p.status().reasons.join(" | ")})`, p.status().status === "verified");
+  p.put(NEW, { ...exportDoc, notes: "x" });
+  check(`pulled again, the design changed: unverified, the design changed (got ${p.status().reasons.join(" | ")})`, p.status().status === "unverified" && /the design changed/.test(p.status().reasons.join()));
+  p.done();
+}
+
 // ---------------------------------------------------------------- a flow of two exported screens (#311, #323)
 /** Two screens, an export and a plan each, built into one expectation by the real --expect, measured and compared. */
 function flowProject() {
@@ -461,6 +494,15 @@ function flowProject() {
   p.put(MOVED, panel(130));
   index(MOVED);
   check(`[flow] the second screen filed elsewhere since, changed: the old file left behind verifies nothing (got ${p.of(PLAN).why})`, stale(/the design changed/));
+  p.rm(MOVED);
+  // …and that file is not on disk (#342): nobody can say the old export is the design, for either plan
+  const again = /the export index files .*2:1 under design\/export\/pages\/Garden\/Drawer__2_1\.json, which is missing or cannot be read.*pull (it|the screen) again/;
+  check(`[flow] the second screen filed under a file that is missing: neither plan is verified by the old export, the missing file named (got ${p.of(PLAN).why} / ${p.of(SECOND).why})`,
+    stale(again) && stale(again, SECOND));
+  p.put(MOVED, "{ not json");
+  check(`[flow] …one that cannot be read: the same (got ${p.of(PLAN).why})`, stale(again) && stale(again, SECOND));
+  p.put(MOVED, panel());
+  check(`[flow] …pulled again, the design unchanged: both verified (got ${p.of(PLAN).why} / ${p.of(SECOND).why})`, p.of(PLAN).status === "verified" && p.of(SECOND).status === "verified");
   p.rm(MOVED);
   p.rm("design/export/pages/index.json");
 

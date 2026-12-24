@@ -3167,6 +3167,8 @@ function staleText(rel, r) {
     case "no-export":
       if (r.file !== void 0) return `cannot find ${r.file}, one of the screens ${rel} was computed from \u2014 pull it again, or re-run --expect and --compare on the screens there are`;
       return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 \u2014 give the plan its \`file\` header`;
+    case "export-missing":
+      return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read, so ${r.file} may be an older design and was not read \u2014 pull the screen again`;
     case "export-changed":
       return `the design changed since ${rel} was computed (${r.file !== void 0 ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}\u2026 \u2192 ${r.now.slice(0, 12)}\u2026, timestamps ignored) \u2014 re-run --expect and --compare`;
     case "expectation-changed":
@@ -3251,8 +3253,10 @@ function reportFreshness(root, o = {}) {
     if (!inputs.exports || !exportOf) return own === was ? null : { kind: "export-changed", was, now: own };
     const docs = [];
     for (const x of inputs.exports) {
-      const doc = exportOf(x);
-      if (!doc) return { kind: "no-export", file: x.file };
+      const found = exportOf(x);
+      if (!found) return { kind: "no-export", file: x.file };
+      if ("missing" in found) return { kind: "export-missing", ...found.missing };
+      const doc = found.doc;
       const now = exportContentSha256(doc);
       if (now !== x.contentSha256) return { kind: "export-changed", was: x.contentSha256, now, file: x.file };
       docs.push(doc);
@@ -3303,7 +3307,7 @@ function reportFreshness(root, o = {}) {
         return out;
       }
       const design = exportStale(inputs, inputs.exportContentSha256, now.exportDoc, now.exportOf);
-      if (design?.kind === "no-export") return [design];
+      if (design?.kind === "no-export" || design?.kind === "export-missing") return [design];
       if (design) out.push(design);
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
       const measured = inputs.code && listedFiles(now.plan).size ? inputs.code : null;
@@ -3474,6 +3478,7 @@ function readExportIndex(exportRoot) {
   const byId = /* @__PURE__ */ new Map();
   const files = /* @__PURE__ */ new Set();
   const fromRoot = /* @__PURE__ */ new Set();
+  const leftOut = [];
   const written = /* @__PURE__ */ new Map();
   const writtenAt = (row) => {
     let t = written.get(row);
@@ -3514,9 +3519,13 @@ function readExportIndex(exportRoot) {
       keep(row, false);
       return;
     }
-    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) return;
+    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) {
+      if (hasFile(row)) leftOut.push(row);
+      return;
+    }
     const at = Math.min(...conflicts.map((k) => rows.indexOf(k)));
     for (const k of conflicts) {
+      if (hasFile(k)) leftOut.push(k);
       rows.splice(rows.indexOf(k), 1);
       const bucket = byId.get(k.id) ?? [];
       bucket.splice(bucket.indexOf(k), 1);
@@ -3577,6 +3586,11 @@ function readExportIndex(exportRoot) {
   const rootStamp = rootDoc?.exportedAt || void 0;
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
+  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
+  const newerLeftOutOf = (row) => {
+    const dateOf = (r) => Date.parse(exportedAtOf(r) ?? "");
+    return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
+  };
   return {
     root,
     indexed: rootDoc !== null,
@@ -3590,7 +3604,8 @@ function readExportIndex(exportRoot) {
     flowsKnown,
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
-    exportedAtOf: (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0)
+    exportedAtOf,
+    newerLeftOutOf
   };
 }
 var isStampLike = (x) => isRecord(x) && optStr3(x.exportedAt) && optStr3(x.file) && optStr3(x.colorProfile);
@@ -8603,6 +8618,10 @@ function exportIndexOf(exportDir, cache) {
   }
   return ix;
 }
+function missingExport(hit, cwd) {
+  if (!hit || hit.doc !== null) return null;
+  return { nodeId: hit.nodeId, filed: path21.relative(cwd, hit.file).split(path21.sep).join("/"), file: hit.staleFile ?? "" };
+}
 var docNodeId = (doc) => screenExportOf(doc)?.nodeId || screenRoots(doc)[0]?.id || null;
 var sameFile = (a, b) => path21.resolve(a) === path21.resolve(b) || canonical2(a) === canonical2(b);
 function sourceOf(doc) {
@@ -8610,6 +8629,12 @@ function sourceOf(doc) {
   const file = exp ? exp.sourceFile : isLayerFile(doc) ? doc.sourceFile : void 0;
   if (!file) return null;
   return { file, key: exp?.sourceFileKey || null };
+}
+function keyedSource(src, file, exportDir, rows) {
+  if (!src || src.key) return src;
+  const dir = path21.relative(exportDir, path21.dirname(file)).split(path21.sep).join("/") + "/";
+  const keys = new Set(rows.filter((r) => typeof r.file === "string" && r.file.startsWith(dir)).map((r) => r.sourceFileKey ?? null));
+  return keys.size === 1 ? { file: src.file, key: [...keys][0] ?? null } : src;
 }
 function sameSource(r, src) {
   if (!src || !r.sourceFile) return null;
@@ -8635,10 +8660,11 @@ function locateExport(plan, planFile, cwd, cache) {
   let hit = tryFile(plan.file && /\.json$/i.test(plan.file) ? plan.file : null);
   const ix = exportIndexOf(exportDir, cache);
   const rows = ix.rows;
+  const unread = (r) => ({ file: ix.fileOf(r) ?? path21.resolve(exportDir, r.file), doc: null });
   const tryRow = (r) => {
     const f = ix.fileOf(r);
     const doc = f === null ? null : readJsonOrNull(f, isScreenDoc);
-    return f !== null && doc ? { file: f, doc } : null;
+    return f !== null && doc ? { file: f, doc } : unread(r);
   };
   const ids = [planNode(plan, planFile), nodeIdFromStem(plan.screen)].filter((id) => !!id);
   let row = null;
@@ -8648,21 +8674,21 @@ function locateExport(plan, planFile, cwd, cache) {
   }
   let staleFile = null;
   let noRow = false;
-  if (hit && plan.file) {
-    const id = docNodeId(hit.doc) || plan.nodeId || null;
-    const header = hit;
-    const filed = (id ? rows.filter((r) => r.id === id) : []).flatMap((r) => {
-      const now = tryRow(r);
-      return now ? [{ r, now }] : [];
-    });
+  let headerId = null;
+  if (hit?.doc && plan.file) {
+    const header = { file: hit.file, doc: hit.doc };
+    const id = headerId = docNodeId(header.doc) || plan.nodeId || null;
+    const filed = (id ? rows.filter((r) => r.id === id && typeof r.file === "string" && r.file) : []).map((r) => ({ r, now: tryRow(r) }));
     const own = filed.find((x) => sameFile(x.now.file, header.file));
     if (own) {
       if (!row || row.id === id) row = own.r;
     } else {
-      const src = sourceOf(header.doc);
+      const src = keyedSource(sourceOf(header.doc), header.file, exportDir, rows);
       const fromSource = filed.filter((x) => sameSource(x.r, src) === true);
       const unknown = filed.filter((x) => sameSource(x.r, src) === null && (src !== null || !x.r.sourceFile || oneSource(rows)));
-      const pick = fromSource.length === 1 ? fromSource[0] : !fromSource.length && unknown.length === 1 ? unknown[0] : void 0;
+      const candidates = fromSource.length ? fromSource : unknown, readable = candidates.filter((x) => x.now.doc);
+      const shared = !!src && !src.key && new Set(rows.flatMap((r) => r.sourceFile === src.file && r.sourceFileKey ? [r.sourceFileKey] : [])).size > 1;
+      const pick = readable.length === 1 ? readable[0] : !readable.length && (fromSource.length ? !shared : unknown.length === 1) ? candidates[0] : void 0;
       if (pick) {
         hit = pick.now;
         row = pick.r;
@@ -8673,12 +8699,25 @@ function locateExport(plan, planFile, cwd, cache) {
       }
     }
   }
-  if (!hit && row) hit = tryRow(row);
+  if (!hit && row) {
+    const now = tryRow(row);
+    if (now.doc) {
+      hit = now;
+      headerId = row.id;
+    }
+  }
   if (!hit) return null;
-  const root = screenRoots(hit.doc)[0];
-  const exp = screenExportOf(hit.doc);
-  const nodeId = docNodeId(hit.doc);
-  const layerName = String(exp && exp.screen || root && root.name || "");
+  const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.newerLeftOutOf(row) : void 0;
+  const readAt = Date.parse(hit.doc && screenExportOf(hit.doc)?.exportedAt || "");
+  if (newer && !tryRow(newer).doc && !(readAt >= Date.parse(newer.exportedAt ?? ""))) {
+    staleFile = path21.relative(cwd, hit.file).split(path21.sep).join("/");
+    row = newer;
+    hit = unread(newer);
+  }
+  const root = hit.doc ? screenRoots(hit.doc)[0] : void 0;
+  const exp = hit.doc && screenExportOf(hit.doc);
+  const nodeId = hit.doc ? docNodeId(hit.doc) : headerId;
+  const layerName = String(exp && exp.screen || root && root.name || !hit.doc && row?.name || "");
   if (!row && !noRow) row = rows.find((r) => r.id === nodeId) || null;
   return Object.assign(hit, { row, nodeId, layerName, sameNameRows: rows.filter((r) => String(r.name || "").trim() === layerName.trim()).length, staleFile });
 }
@@ -8800,6 +8839,10 @@ function planStatus(root, o = {}) {
     return h.kind !== "passed" || !h.complete;
   };
   const reports = (plan, planFile, exp) => locateReports(plan, planFile, root, exp, o.locate);
+  const exportGone = (exp) => {
+    const missing = missingExport(exp, root);
+    return missing && staleText("", { kind: "export-missing", ...missing });
+  };
   function reportVerdict(plan, planFile, exp, found) {
     const ev = verificationEvidence(plan, found, { cwd: root });
     const f = ev.facts;
@@ -8815,12 +8858,17 @@ function planStatus(root, o = {}) {
     if (failing.length) return { status: "failed", reasons: failing.map((r) => said(r) + (fresh.waiversChanged(r.inputs, plan) ? ` \u2014 ${WAIVERS_CHANGED}` : "")) };
     const notPass = found.filter((r) => !isPassingVerdict(r.verdict));
     if (notPass.length) return { status: "unverified", reasons: notPass.map((r) => said(r) + (r.headline && r.integrity?.length ? ` \u2014 ${r.integrity.join("; ")}` : "")) };
+    const gone = exportGone(exp);
+    if (gone !== null) return { status: "unverified", reasons: [gone] };
     for (const r of found) {
       const stale = fresh.judge(r.rel, r.inputs, {
         plan,
         planFile,
         exportDoc: exp ? exp.doc : null,
-        exportOf: (x) => locateExport({ file: x.file, ...ifDefined("nodeId", x.nodeId) }, void 0, root, o.locate)?.doc ?? null
+        exportOf: (x) => {
+          const hit = locateExport({ file: x.file, ...ifDefined("nodeId", x.nodeId) }, void 0, root, o.locate), missing = missingExport(hit, root);
+          return missing ? { missing } : hit && { doc: hit.doc };
+        }
       })[0];
       if (stale !== void 0) return { status: "unverified", reasons: [staleText(r.rel, stale)] };
     }
@@ -8869,6 +8917,8 @@ function planStatus(root, o = {}) {
     }
     const unhashed = "unhashed" in h ? h.unhashed : [];
     const unhashedWhy = unhashed.length ? [`hook: not hashed by the hook's last check (its record predates hashing of mapped modules), so not a change: ${listed2(unhashed)} \u2014 the hook's next check of this plan records it; until then an edit to it does not reopen the plan (\`verify-build <plan>\` re-checks now)`] : [];
+    const gone = rv.status === "unverified" ? exportGone(exp) : null;
+    if (gone !== null && !rv.reasons.includes(gone)) rv.reasons.unshift(gone);
     const reportWhy = rv.reasons.map((r) => (hookState ? "report: " : "") + r);
     if (rv.status === "failed") return { status: "failed", reasons: notes.concat(reportWhy, hookWhy.map((x) => "hook: " + x), unhashedWhy), reports: found };
     if (hookState) return { status: hookState, reasons: notes.concat(hookWhy, reportWhy, unhashedWhy), reports: found };
