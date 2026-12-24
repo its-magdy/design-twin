@@ -6,12 +6,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
-import { exportContentSha256 } from "../design-to-code/content-hash.ts";
+import { exportContentSha256, planCodeFiles } from "../design-to-code/content-hash.ts";
 import { waiversHash } from "../design-to-code/owner-decisions.ts";
-import { bindMeasured, codeChanged, measuredText, reportFreshness, reportInputs, stampEvidence, staleText } from "../design-to-code/report-freshness.ts";
-import type { Git, StaleReason } from "../design-to-code/report-freshness.ts";
-import type { Plan } from "../design-to-code/types.ts";
+import { bindMeasured, codeChanged, codeText, measuredText, reportFreshness, reportInputs, stampEvidence, staleText } from "../design-to-code/report-freshness.ts";
+import type { CodeReason, Git, StaleReason } from "../design-to-code/report-freshness.ts";
+import type { MeasuredCode, Plan } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
+import { codeOfFiles } from "./fixtures.ts";
 
 function project(): { root: string; put: (rel: string, body: unknown) => string; done: () => void } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dt-report-freshness-"));
@@ -25,6 +26,9 @@ function project(): { root: string; put: (rel: string, body: unknown) => string;
 }
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const HEAD_A = "a".repeat(40), HEAD_B = "b".repeat(40);
+/** the code of `plan` as a measurement taken now records it */
+const at = (root: string): { expectation: string; report: string } => ({ expectation: path.join(root, "design/verify/x.expected.json"), report: path.join(root, "design/verify/x.report.json") });
+const codeNow = (root: string, plan: Plan): { code: MeasuredCode; expectation: string; report: string } => ({ ...at(root), code: codeOfFiles(root, planCodeFiles(plan, root)) });
 const fakeGit = (head: string | null): Git => ({ head: () => head, dirty: () => (head === null ? null : false) });
 const kinds = (rs: ReadonlyArray<{ kind: string }>): string[] => rs.map((r) => r.kind);
 
@@ -36,12 +40,44 @@ console.log("stamp — what --compare records about the code and the plan's waiv
   p.put("src/Shell.tsx", "export const Shell = 1;\n");
   const plan: Plan = { files: ["src/A.tsx"], anchors: { "1:1": { mapModule: "src/Shell" } }, waivers: [] };
   const fr = reportFreshness(p.root, { git: fakeGit(HEAD_A) });
-  const s = fr.stamp({ file: "design/plan/A__1_1.json", plan });
+  const s = fr.stamp({ file: "design/plan/A__1_1.json", plan }, codeNow(p.root, plan));
   check("[stamp] code: the plan, each code file's 16-hex content hash (files[], then mapped modules) and git HEAD",
     s.code !== undefined && s.code.plan === "design/plan/A__1_1.json" && same(Object.keys(s.code.files), ["src/A.tsx", "src/Shell.tsx"])
     && s.code.files["src/A.tsx"] === sha256Hex("export const A = 1;\n").slice(0, 16) && s.code.gitHead === HEAD_A);
-  check("[stamp] not a git work tree: gitHead null", reportFreshness(p.root, { git: fakeGit(null) }).stamp({ file: "x.json", plan }).code?.gitHead === null);
-  check("[stamp] a plan with no files[]: no code is recorded", reportFreshness(p.root, { git: fakeGit(HEAD_A) }).stamp({ file: "x.json", plan: { anchors: {} } }).code === undefined);
+  check("[stamp] not a git work tree: gitHead null", reportFreshness(p.root, { git: fakeGit(null) }).stamp({ file: "x.json", plan }, codeNow(p.root, plan)).code?.gitHead === null);
+  check("[stamp] a plan with no files[]: no code is recorded", reportFreshness(p.root, { git: fakeGit(HEAD_A) }).stamp({ file: "x.json", plan: { anchors: {} } }, { ...at(p.root) }).code === undefined);
+
+  // the measured code against the code on disk (#280): the report carries the hashes of what was MEASURED
+  const at1 = codeNow(p.root, plan);
+  const PLAN = "design/plan/A__1_1.json";
+  const reasons = (measured: { code?: MeasuredCode; staticOnly?: boolean }, pl: Plan = plan): CodeReason[] => fr.stamp({ file: PLAN, plan: pl }, { ...at(p.root), ...measured }).reasons;
+  const files = (rs: CodeReason[]): string[] => rs.flatMap((r) => ("files" in r ? r.files : []));
+  check("[measured code] the code on disk is the code measured: no reason", s.reasons.length === 0);
+  p.put("src/A.tsx", "export const A = 2;\n");
+  const edited = fr.stamp({ file: PLAN, plan }, at1);
+  check("[measured code] edited since: code-differs, naming the file; the hash recorded is the measured one, not the one on disk",
+    same(kinds(edited.reasons), ["code-differs"]) && same(files(edited.reasons), ["src/A.tsx"]) && edited.code?.files["src/A.tsx"] === sha256Hex("export const A = 1;\n").slice(0, 16));
+  p.put("src/A.tsx", "export const A = 1;\n");
+  check("[measured code] the edit taken back (same content): no reason", reasons(at1).length === 0);
+  p.put("src/B.tsx", "export const B = 1;\n");
+  const grown = fr.stamp({ file: PLAN, plan: { ...plan, files: ["src/A.tsx", "src/B.tsx"] } }, at1);
+  check("[measured code] a file the plan gained since: code-differs '(not recorded when measured)', and no hash is made up for it",
+    same(files(grown.reasons), ["src/B.tsx (not recorded when measured)"]) && grown.code !== undefined && !Object.hasOwn(grown.code.files, "src/B.tsx"));
+  const both = codeNow(p.root, { ...plan, files: ["src/A.tsx", "src/B.tsx"] });
+  check("[measured code] a file the plan dropped since, its content the same: no reason", reasons(both).length === 0);
+  fs.rmSync(path.join(p.root, "src/B.tsx"));
+  check("[measured code] …dropped and deleted: code-differs '(missing)'", same(files(reasons(both)), ["src/B.tsx (missing)"]));
+  const planned: Plan = { ...plan, files: ["src/A.tsx", "src/B.tsx"] }, before = codeNow(p.root, planned);
+  p.put("src/B.tsx", "export const B = 1;\n");
+  check("[measured code] a listed file written only after measuring: code-differs", same(files(reasons(before, planned)), ["src/B.tsx"]));
+  check("[measured code] changed while measuring, whatever is on disk now: code-moved", same(kinds(reasons({ code: { ...at1.code, changed: ["src/A.tsx"] } })), ["code-moved"]));
+  const none = fr.stamp({ file: PLAN, plan }, { ...at(p.root) });
+  check("[measured code] none recorded (an older probe): code-unrecorded, and the report records no code", same(kinds(none.reasons), ["code-unrecorded"]) && none.code === undefined);
+  const stat = fr.stamp({ file: PLAN, plan }, { staticOnly: true, ...at(p.root) });
+  check("[measured code] a static-only file measured no page: no reason, the code on disk recorded", stat.reasons.length === 0 && stat.code !== undefined);
+  check("[measured code] every reason says to re-measure, none to re-run --compare",
+    ([{ kind: "code-unrecorded", plan: PLAN }, { kind: "code-differs", files: ["a"] }, { kind: "code-moved", files: ["a"] }] satisfies CodeReason[]).every((r) => /re-measure/.test(codeText(r)) && !/re-run --compare/.test(codeText(r))));
+  check("[measured code] measured in another project folder: code-elsewhere alone, and the report records no code", same(fr.stamp({ file: PLAN, plan }, { ...at1, code: { ...at1.code, root: "../../apps/garden" } }), { reasons: [{ kind: "code-elsewhere", project: "apps/garden" }] }));
   p.done();
 }
 
@@ -67,7 +103,7 @@ console.log("judge — a report is fresh, or stale with reasons (by content, nev
   p.put("design/verify/Plots__1_1.expected.json", expText);
   const plan: Plan = { files: ["src/A.tsx"] };
   const fr = reportFreshness(p.root, { git: fakeGit(HEAD_A) });
-  const stamped = fr.stamp({ file: "design/plan/Plots__1_1.json", plan });
+  const stamped = fr.stamp({ file: "design/plan/Plots__1_1.json", plan }, codeNow(p.root, plan));
   const rep = (inputs: Record<string, unknown>): { inputs: Record<string, unknown> } => ({ inputs });
   const good = rep({ exportContentSha256: exportSha, expectationSha256: sha256Hex(expText), code: stamped.code, waivers: { plan: "design/plan/Plots__1_1.json", sha256: waiversHash(plan) } });
   const REL = "design/verify/Plots__1_1.report.json";
@@ -105,7 +141,7 @@ console.log("judge — a report is fresh, or stale with reasons (by content, nev
   check("[text] each reason reads as the status says it",
     staleText(R, { kind: "export-changed", was: "1".repeat(64), now: "2".repeat(64) }) === `the design changed since ${R} was computed (export content sha256 111111111111… → 222222222222…, timestamps ignored) — re-run --expect and --compare`
     && staleText(R, { kind: "expectation-changed", expectation: "design/verify/Plots__1_1.expected.json" }) === `${R} was computed against a different design/verify/Plots__1_1.expected.json than the one on disk (inputs.expectationSha256 no longer matches) — re-run --compare`
-    && staleText(R, { kind: "code-changed", files: ["a", "b", "c", "d", "e", "f", "g"] }) === `${R} measured different code — changed since: a, b, c, d, e, f, +1 more — re-run --compare`
+    && staleText(R, { kind: "code-changed", files: ["a", "b", "c", "d", "e", "f", "g"] }) === `${R} measured different code — changed since: a, b, c, d, e, f, +1 more — re-measure the screen, then --compare (comparing the old measurements again cannot verify it)`
     && /^cannot find this plan's screen export to compare with design\/verify\/Plots__1_1\.report\.json's inputs\.exportContentSha256/.test(staleText(R, { kind: "no-export" })));
   p.done();
 }

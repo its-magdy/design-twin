@@ -147,6 +147,13 @@ const TRAILING_SEP = path.sep === "\\" ? /[\\/]+$/ : /\/+$/;
 export const endsInSep = (p: string): boolean => TRAILING_SEP.test(p);
 /** `p` without its trailing separators (TRAILING_SEP), or `p` itself when nothing else is left (a root). */
 export const trimSep = (p: string): string => p.replace(TRAILING_SEP, "") || p;
+/** The project a verify set's file (`<dir>/<set>…`) belongs to: the directory above design/verify/ when it sits in one, else
+ *  `fallback`. */
+export function projectOfSet(file: string, fallback: string): string {
+  const dir = path.resolve(path.dirname(file));
+  return dir.endsWith(path.sep + VERIFY_DIR) ? path.dirname(path.dirname(dir)) : fallback;
+}
+
 /** `p` read under `root`: an absolute path as it is; a relative one prefixed with root and NOT normalised — `link/../x`
  *  goes through the link as the filesystem does (path.resolve would collapse it to `x`). Without a root, or for "" (no
  *  path: never the root itself), `p` itself. */

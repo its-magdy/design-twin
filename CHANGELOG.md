@@ -44,6 +44,11 @@ list of merged PRs.
     listed as unverifiable, to check by eye, instead of a wrong icon.
 - The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
   pointing down). It is listed as unverifiable, to check by eye.
+- `verify-screen --compare` no longer reports changed code as `verified` from old measurements. The code is hashed when the
+  screen is measured, and a file edited, added or removed since, or edited while the page was measured, makes the
+  result `incomplete` with a message to measure again. A `measured.json` from an earlier version records no code, so
+  measure those screens once more. For a file written by hand (native), send `--status --phase measuring` before the first
+  capture.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
 - The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)

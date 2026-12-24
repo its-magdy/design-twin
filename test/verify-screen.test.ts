@@ -18,7 +18,7 @@ import { normColor, normWeight, normFamily, lineHeightPx, fontWeightOf, FIELDS }
 import { audit } from "../design-to-code/audit.ts";
 import type { ExpectInput } from "../design-to-code/verify-expect.ts";
 import type { FontSpec, MeasuredNode, MeasuredStyles, Paint, ScreenExport, VerifyMeasured } from "../design-to-code/types.ts";
-import { malformed, must, readFixture, screenExport } from "./fixtures.ts";
+import { codeOfFiles, malformed, must, readFixture, screenExport } from "./fixtures.ts";
 import { isJsonObject } from "../design-to-code/types.ts";
 import type { NodeInput } from "./fixtures.ts";
 import { isScreenExport } from "../design-to-code/export-shape.ts";
@@ -1108,10 +1108,10 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   const docs = [doc([textNode("2:1", "Title", "Bins", { family: "Inter", size: 14 })])]; // frame 1:1
   const exp = put("design/verify/Bins__1_1.expected.json", buildExpectation(docs));
   const expSha = crypto.createHash("sha256").update(fs.readFileSync(path.join(cwd, exp))).digest("hex");
-  const meas = put("design/verify/Bins__1_1.measured.json", measured([{ nodeId: "2:1", styles: { fontSize: 20, fontFamily: "Inter", text: "Bins" } }], { expectationSha256: expSha }));
-  const report = path.join(cwd, "design/verify/Bins__1_1.report.json");
   put("src/A.tsx", "export {}\n");
   put("src/B.tsx", "export {}\n");
+  const meas = put("design/verify/Bins__1_1.measured.json", measured([{ nodeId: "2:1", styles: { fontSize: 20, fontFamily: "Inter", text: "Bins" } }], { expectationSha256: expSha, code: codeOfFiles(cwd, ["src/A.tsx", "src/B.tsx"]) }));
+  const report = path.join(cwd, "design/verify/Bins__1_1.report.json");
   // two plans of node 1:1: one by its nodeId, one by the id its name carries
   put("design/plan/Bins__1_1.json", { files: ["src/A.tsx"] });
   put("design/plan/Crates_bins.json", { nodeId: "1:1", files: ["src/B.tsx"] });

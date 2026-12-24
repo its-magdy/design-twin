@@ -31,7 +31,7 @@ Elsewhere (or by hand) the shape is `{mode:"rendered", renderer, artifacts:[<pat
 report's open high/medium deltas, [] if none>], coverage:{…}, a11y:{tool, violations, warnings, report}?}` (copied
 from `report.behaviour.summary`), at the top level of `verification` — an `a11y` result and an a11y entry in
 `notChecked` never sit side by side (the hook flags a block that contradicts itself). A recorded block older than its
-report draws a warning: re-run `--compare --record-plan` after the last change. Nothing can render:
+report draws a warning: after the last code change, measure again, then `--compare --record-plan`. Nothing can render:
 `{mode:"static-only", reason:<what you checked for and didn't find>}`.
 
 ## What the Stop hook checks

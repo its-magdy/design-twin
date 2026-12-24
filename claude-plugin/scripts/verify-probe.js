@@ -2,9 +2,9 @@
 
 
 // design-to-code/verify-probe.ts
-import fs10 from "node:fs";
+import fs15 from "node:fs";
 import os4 from "node:os";
-import path13 from "node:path";
+import path17 from "node:path";
 
 // bridge/src/hash.ts
 import crypto from "node:crypto";
@@ -802,9 +802,9 @@ function measureElements(input) {
       if (tt) styles.textTransform = tt;
     }
     if (input.capture) {
-      const tt = typoCs.getPropertyValue("text-transform").trim(), fs11 = typoCs.getPropertyValue("font-style").trim(), td = typoCs.getPropertyValue("text-decoration-line").trim();
+      const tt = typoCs.getPropertyValue("text-transform").trim(), fs16 = typoCs.getPropertyValue("font-style").trim(), td = typoCs.getPropertyValue("text-decoration-line").trim();
       if (tt) styles.textTransform = tt;
-      if (fs11) styles.fontStyle = fs11;
+      if (fs16) styles.fontStyle = fs16;
       if (td) styles.textDecoration = td;
     }
     return res;
@@ -849,17 +849,17 @@ function rawHoverPoint(arg) {
   }
   return { covered };
 }
-function focusablePath(path14) {
+function focusablePath(path18) {
   const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex], [contenteditable]";
   const dt = window.__dt;
-  const el = dt.find(path14);
+  const el = dt.find(path18);
   const f = el ? el.closest(FOCUSABLE) : null;
   return f ? dt.path(f) : null;
 }
-function focusableWithin(path14) {
+function focusableWithin(path18) {
   const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex], [contenteditable]";
   const dt = window.__dt;
-  const el = dt.find(path14);
+  const el = dt.find(path18);
   if (!el) return null;
   const f = el.matches(FOCUSABLE) ? el : Array.from(el.querySelectorAll(FOCUSABLE)).find((c) => !c.matches(":disabled") && dt.visible(c, { sized: true }));
   return f ? dt.path(f) : null;
@@ -939,8 +939,8 @@ function screenTags(a) {
   }
   return { shown, ambiguous, foreign: null };
 }
-function focusInfo(path14) {
-  const el = window.__dt.find(path14);
+function focusInfo(path18) {
+  const el = window.__dt.find(path18);
   const focused = !!el && document.activeElement === el;
   return { focused, focusVisible: focused && !!el && el.matches(":focus-visible") };
 }
@@ -989,11 +989,11 @@ function installPageRuntime() {
       return base;
     };
   };
-  const find = (path14) => {
-    const steps = /^html((?: > | )[^\s>]+:nth-child\(\d+\))*$/.test(path14) ? Array.from(path14.slice(4).matchAll(/( > | )([^\s>]+):nth-child\((\d+)\)/g)) : null;
+  const find = (path18) => {
+    const steps = /^html((?: > | )[^\s>]+:nth-child\(\d+\))*$/.test(path18) ? Array.from(path18.slice(4).matchAll(/( > | )([^\s>]+):nth-child\((\d+)\)/g)) : null;
     if (steps === null) {
       try {
-        return document.querySelector(path14);
+        return document.querySelector(path18);
       } catch {
         return null;
       }
@@ -1461,7 +1461,7 @@ async function registerPathEngine(selectors) {
     if (e instanceof Error && /already registered/.test(e.message)) pathEngine = true;
   }
 }
-var byPath = (page, path14) => page.locator(pathEngine ? `${PATH_ENGINE}=${path14}` : path14);
+var byPath = (page, path18) => page.locator(pathEngine ? `${PATH_ENGINE}=${path18}` : path18);
 
 // bridge/src/hex-color.ts
 function formatHex(c) {
@@ -1544,7 +1544,17 @@ function parseCssColor(v) {
   return null;
 }
 
+// design-to-code/content-hash.ts
+import fs from "node:fs";
+import path from "node:path";
+
 // bridge/src/json-util.ts
+function isRecord(x) {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+function isUnknownArray(x) {
+  return Array.isArray(x);
+}
 function isStringArray(x) {
   return Array.isArray(x) && x.every((v) => typeof v === "string");
 }
@@ -1558,6 +1568,57 @@ function canonical(v) {
 }
 
 // design-to-code/content-hash.ts
+function fileHashes(files, cwd, cached) {
+  const out = {};
+  for (const rel of isUnknownArray(files) ? files.map(String) : []) {
+    try {
+      out[rel] = sha256Hex(cached?.(rel) ?? fs.readFileSync(path.join(cwd, rel))).slice(0, 16);
+    } catch {
+      out[rel] = null;
+    }
+  }
+  return out;
+}
+var RESOLVE_EXT = ["tsx", "ts", "jsx", "js"];
+var isFile = (abs) => {
+  try {
+    return fs.statSync(abs).isFile();
+  } catch {
+    return false;
+  }
+};
+function mappedModulePath(raw, cwd) {
+  if (typeof raw !== "string") return null;
+  const s = (raw.split("#")[0] ?? "").trim().split("\\").join("/");
+  if (!s || s.startsWith("/") || /^[A-Za-z]:/.test(s) || /^[@~]/.test(s) || s.includes(":")) return null;
+  const rel = path.posix.normalize(s).replace(/\/+$/, "");
+  if (rel === ".." || rel.startsWith("../") || rel === "." || !rel) return null;
+  const dotted = /\.[A-Za-z0-9]+$/.test(path.posix.basename(rel));
+  if (cwd === void 0) return dotted ? rel : null;
+  if (dotted && isFile(path.join(cwd, rel))) return rel;
+  const tries = [...RESOLVE_EXT.map((e) => `${rel}.${e}`), ...RESOLVE_EXT.map((e) => `${rel}/index.${e}`)];
+  return tries.find((t) => isFile(path.join(cwd, t))) ?? (dotted ? rel : null);
+}
+function mapModules(plan) {
+  const out = [];
+  if (isRecord(plan.anchors)) {
+    for (const a of Object.values(plan.anchors)) if (isRecord(a)) out.push(a.mapModule);
+  }
+  if (isUnknownArray(plan.components)) {
+    for (const c of plan.components) if (isRecord(c)) out.push(c.mapModule);
+  }
+  return out;
+}
+function planCodeFiles(plan, cwd) {
+  const listed = isUnknownArray(plan.files) ? plan.files.map(String) : [];
+  const seen = new Set(listed.map((f) => path.posix.normalize(f.trim().split("\\").join("/"))));
+  const extra = /* @__PURE__ */ new Set();
+  for (const m of mapModules(plan)) {
+    const rel = mappedModulePath(m, cwd);
+    if (rel !== null && !seen.has(rel)) extra.add(rel);
+  }
+  return [...listed, ...[...extra].sort()];
+}
 var SVG_GEOMETRY = {
   path: ["d"],
   rect: ["x", "y", "width", "height", "rx", "ry"],
@@ -1593,6 +1654,7 @@ function assetIdentity(content) {
 }
 
 // design-to-code/map-util.ts
+var alnumKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 function getOrInit(m, k, init) {
   const have = m.get(k);
   if (have !== void 0) return have;
@@ -1603,6 +1665,9 @@ function getOrInit(m, k, init) {
 
 // design-to-code/types.ts
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
+var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
+var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === void 0 || isNames(x.changed));
 function isJsonObject(x) {
   return typeof x === "object" && x !== null && !Array.isArray(x);
 }
@@ -2205,9 +2270,9 @@ function isProposalList(x) {
 }
 isProposalList.expected = "a list of component proposals: an array of {name, catalog, confirmed, \u2026}";
 function isVerifyExpectation(x) {
-  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject);
+  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject);
 }
-isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame` and a `nodes` array of {nodeId, \u2026}";
+isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame`, a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array";
 var isNameVersion = (x) => isJsonObject(x) && typeof x.version === "string" && (typeof x.package === "string" || typeof x.name === "string");
 function isProbeIdentity(x) {
   return isJsonObject(x) && typeof x.name === "string" && (x.version === null || typeof x.version === "string") && typeof x.sha256 === "string" && isNameVersion(x.playwright) && isNameVersion(x.browser);
@@ -2254,6 +2319,7 @@ var MEASURED_EXTRAS = [
   // the run it belongs to and the build it was served
   ["runId", (x) => typeof x === "string" && x !== "", "a run id (string) \u2014 the measurement is tied to no verify run"],
   ["build", isBuildIdentity, "a build identity {url, mode: vite-dev|static|unknown, assets, assetsSha256, gitHead, gitDirty} \u2014 read as build: unknown"],
+  ["code", isMeasuredCode, "the measured code {root, plans, frames, files: {path: hash}, changed?: [path]} \u2014 read as no code recorded"],
   // the shipped probe's foreign tags
   ["tagsNotInExpectation", isTagsNotInExpectation, "a foreign-tag list {count, ids: [{id, elements}]}"],
   // the steps replayed, the page's overflow, the behaviour/a11y block
@@ -2314,6 +2380,9 @@ function isPlan(x) {
   return planProblem(x) === null;
 }
 isPlan.expected = "a plan (started by the plan-skeleton script): an object whose files/tokens/components/deviations are arrays of objects and whose anchors/verification are objects";
+function parsePlan(x) {
+  return isPlan(x) ? { plan: x } : { error: planProblem(x) || "is not a plan" };
+}
 var recIsCount = (x) => typeof x === "number" && Number.isFinite(x);
 var recIsStr = (v) => typeof v === "string";
 var recNeed = (ok) => ({ need: true, ok });
@@ -2354,7 +2423,7 @@ function isStringRecord(x) {
 isStringRecord.expected = "an object of strings";
 
 // bridge/src/read-json.ts
-import fs from "node:fs";
+import fs2 from "node:fs";
 
 // bridge/src/errmsg.ts
 var errMsg = (e) => typeof e === "string" ? e : String(e && e.message || e);
@@ -2373,7 +2442,7 @@ function readFailure(e) {
 function readJson(file, guard) {
   let buf;
   try {
-    buf = fs.readFileSync(file);
+    buf = fs2.readFileSync(file);
   } catch (e) {
     return readFailure(e);
   }
@@ -2398,15 +2467,15 @@ function readJsonOrNull(file, guard) {
 }
 
 // design-to-code/cli-args.ts
-import path2 from "node:path";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 // design-to-code/proc.ts
 import { spawn, spawnSync } from "node:child_process";
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import os from "node:os";
-import path from "node:path";
+import path2 from "node:path";
 
 // bridge/src/stdio.ts
 import { format, inspect } from "node:util";
@@ -2575,7 +2644,7 @@ function exitFlushed(code, capMs = 2e3) {
 // design-to-code/proc.ts
 var readBytes = (f) => {
   try {
-    return fs2.readFileSync(f);
+    return fs3.readFileSync(f);
   } catch {
     return Buffer.alloc(0);
   }
@@ -2602,32 +2671,32 @@ function syncOnce(cmd, args, o, attempt) {
   };
   let dir = null;
   if (o.capture !== "pipe") try {
-    dir = fs2.mkdtempSync(path.join(os.tmpdir(), "dt-spawn-"));
+    dir = fs3.mkdtempSync(path2.join(os.tmpdir(), "dt-spawn-"));
   } catch {
   }
   if (dir === null) return piped();
-  const outF = path.join(dir, "out"), errF = path.join(dir, "err");
+  const outF = path2.join(dir, "out"), errF = path2.join(dir, "err");
   try {
     let out = null, err = null;
     try {
-      out = fs2.openSync(outF, "wx+");
-      err = fs2.openSync(errF, "wx+");
+      out = fs3.openSync(outF, "wx+");
+      err = fs3.openSync(errF, "wx+");
     } catch {
-      if (out !== null) fs2.closeSync(out);
+      if (out !== null) fs3.closeSync(out);
       return piped();
     }
     let s;
     try {
       s = spawnSync(cmd, args, { ...opts, stdio: [stdin, out, err] });
     } finally {
-      fs2.closeSync(out);
-      fs2.closeSync(err);
+      fs3.closeSync(out);
+      fs3.closeSync(err);
     }
     const bytes = readBytes(outF);
     return { ...done(s, bytes.toString("utf8"), readBytes(errF).toString("utf8")), ...o.binary ? { stdoutBytes: bytes } : {} };
   } finally {
     try {
-      fs2.rmSync(dir, { recursive: true, force: true });
+      fs3.rmSync(dir, { recursive: true, force: true });
     } catch {
     }
   }
@@ -2636,7 +2705,7 @@ function runSync(cmd, args, o = {}) {
   const valid = (r2) => o.expect === void 0 ? true : o.expect === "stdout" ? r2.stdout.length > 0 : o.expect instanceof RegExp ? o.expect.test(r2.stdout) || o.expect.test(r2.stderr) : o.expect(r2);
   let r = syncOnce(cmd, args, o, 1);
   if (!valid(r) && r.status === 0 && !r.error) {
-    if (!o.quiet) process.stderr.write(`[spawn-helper] ${path.basename(cmd)} ${args.slice(0, 2).join(" ")}: exit 0 but its output failed the check (stdout ${r.stdout.length} B) \u2014 re-running once
+    if (!o.quiet) process.stderr.write(`[spawn-helper] ${path2.basename(cmd)} ${args.slice(0, 2).join(" ")}: exit 0 but its output failed the check (stdout ${r.stdout.length} B) \u2014 re-running once
 `);
     r = syncOnce(cmd, args, o, 2);
   }
@@ -2650,7 +2719,7 @@ var SELF = fileURLToPath(import.meta.url);
 var shellQuote = (p) => /["$`\\!]/.test(p) ? `'${p.replaceAll("'", `'\\''`)}'` : `"${p}"`;
 var SCRIPT_RUNNER = "bun --no-install --no-env-file";
 var shellArg = (a) => /^[\w@%+=:,./-]+$/.test(a) ? a : shellQuote(a);
-var siblingScript = (name) => path2.join(path2.dirname(SELF), name + path2.extname(SELF));
+var siblingScript = (name) => path3.join(path3.dirname(SELF), name + path3.extname(SELF));
 var scriptCmd = (name) => `${SCRIPT_RUNNER} ${shellQuote(siblingScript(name))}`;
 function joinNegativeValues(argv, options) {
   const out = [];
@@ -3388,8 +3457,8 @@ function ownClear(_arg) {
   window.__dtOwn = null;
   return true;
 }
-function syntheticClick(path14) {
-  const el = window.__dt.find(path14);
+function syntheticClick(path18) {
+  const el = window.__dt.find(path18);
   if (!el) return false;
   el.click();
   return true;
@@ -3627,9 +3696,9 @@ async function restoreSettled(page) {
     held = await page.evaluate(scrollHeld) ? held + 1 : 0;
   }
 }
-function pointOn(path14) {
+function pointOn(path18) {
   const dt = window.__dt;
-  const el = dt.find(path14);
+  const el = dt.find(path18);
   const pt = el ? dt.clickPoint(el) : null;
   if (!el || !pt) return null;
   return { x: pt.x, y: pt.y, onScreen: pt.onScreen, hits: pt.onScreen && dt.within(dt.hitAt(pt.x, pt.y), el) };
@@ -3879,7 +3948,7 @@ import { setTimeout as sleep3 } from "node:timers/promises";
 
 // design-to-code/kill-tree.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
-import fs3 from "node:fs";
+import fs4 from "node:fs";
 import { setTimeout as sleep2 } from "node:timers/promises";
 var taskkillCapped = (capMs) => (args) => spawnSync2("taskkill", args, { stdio: "ignore", windowsHide: true, timeout: capMs });
 var KILL_HOST = {
@@ -3905,8 +3974,8 @@ var killPidTree = (pid, host = KILL_HOST) => {
 var PROC_HOST = {
   ...KILL_HOST,
   self: process.pid,
-  readdir: (dir) => fs3.readdirSync(dir),
-  readFile: (file) => fs3.readFileSync(file, "utf8"),
+  readdir: (dir) => fs4.readdirSync(dir),
+  readFile: (file) => fs4.readFileSync(file, "utf8"),
   // pgrep -P / ps -A, captured through a file (proc.ts runSync): exit 0 says it listed something (pgrep's "none matched" is
   // exit 1), so an exit 0 with no pid in its output (Bun #46142: a lost capture) is run once more, then reported as an
   // error — never read as "no children", which would leave the browser running
@@ -4912,8 +4981,8 @@ function scrimRead(_arg) {
     const m = /^(rgba?|oklab|oklch|lab|lch|color)\(([^)]*)\)$/.exec(t);
     if (!m) return null;
     const body = m[2] ?? "";
-    const slash = body.lastIndexOf("/");
-    const a = slash >= 0 ? body.slice(slash + 1).trim() : m[1] === "rgba" || m[1] === "rgb" ? (body.split(",")[3] ?? "").trim() : "";
+    const slash2 = body.lastIndexOf("/");
+    const a = slash2 >= 0 ? body.slice(slash2 + 1).trim() : m[1] === "rgba" || m[1] === "rgb" ? (body.split(",")[3] ?? "").trim() : "";
     if (a === "") return 1;
     if (a === "none") return 0;
     const n = a.endsWith("%") ? Number(a.slice(0, -1)) / 100 : Number(a);
@@ -4928,29 +4997,29 @@ function scrimRead(_arg) {
     const stack = document.elementsFromPoint(pt.x, pt.y);
     const top = stack[0];
     if (top && hitDesc === "nothing") hitDesc = window.__dt.describe(top, ["id"]);
-    let safe = true, found = false;
+    let safe2 = true, found = false;
     for (const e of stack) {
       if (native && e === d) {
         found = true;
         break;
       }
       if (box && (e === box || box.contains(e))) {
-        safe = false;
+        safe2 = false;
         break;
       }
       if (e.matches(CONTROL) || e.closest(CONTROL) !== null) {
-        safe = false;
+        safe2 = false;
         break;
       }
       if (!covers(e) || !layered(e)) {
-        safe = false;
+        safe2 = false;
         break;
       }
       const bg = getComputedStyle(e).getPropertyValue("background-color");
       const a = alpha(bg);
       if (a === null) {
         unreadable = unreadable ?? bg;
-        safe = false;
+        safe2 = false;
         break;
       }
       if (a > 0.05) {
@@ -4959,7 +5028,7 @@ function scrimRead(_arg) {
         break;
       }
     }
-    if (found && safe) {
+    if (found && safe2) {
       point = pt;
       break;
     }
@@ -6000,8 +6069,8 @@ function readAxeResult(x, fallbackVersion) {
 }
 
 // design-to-code/probe-visual.ts
-import fs4 from "node:fs";
-import path5 from "node:path";
+import fs10 from "node:fs";
+import path10 from "node:path";
 import { setTimeout as sleep5 } from "node:timers/promises";
 
 // design-to-code/visual-diff.ts
@@ -6254,25 +6323,45 @@ function renderDiff(build, d) {
 }
 
 // bridge/src/export-reader.ts
-import path4 from "node:path";
+import path5 from "node:path";
 
 // bridge/src/project-layout.ts
-import path3 from "node:path";
+import fs5 from "node:fs";
+import path4 from "node:path";
 var DESIGN_DIR = "design";
 var EXPORT_SUBDIR = "export";
-var EXPORT_DIR = path3.join(DESIGN_DIR, EXPORT_SUBDIR);
-var TARGET_FILE = path3.join(DESIGN_DIR, "target.json");
-var MAP_FILE = path3.join(DESIGN_DIR, "codeconnect.local.json");
-var PLAN_DIR = path3.join(DESIGN_DIR, "plan");
-var AUDIT_DIR = path3.join(DESIGN_DIR, "audit");
-var VERIFY_DIR = path3.join(DESIGN_DIR, "verify");
-var SNAPSHOT_DIR = path3.join(DESIGN_DIR, ".sync");
+var EXPORT_DIR = path4.join(DESIGN_DIR, EXPORT_SUBDIR);
+var TARGET_FILE = path4.join(DESIGN_DIR, "target.json");
+var MAP_FILE = path4.join(DESIGN_DIR, "codeconnect.local.json");
+var PLAN_DIR = path4.join(DESIGN_DIR, "plan");
+var AUDIT_DIR = path4.join(DESIGN_DIR, "audit");
+var VERIFY_DIR = path4.join(DESIGN_DIR, "verify");
+var SNAPSHOT_DIR = path4.join(DESIGN_DIR, ".sync");
 var TAILWIND_SOURCE_NOT_NOTE = `Tailwind v4 scans every file git does not ignore, ${DESIGN_DIR}/ included, so class names quoted in ${DESIGN_DIR}/ notes, audits and plans end up in your CSS. Next to \`@import "tailwindcss";\` in your CSS entry, add \`@source not "<path from that CSS file to ${DESIGN_DIR}/>";\` (e.g. \`@source not "../${DESIGN_DIR}";\` for src/app.css) \u2014 Tailwind v4.1+`;
 var VITE_WATCH_IGNORED_NOTE = `With Tailwind v4's automatic source detection, rewriting an existing text file under ${DESIGN_DIR}/ (a re-export, a verify report) makes Vite fully reload the open page. Either add \`server: { watch: { ignored: ['**/${DESIGN_DIR}/**'] } }\` in vite.config (merge it with any existing \`server.watch\` options), or the Tailwind \`@source not\` above \u2014 both stop it`;
-var slashed = (p) => p.split(path3.sep).join("/");
+var slashed = (p) => p.split(path4.sep).join("/");
 var VERIFY_GITIGNORE_NOTE = `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) \u2014 consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
+function listPlans(dir) {
+  if (!fs5.existsSync(dir)) return [];
+  return fs5.readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+}
 
 // bridge/src/pages-layout.ts
+function safe(id) {
+  return String(id).replace(/[^a-zA-Z0-9]/g, "_");
+}
+var MAX_STEM = 180;
+function fitName(name, max) {
+  if (name.length <= max) return name;
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+  const hash = (h >>> 0).toString(16).padStart(8, "0");
+  return name.slice(0, Math.max(1, max - hash.length - 1)) + "_" + hash;
+}
+function nodeStem(name, id) {
+  const tail = "__" + safe(id);
+  return fitName(safe(name), MAX_STEM - tail.length) + tail;
+}
 var SAFE_NODE_ID_RE = /^(?:\d+_\d+|I\d+_\d+(?:_\d+_\d+)+)$/;
 function nodeIdFromSafe(safeId) {
   if (!SAFE_NODE_ID_RE.test(safeId)) return null;
@@ -6282,6 +6371,9 @@ function nodeIdFromStem(stem) {
   const s = String(stem || "");
   const i = s.lastIndexOf("__");
   return i < 0 ? null : nodeIdFromSafe(s.slice(i + 2));
+}
+function screenStem(name, id) {
+  return nodeStem(name || "layer", id);
 }
 
 // bridge/src/design-system-layout.ts
@@ -6303,16 +6395,494 @@ var DESIGN_SYSTEM_FILE_NAMES = [TOKENS, ...STYLE_KINDS.map((row) => row.file), C
 
 // bridge/src/export-reader.ts
 function resolveInside(base, rel, within = base) {
-  const root = path4.resolve(within), file = path4.resolve(base, ...rel.split("/"));
-  return file.startsWith(root + path4.sep) ? file : null;
+  const root = path5.resolve(within), file = path5.resolve(base, ...rel.split("/"));
+  return file.startsWith(root + path5.sep) ? file : null;
+}
+
+// design-to-code/verify-sets.ts
+import fs9 from "node:fs";
+import path9 from "node:path";
+
+// design-to-code/verify-status.ts
+import path8 from "node:path";
+import fs8 from "node:fs";
+
+// design-to-code/run-cache.ts
+import fs7 from "node:fs";
+import os3 from "node:os";
+import path7 from "node:path";
+
+// bridge/src/file-lock.ts
+import crypto2 from "node:crypto";
+import fs6 from "node:fs";
+import os2 from "node:os";
+import path6 from "node:path";
+var STALE_MS = 3e4;
+var WAIT_MS = 1e4;
+var POLL_MS2 = 25;
+var LIVE_STALE_MS = 2 * 6e4;
+var UNWRITTEN_STALE_MS = 2e3;
+var TRANSIENT_MS = 2e3;
+var TRANSIENT_CODES = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
+var lockFileOf = (file) => file + ".lock";
+var breakGuardOf = (lockFile) => lockFile + ".break";
+var LockBusy = class extends Error {
+  lockFile;
+  constructor(lockFile, message) {
+    super(message);
+    this.name = "LockBusy";
+    this.lockFile = lockFile;
+  }
+};
+var LockLost = class extends LockBusy {
+  constructor(lockFile) {
+    super(lockFile, `${lockFile} was taken over by another writer while this one held it \u2014 nothing more written; retry`);
+    this.name = "LockLost";
+  }
+};
+var PID_NS = (() => {
+  if (process.platform !== "linux") return "";
+  try {
+    return fs6.readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return "";
+  }
+})();
+function holderOf(text) {
+  try {
+    const v = JSON.parse(text);
+    if (v === null || typeof v !== "object" || !("pid" in v) || !("host" in v) || !("at" in v) || !("token" in v)) return null;
+    const { pid, host, at, token } = v;
+    const ns = "ns" in v ? v.ns : "";
+    return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && typeof host === "string" && typeof at === "number" && typeof token === "string" && typeof ns === "string" ? { pid, host, at, token, ns } : null;
+  } catch {
+    return null;
+  }
+}
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return errCode(e) === "EPERM";
+  }
+}
+var sameMachine = (h) => h.host === os2.hostname() && h.ns === PID_NS;
+var thisProcess = () => ({ pid: process.pid, host: os2.hostname(), ...PID_NS ? { ns: PID_NS } : {} });
+function processState(p) {
+  if (!Number.isInteger(p.pid) || p.pid <= 0 || !sameMachine({ host: p.host, ns: p.ns ?? "" })) return "unknown";
+  return pidAlive(p.pid) ? "alive" : "gone";
+}
+var read = (file) => {
+  try {
+    return fs6.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+var ageOf = (t) => Math.abs(Date.now() - t);
+var describeHolder = (text) => {
+  const h = text === null ? null : holderOf(text);
+  return h ? `process ${h.pid}${h.host !== os2.hostname() ? ` on ${h.host}` : ""} since ${new Date(h.at).toISOString()}` : "another process";
+};
+function isStale(file, text, staleMs) {
+  const h = holderOf(text);
+  if (h === null) {
+    try {
+      return ageOf(fs6.statSync(file).mtimeMs) > Math.min(staleMs, UNWRITTEN_STALE_MS);
+    } catch {
+      return false;
+    }
+  }
+  const state = processState(h);
+  if (state !== "unknown") return state === "gone" || ageOf(h.at) > Math.max(staleMs, LIVE_STALE_MS);
+  return ageOf(h.at) > staleMs;
+}
+var stampOf = (token) => JSON.stringify({ ...thisProcess(), at: Date.now(), token });
+function claim(file, token) {
+  const fd = fs6.openSync(file, "wx");
+  const mine = stampOf(token);
+  try {
+    fs6.writeSync(fd, mine);
+  } catch (e) {
+    fs6.closeSync(fd);
+    fs6.rmSync(file, { force: true });
+    throw e;
+  }
+  fs6.closeSync(fd);
+  return read(file) === mine ? mine : null;
+}
+function breakStale(lockFile, seen, staleMs = STALE_MS) {
+  const guard = breakGuardOf(lockFile);
+  let mine;
+  try {
+    mine = claim(guard, crypto2.randomBytes(8).toString("hex"));
+  } catch (e) {
+    if (errCode(e) !== "EEXIST") throw e;
+    const g = read(guard);
+    if (g !== null && isStale(guard, g, staleMs) && read(guard) === g) try {
+      fs6.unlinkSync(guard);
+    } catch {
+    }
+    return false;
+  }
+  if (mine === null) return false;
+  try {
+    if (read(lockFile) !== seen || !isStale(lockFile, seen, staleMs)) return false;
+    if (read(guard) !== mine) return false;
+    try {
+      fs6.unlinkSync(lockFile);
+    } catch (e) {
+      if (errCode(e) === "ENOENT") return false;
+      throw e;
+    }
+    return true;
+  } finally {
+    if (read(guard) === mine) try {
+      fs6.rmSync(guard, { force: true });
+    } catch {
+    }
+  }
+}
+var maybeTransient = (code) => process.platform === "win32" && code !== void 0 && TRANSIENT_CODES.has(code);
+var sleeper = new Int32Array(new SharedArrayBuffer(4));
+var sleepSync = (ms) => {
+  Atomics.wait(sleeper, 0, 0, ms);
+};
+function acquireFileLock(lockFile, opts = {}) {
+  const staleMs = opts.staleMs ?? STALE_MS, waitMs = opts.waitMs ?? WAIT_MS;
+  const token = crypto2.randomBytes(8).toString("hex");
+  fs6.mkdirSync(path6.dirname(path6.resolve(lockFile)), { recursive: true });
+  const t0 = Date.now();
+  let firstTransientAt = null;
+  const transientYet = (e) => {
+    if (!maybeTransient(errCode(e))) return false;
+    firstTransientAt ??= Date.now();
+    return Date.now() - firstTransientAt < TRANSIENT_MS;
+  };
+  for (; ; ) {
+    let mine = null, text = null, transient = false;
+    let refused = null;
+    try {
+      mine = claim(lockFile, token);
+    } catch (e) {
+      const code = errCode(e);
+      if (code === "EEXIST") {
+        text = read(lockFile);
+        if (text !== null && isStale(lockFile, text, staleMs)) {
+          try {
+            if (breakStale(lockFile, text, staleMs)) continue;
+          } catch (be) {
+            if (transientYet(be)) transient = true;
+            else refused = be;
+          }
+        }
+      } else if (transientYet(e)) transient = true;
+      else throw e;
+    }
+    if (!transient) firstTransientAt = null;
+    if (mine !== null) {
+      const held = mine;
+      const stillMine = () => read(lockFile) === held;
+      return {
+        // only our own lock: one broken as stale and taken by another holder is theirs now
+        release: () => {
+          if (stillMine()) try {
+            fs6.rmSync(lockFile, { force: true });
+          } catch {
+          }
+        },
+        stillMine,
+        assertMine: () => {
+          if (!stillMine()) throw new LockLost(lockFile);
+        }
+      };
+    }
+    const waited = Date.now() - t0;
+    if (waited >= waitMs) {
+      if (refused !== null) throw refused;
+      if (transient) throw new LockBusy(lockFile, `${lockFile} could not be created for ${Math.round((Date.now() - (firstTransientAt ?? t0)) / 100) / 10}s (a lock just released is still being removed, or a scan holds it); retry`);
+      throw new LockBusy(lockFile, `${lockFile} is held by ${describeHolder(text)} \u2014 another write was still in progress after ${Math.round(waited / 100) / 10}s; retry once it is done`);
+    }
+    sleepSync(Math.min(POLL_MS2, waitMs - waited));
+  }
+}
+
+// design-to-code/run-cache.ts
+var CACHE_NAME = "designtwin-verify";
+var RUN_CACHE_SEGMENTS = ["node_modules", ".cache", CACHE_NAME];
+var shortSha = (s) => sha256Hex(s).slice(0, 16);
+var isDir = (p) => {
+  try {
+    return fs7.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+var exists = (p) => fs7.existsSync(p);
+function realpath(p) {
+  if (typeof fs7.realpathSync.native === "function") {
+    try {
+      return fs7.realpathSync.native(p);
+    } catch {
+    }
+  }
+  return fs7.realpathSync(p);
+}
+function canonical2(p) {
+  const abs = path7.resolve(p);
+  try {
+    return realpath(abs);
+  } catch {
+    const parent = path7.dirname(abs);
+    return parent === abs ? abs : path7.join(canonical2(parent), path7.basename(abs));
+  }
+}
+var hasPnp = (d) => exists(path7.join(d, ".pnp.cjs")) || exists(path7.join(d, ".pnp.js"));
+function isWorkspaceRoot(d) {
+  if (exists(path7.join(d, "pnpm-workspace.yaml"))) return true;
+  const r = readJson(path7.join(d, "package.json"), anyJson);
+  return "doc" in r && isJsonObject(r.doc) && r.doc.workspaces !== void 0;
+}
+function installRootOf(dir) {
+  let P = null;
+  for (let d = dir; ; d = path7.dirname(d)) {
+    if (exists(path7.join(d, "package.json"))) {
+      P = d;
+      break;
+    }
+    if (exists(path7.join(d, ".git")) || path7.dirname(d) === d) return null;
+  }
+  if (isDir(path7.join(P, "node_modules"))) return P;
+  let ws = null;
+  for (let d = P; ; d = path7.dirname(d)) {
+    if (isWorkspaceRoot(d)) {
+      ws = d;
+      break;
+    }
+    if (exists(path7.join(d, ".git")) || path7.dirname(d) === d) break;
+  }
+  if (ws !== null && isDir(path7.join(ws, "node_modules"))) return ws;
+  if (hasPnp(P) || ws !== null && hasPnp(ws)) return null;
+  return P;
+}
+function runCacheOf(verifyDir) {
+  const v = canonical2(verifyDir);
+  const root = installRootOf(v);
+  if (root !== null) {
+    const cache = path7.join(root, ...RUN_CACHE_SEGMENTS);
+    const rel = path7.relative(root, v).split(path7.sep).join("/");
+    return { dir: rel === VERIFY_DIR.split(path7.sep).join("/") ? cache : path7.join(cache, "dirs", shortSha(rel)), root };
+  }
+  return { dir: path7.join(os3.tmpdir(), CACHE_NAME, shortSha(v)), root: v };
+}
+function runCacheDir(verifyDir) {
+  return runCacheOf(verifyDir).dir;
+}
+var UNWRITABLE_CODES = /* @__PURE__ */ new Set(["EACCES", "EPERM", "EROFS", "ENOENT", "ENOTDIR"]);
+var GONE_CODES = /* @__PURE__ */ new Set(["ENOENT", "ENOTDIR"]);
+var RunCacheUnwritable = class extends Error {
+  cacheDir;
+  root;
+  /** `code`: the refusal's errno, or "read" when the run cache exists but cannot be read (--wait). ENOENT / ENOTDIR are
+   *  not a permission: a directory on the way was removed while the run wrote there */
+  constructor(cacheDir, root, code) {
+    super(GONE_CODES.has(code) ? `run cache ${cacheDir} disappeared \u2014 was node_modules reinstalled during the run? (a reinstall clears node_modules/.cache: the live status and the staged files with it) \u2014 start a new run once it is back` : `run cache ${cacheDir} is not ${code === "read" ? "readable" : "writable"} (sandbox write scope?) \u2014 run from ${root} or allow ${code === "read" ? "access" : "writes"} there`);
+    this.name = "RunCacheUnwritable";
+    this.cacheDir = cacheDir;
+    this.root = root;
+  }
+};
+
+// design-to-code/verify-status.ts
+var STATUS_SCHEMA = "designtwin/verify-status@2";
+var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "measuring", "measured", "driving", "done", "failed", "blocked"];
+var TERMINAL_PHASES = ["done", "failed", "blocked"];
+var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
+var optStr2 = (x) => x === void 0 || typeof x === "string";
+var isCodeBefore = (x) => isJsonObject(x) && isJsonObject(x.at) && isMeasuredCode(x.at) && typeof x.at.from === "string" && isJsonObject(x.at.written) && Object.values(x.at.written).every((t) => typeof t === "number") && (x.captures === void 0 || Array.isArray(x.captures) && x.captures.every((c) => typeof c === "string"));
+var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
+var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
+var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
+function isVerifyStatusV2(x) {
+  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.code === void 0 || isMeasuredCode(x.code)) && (x.codeBefore === void 0 || isCodeBefore(x.codeBefore)) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
+}
+isVerifyStatusV2.expected = "a verify status @2 {schema, screen, runId, rev, phase, detail, at, by}";
+var liveStatusFile = (base) => path8.join(runCacheDir(path8.dirname(base)), setFile(path8.basename(base), "status"));
+function readStatusFile(file) {
+  const r = readJson(file, anyJson);
+  if (!("doc" in r)) return null;
+  if (isVerifyStatusV2(r.doc)) return r.doc;
+  if (isJsonObject(r.doc) && (r.doc.ownRun !== void 0 || r.doc.code !== void 0 || r.doc.codeBefore !== void 0 || r.doc.probeFailures !== void 0 || r.doc.replaced !== void 0)) {
+    const { ownRun, probeFailures, replaced, code, codeBefore: codeBefore2, ...rest } = r.doc;
+    const kept = {
+      ...rest,
+      ...isOwnRunStamp(ownRun) ? { ownRun } : {},
+      ...isFailureCount(probeFailures) ? { probeFailures } : {},
+      ...isReplacedRun(replaced) ? { replaced } : {},
+      ...isMeasuredCode(code) ? { code } : {},
+      ...isCodeBefore(codeBefore2) ? { codeBefore: codeBefore2 } : {}
+    };
+    if (isVerifyStatusV2(kept)) return kept;
+  }
+  return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
+}
+function runCommands(base, open) {
+  const vs = scriptCmd("verify-screen"), S = shellArg(path8.basename(base)), id = shellArg(open.runId), dir = shellArg(path8.resolve(path8.dirname(base)));
+  return { waitIt: `${vs} --wait ${S} --run ${id} --dir ${dir}`, endIt: `${vs} --status ${S} --phase failed --run ${id} --dir ${dir}` };
+}
+function openRunSets(verifyDir) {
+  let files;
+  try {
+    files = fs8.readdirSync(runCacheDir(verifyDir), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return files.filter((e) => e.isFile() && setBaseOf(e.name, "status") !== null).map((e) => setBaseOf(e.name, "status") ?? e.name).filter((name) => {
+    const st = readStatusFile(liveStatusFile(path8.join(verifyDir, name)));
+    return st !== null && st !== "v1" && !TERMINAL_PHASES.includes(st.phase);
+  }).sort();
+}
+
+// design-to-code/verify-sets.ts
+var RESERVED_SLUGS = /* @__PURE__ */ new Set(["expected", "report", "measured", "status", "evidence", "prev", "retired", "diff", "forced-colors", "json", "md", "png", "tmp"]);
+var MAX_SLUG = 32;
+var VARIANT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+var STEM_RE = /^[A-Za-z0-9_]+$/;
+var isVariantSlug = (s) => s.length <= MAX_SLUG && VARIANT_RE.test(s) && !RESERVED_SLUGS.has(s);
+function parseSetName(name) {
+  const dot = name.indexOf(".");
+  const stem = dot < 0 ? name : name.slice(0, dot);
+  const variant = dot < 0 ? null : name.slice(dot + 1);
+  if (!STEM_RE.test(stem)) return null;
+  const nodeId = nodeIdFromStem(stem);
+  if (nodeId === null) return null;
+  if (variant !== null && !isVariantSlug(variant)) return null;
+  return { stem, nodeId, variant };
+}
+function nodeIdFromSetName(name) {
+  const dot = name.indexOf(".");
+  return nodeIdFromStem(dot < 0 ? name : name.slice(0, dot));
+}
+var SET_FILE = {
+  /** the expectation (verify-screen --expect) — what names the set */
+  expected: ".expected.json",
+  /** the expectation --expect replaced, kept beside it */
+  expectedPrev: ".expected.prev.json",
+  /** the report and its markdown (verify-screen --compare) */
+  report: ".report.json",
+  reportMd: ".report.md",
+  /** what the probe (or the verifier) measured */
+  measured: ".measured.json",
+  /** the run's status (verify-run.ts: the live one is in the run cache, the final one published here) */
+  status: ".status.json",
+  /** the interactions the verifier drove (--interactions) */
+  evidence: ".evidence.json",
+  /** the probe's visual diff and forced-colors screenshot */
+  diff: ".diff.png",
+  forcedColors: ".forced-colors.png",
+  /** an expectation moved aside: history, never a live set (allSets) */
+  retired: ".expected.json.retired"
+};
+var setFile = (base, kind) => base + SET_FILE[kind];
+var setBaseOf = (file, kind) => file.endsWith(SET_FILE[kind]) ? file.slice(0, -SET_FILE[kind].length) : null;
+var EXPECTED_SUFFIX = SET_FILE.expected;
+function setNameOfFile(file) {
+  const b = path9.basename(file);
+  return b.endsWith(EXPECTED_SUFFIX) ? b.slice(0, -EXPECTED_SUFFIX.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
+}
+function statusBaseOf(expectedFile) {
+  return path9.join(path9.dirname(expectedFile), setNameOfFile(expectedFile));
+}
+var TRAILING_SEP = path9.sep === "\\" ? /[\\/]+$/ : /\/+$/;
+var endsInSep = (p) => TRAILING_SEP.test(p);
+var trimSep = (p) => p.replace(TRAILING_SEP, "") || p;
+function projectOfSet(file, fallback) {
+  const dir = path9.resolve(path9.dirname(file));
+  return dir.endsWith(path9.sep + VERIFY_DIR) ? path9.dirname(path9.dirname(dir)) : fallback;
+}
+var underRoot = (p, root) => root === void 0 || p === "" || path9.isAbsolute(p) ? p : `${root}${path9.sep}${p}`;
+function outBaseOf(out, setName, defaultDir, root) {
+  if (out === void 0) return { base: path9.join(defaultDir, setName), dir: defaultDir, deprecated: false };
+  const why = `--out takes the verify directory; this set is ${setName}`;
+  let st = null;
+  try {
+    st = fs9.statSync(underRoot(out, root));
+  } catch {
+  }
+  if (st?.isDirectory()) return { base: path9.join(out, setName), dir: out, deprecated: false };
+  if (st) return { error: `--out ${out} is a file \u2014 ${why}` };
+  if (endsInSep(out) || path9.resolve(root ?? "", out) === path9.resolve(root ?? "", VERIFY_DIR)) return { base: path9.join(out, setName), dir: trimSep(out), deprecated: false };
+  if (path9.basename(out) === setName) return { base: out, dir: path9.dirname(out), deprecated: true };
+  return { error: `--out ${out} is not a directory (a new one ends in "/") \u2014 ${why}` };
+}
+function expectationSetProblem(expectedFile, frameNodeId, verifyDir) {
+  const name = setNameOfFile(expectedFile);
+  const p = parseSetName(name);
+  if (p === null) return `${expectedFile} is a legacy-named verify set \u2014 run verify-screen --migrate --dir ${verifyDir}, then use ${path9.join(verifyDir, "<the new name it prints>")}${EXPECTED_SUFFIX}`;
+  if (frameNodeId !== void 0 && p.nodeId !== frameNodeId) return `${expectedFile} is named for node ${p.nodeId}, its frame is ${frameNodeId} \u2014 re-run --expect for the frame (it names the set)`;
+  return null;
+}
+function openVerifySet(expectedFile, frameNodeId, out, root) {
+  const dir = path9.dirname(expectedFile);
+  const problem = expectationSetProblem(expectedFile, frameNodeId, dir);
+  if (problem !== null) return { error: problem };
+  const name = setNameOfFile(expectedFile);
+  const ob = outBaseOf(out, name, dir, root);
+  if ("error" in ob) return ob;
+  return { name, outBase: ob.base, statusBase: statusBaseOf(expectedFile), notes: ob.deprecated ? [`--out ${out ?? ""} names the set: pass the directory ${ob.dir}`] : [] };
+}
+var NAMING_KINDS = ["expected", "report", "measured"];
+var namedBy = (f) => {
+  for (const k of NAMING_KINDS) if (f.endsWith(SET_FILE[k])) return f.slice(0, -SET_FILE[k].length);
+  return null;
+};
+function allSets(verifyDir) {
+  let files;
+  try {
+    files = fs9.readdirSync(verifyDir);
+  } catch {
+    return [];
+  }
+  const have = new Set(files);
+  const names = /* @__PURE__ */ new Set();
+  for (const f of files) {
+    const named = namedBy(f);
+    if (named !== null) names.add(named);
+    else if (f.endsWith(SET_FILE.retired)) names.add(f.slice(0, -SET_FILE.retired.length));
+  }
+  return [...names].sort().map((name) => ({ name, retired: !have.has(setFile(name, "expected")) && have.has(setFile(name, "retired")) }));
+}
+function verifySets(verifyDir) {
+  return allSets(verifyDir).filter((s) => !s.retired).map((s) => s.name);
+}
+function setFacts(verifyDir, name) {
+  const exp = readJsonOrNull(setFile(path9.join(verifyDir, name), "expected"), isJsonObject);
+  const rep = readJsonOrNull(setFile(path9.join(verifyDir, name), "report"), isJsonObject);
+  return setFactsOf(exp, rep);
+}
+function setFactsOf(exp, rep) {
+  const str = (x) => typeof x === "string" && x ? x : null;
+  const e = isJsonObject(exp) ? exp : null;
+  const frame = e && isJsonObject(e.frame) ? e.frame : null;
+  const r = isJsonObject(rep) ? rep : null;
+  return { expectedId: str(frame && frame.nodeId), expectedName: str(frame && frame.name), reportId: str(r && r.nodeId), reportScreen: str(r && r.screen) };
+}
+function stemHolders(verifyDir, stems, open) {
+  const onDisk = new Set(verifySets(verifyDir).map((n) => parseSetName(n)?.stem));
+  return stems.map((stem) => {
+    const set = onDisk.has(stem) ? void 0 : open.find((n) => parseSetName(n)?.stem === stem);
+    const st = set !== void 0 ? readStatusFile(liveStatusFile(path9.join(verifyDir, set))) : null;
+    if (set === void 0 || st === null || st === "v1") return stem;
+    return `an open run ${st.runId} under ${set} (no file of it yet; end it: ${runCommands(path9.join(verifyDir, set), st).endIt})`;
+  }).join(", ");
 }
 
 // design-to-code/probe-visual.ts
 var FONTS_CAP_MS = 5e3;
 var BUILT_CAP = 2e3;
 function referenceRoot(expected, project) {
-  const dir = path5.resolve(path5.dirname(expected));
-  return dir.endsWith(path5.sep + VERIFY_DIR) ? path5.dirname(path5.dirname(dir)) : project;
+  return projectOfSet(expected, project);
 }
 var REFERENCE_MALFORMED = "the expectation's referenceImage is malformed \u2014 re-run --expect";
 function prepareVisual(exp, root) {
@@ -6324,11 +6894,11 @@ function prepareVisual(exp, root) {
   if (!ri.usable) return { ok: false, why: ri.why };
   const fw = exp.frame?.w, fh = exp.frame?.h;
   if (typeof fw !== "number" || typeof fh !== "number" || fw < 1 || fh < 1) return { ok: false, why: "the expectation states no frame size" };
-  const file = resolveInside(root, ri.path, path5.join(root, EXPORT_DIR));
+  const file = resolveInside(root, ri.path, path10.join(root, EXPORT_DIR));
   if (file === null) return { ok: false, why: `the reference path ${ri.path} is outside design/export \u2014 re-run --expect` };
   let bytes;
   try {
-    bytes = fs4.readFileSync(file);
+    bytes = fs10.readFileSync(file);
   } catch {
     return { ok: false, why: `the reference PNG ${ri.path} is missing \u2014 re-pull the screen, then re-run --expect` };
   }
@@ -6543,408 +7113,267 @@ function visualLine(v) {
   return `visual (informational \u2014 never the verdict) ${pctText(v.shiftTolerantPct)}% of pixels differ (${pctText(v.differingPct)}% before ${v.shiftPx}-px shift tolerance) \xB7 ${v.regionsTotal} hot region(s) \xB7 at the reference's ${scaleText(v.reference.scale)} (${v.reference.from}) \xB7 grid ${v.grid}${v.diff !== null ? ` \xB7 ${v.diff}` : ""}`;
 }
 
-// design-to-code/verify-sets.ts
-import fs7 from "node:fs";
-import path9 from "node:path";
+// design-to-code/measured-code.ts
+import fs12 from "node:fs";
+import path13 from "node:path";
 
-// design-to-code/verify-status.ts
-import path8 from "node:path";
-
-// design-to-code/run-cache.ts
-import fs6 from "node:fs";
-import os3 from "node:os";
-import path7 from "node:path";
-
-// bridge/src/file-lock.ts
-import crypto2 from "node:crypto";
-import fs5 from "node:fs";
-import os2 from "node:os";
-import path6 from "node:path";
-var STALE_MS = 3e4;
-var WAIT_MS = 1e4;
-var POLL_MS2 = 25;
-var LIVE_STALE_MS = 2 * 6e4;
-var UNWRITTEN_STALE_MS = 2e3;
-var TRANSIENT_MS = 2e3;
-var TRANSIENT_CODES = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
-var lockFileOf = (file) => file + ".lock";
-var breakGuardOf = (lockFile) => lockFile + ".break";
-var LockBusy = class extends Error {
-  lockFile;
-  constructor(lockFile, message) {
-    super(message);
-    this.name = "LockBusy";
-    this.lockFile = lockFile;
-  }
-};
-var LockLost = class extends LockBusy {
-  constructor(lockFile) {
-    super(lockFile, `${lockFile} was taken over by another writer while this one held it \u2014 nothing more written; retry`);
-    this.name = "LockLost";
-  }
-};
-var PID_NS = (() => {
-  if (process.platform !== "linux") return "";
-  try {
-    return fs5.readlinkSync("/proc/self/ns/pid");
-  } catch {
-    return "";
-  }
-})();
-function holderOf(text) {
-  try {
-    const v = JSON.parse(text);
-    if (v === null || typeof v !== "object" || !("pid" in v) || !("host" in v) || !("at" in v) || !("token" in v)) return null;
-    const { pid, host, at, token } = v;
-    const ns = "ns" in v ? v.ns : "";
-    return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && typeof host === "string" && typeof at === "number" && typeof token === "string" && typeof ns === "string" ? { pid, host, at, token, ns } : null;
-  } catch {
-    return null;
-  }
+// design-to-code/node-artefacts.ts
+import fs11 from "node:fs";
+import path11 from "node:path";
+function planNode(plan, file) {
+  return plan.nodeId || (file !== void 0 ? nodeIdFromStem(path11.basename(file).replace(/\.json$/i, "")) : null);
 }
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return errCode(e) === "EPERM";
-  }
+function setIdsOf(name, f) {
+  return [...new Set([nodeIdFromSetName(name), f.expectedId, f.reportId].filter((x) => x !== null))].sort();
 }
-var sameMachine = (h) => h.host === os2.hostname() && h.ns === PID_NS;
-var thisProcess = () => ({ pid: process.pid, host: os2.hostname(), ...PID_NS ? { ns: PID_NS } : {} });
-function processState(p) {
-  if (!Number.isInteger(p.pid) || p.pid <= 0 || !sameMachine({ host: p.host, ns: p.ns ?? "" })) return "unknown";
-  return pidAlive(p.pid) ? "alive" : "gone";
+function setNodeOf(name, f) {
+  const ids = setIdsOf(name, f);
+  return ids.length === 1 ? ids[0] ?? null : null;
 }
-var read = (file) => {
-  try {
-    return fs5.readFileSync(file, "utf8");
-  } catch {
-    return null;
+function readPlan(file) {
+  const r = readJson(file, anyJson);
+  if (!("doc" in r)) return { file, error: r.error };
+  const p = parsePlan(r.doc);
+  return "plan" in p ? { file, plan: p.plan } : { file, error: p.error };
+}
+var isPlanFile = (p) => "plan" in p;
+var article = (kind) => kind === "audit report" ? "an" : "a";
+var several = (kind, nodeId, holders, shown = holders.join(", ")) => ({ ok: false, why: `node ${nodeId} has ${holders.length} ${kind}s (${shown}) \u2014 one node, one ${kind}: keep one`, holders, reason: "several" });
+var already = (kind, nodeId, holders, shown = holders.join(", ")) => ({ ok: false, why: `node ${nodeId} already has ${article(kind)} ${kind} (${shown}) \u2014 one node, one ${kind}`, holders, reason: "held" });
+var slash = (p) => p.split(path11.sep).join("/");
+function nodeArtefacts(root, dirs = {}) {
+  const planDir = dirs.planDir ?? PLAN_DIR;
+  const verifyDir = dirs.verifyDir ?? VERIFY_DIR;
+  const auditDir = dirs.auditDir ?? AUDIT_DIR;
+  const abs = (p) => path11.resolve(root, p);
+  const spell = (dir, name) => path11.isAbsolute(dir) ? path11.join(dir, name) : slash(path11.join(dir, name));
+  const verifyAbs = abs(verifyDir);
+  const open = () => dirs.openSets ?? openRunSets(verifyAbs);
+  function plans() {
+    const out = [], bad = [];
+    for (const f of listPlans(abs(planDir))) {
+      const file = spell(planDir, f);
+      const r = readPlan(abs(file));
+      if (isPlanFile(r)) out.push({ file, plan: r.plan, nodeId: planNode(r.plan, f) });
+      else bad.push({ file, error: r.error });
+    }
+    return { plans: out, bad };
   }
-};
-var ageOf = (t) => Math.abs(Date.now() - t);
-var describeHolder = (text) => {
-  const h = text === null ? null : holderOf(text);
-  return h ? `process ${h.pid}${h.host !== os2.hostname() ? ` on ${h.host}` : ""} since ${new Date(h.at).toISOString()}` : "another process";
-};
-function isStale(file, text, staleMs) {
-  const h = holderOf(text);
-  if (h === null) {
+  const plansOf = (nodeId) => plans().plans.filter((p) => p.nodeId === nodeId);
+  const setIds = (name) => setIdsOf(name, setFacts(verifyAbs, name));
+  const setNode = (name) => setNodeOf(name, setFacts(verifyAbs, name));
+  function setHolders(nodeId, runs) {
+    const stems = /* @__PURE__ */ new Set(), conflicted = [], legacy2 = [];
+    for (const name of [.../* @__PURE__ */ new Set([...verifySets(verifyAbs), ...runs])].sort()) {
+      const ids = setIds(name);
+      if (!ids.includes(nodeId)) continue;
+      const p = parseSetName(name);
+      if (p === null) {
+        legacy2.push(name);
+        continue;
+      }
+      stems.add(p.stem);
+      if (ids.length > 1) conflicted.push({ name, ids });
+    }
+    return { stems: [...stems].sort(), conflicted, legacy: legacy2 };
+  }
+  function auditReports() {
+    let files;
     try {
-      return ageOf(fs5.statSync(file).mtimeMs) > Math.min(staleMs, UNWRITTEN_STALE_MS);
+      files = fs11.readdirSync(abs(auditDir)).filter((f) => f.endsWith(".json") && !f.slice(0, -5).includes(".")).sort();
     } catch {
-      return false;
+      return [];
     }
+    return files.map((f) => {
+      const doc = readJsonOrNull(path11.join(abs(auditDir), f), isJsonObject);
+      const ids = doc && Array.isArray(doc.nodeIds) ? doc.nodeIds.filter((x) => typeof x === "string") : [];
+      return { f, stem: f.slice(0, -5), nodeIds: ids.length ? ids : null };
+    });
   }
-  const state = processState(h);
-  if (state !== "unknown") return state === "gone" || ageOf(h.at) > Math.max(staleMs, LIVE_STALE_MS);
-  return ageOf(h.at) > staleMs;
-}
-var stampOf = (token) => JSON.stringify({ ...thisProcess(), at: Date.now(), token });
-function claim(file, token) {
-  const fd = fs5.openSync(file, "wx");
-  const mine = stampOf(token);
-  try {
-    fs5.writeSync(fd, mine);
-  } catch (e) {
-    fs5.closeSync(fd);
-    fs5.rmSync(file, { force: true });
-    throw e;
+  const auditNodeIs = (r, nodeId) => r.nodeIds ? r.nodeIds.includes(nodeId) : nodeIdFromStem(r.stem) === nodeId;
+  const auditNamesNode = (r) => r.nodeIds !== null || nodeIdFromStem(r.stem) !== null;
+  const auditsOf = (nodeId) => auditReports().filter((r) => auditNodeIs(r, nodeId)).map((r) => spell(auditDir, r.f));
+  function auditFor(nodeId, hints = {}) {
+    if (!fs11.existsSync(abs(auditDir))) return null;
+    if (hints.screenFile) {
+      const own = path11.basename(hints.screenFile, ".json") + ".json";
+      if (fs11.existsSync(path11.join(abs(auditDir), own))) return spell(auditDir, own);
+    }
+    if (nodeId) {
+      const held = auditsOf(nodeId)[0];
+      if (held !== void 0) return held;
+    }
+    const want = alnumKey(hints.screenName);
+    if (!want) return null;
+    const pool = auditReports().filter((r) => !nodeId || !auditNamesNode(r));
+    const nameOf = (s) => {
+      const i = s.lastIndexOf("__");
+      return i > 0 ? s.slice(0, i) : null;
+    };
+    const hit = pool.find((r) => alnumKey(r.stem) === want) ?? pool.find((r) => {
+      const n = nameOf(r.stem);
+      return n !== null && alnumKey(n) === want;
+    });
+    return hit ? spell(auditDir, hit.f) : null;
   }
-  fs5.closeSync(fd);
-  return read(file) === mine ? mine : null;
-}
-function breakStale(lockFile, seen, staleMs = STALE_MS) {
-  const guard = breakGuardOf(lockFile);
-  let mine;
-  try {
-    mine = claim(guard, crypto2.randomBytes(8).toString("hex"));
-  } catch (e) {
-    if (errCode(e) !== "EEXIST") throw e;
-    const g = read(guard);
-    if (g !== null && isStale(guard, g, staleMs) && read(guard) === g) try {
-      fs5.unlinkSync(guard);
-    } catch {
-    }
-    return false;
-  }
-  if (mine === null) return false;
-  try {
-    if (read(lockFile) !== seen || !isStale(lockFile, seen, staleMs)) return false;
-    if (read(guard) !== mine) return false;
-    try {
-      fs5.unlinkSync(lockFile);
-    } catch (e) {
-      if (errCode(e) === "ENOENT") return false;
-      throw e;
-    }
-    return true;
-  } finally {
-    if (read(guard) === mine) try {
-      fs5.rmSync(guard, { force: true });
-    } catch {
-    }
-  }
-}
-var maybeTransient = (code) => process.platform === "win32" && code !== void 0 && TRANSIENT_CODES.has(code);
-var sleeper = new Int32Array(new SharedArrayBuffer(4));
-var sleepSync = (ms) => {
-  Atomics.wait(sleeper, 0, 0, ms);
-};
-function acquireFileLock(lockFile, opts = {}) {
-  const staleMs = opts.staleMs ?? STALE_MS, waitMs = opts.waitMs ?? WAIT_MS;
-  const token = crypto2.randomBytes(8).toString("hex");
-  fs5.mkdirSync(path6.dirname(path6.resolve(lockFile)), { recursive: true });
-  const t0 = Date.now();
-  let firstTransientAt = null;
-  const transientYet = (e) => {
-    if (!maybeTransient(errCode(e))) return false;
-    firstTransientAt ??= Date.now();
-    return Date.now() - firstTransientAt < TRANSIENT_MS;
-  };
-  for (; ; ) {
-    let mine = null, text = null, transient = false;
-    let refused = null;
-    try {
-      mine = claim(lockFile, token);
-    } catch (e) {
-      const code = errCode(e);
-      if (code === "EEXIST") {
-        text = read(lockFile);
-        if (text !== null && isStale(lockFile, text, staleMs)) {
-          try {
-            if (breakStale(lockFile, text, staleMs)) continue;
-          } catch (be) {
-            if (transientYet(be)) transient = true;
-            else refused = be;
-          }
-        }
-      } else if (transientYet(e)) transient = true;
-      else throw e;
-    }
-    if (!transient) firstTransientAt = null;
-    if (mine !== null) {
-      const held = mine;
-      const stillMine = () => read(lockFile) === held;
+  function claimSet(nodeId, o) {
+    const runs = open();
+    const { stems, conflicted, legacy: legacy2 } = setHolders(nodeId, runs);
+    const shown = (names) => stemHolders(verifyAbs, names, runs);
+    const mixed = conflicted[0];
+    if (mixed !== void 0) {
       return {
-        // only our own lock: one broken as stale and taken by another holder is theirs now
-        release: () => {
-          if (stillMine()) try {
-            fs5.rmSync(lockFile, { force: true });
-          } catch {
-          }
-        },
-        stillMine,
-        assertMine: () => {
-          if (!stillMine()) throw new LockLost(lockFile);
-        }
+        ok: false,
+        why: `node ${nodeId}'s verify set ${mixed.name} also carries node ${mixed.ids.filter((x) => x !== nodeId).join(", ")} (its name, expectation and report disagree) \u2014 one node, one verify set: keep one node's files`,
+        holders: conflicted.map((c) => c.name),
+        reason: "held"
       };
     }
-    const waited = Date.now() - t0;
-    if (waited >= waitMs) {
-      if (refused !== null) throw refused;
-      if (transient) throw new LockBusy(lockFile, `${lockFile} could not be created for ${Math.round((Date.now() - (firstTransientAt ?? t0)) / 100) / 10}s (a lock just released is still being removed, or a scan holds it); retry`);
-      throw new LockBusy(lockFile, `${lockFile} is held by ${describeHolder(text)} \u2014 another write was still in progress after ${Math.round(waited / 100) / 10}s; retry once it is done`);
+    if (o.target !== void 0) {
+      const others = stems.filter((s) => s !== o.target);
+      if (others.length) return already("verify set", nodeId, others, shown(others));
+      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy: legacy2 };
     }
-    sleepSync(Math.min(POLL_MS2, waitMs - waited));
+    if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
+    const have = stems[0];
+    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0, legacy: legacy2 };
   }
+  function claimPlan(nodeId, o) {
+    const held = plansOf(nodeId).map((p) => p.file);
+    if (held.length > 1) return several("plan", nodeId, held);
+    const target = o.target !== void 0 ? abs(o.target) : void 0;
+    const have = held[0];
+    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
+    const s = claimSet(nodeId, { layerName: o.layerName });
+    if (!s.ok) return s;
+    const name = spell(planDir, s.name + ".json");
+    if (target !== void 0 && path11.basename(target) !== path11.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path11.basename(target)}`, holders: [], reason: "misnamed" };
+    return { ok: true, name, existing: false, legacy: [] };
+  }
+  function claimAudit(nodeId, target) {
+    const t = abs(target);
+    const own = path11.basename(t, ".json");
+    const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path11.basename(f, ".json") + "."));
+    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
+  }
+  function claim2(kind, nodeId, o = {}) {
+    if (kind === "plan") return claimPlan(nodeId, o);
+    if (kind === "verify set") return claimSet(nodeId, o);
+    if (o.target === void 0) throw new Error("claim('audit report') takes the target it is about to write");
+    return claimAudit(nodeId, o.target);
+  }
+  return {
+    root,
+    planDir,
+    verifyDir,
+    auditDir,
+    plans,
+    plansOf,
+    idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
+    setIds,
+    setNode,
+    setsOf: (nodeId) => {
+      const h = setHolders(nodeId, open());
+      return { stems: h.stems, legacy: h.legacy };
+    },
+    auditsOf,
+    auditFor,
+    claim: claim2
+  };
+}
+function plansFound(root, nodeId) {
+  const art = nodeArtefacts(root);
+  const hits = nodeId === void 0 ? [] : art.plansOf(nodeId);
+  const c = nodeId !== void 0 && hits.length > 1 ? art.claim("plan", nodeId) : null;
+  return { hits, idless: art.idlessPlans(), several: c && !c.ok ? c.why : null };
 }
 
-// design-to-code/run-cache.ts
-var CACHE_NAME = "designtwin-verify";
-var RUN_CACHE_SEGMENTS = ["node_modules", ".cache", CACHE_NAME];
-var shortSha = (s) => sha256Hex(s).slice(0, 16);
-var isDir = (p) => {
-  try {
-    return fs6.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
+// design-to-code/plan-binding.ts
+import path12 from "node:path";
+function placeholderRows(plan) {
+  return (Array.isArray(plan?.deviations) ? plan.deviations : []).filter((d) => d && d.field === "placeholder");
+}
+var interactionRows = (plan) => Array.isArray(plan?.interactions) ? plan.interactions : [];
+var INTERACTIONS = {
+  key: "planInteractions",
+  rows: interactionRows,
+  name: "the plan's interactions[]",
+  verb: "merged",
+  noun: "plan interactions",
+  same: "interactions[]",
+  unread: (file) => `the plan's interactions[] changed since --expect (${file}: the expectation merged none)`,
+  uncheckedBlocks: false
 };
-var exists = (p) => fs6.existsSync(p);
-function realpath(p) {
-  if (typeof fs6.realpathSync.native === "function") {
-    try {
-      return fs6.realpathSync.native(p);
-    } catch {
-    }
-  }
-  return fs6.realpathSync(p);
-}
-function canonical2(p) {
-  const abs = path7.resolve(p);
-  try {
-    return realpath(abs);
-  } catch {
-    const parent = path7.dirname(abs);
-    return parent === abs ? abs : path7.join(canonical2(parent), path7.basename(abs));
-  }
-}
-var hasPnp = (d) => exists(path7.join(d, ".pnp.cjs")) || exists(path7.join(d, ".pnp.js"));
-function isWorkspaceRoot(d) {
-  if (exists(path7.join(d, "pnpm-workspace.yaml"))) return true;
-  const r = readJson(path7.join(d, "package.json"), anyJson);
-  return "doc" in r && isJsonObject(r.doc) && r.doc.workspaces !== void 0;
-}
-function installRootOf(dir) {
-  let P = null;
-  for (let d = dir; ; d = path7.dirname(d)) {
-    if (exists(path7.join(d, "package.json"))) {
-      P = d;
-      break;
-    }
-    if (exists(path7.join(d, ".git")) || path7.dirname(d) === d) return null;
-  }
-  if (isDir(path7.join(P, "node_modules"))) return P;
-  let ws = null;
-  for (let d = P; ; d = path7.dirname(d)) {
-    if (isWorkspaceRoot(d)) {
-      ws = d;
-      break;
-    }
-    if (exists(path7.join(d, ".git")) || path7.dirname(d) === d) break;
-  }
-  if (ws !== null && isDir(path7.join(ws, "node_modules"))) return ws;
-  if (hasPnp(P) || ws !== null && hasPnp(ws)) return null;
-  return P;
-}
-function runCacheOf(verifyDir) {
-  const v = canonical2(verifyDir);
-  const root = installRootOf(v);
-  if (root !== null) {
-    const cache = path7.join(root, ...RUN_CACHE_SEGMENTS);
-    const rel = path7.relative(root, v).split(path7.sep).join("/");
-    return { dir: rel === VERIFY_DIR.split(path7.sep).join("/") ? cache : path7.join(cache, "dirs", shortSha(rel)), root };
-  }
-  return { dir: path7.join(os3.tmpdir(), CACHE_NAME, shortSha(v)), root: v };
-}
-function runCacheDir(verifyDir) {
-  return runCacheOf(verifyDir).dir;
-}
-var UNWRITABLE_CODES = /* @__PURE__ */ new Set(["EACCES", "EPERM", "EROFS", "ENOENT", "ENOTDIR"]);
-var GONE_CODES = /* @__PURE__ */ new Set(["ENOENT", "ENOTDIR"]);
-var RunCacheUnwritable = class extends Error {
-  cacheDir;
-  root;
-  /** `code`: the refusal's errno, or "read" when the run cache exists but cannot be read (--wait). ENOENT / ENOTDIR are
-   *  not a permission: a directory on the way was removed while the run wrote there */
-  constructor(cacheDir, root, code) {
-    super(GONE_CODES.has(code) ? `run cache ${cacheDir} disappeared \u2014 was node_modules reinstalled during the run? (a reinstall clears node_modules/.cache: the live status and the staged files with it) \u2014 start a new run once it is back` : `run cache ${cacheDir} is not ${code === "read" ? "readable" : "writable"} (sandbox write scope?) \u2014 run from ${root} or allow ${code === "read" ? "access" : "writes"} there`);
-    this.name = "RunCacheUnwritable";
-    this.cacheDir = cacheDir;
-    this.root = root;
-  }
+var PLACEHOLDERS = {
+  key: "planPlaceholders",
+  rows: placeholderRows,
+  name: `the plan's placeholder rows (deviations[] field "placeholder")`,
+  verb: "read",
+  noun: "placeholder rows",
+  same: "placeholder rows",
+  unread: (file, n) => `the plan declares ${n} placeholder row(s) (deviations[] field "placeholder") the expectation never read (${file})`,
+  uncheckedBlocks: true
 };
-
-// design-to-code/verify-status.ts
-var STATUS_SCHEMA = "designtwin/verify-status@2";
-var STATUS_PHASES = ["queued", "starting", "renderer-found", "renderer-ready", "measuring", "measured", "driving", "done", "failed", "blocked"];
-var TERMINAL_PHASES = ["done", "failed", "blocked"];
-var isPhase = (x) => typeof x === "string" && STATUS_PHASES.some((p) => p === x);
-var optStr2 = (x) => x === void 0 || typeof x === "string";
-var isOwnRunStamp = (x) => isJsonObject(x) && typeof x.pid === "number" && typeof x.host === "string" && optStr2(x.ns) && typeof x.startedAt === "string" && typeof x.deadline === "string";
-var isFailureCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
-var isReplacedRun = (x) => isJsonObject(x) && typeof x.runId === "string" && isPhase(x.phase) && typeof x.at === "string";
-function isVerifyStatusV2(x) {
-  return isJsonObject(x) && x.schema === STATUS_SCHEMA && typeof x.screen === "string" && typeof x.runId === "string" && typeof x.rev === "number" && isPhase(x.phase) && typeof x.detail === "string" && typeof x.at === "string" && (x.by === "verify-probe" || x.by === "agent" || x.by === "orchestrator") && optStr2(x.expectationSha256) && optStr2(x.measuredSha256) && optStr2(x.evidenceSha256) && (x.published === void 0 || Array.isArray(x.published) && x.published.every((p) => typeof p === "string")) && (x.ownRun === void 0 || isOwnRunStamp(x.ownRun)) && (x.probeFailures === void 0 || isFailureCount(x.probeFailures)) && (x.replaced === void 0 || isReplacedRun(x.replaced));
+var SECTIONS = [INTERACTIONS, PLACEHOLDERS];
+function samePlanFile(a, b) {
+  return path12.resolve(a) === path12.resolve(b);
 }
-isVerifyStatusV2.expected = "a verify status @2 {schema, screen, runId, rev, phase, detail, at, by}";
-var liveStatusFile = (base) => path8.join(runCacheDir(path8.dirname(base)), setFile(path8.basename(base), "status"));
-function readStatusFile(file) {
-  const r = readJson(file, anyJson);
-  if (!("doc" in r)) return null;
-  if (isVerifyStatusV2(r.doc)) return r.doc;
-  if (isJsonObject(r.doc) && (r.doc.ownRun !== void 0 || r.doc.probeFailures !== void 0 || r.doc.replaced !== void 0)) {
-    const { ownRun, probeFailures, replaced, ...rest } = r.doc;
-    const kept = { ...rest, ...isOwnRunStamp(ownRun) ? { ownRun } : {}, ...isFailureCount(probeFailures) ? { probeFailures } : {}, ...isReplacedRun(replaced) ? { replaced } : {} };
-    if (isVerifyStatusV2(kept)) return kept;
-  }
-  return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
+function recordedPlanOf(exp) {
+  const named = SECTIONS.flatMap((s) => {
+    const v = exp[s.key];
+    return isJsonObject(v) && typeof v.plan === "string" ? [{ s, file: v.plan }] : [];
+  });
+  const [first, ...rest] = named;
+  const clash = rest.find((r) => first && !samePlanFile(r.file, first.file));
+  if (first && clash) return { error: `the expectation names two plans \u2014 interactions from ${first.file}, placeholder rows from ${clash.file} \u2014 one --expect reads one plan: re-run --expect` };
+  return first ? { file: first.file, section: first.s.key } : {};
 }
-function runCommands(base, open) {
-  const vs = scriptCmd("verify-screen"), S = shellArg(path8.basename(base)), id = shellArg(open.runId), dir = shellArg(path8.resolve(path8.dirname(base)));
-  return { waitIt: `${vs} --wait ${S} --run ${id} --dir ${dir}`, endIt: `${vs} --status ${S} --phase failed --run ${id} --dir ${dir}` };
+function recordedPlanFile(exp) {
+  const r = recordedPlanOf(exp);
+  return "file" in r ? r.file : void 0;
 }
 
-// design-to-code/verify-sets.ts
-var RESERVED_SLUGS = /* @__PURE__ */ new Set(["expected", "report", "measured", "status", "evidence", "prev", "retired", "diff", "forced-colors", "json", "md", "png", "tmp"]);
-var MAX_SLUG = 32;
-var VARIANT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-var STEM_RE = /^[A-Za-z0-9_]+$/;
-var isVariantSlug = (s) => s.length <= MAX_SLUG && VARIANT_RE.test(s) && !RESERVED_SLUGS.has(s);
-function parseSetName(name) {
-  const dot = name.indexOf(".");
-  const stem = dot < 0 ? name : name.slice(0, dot);
-  const variant = dot < 0 ? null : name.slice(dot + 1);
-  if (!STEM_RE.test(stem)) return null;
-  const nodeId = nodeIdFromStem(stem);
-  if (nodeId === null) return null;
-  if (variant !== null && !isVariantSlug(variant)) return null;
-  return { stem, nodeId, variant };
-}
-var SET_FILE = {
-  /** the expectation (verify-screen --expect) — what names the set */
-  expected: ".expected.json",
-  /** the expectation --expect replaced, kept beside it */
-  expectedPrev: ".expected.prev.json",
-  /** the report and its markdown (verify-screen --compare) */
-  report: ".report.json",
-  reportMd: ".report.md",
-  /** what the probe (or the verifier) measured */
-  measured: ".measured.json",
-  /** the run's status (verify-run.ts: the live one is in the run cache, the final one published here) */
-  status: ".status.json",
-  /** the interactions the verifier drove (--interactions) */
-  evidence: ".evidence.json",
-  /** the probe's visual diff and forced-colors screenshot */
-  diff: ".diff.png",
-  forcedColors: ".forced-colors.png",
-  /** an expectation moved aside: history, never a live set (allSets) */
-  retired: ".expected.json.retired"
-};
-var setFile = (base, kind) => base + SET_FILE[kind];
-var EXPECTED_SUFFIX = SET_FILE.expected;
-function setNameOfFile(file) {
-  const b = path9.basename(file);
-  return b.endsWith(EXPECTED_SUFFIX) ? b.slice(0, -EXPECTED_SUFFIX.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
-}
-function statusBaseOf(expectedFile) {
-  return path9.join(path9.dirname(expectedFile), setNameOfFile(expectedFile));
-}
-var TRAILING_SEP = path9.sep === "\\" ? /[\\/]+$/ : /\/+$/;
-var endsInSep = (p) => TRAILING_SEP.test(p);
-var trimSep = (p) => p.replace(TRAILING_SEP, "") || p;
-var underRoot = (p, root) => root === void 0 || p === "" || path9.isAbsolute(p) ? p : `${root}${path9.sep}${p}`;
-function outBaseOf(out, setName, defaultDir, root) {
-  if (out === void 0) return { base: path9.join(defaultDir, setName), dir: defaultDir, deprecated: false };
-  const why = `--out takes the verify directory; this set is ${setName}`;
-  let st = null;
-  try {
-    st = fs7.statSync(underRoot(out, root));
+// design-to-code/measured-code.ts
+var rootFrom = (file, root) => path13.relative(canonical2(path13.dirname(file)), canonical2(root)).split(path13.sep).join("/") || ".";
+var planKey = (root, file) => path13.relative(path13.resolve(root), path13.resolve(root, file)).split(path13.sep).join("/");
+function lastWrites(root, files) {
+  const out = {};
+  for (const f of files) try {
+    out[f] = fs12.statSync(path13.join(root, f)).ctimeMs;
   } catch {
   }
-  if (st?.isDirectory()) return { base: path9.join(out, setName), dir: out, deprecated: false };
-  if (st) return { error: `--out ${out} is a file \u2014 ${why}` };
-  if (endsInSep(out) || path9.resolve(root ?? "", out) === path9.resolve(root ?? "", VERIFY_DIR)) return { base: path9.join(out, setName), dir: trimSep(out), deprecated: false };
-  if (path9.basename(out) === setName) return { base: out, dir: path9.dirname(out), deprecated: true };
-  return { error: `--out ${out} is not a directory (a new one ends in "/") \u2014 ${why}` };
+  return out;
 }
-function expectationSetProblem(expectedFile, frameNodeId, verifyDir) {
-  const name = setNameOfFile(expectedFile);
-  const p = parseSetName(name);
-  if (p === null) return `${expectedFile} is a legacy-named verify set \u2014 run verify-screen --migrate --dir ${verifyDir}, then use ${path9.join(verifyDir, "<the new name it prints>")}${EXPECTED_SUFFIX}`;
-  if (frameNodeId !== void 0 && p.nodeId !== frameNodeId) return `${expectedFile} is named for node ${p.nodeId}, its frame is ${frameNodeId} \u2014 re-run --expect for the frame (it names the set)`;
+function flowFrames(exp) {
+  const ids = [...new Set([exp.frame, ...exp.frames ?? []].flatMap((f) => typeof f?.nodeId === "string" ? [f.nodeId] : []))];
+  return ids.length > 1 ? ids : [];
+}
+var plansOfFrames = (root, ids) => ids.flatMap((id) => plansFound(root, id).hits);
+function frameCode(root, exp, named) {
+  const own = [...plansFound(root, exp.frame?.nodeId).hits];
+  for (const file of [recordedPlanFile(exp), named]) {
+    if (file === void 0) continue;
+    const p = readPlan(path13.resolve(root, file));
+    if (isPlanFile(p)) own.push({ file, plan: p.plan });
+  }
+  const flow = flowFrames(exp).map((id) => [id, plansOfFrames(root, [id])]);
+  if (!own.length && !flow.some(([, p]) => p.length)) return null;
+  const plans = Object.fromEntries(own.map((p) => [planKey(root, p.file), planCodeFiles(p.plan, root)]));
+  const frames = Object.fromEntries(flow.map(([id, p]) => [id, [...new Set(p.flatMap((x) => planCodeFiles(x.plan, root)))]]));
+  return { plans, frames, files: fileHashes([.../* @__PURE__ */ new Set([...Object.values(plans).flat(), ...Object.values(frames).flat()])], root) };
+}
+function codeBefore(expFile, exp, named) {
+  const cwd = process.cwd();
+  for (const root of /* @__PURE__ */ new Set([cwd, projectOfSet(expFile, cwd)])) {
+    const c = frameCode(root, exp, named);
+    if (c) return { root, from: rootFrom(expFile, root), ...c, written: lastWrites(root, Object.keys(c.files)) };
+  }
   return null;
 }
-function openVerifySet(expectedFile, frameNodeId, out, root) {
-  const dir = path9.dirname(expectedFile);
-  const problem = expectationSetProblem(expectedFile, frameNodeId, dir);
-  if (problem !== null) return { error: problem };
-  const name = setNameOfFile(expectedFile);
-  const ob = outBaseOf(out, name, dir, root);
-  if ("error" in ob) return ob;
-  return { name, outBase: ob.base, statusBase: statusBaseOf(expectedFile), notes: ob.deprecated ? [`--out ${out ?? ""} names the set: pass the directory ${ob.dir}`] : [] };
+function measuredCode(before) {
+  const names = Object.keys(before.files), files = fileHashes(names, before.root), written = lastWrites(before.root, names);
+  const changed = names.filter((f) => before.files[f] !== files[f] || before.written[f] !== written[f]);
+  return { root: before.from, plans: before.plans, frames: before.frames, files, ...changed.length ? { changed } : {} };
 }
 
 // design-to-code/report-freshness.ts
@@ -6970,13 +7399,13 @@ var systemGit = {
 };
 
 // design-to-code/verify-run.ts
-import path11 from "node:path";
+import path15 from "node:path";
 import crypto4 from "node:crypto";
 
 // bridge/src/atomic-write.ts
 import crypto3 from "node:crypto";
-import fs8 from "node:fs";
-import path10 from "node:path";
+import fs13 from "node:fs";
+import path14 from "node:path";
 var tmpSuffix = () => `.tmp-${process.pid}-${crypto3.randomBytes(4).toString("hex")}`;
 var RENAME_RETRY_MS = 2e3;
 var RENAME_TRANSIENT = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
@@ -6985,14 +7414,14 @@ function renameOver(from, to) {
   const t0 = Date.now();
   for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
     try {
-      fs8.renameSync(from, to);
+      fs13.renameSync(from, to);
       return;
     } catch (e) {
       const code = errCode(e);
       if (process.platform !== "win32" || code === void 0 || !RENAME_TRANSIENT.has(code) || Date.now() - t0 >= RENAME_RETRY_MS) throw e;
       let dir = false;
       try {
-        dir = fs8.statSync(to).isDirectory();
+        dir = fs13.statSync(to).isDirectory();
       } catch {
       }
       if (dir) throw e;
@@ -7003,36 +7432,36 @@ function renameOver(from, to) {
 function syncDir(dir) {
   if (process.platform === "win32") return;
   try {
-    const fd = fs8.openSync(dir, "r");
+    const fd = fs13.openSync(dir, "r");
     try {
-      fs8.fsyncSync(fd);
+      fs13.fsyncSync(fd);
     } finally {
-      fs8.closeSync(fd);
+      fs13.closeSync(fd);
     }
   } catch {
   }
 }
 function writeFileAtomic(file, data, opts = {}) {
-  const dir = path10.dirname(path10.resolve(file));
-  fs8.mkdirSync(dir, { recursive: true });
+  const dir = path14.dirname(path14.resolve(file));
+  fs13.mkdirSync(dir, { recursive: true });
   const tmp = file + tmpSuffix();
   try {
     if (opts.sync) {
-      const fd = fs8.openSync(tmp, "wx", opts.mode);
+      const fd = fs13.openSync(tmp, "wx", opts.mode);
       try {
-        fs8.writeFileSync(fd, data);
-        fs8.fsyncSync(fd);
+        fs13.writeFileSync(fd, data);
+        fs13.fsyncSync(fd);
       } finally {
-        fs8.closeSync(fd);
+        fs13.closeSync(fd);
       }
     } else {
-      fs8.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
+      fs13.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
     }
-    if (opts.mode !== void 0) fs8.chmodSync(tmp, opts.mode);
+    if (opts.mode !== void 0) fs13.chmodSync(tmp, opts.mode);
     renameOver(tmp, file);
   } catch (e) {
     try {
-      fs8.rmSync(tmp, { force: true });
+      fs13.rmSync(tmp, { force: true });
     } catch {
     }
     throw e;
@@ -7066,7 +7495,7 @@ function inRunCache(verifyDir, fn) {
 }
 var EXIT_RUN_CACHE = 6;
 var lockFileOfStatus = (base) => lockFileOf(liveStatusFile(base));
-var stageDirOf = (base, runId) => path11.join(runCacheDir(path11.dirname(base)), "stage", runId);
+var stageDirOf = (base, runId) => path15.join(runCacheDir(path15.dirname(base)), "stage", runId);
 function newRunId() {
   return (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z") + "-" + crypto4.randomBytes(3).toString("hex");
 }
@@ -7093,7 +7522,7 @@ function endedRun(prev, runId) {
 var RunOpen = class extends Error {
   constructor(base, open) {
     const { waitIt, endIt } = runCommands(base, open);
-    const o = open.ownRun, S = path11.basename(base);
+    const o = open.ownRun, S = path15.basename(base);
     super(o ? `run ${open.runId} of ${S} ${ownRunOpen(open, o)} \u2014 a probe without --run starts a run of its own only when no other run of the screen is open; if no probe is running, end it: ${endIt}` : `run ${open.runId} of ${S} is open (phase ${open.phase}, rev ${open.rev}, by ${open.by}, ${open.at}) \u2014 a probe without --run starts a run of its own only when no other run of the screen is open: that run's verifier passes --run ${open.runId}; anyone else waits for it (${waitIt}) or, only if nobody is running it any more, ends it (${endIt})`);
     this.name = "RunOpen";
   }
@@ -7126,7 +7555,7 @@ function openRun(base, prev, runId) {
 var RunNotCurrent = class extends Error {
   constructor(base, runId, open) {
     const { waitIt, endIt } = runCommands(base, open);
-    const o = open.ownRun, S = path11.basename(base);
+    const o = open.ownRun, S = path15.basename(base);
     super(o ? `run ${runId} is not the current run of ${S}: run ${open.runId} ${ownRunOpen(open, o, abandonedRun(open, runId) ? abandonedWhy(o) : void 0)} \u2014 nothing is written; if no probe is running, end it: ${endIt}` : `run ${runId} is not the current run of ${S}: run ${open.runId} is open (phase ${open.phase}, rev ${open.rev}, by ${open.by}, ${open.at}) \u2014 nothing is written; wait for it (${waitIt}) or, only if nobody is running it any more, end it (${endIt})`);
     this.name = "RunNotCurrent";
   }
@@ -7143,7 +7572,7 @@ function admitWrite(base, prev, runId, writer) {
 }
 var STATUS_LOCK = { waitMs: 15e3 };
 function writeStatus(base, p, hooks = {}) {
-  const live = liveStatusFile(base), dir = path11.dirname(base);
+  const live = liveStatusFile(base), dir = path15.dirname(base);
   const lock = inRunCache(dir, () => acquireFileLock(lockFileOfStatus(base), STATUS_LOCK));
   try {
     const prev = readStatus(base);
@@ -7175,6 +7604,9 @@ function writeStatus(base, p, hooks = {}) {
       const v = w[k] ?? (same ? same[k] : void 0);
       return v !== void 0 ? { [k]: v } : {};
     };
+    const code = w.code ?? (same && (w.measuredSha256 === void 0 || w.measuredSha256 === same.measuredSha256) ? same.code : void 0);
+    const cb = same?.codeBefore ?? w.codeBefore;
+    const codeBefore2 = cb && w.foreignCapture !== void 0 ? { ...cb, captures: [.../* @__PURE__ */ new Set([...cb.captures ?? [], w.foreignCapture])] } : cb;
     const published = w.published !== void 0 || same && same.published ? [.../* @__PURE__ */ new Set([...same && same.published || [], ...w.published || []])].sort() : void 0;
     const failures = w.probeFailed !== void 0 ? (same?.probeFailures ?? 0) + 1 : same?.probeFailures;
     const phase = w.probeFailed !== void 0 && failures !== void 0 && failures >= PROBE_ATTEMPTS ? "failed" : w.phase;
@@ -7183,7 +7615,7 @@ function writeStatus(base, p, hooks = {}) {
     const over = writer.run === "named" && prev && prev !== "v1" && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
     const doc = {
       schema: STATUS_SCHEMA,
-      screen: path11.basename(base),
+      screen: path15.basename(base),
       runId: w.runId,
       rev: same ? same.rev + 1 : 1,
       phase,
@@ -7193,6 +7625,8 @@ function writeStatus(base, p, hooks = {}) {
       ...pick("expectationSha256"),
       ...pick("measuredSha256"),
       ...pick("evidenceSha256"),
+      ...code !== void 0 ? { code } : {},
+      ...codeBefore2 !== void 0 ? { codeBefore: codeBefore2 } : {},
       ...published !== void 0 ? { published } : {},
       ...ownRun !== void 0 ? { ownRun } : {},
       ...failures !== void 0 ? { probeFailures: failures } : {},
@@ -7206,7 +7640,7 @@ function writeStatus(base, p, hooks = {}) {
   }
 }
 function publishStatus(base, doc) {
-  const { ownRun: _private, ...durable } = doc;
+  const { ownRun: _private, codeBefore: _local, ...durable } = doc;
   writeFileAtomic(statusFile(base), JSON.stringify(durable, null, 2) + "\n");
 }
 function replacedNote(doc) {
@@ -7327,7 +7761,7 @@ function joinRun(base, o) {
       const r = put({ phase: own ? "failed" : "measuring", detail: `probe exit ${exit} \u2014 nothing written`, ...exp, ...own ? {} : { probeFailed: exit } });
       if (own) disarm();
       if (!own && r.kind === "ok" && r.doc.probeFailures !== void 0) log(probeAttemptLine(r.doc, exit));
-      else if (!own && r.kind === "refused") log(probeAttemptUncounted({ runId, exit, by: r.why, screen: path11.basename(base), verifyDir: path11.resolve(path11.dirname(base)) }));
+      else if (!own && r.kind === "refused") log(probeAttemptUncounted({ runId, exit, by: r.why, screen: path15.basename(base), verifyDir: path15.resolve(path15.dirname(base)) }));
       return r;
     },
     stop(detail) {
@@ -7340,9 +7774,9 @@ function joinRun(base, o) {
       }
     },
     unrecordedWarning(outBase) {
-      const outDir = path11.resolve(path11.dirname(outBase)), verifyDir = path11.resolve(path11.dirname(base));
-      const findable = outDir === verifyDir || !own && outDir === path11.resolve(stageDirOf(base, runId));
-      return `warning  ${outBase}.measured.json is written, but ${measuredRefusedWhy(lastRefusal, runId, lastPhase)}` + (measuringRecorded ? " \u2014 the live status still says measuring, so --compare reports the run incomplete" : " (its `measuring` write was refused too) \u2014 no live status of the run exists, so --compare will report the run as unrecorded") + `. Record it${lastRefusal === "cache" ? ", from where the run cache takes writes," : ""} with: ${scriptCmd("verify-screen")} --status ${shellArg(path11.basename(base))} --phase ${lastPhase} --run ${runId} --dir ${shellArg(verifyDir)}` + (findable ? "" : ` \u2014 after moving ${outBase}.measured.json to ${base}.measured.json (it reads the verify dir${own ? "" : " or the run's stage dir"})`);
+      const outDir = path15.resolve(path15.dirname(outBase)), verifyDir = path15.resolve(path15.dirname(base));
+      const findable = outDir === verifyDir || !own && outDir === path15.resolve(stageDirOf(base, runId));
+      return `warning  ${outBase}.measured.json is written, but ${measuredRefusedWhy(lastRefusal, runId, lastPhase)}` + (measuringRecorded ? " \u2014 the live status still says measuring, so --compare reports the run incomplete" : " (its `measuring` write was refused too) \u2014 no live status of the run exists, so --compare will report the run as unrecorded") + `. Record it${lastRefusal === "cache" ? ", from where the run cache takes writes," : ""} with: ${scriptCmd("verify-screen")} --status ${shellArg(path15.basename(base))} --phase ${lastPhase} --run ${runId} --dir ${shellArg(verifyDir)}` + (findable ? "" : ` \u2014 after moving ${outBase}.measured.json to ${base}.measured.json (it reads the verify dir${own ? "" : " or the run's stage dir"})`);
     }
   };
   return { kind: "joined", participant };
@@ -7505,8 +7939,8 @@ var ScreenGate = class {
 };
 
 // design-to-code/probe-browser.ts
-import fs9 from "node:fs";
-import path12 from "node:path";
+import fs14 from "node:fs";
+import path16 from "node:path";
 import { createRequire } from "node:module";
 var PLAYWRIGHT_PACKAGES = ["playwright", "@playwright/test", "playwright-core"];
 function isPlaywrightModule(x) {
@@ -7515,47 +7949,47 @@ function isPlaywrightModule(x) {
   return typeof c === "object" && c !== null && "launch" in c && typeof c.launch === "function";
 }
 function installHint(dir) {
-  const has = (f) => fs9.existsSync(path12.join(dir, f));
+  const has = (f) => fs14.existsSync(path16.join(dir, f));
   if (has("pnpm-lock.yaml")) return "pnpm add -D playwright && pnpm exec playwright install chromium";
   if (has("yarn.lock")) return "yarn add -D playwright && yarn playwright install chromium";
   if (has("bun.lock") || has("bun.lockb")) return "bun add -d playwright && bunx playwright install chromium";
   return "npm i -D playwright && npx playwright install chromium";
 }
 function browserHint(dir) {
-  const has = (f) => fs9.existsSync(path12.join(dir, f));
+  const has = (f) => fs14.existsSync(path16.join(dir, f));
   if (has("pnpm-lock.yaml")) return "pnpm exec playwright install chromium";
   if (has("yarn.lock")) return "yarn playwright install chromium";
   if (has("bun.lock") || has("bun.lockb")) return "bunx playwright install chromium";
   return "npx playwright install chromium";
 }
 function projectRequire(dir) {
-  return createRequire(path12.join(path12.resolve(dir), "package.json"));
+  return createRequire(path16.join(path16.resolve(dir), "package.json"));
 }
 function packageDirInProject(dir, name) {
-  for (let d = path12.resolve(dir); ; d = path12.dirname(d)) {
-    const pkg = path12.join(d, "node_modules", ...name.split("/"));
-    if (fs9.existsSync(path12.join(pkg, "package.json"))) return pkg;
-    if (path12.dirname(d) === d) return null;
+  for (let d = path16.resolve(dir); ; d = path16.dirname(d)) {
+    const pkg = path16.join(d, "node_modules", ...name.split("/"));
+    if (fs14.existsSync(path16.join(pkg, "package.json"))) return pkg;
+    if (path16.dirname(d) === d) return null;
   }
 }
 function installedInProject(dir, name, file) {
   const real = (p) => {
     try {
-      return fs9.realpathSync(p);
+      return fs14.realpathSync(p);
     } catch {
       return null;
     }
   };
-  const target = real(file) ?? path12.resolve(file);
-  for (let d = path12.resolve(dir); ; d = path12.dirname(d)) {
-    const pkg = real(path12.join(d, "node_modules", ...name.split("/")));
-    if (pkg !== null && (target === pkg || target.startsWith(pkg + path12.sep))) return true;
-    if (path12.dirname(d) === d) return false;
+  const target = real(file) ?? path16.resolve(file);
+  for (let d = path16.resolve(dir); ; d = path16.dirname(d)) {
+    const pkg = real(path16.join(d, "node_modules", ...name.split("/")));
+    if (pkg !== null && (target === pkg || target.startsWith(pkg + path16.sep))) return true;
+    if (path16.dirname(d) === d) return false;
   }
 }
 var notInProject = (name, file) => `${name}: resolved outside the project's node_modules (${file}) \u2014 not loaded`;
 function resolvePlaywright(dir) {
-  const abs = path12.resolve(dir);
+  const abs = path16.resolve(dir);
   const req = projectRequire(abs);
   const tried = [];
   for (const name of PLAYWRIGHT_PACKAGES) {
@@ -7593,8 +8027,8 @@ function resolvePlaywright(dir) {
     }
     return { ok: true, pkg: name, version, mod, file };
   }
-  const pnp = fs9.existsSync(path12.join(abs, ".pnp.cjs")) ? " \u2014 this project uses Yarn Plug'n'Play, which Bun cannot resolve packages through: ask the user to set `nodeLinker: node-modules` in .yarnrc.yml and run `yarn install`, then re-run the probe" : "";
-  return { ok: false, reason: `no playwright package resolvable from ${path12.join(abs, "package.json")} (${tried.join("; ")})${pnp}`, hint: installHint(abs) };
+  const pnp = fs14.existsSync(path16.join(abs, ".pnp.cjs")) ? " \u2014 this project uses Yarn Plug'n'Play, which Bun cannot resolve packages through: ask the user to set `nodeLinker: node-modules` in .yarnrc.yml and run `yarn install`, then re-run the probe" : "";
+  return { ok: false, reason: `no playwright package resolvable from ${path16.join(abs, "package.json")} (${tried.join("; ")})${pnp}`, hint: installHint(abs) };
 }
 function resolveAxe(dir) {
   if (packageDirInProject(dir, "axe-core") === null) return { ok: false, why: "axe-core not installed in the project (optional)" };
@@ -7647,8 +8081,8 @@ async function launch(r, dir, executablePath) {
 function browserPathError(p) {
   let ok = false;
   try {
-    ok = fs9.statSync(p).isFile();
-    if (ok) fs9.accessSync(p, fs9.constants.X_OK);
+    ok = fs14.statSync(p).isFile();
+    if (ok) fs14.accessSync(p, fs14.constants.X_OK);
   } catch {
     ok = false;
   }
@@ -7669,13 +8103,13 @@ var INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
 // design-to-code/verify-probe.ts
 var SELF2 = fileURLToPath2(import.meta.url);
 function probeVersion() {
-  for (const p of [path13.join(path13.dirname(SELF2), "..", ".claude-plugin", "plugin.json"), path13.join(path13.dirname(SELF2), "..", "claude-plugin", ".claude-plugin", "plugin.json")]) {
+  for (const p of [path17.join(path17.dirname(SELF2), "..", ".claude-plugin", "plugin.json"), path17.join(path17.dirname(SELF2), "..", "claude-plugin", ".claude-plugin", "plugin.json")]) {
     const doc = readJsonOrNull(p, isJsonObject);
     if (doc && typeof doc.version === "string") return doc.version;
   }
   return null;
 }
-var selfSha256 = () => sha256Hex(fs10.readFileSync(SELF2));
+var selfSha256 = () => sha256Hex(fs15.readFileSync(SELF2));
 var BUILD_TYPES = /* @__PURE__ */ new Set(["document", "script", "stylesheet"]);
 function buildFrom(url, served, viteClient, unhashed = 0) {
   const lines = [...served].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([p, h]) => `${p} ${h}`);
@@ -8605,7 +9039,7 @@ async function probeMain(argv, own) {
     tags: { type: "string" }
   };
   const { values: f } = cliParse("verify-probe", argv, OPTIONS, USAGE, 2, (args) => parseArgs2({ args, options: OPTIONS, allowPositionals: false }));
-  const project = path13.resolve(f.project ?? ".");
+  const project = path17.resolve(f.project ?? ".");
   const timeout = f.timeout === void 0 ? 3e4 : Number(f.timeout);
   if (!Number.isFinite(timeout) || timeout <= 0) {
     console.error(`verify-probe: --timeout must be a positive number of milliseconds
@@ -8674,7 +9108,7 @@ ${USAGE}`);
     if (parsed.noNavigate) console.error(`note  --steps '${f.steps}' is a plan with no \`navigate\` list \u2014 no steps run: the screen is measured where --url lands`);
     else {
       steps = parsed.steps;
-      stepsSource = `--steps ${(path13.relative(process.cwd(), path13.resolve(f.steps)) || f.steps).split(path13.sep).join("/")}`;
+      stepsSource = `--steps ${(path17.relative(process.cwd(), path17.resolve(f.steps)) || f.steps).split(path17.sep).join("/")}`;
     }
   }
   let tags = null;
@@ -8711,7 +9145,7 @@ ${USAGE}`);
       return 2;
     }
     expectation = r2.doc;
-    expBytes = fs10.readFileSync(f.expected);
+    expBytes = fs15.readFileSync(f.expected);
     const fr = expectation.frame || {};
     if (f.viewport !== void 0) {
       const m = /^(\d+)x(\d+)$/i.exec(f.viewport.trim());
@@ -8746,7 +9180,7 @@ ${USAGE}`);
   });
   if (joined?.kind === "over") return joined.exit;
   const participant = joined?.participant ?? null;
-  const ended = (code) => participant?.fail(code)?.kind === "over" ? 2 : code;
+  const ended = (code2) => participant?.fail(code2)?.kind === "over" ? 2 : code2;
   const browserPath = f["browser-path"];
   if (browserPath !== void 0) {
     const bad = browserPathError(browserPath);
@@ -8759,6 +9193,7 @@ ${USAGE}`);
   if (participant?.own) console.error(`run    ${participant.runId} \u2014 this probe's own (no --run): it ends it, done with the files or failed on an exit 3/4`);
   if (participant?.measuringRecorded) console.error(`status ${shellArg(liveStatusFile(statusBase))}`);
   if (gate) console.error(gate.startNote);
+  const before = expectation && f.expected ? codeBefore(f.expected, expectation, f.steps !== void 0 ? path17.resolve(f.steps) : void 0) : null;
   const held = {};
   let timer;
   const runDeadline = Date.now() + maxTime;
@@ -8781,7 +9216,7 @@ ${USAGE}`);
     const browserLine = `chromium ${identity2.browser.version}${browserPath !== void 0 ? ` (--browser-path ${browserPath})` : ""}`;
     if (f.check || !expectation || !expBytes || !f.expected || !f.url) {
       await browser.close();
-      console.log(`ok  ${res.pkg} ${res.version} (from ${path13.relative(project, res.file) || res.file}) \xB7 ${browserLine} \xB7 verify-probe ${identity2.version ?? "?"} (sha ${identity2.sha256.slice(0, 12)}\u2026)`);
+      console.log(`ok  ${res.pkg} ${res.version} (from ${path17.relative(project, res.file) || res.file}) \xB7 ${browserLine} \xB7 verify-probe ${identity2.version ?? "?"} (sha ${identity2.sha256.slice(0, 12)}\u2026)`);
       return 0;
     }
     let run2;
@@ -8819,7 +9254,7 @@ ${USAGE}`);
     if (gateNote !== null) notes.push(gateNote);
     const tagged = probeOpts.tags?.result;
     if (tags !== null && tagged) {
-      notes.push(`--tags ${(path13.relative(process.cwd(), path13.resolve(f.tags ?? "")) || f.tags || "").split(path13.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now, those layers not measured (first: ${tagged.missing.slice(0, 3).map((t) => t.path).join(", ")})` : ""));
+      notes.push(`--tags ${(path17.relative(process.cwd(), path17.resolve(f.tags ?? "")) || f.tags || "").split(path17.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now, those layers not measured (first: ${tagged.missing.slice(0, 3).map((t) => t.path).join(", ")})` : ""));
     }
     const session = openSession(browser, {
       viewport,
@@ -8882,7 +9317,7 @@ ${USAGE}`);
             budgetMs,
             measuredTags: run2.result.visibleTags,
             axe: axe.ok ? { source: axe.source, version: axe.version } : { why: axe.why },
-            forcedPng: setFile(outBase, "forcedColors").split(path13.sep).join("/")
+            forcedPng: setFile(outBase, "forcedColors").split(path17.sep).join("/")
           });
           behaviour2 = r2.behaviour;
           forcedPng2 = r2.forcedPng;
@@ -8948,13 +9383,15 @@ ${USAGE}`);
   const diffPath = setFile(outBase, "diff");
   let visual = { version: 1, ran: false, why: prep.ok ? "not captured" : prep.why };
   let diffPng = null;
-  if (prep.ok) ({ visual, diffPng } = finishVisual({ expectation, prep, capture: visualCap, diffPath: diffPath.split(path13.sep).join("/"), captureMs }));
+  if (prep.ok) ({ visual, diffPng } = finishVisual({ expectation, prep, capture: visualCap, diffPath: diffPath.split(path17.sep).join("/"), captureMs }));
+  const code = before ? measuredCode(before) : void 0;
+  if (code?.changed) notes.push(`the code changed while the screen was being measured: ${code.changed.join(", ")} \u2014 the page may show either version; --compare asks for another measurement when the plan it uses lists it`);
   const allNotes = [...notes, ...r.notes, ...driveNote !== null ? [driveNote] : []];
   const measuredBase = {
     measuredAt: (/* @__PURE__ */ new Date()).toISOString(),
     renderer: "playwright-chromium",
     viewport: `${viewport.w}x${viewport.h}`,
-    artifacts: [png.split(path13.sep).join("/")],
+    artifacts: [png.split(path17.sep).join("/")],
     expectationSha256: sha256Hex(expBytes),
     probe: identity,
     ...firstFrame ? { frame: frameOut(firstFrame) } : {},
@@ -8968,6 +9405,7 @@ ${USAGE}`);
     ...run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {},
     runId: participant.runId,
     build: { ...run.build, ...gitState(project) },
+    ...code ? { code } : {},
     ...stepsSource !== null ? { reach: { steps, sha256: stepsSha256(steps), source: stepsSource, url: r.url } } : {},
     page: r.page,
     ...driven ? { interactions: driven } : {},
@@ -8976,7 +9414,7 @@ ${USAGE}`);
   const writeFiles = () => {
     try {
       if (diffPng !== null) writeFileAtomic(diffPath, diffPng);
-      else if (fs10.existsSync(diffPath)) fs10.rmSync(diffPath, { force: true });
+      else if (fs15.existsSync(diffPath)) fs15.rmSync(diffPath, { force: true });
     } catch (e) {
       console.error(`warning  ${diffPath}: ${firstLine(e)} \u2014 the visual diff image is not written`);
       if (visual.ran) visual = { ...visual, diff: null, notes: [...visual.notes, `the diff image could not be written (${firstLine(e)})`] };
@@ -8987,7 +9425,7 @@ ${USAGE}`);
     const forcedPath = setFile(outBase, "forcedColors");
     try {
       if (forcedPng !== null) writeFileAtomic(forcedPath, forcedPng);
-      else if (fs10.existsSync(forcedPath)) fs10.rmSync(forcedPath, { force: true });
+      else if (fs15.existsSync(forcedPath)) fs15.rmSync(forcedPath, { force: true });
     } catch (e) {
       console.error(`warning  ${forcedPath}: ${firstLine(e)} \u2014 the behaviour screenshot is not written`);
     }
@@ -9005,12 +9443,13 @@ ${USAGE}`);
   const pg = r.page;
   console.error(`page  scrollWidth ${pg.scrollWidth} at clientWidth ${pg.clientWidth} (overflow-x ${pg.overflowX})${pg.scrollWidth > pg.clientWidth + 1 ? pg.scrollable ? ` \u2014 scrolls sideways (widest: ${pg.offenders.slice(0, 3).map((o) => o.dt ? `data-dt-node="${o.dt}"` : o.path).join(", ") || "?"})` : " \u2014 overflows but clipped" : ""}`);
   for (const ev of driven || []) console.error(`drive ${ev.nodeId} ${ev.trigger ?? ""} \u2192 ${ev.ok === true ? "ok" : "ok:null"} \xB7 ${ev.detail ?? ""}`);
+  console.error(code ? `code  ${Object.keys(code.files).length} file(s) of the screen's plan recorded` : "code  no plan describes this frame \u2014 the measured file does not record which code it measured");
   console.error(behaviourLine(behaviour));
   console.error(visualLine(visual));
   for (const n of allNotes) console.error(`note  ${n}`);
   console.error(`probe verify-probe ${identity.version ?? "?"} (sha ${identity.sha256.slice(0, 12)}\u2026) \xB7 ${res.pkg} ${res.version} \xB7 chromium ${identity.browser.version}${browserPath !== void 0 ? ` (--browser-path ${browserPath})` : ""}`);
   if (wrote.kind === "refused") console.error(participant.unrecordedWarning(outBase));
-  console.error(`next  ${scriptCmd("verify-screen")} --compare ${shellArg(f.expected)} ${shellArg(setFile(outBase, "measured"))} --out ${shellArg(path13.dirname(outBase))}`);
+  console.error(`next  ${scriptCmd("verify-screen")} --compare ${shellArg(f.expected)} ${shellArg(setFile(outBase, "measured"))} --out ${shellArg(path17.dirname(outBase))}`);
   return 0;
 }
 var EXIT_GRACE_MS = 1e3;

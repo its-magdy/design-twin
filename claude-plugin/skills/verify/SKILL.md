@@ -236,6 +236,8 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/verify-screen.js" 
 
 `--record-plan` writes the plan's `verification.recorded` block from this report, so nobody copies it in by hand. The block is the tool's, written whole every run: the report's file, sha256, verdict, headline and counts, `mode` (`"static-only"` + the measured file's `reason`, and no `renderer`, when it was static-only), `renderer`, `artifacts`, the open high/medium `deltas` and `a11y` (when the behaviour checks ran). Never edit it: `verify-build` **blocks** on a key it does not write, a value of the wrong kind, or a verdict, headline or count that the report it names (same sha256) does not say — or any other key that report decides (mode, reason, renderer, the deltas, a11y); the edit reopens a plan the hook had closed, and `--status` then reads blocked (or failed, when a report says fail — that comes first). Re-run `--compare --record-plan` (or restore the block); a residual the builder keeps goes in `deviations[]`, never in the record. The rest of `verification` — `coverage`, notes — is yours, and `deviations`, `waivers`, `descopes` and `status` are never touched. Which plan it records into, an older plan's top-level keys and the exits: `references/verdict-rules.md` (*`--record-plan` in full*).
 
+Measure again after any code change: `--compare` checks the code on disk against the code that was measured, and an old measured file is `incomplete`, never a pass (`references/verdict-rules.md`, *Run integrity*).
+
 The baseline is implicit: the existing `<Layer>__<id>.report.json` about to be overwritten; `--against <prev report>` overrides it. Exit 0 only when the verdict is `pass` or `pass-with-deviations`. It writes `<Layer>__<id>.report.json` and `<Layer>__<id>.report.md`,
 and prints the **headline** — the coverage line, verdict first:
 
@@ -369,7 +371,7 @@ with a note in the report, so read the next report to confirm it applied.
 **A reference PNG that is only a stand-in.** When the designer drew an illustration, photo or placeholder the build deliberately does not reproduce, the builder records a plan `deviations[]` row with `field: "reference"` (`{nodeId, field: "reference", designed, built, reason}`). `--compare` then says "the plan marks the reference illustrative for N node(s)" on the VISUAL line and in an input note, so a visual-diff region there is read as expected. It never waives or changes a delta — only the user's `--accept` does that.
 
 Differences in the code → the user can ask for them to be fixed (a normal edit; when the screen has a
-plan, re-run `--compare --record-plan` so its `verification.recorded` points at the new report — the report, not the plan,
+plan, measure again and re-run `--compare --record-plan` so its `verification.recorded` points at the new report — the report, not the plan,
 carries the verdict). The design itself changed
 since the build → `/designtwin:sync-design`. Problems that are in the *design* — contrast, a missing
 state, a token collision → `/designtwin:audit-design`.

@@ -183,6 +183,12 @@ function recordedPlanOf(exp: Recorded): { file?: string; section?: BoundSection[
   return first ? { file: first.file, section: first.s.key } : {};
 }
 
+/** recordedPlanOf's file: undefined when the expectation read no plan (or names two). */
+export function recordedPlanFile(exp: Recorded): string | undefined {
+  const r = recordedPlanOf(exp);
+  return "file" in r ? r.file : undefined;
+}
+
 /** The plan --compare uses: the one chosen now, unless the expectation recorded another — gone (`recordedGone`: why it
  *  could not be used: "no longer exists" / "is not a readable plan now (…)") or not. */
 export interface PlanResolution { now: ChosenPlan | null; recordedGone?: string }
@@ -264,8 +270,7 @@ function sectionDrift(s: BoundSection, exp: Recorded, recorded: string | undefin
 export function planAtCompare(exp: Recorded, r: PlanResolution | null | undefined): PlanBinding {
   const res: PlanResolution = r ?? { now: null };
   const plan = res.now ? res.now.plan : null;
-  const rec = recordedPlanOf(exp);
-  const recorded = "file" in rec ? rec.file : undefined;
+  const recorded = recordedPlanFile(exp);
   const reasons: string[] = [], notes: string[] = [];
   for (const s of SECTIONS) {
     const d = sectionDrift(s, exp, recorded, res);

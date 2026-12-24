@@ -1056,5 +1056,38 @@ console.log("asset identity (real render):");
   assetServer.closeAllConnections(); assetServer.close();
 }
 
+// #280: the probe records the code of the frame's plan around the page load — what --compare holds the numbers to
+{
+  const proj = path.join(tmp, "code-project"), vd = path.join(proj, "design", "verify");
+  for (const d of ["design/verify", "design/plan", "src"]) fs.mkdirSync(path.join(proj, d), { recursive: true });
+  fs.writeFileSync(path.join(proj, "package.json"), "{}\n");
+  const src = path.join(proj, "src", "Directory.tsx"), expFile = path.join(vd, SET + ".expected.json"), out = path.join(vd, SET);
+  fs.writeFileSync(src, "export const v = 1;\n");
+  fs.copyFileSync(expected, expFile);
+  fs.writeFileSync(path.join(proj, "design/plan", SET + ".json"), JSON.stringify({ nodeId: "50:1", files: ["src/Directory.tsx"] }));
+  const run = (): Promise<Run> => probe(["--expected", expFile, "--url", url(), "--project", ROOT]);
+  const compare = (): string[] => {
+    runSync(process.execPath, [path.join(ROOT, "design-to-code", "verify-screen.ts"), "--compare", expFile, out + ".measured.json"], { cwd: proj });
+    const rep = readJsonOrNull(out + ".report.json", isJsonObject);
+    return rep !== null && Array.isArray(rep.integrity) ? rep.integrity.map(String) : ["(no report)"];
+  };
+  const v1 = crypto.createHash("sha256").update(fs.readFileSync(src)).digest("hex").slice(0, 16);
+  const rc = await run();
+  if (rc.status !== 0) console.log(rc.stderr);
+  check("[code] the probe records the hash of the plan's files; --compare has no integrity reason",
+    JSON.stringify(read(out)?.code) === JSON.stringify({ root: "../..", plans: { [`design/plan/${SET}.json`]: ["src/Directory.tsx"] }, frames: {}, files: { "src/Directory.tsx": v1 } }) && /^code {2}1 file\(s\)/m.test(rc.stderr) && compare().length === 0);
+  fs.writeFileSync(src, "export const v = 2;\n");
+  const stale = compare();
+  check(`[code] the source edited, --compare on the same measured file: the integrity reason says to re-measure (got ${stale.join(" | ")})`, stale.length === 1 && /^the code changed since it was measured: src\/Directory\.tsx — re-measure/.test(stale[0] ?? ""));
+  onPage = () => fs.writeFileSync(src, "export const v = 3;\n");
+  const rm = await run();
+  onPage = null;
+  const moved = compare();
+  check(`[code] edited while the page was measured: measured (exit 0) with a note, and --compare asks for another measurement (got ${moved.join(" | ")})`,
+    rm.status === 0 && read(out)?.code?.changed?.join() === "src/Directory.tsx" && /note {2}the code changed while the screen was being measured/.test(rm.stderr) && moved.length === 1 && /while the screen was being measured/.test(moved[0] ?? ""));
+  await run();
+  check("[code] measured again: no integrity reason", compare().length === 0);
+}
+
 finish();
 report();
