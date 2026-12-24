@@ -3949,7 +3949,10 @@
   var isTypeName = (v) => typeof v === "string" && VARIABLE_TYPE_NAMES.indexOf(v) >= 0;
   function variableNameProblem(name) {
     const bad = [".", "{", "}"].filter((c) => name.indexOf(c) >= 0);
-    if (!bad.length) return null;
+    if (!bad.length) {
+      if (name.split("/").some((part) => part === "")) return "Figma refuses an empty part in a variable's name ('" + name + "'): every '/' stands between two names, e.g. 'color/brand'";
+      return name.charAt(0) === "$" ? "Figma refuses a variable's name that starts with '$' ('" + name + "')" : null;
+    }
     return "Figma refuses " + bad.map((c) => "'" + c + "'").join(" and ") + " in a variable's name ('" + name + "'); groups are written with '/', e.g. '" + name.replace(/[{}]/g, "").replace(/\.+/g, "/") + "'";
   }
   function cellProblem(v, type) {
@@ -14507,9 +14510,441 @@
     bindNumbers(t, s, made2);
   }
 
+  // src/reactions.ts
+  var isProtoOp = (op) => op.op === "setReactions" || op.op === "setFlowStart" || op.op === "clearFlowStart";
+  var TOP_TYPES = ["FRAME", "COMPONENT", "INSTANCE"];
+  var label4 = (n) => "'" + n.name + "' (" + n.id + ")";
+  function atTop(n) {
+    const p = n.parent;
+    return !!p && (p.type === "PAGE" || p.type === "SECTION");
+  }
+  function topOf(n) {
+    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.type !== "SECTION" && atTop(a)) return a;
+    return null;
+  }
+  function topFrames(page) {
+    const out = [];
+    const walk = (parent) => {
+      for (const c of parent.children) {
+        if (c.type === "SECTION") walk(c);
+        else if (TOP_TYPES.indexOf(c.type) >= 0) out.push(c);
+      }
+    };
+    walk(page);
+    return out;
+  }
+  function layersIn(top) {
+    const out = [];
+    const walk = (n) => {
+      if (!("children" in n) || n.type === "INSTANCE") return;
+      for (const c of n.children) {
+        out.push(c);
+        walk(c);
+      }
+    };
+    walk(top);
+    return out;
+  }
+  function variantOf(n) {
+    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.type === "COMPONENT" && a.parent && a.parent.type === "COMPONENT_SET") return a;
+    return null;
+  }
+  function placesFor(node, page, nav) {
+    if (nav === "scroll_to") {
+      const top = variantOf(node) || topOf(node);
+      if (!top) return { error: "scroll_to scrolls within the frame the layer is in, and " + label4(node) + " is in none" };
+      return { list: layersIn(top).filter((c) => c.id !== node.id), what: "layer inside '" + top.name + "' (scroll_to stays in the layer's own frame)" };
+    }
+    if (nav === "change_to") {
+      const v = variantOf(node);
+      if (!v || !v.parent || v.parent.type !== "COMPONENT_SET") return { error: "change_to switches an interactive component to another variant, and " + label4(node) + " is not a variant of a component set or inside one" };
+      const set = v.parent;
+      return { list: set.children.filter((c) => c.type === "COMPONENT"), what: "variant of '" + set.name + "' (change_to goes to a variant of the same set)" };
+    }
+    return { list: topFrames(page), what: "frame at the top of page '" + page.name + "' (a prototype goes to a frame on the layer's own page, or in a section on it)" };
+  }
+  function notAmong(n, node, page, nav, what) {
+    const pg = n.type === "PAGE" ? null : pageHolding(n);
+    if (nav !== "change_to" && pg && pg.id !== page.id) return label4(n) + " is on page '" + pg.name + "'; a prototype connection stays on its own page ('" + page.name + "')";
+    if (n.id === node.id && nav === "scroll_to") return label4(n) + " is the layer itself; scroll_to goes to another layer of its frame";
+    return label4(n) + " is a " + n.type + (nav === "scroll_to" || nav === "change_to" ? "" : n.parent ? " inside '" + n.parent.name + "'" : "") + ", not a " + what;
+  }
+  async function resolveDestination(ref2, node, page) {
+    const at3 = ref2.path + ": ";
+    const places = placesFor(node, page, ref2.navigation);
+    if ("error" in places) return { error: at3 + places.error };
+    if (ref2.id !== void 0) {
+      const n = await nodeById(ref2.id);
+      if (!n) return { error: at3 + "destination: " + noNode(ref2.id) };
+      const hit = places.list.filter((c) => c.id === n.id)[0];
+      if (!hit) return { error: at3 + "destination " + notAmong(n, node, page, ref2.navigation, places.what) };
+      if (ref2.name !== void 0 && ref2.name !== hit.name) return { error: at3 + "`destinationId` '" + ref2.id + "' is '" + hit.name + "', but `destination` says '" + ref2.name + "'; give one, or both naming the same node" };
+      return { node: hit };
+    }
+    const name = ref2.name || "";
+    const m = matchByName(name, places.list, (c) => c.name);
+    if (m.kind === "one") return { node: m.item };
+    if (m.kind === "many") return { error: at3 + "destination '" + name + "' names " + m.matches.length + " of them (each a " + places.what + ") \u2014 pass one's id: " + m.matches.slice(0, 3).map(label4).join(", ") };
+    return { error: at3 + "destination '" + name + "' matches no " + places.what + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "") };
+  }
+  var TRIGGER_TYPES = {
+    on_click: "ON_CLICK",
+    on_hover: "ON_HOVER",
+    on_press: "ON_PRESS",
+    after_timeout: "AFTER_TIMEOUT",
+    mouse_enter: "MOUSE_ENTER",
+    mouse_leave: "MOUSE_LEAVE",
+    mouse_up: "MOUSE_UP",
+    mouse_down: "MOUSE_DOWN",
+    on_key_down: "ON_KEY_DOWN"
+  };
+  var DEVICE_TYPES = { keyboard: "KEYBOARD", xbox_one: "XBOX_ONE", ps4: "PS4", switch_pro: "SWITCH_PRO", unknown_controller: "UNKNOWN_CONTROLLER" };
+  var NAV_TYPES = { navigate: "NAVIGATE", swap: "SWAP", overlay: "OVERLAY", scroll_to: "SCROLL_TO", change_to: "CHANGE_TO" };
+  var EASING_TYPES = {
+    ease_in: "EASE_IN",
+    ease_out: "EASE_OUT",
+    ease_in_and_out: "EASE_IN_AND_OUT",
+    linear: "LINEAR",
+    ease_in_back: "EASE_IN_BACK",
+    ease_out_back: "EASE_OUT_BACK",
+    ease_in_and_out_back: "EASE_IN_AND_OUT_BACK",
+    custom_cubic_bezier: "CUSTOM_CUBIC_BEZIER",
+    gentle: "GENTLE",
+    quick: "QUICK",
+    bouncy: "BOUNCY",
+    slow: "SLOW",
+    custom_spring: "CUSTOM_SPRING"
+  };
+  var SIMPLE_TYPES = { dissolve: "DISSOLVE", smart_animate: "SMART_ANIMATE", scroll_animate: "SCROLL_ANIMATE" };
+  var DIRECTIONAL_TYPES = { move_in: "MOVE_IN", move_out: "MOVE_OUT", push: "PUSH", slide_in: "SLIDE_IN", slide_out: "SLIDE_OUT" };
+  var DIRECTION_TYPES = { left: "LEFT", right: "RIGHT", top: "TOP", bottom: "BOTTOM" };
+  function figmaTrigger(r) {
+    const t = r.trigger || "on_click";
+    switch (t) {
+      // Seconds, as Figma's plugin API takes them and the read export writes them.
+      case "after_timeout":
+        return { type: "AFTER_TIMEOUT", timeout: r.timeout || 0 };
+      // No `deprecatedVersion`: the typings declare it, Figma's setReactionsAsync refuses it (seen live).
+      case "mouse_enter":
+      case "mouse_leave":
+        return { type: TRIGGER_TYPES[t], delay: r.delay || 0 };
+      case "mouse_up":
+      case "mouse_down":
+        return { type: TRIGGER_TYPES[t], delay: r.delay || 0 };
+      case "on_key_down":
+        return { type: "ON_KEY_DOWN", device: DEVICE_TYPES[r.device || "keyboard"], keyCodes: (r.keyCodes || []).slice() };
+      case "on_click":
+      case "on_hover":
+      case "on_press":
+      default:
+        return { type: TRIGGER_TYPES[t] };
+    }
+  }
+  function figmaEasing(t) {
+    const e = { type: EASING_TYPES[t.easing || DEFAULT_EASING] };
+    if (t.cubicBezier && e.type === "CUSTOM_CUBIC_BEZIER") e.easingFunctionCubicBezier = { x1: t.cubicBezier.x1, y1: t.cubicBezier.y1, x2: t.cubicBezier.x2, y2: t.cubicBezier.y2 };
+    if (t.spring && e.type === "CUSTOM_SPRING") e.easingFunctionSpring = { mass: t.spring.mass, stiffness: t.spring.stiffness, damping: t.spring.damping, initialVelocity: t.spring.initialVelocity };
+    return e;
+  }
+  function figmaTransition(t) {
+    if (!t) return null;
+    const duration = t.duration === void 0 ? DEFAULT_DURATION : t.duration;
+    const easing = figmaEasing(t);
+    switch (t.type) {
+      case "move_in":
+      case "move_out":
+      case "push":
+      case "slide_in":
+      case "slide_out":
+        return { type: DIRECTIONAL_TYPES[t.type], direction: DIRECTION_TYPES[t.direction || "left"], matchLayers: t.matchLayers === true, easing, duration };
+      case "dissolve":
+      case "smart_animate":
+      case "scroll_animate":
+      default:
+        return { type: SIMPLE_TYPES[t.type], easing, duration };
+    }
+  }
+  function figmaAction(a, destId) {
+    switch (a.type) {
+      case "back":
+        return { type: "BACK" };
+      case "close":
+        return { type: "CLOSE" };
+      case "url":
+        return a.openInNewTab === void 0 ? { type: "URL", url: a.url || "" } : { type: "URL", url: a.url || "", openInNewTab: a.openInNewTab };
+      case "node":
+      default: {
+        const o = {
+          type: "NODE",
+          destinationId: destId || null,
+          navigation: NAV_TYPES[a.navigation || "navigate"],
+          transition: figmaTransition(a.transition)
+        };
+        if (a.preserveScroll !== void 0) o.preserveScrollPosition = a.preserveScroll;
+        if (a.resetScroll !== void 0) o.resetScrollPosition = a.resetScroll;
+        if (a.resetVideo !== void 0) o.resetVideoPosition = a.resetVideo;
+        if (a.resetInteractive !== void 0) o.resetInteractiveComponents = a.resetInteractive;
+        if (a.overlayOffset) o.overlayRelativePosition = { x: a.overlayOffset.x, y: a.overlayOffset.y };
+        return o;
+      }
+    }
+  }
+  async function resolvePrototypeOps(ops) {
+    const targets = /* @__PURE__ */ new Map();
+    const problems = [];
+    const flows = /* @__PURE__ */ new Map();
+    for (const [index, op] of ops.entries()) {
+      if (!isProtoOp(op)) continue;
+      const bad = (message) => {
+        problems.push({ index, op: op.op, message });
+      };
+      const nodeId = op.nodeId || "";
+      const nd = await nodeById(nodeId);
+      if (!nd) {
+        bad(noNode(nodeId));
+        continue;
+      }
+      if (nd.type === "DOCUMENT" || nd.type === "PAGE") {
+        bad(label4(nd) + " is a " + nd.type + "; " + (op.op === "setReactions" ? "prototype interactions are on a layer" : "a flow starts from a frame"));
+        continue;
+      }
+      const node = nd;
+      const page = pageHolding(node);
+      if (!page) {
+        bad(noNode(nodeId));
+        continue;
+      }
+      await page.loadAsync();
+      if (goneFrom(node, bad) || goneFrom(page, bad, "page")) continue;
+      const name = node.name;
+      if (op.op === "setReactions") {
+        if (!("setReactionsAsync" in node)) {
+          bad(label4(node) + " is a " + node.type + ", which has no prototype interactions");
+          continue;
+        }
+        const fixed = replaceProblem(node);
+        if (fixed !== null) {
+          bad(fixed);
+          continue;
+        }
+        const list = isReactionList(op.reactions) ? op.reactions : null;
+        if (!list) {
+          bad("the reactions are not valid (checked before the batch): " + checkReactions(op.reactions).problems.join("; "));
+          continue;
+        }
+        const refs2 = checkReactions(list).summary.destinations;
+        const dests = [];
+        let failed = false;
+        for (const ref2 of refs2) {
+          const d = await resolveDestination(ref2, node, page);
+          if ("error" in d) {
+            bad(d.error);
+            failed = true;
+            continue;
+          }
+          dests.push(d.node);
+        }
+        if (goneFrom(node, bad)) continue;
+        for (const d of dests) if (goneFrom(d, bad, "destination")) failed = true;
+        if (failed) continue;
+        let k = 0;
+        for (const [ri, r] of list.entries()) for (const [ai, a] of r.actions.entries()) {
+          if (a.type !== "node") continue;
+          const d = dests[k++];
+          if (!a.overlayOffset || !d) continue;
+          const pos = "overlayPositionType" in d ? d.overlayPositionType : void 0;
+          if (pos !== "MANUAL") bad("reactions[" + ri + "].actions[" + ai + "].overlayOffset: the overlay '" + d.name + "' is positioned " + (pos ? pos.toLowerCase().replace(/_/g, " ") : "in the centre (the default)") + ", and an offset applies only to one set to Manual (a frame's overlay position is set in Figma's Prototype panel; plugins cannot)");
+        }
+        k = 0;
+        const reactions = list.map((r) => ({ trigger: figmaTrigger(r), actions: r.actions.map((a) => {
+          if (a.type !== "node") return figmaAction(a, void 0);
+          const d = dests[k++];
+          return figmaAction(a, d ? d.id : void 0);
+        }) }));
+        targets.set(index, { kind: "reactions", node, name, reactions, dests, destNames: dests.map((d) => d.name) });
+        continue;
+      }
+      if (!atTop(node) || TOP_TYPES.indexOf(node.type) < 0) {
+        bad(label4(node) + " is a " + node.type + (node.parent && !atTop(node) ? " inside '" + node.parent.name + "'" : "") + "; a flow starts from a frame at the top of its page, or in a section on it");
+        continue;
+      }
+      let points = flows.get(page.id);
+      if (!points) {
+        points = (page.flowStartingPoints || []).map((p) => ({ nodeId: p.nodeId, name: p.name }));
+        flows.set(page.id, points);
+      }
+      const mine = points.filter((p) => p.nodeId === node.id)[0];
+      const was = mine ? mine.name : null;
+      if (op.op === "clearFlowStart") {
+        if (!mine) {
+          bad(label4(node) + " starts no flow on page '" + page.name + "'" + (points.length ? " (its flows: " + quoteList(points.map((p) => p.name)) + ")" : ""));
+          continue;
+        }
+        targets.set(index, { kind: "flow", node, name, page, flow: null, was });
+        flows.set(page.id, points.filter((p) => p.nodeId !== node.id));
+        continue;
+      }
+      const flow = op.name || "";
+      const clash = points.filter((p) => p.name === flow && p.nodeId !== node.id)[0];
+      if (clash) {
+        bad("page '" + page.name + "' already has a flow '" + flow + "' (it starts at " + clash.nodeId + "); flows are told apart by name \u2014 pick another");
+        continue;
+      }
+      targets.set(index, { kind: "flow", node, name, page, flow, was });
+      flows.set(page.id, mine ? points.map((p) => p.nodeId === node.id ? { nodeId: p.nodeId, name: flow } : p) : points.concat([{ nodeId: node.id, name: flow }]));
+    }
+    return { targets, problems };
+  }
+  function destinationIds(t) {
+    return t.kind === "reactions" ? t.dests.map((d) => d.id) : [];
+  }
+  function plain(v) {
+    if (Array.isArray(v)) return v.map(plain);
+    if (v && typeof v === "object") {
+      const o = {};
+      for (const k of Object.keys(v)) o[k] = plain(Reflect.get(v, k));
+      return o;
+    }
+    return v;
+  }
+  function writableReactions(list) {
+    const out = plain(list);
+    for (const r of out) if (r.trigger && "deprecatedVersion" in r.trigger) Reflect.deleteProperty(r.trigger, "deprecatedVersion");
+    return out;
+  }
+  var unwritable = (r) => !!r.trigger && r.trigger.type === "ON_DRAG";
+  function replaceProblem(node) {
+    return "reactions" in node && node.reactions.some(unwritable) ? label4(node) + " has an on-drag interaction, which Figma does not let a plugin write: once replaced it could not be put back, so a write leaves this layer's interactions alone (change them in Figma's Prototype panel, or remove the drag there first)" : null;
+  }
+  var flowKey = (p) => p.nodeId + "\0" + p.name;
+  function flowWatch(node, page) {
+    const none = !!page && page.flowStartingPoints.length === 0;
+    const holders = /* @__PURE__ */ new Set();
+    for (let n = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
+    return () => {
+      const p = page && none && inDocument(page) ? page.flowStartingPoints.filter((f) => holders.has(f.nodeId) && /^Flow \d+$/.test(f.name))[0] : void 0;
+      return p ? { nodeId: p.nodeId, name: p.name } : void 0;
+    };
+  }
+  function dropFlow(page, flow) {
+    if (!page || !flow || !inDocument(page)) return;
+    const now = page.flowStartingPoints;
+    if (now.some((p) => flowKey(p) === flowKey(flow))) page.flowStartingPoints = now.filter((p) => flowKey(p) !== flowKey(flow)).map((p) => ({ nodeId: p.nodeId, name: p.name }));
+  }
+  async function giveReactions(node, list) {
+    const started = flowWatch(node, pageHolding(node));
+    await node.setReactionsAsync(writableReactions(list));
+    const flow = started();
+    if (flow) flowAdded(flow.nodeId);
+    return flow;
+  }
+  async function applyReactions(t, consent2, changes) {
+    const { node } = t;
+    stillInDocument(node);
+    for (const d of t.dests) stillInDocument(d, "destination");
+    const fixed = replaceProblem(node);
+    if (fixed !== null) throw new Error(fixed);
+    const prev = writableReactions(node.reactions);
+    const page = pageHolding(node);
+    const started = flowWatch(node, page);
+    consent2();
+    const w = watch(node);
+    w.add({ key: "reactions", label: "prototype interactions", read: () => plain(node.reactions) });
+    stillAsShown(node);
+    try {
+      await node.setReactionsAsync(plain(t.reactions));
+    } catch (e) {
+      if (!inDocument(node)) throw new Error(noNode(node.id));
+      throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
+    }
+    const applied = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
+    const firstAdded = started();
+    if (firstAdded) applied.flowAdded = firstAdded.name;
+    if (!removedWith(node)) {
+      backFrom(node, ["reactions", "flow"]);
+      if (firstAdded) flowAdded(firstAdded.nodeId);
+      w.settle();
+    }
+    const change = {
+      applied,
+      kind: "prototype change",
+      what: "the prototype interactions of '" + t.name + "' (" + node.id + ")",
+      on: node,
+      async restore(allowed2, _ours, pass = newRestorePass()) {
+        w.decide(pass);
+        if (w.kept("reactions")) {
+          const parts = w.finish(pass);
+          return parts.length ? keptSentence("'" + t.name + "' (" + node.id + ")", parts) : void 0;
+        }
+        await node.setReactionsAsync(prev);
+        if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
+        dropFlow(page, firstAdded);
+        w.finish(pass);
+        return void 0;
+      }
+    };
+    changes.push(change);
+    stillInDocument(node);
+    for (const d of t.dests) stillInDocument(d, "destination");
+    return change.applied;
+  }
+  function applyFlow(t) {
+    const { node, page } = t;
+    stillInDocument(node);
+    stillInDocument(page, "page");
+    const prev = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
+    const mine = prev.filter((p) => p.nodeId === node.id)[0];
+    let next;
+    if (t.flow === null) {
+      if (!mine) throw new Error("'" + t.name + "' starts no flow on page '" + page.name + "' any more (an earlier op of the batch changed its flows)");
+      next = prev.filter((p) => p.nodeId !== node.id);
+    } else {
+      const flow = t.flow;
+      const clash = prev.filter((p) => p.name === flow && p.nodeId !== node.id)[0];
+      if (clash) throw new Error("page '" + page.name + "' has a flow '" + flow + "' already (it starts at " + clash.nodeId + "; an earlier op of the batch made it)");
+      next = mine ? prev.map((p) => p.nodeId === node.id ? { nodeId: p.nodeId, name: flow } : p) : prev.concat([{ nodeId: node.id, name: flow }]);
+    }
+    page.flowStartingPoints = next;
+    const applied = { id: node.id };
+    if (t.flow !== null) applied.flow = t.flow;
+    if (mine) applied.from = mine.name;
+    const wrote = t.flow;
+    const at3 = mine ? prev.indexOf(mine) : -1;
+    return {
+      applied,
+      kind: "flow change",
+      what: "the flow starting points of page '" + page.name + "'",
+      on: node,
+      // Only this frame's entry goes back, and only while it is what the op left: the page's other flows (another
+      // editor's, added or changed since) stay as they are now. A flow of this frame's changed since stays too, and is said.
+      restore() {
+        if (page.removed) return void 0;
+        const now = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
+        const entry = now.filter((p) => p.nodeId === node.id)[0];
+        if (wrote === null) {
+          if (!mine || entry && entry.name === mine.name) return void 0;
+          if (entry) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
+          if (now.some((p) => p.name === mine.name)) return "the flow '" + mine.name + "' of '" + t.name + "' (" + node.id + ") was not started again: another flow took that name since";
+          now.splice(Math.min(at3, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
+        } else {
+          if (!entry && !mine) return void 0;
+          if (!entry) return "'" + t.name + "' (" + node.id + ") starts no flow, changed since";
+          if (mine && entry.name === mine.name) return void 0;
+          if (entry.name !== wrote) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
+          if (mine) {
+            if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return "'" + t.name + "' (" + node.id + ") keeps its flow '" + wrote + "': another flow took the name '" + mine.name + "' since";
+            entry.name = mine.name;
+          } else now.splice(now.indexOf(entry), 1);
+        }
+        page.flowStartingPoints = now;
+        return void 0;
+      }
+    };
+  }
+
   // src/structure.ts
   var DELETE_LAYER_LIMIT = 500;
-  var label4 = (n) => "'" + n.name + "' (" + n.id + ")";
+  var label5 = (n) => "'" + n.name + "' (" + n.id + ")";
   var plural5 = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   function instanceAround(n) {
     for (let p = n; p; p = p.parent) if (p.type === "INSTANCE") return p;
@@ -14525,9 +14960,9 @@
   }
   function nodeProblem(node, verb) {
     const inst = node.parent ? instanceAround(node.parent) : null;
-    if (inst) return "node " + label4(node) + " is inside the instance " + label4(inst) + ": an instance's layers are its main component's and cannot be " + verb + " on their own (hide it with a patch `hidden: true`, or change the main component)";
+    if (inst) return "node " + label5(node) + " is inside the instance " + label5(inst) + ": an instance's layers are its main component's and cannot be " + verb + " on their own (hide it with a patch `hidden: true`, or change the main component)";
     const lock = lockedAround(node);
-    if (lock) return "node " + label4(node) + (lock === node ? " is locked" : " is inside the locked layer " + label4(lock)) + ": the designer locked it, so a write leaves it alone (unlock it in Figma first)";
+    if (lock) return "node " + label5(node) + (lock === node ? " is locked" : " is inside the locked layer " + label5(lock)) + ": the designer locked it, so a write leaves it alone (unlock it in Figma first)";
     return null;
   }
   function deleteProblem(node) {
@@ -14535,10 +14970,10 @@
   }
   function deleteProblemOver(node, layers) {
     for (const n of layers) {
-      if (n !== node && "locked" in n && n.locked) return "node " + label4(node) + " holds the locked layer " + label4(n) + "; a delete takes everything below a node, and a write leaves a locked layer alone (unlock it in Figma first)";
+      if (n !== node && "locked" in n && n.locked) return "node " + label5(node) + " holds the locked layer " + label5(n) + "; a delete takes everything below a node, and a write leaves a locked layer alone (unlock it in Figma first)";
       if ((n.type === "COMPONENT" || n.type === "COMPONENT_SET") && !createdThisSession(n.id)) {
         const what = n.type === "COMPONENT_SET" ? "component set " : n.parent && n.parent.type === "COMPONENT_SET" ? "variant " : "main component ";
-        return "node " + label4(node) + (n === node ? " is a " + what.trim() : " holds the " + what + label4(n)) + " this plugin session did not create; its instances would be left pointing at a deleted component, so a write does not delete one (delete it in Figma, where its instances show)";
+        return "node " + label5(node) + (n === node ? " is a " + what.trim() : " holds the " + what + label5(n)) + " this plugin session did not create; its instances would be left pointing at a deleted component, so a write does not delete one (delete it in Figma, where its instances show)";
       }
     }
     return null;
@@ -14549,24 +14984,24 @@
   function placeProblem(node, parent, index) {
     const kind = moveProblem(node, parent);
     if (kind) return kind;
-    if (within(parent, node)) return "parent " + label4(parent) + " is " + (parent.id === node.id ? "the node itself" : "inside the node") + "; a node cannot move into itself";
+    if (within(parent, node)) return "parent " + label5(parent) + " is " + (parent.id === node.id ? "the node itself" : "inside the node") + "; a node cannot move into itself";
     const same3 = !!node.parent && node.parent.id === parent.id;
     const room = parent.children.length - (same3 ? 1 : 0);
-    if (index !== void 0 && index > room) return "index " + index + " is past the end: " + label4(parent) + " would have " + room + " other child" + (room === 1 ? "" : "ren") + " (0 is first; leave `index` out for last)";
+    if (index !== void 0 && index > room) return "index " + index + " is past the end: " + label5(parent) + " would have " + room + " other child" + (room === 1 ? "" : "ren") + " (0 is first; leave `index` out for last)";
     return null;
   }
   function moveProblem(node, parent) {
     const own4 = nodeProblem(node, "moved");
     if (own4) return own4;
     const inst = instanceAround(parent);
-    if (inst) return "parent " + label4(parent) + " is " + (inst === parent ? "an instance" : "inside the instance " + label4(inst)) + ", which cannot take new children";
+    if (inst) return "parent " + label5(parent) + " is " + (inst === parent ? "an instance" : "inside the instance " + label5(inst)) + ", which cannot take new children";
     const lock = lockedAround(parent);
-    if (lock) return "parent " + label4(parent) + (lock === parent ? " is locked" : " is inside the locked layer " + label4(lock)) + ": the designer locked it, so a write puts nothing into it (unlock it in Figma first)";
+    if (lock) return "parent " + label5(parent) + (lock === parent ? " is locked" : " is inside the locked layer " + label5(lock)) + ": the designer locked it, so a write puts nothing into it (unlock it in Figma first)";
     const from = node.parent;
     const same3 = !!from && from.id === parent.id;
-    if (from && from.type === "COMPONENT_SET" && !same3) return "node " + label4(node) + " is a variant of the set " + label4(from) + "; a variant moves only within its set (a set's variants come from its variant table: re-send the set's spec without it)";
-    if (parent.type === "COMPONENT_SET" && !same3) return "parent " + label4(parent) + " is a component set; a set takes no layer from outside it (its variants come from its variant table)";
-    if (node.type === "SECTION" && parent.type !== "PAGE" && parent.type !== "SECTION") return "node " + label4(node) + " is a section, which goes only onto a page or into another section; parent " + label4(parent) + " is a " + parent.type;
+    if (from && from.type === "COMPONENT_SET" && !same3) return "node " + label5(node) + " is a variant of the set " + label5(from) + "; a variant moves only within its set (a set's variants come from its variant table: re-send the set's spec without it)";
+    if (parent.type === "COMPONENT_SET" && !same3) return "parent " + label5(parent) + " is a component set; a set takes no layer from outside it (its variants come from its variant table)";
+    if (node.type === "SECTION" && parent.type !== "PAGE" && parent.type !== "SECTION") return "node " + label5(node) + " is a section, which goes only onto a page or into another section; parent " + label5(parent) + " is a " + parent.type;
     return null;
   }
   var NO_MOVES = /* @__PURE__ */ new Map();
@@ -14601,7 +15036,7 @@
     for (const [i, t] of deletes) {
       for (const [j, ids] of sets) {
         if (j <= i || !ids.has(t.node.id)) continue;
-        out.push({ index: i, op: String(list[i] ? list[i].op : "delete"), message: "`nodeId` '" + t.node.id + "' is deleted with " + label4(t.node.parent || t.node) + " by ops[" + j + "] of this batch too; drop one of the two" });
+        out.push({ index: i, op: String(list[i] ? list[i].op : "delete"), message: "`nodeId` '" + t.node.id + "' is deleted with " + label5(t.node.parent || t.node) + " by ops[" + j + "] of this batch too; drop one of the two" });
         break;
       }
     }
@@ -14630,7 +15065,7 @@
         continue;
       }
       if (nd.type === "DOCUMENT" || nd.type === "PAGE") {
-        bad(label4(nd) + " is a " + nd.type + "; a write moves or deletes layers, never a page or the document");
+        bad(label5(nd) + " is a " + nd.type + "; a write moves or deletes layers, never a page or the document");
         continue;
       }
       const node = nd;
@@ -14662,7 +15097,7 @@
         continue;
       }
       if (pd.type === "DOCUMENT" || !("insertChild" in pd)) {
-        bad("parent " + label4(pd) + " is a " + pd.type + ", which cannot have children");
+        bad("parent " + label5(pd) + " is a " + pd.type + ", which cannot have children");
         continue;
       }
       const into = pd.type === "PAGE" ? pd : pageHolding(pd);
@@ -14751,7 +15186,7 @@
     const wrong = placeProblem(node, parent, t.index);
     if (wrong) throw new Error(wrong);
     const from = node.parent;
-    if (!from || !("insertChild" in from)) throw new Error("node " + label4(node) + " has no parent to move it from");
+    if (!from || !("insertChild" in from)) throw new Error("node " + label5(node) + " has no parent to move it from");
     const at3 = from.children.indexOf(node);
     const w = watch(node);
     let left = null;
@@ -14777,7 +15212,7 @@
     return {
       applied,
       kind: "moved node",
-      what: "the move of " + label4(node),
+      what: "the move of " + label5(node),
       on: node,
       restore(_allowed, ours, pass = newRestorePass()) {
         made2 = ours;
@@ -14798,7 +15233,7 @@
           if (node.y !== y) node.y = y;
         }
         const parts = w.finish(pass);
-        return parts.length ? keptSentence(label4(node), parts) : void 0;
+        return parts.length ? keptSentence(label5(node), parts) : void 0;
       }
     };
   }
@@ -15692,6 +16127,11 @@
             steps2.push({ index, op: op.op, affects: { instances: 0 } });
             continue;
           }
+          const fixed = nd && op.op === "setReactions" ? replaceProblem(nd) : null;
+          if (fixed !== null) {
+            steps2.push({ index, op: op.op, problem: fixed });
+            continue;
+          }
           const c = nd ? componentOf(nd) : null;
           if (!nd || !c) continue;
           const lib = libraryComponentProblem(nd);
@@ -15755,7 +16195,7 @@
 
   // src/keyed.ts
   var isObj14 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-  var label5 = (n) => "'" + n.name + "' (" + n.id + ")";
+  var label6 = (n) => "'" + n.name + "' (" + n.id + ")";
   async function findResult(key) {
     const id = readIndex(key);
     if (!id) return null;
@@ -15883,7 +16323,7 @@
       if (namedSection && goneFrom(namedSection, bad, "section")) continue;
       const on = pageHolding(root);
       if (op.page !== void 0 && on && on !== t.dest.page.node) {
-        bad(what + ": its result " + label5(root) + " is on page '" + on.name + "', not '" + t.dest.page.name + "'; an update stays where the result is \u2014 " + leaveOut(op, ["page", "createPage", "section", "createSection"]));
+        bad(what + ": its result " + label6(root) + " is on page '" + on.name + "', not '" + t.dest.page.name + "'; an update stays where the result is \u2014 " + leaveOut(op, ["page", "createPage", "section", "createSection"]));
         continue;
       }
       const inSection = root.parent && root.parent.type === "SECTION" ? root.parent : null;
@@ -15894,31 +16334,31 @@
         const named2 = s.node ? ", not '" + s.name + "'" : ", but `section` '" + s.name + "' would be a new section on " + (t.dest.page.current ? "the current page '" : "page '") + t.dest.page.name + "'";
         const same3 = !!inSection && s.name === inSection.name;
         const page = !s.node && inSection ? idLike(inSection.name) || !(on && onlyOne(inSection.name, on.findAllWithCriteria({ types: ["SECTION"] }), inSection) && (!away || onlyOne(away.name, figma.root.children, away))) ? ", or name its section by its id: `section: '" + inSection.id + "'`" + (op.createSection === true ? " with no `createSection`" : "") : away ? same3 ? ", or name its page: `page: '" + away.name + "'`" : ", or name its section and its page: `section: '" + inSection.name + "', page: '" + away.name + "'`" : same3 ? "" : ", or name its section: `section: '" + inSection.name + "'`" : "";
-        bad(what + ": its result " + label5(root) + where + named2 + "; an update stays where the result is \u2014 " + leaveOut(op, ["section", "createSection"]) + page);
+        bad(what + ": its result " + label6(root) + where + named2 + "; an update stays where the result is \u2014 " + leaveOut(op, ["section", "createSection"]) + page);
         continue;
       }
       const old = readOld(root, key);
       if (!old) {
-        bad(what + ": the spec stored on its result " + label5(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again"));
+        bad(what + ": the spec stored on its result " + label6(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again"));
         continue;
       }
       const plan = planUpdate(old, t.spec);
       const before = problems.length;
       for (const u of plan.unsure) {
-        bad(u.path + (u.refs.length > 1 ? " could be any of " + u.refs.slice(0, 3).map(label5).join(", ") + (u.refs.length > 3 ? " and " + (u.refs.length - 3) + " more" : "") : " shares only its place with " + u.refs.map(label5).join("")) + ", and the designer changed " + (u.refs.length > 1 ? "one of them" : "it") + " by hand, so the update could put their edit on the wrong layer; send the spec sent last time again with a `handle` on each of these layers (it changes nothing), then send this one with the same handles");
+        bad(u.path + (u.refs.length > 1 ? " could be any of " + u.refs.slice(0, 3).map(label6).join(", ") + (u.refs.length > 3 ? " and " + (u.refs.length - 3) + " more" : "") : " shares only its place with " + u.refs.map(label6).join("")) + ", and the designer changed " + (u.refs.length > 1 ? "one of them" : "it") + " by hand, so the update could put their edit on the wrong layer; send the spec sent last time again with a `handle` on each of these layers (it changes nothing), then send this one with the same handles");
       }
       const carried = /* @__PURE__ */ new Map();
       for (const [i, b] of plan.builds.entries()) {
         const from = b.replaces;
         if (!from || from.type !== "TEXT" || nodeKind(b.spec) !== "TEXT" || !b.was) continue;
         const c = carriedFrom(from, b.was, b.spec);
-        if (c && "problem" in c) bad(b.path + ": " + label5(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
+        if (c && "problem" in c) bad(b.path + ": " + label6(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
         else if (c) carried.set(i, c);
       }
       const legacy = [];
       for (const b of plan.builds) {
         const l = b.replaces ? legacyIn(b.replaces, key) : null;
-        if (b.replaces && l) bad(b.path + ": " + label5(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but " + label5(l) + " was stamped by an earlier version of the plugin that did not record node ids, so it cannot be told from a copy the designer made of it; delete it in Figma, then send the spec again");
+        if (b.replaces && l) bad(b.path + ": " + label6(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but " + label6(l) + " was stamped by an earlier version of the plugin that did not record node ids, so it cannot be told from a copy the designer made of it; delete it in Figma, then send the spec again");
       }
       plan.removals = plan.removals.filter((r) => {
         if (!legacyIn(r, key)) return true;
@@ -15928,11 +16368,11 @@
       for (const b of plan.builds) {
         if (!b.replaces) continue;
         const f = foreignIn(b.replaces, key);
-        if (f) bad(b.path + ": " + label5(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but it holds " + label5(f) + ", which this key did not build; move that layer out first");
+        if (f) bad(b.path + ": " + label6(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but it holds " + label6(f) + ", which this key did not build; move that layer out first");
       }
       for (const r of plan.removals) {
         const f = foreignIn(r, key);
-        if (f) bad(what + ": " + label5(r) + " is no longer in the spec, but it holds " + label5(f) + ", which this " + (comp ? "component's spec" : "key") + " did not build; move that layer out, or keep the node in the spec");
+        if (f) bad(what + ": " + label6(r) + " is no longer in the spec, but it holds " + label6(f) + ", which this " + (comp ? "component's spec" : "key") + " did not build; move that layer out, or keep the node in the spec");
       }
       const owner = root;
       const defs = comp && owner.type !== "FRAME" ? planDefs(owner, t.spec, t.refs, bad) : null;
@@ -15952,7 +16392,7 @@
           for (const f of fonts) {
             const m = await loadFont(f);
             if (goneFrom(n, bad, "node", what + ": ")) break;
-            if (m) bad(what + ": " + label5(n) + " follows a property whose default changes, and its " + m);
+            if (m) bad(what + ": " + label6(n) + " follows a property whose default changes, and its " + m);
           }
         }
       }
@@ -15962,14 +16402,14 @@
         for (const f of fonts) {
           const m = await loadFont(f);
           if (goneFrom(u.ref, bad, "node", u.path + ": ")) break;
-          if (m) bad(u.path + " (" + label5(u.ref) + "): it uses the " + m + ", so it cannot be changed");
+          if (m) bad(u.path + " (" + label6(u.ref) + "): it uses the " + m + ", so it cannot be changed");
         }
       }
       const patches = /* @__PURE__ */ new Map();
       for (const [i, u] of plan.updates.entries()) {
         if (!u.set) continue;
         if (goneFrom(u.ref, bad, "node", u.path + ": ")) continue;
-        const say2 = (m) => bad(u.path + " (" + label5(u.ref) + "): " + m);
+        const say2 = (m) => bad(u.path + " (" + label6(u.ref) + "): " + m);
         const checked = checkPatch(u.set);
         if (checked.problems.length) {
           for (const m of checked.problems) say2(m);
@@ -15987,7 +16427,7 @@
   function checkRemoval(u, n) {
     if (!inDocument(n)) return;
     const f = foreignIn(n, u.key);
-    if (f) throw new Error(label5(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label5(f) + ", which that key did not build; nothing was removed");
+    if (f) throw new Error(label6(n) + " is to be removed (the spec with key '" + u.key + "' no longer has it), but it now holds " + label6(f) + ", which that key did not build; nothing was removed");
   }
   function touchedBy(u) {
     const out = /* @__PURE__ */ new Set([u.root.id]);
@@ -16096,7 +16536,7 @@
     changes.push({
       applied: { id: n.id },
       kind: "updated node",
-      what: "the place, clipping or size limits of " + label5(n),
+      what: "the place, clipping or size limits of " + label6(n),
       on: n,
       async restore(allowed2, _ours, pass = newRestorePass()) {
         w.decide(pass);
@@ -16119,7 +16559,7 @@
           n.setBoundVariable(k, v);
         }
         const parts = w.finish(pass);
-        return parts.length ? keptSentence(label5(n), parts) : void 0;
+        return parts.length ? keptSentence(label6(n), parts) : void 0;
       }
     });
     const put2 = (k, v) => {
@@ -16163,7 +16603,7 @@
     changes.push({
       applied: { id: n.id },
       kind: "updated node",
-      what: "the font of " + label5(n),
+      what: "the font of " + label6(n),
       on: n,
       async restore(allowed2, ours, pass = newRestorePass()) {
         w.decide(pass);
@@ -16177,7 +16617,7 @@
           if (n.textAutoResize !== auto) n.textAutoResize = auto;
         }
         const parts = w.finish(pass);
-        return joined([...text ? [text] : [], ...parts.length ? [keptSentence(label5(n), parts)] : []]);
+        return joined([...text ? [text] : [], ...parts.length ? [keptSentence(label6(n), parts)] : []]);
       }
     });
     const differs2 = (k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]);
@@ -16235,10 +16675,10 @@
     const change = {
       applied: { id: parent.id },
       kind: "reordered frame",
-      what: "the order of the layers in " + label5(parent),
+      what: "the order of the layers in " + label6(parent),
       on: parent,
       restore() {
-        if (reordered()) return keptSentence(label5(parent), ["layer order"]);
+        if (reordered()) return keptSentence(label6(parent), ["layer order"]);
         putBack4();
         return void 0;
       }
@@ -16309,7 +16749,7 @@
     }
     const made2 = newMade(t.refs, t.clones);
     const built = [];
-    for (const w of plan.byPlace) if (inDocument(w.ref)) t.landed.push(w.path + ": " + label5(w.ref) + " was taken for this child by its place alone (they share no words), and keeps what the designer changed on it by hand that the spec does not set; if it is another layer, give it a `handle`");
+    for (const w of plan.byPlace) if (inDocument(w.ref)) t.landed.push(w.path + ": " + label6(w.ref) + " was taken for this child by its place alone (they share no words), and keeps what the designer changed on it by hand that the spec does not set; if it is another layer, give it a `handle`");
     for (const [i, b] of plan.builds.entries()) {
       consent2();
       const from = madeFrom(made2);
@@ -16318,13 +16758,13 @@
       const n = await buildSubtree(b.spec, b.parent, made2, consent2, changes);
       const mine = madeNodes(made2, from);
       const owns = [n, ...mine];
-      changes.push({ applied: { id: n.id }, kind: "created node", what: "the new node " + label5(n), on: n, made: true, owns, restore(_allowed, ours) {
+      changes.push({ applied: { id: n.id }, kind: "created node", what: "the new node " + label6(n), on: n, made: true, owns, restore(_allowed, ours) {
         takeBack(owns, ours);
       } });
       stampAll(made2, key, from.pairs);
       if (guarded() && inDocument(b.parent)) {
         const now = b.parent.children.filter((c2) => beside2.indexOf(c2) >= 0);
-        if (beside2.filter((c2) => now.indexOf(c2) >= 0).some((c2, k) => c2 !== now[k])) throw new ShownChanged(label5(b.parent) + " changed while the write was being applied");
+        if (beside2.filter((c2) => now.indexOf(c2) >= 0).some((c2, k) => c2 !== now[k])) throw new ShownChanged(label6(b.parent) + " changed while the write was being applied");
         backFrom(b.parent, ["order", "order " + b.parent.id, "+"]);
       }
       const c = u.carried.get(i);
@@ -16340,7 +16780,7 @@
         await carryOver(old, n, c, still);
         still();
         const kept2 = [...c.words !== void 0 ? ["the words " + quoted(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []];
-        t.landed.push(b.path + ": " + label5(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept2.length ? " with " + (kept2.length > 1 ? kept2.slice(0, -1).join(", ") + " and " + kept2[kept2.length - 1] : kept2.join("")) + " the designer had given it by hand" : "") + (c.font ? (kept2.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
+        t.landed.push(b.path + ": " + label6(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept2.length ? " with " + (kept2.length > 1 ? kept2.slice(0, -1).join(", ") + " and " + kept2[kept2.length - 1] : kept2.join("")) + " the designer had given it by hand" : "") + (c.font ? (kept2.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
       }
       built.push(n);
     }
@@ -16368,7 +16808,7 @@
         const size2 = { w: root.width, h: root.height };
         const at3 = root.children.map((c) => [c, c.x, c.y]);
         const sizing2 = root.layoutMode !== "NONE" ? { h: root.layoutSizingHorizontal, v: root.layoutSizingVertical } : null;
-        changes.push({ applied: { id: root.id }, kind: "arranged set", what: "the variants' places in " + label5(root), on: root, restore() {
+        changes.push({ applied: { id: root.id }, kind: "arranged set", what: "the variants' places in " + label6(root), on: root, restore() {
           for (const [c, x, y] of at3) if (!c.removed) {
             c.x = x;
             c.y = y;
@@ -16426,7 +16866,7 @@
   async function loadPage(p) {
     if (typeof p.loadAsync === "function") await p.loadAsync();
   }
-  async function layersIn(rule, bad, selected) {
+  async function layersIn2(rule, bad, selected) {
     const scoped = await scopeLayers(rule, bad, selected);
     return goneAmong(scoped.hits.map((h) => h.node), bad, "layer") ? { hits: [] } : scoped;
   }
@@ -16630,7 +17070,7 @@
       }
       const before = problems.length;
       const shown4 = mode.kind === "approved" ? mode.expect.get(index) : void 0;
-      const scoped = await layersIn(rule, bad, shown4 ? shown4.selection : void 0);
+      const scoped = await layersIn2(rule, bad, shown4 ? shown4.selection : void 0);
       const hits = await matchesOf(rule, scoped.hits, bad);
       if (problems.length > before) continue;
       const match = matchOf(op, hits);
@@ -17012,438 +17452,6 @@
   }
   function readsAsRef(name, idPrefix) {
     return name.indexOf(idPrefix) === 0 || /^[0-9a-f]{40}$/i.test(name);
-  }
-
-  // src/reactions.ts
-  var isProtoOp = (op) => op.op === "setReactions" || op.op === "setFlowStart" || op.op === "clearFlowStart";
-  var TOP_TYPES = ["FRAME", "COMPONENT", "INSTANCE"];
-  var label6 = (n) => "'" + n.name + "' (" + n.id + ")";
-  function atTop(n) {
-    const p = n.parent;
-    return !!p && (p.type === "PAGE" || p.type === "SECTION");
-  }
-  function topOf(n) {
-    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.type !== "SECTION" && atTop(a)) return a;
-    return null;
-  }
-  function topFrames(page) {
-    const out = [];
-    const walk = (parent) => {
-      for (const c of parent.children) {
-        if (c.type === "SECTION") walk(c);
-        else if (TOP_TYPES.indexOf(c.type) >= 0) out.push(c);
-      }
-    };
-    walk(page);
-    return out;
-  }
-  function layersIn2(top) {
-    const out = [];
-    const walk = (n) => {
-      if (!("children" in n) || n.type === "INSTANCE") return;
-      for (const c of n.children) {
-        out.push(c);
-        walk(c);
-      }
-    };
-    walk(top);
-    return out;
-  }
-  function variantOf(n) {
-    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.type === "COMPONENT" && a.parent && a.parent.type === "COMPONENT_SET") return a;
-    return null;
-  }
-  function placesFor(node, page, nav) {
-    if (nav === "scroll_to") {
-      const top = variantOf(node) || topOf(node);
-      if (!top) return { error: "scroll_to scrolls within the frame the layer is in, and " + label6(node) + " is in none" };
-      return { list: layersIn2(top).filter((c) => c.id !== node.id), what: "layer inside '" + top.name + "' (scroll_to stays in the layer's own frame)" };
-    }
-    if (nav === "change_to") {
-      const v = variantOf(node);
-      if (!v || !v.parent || v.parent.type !== "COMPONENT_SET") return { error: "change_to switches an interactive component to another variant, and " + label6(node) + " is not a variant of a component set or inside one" };
-      const set = v.parent;
-      return { list: set.children.filter((c) => c.type === "COMPONENT"), what: "variant of '" + set.name + "' (change_to goes to a variant of the same set)" };
-    }
-    return { list: topFrames(page), what: "frame at the top of page '" + page.name + "' (a prototype goes to a frame on the layer's own page, or in a section on it)" };
-  }
-  function notAmong(n, node, page, nav, what) {
-    const pg = n.type === "PAGE" ? null : pageHolding(n);
-    if (nav !== "change_to" && pg && pg.id !== page.id) return label6(n) + " is on page '" + pg.name + "'; a prototype connection stays on its own page ('" + page.name + "')";
-    if (n.id === node.id && nav === "scroll_to") return label6(n) + " is the layer itself; scroll_to goes to another layer of its frame";
-    return label6(n) + " is a " + n.type + (nav === "scroll_to" || nav === "change_to" ? "" : n.parent ? " inside '" + n.parent.name + "'" : "") + ", not a " + what;
-  }
-  async function resolveDestination(ref2, node, page) {
-    const at3 = ref2.path + ": ";
-    const places = placesFor(node, page, ref2.navigation);
-    if ("error" in places) return { error: at3 + places.error };
-    if (ref2.id !== void 0) {
-      const n = await nodeById(ref2.id);
-      if (!n) return { error: at3 + "destination: " + noNode(ref2.id) };
-      const hit = places.list.filter((c) => c.id === n.id)[0];
-      if (!hit) return { error: at3 + "destination " + notAmong(n, node, page, ref2.navigation, places.what) };
-      if (ref2.name !== void 0 && ref2.name !== hit.name) return { error: at3 + "`destinationId` '" + ref2.id + "' is '" + hit.name + "', but `destination` says '" + ref2.name + "'; give one, or both naming the same node" };
-      return { node: hit };
-    }
-    const name = ref2.name || "";
-    const m = matchByName(name, places.list, (c) => c.name);
-    if (m.kind === "one") return { node: m.item };
-    if (m.kind === "many") return { error: at3 + "destination '" + name + "' names " + m.matches.length + " of them (each a " + places.what + ") \u2014 pass one's id: " + m.matches.slice(0, 3).map(label6).join(", ") };
-    return { error: at3 + "destination '" + name + "' matches no " + places.what + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "") };
-  }
-  var TRIGGER_TYPES = {
-    on_click: "ON_CLICK",
-    on_hover: "ON_HOVER",
-    on_press: "ON_PRESS",
-    after_timeout: "AFTER_TIMEOUT",
-    mouse_enter: "MOUSE_ENTER",
-    mouse_leave: "MOUSE_LEAVE",
-    mouse_up: "MOUSE_UP",
-    mouse_down: "MOUSE_DOWN",
-    on_key_down: "ON_KEY_DOWN"
-  };
-  var DEVICE_TYPES = { keyboard: "KEYBOARD", xbox_one: "XBOX_ONE", ps4: "PS4", switch_pro: "SWITCH_PRO", unknown_controller: "UNKNOWN_CONTROLLER" };
-  var NAV_TYPES = { navigate: "NAVIGATE", swap: "SWAP", overlay: "OVERLAY", scroll_to: "SCROLL_TO", change_to: "CHANGE_TO" };
-  var EASING_TYPES = {
-    ease_in: "EASE_IN",
-    ease_out: "EASE_OUT",
-    ease_in_and_out: "EASE_IN_AND_OUT",
-    linear: "LINEAR",
-    ease_in_back: "EASE_IN_BACK",
-    ease_out_back: "EASE_OUT_BACK",
-    ease_in_and_out_back: "EASE_IN_AND_OUT_BACK",
-    custom_cubic_bezier: "CUSTOM_CUBIC_BEZIER",
-    gentle: "GENTLE",
-    quick: "QUICK",
-    bouncy: "BOUNCY",
-    slow: "SLOW",
-    custom_spring: "CUSTOM_SPRING"
-  };
-  var SIMPLE_TYPES = { dissolve: "DISSOLVE", smart_animate: "SMART_ANIMATE", scroll_animate: "SCROLL_ANIMATE" };
-  var DIRECTIONAL_TYPES = { move_in: "MOVE_IN", move_out: "MOVE_OUT", push: "PUSH", slide_in: "SLIDE_IN", slide_out: "SLIDE_OUT" };
-  var DIRECTION_TYPES = { left: "LEFT", right: "RIGHT", top: "TOP", bottom: "BOTTOM" };
-  function figmaTrigger(r) {
-    const t = r.trigger || "on_click";
-    switch (t) {
-      // Seconds, as Figma's plugin API takes them and the read export writes them.
-      case "after_timeout":
-        return { type: "AFTER_TIMEOUT", timeout: r.timeout || 0 };
-      // No `deprecatedVersion`: the typings declare it, Figma's setReactionsAsync refuses it (seen live).
-      case "mouse_enter":
-      case "mouse_leave":
-        return { type: TRIGGER_TYPES[t], delay: r.delay || 0 };
-      case "mouse_up":
-      case "mouse_down":
-        return { type: TRIGGER_TYPES[t], delay: r.delay || 0 };
-      case "on_key_down":
-        return { type: "ON_KEY_DOWN", device: DEVICE_TYPES[r.device || "keyboard"], keyCodes: (r.keyCodes || []).slice() };
-      case "on_click":
-      case "on_hover":
-      case "on_press":
-      default:
-        return { type: TRIGGER_TYPES[t] };
-    }
-  }
-  function figmaEasing(t) {
-    const e = { type: EASING_TYPES[t.easing || DEFAULT_EASING] };
-    if (t.cubicBezier && e.type === "CUSTOM_CUBIC_BEZIER") e.easingFunctionCubicBezier = { x1: t.cubicBezier.x1, y1: t.cubicBezier.y1, x2: t.cubicBezier.x2, y2: t.cubicBezier.y2 };
-    if (t.spring && e.type === "CUSTOM_SPRING") e.easingFunctionSpring = { mass: t.spring.mass, stiffness: t.spring.stiffness, damping: t.spring.damping, initialVelocity: t.spring.initialVelocity };
-    return e;
-  }
-  function figmaTransition(t) {
-    if (!t) return null;
-    const duration = t.duration === void 0 ? DEFAULT_DURATION : t.duration;
-    const easing = figmaEasing(t);
-    switch (t.type) {
-      case "move_in":
-      case "move_out":
-      case "push":
-      case "slide_in":
-      case "slide_out":
-        return { type: DIRECTIONAL_TYPES[t.type], direction: DIRECTION_TYPES[t.direction || "left"], matchLayers: t.matchLayers === true, easing, duration };
-      case "dissolve":
-      case "smart_animate":
-      case "scroll_animate":
-      default:
-        return { type: SIMPLE_TYPES[t.type], easing, duration };
-    }
-  }
-  function figmaAction(a, destId) {
-    switch (a.type) {
-      case "back":
-        return { type: "BACK" };
-      case "close":
-        return { type: "CLOSE" };
-      case "url":
-        return a.openInNewTab === void 0 ? { type: "URL", url: a.url || "" } : { type: "URL", url: a.url || "", openInNewTab: a.openInNewTab };
-      case "node":
-      default: {
-        const o = {
-          type: "NODE",
-          destinationId: destId || null,
-          navigation: NAV_TYPES[a.navigation || "navigate"],
-          transition: figmaTransition(a.transition)
-        };
-        if (a.preserveScroll !== void 0) o.preserveScrollPosition = a.preserveScroll;
-        if (a.resetScroll !== void 0) o.resetScrollPosition = a.resetScroll;
-        if (a.resetVideo !== void 0) o.resetVideoPosition = a.resetVideo;
-        if (a.resetInteractive !== void 0) o.resetInteractiveComponents = a.resetInteractive;
-        if (a.overlayOffset) o.overlayRelativePosition = { x: a.overlayOffset.x, y: a.overlayOffset.y };
-        return o;
-      }
-    }
-  }
-  async function resolvePrototypeOps(ops) {
-    const targets = /* @__PURE__ */ new Map();
-    const problems = [];
-    const flows = /* @__PURE__ */ new Map();
-    for (const [index, op] of ops.entries()) {
-      if (!isProtoOp(op)) continue;
-      const bad = (message) => {
-        problems.push({ index, op: op.op, message });
-      };
-      const nodeId = op.nodeId || "";
-      const nd = await nodeById(nodeId);
-      if (!nd) {
-        bad(noNode(nodeId));
-        continue;
-      }
-      if (nd.type === "DOCUMENT" || nd.type === "PAGE") {
-        bad(label6(nd) + " is a " + nd.type + "; " + (op.op === "setReactions" ? "prototype interactions are on a layer" : "a flow starts from a frame"));
-        continue;
-      }
-      const node = nd;
-      const page = pageHolding(node);
-      if (!page) {
-        bad(noNode(nodeId));
-        continue;
-      }
-      await page.loadAsync();
-      if (goneFrom(node, bad) || goneFrom(page, bad, "page")) continue;
-      const name = node.name;
-      if (op.op === "setReactions") {
-        if (!("setReactionsAsync" in node)) {
-          bad(label6(node) + " is a " + node.type + ", which has no prototype interactions");
-          continue;
-        }
-        const fixed = replaceProblem(node);
-        if (fixed !== null) {
-          bad(fixed);
-          continue;
-        }
-        const list = isReactionList(op.reactions) ? op.reactions : null;
-        if (!list) {
-          bad("the reactions are not valid (checked before the batch): " + checkReactions(op.reactions).problems.join("; "));
-          continue;
-        }
-        const refs2 = checkReactions(list).summary.destinations;
-        const dests = [];
-        let failed = false;
-        for (const ref2 of refs2) {
-          const d = await resolveDestination(ref2, node, page);
-          if ("error" in d) {
-            bad(d.error);
-            failed = true;
-            continue;
-          }
-          dests.push(d.node);
-        }
-        if (goneFrom(node, bad)) continue;
-        for (const d of dests) if (goneFrom(d, bad, "destination")) failed = true;
-        if (failed) continue;
-        let k = 0;
-        for (const [ri, r] of list.entries()) for (const [ai, a] of r.actions.entries()) {
-          if (a.type !== "node") continue;
-          const d = dests[k++];
-          if (!a.overlayOffset || !d) continue;
-          const pos = "overlayPositionType" in d ? d.overlayPositionType : void 0;
-          if (pos !== "MANUAL") bad("reactions[" + ri + "].actions[" + ai + "].overlayOffset: the overlay '" + d.name + "' is positioned " + (pos ? pos.toLowerCase().replace(/_/g, " ") : "in the centre (the default)") + ", and an offset applies only to one set to Manual (a frame's overlay position is set in Figma's Prototype panel; plugins cannot)");
-        }
-        k = 0;
-        const reactions = list.map((r) => ({ trigger: figmaTrigger(r), actions: r.actions.map((a) => {
-          if (a.type !== "node") return figmaAction(a, void 0);
-          const d = dests[k++];
-          return figmaAction(a, d ? d.id : void 0);
-        }) }));
-        targets.set(index, { kind: "reactions", node, name, reactions, dests, destNames: dests.map((d) => d.name) });
-        continue;
-      }
-      if (!atTop(node) || TOP_TYPES.indexOf(node.type) < 0) {
-        bad(label6(node) + " is a " + node.type + (node.parent && !atTop(node) ? " inside '" + node.parent.name + "'" : "") + "; a flow starts from a frame at the top of its page, or in a section on it");
-        continue;
-      }
-      let points = flows.get(page.id);
-      if (!points) {
-        points = (page.flowStartingPoints || []).map((p) => ({ nodeId: p.nodeId, name: p.name }));
-        flows.set(page.id, points);
-      }
-      const mine = points.filter((p) => p.nodeId === node.id)[0];
-      const was = mine ? mine.name : null;
-      if (op.op === "clearFlowStart") {
-        if (!mine) {
-          bad(label6(node) + " starts no flow on page '" + page.name + "'" + (points.length ? " (its flows: " + quoteList(points.map((p) => p.name)) + ")" : ""));
-          continue;
-        }
-        targets.set(index, { kind: "flow", node, name, page, flow: null, was });
-        flows.set(page.id, points.filter((p) => p.nodeId !== node.id));
-        continue;
-      }
-      const flow = op.name || "";
-      const clash = points.filter((p) => p.name === flow && p.nodeId !== node.id)[0];
-      if (clash) {
-        bad("page '" + page.name + "' already has a flow '" + flow + "' (it starts at " + clash.nodeId + "); flows are told apart by name \u2014 pick another");
-        continue;
-      }
-      targets.set(index, { kind: "flow", node, name, page, flow, was });
-      flows.set(page.id, mine ? points.map((p) => p.nodeId === node.id ? { nodeId: p.nodeId, name: flow } : p) : points.concat([{ nodeId: node.id, name: flow }]));
-    }
-    return { targets, problems };
-  }
-  function destinationIds(t) {
-    return t.kind === "reactions" ? t.dests.map((d) => d.id) : [];
-  }
-  function plain(v) {
-    if (Array.isArray(v)) return v.map(plain);
-    if (v && typeof v === "object") {
-      const o = {};
-      for (const k of Object.keys(v)) o[k] = plain(Reflect.get(v, k));
-      return o;
-    }
-    return v;
-  }
-  function writableReactions(list) {
-    const out = plain(list);
-    for (const r of out) if (r.trigger && "deprecatedVersion" in r.trigger) Reflect.deleteProperty(r.trigger, "deprecatedVersion");
-    return out;
-  }
-  var unwritable = (r) => !!r.trigger && r.trigger.type === "ON_DRAG";
-  function replaceProblem(node) {
-    return node.reactions.some(unwritable) ? label6(node) + " has an on-drag interaction, which Figma does not let a plugin write: once replaced it could not be put back, so a write leaves this layer's interactions alone (change them in Figma's Prototype panel, or remove the drag there first)" : null;
-  }
-  var flowKey = (p) => p.nodeId + "\0" + p.name;
-  function flowWatch(node, page) {
-    const none = !!page && page.flowStartingPoints.length === 0;
-    const holders = /* @__PURE__ */ new Set();
-    for (let n = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
-    return () => {
-      const p = page && none && inDocument(page) ? page.flowStartingPoints.filter((f) => holders.has(f.nodeId) && /^Flow \d+$/.test(f.name))[0] : void 0;
-      return p ? { nodeId: p.nodeId, name: p.name } : void 0;
-    };
-  }
-  function dropFlow(page, flow) {
-    if (!page || !flow || !inDocument(page)) return;
-    const now = page.flowStartingPoints;
-    if (now.some((p) => flowKey(p) === flowKey(flow))) page.flowStartingPoints = now.filter((p) => flowKey(p) !== flowKey(flow)).map((p) => ({ nodeId: p.nodeId, name: p.name }));
-  }
-  async function giveReactions(node, list) {
-    const started = flowWatch(node, pageHolding(node));
-    await node.setReactionsAsync(writableReactions(list));
-    const flow = started();
-    if (flow) flowAdded(flow.nodeId);
-    return flow;
-  }
-  async function applyReactions(t, consent2, changes) {
-    const { node } = t;
-    stillInDocument(node);
-    for (const d of t.dests) stillInDocument(d, "destination");
-    const fixed = replaceProblem(node);
-    if (fixed !== null) throw new Error(fixed);
-    const prev = writableReactions(node.reactions);
-    const page = pageHolding(node);
-    const started = flowWatch(node, page);
-    consent2();
-    const w = watch(node);
-    w.add({ key: "reactions", label: "prototype interactions", read: () => plain(node.reactions) });
-    stillAsShown(node);
-    try {
-      await node.setReactionsAsync(plain(t.reactions));
-    } catch (e) {
-      if (!inDocument(node)) throw new Error(noNode(node.id));
-      throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
-    }
-    const applied = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
-    const firstAdded = started();
-    if (firstAdded) applied.flowAdded = firstAdded.name;
-    if (!removedWith(node)) {
-      backFrom(node, ["reactions", "flow"]);
-      if (firstAdded) flowAdded(firstAdded.nodeId);
-      w.settle();
-    }
-    const change = {
-      applied,
-      kind: "prototype change",
-      what: "the prototype interactions of '" + t.name + "' (" + node.id + ")",
-      on: node,
-      async restore(allowed2, _ours, pass = newRestorePass()) {
-        w.decide(pass);
-        if (w.kept("reactions")) {
-          const parts = w.finish(pass);
-          return parts.length ? keptSentence("'" + t.name + "' (" + node.id + ")", parts) : void 0;
-        }
-        await node.setReactionsAsync(prev);
-        if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
-        dropFlow(page, firstAdded);
-        w.finish(pass);
-        return void 0;
-      }
-    };
-    changes.push(change);
-    stillInDocument(node);
-    for (const d of t.dests) stillInDocument(d, "destination");
-    return change.applied;
-  }
-  function applyFlow(t) {
-    const { node, page } = t;
-    stillInDocument(node);
-    stillInDocument(page, "page");
-    const prev = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
-    const mine = prev.filter((p) => p.nodeId === node.id)[0];
-    let next;
-    if (t.flow === null) {
-      if (!mine) throw new Error("'" + t.name + "' starts no flow on page '" + page.name + "' any more (an earlier op of the batch changed its flows)");
-      next = prev.filter((p) => p.nodeId !== node.id);
-    } else {
-      const flow = t.flow;
-      const clash = prev.filter((p) => p.name === flow && p.nodeId !== node.id)[0];
-      if (clash) throw new Error("page '" + page.name + "' has a flow '" + flow + "' already (it starts at " + clash.nodeId + "; an earlier op of the batch made it)");
-      next = mine ? prev.map((p) => p.nodeId === node.id ? { nodeId: p.nodeId, name: flow } : p) : prev.concat([{ nodeId: node.id, name: flow }]);
-    }
-    page.flowStartingPoints = next;
-    const applied = { id: node.id };
-    if (t.flow !== null) applied.flow = t.flow;
-    if (mine) applied.from = mine.name;
-    const wrote = t.flow;
-    const at3 = mine ? prev.indexOf(mine) : -1;
-    return {
-      applied,
-      kind: "flow change",
-      what: "the flow starting points of page '" + page.name + "'",
-      on: node,
-      // Only this frame's entry goes back, and only while it is what the op left: the page's other flows (another
-      // editor's, added or changed since) stay as they are now. A flow of this frame's changed since stays too, and is said.
-      restore() {
-        if (page.removed) return void 0;
-        const now = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
-        const entry = now.filter((p) => p.nodeId === node.id)[0];
-        if (wrote === null) {
-          if (!mine || entry && entry.name === mine.name) return void 0;
-          if (entry) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
-          if (now.some((p) => p.name === mine.name)) return "the flow '" + mine.name + "' of '" + t.name + "' (" + node.id + ") was not started again: another flow took that name since";
-          now.splice(Math.min(at3, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
-        } else {
-          if (!entry && !mine) return void 0;
-          if (!entry) return "'" + t.name + "' (" + node.id + ") starts no flow, changed since";
-          if (mine && entry.name === mine.name) return void 0;
-          if (entry.name !== wrote) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
-          if (mine) {
-            if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return "'" + t.name + "' (" + node.id + ") keeps its flow '" + wrote + "': another flow took the name '" + mine.name + "' since";
-            entry.name = mine.name;
-          } else now.splice(now.indexOf(entry), 1);
-        }
-        page.flowStartingPoints = now;
-        return void 0;
-      }
-    };
   }
 
   // src/swaps.ts

@@ -313,8 +313,8 @@ export function writableReactions(list: readonly Reaction[]): Reaction[] {
  *  to another layer. */
 export const unwritable = (r: Reaction): boolean => !!r.trigger && r.trigger.type === "ON_DRAG";
 /** Why the interactions `node` has now may not be replaced, or null. */
-function replaceProblem(node: ReactiveNode): string | null {
-  return node.reactions.some(unwritable)
+export function replaceProblem(node: BaseNode): string | null {
+  return "reactions" in node && node.reactions.some(unwritable)
     ? label(node) + " has an on-drag interaction, which Figma does not let a plugin write: once replaced it could not be put back, so a write leaves this layer's interactions alone (change them in Figma's Prototype panel, or remove the drag there first)"
     : null;
 }

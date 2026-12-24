@@ -504,7 +504,7 @@ local one is made beside it.
 - A row of `createVariables`: `[name, type, …values]`, `type` one of `color`, `number`, `string`, `boolean`, then one
   value per entry of `modes`, in order (one value and no `modes` for a one-mode collection). A value is as in
   `setVariable`; `{aliasOf}` names a row of the same table (before or after), a row of an earlier table of the batch, or
-  a variable the file has. A name takes no `.`, `{` or `}` (Figma refuses them): group with `/`. Same type only; a loop is refused; a variable's type cannot change. A new variable takes
+  a variable the file has. Figma refuses a name with `.`, `{` or `}`, an empty part (`a//b`, `/a`) or a `$` first: group with `/`. Same type only; a loop is refused; a variable's type cannot change. A new variable takes
   its first value in an existing mode the table leaves out.
 - A row of `createStyles`: `{name, kind, set}`, `set` as in `setStyle` for that kind, without `name`. A paint bound to a
   variable is `{type: "solid", tokens: {color}}`. A new text style starts as Inter Regular.

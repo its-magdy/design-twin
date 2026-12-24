@@ -64,10 +64,14 @@ const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isTypeName = (v: unknown): v is VariableTypeName => typeof v === "string" && (VARIABLE_TYPE_NAMES as readonly string[]).indexOf(v) >= 0;
 
-/** Why Figma would refuse `name` for a new variable, or null: it takes no '.', '{' or '}' (an alias is written with them). */
+/** Why Figma would refuse `name` for a new variable, or null: it takes no '.', '{' or '}' (an alias is written with them),
+ *  no empty part between, before or after its slashes, and no '$' first (all seen live). */
 export function variableNameProblem(name: string): string | null {
   const bad = [".", "{", "}"].filter((c) => name.indexOf(c) >= 0);
-  if (!bad.length) return null;
+  if (!bad.length) {
+    if (name.split("/").some((part) => part === "")) return "Figma refuses an empty part in a variable's name ('" + name + "'): every '/' stands between two names, e.g. 'color/brand'";
+    return name.charAt(0) === "$" ? "Figma refuses a variable's name that starts with '$' ('" + name + "')" : null;
+  }
   return "Figma refuses " + bad.map((c) => "'" + c + "'").join(" and ") + " in a variable's name ('" + name + "'); groups are written with '/', e.g. '" + name.replace(/[{}]/g, "").replace(/\.+/g, "/") + "'";
 }
 

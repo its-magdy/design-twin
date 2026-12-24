@@ -307,7 +307,7 @@
     // A value, with a swatch in front when it is a colour.
     function valueInto(el, v) {
       var hex = HEX.exec(String(v));
-      if (hex) { var sw = span("", "rv-sw"); sw.style.background = hex[1]; el.appendChild(sw); }
+      if (hex) { var sw = span("", "rv-sw"); sw.style.background = hex[1]; var at = / at (\d+)%/.exec(String(v)); if (at) sw.style.opacity = String(at[1] / 100); el.appendChild(sw); }
       el.appendChild(span(v));
     }
     // One line: its head, its rows ("radius 6 → 20, fill ■#fff → ■#000"), its tail, and its Show me.

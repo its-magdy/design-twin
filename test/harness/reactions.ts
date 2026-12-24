@@ -298,6 +298,8 @@ export const cases: Case[] = [{
     const count = w.posted.filter((m) => m.type === "review").length;
     const r = await write(w, [{ op: "patch", nodeId: String(btn.id), set: { name: "Renamed" } }, { op: "setReactions", nodeId: String(btn.id), reactions: [] }]);
     ok(`[PROTO-DRAG] the batch is refused whole, naming the drag (got ${JSON.stringify(r)})`, !r.ok && r.applied.length === 0 && /has an on-drag interaction, which Figma does not let a plugin write/.test(String(r.error)));
+    const dry = (await w.send({ type: "bridge", id: "drag", cmd: "writeImpact", args: { ops: [{ op: "setReactions", nodeId: String(btn.id), reactions: [] }] } })).find((m) => m.type === "bridge-result" && m.id === "drag");
+    ok("[PROTO-DRAG] the dry run says so too (" + JSON.stringify(dry?.result) + ")", /has an on-drag interaction/.test(JSON.stringify(dry?.result ?? null)));
     ok("[PROTO-DRAG] nothing changed and no card was shown", btn.name === name && btn.reactions === drag && w.posted.filter((m) => m.type === "review").length === count);
     // A mouse trigger as Figma reads it out goes back without the key Figma refuses.
     btn.reactions = [{ trigger: { type: "MOUSE_ENTER", delay: 0, deprecatedVersion: false }, actions: [{ type: "BACK" }] }];
