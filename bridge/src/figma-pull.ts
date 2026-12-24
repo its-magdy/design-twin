@@ -50,7 +50,7 @@ import type { Cmd, Commands, ListChildrenReply, ListLibrariesReply, ListPagesRep
 // (its own header). --children's raw token is not handed straight to the plugin, whose only
 // normalisation is replace(/-/g, ":") — a pasted design URL would work through the MCP twin
 // (figma_list_children calls parseNodeId) and fail here. Same input, same answer, one parser.
-import { linkFileKey, parseNodeId, toNodeId } from "./node-id.ts";
+import { linkFile, parseNodeId, toNodeId } from "./node-id.ts";
 import { routeForLink } from "./link-route.ts";
 import { changesView } from "./change-feed.ts";
 // write-out.ts is the ONE writer, shared with the MCP export tools' writeToDisk path — so a file
@@ -374,9 +374,9 @@ function readArgs(args: string[]) {
     if (row?.value) {
       const typed = takeValues(args, f, row.value.missing, consumedIdx);
       // The same id in two files is two layers, which oneValue (it compares the ids) cannot see.
-      const files = row.value.nodeId ? [...new Set(typed.map(linkFileKey).filter((k) => k !== null))] : [];
+      const files = row.value.nodeId ? [...new Set(typed.flatMap((x) => linkFile(x)?.key ?? []))] : [];
       if (files.length > 1) throw new UsageError(`${f} takes one value, got links to ${files.length} files (${files.join(", ")}) — run the command once for each.`);
-      if (row.value.nodeId) link = typed.find((x) => linkFileKey(x) !== null) ?? link;
+      if (row.value.nodeId) link = typed.find((x) => linkFile(x) !== null) ?? link;
       const taken = typed.map((x) => (row.value?.nodeId ? toNodeId(x) : x));
       const one = row.value.many ? undefined : oneValue(f, taken);
       const v = one === undefined ? taken : [one];

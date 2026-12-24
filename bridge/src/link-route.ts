@@ -5,66 +5,100 @@
 // and refuses when the answer would come from a different one. Both front-ends use it for every id a person can paste as
 // a link: the CLI's --node / --children / --screenshot, and the MCP tools that take one.
 //
-// A branch is a file of its own, with its own key, so a branch link is never answered by its main file.
-// A connected file whose key is unknown (an older plugin, or a plugin without the private API) is read as before: there is
-// nothing to compare. A bare id carries no file, and gets the route unchanged.
+// How a connected file is told apart, in order:
+//   - by its key, when the plugin reports one. An ordinary import of the plugin does not (Figma gives figma.fileKey to
+//     private plugins only), so this is the rare case;
+//   - else by its name, which a copied link carries too (`/design/<key>/<File-Name>?…`). A renamed file no longer matches
+//     its old links: the refusal says to pass the bare id, and a file named with --client / `client` is taken at its word;
+//   - else (no name in the link, or a branch link: whose name it carries is not documented) it is read as before.
+// A bare id carries no file, and gets the route unchanged.
 import type { ClientRow } from "./server-core.ts";
 import type { Route } from "./route.ts";
-import { linkFileKey } from "./node-id.ts";
+import { linkFile } from "./node-id.ts";
 import { matchTarget } from "./presence.ts";
 import { runPlugin } from "./hints.ts";
 
-const named = (c: ClientRow): string => `${JSON.stringify(c.file || "(unidentified)")} (fileKey ${c.fileKey ?? "unknown"})`;
+const letters = (s: string): string => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const ascii = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-function wrongFile(key: string, rows: readonly ClientRow[]): Error {
-  return new Error(`that link is to the Figma file (or branch) ${key}, but this would read ${rows.map(named).join(", ")}, where the same id can be another layer. ` +
-    `For the linked file: ${runPlugin}. To read that id from a file you name instead (a copy, or the main file of a branch), pass the bare id with \`--client\` (MCP: \`client\`).`);
+/** Whether a link's file name can be this file's. The link spells everything but letters and digits as "-", so only those
+ *  are compared; a link that lost the non-Latin ones, or the end of a long name, still counts. */
+export function sameFileName(inLink: string, file: string): boolean {
+  const a = letters(inLink), b = letters(file);
+  return a === b || (a !== "" && a === ascii(file)) || (a.length >= 20 && b.startsWith(a));
 }
 
 /** `route`, with every request bound to the file `link` points at; `route` itself when `link` names no file. */
 export function routeForLink(route: Route, link: string | null | undefined): Route {
-  const key = linkFileKey(link);
-  if (key === null) return route;
-  const other = (c: ClientRow): boolean => !!c.fileKey && c.fileKey !== key;
+  const file = linkFile(link);
+  if (file === null) return route;
+  const { key } = file;
+  // A name of which the link kept no letter ("----") says nothing.
+  const name = file.name !== null && letters(file.name) !== "" ? file.name : null;
+  const otherKey = (c: ClientRow): boolean => !!c.fileKey && c.fileKey !== key;
+  const otherName = (c: ClientRow): boolean => !c.fileKey && !!c.file && name !== null && !sameFileName(name, c.file);
+  const other = (c: ClientRow): boolean => otherKey(c) || otherName(c);
+  const sameName = (c: ClientRow): boolean => !c.fileKey && !!c.file && name !== null && sameFileName(name, c.file);
+
+  const wrongFile = (rows: readonly ClientRow[]): Error => {
+    const said = (c: ClientRow): string => JSON.stringify(c.file || "(unidentified)") + (c.fileKey ? ` (fileKey ${c.fileKey})` : "");
+    return new Error(`that link is to the Figma file ${name === null ? "" : `"${name}" `}(${key}), but this would read ${rows.map(said).join(", ")}, where the same id can be another layer. ` +
+      `For the linked file: ${runPlugin}. If the linked file was only renamed, or to read that id from this one anyway (a copy, or the main file of a branch), pass the bare id instead of the link.`);
+  };
+  /** The connected file the link means, as a target: by key, else the only one with its name. */
+  const pick = (rows: readonly ClientRow[]): string | null => {
+    if (rows.some((c) => c.fileKey === key)) return key;
+    const [only, ...more] = rows.filter(sameName);
+    return only && !more.length ? only.connId : null;
+  };
+
   return {
     ...route,
-    // A one-shot route waits here and never again, so it waits for the linked file rather than for the first to land.
-    connect: (target, o) => route.connect(target || key, o),
     async request(cmd, args, o = {}) {
-      // Asked for by its key, the route waits for the linked file as for any named one (its window may be a redial behind).
-      const byKey = async () => {
+      const to = async (target: string) => {
         let sent;
         try {
-          sent = await route.request(cmd, args, { ...o, target: key });
+          sent = await route.request(cmd, args, { ...o, target });
         } catch (e) {
           if (o.signal?.aborted) throw e;
           const now = await route.listClients();
-          if (now.length && now.every(other)) throw wrongFile(key, now);
+          if (now.length && now.every(other)) throw wrongFile(now);
           throw e;
         }
         // A target also matches part of a file NAME, and a name can hold a key.
-        if (sent.client && other(sent.client)) throw wrongFile(key, [sent.client]);
+        if (sent.client && other(sent.client)) throw wrongFile([sent.client]);
         return sent;
       };
       const rows = await route.listClients();
       if (o.target) {
+        // Named by the caller: only a key that says otherwise outweighs that.
         const [only, ...more] = matchTarget(rows, o.target);
-        if (only && !more.length && other(only)) throw wrongFile(key, [only]);
-      } else if (rows.some((c) => c.fileKey === key) || (rows.length && rows.every(other))) {
-        return byKey();
+        if (only && !more.length && otherKey(only)) throw wrongFile([only]);
+        const sent = await route.request(cmd, args, o);
+        if (sent.client && otherKey(sent.client)) throw wrongFile([sent.client]);
+        return sent;
+      }
+      const hit = pick(rows);
+      if (hit !== null) return to(hit);
+      if (rows.length && rows.every(other)) {
+        // Asked for by key, the route waits for a window that is a redial behind. Without keys there is nothing to wait on.
+        if (rows.every((c) => !c.fileKey)) throw wrongFile(rows);
+        return to(key);
       }
       let sent;
       try {
         sent = await route.request(cmd, args, o);
       } catch (e) {
         // Several files may have connected after the look above, so that "say which one" is asked: the link says it.
-        if (o.target || o.signal?.aborted || !(await route.listClients()).some((c) => c.fileKey === key)) throw e;
-        return byKey();
+        const late = o.signal?.aborted ? null : pick(await route.listClients());
+        if (late === null) throw e;
+        return to(late);
       }
       if (!sent.client || !other(sent.client)) return sent;
-      // Another file connected after the look above and answered. Nothing has been written: ask for the linked one.
-      if (o.target) throw wrongFile(key, [sent.client]);
-      return byKey();
+      // Another file connected after the look and answered. Nothing has been written: ask for the linked one if it is there.
+      const late = pick(await route.listClients());
+      if (late === null) throw wrongFile([sent.client]);
+      return to(late);
     },
   };
 }

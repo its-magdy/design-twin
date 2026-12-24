@@ -54,12 +54,15 @@ export function parseNodeId(input: unknown): string | undefined {
   return normalizeNodeId(s); // bare id
 }
 
-/** The key of the Figma file a link points at, or null when `input` is not a link to one (a bare id, a community page).
- *  A branch is a file of its own: `/design/<main>/branch/<branch>/…` names the branch. */
-export function linkFileKey(input: unknown): string | null {
+/** The Figma file a link points at: its key, and its name as the link spells it (null when it has none). Null when `input`
+ *  is not a link to a file (a bare id, a community page). A branch is a file of its own: `/design/<main>/branch/<branch>/…`
+ *  gives the branch's key, and no name, since whether the one there is the branch's or the main file's is not documented. */
+export function linkFile(input: unknown): { key: string; name: string | null } | null {
   const m = String(input === null || input === undefined ? "" : input)
-    .match(/figma\.com\/(?:file|design|proto|board|slides|deck|make|buzz|site)\/([A-Za-z0-9]+)(?:\/branch\/([A-Za-z0-9]+))?/i);
-  return m ? m[2] || m[1] || null : null;
+    .match(/figma\.com\/(?:file|design|proto|board|slides|deck|make|buzz|site)\/([A-Za-z0-9]+)(?:\/branch\/([A-Za-z0-9]+))?(?:\/([^/?#]+))?/i);
+  if (!m || !m[1]) return null;
+  if (m[2]) return { key: m[2], name: null };
+  return { key: m[1], name: m[3] ? decode(m[3]) : null };
 }
 
 // The LENIENT twin of parseNodeId, and the form every consumer actually wants: normalize when the

@@ -49,7 +49,8 @@ list of merged PRs.
   taken as one.
 - A pasted link is read from the file it points at. The same id in another connected file was read instead when that
   file was the one connected or named. Now the linked file is picked, or the command is refused with both files named
-  (`--node`, `--children`, `--screenshot`, and the MCP tools that take a link).
+  (`--node`, `--children`, `--screenshot`, and the MCP tools that take a link). A link from before a
+  file was renamed is refused as well: pass the bare id, or name the file with `--client`.
 - `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
   and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
 - `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as

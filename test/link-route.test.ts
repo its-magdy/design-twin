@@ -1,11 +1,12 @@
-// A pasted link's file (bridge/src/link-route.ts, node-id.ts linkFileKey): its id is read from the file it points at,
-// or not at all — while a bare id, and a connected file whose key is unknown, are read as they always were.
+// A pasted link's file (bridge/src/link-route.ts, node-id.ts linkFile): its id is read from the file it points at,
+// or not at all, told apart by key when the plugin reports one and by the name in the link when it does not (an ordinary
+// import) — while a bare id, and a link with nothing to compare, are read as they always were.
 //   bun test/link-route.test.ts
 // No bridge, no port: the route underneath is a fake that records what it was sent.
 import { check, report } from "./assert.ts";
 import { clientRow } from "./fixtures.ts";
-import { linkFileKey } from "../bridge/src/node-id.ts";
-import { routeForLink } from "../bridge/src/link-route.ts";
+import { linkFile } from "../bridge/src/node-id.ts";
+import { routeForLink, sameFileName } from "../bridge/src/link-route.ts";
 import { matchTarget } from "../bridge/src/presence.ts";
 import type { Route, RouteRequest } from "../bridge/src/route.ts";
 import type { ClientRow } from "../bridge/src/server-core.ts";
@@ -13,11 +14,13 @@ import type { ClientRow } from "../bridge/src/server-core.ts";
 const LINK = "https://www.figma.com/design/AAA111/App?node-id=1-2&t=x";
 const app = clientRow({ connId: "c1", file: "App", fileKey: "AAA111" });
 const kit = clientRow({ connId: "c2", file: "Kit", fileKey: "BBB222" });
+const NAMELESS = "https://www.figma.com/design/AAA111?node-id=1-2";
 const old = clientRow({ connId: "c3", file: "Old", fileKey: null });
+const plainApp = clientRow({ connId: "c6", file: "App", fileKey: null });
 
-console.log("\nlinkFileKey — the file a link points at:");
+console.log("\nlinkFile — the file a link points at:");
 {
-  const is = (input: unknown, want: string): boolean => (linkFileKey(input) ?? "") === want;
+  const is = (input: unknown, want: string): boolean => (linkFile(input)?.key ?? "") === want;
   check("design, file, proto and board links name their file", is(LINK, "AAA111") && is("figma.com/file/AAA111/x", "AAA111") && is("https://www.figma.com/proto/AAA111/x?node-id=1-2", "AAA111") && is("https://www.figma.com/board/AAA111", "AAA111"));
   check("a branch link names the branch, not its main file", is("https://www.figma.com/design/AAA111/branch/CCC333/App?node-id=1-2", "CCC333"));
   check("a bare id, a node-id fragment, a community page and nothing name none", ["1:2", "1-2", "?node-id=1-2", "https://www.figma.com/community/file/123", "", null, undefined].every((x) => is(x, "")));
@@ -58,22 +61,37 @@ console.log("\nrouteForLink — the linked file, or a refusal:");
   check("another file connects only after the look: its answer is refused, not returned", (await ask(fake([], [kit]), LINK)).includes("AAA111"));
   const branch = "https://www.figma.com/design/AAA111/branch/CCC333/App?node-id=1-2";
   check("a branch link is read from the branch, and never from its main file", await ask(fake([app, clientRow({ connId: "c4", file: "Branch", fileKey: "CCC333" })]), branch) === "Branch" && (await ask(fake([app]), branch)).includes("CCC333"));
-  const late = fake([], [kit], [app]);
-  check("another file lands first and answers, the linked one a moment later: the linked one is read", await ask(late, LINK) === "App" && late.targets.join() === ",AAA111");
+  const late = fake([], [kit, app]);
+  check("both land after the look: the linked one is read", await ask(late, LINK) === "App" && late.targets.join() === ",AAA111");
   check("a main file whose NAME holds the branch's key does not answer for it", (await ask(fake([clientRow({ connId: "c5", file: "App CCC333", fileKey: "AAA111" })]), branch)).includes("fileKey AAA111"));
-  check("both files connect after the look: the link says which, so nobody is asked", await ask(fake([], [kit, app]), LINK) === "App" && await ask(fake([], [kit, old]), LINK) === "say which one");
+  check("both files connect after the look: the link says which, so nobody is asked", await ask(fake([], [kit, app]), LINK) === "App" && await ask(fake([], [kit, plainApp]), LINK) === "App" && await ask(fake([], [kit, old]), LINK) === "say which one");
   const waits = fake([app]);
   await routeForLink(waits.base, LINK).connect(null);
-  await routeForLink(waits.base, LINK).connect("Kit");
-  check("a one-shot route's only wait is for the linked file, or the one --client names", waits.connects.join() === "AAA111,Kit");
+  check("connecting waits no longer for a link than for a bare id (a file with no key never answers to one)", waits.connects.join() === "");
+}
+
+console.log("\nrouteForLink — no file reports its key (an ordinary import of the plugin): the name in the link decides:");
+{
+  check("the file of that name is read", await ask(fake([plainApp]), LINK) === "App");
+  check("of several, the one of that name is picked without --client", await ask(fake([old, plainApp]), LINK) === "App");
+  const wrong = fake([old]);
+  const said = await ask(wrong, LINK);
+  check("only another file is connected: refused before anything is sent, naming both and the bare id", said.includes('"App" (AAA111)') && said.includes('"Old"') && /pass the bare id/.test(said) && wrong.targets.length === 0);
+  check("…also when it connects only after the look", (await ask(fake([], [old]), LINK)).includes('"Old"'));
+  check("a renamed file: --client says it is the one", await ask(fake([old]), LINK, "Old") === "Old");
+  check("a name the link kept no letter of decides nothing", await ask(fake([old]), "https://www.figma.com/design/AAA111/----?node-id=1-2") === "Old");
+  check("two files of that name: asked which", await ask(fake([plainApp, clientRow({ connId: "c7", file: "App", fileKey: null })]), LINK) === "say which one");
+  const same: Array<[string, string]> = [["My-App--v2-", "My App (v2)"], ["my-app", "My App"], ["Caf%C3%A9-Menu", "Café Menu"], ["Menu", "Menu ✨"], ["App-", "App تطبيق"], ["A-very-long-file-name-that-was", "A very long file name that was cut"]];
+  check("the link's spelling of a name is that name", same.every(([slug, file]) => sameFileName(linkFile(`https://www.figma.com/design/AAA111/${slug}?node-id=1-2`)?.name ?? "", file)));
+  check("a copy, a prefix and another name are not", ![["App", "App (Copy)"], ["App", "Application"], ["Kit", "App"], ["---", "App"]].some(([a, b]) => sameFileName(a ?? "", b ?? "")));
 }
 
 console.log("\nrouteForLink — what reads as before:");
 {
   const f = fake([kit]);
   check("a bare id gets the very same route", routeForLink(f.base, "1:2") === f.base && routeForLink(f.base, null) === f.base);
-  check("a file that does not report its key is read as before", await ask(fake([old]), LINK) === "Old" && await ask(fake([old, kit]), LINK, "Old") === "Old");
+  check("no key, and a link with no name or a branch link: read as before", await ask(fake([old]), NAMELESS) === "Old" && await ask(fake([old]), "https://www.figma.com/design/AAA111/branch/CCC333/App?node-id=1-2") === "Old");
   check("client naming the linked file works by name and by connId", await ask(fake([kit, app]), LINK, "App") === "App" && await ask(fake([kit, app]), LINK, "c1") === "App");
-  check("several files, none known to be the linked one: the bridge's own question stands", await ask(fake([old, kit]), LINK) === "say which one");
+  check("several files, none known to be the linked one: the bridge's own question stands", await ask(fake([old, kit]), NAMELESS) === "say which one");
 }
 report();
