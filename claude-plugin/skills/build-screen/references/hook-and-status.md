@@ -86,7 +86,8 @@ verify report name it once) — under `verification.hook`; `bun --no-install --n
   nothing;
 - `verified-with-deviations` when it says `pass-with-deviations` instead;
 - else `failed`, `stale`, `unverified` (no, old or out-of-date report — including one computed before the plan's
-  `waivers[]`/`descopes[]` last changed), `static-only`, `blocked` or `pending`.
+  `waivers[]`/`descopes[]` last changed; or the export index files the screen under a file that is missing or cannot be
+  read: pull the screen again, an older export of it left on disk is never judged), `static-only`, `blocked` or `pending`.
 
 Write `status` yourself only as `"abandoned"` (not to be finished) or `"awaiting-user"` when you end the turn to ask
 something the build is blocked on (MISSING token, audit blocker, map review; a step-1 pause creates
