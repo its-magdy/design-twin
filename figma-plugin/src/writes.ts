@@ -971,9 +971,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const nested = nestedNow(structure.deletes, instances, changes.flatMap((c) => c.owns || []));
   const nestedOp = nested ? list[nested.index] : undefined;
   if (nested && nestedOp) return fail(nested.index, nestedOp, new Error(nested.message));
-  // …and so does a keyed result moved into a layer about to go: its re-send would be reported as applied.
+  // …and so does a layer another op names, matched or updated, moved into one about to go: that op would be reported as
+  // applied. The conflicts refused as the batch resolved, asked of the file as it is.
   const still = new Map([...structure.deletes].filter(([, t]) => inDocument(t.node)));
-  const taken = keyedDeleteConflicts(trees.targets, still, new Map())[0];
+  const none: ReadonlyMap<number, MoveTarget> = new Map();
+  const taken = [...deleteConflicts(list, still, none, protos.targets), ...keyedDeleteConflicts(trees.targets, still, none), ...ruleConflicts(rules.targets, new Map(), still, none)][0];
   const takenOp = taken ? list[taken.index] : undefined;
   if (taken && takenOp) return fail(taken.index, takenOp, new Error(taken.message + " (a layer was moved while the batch ran; no delete ran)"));
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails

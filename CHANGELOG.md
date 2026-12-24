@@ -57,7 +57,7 @@ list of merged PRs.
   plugin put the drag back.
 - A batch that deletes two layers no longer fails with one already gone when you move one of them inside the other while
   it runs. It is refused before anything is deleted, and its other changes are put back. `replaceWithInstance` does the
-  same. A layer the batch made or updated that you move into one about to go is no longer lost while the reply says
+  same. A layer the batch made or changed that you move into one about to go is no longer lost while the reply says
   it was made. Update the Figma plugin.
 - A pull no longer loses what earlier pulls into the same directory wrote:
   - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on

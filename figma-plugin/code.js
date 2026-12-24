@@ -21515,7 +21515,8 @@
     const nestedOp = nested ? list[nested.index] : void 0;
     if (nested && nestedOp) return fail(nested.index, nestedOp, new Error(nested.message));
     const still = new Map([...structure.deletes].filter(([, t]) => inDocument(t.node)));
-    const taken = keyedDeleteConflicts(trees.targets, still, /* @__PURE__ */ new Map())[0];
+    const none = /* @__PURE__ */ new Map();
+    const taken = [...deleteConflicts(list, still, none, protos.targets), ...keyedDeleteConflicts(trees.targets, still, none), ...ruleConflicts(rules.targets, /* @__PURE__ */ new Map(), still, none)][0];
     const takenOp = taken ? list[taken.index] : void 0;
     if (taken && takenOp) return fail(taken.index, takenOp, new Error(taken.message + " (a layer was moved while the batch ran; no delete ran)"));
     for (const [i, t] of structure.deletes) {

@@ -334,6 +334,26 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  name: "a layer another op changed, moved into a frame the batch deletes while it ran: refused, never lost and reported as changed (#306)",
+  async run() {
+    for (const [what, op] of [
+      ["a patched layer", (id) => ({ op: "patch", nodeId: id, set: { opacity: 0.5 } })],
+      ["a renamed match of a rule", () => ({ op: "patchWhere", where: { name: "Mine" }, scope: "file", set: { opacity: 0.5 } })],
+      ["a layer a prototype link goes to", (id, from) => ({ op: "setReactions", nodeId: from, reactions: [{ trigger: "on_click", actions: [{ type: "node", navigation: "navigate", destinationId: id }] }] })],
+    ] as Array<[string, (id: string, from: string) => WriteOp]>) for (const into of ["Bin", "Stays"]) {
+      const w = await designerWorld();
+      const seed = await write(w, [{ op: "createTree", tree: { name: "Mine" } }, { op: "createTree", tree: { name: "Else", children: [{ text: "x", handle: "t" }] } }, { op: "createTree", tree: { name: "Bin" } }, { op: "createTree", tree: { name: "Stays" } }]);
+      const of = (name: string): FakeNode | undefined => w.alive().find((x) => x.name === name);
+      const mine = of("Mine"), bin = String(of("Bin")?.id);
+      let on = false;
+      w.hooks.onStyle = async () => { const f = of(into); if (!on && f && mine) { on = true; (f.appendChild as (c: FakeNode) => void)(mine); } };
+      const r = await write(w, [op(String(mine?.id), String(of("Else")?.id)), { op: "patch", nodeId: seed.applied[1]?.handles?.t ?? "?", set: { styles: { text: "Body" } } }, { op: "delete", nodeId: bin }]);
+      w.hooks.onStyle = undefined;
+      if (into === "Bin") ok(`[NAMED-RACE] ${what}, into the frame to delete: refused, both stay, put back (${r.error ?? "ok"})`, on && r.ok === false && !!of("Bin") && !!of("Mine") && (mine?.opacity ?? 1) === 1 && r.applied.length === 0 && /moved while the batch ran; no delete ran/.test(r.error ?? ""));
+      else ok(`[NAMED-RACE] ${what}, into a frame that stays: the batch lands (${r.error ?? "ok"})`, on && r.ok === true && !of("Bin") && !!of("Mine"));
+    }
+  },
+}, {
   name: "a batch's deletes take at most 500 existing layers",
   async run() {
     const w = await designerWorld();
