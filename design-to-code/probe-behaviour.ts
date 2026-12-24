@@ -899,22 +899,24 @@ function expanderPopup(_arg: null): boolean {
   return false;
 }
 /** dialog.nested-escape: the first visible [aria-expanded="false"] inside the dialog (remembered; those that say they open a
- *  popup before any other, the `n`th of them), else whether the dialog
+ *  popup before any other; the next one on a later call), else whether the dialog
  *  holds only a native picker (select / date-like input). SELF-CONTAINED. */
-function expanderFind(arg: { n: number }): { path: string | null; nativePicker: boolean; desc: string } {
+function expanderFind(arg: { first: boolean }): { path: string | null; nativePicker: boolean; desc: string } {
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   if (!st || !d) return { path: null, nativePicker: false, desc: "" };
   const dt = window.__dt;
   const ok = (el: PageElement): boolean => dt.visible(el, { opacity: true }) && !el.matches(":disabled");
-  if (arg.n === 0) {
+  if (arg.first) {
     const POPUP = "[role=menu i], [role=listbox i], [role=tree i], [role=grid i], [role=dialog i], [popover]";
     const says = (e: PageElement): boolean => e.matches("[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=\"\"])")
       || (e.getAttribute("aria-controls") || "").split(/\s+/).some((id) => id !== "" && document.getElementById(id)?.matches(POPUP) === true);
     const all = Array.from(d.querySelectorAll("[aria-expanded=\"false\" i]")).filter(ok);
     st.expanders = [...all.filter(says), ...all.filter((e) => !says(e))];
   }
-  const x = (st.expanders ?? []).slice(arg.n).find((e) => e.isConnected && ok(e));
+  // (each is handed out once)
+  const left = st.expanders ?? [], at = left.findIndex((e) => e.isConnected && ok(e)), x = at < 0 ? undefined : left[at];
+  st.expanders = at < 0 ? [] : left.slice(at + 1);
   st.expander = x ?? null;
   st.shownBefore = new WeakSet(x ? Array.from(document.body?.querySelectorAll("*") ?? []).filter((e) => dt.visible(e, { sized: true, opacity: true })) : []);
   if (x) return { path: dt.path(x), nativePicker: false, desc: dt.describe(x, ["role"], true) };
@@ -1622,7 +1624,10 @@ function a11yUnit(ctx: UnitCtx): Unit {
         let same = focusedPng.equals(blurredPng);
         // nothing changed on it: does a box around it change with its focus — and is that change on screen?
         const looks = same ? await page.evaluate(wrapperLooks, { i }) : [];
-        const wrap = looks.findLast((w, k) => looksFocused[k] !== undefined && looksFocused[k].look !== w.look), wide = wrap ? around(wrap) : null;
+        const wrap = looks.filter((w, k) => looksFocused[k] !== undefined && looksFocused[k].look !== w.look);
+        const l = Math.min(...wrap.map((w) => w.x)), t = Math.min(...wrap.map((w) => w.y));
+        // (all of them at once: which one draws the change cannot be told from its styles)
+        const wide = wrap.length ? around({ x: l, y: t, w: Math.max(...wrap.map((w) => w.x + w.w)) - l, h: Math.max(...wrap.map((w) => w.y + w.h)) - t }) : null;
         if (wide) {
           const before = await shot(wide);
           u.act();
@@ -2008,39 +2013,40 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       const o2 = await open();
       if (!o2.opened) throw new BatteryStop(`the dialog did not open again (${o2.why ?? "nothing opened within 2 s"})`);
       await page.evaluate(markDialog, { path: o2.opened.selector });
-      let x = await page.evaluate(expanderFind, { n: 0 });
+      const first = await page.evaluate(expanderFind, { first: true });
       let stillOpen = true;
-      if (x.path === null) {
-        add(x.nativePicker ? { id: "dialog.nested-escape", status: "not-run", synthetic: true, detail: "not-run: native picker: synthetic (headless), not a real-browser observation — the dialog holds only a native <select>/date control, whose popup headless Chromium does not open" }
+      if (first.path === null) {
+        add(first.nativePicker ? { id: "dialog.nested-escape", status: "not-run", synthetic: true, detail: "not-run: native picker: synthetic (headless), not a real-browser observation — the dialog holds only a native <select>/date control, whose popup headless Chromium does not open" }
           : { id: "dialog.nested-escape", status: "not-run", detail: "not-run: no expandable control ([aria-expanded]) in the dialog" });
       } else {
-        const loc = byPath(page, x.path).first();
-        if ((await loc.evaluate(submitGuard)) !== null) add({ id: "dialog.nested-escape", status: "not-run", detail: "not-run: the expandable control would submit a form" });
-        else {
-          u.act();
-          await loc.click({ timeout: 2000 });
-          const opens = async (): Promise<boolean> => {
-            const t = Date.now();
-            while (Date.now() - t < 1000) { if ((await page.evaluate(expanderState, null)) === "true") return true; await sleep(100); }
-            return false;
-          };
-          const expanded = await opens();
-          // a region in the flow: does the dialog hold a popup after it? (the first few controls)
-          let popup = expanded && (await raf2(page).then(() => page.evaluate(expanderPopup, null)));
-          for (let n = 1; expanded && !popup && n < 5; n++) {
-            const next = await page.evaluate(expanderFind, { n });
-            if (next.path === null) break;
-            const at = byPath(page, next.path).first();
-            if ((await at.evaluate(submitGuard)) !== null) continue;
+        // each control in turn until one opens a popup: an accordion, or one that opens nothing, says nothing about Escape
+        const CAP = 12;
+        const opens = async (): Promise<boolean> => {
+          const t = Date.now();
+          while (Date.now() - t < 1000) { if ((await page.evaluate(expanderState, null)) === "true") return true; await sleep(100); }
+          return false;
+        };
+        const whyNot: string[] = [];
+        let x = first, tried = 0, popup = false;
+        while (!popup && x.path !== null && tried < CAP) {
+          tried++;
+          const loc = byPath(page, x.path).first();
+          if ((await loc.evaluate(submitGuard)) !== null) whyNot.push("the expandable control would submit a form");
+          else {
             u.guard();
             u.act();
-            await at.click({ timeout: 2000 });
-            if (!(await opens())) continue;
-            popup = await raf2(page).then(() => page.evaluate(expanderPopup, null));
-            if (popup) x = next;
+            await loc.click({ timeout: 2000 });
+            if (!(await opens())) whyNot.push(`${x.desc} never reported aria-expanded="true" within 1 s of a click`);
+            else {
+              await raf2(page);
+              popup = await page.evaluate(expanderPopup, null);
+              if (!popup) whyNot.push(`${x.desc} opens a region inside the dialog (an accordion), not a popup over it — Escape is the dialog's there`);
+            }
           }
-          if (!expanded) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} never reported aria-expanded="true" within 1 s of a click` });
-          else if (!popup) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} opens a region inside the dialog (an accordion), not a popup over it — Escape is the dialog's there` });
+          if (!popup) x = await page.evaluate(expanderFind, { first: false });
+        }
+        {
+          if (!popup) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${[...new Set(whyNot)].slice(0, 3).join("; ")}${x.path !== null ? ` (only the first ${CAP} controls were tried)` : ""}` });
           else {
             const escape = async (): Promise<{ dlgOpen: boolean; ctl: string | null }> => {
               await page.evaluate(tipsMark, null);

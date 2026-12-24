@@ -165,7 +165,7 @@ export function browserPathError(p: string): string | null {
 // end, or gone when it has none: page-runtime.ts calm, in every frame, and called by the readers) — so what is measured and
 // screenshotted is the resting state. Never `animation: none`: a layer that fades in with `forwards` from opacity 0 would
 // stay at 0 for good. The end of an animation that runs longer than 2 s is not announced, unless it brings its element in
-// from transparent: it is a timer (the bar of a carousel), and finishing it at once would turn the page over in every frame. And no smooth scrolling (a scroll-behavior:smooth
+// (from transparent, or slid in within 4 s): it is a timer (the bar of a carousel), and finishing it at once would turn the page over in every frame. And no smooth scrolling (a scroll-behavior:smooth
 // box animates every scroll the probe or Playwright makes — scrollTop, scrollTo, scrollIntoView without a behavior; MDN
 // scroll-behavior — so a rect read after one would depend on timing; scroll-behavior changes no layout), plus a per-document
 // token, which is how a reload (a NEW document) is told apart from a same-document history change.

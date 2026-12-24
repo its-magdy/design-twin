@@ -6793,8 +6793,8 @@ function sharedLine(cx, n, i, want, have, tol) {
     return !!s && !isRing(s) && Array.isArray(s.borderWidths) && isSharedEdges(s.sharedEdges);
   };
   let unknown = false;
-  const partOf = (p, other) => {
-    if (p.table && p.dt === null) return Math.max(0, ...(n.spec.ancestorIds ?? []).map((id) => cx.specById.get(id)).map((s2) => s2?.borderWidths?.[p.side] ?? s2?.borderWidth ?? 0));
+  const partOf = (p, other, line) => {
+    if (p.table && p.dt === null) return (n.spec.ancestorIds ?? []).map((id) => cx.specById.get(id)).map((s2) => s2?.borderWidths?.[p.side] ?? s2?.borderWidth ?? 0).find((w) => w > 0 && Math.abs(drawnStroke(w, false).want - line) <= tol) ?? 0;
     const near = p.dt ?? (p.side === i ? n.spec : other)?.ancestorIds?.[0];
     const s = near === void 0 ? void 0 : cx.specById.get(near);
     return isRing(stylesOf(s) ?? {}) ? 0 : s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0;
@@ -6806,13 +6806,13 @@ function sharedLine(cx, n, i, want, have, tol) {
     }
     const other = dt === null ? void 0 : cx.specById.get(dt);
     const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
-    const designed = drawnStroke(Math.max(want, theirs, ...(by ?? []).map((p) => partOf(p, other))), false).want;
+    const designed = drawnStroke(Math.max(want, theirs, ...(by ?? []).map((p) => partOf(p, other, line))), false).want;
     if (Math.abs(designed - line) <= tol) continue;
     if (want === 0 && (by ?? []).some((p) => p.table && p.dt === null)) {
       unknown = true;
       continue;
     }
-    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other) > Math.max(want, theirs) && (p.table ? cx.byId.has(p.dt) : reports(cx.specById.get(p.dt))))) continue;
+    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other, line) > Math.max(want, theirs) && (p.table ? cx.byId.has(p.dt) : reports(cx.specById.get(p.dt))))) continue;
     if (!row && ownRight && line >= have && reports(other)) continue;
     if (!other && !outer && want === 0 && (!row || (by ?? []).every((p) => p.side !== i || p.dt !== null))) {
       unknown = true;

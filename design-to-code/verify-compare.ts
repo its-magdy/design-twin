@@ -1103,9 +1103,9 @@ function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: n
   let unknown = false;
   /** the stroke a row, a group or (for a row) a cell on this same edge is designed with. An untagged one is taken for the
    *  nearest layer around the cell on its side of the edge. */
-  const partOf = (p: SharedParty, other: VerifySpec | undefined): number => {
+  const partOf = (p: SharedParty, other: VerifySpec | undefined, line: number): number => {
     // an untagged table's border may be any wrapper's in the design
-    if (p.table && p.dt === null) return Math.max(0, ...(n.spec.ancestorIds ?? []).map((id) => cx.specById.get(id)).map((s) => s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0));
+    if (p.table && p.dt === null) return (n.spec.ancestorIds ?? []).map((id) => cx.specById.get(id)).map((s) => s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0).find((w) => w > 0 && Math.abs(drawnStroke(w, false).want - line) <= tol) ?? 0;
     const near = p.dt ?? (p.side === i ? n.spec : other)?.ancestorIds?.[0];
     const s = near === undefined ? undefined : cx.specById.get(near);
     return isRing(stylesOf(s) ?? {}) ? 0 : s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0;
@@ -1115,12 +1115,12 @@ function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: n
     const other = dt === null ? undefined : cx.specById.get(dt);
     // (a cell across that draws its stroke as a ring draws it inside its own box, and is judged there: not on this line)
     const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
-    const designed = drawnStroke(Math.max(want, theirs, ...(by ?? []).map((p) => partOf(p, other))), false).want;
+    const designed = drawnStroke(Math.max(want, theirs, ...(by ?? []).map((p) => partOf(p, other, line))), false).want;
     if (Math.abs(designed - line) <= tol) continue;
     // an untagged table's own border, no layer of the design that this cell can answer for
     if (want === 0 && (by ?? []).some((p) => p.table && p.dt === null)) { unknown = true; continue; }
     // the missing line is another part's (its row's, or a row's cell's), which reports it itself
-    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other) > Math.max(want, theirs) && (p.table ? cx.byId.has(p.dt) : reports(cx.specById.get(p.dt))))) continue;
+    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other, line) > Math.max(want, theirs) && (p.table ? cx.byId.has(p.dt) : reports(cx.specById.get(p.dt))))) continue;
     // this cell's own border is right and still shows (the cell across did not remove it): the difference is the other's
     if (!row && ownRight && line >= have && reports(other)) continue;
     // drawn from across the edge by something that is no node of the design

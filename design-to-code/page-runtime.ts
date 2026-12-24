@@ -576,7 +576,7 @@ export function installPageRuntime(): void {
   // rest is taken away, leaving the element's own style: an endless one, one a scroll position drives. One that waits (paused,
   // or delayed by more than 2 s: a message that leaves again) is taken away too, unless its element is hidden without it.
   // The page's own Web Animations (element.animate) and its transitions are not touched here.
-  const LATE_MS = 2000;
+  const LATE_MS = 2000, SLIDE_MS = 4000;
   const settled = new WeakSet<object>();
   const entering = new WeakMap<PageElement, Set<string>>();
   // (document.getAnimations leaves out what runs in a shadow root: each open one is asked)
@@ -596,8 +596,10 @@ export function installPageRuntime(): void {
           const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
           if (!s || (Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible")) continue;
         }
-        const kf = a.effect?.getKeyframes() ?? [], op = (k: { opacity?: string } | undefined): number => Number(k?.opacity ?? 1);
-        if (target && op(kf[0]) < op(kf[kf.length - 1])) entering.set(target, (entering.get(target) ?? new Set<string>()).add(a.animationName));
+        const kf = [...(a.effect?.getKeyframes() ?? [])], op = (k: { opacity?: string } | undefined): number => Number(k?.opacity ?? 1);
+        if (t.direction === "reverse") kf.reverse();
+        const from = kf[0], to = kf[kf.length - 1], moved = (k: typeof from): boolean => /translate\w*\([^)]*[1-9]/.test(k?.transform ?? "") || /[1-9]/.test(k?.translate ?? "");
+        if (target && (op(from) < op(to) || (op(from) === op(to) && moved(from) && !moved(to) && Number(t.endTime) <= SLIDE_MS))) entering.set(target, (entering.get(target) ?? new Set<string>()).add(a.animationName));
         a.finish();
       } catch { /* one that cannot be finished stays as it is */ }
     }

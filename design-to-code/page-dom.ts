@@ -215,7 +215,7 @@ export interface PageVisibleOpts { sized?: boolean; opacity?: boolean }
 /** a CSS animation as the page runtime handles it (`animationName`: only a CSSAnimation has one) */
 export interface PageAnimation {
   animationName?: string; playState: string; timeline: object | null;
-  effect: { target: PageElement | null; pseudoElement: string | null; getComputedTiming(): { delay?: unknown; endTime?: unknown }; getKeyframes(): Array<{ opacity?: string }> } | null;
+  effect: { target: PageElement | null; pseudoElement: string | null; getComputedTiming(): { delay?: unknown; endTime?: unknown; direction?: string }; getKeyframes(): Array<{ opacity?: string; transform?: string; translate?: string }> } | null;
   cancel(): void; finish(): void;
 }
 /** The probe's page-side runtime (page-runtime.ts), installed as window.__dt in every probe document: the one thing a
@@ -223,7 +223,8 @@ export interface PageAnimation {
 export interface PageRuntime {
   /** bring every CSS animation to rest: at its end, or gone when it has none. `deep` looks for open shadow roots first */
   calm(deep?: boolean): void;
-  /** does the CSS animation `name` that ran on `el` bring it in from transparent (an entrance, not a timer)? */
+  /** did the CSS animation `name` that ran on `el` bring it in (from transparent, or slid in within 4 s): an entrance, not a
+   *  timer? */
   entrance(el: PageElement, name: string): boolean;
   /** an element's parent in the flat tree (its slot, its parent element, or its shadow root's host) */
   parent(n: PageElement): PageElement | null;

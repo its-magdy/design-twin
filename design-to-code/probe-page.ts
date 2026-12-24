@@ -559,14 +559,6 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       } else textBoxWhy = "the element holds no text";
     }
 
-    if (item.layersSpec) {
-      const drawn = (e: PageElement, ps: string | null): boolean => { const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim(); return (bg !== "" && bg !== "none") || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim()); };
-      const generated = (ps: string): boolean => { const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim(); return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps); };
-      const own = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
-      styles.layersOver = (own !== "" && own !== "none") || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after")
-        || Array.from(el.children).some((c) => { const r = c.getBoundingClientRect(); return r.width >= box.width - 2 && r.height >= box.height - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null); });
-    }
-
     const sides = (prop: (side: string) => string): Array<number | null> => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
     // a stroke drawn without a border — a ring (`box-shadow: 0 0 0 Npx <colour>`, Tailwind ring / inset-ring)
     // or an outline at offset 0 / -width / -width/2 — read only when every border side is 0. Parsed by CONTENT, never by
@@ -580,6 +572,15 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     let strokeMemo: Stroke | null | undefined;
     // alpha 0: rgba()'s FOURTH component, or a slash alpha — never a 0 blue channel (rgb(255, 0, 0) is opaque red)
     const transparentColour = (c: string | null): boolean => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
+    if (item.layersSpec) {
+      // (a gradient whose every colour is fully transparent draws nothing)
+      const picture = (v: string): boolean => v !== "" && v !== "none" && (/url\(|image\(/.test(v) || (v.match(/rgba?\([^)]*\)|color\([^)]*\)|okl\w+\([^)]*\)/g) ?? ["?"]).some((c) => c === "?" || !transparentColour(c)));
+      const drawn = (e: PageElement, ps: string | null): boolean => { const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim(); return picture(bg) || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim()); };
+      const generated = (ps: string): boolean => { const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim(); return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps); };
+      const own = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
+      styles.layersOver = picture(own) || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after")
+        || Array.from(el.querySelectorAll("*")).slice(0, 500).some((c) => { const r = c.getBoundingClientRect(); return r.width >= box.width - 2 && r.height >= box.height - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null); });
+    }
     const splitTop = (v: string, sep: RegExp): string[] => {
       const out: string[] = [];
       let depth = 0, cur = "";

@@ -827,24 +827,25 @@ function measureElements(input) {
         } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
+    const sides = (prop) => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
+    let strokeMemo;
+    const transparentColour = (c) => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
     if (item.layersSpec) {
+      const picture = (v) => v !== "" && v !== "none" && (/url\(|image\(/.test(v) || (v.match(/rgba?\([^)]*\)|color\([^)]*\)|okl\w+\([^)]*\)/g) ?? ["?"]).some((c) => c === "?" || !transparentColour(c)));
       const drawn = (e, ps) => {
         const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim();
-        return bg !== "" && bg !== "none" || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim());
+        return picture(bg) || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim());
       };
       const generated = (ps) => {
         const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim();
         return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps);
       };
       const own = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
-      styles.layersOver = own !== "" && own !== "none" || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after") || Array.from(el.children).some((c) => {
+      styles.layersOver = picture(own) || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after") || Array.from(el.querySelectorAll("*")).slice(0, 500).some((c) => {
         const r = c.getBoundingClientRect();
         return r.width >= box.width - 2 && r.height >= box.height - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null);
       });
     }
-    const sides = (prop) => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
-    let strokeMemo;
-    const transparentColour = (c) => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
     const splitTop = (v, sep) => {
       const out = [];
       let depth = 0, cur = "";
@@ -1933,7 +1934,7 @@ function installPageRuntime() {
     }
     return null;
   };
-  const LATE_MS = 2e3;
+  const LATE_MS = 2e3, SLIDE_MS = 4e3;
   const settled = /* @__PURE__ */ new WeakSet();
   const entering = /* @__PURE__ */ new WeakMap();
   let roots = [];
@@ -1954,8 +1955,10 @@ function installPageRuntime() {
           const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
           if (!s || Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible") continue;
         }
-        const kf = a.effect?.getKeyframes() ?? [], op = (k) => Number(k?.opacity ?? 1);
-        if (target && op(kf[0]) < op(kf[kf.length - 1])) entering.set(target, (entering.get(target) ?? /* @__PURE__ */ new Set()).add(a.animationName));
+        const kf = [...a.effect?.getKeyframes() ?? []], op = (k) => Number(k?.opacity ?? 1);
+        if (t.direction === "reverse") kf.reverse();
+        const from = kf[0], to = kf[kf.length - 1], moved = (k) => /translate\w*\([^)]*[1-9]/.test(k?.transform ?? "") || /[1-9]/.test(k?.translate ?? "");
+        if (target && (op(from) < op(to) || op(from) === op(to) && moved(from) && !moved(to) && Number(t.endTime) <= SLIDE_MS)) entering.set(target, (entering.get(target) ?? /* @__PURE__ */ new Set()).add(a.animationName));
         a.finish();
       } catch {
       }
@@ -5181,13 +5184,14 @@ function expanderFind(arg) {
   if (!st || !d) return { path: null, nativePicker: false, desc: "" };
   const dt = window.__dt;
   const ok = (el) => dt.visible(el, { opacity: true }) && !el.matches(":disabled");
-  if (arg.n === 0) {
+  if (arg.first) {
     const POPUP = "[role=menu i], [role=listbox i], [role=tree i], [role=grid i], [role=dialog i], [popover]";
     const says = (e) => e.matches('[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=""])') || (e.getAttribute("aria-controls") || "").split(/\s+/).some((id) => id !== "" && document.getElementById(id)?.matches(POPUP) === true);
     const all = Array.from(d.querySelectorAll('[aria-expanded="false" i]')).filter(ok);
     st.expanders = [...all.filter(says), ...all.filter((e) => !says(e))];
   }
-  const x = (st.expanders ?? []).slice(arg.n).find((e) => e.isConnected && ok(e));
+  const left = st.expanders ?? [], at = left.findIndex((e) => e.isConnected && ok(e)), x = at < 0 ? void 0 : left[at];
+  st.expanders = at < 0 ? [] : left.slice(at + 1);
   st.expander = x ?? null;
   st.shownBefore = new WeakSet(x ? Array.from(document.body?.querySelectorAll("*") ?? []).filter((e) => dt.visible(e, { sized: true, opacity: true })) : []);
   if (x) return { path: dt.path(x), nativePicker: false, desc: dt.describe(x, ["role"], true) };
@@ -5878,7 +5882,9 @@ function a11yUnit(ctx) {
         const evidence = { outlineStyle: f.outlineStyle, outlineWidth: f.outlineWidth, boxShadow: f.boxShadow, focusVisible: f.focusVisible };
         let same = focusedPng.equals(blurredPng);
         const looks = same ? await page.evaluate(wrapperLooks, { i }) : [];
-        const wrap = looks.findLast((w, k) => looksFocused[k] !== void 0 && looksFocused[k].look !== w.look), wide = wrap ? around(wrap) : null;
+        const wrap = looks.filter((w, k) => looksFocused[k] !== void 0 && looksFocused[k].look !== w.look);
+        const l = Math.min(...wrap.map((w) => w.x)), t = Math.min(...wrap.map((w) => w.y));
+        const wide = wrap.length ? around({ x: l, y: t, w: Math.max(...wrap.map((w) => w.x + w.w)) - l, h: Math.max(...wrap.map((w) => w.y + w.h)) - t }) : null;
         if (wide) {
           const before = await shot(wide);
           u.act();
@@ -6276,40 +6282,41 @@ function keyUnit(ctx, b) {
       const o2 = await open();
       if (!o2.opened) throw new BatteryStop(`the dialog did not open again (${o2.why ?? "nothing opened within 2 s"})`);
       await page.evaluate(markDialog, { path: o2.opened.selector });
-      let x = await page.evaluate(expanderFind, { n: 0 });
+      const first = await page.evaluate(expanderFind, { first: true });
       let stillOpen = true;
-      if (x.path === null) {
-        add(x.nativePicker ? { id: "dialog.nested-escape", status: "not-run", synthetic: true, detail: "not-run: native picker: synthetic (headless), not a real-browser observation \u2014 the dialog holds only a native <select>/date control, whose popup headless Chromium does not open" } : { id: "dialog.nested-escape", status: "not-run", detail: "not-run: no expandable control ([aria-expanded]) in the dialog" });
+      if (first.path === null) {
+        add(first.nativePicker ? { id: "dialog.nested-escape", status: "not-run", synthetic: true, detail: "not-run: native picker: synthetic (headless), not a real-browser observation \u2014 the dialog holds only a native <select>/date control, whose popup headless Chromium does not open" } : { id: "dialog.nested-escape", status: "not-run", detail: "not-run: no expandable control ([aria-expanded]) in the dialog" });
       } else {
-        const loc = byPath(page, x.path).first();
-        if (await loc.evaluate(submitGuard) !== null) add({ id: "dialog.nested-escape", status: "not-run", detail: "not-run: the expandable control would submit a form" });
-        else {
-          u.act();
-          await loc.click({ timeout: 2e3 });
-          const opens = async () => {
-            const t = Date.now();
-            while (Date.now() - t < 1e3) {
-              if (await page.evaluate(expanderState, null) === "true") return true;
-              await sleep4(100);
-            }
-            return false;
-          };
-          const expanded = await opens();
-          let popup = expanded && await raf2(page).then(() => page.evaluate(expanderPopup, null));
-          for (let n = 1; expanded && !popup && n < 5; n++) {
-            const next = await page.evaluate(expanderFind, { n });
-            if (next.path === null) break;
-            const at = byPath(page, next.path).first();
-            if (await at.evaluate(submitGuard) !== null) continue;
+        const CAP = 12;
+        const opens = async () => {
+          const t = Date.now();
+          while (Date.now() - t < 1e3) {
+            if (await page.evaluate(expanderState, null) === "true") return true;
+            await sleep4(100);
+          }
+          return false;
+        };
+        const whyNot = [];
+        let x = first, tried = 0, popup = false;
+        while (!popup && x.path !== null && tried < CAP) {
+          tried++;
+          const loc = byPath(page, x.path).first();
+          if (await loc.evaluate(submitGuard) !== null) whyNot.push("the expandable control would submit a form");
+          else {
             u.guard();
             u.act();
-            await at.click({ timeout: 2e3 });
-            if (!await opens()) continue;
-            popup = await raf2(page).then(() => page.evaluate(expanderPopup, null));
-            if (popup) x = next;
+            await loc.click({ timeout: 2e3 });
+            if (!await opens()) whyNot.push(`${x.desc} never reported aria-expanded="true" within 1 s of a click`);
+            else {
+              await raf2(page);
+              popup = await page.evaluate(expanderPopup, null);
+              if (!popup) whyNot.push(`${x.desc} opens a region inside the dialog (an accordion), not a popup over it \u2014 Escape is the dialog's there`);
+            }
           }
-          if (!expanded) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} never reported aria-expanded="true" within 1 s of a click` });
-          else if (!popup) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} opens a region inside the dialog (an accordion), not a popup over it \u2014 Escape is the dialog's there` });
+          if (!popup) x = await page.evaluate(expanderFind, { first: false });
+        }
+        {
+          if (!popup) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${[...new Set(whyNot)].slice(0, 3).join("; ")}${x.path !== null ? ` (only the first ${CAP} controls were tried)` : ""}` });
           else {
             const escape = async () => {
               await page.evaluate(tipsMark, null);

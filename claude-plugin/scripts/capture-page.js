@@ -483,7 +483,7 @@ function installPageRuntime() {
     }
     return null;
   };
-  const LATE_MS = 2e3;
+  const LATE_MS = 2e3, SLIDE_MS = 4e3;
   const settled = /* @__PURE__ */ new WeakSet();
   const entering = /* @__PURE__ */ new WeakMap();
   let roots = [];
@@ -504,8 +504,10 @@ function installPageRuntime() {
           const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
           if (!s || Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible") continue;
         }
-        const kf = a.effect?.getKeyframes() ?? [], op = (k) => Number(k?.opacity ?? 1);
-        if (target && op(kf[0]) < op(kf[kf.length - 1])) entering.set(target, (entering.get(target) ?? /* @__PURE__ */ new Set()).add(a.animationName));
+        const kf = [...a.effect?.getKeyframes() ?? []], op = (k) => Number(k?.opacity ?? 1);
+        if (t.direction === "reverse") kf.reverse();
+        const from = kf[0], to = kf[kf.length - 1], moved = (k) => /translate\w*\([^)]*[1-9]/.test(k?.transform ?? "") || /[1-9]/.test(k?.translate ?? "");
+        if (target && (op(from) < op(to) || op(from) === op(to) && moved(from) && !moved(to) && Number(t.endTime) <= SLIDE_MS)) entering.set(target, (entering.get(target) ?? /* @__PURE__ */ new Set()).add(a.animationName));
         a.finish();
       } catch {
       }
@@ -1631,24 +1633,25 @@ function measureElements(input) {
         } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
+    const sides2 = (prop) => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
+    let strokeMemo;
+    const transparentColour = (c) => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
     if (item.layersSpec) {
+      const picture = (v) => v !== "" && v !== "none" && (/url\(|image\(/.test(v) || (v.match(/rgba?\([^)]*\)|color\([^)]*\)|okl\w+\([^)]*\)/g) ?? ["?"]).some((c) => c === "?" || !transparentColour(c)));
       const drawn = (e, ps) => {
         const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim();
-        return bg !== "" && bg !== "none" || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim());
+        return picture(bg) || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim());
       };
       const generated = (ps) => {
         const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim();
         return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps);
       };
       const own2 = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
-      styles.layersOver = own2 !== "" && own2 !== "none" || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after") || Array.from(el.children).some((c) => {
+      styles.layersOver = picture(own2) || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after") || Array.from(el.querySelectorAll("*")).slice(0, 500).some((c) => {
         const r = c.getBoundingClientRect();
         return r.width >= box.width - 2 && r.height >= box.height - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null);
       });
     }
-    const sides2 = (prop) => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
-    let strokeMemo;
-    const transparentColour = (c) => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
     const splitTop = (v, sep) => {
       const out = [];
       let depth = 0, cur = "";
