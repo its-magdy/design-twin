@@ -454,7 +454,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       const child = n.nodeType === 3 ? undefined : kids.find((c) => (c as PageNode) === n);
       const t = n.nodeType === 3 ? flat(n.nodeValue || "") : "";
       if (t && (t.startsWith(want) || want.startsWith(t))) return el;
-      const found = child && dt.visible(child) ? holderOf(child, words) : null;
+      const found = child && (dt.visible(child, { opacity: true }) || getComputedStyle(child).getPropertyValue("display").trim() === "contents") ? holderOf(child, words) : null;
       if (found) return found;
     }
     return null;

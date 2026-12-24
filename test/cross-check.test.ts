@@ -1191,6 +1191,10 @@ console.log("cross-check — each colour of a text in several colours is read:")
   ok("[runs] one token over several formats is judged as before", rows(go([part("a", "#3a3a40", "Dim"), part("b", "#3a3a40", "Dim")], ["Dim"])).length === 1);
   ok("[runs] a token under other paint on its run is no pair (what shows is not that token)",
     rows(go([part("a", "#ffffff", "Main"), part("b", "#3a3a40", "Dim", { fills: [{ type: "solid", color: "#3a3a40", tokens: { color: "Dim" } }, { type: "gradient", kind: "GRADIENT_LINEAR" }] })], ["Main", "Dim"])).length === 0);
+  const hiddenFill = { fills: [{ type: "solid" as const, color: "#121319", tokens: { color: "Page" } }, { type: "solid" as const, color: "#e0e0e0" }] };
+  ok("[runs] a variable hidden under an opaque solid is no pair", rows(go([part("a", "#ffffff", "Main"), part("b", "#e0e0e0", "Page", hiddenFill)], ["Main", "Page"])).length === 0);
+  const topFill = { fills: [{ type: "solid" as const, color: "#ffffff", tokens: { color: "Main" } }, { type: "solid" as const, color: "#3a3a40", tokens: { color: "Dim" } }] };
+  ok("[runs] …the one on top of the stack is", rows(go([part("a", "#ffffff", "Main"), { ...part("b", "#3a3a40", undefined, topFill), tokens: { fills: ["Main", "Dim"] } }], ["Main", "Dim"]))[0]?.fg === "Dim");
   const at = (t: string, color: string, token: string, size: number) => part(t, color, token, { font: { family: "Inter", size, color } });
   const greys = (size: number) => derived(go([part("a", "#ffffff", "Main"), at("b", "#888888", "Mid", size)], ["Main", "Mid"], { Theme: "Dark" }));
   ok("[runs] a large part needs 3:1 in a mode nobody drew, a small one 4.5:1", greys(32) === "" && greys(14) === "Mid");

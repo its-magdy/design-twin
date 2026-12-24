@@ -1208,10 +1208,7 @@ function textToken(n: IrNode): string | null {
 function runTokens(n: IrNode): Array<{ fg: string; font: FontSpec }> | null {
   const runs = n.type === "TEXT" ? colouredRuns(n) : null;
   // (smallest text first: a pair is reported once, with the ratio its first text needs)
-  return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => {
-    const t = r.tokens.fills, fg = Array.isArray(t) && t.length === 1 ? t[0] : t;
-    return typeof fg === "string" && fg && !r.byEye && r.solids.length === 1 ? [{ fg, font: r.font }] : [];
-  });
+  return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => (r.token !== null ? [{ fg: r.token, font: r.font }] : []));
 }
 // Every COLOUR binding on a node, for the mixed-mode check: fill / stroke keys of `tokens`, bound fill paints, text fills
 // (whole or per run, a run's gradient stops too).

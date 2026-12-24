@@ -1279,6 +1279,8 @@ console.log("input fields: border on an inner frame:");
   check("[runs] an export from before runs[].fills: a part with no colour stated is not guessed", low([part("a", "#000000"), part("b")]).length === 0 && eye([part("a", "#000000"), part("b")]).length === 0);
   const grey = (fills?: Runs[number]["fills"]): Runs => [part("Big", "#888888", {}, 32), part("small", "#888888", fills ? { fills } : {})];
   check("[runs] a paint hidden under a solid makes no second colour", low(grey([solid("#000000"), solid("#888888")])).length === 0 && low(grey()).length === 0);
+  check("[runs] …nor does the same colour made of a see-through solid on an opaque one", low([part("Big", "#7f7f7f", {}, 32), part("small", "#00000080", { fills: [solid("#ffffff"), solid("#00000080")] })]).length === 0);
+  check("[runs] …nor a part whose colour an older export does not state", low([...grey(), part("?")]).length === 0);
   // one colour in several formats: word for word what the same text without runs gives
   const bare = (n: NodeInput) => { const { runs: _, ...rest } = n; return rest as NodeInput; };
   const same = (n: NodeInput): boolean => ["low-contrast", "contrast-manual"].every((c) => JSON.stringify(codes(on(n), c as "low-contrast")) === JSON.stringify(codes(on(bare(n)), c as "low-contrast")));

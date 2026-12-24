@@ -22,6 +22,7 @@ import type {
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
 import { colouredRuns, firstColour } from "./text-runs.ts";
+import type { DrawnRun } from "./text-runs.ts";
 import { getOrInit } from "./map-util.ts";
 import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
 import { resolveInside } from "../bridge/src/export-reader.ts";
@@ -347,11 +348,11 @@ function expectFont({ n, spec, skip }: NodeSpecCtx): void {
   if (!runs) { if (colour) spec.color = normColor(colour); return; }
   // in several colours: the element's one colour is compared with the first part that shows, the others' are listed (a
   // gradient or image on a part: expectUncompared)
-  // (one solid only: `font.color` of a gradient or a stack is the top solid, not what shows)
-  const one = runs[0] && !runs[0].byEye && runs[0].solids.length === 1;
-  const first = one && colour ? normColor(colour) : null;
+  // (as it shows: `font.color` of a gradient or a stack is its top solid)
+  const shows = (r: DrawnRun | undefined): string | null => { const c = r && !r.byEye && r.solids.length === 1 ? r.solids[0] : undefined; return c ? normColor(formatHex(c)) : null; };
+  const first = shows(runs[0]);
   if (first !== null) { spec.color = first; spec.colorOf = runs[0]?.text ?? ""; }
-  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
+  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
   if (later.length) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
 /** the solid fill that shows (a vector's fill, a box's background, a TEXT's colour) and whether other paint decorates it */

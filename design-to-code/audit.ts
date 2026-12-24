@@ -749,7 +749,7 @@ function textChecks(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): voi
     if (byEye.length) add("info", "contrast-manual", `${cite(node)} has ${byEye.length > 1 ? "parts" : "a part"} painted with a gradient, an image or a blended colour (${byEye.map((r) => quoted(r.text)).join(", ")}) — check text contrast manually (needs ${Math.max(...byEye.map((r) => needs(r.font)))}:1)`, node, here, textExtra(node));
     const low = runs.filter((r) => !r.byEye && r.solids.length).map((r) => {
       const drawn = r.solids.reduce((under, c) => over(c, under), base);
-      return { r, need: needs(r.font), ratio: ratioOf(over({ ...drawn, a: layerOpacity(node) }, base)), colour: r.solids.length > 1 ? formatHex(drawn) : r.font.color };
+      return { r, need: needs(r.font), ratio: ratioOf(over({ ...drawn, a: layerOpacity(node) }, base)), colour: formatHex(r.solids.length === 1 && r.solids[0] ? r.solids[0] : drawn) };
     }).filter((x) => x.ratio < x.need).sort((a, b) => a.ratio / a.need - b.ratio / b.need);
     const worst = low[0];
     if (worst) {

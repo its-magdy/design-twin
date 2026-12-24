@@ -339,6 +339,7 @@ console.log("A text in several colours:");
     mixed("9:5", [part("Total ", "#333333"), part("due", undefined, { fills: [gradient] })]),
     mixed("9:6", [part("Total ", "#333333"), part("due")]),
     text("9:7", "Plain", "Total", TXT),
+    mixed("9:9", [part("Total ", "#00000080", { fills: [{ type: "solid", color: "#ffffff" }, { type: "solid", color: "#00000080" }] }), part("due", "#b00020")]),
     mixed("9:8", [part("Total ", "#ffffff", { fills: [{ type: "solid", color: "#ffffff" }, gradient] }), part("due", "#b00020")]),
   ]);
   const listed = (id: string) => ncOn(e, id, "run colours");
@@ -348,6 +349,7 @@ console.log("A text in several colours:");
   check("[runs] spaces have no colour: the words' one is expected", listed("9:3") === undefined && spec(e, "9:3")?.color === "#333333ff");
   check("[runs] a gradient first part: no colour is expected, the later one is listed", spec(e, "9:4")?.color === undefined && JSON.stringify(listed("9:4")?.value) === '["#b00020ff"]' && ncOn(e, "9:4", "gradient fill") !== undefined);
   check("[runs] …nor for a gradient laid over a solid (font.color is that solid, which does not show)", spec(e, "9:8")?.color === undefined && ncOn(e, "9:8", "gradient fill") !== undefined);
+  check(`[runs] a stacked first part is expected as it shows (${String(spec(e, "9:9")?.color)})`, spec(e, "9:9")?.color === "#7f7f7fff");
   check("[runs] a gradient later part is listed as a gradient only", listed("9:5") === undefined && ncOn(e, "9:5", "gradient fill") !== undefined);
   check("[runs] an export from before runs[].fills: nothing is made up for a part without a colour", listed("9:6") === undefined && spec(e, "9:6")?.color === "#333333ff");
   check("[runs] a plain text is as before", listed("9:7") === undefined && spec(e, "9:7")?.color === "#333333ff" && spec(e, "9:7")?.colorOf === undefined);
