@@ -322,7 +322,7 @@ const LIMITS = [
     "so is a value CSS cannot produce (a negative gap, padding or size).",
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A " +
-    "fixed- or fill-width text is compared at its ink width within 3px — an empirical bound (field runs: −0.6…+2.4px); heavy italics or overhanging glyphs may exceed it.",
+    "fixed- or fill-width text is compared at its ink width within 3px — an empirical bound (field runs: −0.6…+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned " +
     "overlay painting over it is not seen — when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no " +
     "painter (compared as transparent).",
@@ -1084,9 +1084,9 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
 /** a finding's matchedBy, when the node was not found by its own id */
 const matchedByOf = (n: NodeCtx): Partial<VerifyDelta> => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matchedBy || undefined : undefined);
 /**
- * A cell's side in a `border-collapse: collapse` table (styles.sharedEdges): the edge is ONE line, whichever of the two cells
- * the design gave the stroke to. So the line on screen is judged against the wider of the two designed strokes, across every
- * cell on that edge. null: nobody shares the edge — the cell's own width decides. "ok": as designed, or the cell across
+ * A cell's side in a `border-collapse: collapse` table (styles.sharedEdges): the edge is ONE line, whichever of the two cells,
+ * their rows or their row groups the design gave the stroke to. So the line on screen is judged against the widest of those
+ * designed strokes, across every cell on that edge. A row's side in any table is judged the same way: its cells draw it. null: nobody shares the edge — the cell's own width decides. "ok": as designed, or the cell across
  * reports the difference on its own side. "unknown": the edge could not be worked out, or it shows a line this cell does not
  * state beside a cell that is no node of the design. Else the difference.
  */
@@ -1101,16 +1101,26 @@ function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: n
     return !!s && !isRing(s) && Array.isArray(s.borderWidths) && isSharedEdges(s.sharedEdges);
   };
   let unknown = false;
-  for (const { dt, line, outer } of across) {
+  /** the stroke a row, a group or (for a row) a cell on this same edge is designed with. An untagged one is taken for the
+   *  nearest layer around the cell on its side of the edge. */
+  const partOf = (p: { dt: string | null; side: number }, other: VerifySpec | undefined): number => {
+    const near = p.dt ?? (p.side === i ? n.spec : other)?.ancestorIds?.[0];
+    const s = near === undefined ? undefined : cx.specById.get(near);
+    return isRing(stylesOf(s) ?? {}) ? 0 : s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0;
+  };
+  for (const { dt, line, outer, by, row, withTable } of across) {
     if (line === null) { unknown = true; continue; }
     const other = dt === null ? undefined : cx.specById.get(dt);
     // (a cell across that draws its stroke as a ring draws it inside its own box, and is judged there: not on this line)
     const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
-    const designed = drawnStroke(Math.max(want, theirs), false).want;
-    if (Math.abs(designed - line) <= tol) continue;
+    const designed = drawnStroke(Math.max(want, theirs, ...(by ?? []).map((p) => partOf(p, other))), false).want;
+    if (Math.abs(designed - line) <= tol || (withTable !== undefined && Math.abs(designed - withTable) <= tol)) continue;
+    // the missing line is another part's (its row's, or a row's cell's), which reports it itself
+    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other) > Math.max(want, theirs) && reports(cx.specById.get(p.dt)))) continue;
     // this cell's own border is right and still shows (the cell across did not remove it): the difference is the other's
-    if (ownRight && line >= have && reports(other)) continue;
-    if (!other && !outer && want === 0) { unknown = true; continue; }
+    if (!row && ownRight && line >= have && reports(other)) continue;
+    // drawn from across the edge by something that is no node of the design
+    if (!other && !outer && want === 0 && (!row || (by ?? []).every((p) => p.side !== i || p.dt !== null))) { unknown = true; continue; }
     return { want: designed, got: line };
   }
   return unknown ? "unknown" : "ok";
@@ -1173,7 +1183,12 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
         cx.paintedVia.push({ nodeId: spec.nodeId, how: `${pb.via === "child" ? "child" : "ancestor"} <${pb.tag}>` });
       }
     }
-    const bad = compareField(p, s, want, have);
+    let bad = compareField(p, s, want, have);
+    // several fills built as layers: the lowest is this element's own (the ones on it are listed to check by eye)
+    if (bad && (s.spec === "backgroundColor" || s.spec === "fill") && spec.paintUnder !== undefined && normColor(have) === normColor(spec.paintUnder)) bad = null;
+    // a design value read off the glyphs' ink, measured from the text's start: right anywhere between the build's start and its ink
+    const ink = n.isText ? n.tb?.ink : undefined, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : undefined;
+    if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     if (!bad) { if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want); return; }
     const axis = s.spec === "width" ? "w" : s.spec === "height" ? "h" : null;
     // a hug box whose design stroke takes layout space, built with a ring (no layout space): short by the stroke on both sides
@@ -1229,12 +1244,12 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       if (shared === "ok" || (shared === null && d <= (s.tol ?? 0))) return;
       if (shared === "unknown") {
         cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: `${s.label} (${side})`, expected: want,
-          why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, or the table is not a plain one): check it by eye" });
+          why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, the table is not a plain one, or a column has a border): check it by eye" });
         return;
       }
       if (shared) {
         const off = Number(Math.abs(shared.want - shared.got).toFixed(3));
-        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: "the one line a collapsed table shows on this edge of the cell" });
+        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: n.tagLc === "tr" ? "the line the table shows on this edge of the row (a row's own border is drawn only in a collapsed table)" : "the one line a collapsed table shows on this edge of the cell" });
         return;
       }
       cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...(note ? { note } : {}) });

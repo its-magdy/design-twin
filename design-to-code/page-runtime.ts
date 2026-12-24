@@ -570,8 +570,33 @@ export function installPageRuntime(): void {
     return null;
   };
 
+  // ---- CSS animations, brought to rest
+  // What is measured is the page at rest: every CSS animation that ends is put at its end (an entrance keeps what its
+  // `forwards` fill holds, and its animationend still fires, so a script that waits for it goes on), and what never comes to
+  // rest is taken away, leaving the element's own style: an endless one, one a scroll position drives. One that waits (paused,
+  // or delayed by more than 2 s: a message that leaves again) is taken away too, unless its element is hidden without it.
+  // The page's own Web Animations (element.animate) and its transitions are not touched here.
+  const LATE_MS = 2000;
+  const settled = new WeakSet<object>();
+  const calm = (): void => {
+    for (const a of document.getAnimations?.() ?? []) {
+      if (a.animationName === undefined || settled.has(a)) continue;
+      settled.add(a);
+      try {
+        const t = a.effect?.getComputedTiming(), target = a.effect?.target ?? null;
+        if (a.timeline !== document.timeline || !t || !Number.isFinite(Number(t.endTime))) { a.cancel(); continue; }
+        if (a.playState === "paused" || Number(t.delay) > LATE_MS) {
+          a.cancel();
+          const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
+          if (!s || (Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible")) continue;
+        }
+        a.finish();
+      } catch { /* one that cannot be finished stays as it is */ }
+    }
+  };
+
   const dt: PageRuntime = {
-    parent, paths, path: (el) => paths()(el), find, controlText, ownText, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
+    calm, parent, paths, path: (el) => paths()(el), find, controlText, ownText, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
   };
   Object.defineProperty(window, "__dt", { value: dt, configurable: true });
 }

@@ -137,7 +137,7 @@ export interface PageCanvasContext {
   fillStyle: string;
   /** a list marker's width (probe-capture.ts) */
   font: string;
-  measureText(text: string): { width: number };
+  measureText(text: string): { width: number; actualBoundingBoxLeft?: number; actualBoundingBoxRight?: number };
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;
   getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> };
@@ -162,6 +162,8 @@ export interface PageDocument {
   createElement(tag: "canvas"): PageCanvas;
   createElement(tag: string): PageElement;
   createRange(): PageRange;
+  getAnimations?(): PageAnimation[];
+  timeline?: object;
 }
 
 // ---------------------------------------------------------------- what the page-side functions keep on window between calls
@@ -198,12 +200,26 @@ export interface BehState {
   expander: PageElement | null;
   masks: PageElement[];
   maskInline: Array<{ value: string; priority: string }>;
+  /** a group's own Tab stop, and the control of the group only its arrow keys reach (subjectRead) */
+  roving?: { from: PageElement; to: PageElement };
+  /** the tooltips on screen before an Escape (tipsMark) */
+  tips?: PageElement[];
+  /** everything on screen before the expander was clicked (expanderFind) */
+  shownBefore?: WeakSet<PageElement>;
 }
 /** checkVisibility as the probe asks it (page-runtime.ts visible): `sized` — a non-zero box too; `opacity` — opacity 0 hides */
 export interface PageVisibleOpts { sized?: boolean; opacity?: boolean }
+/** a CSS animation as the page runtime handles it (`animationName`: only a CSSAnimation has one) */
+export interface PageAnimation {
+  animationName?: string; playState: string; timeline: object | null;
+  effect: { target: PageElement | null; pseudoElement: string | null; getComputedTiming(): { delay?: unknown; endTime?: unknown } } | null;
+  cancel(): void; finish(): void;
+}
 /** The probe's page-side runtime (page-runtime.ts), installed as window.__dt in every probe document: the one thing a
  *  page-side function may reference outside its own body. */
 export interface PageRuntime {
+  /** bring every CSS animation to rest: at its end, or gone when it has none */
+  calm(): void;
   /** an element's parent in the flat tree (its slot, its parent element, or its shadow root's host) */
   parent(n: PageElement): PageElement | null;
   /** its nth-child path from <html>, through open shadow roots */

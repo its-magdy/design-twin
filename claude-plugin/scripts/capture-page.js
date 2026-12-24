@@ -483,7 +483,30 @@ function installPageRuntime() {
     }
     return null;
   };
+  const LATE_MS = 2e3;
+  const settled = /* @__PURE__ */ new WeakSet();
+  const calm = () => {
+    for (const a of document.getAnimations?.() ?? []) {
+      if (a.animationName === void 0 || settled.has(a)) continue;
+      settled.add(a);
+      try {
+        const t = a.effect?.getComputedTiming(), target = a.effect?.target ?? null;
+        if (a.timeline !== document.timeline || !t || !Number.isFinite(Number(t.endTime))) {
+          a.cancel();
+          continue;
+        }
+        if (a.playState === "paused" || Number(t.delay) > LATE_MS) {
+          a.cancel();
+          const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
+          if (!s || Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible") continue;
+        }
+        a.finish();
+      } catch {
+      }
+    }
+  };
   const dt = {
+    calm,
     parent,
     paths,
     path: (el) => paths()(el),
@@ -665,13 +688,16 @@ function browserPathError(p) {
 var INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
 (() => {
   try { Object.defineProperty(window, "__dtProbeDoc", { value: Math.random().toString(36).slice(2), configurable: true }); } catch (e) {}
-  const css = "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
+  const css = "*,*::before,*::after{transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
   let sheet = null;
   const adopt = () => { try { if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(css); } if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; } catch (e) {} };
   adopt();
   const add = () => { adopt(); const s = document.createElement("style"); s.setAttribute("data-dt-probe", ""); s.textContent = css; (document.head || document.documentElement).appendChild(s); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", add, { once: true }); else add();
   addEventListener("load", adopt, { once: true });
+  addEventListener("animationend", (e) => { if (e.elapsedTime > 2) e.stopImmediatePropagation(); }, true);
+  const rest = () => { try { window.__dt.calm(); } catch (e) {} requestAnimationFrame(rest); };
+  requestAnimationFrame(rest);
 })();`;
 
 // design-to-code/probe-capture.ts
@@ -1422,6 +1448,7 @@ function showAlone(arg) {
 // design-to-code/probe-page.ts
 function measureElements(input) {
   const dt = window.__dt;
+  dt.calm();
   const px = (v) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
@@ -1516,12 +1543,13 @@ function measureElements(input) {
       if (d === "table-row" && last && last.rank === 3) last.rows.push(g);
       else groups.push({ rank: d === "table-row" ? 3 : rank, rows });
     }
-    const grid = { rows: [], spans: /* @__PURE__ */ new Map() };
+    const grid = { rows: [], trs: [], spans: /* @__PURE__ */ new Map() };
     for (const g of [...groups.filter((x) => x.rank === 0), ...groups.filter((x) => x.rank === 1 || x.rank === 3), ...groups.filter((x) => x.rank === 2)]) {
       const first = grid.rows.length, end = first + g.rows.length;
       for (let r = first; r < end; r++) grid.rows[r] = [];
       for (const [k, tr] of g.rows.entries()) {
         const row = first + k, cells = parts(tr, /^table-cell$/);
+        grid.trs[row] = tr;
         if (!cells) return null;
         let col = 0;
         for (const c of cells) {
@@ -1570,7 +1598,7 @@ function measureElements(input) {
         res.textFrom = typo.tagName.toLowerCase();
         if (own2.mixed) res.textFromMixed = true;
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
-        let left = Infinity, right = -Infinity;
+        let left = Infinity, right = -Infinity, words = "";
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
           if (n.nodeType !== 3 || !(n.nodeValue || "").trim()) continue;
           const range = document.createRange();
@@ -1579,9 +1607,20 @@ function measureElements(input) {
           if (rr.w <= 0) continue;
           left = Math.min(left, rr.x);
           right = Math.max(right, rr.x + rr.w);
+          words += n.nodeValue || "";
         }
-        if (Number.isFinite(left)) textBox = { x: r22(left - fr.x), w: r22(right - left) };
-        else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
+        if (Number.isFinite(left)) {
+          const tt = typoCs.getPropertyValue("text-transform").trim(), up = words.trim(), chars = Array.from(tt === "uppercase" ? up.toUpperCase() : tt === "lowercase" ? up.toLowerCase() : up);
+          const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
+          let ink;
+          if (pen) {
+            pen.font = typoCs.getPropertyValue("font");
+            const a = pen.measureText(chars[0] ?? ""), z = pen.measureText(chars[chars.length - 1] ?? "");
+            const start = -(a.actualBoundingBoxLeft ?? 0), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r22(left + start - fr.x), w: r22(right - left - start - stop) };
+          }
+          textBox = { x: r22(left - fr.x), w: r22(right - left), ...ink ? { ink } : {} };
+        } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
     const sides2 = (prop) => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
@@ -1703,7 +1742,7 @@ function measureElements(input) {
     const fill = () => {
       if (!item.isPaint) return { v: null, why: "not a vector/SVG node \u2014 its colour is backgroundColor" };
       if (tag === "img" || tag === "canvas" || tag === "picture") return { v: null, why: `an <${tag}>: its paint is pixels, not a CSS property`, source: "img" };
-      const shapes = [...el.matches(SHAPES2) ? [el] : [], ...Array.from(el.querySelectorAll(SHAPES2))];
+      const shapes = [...el.matches(SHAPES2) ? [el] : [], ...Array.from(el.querySelectorAll(SHAPES2)).filter((s) => s.closest("defs, clipPath, mask, symbol, pattern, marker") === null)];
       let stroke = null;
       for (const s of shapes) {
         const scs = getComputedStyle(s);
@@ -1723,44 +1762,80 @@ function measureElements(input) {
       if (mask && mask !== "none") return { v: null, why: "a mask-drawn icon with a transparent background", source: "background" };
       return { v: null, why: shapes.length ? "no SVG shape has a fill" : "no SVG shape, no background: nothing paints this node", source: "css" };
     };
+    let edgeColours = [];
     const sharedEdges = () => {
-      if (tag !== "td" && tag !== "th") return null;
-      const NAMES = ["top", "right", "bottom", "left"], none = [[], [], [], []];
+      if (tag !== "td" && tag !== "th" && tag !== "tr") return null;
+      const NAMES = ["top", "right", "bottom", "left"], none = [[], [], [], []], own2 = cs.getPropertyValue("display").trim();
+      edgeColours = [];
       const table = el.closest("table");
-      if (!table) return none;
-      const ts = getComputedStyle(table);
-      if (ts.getPropertyValue("border-collapse").trim() !== "collapse" || cs.getPropertyValue("display").trim() !== "table-cell") return none;
+      if (!table || own2 !== (tag === "tr" ? "table-row" : "table-cell")) return none;
+      const ts = getComputedStyle(table), collapse = ts.getPropertyValue("border-collapse").trim() === "collapse";
       const known = grids.get(table), grid = known === void 0 ? gridOf(table) : known;
       grids.set(table, grid);
-      const at2 = grid?.spans.get(el);
-      if (!grid || !at2 || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb") return NAMES.map(() => [{ dt: null, line: null }]);
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl";
+      const y = tag === "tr" ? grid?.trs.indexOf(el) ?? -1 : -1, w = Math.max(0, ...(grid?.rows ?? []).map((r) => r.length));
+      const at2 = tag === "tr" ? y >= 0 ? { row: y, col: 0, rows: 1, cols: w } : void 0 : grid?.spans.get(el);
+      if (!grid || !at2 || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb" || collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none")))
+        return collapse || tag === "tr" ? NAMES.map(() => [{ dt: null, line: null }]) : none;
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => e.getAttribute("data-dt-node");
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
-      const border = (c, side) => {
-        const s = getComputedStyle(c), v = (k) => s.getPropertyValue(`border-${side}-${k}`).trim();
-        return { style: v("style"), width: px(v("width")) ?? 0, clear: transparentColour(rgba(v("color"))) };
+      const border = (e, side) => {
+        const s = getComputedStyle(e), v = (k) => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();
+        return { style: v("style"), width: px(v("width")) ?? 0, color: rgba(v("color")), el: e };
       };
-      const drawn = (first, second) => {
-        if (first.style === "hidden" || second.style === "hidden") return 0;
-        const by = first.width - second.width || STYLES.indexOf(first.style) - STYLES.indexOf(second.style), won = by >= 0 ? first : second;
-        return won.clear ? 0 : won.width;
+      const shown = (l) => transparentColour(l.color) ? 0 : l.width;
+      const winner = (all) => all.some((l) => l.style === "hidden") ? { style: "none", width: 0, color: null, el: null } : all.reduce((a, b) => (b.width - a.width || STYLES.indexOf(b.style) - STYLES.indexOf(a.style)) > 0 ? b : a);
+      const group = (r) => {
+        const g = grid.trs[r]?.parentElement ?? null;
+        return g === null || g === table ? null : g;
       };
-      const range = (from, n) => Array.from({ length: n }, (_, k) => from + k);
-      const across = [
-        range(at2.col, at2.cols).map((c) => grid.rows[at2.row - 1]?.[c]),
-        range(at2.row, at2.rows).map((r) => grid.rows[r]?.[ltr ? at2.col + at2.cols : at2.col - 1]),
-        range(at2.col, at2.cols).map((c) => grid.rows[at2.row + at2.rows]?.[c]),
-        range(at2.row, at2.rows).map((r) => grid.rows[r]?.[ltr ? at2.col - 1 : at2.col + at2.cols])
-      ];
-      return across.map((slots, i) => {
-        const cells = [...new Set(slots)];
-        if (cells.every((c) => c === void 0)) return [];
-        const own2 = border(el, NAMES[i] ?? ""), ownFirst = i === 2 || i === (ltr ? 1 : 3);
-        return cells.map((c) => {
-          if (c === void 0) return { dt: null, line: own2.style === "hidden" || own2.clear ? 0 : own2.width, outer: true };
-          const theirs = border(c, NAMES[(i + 2) % 4] ?? "");
-          return { dt: c.getAttribute("data-dt-node"), line: ownFirst ? drawn(own2, theirs) : drawn(theirs, own2) };
-        });
+      return NAMES.map((_, i) => {
+        const out = [], seen = /* @__PURE__ */ new Set(), back = (i + 2) % 4, updown = i === 0 || i === 2;
+        const before = i === 2 || i === (ltr ? 1 : 3), step = before ? 1 : -1;
+        for (let k = 0; k < (updown ? at2.cols : at2.rows); k++) {
+          const r = updown ? i === 0 ? at2.row : at2.row + at2.rows - 1 : at2.row + k, c = updown ? at2.col + k : before ? at2.col + at2.cols - 1 : at2.col;
+          const cell = grid.rows[r]?.[c], r2nd = updown ? r + step : r, across = updown ? grid.rows[r2nd]?.[c] : grid.rows[r]?.[c + step];
+          if (cell && cell === across) continue;
+          const order = (mine, theirs) => before ? [mine, theirs] : [theirs, mine];
+          const parts = [];
+          const add = (e2, side) => {
+            if (e2) parts.push({ e: e2, side });
+          };
+          if (updown) {
+            for (const [e2, s] of order([grid.trs[r], i], [grid.trs[r2nd], back])) add(e2, s);
+            if (group(r) !== group(r2nd)) for (const [e2, s] of order([group(r), i], [group(r2nd), back])) add(e2, s);
+          } else if (c + step < 0 || c + step >= w) {
+            add(grid.trs[r], i);
+            add(group(r), i);
+          }
+          const cells = order(cell ? border(cell, i) : null, across ? border(across, back) : null).filter((l) => l !== null);
+          const edge = updown ? r2nd < 0 || r2nd >= grid.trs.length : c + step < 0 || c + step >= w;
+          let win, withTable;
+          if (collapse) {
+            const lines = [...cells, ...parts.map((p) => border(p.e, p.side))];
+            if (!lines.length) continue;
+            win = winner(lines);
+            if (edge) {
+              const t = shown(winner([...lines, border(table, i)]));
+              if (t !== shown(win)) withTable = t;
+            }
+          } else {
+            if (!cell) continue;
+            win = border(cell, i);
+          }
+          const drawnByPart = win.el !== null && parts.some((p) => p.e === win.el);
+          const by = [
+            ...tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : [],
+            ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))
+          ].filter((p) => p.dt !== null || drawnByPart);
+          if (edgeColours[i] == null && shown(win) > 0) edgeColours[i] = win.color;
+          const e = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...across && collapse ? {} : { outer: true }, ...by.length ? { by } : {}, ...drawnByPart || tag === "tr" ? { row: true } : {}, ...withTable !== void 0 ? { withTable } : {} };
+          const key = JSON.stringify([e, across ? idOf(across) ?? grid.spans.get(across) : null]);
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push(e);
+          }
+        }
+        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row && e.withTable === void 0) ? [] : out;
       });
     };
     const turned = (root) => {
@@ -1890,6 +1965,14 @@ function measureElements(input) {
           const ws = sides2((s) => `border-${s}-width`);
           const i = ws.findIndex((w) => w !== null && w > 0);
           const st = i === -1 ? drawnStroke() : null;
+          if (!st && item.sidesSpec && (tag === "tr" || i === -1) && sharedEdges() !== null) {
+            const line = edgeColours.find((c, k2) => c != null && (item.sidesSpec?.[k2] ?? 0) > 0);
+            if (line != null) {
+              put2(k, line, "");
+              putStroke();
+              break;
+            }
+          }
           put2(k, st ? st.color : i === -1 ? null : rgba(cs.getPropertyValue(`border-${["top", "right", "bottom", "left"][i]}-color`)), "no border (border-width 0 on every side) and no ring (box-shadow 0 0 0 Npx) or outline at offset 0 / -width / -width/2");
           putStroke();
           break;

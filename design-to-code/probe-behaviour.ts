@@ -462,6 +462,9 @@ interface SubjectRead {
   stop: number;
   /** when no stop reaches it, the first stop INSIDE it (a container's focusable that is not its control), described */
   inside: string | null;
+  /** when no stop reaches it but one reaches another control of its group (a radio group, a tab list), which Tab enters once:
+   *  "native" = same-named radio inputs, whose arrow keys are the browser's; "arrows" = the page's own arrow keys (tried) */
+  group?: "native" | "arrows";
   visibility: string;
   tabindex: string | null;
   tag: string;
@@ -493,12 +496,40 @@ function subjectRead(arg: { id: string }): SubjectRead {
   const ctrl = st && st.opener === el && st.control && st.control.isConnected ? st.control : null;
   const stop = stops.findIndex((s) => s === el || s === f || s === ctrl);
   const inner = stop < 0 ? stops.find((s) => s !== el && el.contains(s)) : undefined;
+  let group: "native" | "arrows" | undefined;
+  if (stop < 0 && st) {
+    const RADIO = "input[type=radio i]", radios = el.matches(RADIO) ? [el] : Array.from(el.querySelectorAll(RADIO)), radio = radios.length === 1 ? radios[0] : undefined;
+    const name = radio ? radio.getAttribute("name") ?? "" : "";
+    const item = f ?? ctrl ?? el, role = (item.getAttribute("role") || "").toLowerCase();
+    const box = role === "tab" ? item.closest("[role=tablist i]") : role === "radio" ? item.closest("[role=radiogroup i]") : null;
+    if (radio && name !== "" && stops.some((s) => s.matches(RADIO) && s.getAttribute("name") === name && s.closest("form") === radio.closest("form"))) group = "native";
+    else if (box && !inner) {
+      const at = stops.find((s) => box.contains(s) && (s.getAttribute("role") || "").toLowerCase() === role);
+      if (at) { group = "arrows"; st.roving = { from: at, to: item }; }
+    }
+  }
   return {
+    ...(group ? { group } : {}),
     id, count: 1, closedIn, hasBox: el.getClientRects().length > 0,
     disabled: el.closest(":disabled, [disabled], [aria-disabled=\"true\" i]") !== null,
     stop, inside: inner ? dt.describe(inner, ["aria-label"]) : null,
     visibility: getComputedStyle(el).getPropertyValue("visibility"), tabindex: el.getAttribute("tabindex"), tag: el.tagName.toLowerCase(),
   };
+}
+/** keyboard.reachable: focus the group's own Tab stop (subjectRead's roving pair); how many arrow presses its group can need,
+ *  and which arrow goes first. SELF-CONTAINED. */
+function rovingStart(_arg: null): { presses: number; vertical: boolean } | null {
+  const r = window.__dtBeh?.roving;
+  const box = r ? r.to.closest("[role=tablist i], [role=radiogroup i]") : null;
+  if (!r || !box || !r.from.isConnected || !r.to.isConnected) return null;
+  r.from.focus();
+  if (window.__dt.active() !== r.from) return null;
+  return { presses: Math.min(30, box.querySelectorAll("[role=tab i], [role=radio i]").length), vertical: (box.getAttribute("aria-orientation") || "").toLowerCase() === "vertical" };
+}
+/** did the arrow keys bring focus to the subject? SELF-CONTAINED. */
+function rovingThere(_arg: null): boolean {
+  const r = window.__dtBeh?.roving;
+  return !!r && window.__dt.active() === r.to;
 }
 /** keyboard.focus-visible: focus the stop before `i` (the sentinel for 0) programmatically, so a real Tab lands on i. SELF-CONTAINED. */
 function focusBefore(arg: { i: number }): boolean {
@@ -527,6 +558,27 @@ function focusedStop(arg: { i: number }): { ok: boolean; onPrev: boolean; visibl
     rect: { x: r.x, y: r.y, w: r.width, h: r.height }, vw: innerWidth, vh: innerHeight,
     outlineStyle: cs.getPropertyValue("outline-style"), outlineWidth: cs.getPropertyValue("outline-width"), boxShadow: cs.getPropertyValue("box-shadow"), focusVisible: fv,
   };
+}
+/** keyboard.focus-visible: what the boxes around stop i draw now (≤ 6 up): a ring is often on a field's wrapper
+ *  (:focus-within). Only a box that singles this stop out: no other Tab stop in it — or, around a field, no other field (its
+ *  own clear button may be there). SELF-CONTAINED. */
+function wrapperLooks(arg: { i: number }): Array<{ look: string; x: number; y: number; w: number; h: number }> {
+  const st = window.__dtBeh, el = st ? st.stops[arg.i] : undefined;
+  const out: Array<{ look: string; x: number; y: number; w: number; h: number }> = [];
+  if (!st || !el) return out;
+  const FIELD = "input:not([type=checkbox i], [type=radio i], [type=button i], [type=submit i], [type=reset i]), textarea, select, [contenteditable], [role=combobox i], [role=textbox i]";
+  const field = el.matches(FIELD);
+  for (let p = window.__dt.parent(el); p && p !== document.body && p !== document.documentElement && out.length < 6; p = window.__dt.parent(p)) {
+    const box = p;
+    if (st.stops.some((s) => s !== el && window.__dt.within(s, box) && (!field || s.matches(FIELD)))) break;
+    const look = [null, "::before", "::after"].map((ps) => {
+      const s = getComputedStyle(box, ps);
+      return ["outline-style", "outline-width", "outline-color", "outline-offset", "box-shadow", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "border-top-width", "border-bottom-width", "background-color", "background-image", "opacity", "content"].map((k) => s.getPropertyValue(k)).join("|");
+    }).join("/");
+    const r = box.getBoundingClientRect();
+    out.push({ look, x: r.x, y: r.y, w: r.width, h: r.height });
+  }
+  return out;
 }
 /** SELF-CONTAINED. */
 function blurActive(_arg: null): boolean {
@@ -818,7 +870,36 @@ function dialogTabbables(_arg: null): number {
   }
   return n;
 }
-/** dialog.nested-escape: the first visible [aria-expanded="false"] inside the dialog (remembered), else whether the dialog
+/** dialog.escape-closes: remember the tooltips on screen before the key. SELF-CONTAINED. */
+function tipsMark(_arg: null): void {
+  const st = window.__dtBeh;
+  if (st) st.tips = Array.from(document.querySelectorAll("[role=tooltip i]")).filter((e) => window.__dt.visible(e, { sized: true, opacity: true }));
+}
+/** did one of them close? SELF-CONTAINED. */
+function tipGone(_arg: null): boolean {
+  return (window.__dtBeh?.tips ?? []).some((e) => !e.isConnected || !window.__dt.visible(e, { sized: true, opacity: true }));
+}
+/** dialog.nested-escape: did the remembered expander open something OVER the dialog (a menu, a list, a popover: Escape is
+ *  its own first), or a region in the flow (an accordion, a "show more": Escape is the dialog's)? By what it says it opens,
+ *  else by what is on screen now that was not before the click: positioned out of the flow, or not. SELF-CONTAINED. */
+function expanderPopup(_arg: null): boolean {
+  const st = window.__dtBeh, x = st ? st.expander : null, before = st ? st.shownBefore : undefined;
+  if (!x || !before) return true;
+  if (!/^(false)?$/i.test((x.getAttribute("aria-haspopup") || "").trim()) || x.matches("[role=combobox i]")) return true;
+  const dt = window.__dt, isNew = (e: PageElement): boolean => !before.has(e) && dt.visible(e, { sized: true, opacity: true });
+  const opened = (x.getAttribute("aria-controls") || "").split(/\s+/).map((id) => (id ? document.getElementById(id) : null)).find((e) => e !== null);
+  if (opened && opened.matches("[role=menu i], [role=listbox i], [role=tree i], [role=grid i], [role=dialog i], [popover]")) return true;
+  for (const e of Array.from(document.body?.querySelectorAll("*") ?? [])) {
+    if (x.contains(e) || !isNew(e)) continue;
+    // the outermost new boxes only: what an opened region holds may be positioned inside it
+    let p = dt.parent(e), inNew = false;
+    for (; p && p !== document.body && p !== document.documentElement && !inNew; p = dt.parent(p)) inNew = isNew(p);
+    if (!inNew && /^(absolute|fixed)$/.test(getComputedStyle(e).getPropertyValue("position").trim())) return true;
+  }
+  return false;
+}
+/** dialog.nested-escape: the first visible [aria-expanded="false"] inside the dialog (remembered; one that says it opens a
+ *  popup before any other), else whether the dialog
  *  holds only a native picker (select / date-like input). SELF-CONTAINED. */
 function expanderFind(_arg: null): { path: string | null; nativePicker: boolean; desc: string } {
   const st = window.__dtBeh;
@@ -826,8 +907,10 @@ function expanderFind(_arg: null): { path: string | null; nativePicker: boolean;
   if (!st || !d) return { path: null, nativePicker: false, desc: "" };
   const dt = window.__dt;
   const ok = (el: PageElement): boolean => dt.visible(el, { opacity: true }) && !el.matches(":disabled");
-  const x = Array.from(d.querySelectorAll("[aria-expanded=\"false\" i]")).find(ok);
+  const all = Array.from(d.querySelectorAll("[aria-expanded=\"false\" i]")).filter(ok);
+  const x = all.find((e) => e.matches("[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=\"\"])")) ?? all[0];
   st.expander = x ?? null;
+  st.shownBefore = new WeakSet(x ? Array.from(document.body?.querySelectorAll("*") ?? []).filter((e) => dt.visible(e, { sized: true, opacity: true })) : []);
   if (x) return { path: dt.path(x), nativePicker: false, desc: dt.describe(x, ["role"], true) };
   const native = Array.from(d.querySelectorAll("select, input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i], input[type=color i]")).some(ok);
   return { path: null, nativePicker: native, desc: "" };
@@ -1472,6 +1555,7 @@ function a11yUnit(ctx: UnitCtx): Unit {
       for (const id of subjectIds) { const mo = await markOpenerSeen(page, id, u.act); subs.push({ ...(await page.evaluate(subjectRead, { id })), why: mo.why }); }
       const reachRows: BehaviourCheck[] = [];
       let reachedOk = 0, reachTotal = 0;
+      const roving: Array<{ s: SubjectRead; ev: JsonObject }> = [];
       for (const s of subs) {
         if (s.count !== 1) continue; // not tagged exactly once: not a subject
         reachTotal++;
@@ -1482,16 +1566,21 @@ function a11yUnit(ctx: UnitCtx): Unit {
           if (s.closedIn !== null) { reachRows.push({ id: "keyboard.reachable", status: "not-run", nodeId: s.id, detail: `not-run: inside a closed container (${s.closedIn}) — reachable once it is opened`, evidence: ev }); continue; }
           if (walkEnd === "start") { reachRows.push({ id: "keyboard.reachable", status: "not-run", nodeId: s.id, detail: "not-run: the Tab walk could not establish its focus starting point", evidence: ev }); continue; }
           if (walkEnd === "cap") { reachRows.push({ id: "keyboard.reachable", status: "not-run", nodeId: s.id, detail: `not-run: the Tab walk stopped at ${WALK_CAP} Tab presses (${nStops} stops) before reaching it`, evidence: ev }); continue; }
+          // Tab enters a radio group once, at the chosen one; the arrow keys go on from there (a label's own radio is the label's)
+          if (s.group === "native") { reachedOk++; continue; }
           // Tab reaches a control INSIDE a container opener that is not the opener's own control (a card's Delete,
           // one of two buttons in a cell) — that control is reached, the opener is not known to be (never a fail on a guess)
           if (s.inside !== null) { reachRows.push({ id: "keyboard.reachable", status: "not-run", nodeId: s.id, detail: `not-run: the opener is a container; Tab reaches ${s.inside} inside it, which is not the opener's own control${s.why !== null ? ` — ${s.why}` : ""} (keyboard.activation reports it)`, evidence: ev }); continue; }
+          // …and so with a tab list, by the page's own arrow keys: tried below
+          if (s.group === "arrows") { roving.push({ s, ev }); continue; }
           reachRows.push({ id: "keyboard.reachable", status: "fail", nodeId: s.id, detail: `not reached by Tab (computed visibility ${s.visibility || "?"}, tabindex ${s.tabindex ?? "none"}, <${s.tag}>) — a keyboard user cannot reach this control; hover-only actions must stay focusable (opacity + :focus-within, never visibility:hidden), and a clickable non-button needs tabindex="0" or a <button>`, evidence: ev });
           continue;
         }
         if (!visibleAt(s.stop)) { reachRows.push({ id: "keyboard.reachable", status: "warn", nodeId: s.id, detail: "reached by Tab but invisible while focused (opacity 0 / hidden) — reveal it on focus too (e.g. group-focus-within:opacity-100)", evidence: { ...ev, stop: s.stop } }); continue; }
         reachedOk++;
       }
-      for (const c of perElement("keyboard.reachable", reachRows, reachedOk, reachTotal, "interactive element(s) reached by Tab and visible while focused")) u.add(c);
+      const addReach = (): void => { for (const c of perElement("keyboard.reachable", reachRows, reachedOk, reachTotal, "interactive element(s) reached by Tab (or the arrow keys of their group) and visible while focused")) u.add(c); };
+      if (!roving.length) addReach();
       if (reachTotal === 0) u.add({ id: "keyboard.reachable", status: "not-run", detail: "not-run: the expectation lists no click/press interaction tagged exactly once on the screen" });
       // keyboard.focus-visible: the first 60 stops
       const fvRows: BehaviourCheck[] = [];
@@ -1511,17 +1600,33 @@ function a11yUnit(ctx: UnitCtx): Unit {
         for (let k = 0; k < 10 && !f.ok && f.onPrev; k++) { u.act(); await page.keyboard.press("Tab"); await raf2(page); f = await page.evaluate(focusedStop, { i }); }
         if (!f.ok) { fvRes.push({ i, status: "not-run", detail: "not-run: a Tab from the previous stop did not land on it again" }); continue; }
         if (!f.visible) { fvRes.push({ i, status: "not-run", detail: "not-run: invisible while focused (keyboard.reachable reports it when it is an interaction)" }); continue; }
-        const M = 8;
-        const x0 = Math.max(0, Math.floor(f.rect.x - M)), y0 = Math.max(0, Math.floor(f.rect.y - M));
-        const x1 = Math.min(f.vw, Math.ceil(f.rect.x + f.rect.w + M)), y1 = Math.min(f.vh, Math.ceil(f.rect.y + f.rect.h + M));
-        if (x1 - x0 < 1 || y1 - y0 < 1) { fvRes.push({ i, status: "not-run", detail: "not-run: off screen while focused" }); continue; }
-        const clip = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+        const around = (r: { x: number; y: number; w: number; h: number }): { x: number; y: number; width: number; height: number } | null => {
+          const M = 8, x0 = Math.max(0, Math.floor(r.x - M)), y0 = Math.max(0, Math.floor(r.y - M));
+          const x1 = Math.min(f.vw, Math.ceil(r.x + r.w + M)), y1 = Math.min(f.vh, Math.ceil(r.y + r.h + M));
+          return x1 - x0 < 1 || y1 - y0 < 1 ? null : { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+        };
+        const clip = around(f.rect);
+        if (!clip) { fvRes.push({ i, status: "not-run", detail: "not-run: off screen while focused" }); continue; }
         const focusedPng = await shot(clip);
+        const looksFocused = await page.evaluate(wrapperLooks, { i });
         await page.evaluate(blurActive, null);
         await raf2(page);
         const blurredPng = await shot(clip);
         const evidence: JsonObject = { outlineStyle: f.outlineStyle, outlineWidth: f.outlineWidth, boxShadow: f.boxShadow, focusVisible: f.focusVisible };
-        if (focusedPng.equals(blurredPng)) fvRes.push({ i, status: "fail", detail: `no visible focus indicator: focused and unfocused look identical (±8 px around it) — outline-style ${f.outlineStyle || "?"}, box-shadow ${f.boxShadow || "?"}; a utility that hides the outline needs a visible replacement on :focus-visible (e.g. Tailwind v4 focus-visible:outline-solid, or a ring)`, evidence });
+        let same = focusedPng.equals(blurredPng);
+        // nothing changed on it: does a box around it change with its focus — and is that change on screen?
+        const looks = same ? await page.evaluate(wrapperLooks, { i }) : [];
+        const wrap = looks.find((w, k) => looksFocused[k] !== undefined && looksFocused[k].look !== w.look), wide = wrap ? around(wrap) : null;
+        if (wide) {
+          const before = await shot(wide);
+          u.act();
+          if (await page.evaluate(focusBefore, { i })) await page.keyboard.press("Tab");
+          await raf2(page);
+          if ((await page.evaluate(focusedStop, { i })).ok) same = (await shot(wide)).equals(before);
+          await page.evaluate(blurActive, null);
+          await raf2(page);
+        }
+        if (same) fvRes.push({ i, status: "fail", detail: `no visible focus indicator: focused and unfocused look identical (±8 px around it, and around any box that wraps it alone) — outline-style ${f.outlineStyle || "?"}, box-shadow ${f.boxShadow || "?"}; a utility that hides the outline needs a visible replacement on :focus-visible (e.g. Tailwind v4 focus-visible:outline-solid, or a ring)`, evidence });
         else { fvRes.push({ i, status: "pass", detail: "", evidence }); fvOk++; }
       }
       await page.evaluate(sentinelRemove, null);
@@ -1565,6 +1670,27 @@ function a11yUnit(ctx: UnitCtx): Unit {
       }
       for (const c of perElement("a11y.name", nameRows, nameOk, info.length, nameWhat)) u.add(c);
       if (info.length === 0) u.add({ id: "a11y.name", status: "not-run", detail: "not-run: Tab reached no focusable element" });
+      // the group members only arrow keys reach: last, since an arrow may switch the tab (or the choice) and so the page
+      if (!roving.length) return;
+      u.phase("keyboard.reachable");
+      for (const { s, ev } of roving) {
+        await markOpenerSeen(page, s.id, u.act);
+        await page.evaluate(subjectRead, { id: s.id }); // (its pair again: the subjects share one slot)
+        let there = false;
+        for (const second of [false, true]) {
+          const g = there ? null : await page.evaluate(rovingStart, null);
+          for (let i = 0; g !== null && !there && i < g.presses; i++) {
+            u.guard();
+            u.act();
+            await page.keyboard.press(g.vertical !== second ? "ArrowDown" : "ArrowRight");
+            await raf2(page);
+            there = await page.evaluate(rovingThere, null);
+          }
+        }
+        if (there) reachedOk++;
+        else reachRows.push({ id: "keyboard.reachable", status: "fail", nodeId: s.id, detail: `reached neither by Tab nor by the arrow keys (tabindex ${s.tabindex ?? "none"}, <${s.tag}>) — Tab enters its group at another control, so the arrow keys must move focus to this one`, evidence: ev });
+      }
+      addReach();
     },
   };
 }
@@ -1795,7 +1921,9 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       // dialog.focus-on-open
       u.phase("dialog.focus-on-open");
       await park(page);
-      const f0 = await page.evaluate(focusVsDialog, { destId });
+      // (a dialog may move focus once its entrance is over: waited for, up to 1 s)
+      let f0 = await page.evaluate(focusVsDialog, { destId });
+      for (const until = Date.now() + 1000; !f0.inside && Date.now() < until;) { await sleep(50); f0 = await page.evaluate(focusVsDialog, { destId }); }
       add(f0.inside ? { id: "dialog.focus-on-open", status: "pass", detail: `focus moved into the dialog (initial target ${f0.desc}; recorded, not graded)`, evidence: { initial: f0.desc } }
         : { id: "dialog.focus-on-open", status: "fail", detail: `focus stayed ${f0.body ? "on <body>" : `on ${f0.desc}, outside the dialog`} when it opened — move focus into the dialog (its first control or its heading)`, evidence: { active: f0.desc } });
       u.guard();
@@ -1820,6 +1948,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       u.guard();
       // dialog.escape-closes + dialog.focus-return (escape): one Escape on this open
       u.phase("dialog.escape-closes", "dialog.focus-return|escape");
+      await page.evaluate(tipsMark, null);
       u.act();
       await page.keyboard.press("Escape");
       const closedAfter = async (): Promise<boolean> => {
@@ -1831,8 +1960,15 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
           await sleep(100);
         }
       };
-      const escClosed = await closedAfter();
-      add(escClosed ? { id: "dialog.escape-closes", status: "pass", detail: "Escape closes the dialog" }
+      let escClosed = await closedAfter(), tipFirst = false;
+      // an open tooltip takes the first Escape (WCAG 1.4.13): the next one is the dialog's
+      if (!escClosed && (await page.evaluate(tipGone, null))) {
+        tipFirst = true;
+        u.act();
+        await page.keyboard.press("Escape");
+        escClosed = await closedAfter();
+      }
+      add(escClosed ? { id: "dialog.escape-closes", status: "pass", detail: tipFirst ? "Escape closes the dialog (the first one closed an open tooltip)" : "Escape closes the dialog" }
         : { id: "dialog.escape-closes", status: modal ? "fail" : "warn", detail: `Escape left the ${modal ? "modal " : ""}dialog open — close it on Escape (showModal() does; a div dialog needs a keydown handler)` });
       let closedBy = "";
       const focusReturn = async (variant: "escape" | "close"): Promise<void> => {
@@ -1881,14 +2017,20 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
           const t = Date.now();
           while (Date.now() - t < 1000) { if ((await page.evaluate(expanderState, null)) === "true") { expanded = true; break; } await sleep(100); }
           if (!expanded) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} never reported aria-expanded="true" within 1 s of a click` });
+          else if (!(await raf2(page).then(() => page.evaluate(expanderPopup, null)))) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} opens a region inside the dialog (an accordion), not a popup over it — Escape is the dialog's there` });
           else {
-            u.act();
-            await page.keyboard.press("Escape");
-            await raf2(page);
-            await sleep(150);
-            await raf2(page);
-            const dlgOpen = await page.evaluate(dialogOpenNow, null);
-            const ctl = await page.evaluate(expanderState, null);
+            const escape = async (): Promise<{ dlgOpen: boolean; ctl: string | null }> => {
+              await page.evaluate(tipsMark, null);
+              u.act();
+              await page.keyboard.press("Escape");
+              await raf2(page);
+              await sleep(150);
+              await raf2(page);
+              return { dlgOpen: await page.evaluate(dialogOpenNow, null), ctl: await page.evaluate(expanderState, null) };
+            };
+            let { dlgOpen, ctl } = await escape();
+            // (a tooltip on the control took the key: once more)
+            if (dlgOpen && ctl === "true" && (await page.evaluate(tipGone, null))) ({ dlgOpen, ctl } = await escape());
             stillOpen = dlgOpen;
             add(!dlgOpen ? { id: "dialog.nested-escape", status: "fail", detail: `Escape on the open ${x.desc} closed the whole dialog — the inner control must handle Escape (collapse it, preventDefault + stopPropagation) so the dialog stays open` }
               : ctl === "true" ? { id: "dialog.nested-escape", status: "warn", detail: `Escape left ${x.desc} expanded (the dialog stayed open) — Escape should collapse it first` }

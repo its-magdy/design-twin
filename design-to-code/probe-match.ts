@@ -455,7 +455,9 @@ export function isPaintedBy(x: unknown): x is PaintedBy {
 /** probe-page's styles.sharedEdges: four sides, each a list of `{dt, line}`. */
 export function isSharedEdges(x: unknown): x is SharedEdges {
   return Array.isArray(x) && x.length === 4 && x.every((side: unknown) => Array.isArray(side) && side.every((n: unknown) =>
-    typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || (typeof n.line === "number" && n.line >= 0)) && (!("outer" in n) || n.outer === true)));
+    typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || (typeof n.line === "number" && n.line >= 0)) && (!("outer" in n) || n.outer === true)
+    && (!("row" in n) || n.row === true) && (!("withTable" in n) || (typeof n.withTable === "number" && n.withTable >= 0))
+    && (!("by" in n) || (Array.isArray(n.by) && n.by.every((b: unknown) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3))))));
 }
 /** A neighbour found through another id (an alias, a drifted prefix) is named by the expectation's own: sharedEdges reads the
  *  page's tags, before any of them is matched. */
@@ -463,7 +465,8 @@ export function nameEdges(styles: MeasuredStyles, matches: Iterable<Match>): voi
   if (!styles.sharedEdges) return;
   const known = new Map<string, string>();
   for (const m of matches) if ((m.matchedBy === "tag-alias" || m.matchedBy === "tag-shared-path") && m.cand && m.cand.dt !== null) known.set(m.cand.dt, m.nodeId);
-  styles.sharedEdges = styles.sharedEdges.map((side) => side.map((n) => ({ ...n, dt: n.dt === null ? null : known.get(n.dt) ?? n.dt })));
+  const nameOf = (dt: string | null): string | null => (dt === null ? null : known.get(dt) ?? dt);
+  styles.sharedEdges = styles.sharedEdges.map((side) => side.map((n) => ({ ...n, dt: nameOf(n.dt), ...(n.by ? { by: n.by.map((b) => ({ ...b, dt: nameOf(b.dt) })) } : {}) })));
 }
 
 /** The matching-strategy census written to measured.matchedByCensus. */
