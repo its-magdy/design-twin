@@ -64,7 +64,9 @@ to re-bundle `claude-plugin/scripts/`.
 - **Dependencies.** `bun.lock` is the lockfile (`bun install --frozen-lockfile` in CI); `bunfig.toml` holds back any
   version published less than 7 days ago, as Dependabot's cooldown does. The npm package ships a `bun.lock` of its
   own, derived from the root one at pack time (`bridge/pack.ts`), and the release installs the packed tarball from it
-  before publishing (`bridge/verify-pack.ts`).
+  before publishing (`bridge/verify-pack.ts`). A weekly `bun audit` (`.github/workflows/audit.yml`, not a required
+  check) fails when a locked version has a known advisory; Dependabot's security updates cannot update `bun.lock`.
+  Run `bun audit fix`, which stays within the declared ranges and the 7 days, and open a pull request with the lockfile.
 
 ## Commits and pull requests
 
