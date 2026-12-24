@@ -15231,7 +15231,7 @@
     const around2 = (from) => {
       for (let p = from; p; p = p.parent) {
         const i = byId.get(p.id);
-        if (i !== void 0) return { index: i, what: label5(p) + ", which ops[" + i + "] " + (swapped2.has(i) ? "replaces" : "deletes") };
+        if (i !== void 0) return { index: i, what: label6(p) + ", which ops[" + i + "] " + (swapped2.has(i) ? "replaces" : "deletes") };
       }
       return null;
     };
@@ -15239,14 +15239,14 @@
     for (const [index, t] of deletes) {
       if (!inDocument(t.node)) continue;
       const outer = around2(t.node.parent);
-      if (outer) return { index, message: "node " + label5(t.node) + " is now inside " + outer.what + " too" + why + "move it out, or drop one of the two, and send the batch again" };
+      if (outer) return { index, message: "node " + label6(t.node) + " is now inside " + outer.what + " too" + why + "move it out, or drop one of the two, and send the batch again" };
       const inst = swapped2.get(index);
-      if (inst && !inDocument(inst)) return { index, message: "the instance made for " + label5(t.node) + " was deleted while the batch ran; no delete ran \u2014 send the batch again" };
+      if (inst && !inDocument(inst)) return { index, message: "the instance made for " + label6(t.node) + " was deleted while the batch ran; no delete ran \u2014 send the batch again" };
     }
     if (deletes.size) for (const n of owns) {
       if (!inDocument(n)) continue;
       const holds2 = around2(n.parent);
-      if (holds2) return { index: holds2.index, message: "the new layer " + label5(n) + " is now inside " + holds2.what + why + "send the batch again" };
+      if (holds2) return { index: holds2.index, message: "the new layer " + label6(n) + " is now inside " + holds2.what + why + "send the batch again" };
     }
     return null;
   }
