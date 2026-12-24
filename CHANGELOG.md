@@ -38,6 +38,9 @@ list of merged PRs.
 
 ### Fixed
 
+- `dtwin changes` (MCP: `figma_get_changes`) no longer lists a library's styles as created. Figma announces every one as
+  it loads, which on a large file filled the feed with hundreds of entries seconds after the plugin started and could
+  push real edits out of it. The file's own styles are listed as before. Update the Figma plugin.
 - A mistyped argument to an MCP tool is refused by name, before anything runs. `figma_write {ops, dry_run: true}` was
   applied for real, because the unknown argument was dropped; `figma_export_full {pages: […]}` exported the current page.
   A field no op has is refused too, `dryRun` inside an op included. `figma_write` also reads `ops` sent as a JSON string.
@@ -172,6 +175,14 @@ list of merged PRs.
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
+- The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
+  the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
+- The visual-verifier's guard reads more of what a shell command runs:
+  - A pattern kill or an install inside `if`, `while`, `until`, `{ … }`, a function, or after `!` is refused.
+  - So is a kill through a variable: `PIDS=$(pgrep -f vite); kill $PIDS`, a `for` or `while read` loop over found
+    processes, or `K=pkill; $K node`. A PID the verifier recorded itself (`kill $DEV_PID`) is allowed as before.
+  - `command -v yarn` is no longer refused, since it only looks the program up. Neither are `kill -0`, which only asks
+    whether a process runs, `pkill -P $DEV_PID`, and `kill -- -$(ps -o pgid= -p $DEV_PID)`.
 
 ### Security
 

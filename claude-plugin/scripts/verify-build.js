@@ -3,6 +3,7 @@
 
 // design-to-code/verify-build.ts
 import fs20 from "node:fs";
+import os4 from "node:os";
 import path20 from "node:path";
 import { parseArgs as parseArgs2 } from "node:util";
 
@@ -3898,11 +3899,14 @@ import fs19 from "node:fs";
 import path19 from "node:path";
 
 // design-to-code/shell-words.ts
-function simpleCommands(src, opts = {}) {
+var simpleCommands = (src, opts = {}) => shellCommands(src, opts).map((c) => c.words);
+function shellCommands(src, opts = {}) {
   const ps = opts.powershell === true;
   const cmds = [];
   const stack = [];
   let words = [], word = "", inWord = false, quote = null;
+  let last = null, op = "", pipe = false;
+  let parens = 0;
   const endWord = () => {
     if (inWord) words.push(word);
     word = "";
@@ -3910,21 +3914,38 @@ function simpleCommands(src, opts = {}) {
   };
   const endCmd = () => {
     endWord();
-    if (words.length) cmds.push(words);
+    if (words.length) {
+      last = { words, piped: pipe ? last : null, op, sub: parens > 0 || stack.length > 0 };
+      cmds.push(last);
+      op = "";
+      pipe = false;
+    }
     words = [];
   };
+  const separate = (sep) => {
+    endCmd();
+    if (sep === "(") parens++;
+    else if (sep === ")" && parens > 0) parens--;
+    if (sep === "|") pipe = true;
+    else if (pipe && (sep === ";" || sep === "&" || sep === "(")) return;
+    else if (sep !== "(" && sep !== ")") pipe = false;
+    op = sep;
+  };
   const open = (closer, start) => {
-    stack.push({ words, word, inWord, quote, closer, start });
+    stack.push({ words, word, inWord, quote, closer, start, last, op, pipe });
     words = [];
     word = "";
     inWord = false;
     quote = null;
+    last = null;
+    op = "";
+    pipe = false;
   };
   const close = (end) => {
     endCmd();
     const f = stack.pop();
     if (!f) return;
-    ({ words, word, quote } = f);
+    ({ words, word, quote, last, op, pipe } = f);
     word += src.slice(f.start, end + 1);
     inWord = true;
   };
@@ -3980,8 +4001,28 @@ function simpleCommands(src, opts = {}) {
       while (i + 1 < src.length && src.charAt(i + 1) !== "\n") i++;
       continue;
     }
-    if (";&|\n()".includes(c)) {
-      endCmd();
+    const next = src.charAt(i + 1);
+    if (!ps && next === "(" && (c === "<" || c === ">")) {
+      open(")", i);
+      i++;
+      continue;
+    }
+    if (!ps && c === "(" && /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=$/.test(word)) {
+      open(")", i);
+      continue;
+    }
+    if (c === "&" && (next === ">" || /[<>]$/.test(word))) {
+      word += c;
+      inWord = true;
+      continue;
+    }
+    if ((c === "&" || c === "|") && next === c) {
+      separate(c === "&" ? "&&" : "||");
+      i++;
+      continue;
+    }
+    if (c === "\n" || c === ";" || c === "&" || c === "|" || c === "(" || c === ")") {
+      separate(c === "\n" ? ";" : c);
       continue;
     }
     if (/\s/.test(c)) {
@@ -4024,7 +4065,8 @@ function sessionClaim({ payload, cwd, open, all, bad }) {
   } catch {
     return { kind: "unscoped", plans: [...open] };
   }
-  const wrote = (rel) => scan.writes.some((w) => sameFile2(w, rel, cwd));
+  const shellCwd = typeof payload.cwd === "string" && payload.cwd ? payload.cwd : cwd;
+  const wrote = (rel) => scan.writes.some((w) => sameFile2(w, rel, cwd) || !w.base && sameFile2({ ...w, base: shellCwd }, rel, cwd));
   const relOf2 = (file2) => path19.relative(cwd, path19.resolve(file2));
   const listers = /* @__PURE__ */ new Map();
   for (const p of open) for (const f of new Set(p.plan.files || [])) listers.set(f, (listers.get(f) || 0) + 1);
@@ -4182,6 +4224,21 @@ function isStale2(file, now = Date.now()) {
 }
 function findPlans(cwd) {
   return nodeArtefacts(cwd, { planDir: path20.join(cwd, PLAN_DIR) }).plans();
+}
+function projectRoots(cwd) {
+  const home = path20.resolve(os4.homedir());
+  const up = (from) => {
+    const start = path20.resolve(from);
+    for (let dir = start; dir === start || dir !== home; dir = path20.dirname(dir)) {
+      if (listPlans(path20.join(dir, PLAN_DIR)).length) return dir;
+      if (fs20.existsSync(path20.join(dir, ".git")) || path20.dirname(dir) === dir) return null;
+    }
+    return null;
+  };
+  const session = process.env.CLAUDE_PROJECT_DIR;
+  const here = up(cwd), own = session ? up(session) : null;
+  if (here === null) return [own ?? cwd];
+  return own !== null && own !== here ? [here, own] : [here];
 }
 function isOpen(p, cwd) {
   return !isStale2(p.file) && planStatus(cwd).open(p.plan);
@@ -4627,7 +4684,7 @@ async function main(argv) {
   if (statusMode) {
     setPhase("computing plan status");
     const found = planArgs.length ? planArgs.map((f) => readPlan(path20.resolve(f))) : null;
-    const { plans, bad } = found ? { plans: found.filter(isPlanFile), bad: found.filter((p) => !isPlanFile(p)) } : findPlans(process.cwd());
+    const { plans, bad } = found ? { plans: found.filter(isPlanFile), bad: found.filter((p) => !isPlanFile(p)) } : findPlans(projectRoots(process.cwd())[0]);
     const show = (f) => {
       const r = path20.relative(process.cwd(), f);
       return r.startsWith("..") ? f : r;
@@ -4689,24 +4746,32 @@ async function main(argv) {
       all.push({ p, cwd });
     }
   } else {
-    const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+    const shellCwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+    const show = (f) => path20.relative(shellCwd, f);
     setPhase("finding open plans in design/plan/");
-    const { plans, bad } = findPlans(cwd);
+    const look = (cwd2) => {
+      const { plans: plans2, bad: bad2 } = findPlans(cwd2);
+      const open2 = plans2.filter((p) => isOpen(p, cwd2));
+      return { cwd: cwd2, plans: plans2, bad: bad2, open: open2, claim: sessionClaim({ payload: input, cwd: cwd2, open: open2, all: plans2, bad: bad2 }) };
+    };
+    const [first, ...others] = projectRoots(shellCwd);
+    let at = look(first);
+    const claims = (x) => x.claim.kind === "claimed" && x.claim.plans.length + x.claim.unreadable.length > 0;
+    if (at.claim.kind !== "unscoped" && !claims(at)) at = others.map(look).find(claims) ?? at;
+    const { cwd, plans, bad, open, claim: claim2 } = at;
     hookCwd = cwd;
     hookPlans = plans;
-    const open = plans.filter((p) => isOpen(p, cwd));
-    const claim2 = sessionClaim({ payload: input, cwd, open, all: plans, bad });
     const unreadable = claim2.kind === "claimed" ? claim2.unreadable : [];
     const fixIt = `fix it (${scriptCmd("plan-skeleton")} rewrites the skeleton fields and keeps what you filled)`;
-    for (const b of bad) if (!unreadable.includes(b)) say(`verify-build: warning: ${path20.relative(cwd, b.file)} ${b.error} \u2014 it was NOT checked; ${fixIt}`);
+    for (const b of bad) if (!unreadable.includes(b)) say(`verify-build: warning: ${show(b.file)} ${b.error} \u2014 it was NOT checked; ${fixIt}`);
     for (const b of unreadable) {
-      const rel = path20.relative(cwd, b.file);
+      const rel = show(b.file);
       blockedOut.push(`# ${path20.basename(b.file)}`, `  - ${rel} ${b.error} \u2014 you wrote this plan and it cannot be read, so it was NOT checked; ${fixIt}, then run ${scriptCmd("verify-build")} ${rel}. A plan you will not finish: set "status" to "abandoned" (or "awaiting-user", for a build paused on a question for the user, ${thenAsk}) in the file, which must be valid JSON, or move it out of design/plan/`);
     }
     if (claim2.kind === "none") {
       console.error(`verify-build: this session claimed no plan under design/plan/ (no Write/Edit or plan-skeleton --out of one, no Write/Edit of a file only one plan lists) \u2014 nothing checked (${open.length} open plan(s) belong to other sessions; check one by hand with ${scriptCmd("verify-build")} <plan.json>)`);
       if (claim2.sendBack) {
-        const names = open.map((p) => path20.relative(cwd, p.file).replace(/\\/g, "/"));
+        const names = open.map((p) => show(p.file).replace(/\\/g, "/"));
         console.log(JSON.stringify({ decision: "block", reason: `verify-build: you (${String(input.agent_type)}) ${NO_CLAIM_MARK}. Open plan(s): ${names.slice(0, 6).join(", ")}${names.length > 6 ? `, +${names.length - 6} more` : ""}. A builder's plan is the one it writes with Write/Edit or creates with plan-skeleton --out (or the one plan listing a file it writes with Write/Edit); shell edits (sed, cp, a redirect) are not read. Before you stop: if you built one of these plans, run ${scriptCmd("verify-build")} <that plan.json>, fix what it blocks on, and name the plan and its result in your report; if you built none of them, say so in your report. This is asked once: your next stop is not checked again.` }));
       }
       return 0;

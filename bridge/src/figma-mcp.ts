@@ -517,7 +517,7 @@ registerTool(
       "(too big to inline: records or summary entries left out), every page in `watching.pages` — or read it all with `dtwin changes`. " +
       "Under a very small output limit the reply is only {cursor, dropped:true}. " +
       "Limits: only pages that have been the current page since the plugin started are watched (`watching.pages`); nothing before it started; " +
-      "a delete names only the removed top node, not its children. Costs nothing (no node read).",
+      "styles are this file's own, never a library's; a delete names only the removed top node, not its children. Costs nothing (no node read).",
     inputSchema: {
       ...clientShape,
       since: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe("Only the records after this cursor (an earlier call's `cursor`)."),

@@ -9,6 +9,7 @@
 //   - only a page that has been the current page since the plugin started is watched (figma.on("documentchange") throws
 //     in incremental mode unless every page is loaded first, which is too heavy to do on start);
 //   - nothing from before the plugin started;
+//   - a library's styles are left out (Figma sends a "create" for each as it loads), so only this file's own are here;
 //   - a deleted node's own record names nothing (its name no longer reads), and the children deleted with it get no
 //     record of their own; a child added to a frame gets a record, its parent does not;
 //   - a style event's id (`S:<hash>,<n>:<n>`) changes its suffix on every event: a style record's `id` is the part

@@ -73,11 +73,14 @@ function readHookInput(opts) {
 }
 
 // design-to-code/shell-words.ts
-function simpleCommands(src, opts = {}) {
+var simpleCommands = (src, opts = {}) => shellCommands(src, opts).map((c) => c.words);
+function shellCommands(src, opts = {}) {
   const ps = opts.powershell === true;
   const cmds = [];
   const stack = [];
   let words = [], word = "", inWord = false, quote = null;
+  let last = null, op = "", pipe = false;
+  let parens = 0;
   const endWord = () => {
     if (inWord) words.push(word);
     word = "";
@@ -85,21 +88,38 @@ function simpleCommands(src, opts = {}) {
   };
   const endCmd = () => {
     endWord();
-    if (words.length) cmds.push(words);
+    if (words.length) {
+      last = { words, piped: pipe ? last : null, op, sub: parens > 0 || stack.length > 0 };
+      cmds.push(last);
+      op = "";
+      pipe = false;
+    }
     words = [];
   };
+  const separate = (sep) => {
+    endCmd();
+    if (sep === "(") parens++;
+    else if (sep === ")" && parens > 0) parens--;
+    if (sep === "|") pipe = true;
+    else if (pipe && (sep === ";" || sep === "&" || sep === "(")) return;
+    else if (sep !== "(" && sep !== ")") pipe = false;
+    op = sep;
+  };
   const open = (closer, start) => {
-    stack.push({ words, word, inWord, quote, closer, start });
+    stack.push({ words, word, inWord, quote, closer, start, last, op, pipe });
     words = [];
     word = "";
     inWord = false;
     quote = null;
+    last = null;
+    op = "";
+    pipe = false;
   };
   const close = (end) => {
     endCmd();
     const f = stack.pop();
     if (!f) return;
-    ({ words, word, quote } = f);
+    ({ words, word, quote, last, op, pipe } = f);
     word += src.slice(f.start, end + 1);
     inWord = true;
   };
@@ -155,8 +175,28 @@ function simpleCommands(src, opts = {}) {
       while (i + 1 < src.length && src.charAt(i + 1) !== "\n") i++;
       continue;
     }
-    if (";&|\n()".includes(c)) {
-      endCmd();
+    const next = src.charAt(i + 1);
+    if (!ps && next === "(" && (c === "<" || c === ">")) {
+      open(")", i);
+      i++;
+      continue;
+    }
+    if (!ps && c === "(" && /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=$/.test(word)) {
+      open(")", i);
+      continue;
+    }
+    if (c === "&" && (next === ">" || /[<>]$/.test(word))) {
+      word += c;
+      inWord = true;
+      continue;
+    }
+    if ((c === "&" || c === "|") && next === c) {
+      separate(c === "&" ? "&&" : "||");
+      i++;
+      continue;
+    }
+    if (c === "\n" || c === ";" || c === "&" || c === "|" || c === "(" || c === ")") {
+      separate(c === "\n" ? ";" : c);
       continue;
     }
     if (/\s/.test(c)) {
@@ -480,6 +520,8 @@ var WRAPPER_VALUED = {
   stdbuf: /* @__PURE__ */ new Set(),
   setsid: /* @__PURE__ */ new Set()
 };
+var KEYWORDS = /* @__PURE__ */ new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{", "coproc"]);
+var PS_KEYWORDS = /* @__PURE__ */ new Set(["else", "do", "try", "catch", "finally", "begin", "process", "end", "trap"]);
 var SHELLS = /* @__PURE__ */ new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 var NPM_DEPS = /* @__PURE__ */ new Set([
   "install",
@@ -573,17 +615,37 @@ var PID_LOOKUPS = /* @__PURE__ */ new Set(["pgrep", "pidof", "lsof", "ps", "fuse
 var PS_LOOKUPS = /* @__PURE__ */ new Set(["get-process", "gps", "get-nettcpconnection", "get-netudpconnection", "get-ciminstance", "get-wmiobject", "netstat", "tasklist"]);
 var POWERSHELLS = /* @__PURE__ */ new Set(["pwsh", "powershell"]);
 var PLAYWRIGHT_CLI = /(^|[\\/])(@playwright[\\/][^\\/]+|playwright[^\\/]*)[\\/]cli\.js$/i;
+var isPid = (w) => /^(\d+|\$(\w+|\{\w+\}|[!$]))(,(\d+|\$(\w+|\{\w+\}|[!$])))*$/.test(w);
+function psByPid(args) {
+  let byPid = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? "";
+    const value = /^(-p|--pid|--ppid)$/.test(a) ? args[++i] ?? "" : /^(-p|--pid=|--ppid=)/.test(a) ? a.replace(/^(-p|--pid=|--ppid=)/, "") : null;
+    if (value !== null) {
+      if (!isPid(value)) return false;
+      byPid = true;
+      continue;
+    }
+    if (a === "-o") {
+      i++;
+      continue;
+    }
+    if (/^(-o.+|-h|--no-headers|\d*>.*)$/.test(a)) continue;
+    return false;
+  }
+  return byPid;
+}
 function parentOnly(args) {
   let parent = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? "";
     const next = args[i + 1] ?? "";
-    if ((a === "-P" || a === "--parent") && /^\d+(,\d+)*$/.test(next)) {
+    if ((a === "-P" || a === "--parent") && isPid(next)) {
       parent = true;
       i++;
       continue;
     }
-    if (/^(-P|--parent=)\d+(,\d+)*$/.test(a)) {
+    if (/^(-P|--parent=)/.test(a) && isPid(a.replace(/^(-P|--parent=)/, ""))) {
       parent = true;
       continue;
     }
@@ -597,13 +659,15 @@ function parentOnly(args) {
   return parent;
 }
 function lookupByPattern(text, ps = false) {
-  return simpleCommands(text, { powershell: ps }).some((w) => {
-    const p = prog(w[0] ?? "");
-    if ((p === "get-process" || p === "gps") && /^-(id|pid)$/i.test(w[1] ?? "") && w.length === 3) return false;
-    return PID_LOOKUPS.has(p) || PS_LOOKUPS.has(p) ? !(p === "pgrep" && parentOnly(w.slice(1))) : false;
-  });
+  return simpleCommands(text, { powershell: ps }).some(isLookup);
 }
-function psStopIsPatternKill(args, line) {
+function isLookup(w) {
+  const p = prog(w[0] ?? "");
+  if ((p === "get-process" || p === "gps") && (w[1] ?? "").startsWith("-") && w.some((a) => /^-(id|pid)$/i.test(a)) && !w.some((a) => /^-(n|na|nam|name|pr\w*)$/i.test(a))) return false;
+  if (!PID_LOOKUPS.has(p) && !PS_LOOKUPS.has(p)) return false;
+  return !(p === "pgrep" && parentOnly(w.slice(1)) || p === "ps" && psByPid(w.slice(1)));
+}
+function psStopIsPatternKill(args, line, vars) {
   if (args.some((a) => /^-(na|nam|name|pr|pro|proc|proce|proces|process|processn|processna|processnam|processname)(:.*)?$/i.test(a))) return true;
   const ids = [];
   for (let i = 0; i < args.length; i++) {
@@ -618,6 +682,7 @@ function psStopIsPatternKill(args, line) {
     }
     if (!a.startsWith("-")) ids.push(a);
   }
+  if (ids.some((w) => vars.holdsLookup(w))) return true;
   const fed = ids.length === 0 || ids.some((w) => (w.includes("$(") || w.includes("`")) && lookupByPattern(w, true));
   return fed && lookupByPattern(line, true);
 }
@@ -662,23 +727,175 @@ var playwrightInstall = (words, i) => {
   const sub = words[firstArg(words, i)] ?? "";
   return sub === "install" || sub === "install-deps";
 };
-function commandVerdict(cmd, line, depth, ps) {
+function unwrap(cmd, ps) {
   let words = ps ? unbrace(cmd) : cmd;
-  let viaXargs = false;
-  for (let guard = 0; guard < 8; guard++) {
+  const keywords = [];
+  let xargs = false;
+  for (; ; ) {
     let i = 0;
     while (i < words.length && isAssign(words[i] ?? "")) i++;
     words = words.slice(i);
-    const p2 = prog(words[0] ?? "");
-    const valued = WRAPPER_VALUED[p2];
+    const first = words[0] ?? "";
+    let k = 0;
+    while (k < words.length && (ps ? PS_KEYWORDS : KEYWORDS).has(ps ? (words[k] ?? "").toLowerCase() : words[k] ?? "")) k++;
+    if (k) {
+      keywords.push(...new Set(words.slice(0, k)));
+      words = words.slice(k);
+      continue;
+    }
+    if (!ps && first === "function") {
+      words = words.slice(2);
+      continue;
+    }
+    const p = prog(first);
+    const valued = WRAPPER_VALUED[p];
     if (!valued) break;
-    if (p2 === "xargs") viaXargs = true;
+    if (p === "xargs") xargs = true;
     let j = firstArg(words, 1, valued);
-    if (p2 === "env") while (j < words.length && isAssign(words[j] ?? "")) j++;
-    if (p2 === "timeout") j++;
+    if (p === "command" && words.slice(1, j).some((w) => /^-[pvV]*[vV][pvV]*$/.test(w))) return { words: null, keywords, xargs };
+    if (p === "env") while (j < words.length && isAssign(words[j] ?? "")) j++;
+    if (p === "timeout") j++;
     words = words.slice(j);
   }
-  if (ps) words = unbrace(words);
+  return { words: ps ? unbrace(words) : words, keywords, xargs };
+}
+var MAX_KNOWN = 4096;
+var Vars = class {
+  fed = /* @__PURE__ */ new Set();
+  // filled from a PID lookup
+  text = /* @__PURE__ */ new Map();
+  // holding known text
+  depth = 0;
+  // open if / loop / case blocks: an assignment inside one may not have run
+  saved = null;
+  // the variables as they were before a subshell
+  ps;
+  loops = /* @__PURE__ */ new Map();
+  // a command → the innermost loop around it
+  constructor(cmds, ps, outer) {
+    this.ps = ps;
+    if (outer) {
+      outer.fed.forEach((v) => this.fed.add(v));
+      outer.text.forEach((t, v) => this.text.set(v, t));
+    }
+    if (ps) return;
+    let loop = null;
+    for (const c of cmds) {
+      if (loop && c.words[0] === "done") {
+        loop.end = c;
+        loop = loop.outer;
+      }
+      const { words, keywords } = unwrap(c.words, false);
+      if (keywords.some((k) => k === "while" || k === "until") || /^(for|select)$/.test(words?.[0] ?? "")) loop = { start: c, end: null, outer: loop };
+      if (loop) this.loops.set(c, loop);
+    }
+  }
+  names(w) {
+    return [...w.matchAll(/\$\{?([A-Za-z_]\w*)/g)].map((m) => this.key(m[1] ?? ""));
+  }
+  key(v) {
+    return this.ps ? v.toLowerCase() : v;
+  }
+  /** Does this word hold PIDs a lookup found: a variable filled from one, or a substitution that is one? */
+  holdsLookup(w) {
+    return this.names(w).some((v) => this.fed.has(v)) || /\$\(|`|[<>]\(/.test(w) && shellCommands(w, { powershell: this.ps }).some((c) => this.looksUp(c.words, false));
+  }
+  // `inner`: also read the substitutions in its words (off for the commands of a substitution, which are lifted out beside it)
+  looksUp(cmd, inner = true) {
+    const { words } = unwrap(cmd, this.ps);
+    return words !== null && (isLookup(words) || inner && words.some((w) => this.holdsLookup(w)));
+  }
+  /** Is the command's input what a lookup printed, through any filters between them (`pgrep x | sort | …`)? */
+  pipedFrom(c) {
+    for (let up = c.piped; up; up = up.piped) if (this.looksUp(up.words)) return true;
+    return false;
+  }
+  inputIsLookup(c) {
+    const redirect = (x) => x.words.some((w) => w.startsWith("<"));
+    const read = (x) => x.words.some((w, i) => (w.startsWith("<") || (x.words[i - 1] ?? "").startsWith("<")) && this.holdsLookup(w));
+    if (redirect(c)) return read(c);
+    if (c.piped) return this.pipedFrom(c);
+    for (let l = this.loops.get(c) ?? null; l; l = l.outer) {
+      if (l.end && redirect(l.end)) return read(l.end);
+      if (l.start.piped) return this.pipedFrom(l.start);
+    }
+    return false;
+  }
+  set(name, fed, text, sure) {
+    const v = this.key(name);
+    if (fed) this.fed.add(v);
+    else if (sure) this.fed.delete(v);
+    if (text === null || !sure && this.text.has(v) && this.text.get(v) !== text) this.text.delete(v);
+    else this.text.set(v, text);
+  }
+  /** Called before each command is judged: what a bash subshell or substitution assigned is gone once it is over. */
+  enter(c) {
+    if (this.ps || c.sub === (this.saved !== null)) return;
+    if (c.sub) {
+      this.saved = { fed: [...this.fed], text: [...this.text] };
+      return;
+    }
+    this.fed.clear();
+    this.text.clear();
+    this.saved?.fed.forEach((v) => this.fed.add(v));
+    this.saved?.text.forEach(([v, t]) => this.text.set(v, t));
+    this.saved = null;
+  }
+  /** Take in what `c` does to the variables (called for each command in order, after its own verdict). */
+  take(c, next) {
+    if (this.ps) {
+      const w = unbrace(c.words), v = /^\$(\w+)$/.exec(w[0] ?? "")?.[1];
+      if (v === void 0 || !(w[1] === "=" || w[1]?.toLowerCase() === "in")) return;
+      const value = w.slice(2);
+      this.set(v, value.length ? this.looksUp(value) : next?.op === "(" && this.looksUp(next.words), null, w[1] === "=" && c.op !== "(");
+      return;
+    }
+    const { words, keywords } = unwrap(c.words, false);
+    const head = words?.[0] ?? "";
+    if (/^(fi|done|esac)$/.test(head)) this.depth = Math.max(0, this.depth - 1);
+    const sure = this.depth === 0 && c.op !== "&&" && c.op !== "||" && !keywords.length;
+    if (keywords.some((k) => k === "if" || k === "while" || k === "until") || /^(for|select|case)$/.test(head)) this.depth++;
+    if (words === null) return;
+    const assigns = !words.length ? c.words : /^(export|local|declare|typeset|readonly)$/.test(head) || /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(head) ? words : [];
+    for (const w of assigns) {
+      const m = /^([A-Za-z_]\w*)(\[[^\]]*\])?(\+)?=([\s\S]*)$/.exec(w);
+      if (!m) continue;
+      const value = m[4] ?? "", whole = m[2] === void 0 && m[3] === void 0;
+      this.set(m[1] ?? "", this.holdsLookup(value), whole ? this.known(value) : null, whole && sure);
+    }
+    if (head === "for" || head === "select") {
+      if (words[1] !== void 0) this.set(words[1], words.slice(3).some((w) => this.holdsLookup(w)), null, sure);
+    } else if (head === "read" || head === "mapfile" || head === "readarray") {
+      const fed = this.inputIsLookup(c);
+      const until = words.findIndex((w) => /^\d*[<>]/.test(w));
+      const into = words.slice(1, until < 0 ? void 0 : until).filter((w) => /^[A-Za-z_]\w*$/.test(w));
+      for (const v of into.length ? into : [head === "read" ? "REPLY" : "MAPFILE"]) this.set(v, fed, null, sure);
+    }
+  }
+  // the text a value is, when that can be told: no expansion left in it, or the program `$(command -v x)` finds
+  known(value) {
+    const t = this.fill(value);
+    return t.length > MAX_KNOWN || /[$`(]/.test(t) ? null : t;
+  }
+  fill(w) {
+    const found = /^(?:\$\(|`)\s*(?:command\s+-[vV]|which)\s+([\w./-]+)(?:\s+\d*>\s*\S+)*\s*[)`]$/.exec(w);
+    if (found) return found[1] ?? w;
+    return w.replace(/\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/g, (all, a, b) => this.text.get(a ?? b ?? "") ?? all);
+  }
+  /** The words with the known variables filled in; one in the program's place may hold its arguments too (`K="pkill -f"; $K x`). */
+  expand(words) {
+    if (this.ps) return words;
+    const [first, ...rest] = words.map((w) => this.fill(w));
+    if (first === void 0) return words;
+    return first === words[0] ? [first, ...rest] : [...first.split(/\s+/).filter(Boolean), ...rest];
+  }
+};
+function commandVerdict(cmd, line, depth, ps, vars = new Vars([], ps)) {
+  const direct = unwrap(cmd, ps);
+  if (direct.words === null) return null;
+  const { words: run, xargs } = unwrap(vars.expand(direct.words), ps);
+  if (run === null) return null;
+  const words = run, viaXargs = direct.xargs || xargs;
   const p = prog(words[0] ?? "");
   const args = words.slice(1);
   if (!p) return null;
@@ -686,9 +903,9 @@ function commandVerdict(cmd, line, depth, ps) {
   if (SHELLS.has(p)) {
     const c = args.findIndex((a) => /^-[a-z]*c[a-z]*$/i.test(a) || a === "--command");
     const body = c >= 0 ? args[c + 1] === "--" ? args[c + 2] : args[c + 1] : void 0;
-    return body !== void 0 && depth < 4 ? bashVerdict(body, depth + 1) : null;
+    return body !== void 0 && depth < 4 ? bashVerdict(body, depth + 1, false, vars) : null;
   }
-  if (p === "eval") return depth < 4 ? bashVerdict(args.join(" "), depth + 1) : null;
+  if (p === "eval") return depth < 4 ? bashVerdict(args.join(" "), depth + 1, false, vars) : null;
   if (p === "iex" || p === "invoke-expression") return depth < 4 ? bashVerdict(args.join(" "), depth + 1, true) : null;
   if (POWERSHELLS.has(p)) {
     const body = psCommandBody(args);
@@ -698,15 +915,16 @@ function commandVerdict(cmd, line, depth, ps) {
     const c = args.findIndex((a) => /^\/[ck]$/i.test(a));
     return c >= 0 && depth < 4 ? bashVerdict(args.slice(c + 1).join(" "), depth + 1, true) : null;
   }
-  if (p === "killall" || p === "pkill" && !parentOnly(args)) return REASON.kill;
+  if (p === "killall" || p === "pkill" && (!parentOnly(args) || args.some((a) => vars.holdsLookup(a)))) return REASON.kill;
   if (p === "fuser" && args.some((a) => /^-[a-z]*k/i.test(a))) return REASON.kill;
   if (p === "taskkill" && args.some((a) => /^(\/\/?|-)(im|fi)$/i.test(a))) return REASON.kill;
-  if (p === "stop-process" || p === "spps") return psStopIsPatternKill(args, line) ? REASON.kill : null;
+  if (p === "stop-process" || p === "spps") return psStopIsPatternKill(args, line, vars) ? REASON.kill : null;
   if (p === "kill") {
-    if (ps && psStopIsPatternKill(args, line)) return REASON.kill;
+    if (ps && psStopIsPatternKill(args, line, vars)) return REASON.kill;
+    if (!ps && (/^-(0|l|L)$/.test(args[0] ?? "") || /^-[sn]$/.test(args[0] ?? "") && args[1] === "0")) return null;
     if (killsEverything(args)) return REASON.kill;
     if (viaXargs && lookupByPattern(line)) return REASON.kill;
-    if (args.some((a) => (a.includes("$(") || a.includes("`")) && lookupByPattern(a))) return REASON.kill;
+    if (args.some((a) => vars.holdsLookup(a))) return REASON.kill;
     return null;
   }
   if (p === "npm") {
@@ -826,10 +1044,14 @@ function npxVerdict(words, from, line, depth, ps) {
   }
   return null;
 }
-function bashVerdict(command, depth = 0, ps = false) {
-  for (const cmd of simpleCommands(command, { powershell: ps })) {
-    const v = commandVerdict(cmd, command, depth, ps);
+function bashVerdict(command, depth = 0, ps = false, outer) {
+  const cmds = shellCommands(command, { powershell: ps });
+  const vars = new Vars(cmds, ps, outer);
+  for (const [i, c] of cmds.entries()) {
+    vars.enter(c);
+    const v = commandVerdict(c.words, command, depth, ps, vars);
     if (v) return v;
+    vars.take(c, cmds[i + 1]);
   }
   return null;
 }
