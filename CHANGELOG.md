@@ -35,6 +35,10 @@ list of merged PRs.
     refused. What patterns, masks, clips and markers repeat is limited too.
   - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
       and entities XML does not define. The message says what to change.
+- The Homebrew install gets fixed versions of 7 indirect dependencies (`@hono/node-server`, `body-parser`, `cross-spawn`,
+  `fast-uri`, `hono`, `ip-address`, `qs`), which clears the 20 advisories `bun audit` listed. None is known to be
+  reachable through `dtwin`. With npm, upgrading gets fixed versions too. With bun, an upgrade can keep the old ones: run
+  `bun remove -g @design-twin/dtwin`, then `bun add -g @design-twin/dtwin`.
 
 ### Changed
 
@@ -84,6 +88,11 @@ list of merged PRs.
 - A pull no longer loses what earlier pulls into the same directory wrote:
   - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
     disk but `pages/index.json` no longer listed them.
+  - A `--page` pull keeps the canvas backgrounds (`pageSettings`) and Dev Mode measurements (`measurements`) of the pages
+    it did not read, in `pages/index.json`. Each entry says when it was read (`exportedAt`) and from which file, and each
+    page's own `index.json` has its page's. A page that is pulled again has only what that pull read: to keep its
+    measurements, pull it with `--measurements` again. Update the Figma plugin and
+    the CLI together. (#325)
   - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
     get their own, on later pulls too. Before, the second page's index replaced the first's.
   - Two pulls at once take turns writing, so neither loses index rows or variables.

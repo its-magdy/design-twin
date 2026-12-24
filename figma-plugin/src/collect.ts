@@ -543,7 +543,8 @@ function countNodes(tree: IrNode): number {
 // note: getMeasurements(), not getMeasurementsAsync(). Read from the page(s) BEING EXPORTED: reading
 // figma.currentPage would silently attach the open page's redlines to a --page export of a non-current
 // page. Each entry is tagged with its page.
-function collectMeasurements(r: Run, pages?: ReadonlyArray<PageNode>): IrMeasurement[] | undefined {
+// `read`: gets the id of each page whose redlines were read, none found included.
+function collectMeasurements(r: Run, pages?: ReadonlyArray<PageNode>, read?: Set<string>): IrMeasurement[] | undefined {
   if (!r.reads.measurements) return undefined;
   const targets = pages && pages.length ? pages : [figma.currentPage];
   const out: IrMeasurement[] = [];
@@ -551,7 +552,8 @@ function collectMeasurements(r: Run, pages?: ReadonlyArray<PageNode>): IrMeasure
     if (typeof page.getMeasurements !== "function") continue;
     try {
       const ms = page.getMeasurements();
-      if (!Array.isArray(ms) || !ms.length) continue;
+      if (!Array.isArray(ms)) continue;
+      if (read) read.add(page.id);
       const side = (e: Measurement["start"] | undefined) => (e ? { nodeId: e.node && e.node.id, side: e.side } : undefined);
       for (const m of ms) {
         // Always tagged, even for a single-page run. Emitting `page` only when targets.length > 1 gave
@@ -971,6 +973,7 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
   const index: LayersDocIndexRow[] = [];
   const flows: PrototypeFlow[] = []; // prototype entry points = the app's navigation-graph roots
   const pageSettings: PageSettings[] = []; // per-page canvas backgrounds (only where the designer set one)
+  const readPages: PageNode[] = []; // those Figma let us read: a page with no layers, on the default canvas, shows up nowhere else
   // 1-based, and counted over the pages actually WALKED (not figma.root.children) so "page 3 of 4"
   // means what it says on a --page pull of four named pages.
   let pageIndex = 0;
@@ -982,6 +985,7 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
     // A page that failed to load must be skipped with a word, not abort the whole export.
     const children = pageChildren(page, r.warn, "its frames are missing from this export");
     if (!children) continue;
+    readPages.push(page);
     // Only once the page is known readable — the same dynamic-page rule applies to its other props.
     const bg = await pageBackground(page);
     if (bg) pageSettings.push({ page: page.name, pageId: page.id, ...bg });
@@ -1027,7 +1031,8 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
   // Measurements are a PER-PAGE read. Scoping them to figma.currentPage while exporting a DIFFERENT
   // page attached another page's redlines to this doc — silently, and mislabelled. Read them from
   // the page(s) actually walked.
-  const measurements = collectMeasurements(r, pages);
+  const measured = new Set<string>();
+  const measurements = readPages.length ? collectMeasurements(r, readPages, measured) : undefined;
   const layersDoc: LayersDoc = {
     exportedAt: exportedAt(),
     // Three cases, not two. Folding an explicit --page into "current-page" left the consumer unable
@@ -1038,6 +1043,7 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
     // `pages.map(...)[0]` rather than `pages[0]?.name`: the plugin bundle is ES2019, which has no `?.`.
     ...ifDefined("page", allPages || pages.length !== 1 ? undefined : pages.map((p) => p.name)[0]),
     ...ifDefined("pages", allPages || pages.length > 1 ? pages.map((p) => p.name) : undefined),
+    pagesRead: readPages.map((p) => ({ page: p.name, pageId: p.id, ...(measured.has(p.id) ? { measurements: true as const } : {}) })),
     ...ifDefined("flows", flows.length ? flows : undefined),
     ...ifDefined("pageSettings", pageSettings.length ? pageSettings : undefined),
     ...ifDefined("measurements", measurements || undefined),
