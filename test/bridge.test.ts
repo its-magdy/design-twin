@@ -348,7 +348,7 @@ console.log("\nseed-components — a components.json it cannot read is never rep
   const root = path.join(tmp, "unreadable-dir");
   fs.mkdirSync(path.join(root, "design", "components.json"), { recursive: true });
   const dir = bunSync([seed, ".", "design"], { cwd: root, timeoutMs: 10000 });
-  ok("[seed-map] a directory in its place is refused by name", dir.status === 2 && /components\.json is a directory, not a file/.test(dir.stderr));
+  ok("[seed-map] a directory in its place is refused by name", dir.status === 2 && /components\.json could not be read \(EISDIR/.test(dir.stderr));
 
   const latin = path.join(tmp, "latin-1"), latinMap = path.join(latin, "design", "components.json");
   const latinBytes = Buffer.from('{ "Card": { "import": "@acme/caf\u00e9" } }', "latin1");
@@ -359,7 +359,7 @@ console.log("\nseed-components — a components.json it cannot read is never rep
   ok("[seed-map] a map that is not UTF-8 is refused, its bytes untouched", enc.status === 2 && enc.stderr.includes("is not UTF-8 text") && fs.readFileSync(latinMap).equals(latinBytes));
 
   // A map saved while the scan runs. A FIFO among the sources holds the scan: it has a reader only once the map was read.
-  const holdScan = async (name: string, before: string | null, during: string) => {
+  const holdScan = async (name: string, before: string | null, during: string, mode = 0o644) => {
     const at = path.join(tmp, name), map = path.join(at, "design", "components.json"), fifo = path.join(at, "src", "held.figma.tsx");
     fs.mkdirSync(path.dirname(map), { recursive: true });
     fs.mkdirSync(path.dirname(fifo), { recursive: true });
@@ -372,10 +372,12 @@ console.log("\nseed-components — a components.json it cannot read is never rep
     }
     if (fd !== undefined) {
       fs.writeFileSync(map, during);
+      fs.chmodSync(map, mode);
       fs.writeSync(fd, tpl("Button", "1-2", "Button.tsx"));
       fs.closeSync(fd);
     }
     const r = await run;
+    fs.chmodSync(map, 0o644);
     return { status: r.status, stderr: r.stderr, text: fs.readFileSync(map, "utf8") };
   };
   if (process.platform === "win32") console.log("  (skipped: a map saved during the scan — no FIFO on Windows)");
@@ -383,6 +385,10 @@ console.log("\nseed-components — a components.json it cannot read is never rep
     for (const [what, name, before] of [["changed", "saved-changed", card], ["created", "saved-created", null]] as const) {
       const r = await holdScan(name, before, `<<<<<<< HEAD\n${card}`);
       ok(`[seed-map] a map ${what} during the scan is not written over`, r?.status === 2 && r.text === `<<<<<<< HEAD\n${card}` && r.stderr.includes("changed while the code was being scanned"));
+    }
+    if (process.getuid?.() !== 0) { // root reads it whatever its mode
+      const shut = await holdScan("saved-unreadable", null, card, 0o000);
+      ok("[seed-map] a map created unreadable during the scan is not taken for a missing one", shut?.status === 2 && shut.text === card && shut.stderr.includes("permission denied"));
     }
     const same = await holdScan("saved-same", card, card);
     ok("[seed-map] …and one saved with the same content is merged into", same?.status === 0 && same.text.includes('"Button"') && same.text.includes("@acme/ui"));
