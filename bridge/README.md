@@ -1019,7 +1019,8 @@ need no Figma connection — `design_get_component` (one component's variant nod
 take them (it never walks a node — see below) but DOES take `variantVisuals`, since the component
 catalog it builds is exactly what that flag enriches.
 
-**Parameters.** Every `figma_*` tool also takes an optional `client` (a connId, fileKey or part of the file name;
+**Parameters.** An argument a tool does not take is refused by name before anything runs, never dropped: `dry_run` for
+`dryRun` cannot turn a preview into a write. Every `figma_*` tool also takes an optional `client` (a connId, fileKey or part of the file name;
 needed only when several files are connected), except `figma_list_clients`, which takes nothing. Every export tool
 and `figma_screenshot` also take the optional `writeToDisk` and `outDir` (see `writeToDisk` below). "Walk options" are the optional
 booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVisuals` and `skipAssets` (the
@@ -1651,7 +1652,8 @@ resolves against the file then waits on a card in the window instead of running.
   the count again).
 
 The card lists the batch in plain words with old → new values ("30 layers: radius 6 → 20", "Variable 'color/accent':
-#3b82f6 → #16a34a — 40 layers follow"), says why it waited, and has **Show me** per line, **Details** (the dry run's
+#3b82f6 → #16a34a — 40 layers follow"; a colour with its opacity, a value with the variable it is bound to), says how
+many layers a keyed re-send removes, says why it waited, and has **Show me** per line, **Details** (the dry run's
 sentences), **Apply**, and **Reject** with an optional reason. For a source edit or a large batch it also offers
 **Preview on canvas**: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
 **Put back** restores it (that leaves two undo entries). It restores only what still is as the preview left it: words, a

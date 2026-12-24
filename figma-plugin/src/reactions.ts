@@ -233,6 +233,8 @@ export async function resolvePrototypeOps(ops: readonly WriteOp[]): Promise<{ ta
 
     if (op.op === "setReactions") {
       if (!("setReactionsAsync" in node)) { bad(label(node) + " is a " + node.type + ", which has no prototype interactions"); continue; }
+      const fixed = replaceProblem(node);
+      if (fixed !== null) { bad(fixed); continue; }
       const list = isReactionList(op.reactions) ? op.reactions : null;
       if (!list) { bad("the reactions are not valid (checked before the batch): " + checkReactions(op.reactions).problems.join("; ")); continue; }
       const refs = checkReactions(list).summary.destinations;
@@ -300,12 +302,45 @@ function plain(v: unknown): unknown {
   return v;
 }
 
+/** `list` as setReactionsAsync takes it back: a copy, without the `deprecatedVersion` Figma may read out on a mouse
+ *  trigger and refuses to be given. */
+export function writableReactions(list: readonly Reaction[]): Reaction[] {
+  const out = plain(list) as Reaction[];
+  for (const r of out) if (r.trigger && "deprecatedVersion" in r.trigger) Reflect.deleteProperty(r.trigger, "deprecatedVersion");
+  return out;
+}
+/** Whether `list` holds an interaction Figma does not let a plugin write (seen live: an ON_DRAG trigger), so it could be
+ *  neither put back nor given to another layer. */
+export function hasUnwritable(list: readonly Reaction[]): boolean {
+  return list.some((r) => !!r.trigger && r.trigger.type === "ON_DRAG");
+}
+/** Why the interactions `node` has now may not be replaced, or null. */
+function replaceProblem(node: ReactiveNode): string | null {
+  return hasUnwritable(node.reactions)
+    ? label(node) + " has an on-drag interaction, which Figma does not let a plugin write: once replaced it could not be put back, so a write leaves this layer's interactions alone (change them in Figma's Prototype panel, or remove the drag there first)"
+    : null;
+}
+/** Give `node` (an instance the write just made) the interactions `list`, on top of nothing: a flow Figma starts on its
+ *  own for the page's first connection is taken away again, since the layer it stands in for had these links already. */
+export async function giveReactions(node: ReactiveNode, list: readonly Reaction[]): Promise<void> {
+  const page = pageHolding(node);
+  const none = !!page && page.flowStartingPoints.length === 0;
+  const holders = new Set<string>();
+  for (let n: BaseNode | null = node; n && n.type !== "PAGE" && n.type !== "DOCUMENT"; n = n.parent) holders.add(n.id);
+  await node.setReactionsAsync(writableReactions(list));
+  if (page && none && inDocument(page) && page.flowStartingPoints.some((f) => holders.has(f.nodeId))) {
+    page.flowStartingPoints = page.flowStartingPoints.filter((f) => !holders.has(f.nodeId)).map((f) => ({ nodeId: f.nodeId, name: f.name }));
+  }
+}
+
 /** Apply a resolved setReactions op, keeping the reactions it replaces. Pushes its Change once Figma took the list. */
 export async function applyReactions(t: ReactionTarget, consent: () => void, changes: Change[]): Promise<AppliedWrite> {
   const { node } = t;
   stillInDocument(node); // resolved before the batch ran: deleted since, it fails as its lookup would have
   for (const d of t.dests) stillInDocument(d, "destination");
-  const prev = plain(node.reactions) as Reaction[];
+  const fixed = replaceProblem(node); // as the resolve asked: a drag wired since
+  if (fixed !== null) throw new Error(fixed);
+  const prev = writableReactions(node.reactions);
   // Figma starts a flow on its own when a page with none gets its first connection: the flows before, to tell.
   const page = pageHolding(node);
   const flowKey = (p: { nodeId: string; name: string }): string => p.nodeId + "\u0000" + p.name;

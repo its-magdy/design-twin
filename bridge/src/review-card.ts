@@ -29,15 +29,20 @@ export interface OpRead {
   /** the main component the op changes (it is one, or its layer is inside one, or it goes with a delete), by name */
   component?: string;
   /** the value each field it sets holds now, in the spec's own vocabulary (a colour as "#rrggbb", fills as the spec's
-   *  paints, an opacity as 0–1); a setVariable's by mode name */
+   *  paints with the variable each is bound to in `tokens`, an opacity as 0–1); any other value bound to a variable as
+   *  {boundTo, value} (BoundValue); a setVariable's by mode name */
   old?: Record<string, unknown>;
   /** how many layers and instances follow a source edit (the ones this plugin session made included) */
   follows?: number;
+  /** what follows it could not all be read: `follows` is what was found, not all there may be */
+  followsUnread?: boolean;
   /** a new tree: where it lands ("right of the existing frames", "at 40, 120"), and on which page when not the current */
   lands?: string;
   /** a keyed createTree re-send or a component re-send: what it updates in place, by name; a create table: the existing
    *  variables or styles it gives another value, by name (a few, then how many more) */
   updates?: string;
+  /** a keyed createTree re-send or a component re-send: how many layers it removes (an instance is one) */
+  removes?: number;
   /** move / createFrame / createText: the parent, by name */
   parent?: string;
   /** delete: how many layers go with the one named (an instance is one layer), and how many of all it takes this plugin
@@ -74,63 +79,123 @@ const plural = (n: number, one: string, many: string = one + "s"): string => n +
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const cut = (s: string, n = 40): string => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-/** A paint list in a few words: its first solid colour, "image", "none" (later paints are said as "+N"). */
-function paintsText(v: unknown[]): string {
+/** A value a layer holds now through a variable: the variable's name, and the value it gives. */
+export interface BoundValue { boundTo: string; value: unknown }
+const isBound = (v: unknown): v is BoundValue => isObj(v) && typeof v.boundTo === "string" && "value" in v;
+
+/** A colour and its opacity ("#3b82f6 at 50%"): a hex's fourth pair and the paint's own opacity are one number here. */
+function colourText(hex: string, opacity: unknown): string {
+  const m = /^(#[0-9a-f]{6})([0-9a-f]{2})$/i.exec(hex);
+  const a = (m && m[2] ? parseInt(m[2], 16) / 255 : 1) * (typeof opacity === "number" ? opacity : 1);
+  return (m && m[1] ? m[1] : hex) + atOpacity(a);
+}
+const atOpacity = (a: number): string => (Math.round(a * 100) < 100 ? " at " + Math.round(a * 100) + "%" : "");
+
+/** One paint: its colour or its variable (with the colour, when known), "image", or its kind; then its opacity. `max`
+ *  Infinity says which image too. */
+function paintText(p: unknown, max: number): string {
+  if (!isObj(p)) return "paint";
+  const name = isObj(p.tokens) && typeof p.tokens.color === "string" ? p.tokens.color : undefined;
+  const colour = typeof p.color === "string" ? colourText(p.color, p.opacity) : undefined;
+  if (name !== undefined) return "variable '" + name + "'" + (colour !== undefined ? " (" + colour + ")" : typeof p.opacity === "number" ? atOpacity(p.opacity) : "");
+  if (colour !== undefined) return colour;
+  const file = max === Infinity && p.type === "image" ? (typeof p.file === "string" ? " " + p.file : typeof p.hash === "string" ? " " + p.hash.slice(0, 8) : "") : "";
+  return (typeof p.type === "string" ? p.type : "paint") + file + (typeof p.opacity === "number" ? atOpacity(p.opacity) : "");
+}
+/** A paint list in a few words: its first paint, "none" (later paints are said as "+N", or each one with `max` Infinity). */
+function paintsText(v: unknown[], max: number): string {
   if (!v.length) return "none";
-  const first = v[0];
-  const one = isObj(first)
-    ? typeof first.color === "string" ? first.color
-      : first.type === "image" ? "image"
-      : isObj(first.tokens) && typeof first.tokens.color === "string" ? "variable '" + first.tokens.color + "'"
-      : typeof first.type === "string" ? first.type : "paint"
-    : "paint";
-  return one + (v.length > 1 ? " +" + (v.length - 1) : "");
+  if (max === Infinity) return v.map((p) => paintText(p, max)).join(" + ");
+  return paintText(v[0], max) + (v.length > 1 ? " +" + (v.length - 1) : "");
 }
 
-/** A value in a few words, the way the card shows it. `field` says how to read a number (opacity as a percentage). */
-export function valueText(field: string, v: unknown): string {
+const TEXT_FIELDS = ["text", "characters", "runs"];
+/** The characters a text field's value holds, or null when it is another kind of field or value. */
+function charactersOf(field: string, v: unknown): string | null {
+  if (TEXT_FIELDS.indexOf(field) < 0) return null;
+  if (typeof v === "string") return v;
+  return field === "runs" && Array.isArray(v) ? v.map((r) => (isObj(r) && typeof r.text === "string" ? r.text : "")).join("") : null;
+}
+
+/** A value in a few words, the way the card shows it. `field` says how to read a number (opacity as a percentage);
+ *  `max` is where a long one is cut (Infinity: the whole value, what two values are compared by). */
+export function valueText(field: string, v: unknown, max = 40): string {
   if (v === undefined) return "—";
   if (v === null) return "none";
+  if (isBound(v)) return "variable '" + v.boundTo + "' (" + valueText(field, v.value, max) + ")";
   if (typeof v === "number") return field === "opacity" ? Math.round(v * 100) + "%" : String(Math.round(v * 100) / 100);
   if (typeof v === "boolean") return field === "hidden" ? (v ? "hidden" : "shown") : v ? "on" : "off";
-  if (typeof v === "string") return field === "text" || field === "characters" || field === "runs" ? "“" + cut(v) + "”" : cut(v);
-  // A text's styled runs: their characters, and how many runs (each run's formatting would not fit a row).
-  if (field === "runs" && Array.isArray(v)) return "“" + cut(v.map((r) => (isObj(r) && typeof r.text === "string" ? r.text : "")).join("")) + "” in " + v.length + " styled run" + (v.length === 1 ? "" : "s");
-  if (Array.isArray(v)) return field === "fills" || field === "strokes" || field === "paints" || field === "fill" ? paintsText(v) : cut(v.map((x) => valueText("", x)).join(", "));
+  const chars = charactersOf(field, v);
+  if (chars !== null) return textWords(cut(chars, max), v);
+  if (typeof v === "string") return cut(v, max);
+  if (Array.isArray(v)) return field === "fills" || field === "strokes" || field === "paints" || field === "fill" ? paintsText(v, max) : cut(v.map((x) => valueText("", x, max)).join(", "), max);
   if (isObj(v)) {
     if (typeof v.aliasOf === "string") return "alias of '" + v.aliasOf + "'";
-    if (field === "box" && (typeof v.w === "number" || typeof v.h === "number")) return (typeof v.w === "number" ? v.w : "…") + "×" + (typeof v.h === "number" ? v.h : "…");
-    if (field === "strokes" && Array.isArray(v.paints)) return paintsText(v.paints) + (typeof v.weight === "number" ? ", " + v.weight + " px" : "");
-    return cut(Object.keys(v).map((k) => k + " " + valueText(k, v[k])).join(", "));
+    if (field === "box" && !isBound(v.w) && !isBound(v.h) && (typeof v.w === "number" || typeof v.h === "number")) return (typeof v.w === "number" ? v.w : "…") + "×" + (typeof v.h === "number" ? v.h : "…");
+    if (field === "strokes" && Array.isArray(v.paints)) return paintsText(v.paints, max) + (typeof v.weight === "number" ? ", " + v.weight + " px" : "");
+    return cut(Object.keys(v).map((k) => k + " " + valueText(k, v[k], max)).join(", "), max);
   }
-  return cut(String(v));
+  return cut(String(v), max);
+}
+/** A text's characters quoted, and how many styled runs it has (each run's formatting would not fit a row). */
+const textWords = (chars: string, v: unknown): string => "“" + chars + "”" + (Array.isArray(v) ? " in " + v.length + " styled run" + (v.length === 1 ? "" : "s") : "");
+
+/** `a` and `b` cut to the part where they start to differ, a few characters before it kept ("…, until 5 May"). */
+function cutAtChange(a: string, b: string): [string, string] {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let from = Math.max(0, i - 12);
+  const low = a.charCodeAt(from);
+  if (from && low >= 0xdc00 && low <= 0xdfff) from--; // never half of a character
+  const part = (s: string): string => (from ? "…" : "") + cut(s.slice(from), from ? 39 : 40);
+  return [part(a), part(b)];
 }
 
-/** The old values of a group of layers, as one text: the shared one, or "mixed". */
-function oldText(field: string, reads: ReadonlyArray<OpRead | undefined>): string | undefined {
-  const seen = new Set<string>();
-  for (const r of reads) {
-    if (!r || !r.old || !(field in r.old)) return undefined; // one layer unread: no "from" at all, never a wrong one
-    seen.add(valueText(field, r.old[field]));
+/** An old and a new value of one field, in a few words each: the short forms, unless those read the same and the values
+ *  do not. Then the part that differs is shown, so a change never reads "x → x". */
+export function changeText(field: string, from: unknown, to: unknown): { from: string; to: string } {
+  const short = { from: valueText(field, from), to: valueText(field, to) };
+  const a = charactersOf(field, from), b = charactersOf(field, to);
+  if (a !== null && b !== null) {
+    if (a === b || cut(a) !== cut(b)) return short;
+    const [x, y] = cutAtChange(a, b);
+    return { from: textWords(x, from), to: textWords(y, to) };
   }
-  if (!seen.size) return undefined;
-  return seen.size === 1 ? [...seen][0] : "mixed";
+  if (short.from !== short.to) return short;
+  const wide = [valueText(field, from, Infinity), valueText(field, to, Infinity)] as const;
+  if (wide[0] === wide[1]) return short;
+  const [x, y] = cutAtChange(wide[0], wide[1]);
+  return { from: x, to: y };
 }
+
+/** One field's row for a group of layers: the old value they share → the new one, or "mixed" when theirs differ. No
+ *  `from` when one of them could not be read: never a wrong one. */
+function fieldRow(field: string, to: unknown, reads: ReadonlyArray<OpRead | undefined>): CardRow {
+  const seen = new Map<string, unknown>();
+  for (const r of reads) {
+    if (!r || !r.old || !(field in r.old)) return { field, to: valueText(field, to) };
+    seen.set(valueText(field, r.old[field], Infinity), r.old[field]);
+  }
+  if (seen.size !== 1) return { field, to: valueText(field, to), ...(seen.size ? { from: "mixed" } : {}) };
+  return { field, ...changeText(field, [...seen.values()][0], to) };
+}
+/** A setFill's row: the paints it replaces → its one colour. */
+const fillRow = (color: unknown, reads: ReadonlyArray<OpRead | undefined>): CardRow => fieldRow("fill", [{ type: "solid", color: String(color) }], reads);
 
 /** The rows of a set of fields: old (across the group) → new. */
 function fieldRows(set: Record<string, unknown>, fields: readonly string[], reads: ReadonlyArray<OpRead | undefined>): CardRow[] {
-  return fields.map((f) => {
-    const from = oldText(f, reads);
-    return { field: f, to: valueText(f, set[f]), ...(from !== undefined ? { from } : {}) };
-  });
+  return fields.map((f) => fieldRow(f, set[f], reads));
 }
 
 /** "Layer 'Title'", or "A layer" when the plugin could not read its name (never its id: the card has none). */
 const named = (kind: string, r: OpRead | undefined): string => (r && r.name ? kind + " '" + r.name + "'" : "A " + kind.toLowerCase());
 
-/** A follow count in words, for a source edit's tail. */
-const followTail = (r: OpRead | undefined): string | undefined =>
-  r && typeof r.follows === "number" ? (r.follows === 1 ? "1 layer follows" : r.follows ? r.follows + " layers follow" : "nothing uses it yet") : undefined;
+/** A follow count in words, for a source edit's tail. What could not be read is never "nothing uses it". */
+const followTail = (r: OpRead | undefined): string | undefined => {
+  if (!r || (typeof r.follows !== "number" && !r.followsUnread)) return undefined;
+  if (r.followsUnread) return r.follows ? "at least " + plural(r.follows, "layer follows", "layers follow") + " (not all of what uses it could be read)" : "what uses it could not be read";
+  return r.follows ? plural(r.follows, "layer follows", "layers follow") : "nothing uses it yet";
+};
 
 /** The start of a source edit's line on a layer in a main component: "Main component 'Card', layer 'Title'". */
 const mainHead = (r: OpRead, kind = "layer"): string =>
@@ -197,27 +262,23 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         // A layer inside a main component: a source edit, on a line of its own with what follows it (as a patch's).
         if (r && r.component !== undefined) {
           const tail = followTail(r);
-          const from = oldText("fill", [r]);
-          lines.push({ head: mainHead(r), rows: [{ field: "fill", to: String(o.color), ...(from !== undefined ? { from } : {}) }], ...(tail ? { tail } : {}), ops: [i] });
+          lines.push({ head: mainHead(r), rows: [fillRow(o.color, [r])], ...(tail ? { tail } : {}), ops: [i] });
           return;
         }
         group("fill " + String(o.color), i, (g) => {
           g.head = g.ops.length === 1 ? named("Layer", g.reads[0]) : plural(g.ops.length, "layer");
-          const from = oldText("fill", g.reads);
-          g.rows = [{ field: "fill", to: String(o.color), ...(from !== undefined ? { from } : {}) }];
+          g.rows = [fillRow(o.color, g.reads)];
         });
         return;
       case "setText":
         if (r && r.component !== undefined) {
           const tail = followTail(r);
-          const from = oldText("text", [r]);
-          lines.push({ head: mainHead(r, "text"), rows: [{ field: "text", to: valueText("text", o.text || ""), ...(from !== undefined ? { from } : {}) }], ...(tail ? { tail } : {}), ops: [i] });
+          lines.push({ head: mainHead(r, "text"), rows: [fieldRow("text", o.text || "", [r])], ...(tail ? { tail } : {}), ops: [i] });
           return;
         }
         group("text " + JSON.stringify(o.text), i, (g) => {
           g.head = g.ops.length === 1 ? named("Text", g.reads[0]) : plural(g.ops.length, "text");
-          const from = oldText("text", g.reads);
-          g.rows = [{ field: "text", to: valueText("text", o.text || ""), ...(from !== undefined ? { from } : {}) }];
+          g.rows = [fieldRow("text", o.text || "", g.reads)];
         });
         return;
       case "setVariableMode":
@@ -270,7 +331,7 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         const vals: Array<[string, unknown]> = o.value !== undefined ? [["", o.value]] : isObj(o.values) ? Object.entries(o.values) : [];
         const rows = vals.map(([mode, v]): CardRow => {
           const was = r && r.old ? (mode === "" ? Object.values(r.old)[0] : r.old[mode]) : undefined;
-          return { field: mode, to: valueText("", v), ...(was !== undefined ? { from: valueText("", was) } : {}) };
+          return { field: mode, ...(was !== undefined ? changeText("", was, v) : { to: valueText("", v) }) };
         });
         const tail = followTail(r);
         // By the name the file resolved (the op may select it by id or key: those stay in Details).
@@ -291,7 +352,8 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
           const comp = componentRootOf(o.tree);
           // An earlier result that sits in a main component now: a source edit, as a patch of it is.
           const inMain = !comp && r.component !== undefined;
-          const tail = comp || inMain ? followTail(r) : undefined;
+          // What goes is said first: the removed layers come back only with Undo in Figma.
+          const tail = [r.removes ? "removes " + plural(r.removes, "layer") : undefined, comp || inMain ? followTail(r) : undefined].filter((t) => t !== undefined).join("; ");
           lines.push({ head: (comp ? "Updates component '" : inMain ? "Main component '" + String(r.component) + "': updates '" : "Updates '") + r.updates + "' in place", rows: [], ...(tail ? { tail } : {}), ops: [i] });
           return;
         }
