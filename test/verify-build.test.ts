@@ -483,6 +483,74 @@ check("a plan paused on a user question (awaiting-user) does not block the stop,
   const root = project({}, { status: "awaiting-user", files: [], tokens: [{ value: "#123456", kind: "color", codeToken: null, verdict: "missing" }] });
   return runHook(root).status === 0 && planOf(root).status === "awaiting-user" && statusOf(root) === "awaiting-user";
 })());
+// The hook's cwd is the directory the session's shell is in now: a `cd src` before the stop must not skip the gate.
+{
+  const bad = { status: "pending", files: ["src/ui/a.tsx"], tokens: [brand], verification: STATIC };
+  const files = { "src/ui/a.tsx": "#5B5FC7", "docs/x.md": "" };
+  const gate = (cwd: string, extra: object = {}, env: NodeJS.ProcessEnv = {}) => {
+    const e: NodeJS.ProcessEnv = { ...process.env, ...env };
+    if (!("CLAUDE_PROJECT_DIR" in env)) delete e.CLAUDE_PROJECT_DIR;
+    return runSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd, ...extra }), env: e });
+  };
+  check("[subfolder] the gate blocks from a subfolder as it does from the root, and records its check in the root's plan", (() => {
+    const root = project(files, bad), top = gate(root), sub = gate(path.join(root, "src", "ui"));
+    return top.status === 2 && sub.status === 2 && /raw colour #5B5FC7/.test(sub.stderr) && hookOf(root).result === "blocked";
+  })());
+  check("[subfolder] …and passes a clean plan from there", (() => {
+    const root = project({ "src/ui/a.tsx": "text-brand-600" }, bad);
+    return gate(path.join(root, "src", "ui")).status === 0 && hookOf(root).result === "pass";
+  })());
+  check("[subfolder] a claim by a relative path is read from the shell's directory; another session's plan stays unchecked", (() => {
+    const root = project(files, bad), t = path.join(root, "t.jsonl"), cwd = path.join(root, "src", "ui");
+    fs.writeFileSync(t, toolUse("Write", { file_path: "a.tsx", content: "x" }));
+    const mine = gate(cwd, { transcript_path: t }).status;
+    fs.writeFileSync(t, toolUse("Write", { file_path: "other.tsx", content: "x" }));
+    return mine === 2 && gate(cwd, { transcript_path: t }).status === 0;
+  })());
+  check("[subfolder] the send-back names the plan as the agent's shell reaches it", (() => {
+    const root = project(files, bad), t = path.join(root, "t.jsonl");
+    fs.writeFileSync(t, toolUse("Bash", { command: "ls" }));
+    const r = gate(path.join(root, "src"), { hook_event_name: "SubagentStop", agent_id: "b1", agent_type: "designtwin:screen-builder", agent_transcript_path: t });
+    return r.status === 0 && r.stdout.includes("Open plan(s): ../design/plan/login.json");
+  })());
+  check("[subfolder] the nearest project wins: an app inside a repo that has plans of its own", (() => {
+    const root = project(files, bad), app = path.join(root, "apps", "web");
+    fs.mkdirSync(path.join(app, "design", "plan"), { recursive: true });
+    fs.mkdirSync(path.join(app, "src"), { recursive: true });
+    fs.writeFileSync(path.join(app, "src", "b.tsx"), "text-brand-600");
+    fs.writeFileSync(path.join(app, "design", "plan", "b.json"), JSON.stringify({ ...bad, files: ["src/b.tsx"] }));
+    return gate(path.join(app, "src")).status === 0 && !planOf(root).verification?.hook;
+  })());
+  check("[subfolder] the search stops at the repository: a repo inside a folder that has plans is not that folder's project", (() => {
+    const root = project(files, bad), repo = path.join(root, "repo");
+    fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "src"));
+    return gate(path.join(repo, "src")).status === 0 && !planOf(root).verification?.hook;
+  })());
+  check("[subfolder] …nor does it go up into the home directory, unless the session is there", (() => {
+    const home = project(files, bad), env = { HOME: home, USERPROFILE: home };
+    return gate(path.join(home, "docs"), {}, env).status === 0 && !planOf(home).verification?.hook && gate(home, {}, env).status === 2;
+  })());
+  check("[subfolder] a shell outside the project: the session's own project (CLAUDE_PROJECT_DIR), and nothing without one", (() => {
+    const root = project(files, bad), away = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-away-"));
+    return gate(away).status === 0 && !planOf(root).verification?.hook && gate(away, {}, { CLAUDE_PROJECT_DIR: root }).status === 2;
+  })());
+  check("[subfolder] a shell in a neighbouring project: the plan the session wrote in its own is still the one checked", (() => {
+    const own = project(files, bad), other = project({ "src/x.tsx": "" }, { ...bad, files: ["src/x.tsx"] }), t = path.join(own, "t.jsonl");
+    fs.writeFileSync(t, toolUse("Write", { file_path: path.join(own, "src", "ui", "a.tsx"), content: "x" }));
+    return gate(path.join(other, "src"), { transcript_path: t }, { CLAUDE_PROJECT_DIR: own }).status === 2 && !planOf(other).verification?.hook;
+  })());
+  check("[subfolder] a plan created from the root (an entry with no cwd) is still claimed after a cd", (() => {
+    const root = project(files, bad), t = path.join(root, "t.jsonl");
+    fs.writeFileSync(t, toolUse("Bash", { command: "bun plan-skeleton.ts --out design/plan/login.json" }));
+    return gate(path.join(root, "src"), { transcript_path: t }).status === 2;
+  })());
+  check("[subfolder] --status with no plan named finds the same plans", (() => {
+    const root = project(files, bad);
+    const r = runSync(process.execPath, [HOOK, "--status", "--json"], { cwd: path.join(root, "src") });
+    return r.status === 0 && parseAs(r.stdout, isStatusRows, "--status --json").length === 1;
+  })());
+}
 // A sibling plan with a real (blocking) problem: an agent that did not write it must not be blocked on it.
 const SIBLING = { status: "pending", files: ["b.tsx"], tokens: [brand], verification: STATIC };
 check("fan-out: an agent is judged on the plan ITS transcript claims, not a sibling's half-written one — which stays unchecked", (() => {

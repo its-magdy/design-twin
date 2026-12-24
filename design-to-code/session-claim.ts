@@ -85,7 +85,9 @@ export function sessionClaim({ payload, cwd, open, all, bad }: ClaimInput): Sess
   let scan: TranscriptScan;
   // the session transcript may carry a subagent's sidechain entries: those are not this session's actions
   try { scan = scanTranscript(file, !agent); } catch { return { kind: "unscoped", plans: [...open] }; }
-  const wrote = (rel: string): boolean => scan.writes.some((w) => sameFile(w, rel, cwd));
+  const shellCwd = typeof payload.cwd === "string" && payload.cwd ? payload.cwd : cwd; // `cwd` is the project root, which the shell may be below
+  // an entry that records no cwd may have been written from either
+  const wrote = (rel: string): boolean => scan.writes.some((w) => sameFile(w, rel, cwd) || (!w.base && sameFile({ ...w, base: shellCwd }, rel, cwd)));
   const relOf = (file: string): string => path.relative(cwd, path.resolve(file));
   // rule (b): a written file claims the ONE open plan that lists it; a file two or more open plans list claims none
   const listers = new Map<string, number>();
