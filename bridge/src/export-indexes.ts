@@ -270,8 +270,9 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
     return true;
   };
 
-  // The pages the walk read. A plugin from before `pagesRead` names no page that has no layers: its entries stay, dated.
-  const readPages: Array<{ page?: unknown; pageId?: unknown }> = [...walkedPages, ...(doc.pagesRead ?? []), ...(doc.pageSettings ?? [])];
+  // The pages the walk read. A plugin from before `pagesRead` names a page with no layers only by
+  // the entries it sends; without any, the earlier ones stay, dated.
+  const readPages: Array<{ page?: unknown; pageId?: unknown }> = [...walkedPages, ...(doc.pagesRead ?? []), ...(doc.pageSettings ?? []), ...(doc.measurements ?? [])];
   // An entry of pageSettings / measurements stays unless the walk read its page, or its page is not in the file any more.
   const keepsEntry = (e: Record<string, unknown>): boolean => {
     if (!sameFigmaFile(e, { ...source, page: str(e.page), pageId: str(e.pageId) })) return true;

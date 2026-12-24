@@ -170,6 +170,12 @@ await group("…a page renamed, emptied, deleted or not readable:", () => {
   walk(blank, [], { doc: { pages: ["Start", "Settings"], pagesRead: [{ ...HOME, page: "Start" }] }, manifest: { warnings: ["page 'Settings' failed to load: timeout"] } });
   check("a page emptied (and renamed) in Figma loses it, in its own index too, though another page failed", colours(blank) === "" && texts(blank) === "" && colours(blank, HOME_IX) === "");
 
+  // a plugin from before pagesRead: the entries it sends say which page they are of
+  const before = tmp("lists-no-pagesread");
+  homeWalk(before);
+  walk(before, [], { doc: { page: "Home", measurements: [redline(HOME, "20")] } });
+  check(`a page with no layers has the redlines just read, not the earlier ones too (got ${texts(before)})`, texts(before) === "1:1=20" && colours(before) === "");
+
   const twins = tmp("lists-twins"), TWIN = { page: "Home", pageId: "8:1" };
   homeWalk(twins);
   walk(twins, [{ id: "80:1", name: "Other", ...TWIN }], { doc: { page: "Home" } });
