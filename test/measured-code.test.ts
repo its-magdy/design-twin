@@ -542,7 +542,14 @@ function flowProject() {
   const p = flowProject(), { PANEL, panel } = p;
   p.put("other/Twin.json", screenExport([{ type: "FRAME", id: "1:1", name: "Twin", box: { w: 100, h: 100 }, children: [] }], { exportedAt: "2026-10-26T00:00:00Z", screen: "Twin" }));
   const twin = p.run("--expect", EXPORT, "other/Twin.json");
-  check(`[flow] two screens of one node id: refused (got ${twin.status}: ${twin.stderr})`, twin.status === 2 && /have the node id 1:1/.test(twin.stderr));
+  check(`[flow] two screens of one node id: refused (got ${twin.status}: ${twin.stderr})`, twin.status === 2 && /both hold the node id 1:1/.test(twin.stderr));
+  const text = (id: string) => ({ type: "TEXT" as const, id, name: "Label", text: "Hi", box: { w: 10, h: 10 } });
+  p.put("other/Inner.json", screenExport([{ type: "FRAME", id: "4:1", name: "Inner", box: { w: 100, h: 100 }, children: [text("2:1")] }], { exportedAt: "2026-10-26T00:00:00Z", screen: "Inner" }));
+  const inner = p.run("--expect", "other/Inner.json", PANEL);
+  check(`[flow] …or one's layer has the other's id: refused (got ${inner.status}: ${inner.stderr})`, inner.status === 2 && /both hold the node id 2:1/.test(inner.stderr));
+  p.put("other/Empty.json", { nodes: [] });
+  const empty = p.run("--expect", EXPORT, "other/Empty.json");
+  check(`[flow] an export that holds no screen: refused (got ${empty.status}: ${empty.stderr})`, empty.status === 2 && /Empty\.json holds no screen/.test(empty.stderr));
   const LINK = "other/Panel.json", link = path.join(p.root, LINK);
   p.put("other/Changed.json", panel(140));
   fs.symlinkSync(path.join(p.root, PANEL), link);

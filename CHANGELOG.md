@@ -145,7 +145,7 @@ list of merged PRs.
 - A flow of several screens checked as one (`verify-screen --expect a.json b.json`) can now read `verified`. Before,
   `verify-build --status` always said the design had changed. It now checks every screen the flow was built from, and
   names the one that changed or is missing. A screen of the flow that nothing was measured of makes the result
-  `incomplete`, even when it has no layer to compare, and two screens with the same node id are refused. For a flow checked with an earlier version, run `--expect`, measure and
+  `incomplete`, even when it has no layer to compare, and screens that share a node id are refused. For a flow checked with an earlier version, run `--expect`, measure and
   `--compare` once more.
 - When the screens of a flow have a plan each, a file added to the plan `--compare` used, or edited, reopens the other
   plans straight away, not only after the next `--compare`.

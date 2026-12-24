@@ -9540,6 +9540,25 @@ function runStatusNote(base, now = Date.now()) {
   if (Number.isFinite(age) && age >= STATUS_STALL_MS) return `the last run of ${name} (run ${st.runId}) never finished \u2014 still at phase ${st.phase}${detail}, ${Math.round(age / 1e3)} s ago; its measured/report files are partial`;
   return `a run of ${name} (run ${st.runId}) is in progress \u2014 phase ${st.phase}${detail}${Number.isFinite(age) ? `, ${Math.round(age / 1e3)} s ago` : ""}; it measures against the expectation it started with`;
 }
+function flowProblem(docs) {
+  if (docs.length < 2) return null;
+  const inFile = /* @__PURE__ */ new Map();
+  for (const d of docs) {
+    const roots = screenRoots(d.doc);
+    if (!roots.length) return `${d.file} holds no screen \u2014 pull it again, or leave it out`;
+    let shared = null;
+    const walk2 = (n) => {
+      const had = n.id ? inFile.get(n.id) : void 0;
+      if (had && had !== d) shared ??= { id: n.id, file: had.file };
+      else if (n.id) inFile.set(n.id, d);
+      for (const c of n.children ?? []) walk2(c);
+    };
+    for (const r of roots) walk2(r);
+    const hit = shared;
+    if (hit) return `${hit.file} and ${d.file} both hold the node id ${hit.id} \u2014 a build cannot be matched to both; run --expect on each one alone`;
+  }
+  return null;
+}
 function expectDirOf(out) {
   if (out === void 0) return VERIFY_DIR;
   let dir = false;
@@ -9803,9 +9822,9 @@ function expectMain(files, flags, USAGE) {
     return 2;
   }
   const docs = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path23.basename(f, ".json"), file: planKey(process.cwd(), f) }));
-  const rootIds = docs.flatMap((d) => screenRoots(d.doc).map((r) => r.id)), twice = rootIds.find((id, i) => id && rootIds.indexOf(id) !== i);
-  if (twice !== void 0) {
-    console.error(`error  two of the screens given have the node id ${twice} \u2014 a build cannot be matched to both; run --expect on each one alone`);
+  const problem = flowProblem(docs);
+  if (problem !== null) {
+    console.error(`error  ${problem}`);
     return 2;
   }
   const ix = readExportIndex(EXPORT_DIR);
