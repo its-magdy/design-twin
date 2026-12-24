@@ -70,6 +70,8 @@ async function cases(browser: Browser): Promise<void> {
       check("…an overlay whose own style says visible (or opaque) !important is not in it either", ["plain", "over"].every((id) => same(pixels(r, node(r, "svg#" + id))?.at(2, 2), [0, 0, 255, 255])) && texts(r).includes("Badge"));
       const g = await capture(`<div id="g">Text</div>`, `#g { width: 40px; height: 40px; color: #ff0000; background: linear-gradient(currentColor, currentColor), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/%3E"); }`);
       check(`…a gradient of the text's colour stays in a background's picture, whose text is hidden (${JSON.stringify(pixels(g, node(g, "div#g"))?.at(30, 35))})`, same(pixels(g, node(g, "div#g"))?.at(30, 35), [255, 0, 0, 255]) && g.stats.dropped.gradient === undefined);
+      const c = await capture(`<div id="c">Text</div>`, `#c { width: 40px; height: 40px; color: #ff0000; background: linear-gradient(transparent, transparent), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='currentColor'/%3E%3C/svg%3E"); }`);
+      check(`…and an svg background keeps its own currentColor (${JSON.stringify(pixels(c, node(c, "div#c"))?.at(30, 35))})`, same(pixels(c, node(c, "div#c"))?.at(30, 35), [0, 0, 0, 255]));
       const pg = await browser.newPage();
       try {
         await pg.addInitScript({ content: INIT_SCRIPT });
@@ -101,6 +103,11 @@ async function cases(browser: Browser): Promise<void> {
     {
       const r = await capture(`<div style="height:0;overflow:hidden"><div style="opacity:0"><p style="position:fixed;top:60px">Faded</p></div><p style="position:fixed;top:90px">Fixed</p></div>`);
       check(`…never one inside something at opacity 0 (${JSON.stringify(texts(r))})`, same(texts(r), ["Fixed"]));
+    }
+
+    {
+      const r = await capture(`<div style="height:0;overflow:hidden"><div style="display:contents;opacity:0"><p style="position:fixed;top:60px">No box to fade</p></div><details><summary style="position:fixed;top:90px">Fixed summary</summary><p style="position:fixed;top:120px">Closed answer</p></details></div>`);
+      check(`…but one inside a display: contents wrapper, or a closed <details>'s summary (${JSON.stringify(texts(r))})`, texts(r).includes("No box to fade") && texts(r).includes("Fixed summary") && !texts(r).includes("Closed answer"));
     }
 
     console.log("closed <details>:");
@@ -171,6 +178,9 @@ async function cases(browser: Browser): Promise<void> {
       const mounts = `<script>new IntersectionObserver((es, o) => { for (const e of es) if (e.isIntersecting) e.target.textContent = "Mounted"; }).observe(document.getElementById("m"));</script>`;
       const snap = await capture(`<div class="s" style="height:4200px"><div style="height:1100px"></div><p id="m">Waiting</p></div><div class="s" style="height:600px"></div>${mounts}`, "html { scroll-snap-type: y mandatory; } .s { scroll-snap-align: start; }");
       check(`a page that snaps to its sections is still scrolled through (${JSON.stringify([texts(snap), snap.notes])})`, same(texts(snap), ["Mounted"]) && snap.notes.length === 0);
+      const inner = await capture(`<div style="height:250px"></div><p id="m">Waiting</p><div style="height:500px"></div>${mounts.replace("(es, o)", "(es)")}`, "html { overflow: hidden; } body { height: 200px; overflow: auto; }");
+      const seen = await capture(`<div style="height:250px"></div><p id="m">Waiting</p><div style="height:500px"></div><script>document.body.addEventListener("scroll", () => { document.title += "|" + document.body.scrollTop; if (document.body.scrollTop > 60 && document.body.scrollTop < 260) document.body.style.background = "rgb(1, 2, 3)"; });</script>`, "html { overflow: hidden; } body { height: 200px; overflow: auto; }");
+      check(`…a <body> that is the scroller too, by its own height (${JSON.stringify([texts(inner), inner.notes, seen.doc.background])})`, inner.notes.length === 0 && seen.doc.background === "rgb(1, 2, 3)" && !texts(inner).includes("Waiting"));
       const stuck = await capture(`<div style="height:3000px"></div><script>addEventListener("scroll", () => scrollTo(0, 0));</script>`);
       check(`…one that cannot be scrolled through is noted (${JSON.stringify(stuck.notes)})`, stuck.notes.some((n) => /could only be scrolled through to \d+ px/.test(n)));
     }

@@ -407,7 +407,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
   const escaping = (box: PageElement, from: { children: ArrayLike<PageElement> }): PageElement[] => Array.from(from.children).flatMap((c) => {
     const s = getComputedStyle(c);
     // nothing shows inside these, wherever it is placed (visit would stop here too)
-    if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return [];
+    // (display: contents has no box for an opacity to fade)
+    const d = s.getPropertyValue("display").trim();
+    if (d === "none" || (d !== "contents" && parseFloat(s.getPropertyValue("opacity")) === 0)) return [];
     const pos = s.getPropertyValue("position").trim();
     let out = false;
     if (pos === "absolute") out = !!c.offsetParent && c.offsetParent !== box && !box.contains(c.offsetParent);
@@ -415,7 +417,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
       out = true;
       for (let p: PageElement | null = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
     }
-    return out ? [c] : closed(c) || skipsContent(c) ? [] : [...escaping(box, c), ...(c.shadowRoot ? escaping(box, c.shadowRoot) : [])];
+    if (!out && closed(c)) return escaping(box, { children: Array.from(c.children).filter((x) => x.tagName.toLowerCase() === "summary").slice(0, 1) });
+    return out ? [c] : skipsContent(c) ? [] : [...escaping(box, c), ...(c.shadowRoot ? escaping(box, c.shadowRoot) : [])];
   });
 
   // ---- text cut off with an ellipsis
@@ -716,7 +719,7 @@ export function hideChildren(arg: { path: string; hide: boolean }): boolean {
   for (const prop of ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "background-color", "box-shadow"]) set(el, prop, cs.getPropertyValue(prop));
   const image = cs.getPropertyValue("background-image");
   // computed, a gradient's currentColor is its colour already; set as computed, it no longer follows the text's
-  if (/gradient\(/.test(image)) set(el, "background-image", image.replace(/currentcolor/gi, cs.getPropertyValue("color")));
+  if (/gradient\(/.test(image)) set(el, "background-image", image);
   for (const prop of ["color", "-webkit-text-fill-color", "-webkit-text-stroke-color", "text-decoration-color", "text-emphasis-color"]) set(el, prop, "transparent");
   set(el, "text-shadow", "none");
   // every descendant, not only the children: one that says visibility: visible itself would show through a hidden parent;
@@ -739,11 +742,13 @@ export function hideChildren(arg: { path: string; hide: boolean }): boolean {
  *  it got and how much the page grew. SELF-CONTAINED. */
 export async function scrollThrough(arg: { capMs: number }): Promise<{ height: number; reached: number; grew: number }> {
   const de = document.documentElement;
-  const heightNow = (): number => Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
-  const height = heightNow(), view = Math.max(1, innerHeight);
+  const body = document.body;
+  // a page whose <body> is the scroller, not the document: its own height is what shows at a time
+  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement;
+  const box = inBody && body ? body : document.scrollingElement || de;
+  const heightNow = (): number => (inBody ? box.scrollHeight : Math.max(de.scrollHeight, body ? body.scrollHeight : 0));
+  const height = heightNow(), view = Math.max(1, inBody ? box.clientHeight : innerHeight);
   if (height <= view + 1) return { height, reached: height, grew: 0 };
-  // a page whose <body> is the scroller, not the document
-  const box = de.scrollHeight <= view + 1 && document.body ? document.body : document.scrollingElement || de;
   // no snapping meanwhile: it would jump over what lies between two snap points
   const sheet = new CSSStyleSheet();
   sheet.replaceSync("html,body{scroll-snap-type:none!important}");

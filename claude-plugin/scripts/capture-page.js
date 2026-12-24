@@ -965,7 +965,8 @@ function walkCapture(input) {
   const closed = (e) => e.tagName.toLowerCase() === "details" && e.open === false;
   const escaping = (box, from) => Array.from(from.children).flatMap((c) => {
     const s = getComputedStyle(c);
-    if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return [];
+    const d = s.getPropertyValue("display").trim();
+    if (d === "none" || d !== "contents" && parseFloat(s.getPropertyValue("opacity")) === 0) return [];
     const pos = s.getPropertyValue("position").trim();
     let out = false;
     if (pos === "absolute") out = !!c.offsetParent && c.offsetParent !== box && !box.contains(c.offsetParent);
@@ -973,7 +974,8 @@ function walkCapture(input) {
       out = true;
       for (let p = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
     }
-    return out ? [c] : closed(c) || skipsContent(c) ? [] : [...escaping(box, c), ...c.shadowRoot ? escaping(box, c.shadowRoot) : []];
+    if (!out && closed(c)) return escaping(box, { children: Array.from(c.children).filter((x) => x.tagName.toLowerCase() === "summary").slice(0, 1) });
+    return out ? [c] : skipsContent(c) ? [] : [...escaping(box, c), ...c.shadowRoot ? escaping(box, c.shadowRoot) : []];
   });
   const cutAfter = (e) => {
     const s = getComputedStyle(e);
@@ -1294,7 +1296,7 @@ function hideChildren(arg) {
   const cs = getComputedStyle(el);
   for (const prop of ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "background-color", "box-shadow"]) set(el, prop, cs.getPropertyValue(prop));
   const image = cs.getPropertyValue("background-image");
-  if (/gradient\(/.test(image)) set(el, "background-image", image.replace(/currentcolor/gi, cs.getPropertyValue("color")));
+  if (/gradient\(/.test(image)) set(el, "background-image", image);
   for (const prop of ["color", "-webkit-text-fill-color", "-webkit-text-stroke-color", "text-decoration-color", "text-emphasis-color"]) set(el, prop, "transparent");
   set(el, "text-shadow", "none");
   const hideAll = (p) => {
@@ -1310,10 +1312,12 @@ function hideChildren(arg) {
 }
 async function scrollThrough(arg) {
   const de = document.documentElement;
-  const heightNow = () => Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
-  const height = heightNow(), view = Math.max(1, innerHeight);
+  const body = document.body;
+  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement;
+  const box = inBody && body ? body : document.scrollingElement || de;
+  const heightNow = () => inBody ? box.scrollHeight : Math.max(de.scrollHeight, body ? body.scrollHeight : 0);
+  const height = heightNow(), view = Math.max(1, inBody ? box.clientHeight : innerHeight);
   if (height <= view + 1) return { height, reached: height, grew: 0 };
-  const box = de.scrollHeight <= view + 1 && document.body ? document.body : document.scrollingElement || de;
   const sheet = new CSSStyleSheet();
   sheet.replaceSync("html,body{scroll-snap-type:none!important}");
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
