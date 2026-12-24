@@ -244,9 +244,11 @@ if (!await dialledTooEarly((port) => fakePlugin(port, { token: TOKEN, hello: { f
   const p = fakePlugin(port, { token: TOKEN, hello: { file: "Early" } });
   const outcome = Promise.race([p.opened.then(() => "opened", (e: unknown) => String(e)), sleep(5000).then(() => "nothing in 5 s")]);
   await sleep(100);
-  const bridge = core.createBridge(settingsAt(port), { settleMs: 0 });
+  let failed: Error | null = null;
+  const bridge = core.createBridge(settingsAt(port), { settleMs: 0, onListenError: (e) => { failed = e; } });
   const got = await outcome;
-  check(`a fake plugin that dials 100 ms before the bridge binds is told it is not connected (${got})`, /^Error/.test(got) && bridge.listClients().length === 0);
+  if (failed !== null) check("(another program took the spare port meanwhile: no race to run)", true);
+  else check(`a fake plugin that dials 100 ms before the bridge binds is told it is not connected (${got})`, /^Error/.test(got) && bridge.listClients().length === 0);
   p.stop();
   bridge.close();
 }
