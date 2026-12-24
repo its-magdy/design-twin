@@ -175,7 +175,7 @@ await group("the design system of a second file, and of the same one:", () => {
   const first = walk(dir, [{ id: "10:1", name: "One" }], { vars: [v("brand/a", "ra", { remote: true, collection: "Library" }), v("local/old", "lo")] });
   check("the first pull has nothing to say", first.warnings.length === 0);
   walk(dir, [{ id: "20:1", name: "Two", ...PREFS }], { vars: [v("brand/b", "rb", { remote: true, collection: "Other library" })] });
-  const tokens = () => read(dir, "design-system/tokens.json") as unknown as { variables: Variable[]; collections: Array<{ name: string }> };
+  const tokens = () => { const t = read(dir, "design-system/tokens.json"); return { variables: t.variables as Variable[], collections: t.collections as Array<{ name: string }> }; };
   const keys = () => tokens().variables.map((x) => x.key).sort().join();
   check(`the library variables of the page walked before are kept, a deleted local one is not (got ${keys()})`, keys() === "ra,rb");
   check("…with their collection", tokens().collections.map((c) => c.name).sort().join() === "Library,Other library");

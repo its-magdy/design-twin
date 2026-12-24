@@ -6,9 +6,9 @@
 //      findExportDir: design/export, or design/ on the older flat layout). write-out.ts writes where this reads. A
 //      reader handed the design dir instead asks exportInDesignDir.
 //   2) EVERY SCREEN: readExportIndex(root). An export indexes its screens twice: the root pages/index.json (`layers`,
-//      flattened across pages, plus `pageDirs`) and each page's own pages/<dir>/index.json. The two disagree by design:
-//      a page walk REPLACES the root index with that walk's pages alone (pages-layout.ts buildPageLayout, written whole
-//      by write-out.ts), while the page indexes of an earlier walk stay on disk and stay true. So "the root's `layers`"
+//      flattened across pages, plus `pageDirs`) and each page's own pages/<dir>/index.json. A walk now merges into
+//      both (export-indexes.ts mergeWalk), but in an export from before it did they disagree: a page walk REPLACED the
+//      root index with that walk's pages alone, while the page indexes of an earlier walk stayed on disk and stayed true. So "the root's `layers`"
 //      is not "every screen": a screen the first walk exported is in its page's index only once a second walk covers
 //      other pages. The index gives one answer:
 //        - rows: every row of the root index, then of every page index on disk (each `pageDirs` entry's index, then

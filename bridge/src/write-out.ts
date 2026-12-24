@@ -1083,7 +1083,8 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
     ...ifDefined("h", root.box && root.box.h),
   };
   const pageBefore = prior.pageIndex(paths.dir);
-  const over = pageBefore && Array.isArray(pageBefore.layers) ? pageBefore.layers.find((l: unknown) => isRecord(l) && l.file === entry.file) : undefined;
+  const rowsBefore: unknown[] = pageBefore && Array.isArray(pageBefore.layers) ? pageBefore.layers : [];
+  const over = rowsBefore.find((l) => isRecord(l) && l.file === entry.file);
   if (isRecord(over) && over.sourceFile && entry.sourceFile && !sameFigmaFile(over, entry)) w.add(otherFileLine([entry.file]));
   keepBroken(dir, [paths.index, paths.rootIndex], prior, w);
   const pageIndex = mergeScreenIndex(pageBefore, Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));

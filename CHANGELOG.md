@@ -24,6 +24,18 @@ list of merged PRs.
 
 ### Fixed
 
+- A pull no longer loses what earlier pulls into the same directory wrote:
+  - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
+    disk but `pages/index.json` no longer listed them.
+  - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
+    get their own, on later pulls too. Before, the second page's index replaced the first's.
+  - Two pulls at once take turns writing, so neither loses index rows or variables.
+  - A `variables.json` or index that is not valid JSON, such as one with merge conflict markers, is kept as
+    `<file>.broken` and rebuilt from the files beside it, with a warning. Before, it was silently started again.
+  - A pull of one page keeps the library variables that earlier pulls of the same file found.
+- A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
+  first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
+  result carries the same lines in `wrote.warnings`.
 - What you change by hand while Claude Code edits the file is kept:
   - **Put back** restores only what still is as the preview left it. Words you fixed, a colour, a child's width, a
     variable's value or anything else you changed meanwhile stays as you made it, and the window and Claude Code are told

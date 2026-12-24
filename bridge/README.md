@@ -512,7 +512,7 @@ design/export/pages/<Page>/<Name>__<node-id>.assets.json its assets, with conten
                                                          name / owner / context / usedBy (search those,
                                                          not file names)
 design/export/pages/<Page>/index.json                    merged, one row per screen pulled
-design/export/pages/index.json                           merged, one row per page
+design/export/pages/index.json                           merged, one row per screen and one per page
 design/export/variables.json                             the UNION of every screen's slice
 design/export/assets/                                    shared, deduped by content
 ```
@@ -530,7 +530,7 @@ embedded image's scale/offset/tile, the numbers of a transform on `<use>`/`<imag
 x/y/width/height, compared relatively, within 1 %), so the same artwork re-exported under another name
 is one file.
 
-Three consequences worth knowing:
+Worth knowing:
 
 - **The node id is in the filename**, because a frame NAME does not identify a frame: two frames both
   called `Popup` would otherwise overwrite each other, and a frame whose name ends in a space files as
@@ -546,6 +546,23 @@ Three consequences worth knowing:
   an unquoted `#` starts a shell comment). `<scripts>` is the Claude Code plugin's `scripts/` folder:
   `claude-plugin/scripts/` in a clone of the repo, or `${CLAUDE_PLUGIN_ROOT}/scripts` in a Claude Code session
   with the `designtwin` plugin installed.
+- **The indexes MERGE too, whichever pull writes them.** A `--page` pull rewrites the rows of the layers it exports and
+  keeps the rest: other pages' screens, and screens of that page pulled with `--node`. A row goes only when its file is
+  gone from disk, or when the walk shows that the top-level layer it names has left the page. Those screens, renamed ones and
+  `--node` screens the walk did not come across are named on a `STALE:` line. Their files are never deleted.
+- **Two pages never share a directory.** Names that become the same path (`Design System` and `Design/System`, two names in
+  a non-Latin script, names that differ only by case) get `_2`, `_3`, …, and each page goes back to its own directory on
+  later pulls. The page id decides, not the name.
+- **Pulls into one directory take turns.** Each write holds `design/export/.write.lock`, so two pulls at once both land. A
+  pull waits up to 60 seconds for the other's write and then fails, naming the process that holds the lock.
+- **An index or `variables.json` that is not valid JSON** (a merge conflict's markers) is kept as `<file>.broken` and
+  written again: `variables.json` from every screen's `.vars.json`, an index from the other indexes. The pull says so.
+- **One directory holds one file's design system.** A second Figma file's replaces it, with a warning that names both; use
+  an output directory per file. Within one file, a pull keeps the library variables that earlier pulls found and it did not
+  reach (Figma shows a library's variables only through the layers that use them); `hygiene.json` counts them. An
+  `--all-pages` pull reads them all, so it keeps none.
+- **Warnings are printed and returned.** The plugin's own (`manifest.warnings`: a failed asset, a missing font) and the ones
+  above are `warn` lines of a `--node`, selection or page pull, and `wrote.warnings` in an MCP result.
 - **Assets are named after their Figma layer and deduped by content.** `icons/linear/arrow-down` lands
   as `arrow-down.svg`; the same artwork reached through several instance paths is one file carrying
   every node id that resolved to it; two different icons whose leaf names collide are separated by a

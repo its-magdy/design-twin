@@ -192,8 +192,8 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
   const rootRows = [...walked.map((r) => withSiblings(r, siblings.get(r.file))), ...priorRootRows.filter(keeps)];
   // An earlier page's entry goes only with its last row (a page renamed in Figma, its screens now under the new name).
   const holds = (rows: readonly unknown[], dir: string): boolean => rows.some((r) => isRecord(r) && inDir(r.file, dir));
-  const otherDirs = (Array.isArray(priorRoot.pageDirs) ? priorRoot.pageDirs : [])
-    .filter((p: unknown) => isRecord(p) && typeof p.dir === "string" && !taken.has(p.dir.toLowerCase()) && exists(`pages/${p.dir}`)
+  const priorDirs: unknown[] = Array.isArray(priorRoot.pageDirs) ? priorRoot.pageDirs : [];
+  const otherDirs = priorDirs.filter((p) => isRecord(p) && typeof p.dir === "string" && !taken.has(p.dir.toLowerCase()) && exists(`pages/${p.dir}`)
       && (holds(rootRows, p.dir) || !holds(priorRootRows, p.dir)));
   const root = {
     ...built.meta,
