@@ -5062,6 +5062,7 @@
       figma.variables.getLocalVariablesAsync()
     ]);
     const collById = new Map(collections.map((c) => [c.id, c]));
+    const localCollections = new Set(collections.map((c) => c.id));
     const collOf = (cid) => collById.get(cid);
     const localIds = new Set(localVars.map((v) => v.id));
     const variables = [];
@@ -5083,7 +5084,11 @@
       await Promise.all(coll.variableIds.map(async (id) => {
         try {
           const v = localById.get(id) || await run().varName.obj(id);
-          if (!v || v.variableCollectionId === coll.id) return;
+          if (!v) {
+            unreadable++;
+            return;
+          }
+          if (v.variableCollectionId === coll.id) return;
           const values2 = await v.valuesByModeForCollectionAsync(coll);
           const list = extensionsOf.get(id);
           if (list) list.push({ coll, values: values2 });
@@ -5203,6 +5208,9 @@
         // should treat it as an override layer, not a standalone theme. Its values are on each inherited
         // variable's `extensions`.
         ...ifDefined("extended", c.isExtension === true ? true : void 0),
+        // Every local one is always read, a library's only when a frame uses it: a later pull that lacks a local one
+        // means it was deleted.
+        ...ifDefined("remote", c.isExtension === true ? !localCollections.has(c.id) : void 0),
         ...lineage.get(c.id),
         ...ifDefined("hiddenFromPublishing", c.hiddenFromPublishing === true ? true : void 0),
         ...ifDefined("key", c.key || void 0),

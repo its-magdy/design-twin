@@ -300,11 +300,12 @@ function writeDesignSystem(dir: string, designSystem: DesignSystemDoc | null | u
       "one export directory holds one design system. Pull each Figma file into its own output directory; ignore this if the file was only renamed");
   }
   let doc = designSystem;
-  if (doc && sameFile && !o.complete) {
+  if (doc && sameFile) {
     const prev = readJsonOr(path.join(dir, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES.TOKENS), null);
-    const { collections, variables, kept } = keepLibraryVariables(prev, { collections: doc.collections ?? [], variables: doc.variables ?? [] });
-    doc = { ...doc, collections, variables };
-    if (kept) {
+    const { collections, variables, kept, gone } = keepLibraryVariables(prev, { collections: doc.collections ?? [], variables: doc.variables ?? [], hygiene: doc.hygiene ?? [] });
+    if (gone.length) w.add(goneBrandsLine(gone, "design-system/"));
+    if (!o.complete) doc = { ...doc, collections, variables };
+    if (kept && !o.complete) {
       const said = `${kept} library variable(s) that this pull did not reach were kept from an earlier pull of this file, with the values read then — pull the pages that use them (or --all-pages) to refresh them`;
       doc.hygiene = [...(doc.hygiene ?? []), said];
       if (log) log("info  " + said);
@@ -1043,7 +1044,7 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   }
   if (log) { const d = danglingPointers(dir, r.screen.nodes); if (d.length) log(`warn  ${d.length} asset pointer(s) name a file that is not on disk: ${d.slice(0, 3).join(", ")}${d.length > 3 ? ", …" : ""}`); }
   // `variables` is always on a real screen reply; a hand-built one (the tests) may omit it.
-  const variables = r.variables ? writeScreenVariables(dir, paths, r.variables, log, w, r.screen.exportedAt) : null;
+  const variables = r.variables ? writeScreenVariables(dir, paths, r.variables, log, w, { exportedAt: r.screen.exportedAt, sourceFile: r.sourceFile, sourceFileKey: r.sourceFile ? r.sourceFileKey : undefined }) : null;
   const assetIndex = writeScreenAssets(dir, paths, r.assets, r.screen.nodes, contentIndex);
   // A screen whose icons largely fell back to raw geometry
   // (figma-plugin/src/assets.ts geometryOf) instead of a real SVG export gets a warning AT PULL TIME,
@@ -1399,23 +1400,28 @@ function writeScreenAssets(dir: string, paths: ScreenPaths, assets: Asset[] | nu
   return { count: files.length, duplicates: duplicates.length, totalBytes: doc.totalBytes };
 }
 
+const goneBrandsLine = (names: readonly string[], from: string): string =>
+  `${names.length} brand(s) (extended collections) are no longer in this Figma file, so their values were removed from ${from}: ${names.map((n) => `'${n}'`).join(", ")}`;
+
 // variables.json is the ONE file two single-screen pulls share, and it must not be replaced wholesale
 // — pulling screen B would delete screen A's tokens. It accumulates:
 // the raw per-pull slice is kept verbatim under variables/<Screen>.json, and variables.json is the
 // union of every slice, keyed on each variable's Figma key. See variables-merge.ts for the rules.
-function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log, w: Warnings = warnings(log), exportedAt?: string): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
-  // Dated: the screen file beside it can be a later walk's, and a rebuild (variablesFromSlices) merges oldest first.
-  writeJson(dir, paths.variables, { ...slice, ...ifDefined("exportedAt", slice.exportedAt ?? exportedAt) }, true);
-
+function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log, w: Warnings = warnings(log), pull: { exportedAt?: string | undefined; sourceFile?: string | undefined; sourceFileKey?: string | undefined } = {}): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
   const target = path.join(dir, MERGED_VARIABLES_FILE);
   const before = readToMerge(target, (d) => isRecord(d) && (Array.isArray(d.variables) || Array.isArray(d.collections)));
   let prev = before.doc;
   if (before.broken) {
-    prev = variablesFromSlices(dir, paths.variables);
+    prev = variablesFromSlices(dir, paths.variables); // before this screen's earlier slice is replaced
     w.add(`${MERGED_VARIABLES_FILE} ${before.broken} — kept as ${setAside(target)}, and written again from the screens' own .vars.json files`);
   }
-  const { doc, stats } = mergeVariablesDoc(prev, slice, { screen: paths.base, file: paths.screen });
+  // Dated, with its Figma file: the screen file beside it can be a later walk's, and a rebuild (variablesFromSlices) merges
+  // oldest first and tells the files apart.
+  const source = { ...ifDefined("sourceFile", pull.sourceFile), ...ifDefined("sourceFileKey", pull.sourceFileKey) };
+  writeJson(dir, paths.variables, { ...slice, ...ifDefined("exportedAt", slice.exportedAt ?? pull.exportedAt), ...source }, true);
+  const { doc, stats } = mergeVariablesDoc(prev, slice, { screen: paths.base, file: paths.screen, ...source });
   writeJson(dir, MERGED_VARIABLES_FILE, doc, true);
+  if (stats.goneBrands) w.add(goneBrandsLine(stats.goneBrands, MERGED_VARIABLES_FILE));
 
   if (log) {
     const sliceN = Array.isArray(slice.variables) ? slice.variables.length : 0;
@@ -1444,21 +1450,24 @@ function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesD
   return { total: doc.variables.length, fromThisScreen: Array.isArray(slice.variables) ? slice.variables.length : 0, added: stats.added, conflicts: stats.conflicts.length, screens: doc._slices.length };
 }
 
-// The union again, from the slice each screen keeps beside it (all but `own`, this pull's: it is merged next), oldest
-// first so the newest value wins as it did; null when there is none.
+// The union again, from the slice each screen keeps beside it, oldest first so the newest value wins as it did;
+// null when there is none. `own`: this pull's, still the earlier one; the screen file beside it is already the new one.
+// A slice an older dtwin wrote does not name its Figma file, so its screen file does.
 function variablesFromSlices(dir: string, own: string): unknown {
-  const slices: Array<{ slice: VariablesDoc; file: string; screen: string; at: string }> = [];
+  const slices: Array<{ slice: VariablesDoc; file: string; screen: string; at: string; sourceFile?: string; sourceFileKey?: string }> = [];
   for (const d of fs.readdirSync(path.join(dir, "pages"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
     for (const name of fs.readdirSync(path.join(dir, "pages", d)).sort()) {
       const rel = `pages/${d}/${name}`;
-      if (!name.endsWith(".vars.json") || rel === own) continue;
+      if (!name.endsWith(".vars.json")) continue;
       const slice = readJsonOr(path.join(dir, rel), null);
       if (!isRecord(slice)) continue;
       const screen = name.slice(0, -".vars.json".length), file = `pages/${d}/${screen}.json`;
       // an older slice has no date: its screen's, when the screen file is of the same pull (a walk's has no `nodes`)
-      const doc = typeof slice.exportedAt === "string" ? slice : readJsonOr(path.join(dir, file), null);
-      const at = isRecord(doc) && typeof doc.exportedAt === "string" && (doc === slice || Array.isArray(doc.nodes)) ? doc.exportedAt : fs.statSync(path.join(dir, rel)).mtime.toISOString();
-      slices.push({ slice, file, screen, at });
+      const beside = readJsonOr(path.join(dir, file), null), doc = isRecord(beside) && Array.isArray(beside.nodes) && rel !== own ? beside : {};
+      const at = [slice.exportedAt, doc.exportedAt].find((t) => typeof t === "string") ?? fs.statSync(path.join(dir, rel)).mtime.toISOString();
+      const from = typeof slice.sourceFile === "string" ? slice : doc;
+      const text = (x: unknown): string | undefined => (typeof x === "string" && x ? x : undefined);
+      slices.push({ slice, file, screen, at, ...ifDefined("sourceFile", text(from.sourceFile)), ...ifDefined("sourceFileKey", text(from.sourceFileKey)) });
     }
   }
   let union: unknown = null;
