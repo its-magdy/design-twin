@@ -177,6 +177,8 @@ export interface Strokes {
   colors?: string[];
   /** every NON-solid stroke paint, in full */
   paints?: Paint[];
+  /** only with both `colors` and `paints`: the whole stack, bottom first, each entry the next of `colors` or of `paints` */
+  order?: Array<"color" | "paint">;
   weight?: number;
   /** per-side weights when strokeWeight is mixed */
   weights?: { top?: number; right?: number; bottom?: number; left?: number };
@@ -260,7 +262,7 @@ export interface FontSpec {
   openType?: string[];
   /** OpenType feature tags the designer turned off (`"liga" 0`). Absent = none; a tag in neither list is at the font's default. */
   openTypeOff?: string[];
-  /** first visible SOLID fill of the text, as hex */
+  /** the visible SOLID fill on top of the text, as hex */
   color?: string;
   // node-level only (not on runs[].font)
   align?: "left" | "center" | "right" | "justified";
@@ -284,6 +286,9 @@ export interface TextRun {
   textStyle?: string;
   fillStyle?: string;
   tokens?: TokenMap;
+  /** The run's visible paints, bottom first — only when they are more than one solid (a gradient, an image, a stack), which
+   *  `font.color` cannot say */
+  fills?: Paint[];
   /** This run's paragraph wrap style — only when the node-level `textWrapStyle` is mixed (else it is
    *  `font.textWrap` on the node); AUTO omitted. */
   textWrap?: "balance" | "pretty";
@@ -387,14 +392,16 @@ export interface TransformModifier {
 }
 export interface InstanceOverride { id: string; fields: string[] }
 /** exportAsync failed but the node's resolved outlines were recovered (assets.ts geometryOf). */
-export interface Geometry { fills?: string[]; strokes?: string[]; w?: number; h?: number }
+/** `fillRules`: the SVG `fill-rule` of each path in `fills` ("none" = an open path, not filled); absent = all "nonzero". */
+export interface Geometry { fills?: string[]; fillRules?: Array<"nonzero" | "evenodd" | "none">; strokes?: string[]; w?: number; h?: number }
 export interface TableCell extends Partial<TextFields> { row: number; col: number; fills?: Paint[];
   /** Figma's error: the cell could not be read, and only its place is known */
   unreadable?: string }
 export interface DevResource { name: string; url: string; nodeId?: string; inheritedNodeId?: string }
 /** Node-level style references (variables.ts nodeStyles): style NAMES, by slot. */
 export interface StyleRefs { fill?: string; stroke?: string; effect?: string; text?: string; grid?: string }
-/** `{ collectionName: modeName }` (an unreadable collection keeps its raw ids). */
+/** `{ collectionName: modeName }` (an unreadable collection keeps its raw ids; two collections of one name are each
+ *  `Name (key)`, mode-names.ts). */
 export type ModeMap = Record<string, string>;
 
 /** The text surface (text.ts serializeText), merged into a TEXT / TEXT_PATH node. */
@@ -562,6 +569,9 @@ export interface IrNode extends Partial<TextFields> {
   y?: number;
   box?: Box;
   renderBox?: RenderBox;
+  /** the own width and height of a layer that is turned or skewed, itself or by one above it (`box` is the upright box around
+   *  the result); absent when they equal `box`'s */
+  ownSize?: { w: number; h: number };
   layout?: LayoutSpec;
   layoutGrids?: LayoutGridSpec[];
   absolute?: true;

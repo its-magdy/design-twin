@@ -234,6 +234,17 @@
     const hash = k.indexOf("#");
     return hash === -1 ? k : k.slice(0, hash);
   };
+  function propNames(keys) {
+    const owner = /* @__PURE__ */ new Map();
+    for (const k of keys.slice().sort()) {
+      const name = propName(k);
+      if (!owner.has(name)) owner.set(name, k);
+    }
+    return new Map(keys.map((k) => {
+      const name = propName(k);
+      return [k, owner.get(name) === k ? name : k];
+    }));
+  }
   var propType = (t) => t;
   var nonEmpty = (o) => Object.keys(o).length ? o : void 0;
   function putNonEmpty(o, key, v) {
@@ -289,7 +300,9 @@
   var solidHex = (p) => rgbaToHex({ r: p.color.r, g: p.color.g, b: p.color.b, ...ifDefined("a", p.opacity) });
   function solidFromFills(fills) {
     if (!fills || fills === figma.mixed || !Array.isArray(fills)) return void 0;
-    const s = fills.find((f) => f.visible !== false && f.type === "SOLID");
+    const solids = fills.filter((f) => f.visible !== false && f.type === "SOLID");
+    const shown4 = solids.filter((f) => f.opacity !== 0);
+    const s = shown4[shown4.length - 1] || solids[solids.length - 1];
     return s ? solidHex(s) : void 0;
   }
   var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -576,6 +589,9 @@
       this.imageSizes = /* @__PURE__ */ new Map();
       this.varName = memoName((id) => figma.variables.getVariableByIdAsync(id), (id) => this.warn("variable metadata unavailable for '" + id + "' \u2014 token names unavailable; raw alias IDs retained where supported"));
       this.styleName = memoName((id) => figma.getStyleByIdAsync(id));
+      /** The names an instance's or component's properties are emitted under (util.ts propNames), by its id: what the layers in
+       *  it that a property drives say in `propRefs` (instance-refs.ts). */
+      this.propNamesOf = /* @__PURE__ */ new Map();
       /** Prototype destinations. */
       this.nodeName = memoName((id) => figma.getNodeByIdAsync(id));
       /** Variable collections, read to turn a node's pinned variable-mode ids into human names (theming). A file has a
@@ -587,6 +603,9 @@
         }
       });
       this.collection = this.collections.obj;
+      /** The collection names seen to be two collections' in this run (variables.ts resolveModeMap; the walk's root first, so
+       *  what its effective modes show holds for every layer below). */
+      this.sharedModeNames = /* @__PURE__ */ new Set();
       /** Every collection id this run looked up — how dumpVariables finds a library EXTENDED collection a frame pins. */
       this.collectionIds = () => this.collections.ids();
       /** Who asked this run to stop, if anyone: the designer's Cancel button, or the bridge giving up on the request
@@ -619,6 +638,20 @@
         if (ref2 && g.examples.length < WARN_EXAMPLES) g.examples.push(ref2);
       };
       this.info = info;
+    }
+    /** How many of the file's own collections have each name, read once per run: what makes a mode's plain name ambiguous
+     *  (variables.ts resolveModeMap) must be the same answer on every node. Empty when they cannot be listed. */
+    localCollectionNames() {
+      if (!this.localNames) this.localNames = this.readLocalNames();
+      return this.localNames;
+    }
+    async readLocalNames() {
+      const out = /* @__PURE__ */ new Map();
+      try {
+        for (const c of await figma.variables.getLocalVariableCollectionsAsync()) out.set(c.name, (out.get(c.name) || 0) + 1);
+      } catch (e) {
+      }
+      return out;
     }
     /** The opt-in reads this run makes: all off until its collector names them (useReads). */
     get reads() {
@@ -2395,6 +2428,7 @@
     indent,
     textStyle: nonEmpty2,
     // a reference (`ref`, defined below)
+    fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
     fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
     tokens: (v) => {
       if (!isObj4(v)) return "must be an object {fills: colour variable}";
@@ -2480,6 +2514,7 @@
     align: oneOf("inside", "outside", "center"),
     paints: refuse("only solid stroke `colors` can be written yet"),
     // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
+    order: refuse("it is read-only (how a mixed stroke stacks)"),
     variableWidth: (v) => isObj4(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
     dash: NOT_YET,
     cap: NOT_YET,
@@ -2710,6 +2745,7 @@
     fixedChildren: NOT_YET,
     strokesInLayout: trueOnly,
     radiusFull: refuse("set `radius` to the size it should render at"),
+    ownSize: refuse("it is a turned layer's own size, and `rotation` cannot be written yet; give `box` for an upright one"),
     rotation: NOT_YET,
     flipped: NOT_YET,
     skew: NOT_YET,
@@ -4779,6 +4815,9 @@
     }
   }
 
+  // ../bridge/src/mode-names.ts
+  var sharedCollectionName = (name, key) => name + " (" + key + ")";
+
   // src/variables.ts
   function isVariableAlias(v) {
     return !!v && typeof v === "object" && "type" in v && v.type === "VARIABLE_ALIAS";
@@ -4804,7 +4843,30 @@
     return nonEmpty(out);
   }
   async function boundTokens(node) {
-    return resolveBoundMap(node.boundVariables);
+    const out = await resolveBoundMap(node.boundVariables) || {};
+    for (const key of ["fills", "strokes"]) {
+      const paints3 = key === "fills" ? "fills" in node ? node.fills : void 0 : "strokes" in node ? node.strokes : void 0;
+      if (out[key] === void 0 || !isList(paints3) || paints3.every((p) => p.visible !== false)) continue;
+      const shown4 = await paintTokens(paints3.filter((p) => p.visible !== false));
+      const hidden2 = await paintTokens(paints3.filter((p) => p.visible === false));
+      const had = out[key];
+      const names = (Array.isArray(had) ? had : [had]).filter((n) => typeof n === "string" && (shown4.has(n) || !hidden2.has(n)));
+      const [first2, ...rest] = names;
+      if (first2 === void 0) delete out[key];
+      else out[key] = rest.length ? names : first2;
+    }
+    if (out.strokes !== void 0 && readOr(() => "strokeWeight" in node && node.strokeWeight === 0, false)) delete out.strokes;
+    return nonEmpty(out);
+  }
+  async function paintTokens(paints3) {
+    const bound = [];
+    for (const p of paints3) {
+      if (p.type === "SOLID" && p.boundVariables) bound.push(p.boundVariables.color);
+      if ("gradientStops" in p && isList(p.gradientStops)) {
+        for (const s of p.gradientStops) if (s.boundVariables) bound.push(s.boundVariables.color);
+      }
+    }
+    return new Set((await Promise.all(bound.map(resolveVar))).filter((x) => !!x));
   }
   async function styleName(id) {
     if (!id || id === figma.mixed) return void 0;
@@ -4833,23 +4895,38 @@
     });
     return nonEmpty(out);
   }
-  async function resolveModeMap(raw, skipSingleMode) {
+  async function resolveModeMap(raw, skipSingleMode, effective) {
     if (!raw || !Object.keys(raw).length) return void 0;
     const out = {};
-    for (const [collectionId, modeId] of Object.entries(raw)) {
-      const c = await run().collection(collectionId);
+    const read = await Promise.all(Object.entries(raw).map(async ([collectionId, modeId]) => ({ collectionId, modeId, c: await run().collection(collectionId) })));
+    const named2 = /* @__PURE__ */ new Map();
+    const others = await Promise.all(Object.keys(effective || {}).filter((id) => !(id in raw)).map((id) => run().collection(id)));
+    for (const c of read.map((x) => x.c).concat(others)) if (c && Array.isArray(c.modes)) named2.set(c.name, (named2.get(c.name) || 0) + 1);
+    const local = await run().localCollectionNames(), known = run().sharedModeNames;
+    named2.forEach((n, name) => {
+      if (n > 1) known.add(name);
+    });
+    const shared2 = (c) => known.has(c.name) || (local.get(c.name) || 0) > (readOr(() => c.remote, false) ? 0 : 1);
+    for (const { collectionId, modeId, c } of read) {
       if (!c || !Array.isArray(c.modes)) {
         out[collectionId] = modeId;
         continue;
       }
       if (skipSingleMode && c.modes.length <= 1) continue;
       const m = c.modes.find((x) => x.modeId === modeId);
-      out[c.name] = m ? m.name : modeId;
+      out[shared2(c) ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
     }
     return nonEmpty(out);
   }
   function variableModes(node) {
-    return resolveModeMap(node.explicitVariableModes, false);
+    const pins = node.explicitVariableModes;
+    return resolveModeMap(pins, false, pins && Object.keys(pins).length ? readOr(() => node.resolvedVariableModes, void 0) : void 0);
+  }
+  async function noteModeNames(node) {
+    try {
+      await resolveModeMap(node.resolvedVariableModes, true);
+    } catch (e) {
+    }
   }
   function resolvedModes(node) {
     return resolveModeMap(node.resolvedVariableModes, true);
@@ -5117,16 +5194,16 @@
   function flexIntent(src) {
     const l = { display: "flex", flexDirection: src.layoutMode === "VERTICAL" ? "column" : "row" };
     const isAutoSpacing = src.primaryAxisAlignItems === "SPACE_BETWEEN" || src.primaryAxisAlignItems === "SPACE_EVENLY" || src.primaryAxisAlignItems === "SPACE_AROUND";
-    if (src.itemSpacing && !isAutoSpacing) l.gap = src.itemSpacing;
-    const pad = [src.paddingTop, src.paddingRight, src.paddingBottom, src.paddingLeft];
+    if (src.itemSpacing && !isAutoSpacing) l.gap = round(src.itemSpacing);
+    const pad = [src.paddingTop, src.paddingRight, src.paddingBottom, src.paddingLeft].map((p) => round(p));
     if (pad.some((p) => p)) l.padding = pad;
     if (src.primaryAxisAlignItems && src.primaryAxisAlignItems !== "MIN") l.justifyContent = ALIGN[src.primaryAxisAlignItems];
     if (src.counterAxisAlignItems && src.counterAxisAlignItems !== "MIN") l.alignItems = ALIGN[src.counterAxisAlignItems];
     if (src.layoutWrap === "WRAP") {
       l.flexWrap = "wrap";
       if (src.counterAxisSpacing && src.counterAxisAlignContent !== "SPACE_BETWEEN") {
-        if (l.flexDirection === "column") l.columnGap = src.counterAxisSpacing;
-        else l.rowGap = src.counterAxisSpacing;
+        if (l.flexDirection === "column") l.columnGap = round(src.counterAxisSpacing);
+        else l.rowGap = round(src.counterAxisSpacing);
       }
       if (src.counterAxisAlignContent && src.counterAxisAlignContent !== "AUTO") l.alignContent = ALIGN[src.counterAxisAlignContent];
     }
@@ -5170,12 +5247,12 @@
     }
     if (n.layoutMode === "GRID") {
       const g = { display: "grid" };
-      const pad = [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft];
+      const pad = [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft].map((p) => round(p));
       if (pad.some((p) => p)) g.padding = pad;
       if ("gridColumnCount" in node && typeof n.gridColumnCount === "number") g.columns = n.gridColumnCount;
       if ("gridRowCount" in node && typeof n.gridRowCount === "number") g.rows = n.gridRowCount;
-      if ("gridColumnGap" in node && typeof n.gridColumnGap === "number") g.columnGap = n.gridColumnGap;
-      if ("gridRowGap" in node && typeof n.gridRowGap === "number") g.rowGap = n.gridRowGap;
+      if ("gridColumnGap" in node && typeof n.gridColumnGap === "number") g.columnGap = round(n.gridColumnGap);
+      if ("gridRowGap" in node && typeof n.gridRowGap === "number") g.rowGap = round(n.gridRowGap);
       if ("gridColumnSizes" in node && Array.isArray(n.gridColumnSizes) && n.gridColumnSizes.length) g.columnSizes = n.gridColumnSizes.map(simplifyTrack);
       if ("gridRowSizes" in node && Array.isArray(n.gridRowSizes) && n.gridRowSizes.length) g.rowSizes = n.gridRowSizes.map(simplifyTrack);
       if ("gridItemsPositioning" in node && n.gridItemsPositioning && n.gridItemsPositioning !== "MANUAL") g.autoFlow = String(n.gridItemsPositioning).toLowerCase();
@@ -5280,13 +5357,20 @@
     return Array.isArray(v) ? v : null;
   }
   function hasVisiblePaint(node, fills) {
-    if (fills && fills.some((p) => p.visible !== false)) return true;
+    const shows = (p) => p.visible !== false && p.opacity !== 0;
+    if (fills && fills.some(shows)) return true;
     const s = paints("strokes" in node ? node.strokes : void 0);
-    return !!s && s.some((p) => p.visible !== false);
+    return !!s && s.some(shows);
   }
   function hasArea(node) {
     if (!("width" in node) || typeof node.width !== "number" || typeof node.height !== "number") return true;
     return node.width > 0 && node.height > 0;
+  }
+  function fadedOut(node) {
+    return readOr(() => {
+      for (let n = node; n && n.type !== "PAGE"; n = n.parent) if ("opacity" in n && n.opacity === 0) return true;
+      return false;
+    }, false);
   }
   function paintsNothing(node, isVector, fills) {
     return !hasArea(node) || isVector && !hasVisiblePaint(node, fills);
@@ -5298,6 +5382,8 @@
     if (!fills.length && !strokes.length) return void 0;
     const out = {};
     if (fills.length) out.fills = fills;
+    const rules = ("fillGeometry" in node && node.fillGeometry ? node.fillGeometry : []).filter((p) => p && typeof p.data === "string" && !!p.data).map((p) => lower(p.windingRule || "NONZERO"));
+    if (rules.some((w) => w !== "nonzero")) out.fillRules = rules;
     if (strokes.length) out.strokes = strokes;
     if ("width" in node && typeof node.width === "number") {
       out.w = round(node.width);
@@ -5312,7 +5398,7 @@
     const rawFills = "fills" in node ? node.fills : void 0;
     const fills = Array.isArray(rawFills) ? rawFills : null;
     const kids2 = "children" in node && Array.isArray(node.children) ? node.children : null;
-    const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false) && !(kids2 && kids2.length > 0);
+    const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false && f.opacity !== 0) && !(kids2 && kids2.length > 0);
     let iconLike = false;
     if (ICON_CONTAINER_TYPES.has(node.type) && node.name && /icon|logo|illustration|avatar/i.test(node.name) && "width" in node && "findOne" in node && Math.max(node.width, node.height) <= 96) {
       try {
@@ -5359,10 +5445,15 @@
       if (svg && svg.indexOf("<svg") !== -1) {
         return { path: register({ id: node.id, name: node.name, format: "svg", text: svg }) };
       }
-      const geo = isVector ? geometryOf(node) : void 0;
+      const geo = isVector ? readOr(() => geometryOf(node), void 0) : void 0;
       if (geo) {
         stats.assetsGeometry++;
         return { geometry: geo };
+      }
+      if (fadedOut(node)) {
+        stats.assetsSkippedInvisible++;
+        if (isVector) r.warnKind("at 0% opacity, so Figma gave no file for it, and it has no outlines to stand in", node.name + " (" + node.id + ")");
+        return void 0;
       }
       stats.assetsFailed++;
       r.warnKind("asset export failed (no geometry to fall back on)", node.name + " (" + node.id + "): " + reason);
@@ -5372,6 +5463,10 @@
       if (hasImage && "exportAsync" in node) {
         const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 }, useAbsoluteBounds: true });
         if (!bytes || !bytes.length) {
+          if (fadedOut(node)) {
+            stats.assetsSkippedInvisible++;
+            return void 0;
+          }
           stats.assetsFailed++;
           r.warnKind("image asset export empty", node.name + " (" + node.id + ")");
           return void 0;
@@ -5379,6 +5474,10 @@
         return { path: register({ id: node.id, name: node.name, format: "png", base64: toBase64(bytes) }) };
       }
     } catch (e) {
+      if (fadedOut(node)) {
+        stats.assetsSkippedInvisible++;
+        return void 0;
+      }
       stats.assetsFailed++;
       r.warnKind("image asset export failed", node.name + " (" + node.id + "): " + errMsg(e));
     }
@@ -5597,28 +5696,31 @@
     if (!("strokes" in node) || !isList(node.strokes)) return void 0;
     const vis = node.strokes.filter((s) => s.visible !== false);
     if (!vis.length) return void 0;
+    const strokeNode = node;
+    const strokeWeight = strokeNode.strokeWeight;
+    if (strokeWeight === 0) return void 0;
     const out = {};
     const solids = vis.filter((s) => s.type === "SOLID");
     if (solids.length) out.colors = solids.map(solidHex);
-    if (vis.some((s) => s.type !== "SOLID")) {
-      const paints3 = await simplifyFills(vis);
+    const others = vis.filter((s) => s.type !== "SOLID");
+    if (others.length) {
+      const paints3 = await simplifyFills(others);
       if (paints3) out.paints = paints3;
+      if (solids.length) out.order = vis.map((s) => s.type === "SOLID" ? "color" : "paint");
     }
-    const strokeNode = node;
-    const strokeWeight = strokeNode.strokeWeight;
     if (strokeWeight && strokeWeight !== figma.mixed) {
-      out.weight = strokeWeight;
+      out.weight = round(strokeWeight);
     } else if (strokeWeight === figma.mixed) {
       const sides = {};
       SIDE_WEIGHTS.forEach(([k, s]) => {
         const v = numProp(node, k);
-        if (v != null) sides[s] = v;
+        if (v != null) sides[s] = round(v);
       });
       putNonEmpty(out, "weights", sides);
     }
     const n = strokeNode;
     if (n.strokeAlign) out.align = lower(n.strokeAlign);
-    if (n.dashPattern && n.dashPattern.length) out.dash = [...n.dashPattern];
+    if (n.dashPattern && n.dashPattern.length) out.dash = n.dashPattern.map((d) => round(d));
     if ("strokeCap" in node && n.strokeCap && n.strokeCap !== figma.mixed && n.strokeCap !== "NONE") out.cap = String(n.strokeCap).toLowerCase();
     if ("strokeJoin" in node && n.strokeJoin && n.strokeJoin !== figma.mixed && n.strokeJoin !== "MITER") out.join = String(n.strokeJoin).toLowerCase();
     if ("strokeMiterLimit" in node && typeof n.strokeMiterLimit === "number" && n.strokeMiterLimit !== 4) out.miter = n.strokeMiterLimit;
@@ -5918,6 +6020,11 @@
           if (ts) r.textStyle = ts;
           if (fs) r.fillStyle = fs;
           if (bv) r.tokens = bv;
+          const paints3 = isList(s.fills) ? s.fills.filter((p) => p.visible !== false) : [];
+          if (paints3.length > 1 || paints3.some((p) => p.type !== "SOLID")) {
+            const fills = await simplifyFills(paints3);
+            if (fills) r.fills = fills;
+          }
           if (wrapMixed && typeof s.textWrapStyle === "string" && s.textWrapStyle !== "AUTO") r.textWrap = lower(s.textWrapStyle);
           if (spacingMixed && typeof s.paragraphSpacing === "number" && s.paragraphSpacing) r.paragraphSpacing = s.paragraphSpacing;
           if (indentMixed && typeof s.paragraphIndent === "number" && s.paragraphIndent) r.paragraphIndent = s.paragraphIndent;
@@ -5987,7 +6094,13 @@
     if (isVariableAlias(v)) {
       return { token: await run().varName(v.id) || v.id };
     }
+    if (isExpression(v)) {
+      return { expressionFunction: v.expressionFunction, expressionArguments: await Promise.all(v.expressionArguments.map(simplifyVariableData)) };
+    }
     return v;
+  }
+  function isExpression(v) {
+    return !!v && typeof v === "object" && "expressionFunction" in v && "expressionArguments" in v && Array.isArray(v.expressionArguments);
   }
   var isAction = (a) => !!a;
   async function serializeAction(a) {
@@ -6238,9 +6351,22 @@
     const out = {};
     for (const k of PROP_REF_KEYS) {
       const ref2 = refs2[k];
-      if (ref2) out[k] = propName(ref2);
+      if (ref2) out[k] = ownerNames(node).get(ref2) || propName(ref2);
     }
     return nonEmpty(out);
+  }
+  function ownerNames(node) {
+    let up = readOr(() => node.parent, null);
+    while (up && up.type !== "INSTANCE" && up.type !== "COMPONENT" && up.type !== "COMPONENT_SET") up = up.parent;
+    if (!up) return /* @__PURE__ */ new Map();
+    const owner = up.type === "COMPONENT" && up.parent && up.parent.type === "COMPONENT_SET" ? up.parent : up;
+    const memo = run().propNamesOf;
+    let names = memo.get(owner.id);
+    if (!names) {
+      names = propNames(readOr(() => Object.keys((owner.type === "INSTANCE" ? owner.componentProperties : owner.type === "COMPONENT" || owner.type === "COMPONENT_SET" ? owner.componentPropertyDefinitions : null) || {}), []));
+      memo.set(owner.id, names);
+    }
+    return names;
   }
   function instanceOverrides(node) {
     if (node.type !== "INSTANCE") return void 0;
@@ -6380,9 +6506,9 @@
     putNonEmpty(indexed, "effects", await effectMap(effects, conv));
     return nonEmpty(Object.assign(await bindingMap(scalars, conv) || {}, indexed));
   }
-  async function collectMotion(node) {
+  async function collectMotion(node, root) {
     const out = {};
-    if ("timelines" in node && isList(node.timelines) && node.timelines.length) {
+    if ((root || !sharesTimelines(node)) && "timelines" in node && isList(node.timelines) && node.timelines.length) {
       out.timelines = node.timelines.map((t) => ({ id: t.id, duration: round(t.duration) }));
     }
     if ("manualKeyframeTracks" in node) {
@@ -6406,6 +6532,15 @@
       }));
     }
     return nonEmpty(out);
+  }
+  function sharesTimelines(node) {
+    const idsOf3 = (n) => n && "timelines" in n && isList(n.timelines) ? n.timelines.map((t) => t.id).join() : null;
+    try {
+      const own4 = idsOf3(node);
+      return own4 !== null && own4 === idsOf3(node.parent);
+    } catch (e) {
+      return false;
+    }
   }
   function unknownKindStyle(s, kind) {
     const fields2 = s;
@@ -6594,6 +6729,7 @@
       st.skew = out.skew;
       delete out.skew;
     }
+    delete out.ownSize;
     if (out.transform3d) {
       st.transform3d = out.transform3d;
       delete out.transform3d;
@@ -6691,10 +6827,12 @@
       const propTokens = {};
       const propEntries = Object.entries(componentProperties);
       const bound = await Promise.all(propEntries.map(([, cp]) => resolveBoundMap(cp.boundVariables)));
+      const names = propNames(propEntries.map(([k]) => k));
       propEntries.forEach(([k, cp], i) => {
-        props[propName(k)] = cp.value;
+        const name = names.get(k) || k;
+        props[name] = cp.value;
         const bv = bound[i];
-        if (bv && bv.value) propTokens[propName(k)] = bv.value;
+        if (bv && bv.value) propTokens[name] = bv.value;
       });
       putNonEmpty(out, "props", props);
       putNonEmpty(out, "propTokens", propTokens);
@@ -6793,6 +6931,10 @@
         if (Math.abs(skewDeg) > 0.01) out.skew = round(skewDeg);
       }
     }
+    if (out.box && "width" in node && typeof node.width === "number" && typeof node.height === "number") {
+      const size2 = { w: round(node.width), h: round(node.height) };
+      if (Math.abs(size2.w - out.box.w) > 0.02 || Math.abs(size2.h - out.box.h) > 0.02) out.ownSize = size2;
+    }
     const transformOrigin = transformOriginOf(node);
     if (transformOrigin) out.transformOrigin = transformOrigin;
     const transform3d = transform3dOf(node);
@@ -6874,7 +7016,7 @@
       if (pd) out.pluginData = pd;
     }
     if (r.reads.motion) {
-      const m = await collectMotion(node);
+      const m = await collectMotion(node, depth === 0 || assets === "none" && node.type === "COMPONENT");
       if (m) out.motion = m;
     }
     if (r.reads.sharedData) {
@@ -6959,6 +7101,30 @@
     return out;
   }
 
+  // src/prop-defs.ts
+  function propDefOf(k, d) {
+    const p = { key: k, type: propType(d.type) };
+    if (d.type === "VARIANT") {
+      if (d.variantOptions !== void 0) p.options = d.variantOptions;
+    }
+    if (d.defaultValue !== void 0) p.default = d.defaultValue;
+    if ((d.type === "INSTANCE_SWAP" || d.type === "SLOT") && Array.isArray(d.preferredValues) && d.preferredValues.length) {
+      p.preferredValues = d.preferredValues.map((v) => ({ type: v.type, key: v.key }));
+    }
+    if (d.description) p.description = d.description;
+    if (d.type === "SLOT" && d.slotSettings) {
+      const ss = d.slotSettings;
+      const slot = {};
+      if (typeof ss.stretchChildOnInsert === "boolean") slot.stretchChildOnInsert = ss.stretchChildOnInsert;
+      if (typeof ss.displayEmptyByDefault === "boolean") slot.displayEmptyByDefault = ss.displayEmptyByDefault;
+      if (typeof ss.minChildren === "number") slot.minChildren = ss.minChildren;
+      if (typeof ss.maxChildren === "number") slot.maxChildren = ss.maxChildren;
+      if (typeof ss.allowPreferredValuesOnly === "boolean") slot.allowPreferredValuesOnly = ss.allowPreferredValuesOnly;
+      putNonEmpty(p, "slotSettings", slot);
+    }
+    return p;
+  }
+
   // src/libraries.ts
   var UNKNOWN_LIBRARY = "unknown-library";
   function readRegistry(sink) {
@@ -7025,16 +7191,8 @@
       const defs = main.componentPropertyDefinitions;
       if (!defs || !Object.keys(defs).length) return void 0;
       const props = {};
-      for (const [k, d] of Object.entries(defs)) {
-        const p = { key: k, type: propType(d.type) };
-        if (d.type === "VARIANT" && Array.isArray(d.variantOptions)) p.options = d.variantOptions;
-        if (d.defaultValue !== void 0) p.default = d.defaultValue;
-        if (d.type === "INSTANCE_SWAP" && Array.isArray(d.preferredValues) && d.preferredValues.length) {
-          p.preferredValues = d.preferredValues.map((v) => ({ type: v.type, key: v.key }));
-        }
-        if (d.description) p.description = d.description;
-        props[propName(k)] = p;
-      }
+      const names = propNames(Object.keys(defs));
+      for (const [k, d] of Object.entries(defs)) props[names.get(k) || k] = propDefOf(k, d);
       return nonEmpty(props);
     } catch (e) {
       return void 0;
@@ -7050,10 +7208,11 @@
         continue;
       }
       if (!cp) continue;
+      const names = propNames(Object.keys(cp));
       for (const k of Object.keys(cp)) {
         const v = cp[k];
         if (!v) continue;
-        const name = propName(k);
+        const name = names.get(k) || k;
         const p = props[name] || (props[name] = { key: k, type: propType(v.type), observed: [] });
         if (v.value !== void 0 && p.observed.indexOf(v.value) === -1) p.observed.push(v.value);
       }
@@ -7283,31 +7442,14 @@
               entry.props = props;
               let variantCombos = 1;
               const defEntries = Object.entries(defs);
+              const names = propNames(defEntries.map(([k]) => k));
               const boundPerKey = await Promise.all(defEntries.map(([, d]) => resolveBoundMap(d.boundVariables)));
               for (const [i, [k, d]] of defEntries.entries()) {
-                const p = { key: k, type: propType(d.type) };
-                if (d.type === "VARIANT") {
-                  if (d.variantOptions !== void 0) p.options = d.variantOptions;
-                  variantCombos *= d.variantOptions ? d.variantOptions.length : 1;
-                }
-                if (d.defaultValue !== void 0) p.default = d.defaultValue;
-                if ((d.type === "INSTANCE_SWAP" || d.type === "SLOT") && Array.isArray(d.preferredValues) && d.preferredValues.length) {
-                  p.preferredValues = d.preferredValues.map((v) => ({ type: v.type, key: v.key }));
-                }
-                if (d.description) p.description = d.description;
-                if (d.type === "SLOT" && d.slotSettings) {
-                  const ss = d.slotSettings;
-                  const slot = {};
-                  if (typeof ss.stretchChildOnInsert === "boolean") slot.stretchChildOnInsert = ss.stretchChildOnInsert;
-                  if (typeof ss.displayEmptyByDefault === "boolean") slot.displayEmptyByDefault = ss.displayEmptyByDefault;
-                  if (typeof ss.minChildren === "number") slot.minChildren = ss.minChildren;
-                  if (typeof ss.maxChildren === "number") slot.maxChildren = ss.maxChildren;
-                  if (typeof ss.allowPreferredValuesOnly === "boolean") slot.allowPreferredValuesOnly = ss.allowPreferredValuesOnly;
-                  putNonEmpty(p, "slotSettings", slot);
-                }
+                const p = propDefOf(k, d);
+                if (d.type === "VARIANT") variantCombos *= d.variantOptions ? d.variantOptions.length : 1;
                 const dbv = boundPerKey[i];
                 if (dbv) p.tokens = dbv;
-                props[propName(k)] = p;
+                props[names.get(k) || k] = p;
               }
               if (variantCombos > 30) hygiene.push("variant explosion: '" + n.name + "' has " + variantCombos + " combinations (>30 \u2014 consider boolean/instance-swap props)");
             }
@@ -7547,6 +7689,7 @@
 
   // src/collect.ts
   async function serializeWithRefs(node, underHidden) {
+    await noteModeNames(node);
     const tree = await serialize(node, 0, void 0, underHidden);
     if (!tree) return { tree: null };
     const [ref2, dev, modes] = await Promise.all([
@@ -7946,6 +8089,9 @@
     const nodeId = toNodeId(rawId);
     if (!nodeId) throw new Error(NO_NODE_ID);
     const node = await findNodeById(nodeId, r.warn);
+    if (node.type === "PAGE" || node.type === "DOCUMENT") {
+      throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer \u2014 " + (node.type === "PAGE" ? "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id of a frame on it (`dtwin list children " + nodeId + "`)" : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
+    }
     r.useReads(autoCss(opts, node));
     const page = readOr(() => pageOf(node), null);
     const tree = await rootTree(r, node);
@@ -7962,6 +8108,7 @@
     if (!nodeId) throw new Error(NO_NODE_ID);
     const node = await findNodeById(nodeId, r.warn);
     const reference = await collectReference(node, opts);
+    checkCancelled();
     if (!reference) {
       throw new Error("Node " + nodeId + " could not be rendered (hidden, zero-size, or the export failed \u2014 see warnings).");
     }
@@ -7983,7 +8130,9 @@
     "LINE",
     "VECTOR",
     "BOOLEAN_OPERATION",
-    "TABLE"
+    "TABLE",
+    "TEXT_PATH",
+    "TRANSFORM_GROUP"
   ]);
   async function listPages(opts) {
     return withAllInstanceChildren(() => listPagesTree(opts));
@@ -8011,6 +8160,8 @@
           continue;
         }
         const frames = children.filter((nd) => TOP_LEVEL_TYPES.has(nd.type)).map(summarize);
+        const left = children.filter((nd) => !TOP_LEVEL_TYPES.has(nd.type) && readOr(() => nd.visible !== false, true));
+        if (left.length) sink("page '" + page.name + "': " + left.length + " top-level layer(s) not listed, of a type a page pull does not export (" + Array.from(new Set(left.map((nd) => nd.type))).join(", ") + ")");
         tellCollisionsApart(
           frames,
           children,

@@ -50,8 +50,8 @@ function flexIntent(src: FlexLike): LayoutSpec {
     src.primaryAxisAlignItems === "SPACE_BETWEEN" ||
     src.primaryAxisAlignItems === "SPACE_EVENLY" ||
     src.primaryAxisAlignItems === "SPACE_AROUND";
-  if (src.itemSpacing && !isAutoSpacing) l.gap = src.itemSpacing;
-  const pad = [src.paddingTop, src.paddingRight, src.paddingBottom, src.paddingLeft];
+  if (src.itemSpacing && !isAutoSpacing) l.gap = round(src.itemSpacing);
+  const pad = [src.paddingTop, src.paddingRight, src.paddingBottom, src.paddingLeft].map((p) => round(p));
   if (pad.some((p) => p)) l.padding = pad;
   if (src.primaryAxisAlignItems && src.primaryAxisAlignItems !== "MIN") l.justifyContent = ALIGN[src.primaryAxisAlignItems];
   if (src.counterAxisAlignItems && src.counterAxisAlignItems !== "MIN") l.alignItems = ALIGN[src.counterAxisAlignItems];
@@ -66,8 +66,8 @@ function flexIntent(src: FlexLike): LayoutSpec {
     // flex-direction: a row wrap's tracks are rows (row-gap), a column wrap's tracks are columns
     // (column-gap) — and there row-gap is the main-axis `gap`.
     if (src.counterAxisSpacing && src.counterAxisAlignContent !== "SPACE_BETWEEN") {
-      if (l.flexDirection === "column") l.columnGap = src.counterAxisSpacing;
-      else l.rowGap = src.counterAxisSpacing;
+      if (l.flexDirection === "column") l.columnGap = round(src.counterAxisSpacing);
+      else l.rowGap = round(src.counterAxisSpacing);
     }
     // align-content for wrapped tracks (AUTO = packed = default; SPACE_BETWEEN spreads them).
     if (src.counterAxisAlignContent && src.counterAxisAlignContent !== "AUTO") l.alignContent = ALIGN[src.counterAxisAlignContent];
@@ -151,12 +151,12 @@ export function layout(node: SceneNode): LayoutSpec | undefined {
     // Padding is derived here rather than above the branch: the flex path never used this copy —
     // flexIntent builds its own from the same four fields — so two expressions had to stay in step.
     const g: LayoutSpec = { display: "grid" };
-    const pad = [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft]; // [top, right, bottom, left]
+    const pad = [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft].map((p) => round(p)); // [top, right, bottom, left]
     if (pad.some((p) => p)) g.padding = pad;
     if ("gridColumnCount" in node && typeof n.gridColumnCount === "number") g.columns = n.gridColumnCount;
     if ("gridRowCount" in node && typeof n.gridRowCount === "number") g.rows = n.gridRowCount;
-    if ("gridColumnGap" in node && typeof n.gridColumnGap === "number") g.columnGap = n.gridColumnGap;
-    if ("gridRowGap" in node && typeof n.gridRowGap === "number") g.rowGap = n.gridRowGap;
+    if ("gridColumnGap" in node && typeof n.gridColumnGap === "number") g.columnGap = round(n.gridColumnGap);
+    if ("gridRowGap" in node && typeof n.gridRowGap === "number") g.rowGap = round(n.gridRowGap);
     // Per-track sizing (grid-template-columns/rows) — FLEX (fr) vs FIXED (px). Uniform grids omit these.
     if ("gridColumnSizes" in node && Array.isArray(n.gridColumnSizes) && n.gridColumnSizes.length) g.columnSizes = n.gridColumnSizes.map(simplifyTrack);
     if ("gridRowSizes" in node && Array.isArray(n.gridRowSizes) && n.gridRowSizes.length) g.rowSizes = n.gridRowSizes.map(simplifyTrack);

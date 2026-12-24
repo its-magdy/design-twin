@@ -426,6 +426,7 @@ var CATEGORY = {
   // overrides sit over the text STYLE the font came from
   paint: ["fills", "strokes", "effects", "opacity", "blendMode", "mask", "maskType"],
   layout: [
+    "ownSize",
     "layout",
     "widthMode",
     "heightMode",

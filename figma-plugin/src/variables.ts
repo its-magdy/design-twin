@@ -4,9 +4,10 @@ import type {
   TokenMap, StyleRefs, ModeMap, Variable as IrVariable, VariableCollection as IrVariableCollection, VariableValue as IrVariableValue,
   VariableAlias as IrVariableAlias, VariableComposedColor as IrVariableComposedColor, VariableExtension as IrVariableExtension,
 } from "../../bridge/src/doc-types.ts";
-import { anyProp, rgbaToHex, nonEmpty, putNonEmpty } from "./util";
+import { anyProp, isList, readOr, rgbaToHex, nonEmpty, putNonEmpty } from "./util";
 import { run } from "./run";
 import { isUnknownArray, ifDefined } from "../../bridge/src/json-util.ts";
+import { sharedCollectionName } from "../../bridge/src/mode-names.ts";
 
 // The one VARIABLE_ALIAS test. Takes `unknown` because it is fed from several untyped-at-runtime
 // places (bound-variable maps, valuesByMode entries, nested per-property binding objects).
@@ -49,7 +50,32 @@ export async function resolveBoundMap(bound: BoundVariableMap | null | undefined
 
 // node.boundVariables -> { property: tokenName }
 export async function boundTokens(node: SceneNode): Promise<TokenMap | undefined> {
-  return resolveBoundMap(node.boundVariables);
+  const out: TokenMap = (await resolveBoundMap(node.boundVariables)) || {};
+  // The node's own lists name a variable per paint, hidden ones too: a name that only hidden paints use is taken out. The
+  // others stay as Figma lists them (a gradient's stops, say).
+  for (const key of ["fills", "strokes"] as const) {
+    const paints: ReadonlyArray<Paint> | PluginAPI["mixed"] | undefined = key === "fills" ? ("fills" in node ? node.fills : undefined) : "strokes" in node ? node.strokes : undefined;
+    if (out[key] === undefined || !isList(paints) || paints.every((p) => p.visible !== false)) continue;
+    const shown = await paintTokens(paints.filter((p) => p.visible !== false));
+    const hidden = await paintTokens(paints.filter((p) => p.visible === false));
+    const had = out[key];
+    const names = (Array.isArray(had) ? had : [had]).filter((n): n is string => typeof n === "string" && (shown.has(n) || !hidden.has(n)));
+    const [first, ...rest] = names;
+    if (first === undefined) delete out[key];
+    else out[key] = rest.length ? names : first;
+  }
+  if (out.strokes !== undefined && readOr(() => "strokeWeight" in node && node.strokeWeight === 0, false)) delete out.strokes; // paint.ts writes no stroke at no width
+  return nonEmpty(out);
+}
+
+// The variables a list of paints is bound to: a solid's colour, a gradient's stops.
+async function paintTokens(paints: ReadonlyArray<Paint>): Promise<Set<string>> {
+  const bound: unknown[] = [];
+  for (const p of paints) {
+    if (p.type === "SOLID" && p.boundVariables) bound.push(p.boundVariables.color);
+    if ("gradientStops" in p && isList(p.gradientStops)) for (const s of p.gradientStops) if (s.boundVariables) bound.push(s.boundVariables.color);
+  }
+  return new Set((await Promise.all(bound.map(resolveVar))).filter((x): x is string => !!x));
 }
 
 // Per-node Figma STYLE references (fill/text/effect styles) — the pre-Variables way design
@@ -89,18 +115,28 @@ export async function nodeStyles(node: SceneNode): Promise<StyleRefs | undefined
 // below share this: the remote-collection fallback and the modes lookup live in ONE place, so a
 // future change (e.g. resolving mode.parentModeId for extended collections) can't be applied to one
 // and missed on the other.
-async function resolveModeMap(raw: { [collectionId: string]: string } | undefined, skipSingleMode: boolean): Promise<ModeMap | undefined> {
+async function resolveModeMap(raw: { [collectionId: string]: string } | undefined, skipSingleMode: boolean, effective?: { [collectionId: string]: string }): Promise<ModeMap | undefined> {
   if (!raw || !Object.keys(raw).length) return undefined;
   const out: ModeMap = {};
-  for (const [collectionId, modeId] of Object.entries(raw)) {
-    const c = await run().collection(collectionId);
+  const read = await Promise.all(Object.entries(raw).map(async ([collectionId, modeId]) => ({ collectionId, modeId, c: await run().collection(collectionId) })));
+  // Two collections may have one name (a file's own and a library's): each is then said with its key, never one over the
+  // other. Asked of the file's own collections and of every one in effect here, not only of the ones listed: a pin on one of
+  // the two is named as the root names it, so a reader can lay the pin over the root's modes. (Seen live: a node's
+  // effective modes alone did not show the second one, which the layer above had pinned.)
+  const named = new Map<string, number>();
+  const others = await Promise.all(Object.keys(effective || {}).filter((id) => !(id in raw)).map((id) => run().collection(id)));
+  for (const c of read.map((x) => x.c).concat(others)) if (c && Array.isArray(c.modes)) named.set(c.name, (named.get(c.name) || 0) + 1);
+  const local = await run().localCollectionNames(), known = run().sharedModeNames;
+  named.forEach((n, name) => { if (n > 1) known.add(name); });
+  const shared = (c: VariableCollection): boolean => known.has(c.name) || (local.get(c.name) || 0) > (readOr(() => c.remote, false) ? 0 : 1);
+  for (const { collectionId, modeId, c } of read) {
     if (!c || !Array.isArray(c.modes)) {
       out[collectionId] = modeId; // collection unreadable (remote) — keep raw ids over dropping the pin
       continue;
     }
     if (skipSingleMode && c.modes.length <= 1) continue; // no theme choice in a single-mode collection
     const m = c.modes.find((x) => x.modeId === modeId);
-    out[c.name] = m ? m.name : modeId;
+    out[shared(c) ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
   }
   return nonEmpty(out);
 }
@@ -109,7 +145,15 @@ async function resolveModeMap(raw: { [collectionId: string]: string } | undefine
 // is "Light") — the missing link for multi-theme codegen. Keyed off explicitVariableModes (the
 // actual pin points set ON this node).
 export function variableModes(node: SceneNode): Promise<ModeMap | undefined> {
-  return resolveModeMap(node.explicitVariableModes, false);
+  const pins = node.explicitVariableModes;
+  // read only where something is pinned, and guarded: the names it settles are no reason to lose the node
+  return resolveModeMap(pins, false, pins && Object.keys(pins).length ? readOr(() => node.resolvedVariableModes, undefined) : undefined);
+}
+
+/** Before a root's walk: note which collection names two of its effective collections share, so a pin on one of them deep
+ *  below is named as the root's `resolvedModes` name it. The modes themselves are read after the walk. */
+export async function noteModeNames(node: SceneNode): Promise<void> {
+  try { await resolveModeMap(node.resolvedVariableModes, true); } catch (e) { /* the read after the walk says so */ }
 }
 
 // The EFFECTIVE variable mode per collection at this node, resolving pins inherited from ANY
