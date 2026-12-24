@@ -142,8 +142,9 @@ function backFailed(failed: WriteResult, card: Card): WriteResult {
 /** What a card shows of a batch, read from the file: made again when the file changes under it (Stale). */
 export interface CardView {
   lines: CardLine[];
-  /** each line's Show me: the layers (by id, at most SHOW_CAP), or where a new frame lands */
-  shows: Array<{ ids: string[]; total: number; spot?: Spot }>;
+  /** each line's Show me: the layers (by id, at most SHOW_CAP), or where a new frame lands. `again`: the layers are other
+   *  lines' too (the locked layers' line), so Show all does not count them twice */
+  shows: Array<{ ids: string[]; total: number; spot?: Spot; again?: true }>;
   /** the dry run's sentences (commands.ts reviewLines), for Details */
   details: string[];
   why: string;
@@ -454,7 +455,7 @@ export function answerReview(id: string, action: CardAction, reason?: unknown): 
       if (p.landed) card.landed = mergeLanded(card.landed, p.landed);
       // Show what it changed: the lines' layers and anything it made.
       const ids: string[] = [];
-      for (const s of card.input.shows) for (const x of s.ids) if (ids.length < SHOW_CAP) ids.push(x);
+      for (const s of card.input.shows) for (const x of s.ids) if (ids.length < SHOW_CAP && ids.indexOf(x) < 0) ids.push(x);
       for (const a of p.result.applied) if (a.id && ids.length < SHOW_CAP) ids.push(a.id);
       try { await selectAndZoom(ids); } catch (e) { console.error("[export] could not select the preview:", e); }
       setState(card, "previewing", "On the canvas now — everyone in this file can see it. Keep it, or put it back.");
@@ -491,7 +492,7 @@ export async function showLines(id: string, index: number): Promise<string> {
   const pick = index < 0 ? card.input.shows : card.input.shows.slice(index, index + 1);
   const ids: string[] = [];
   let total = 0;
-  for (const s of pick) { for (const x of s.ids) if (ids.length < SHOW_CAP && ids.indexOf(x) < 0) ids.push(x); total += s.total; }
+  for (const s of pick) { for (const x of s.ids) if (ids.length < SHOW_CAP && ids.indexOf(x) < 0) ids.push(x); if (index >= 0 || !s.again) total += s.total; }
   if (!ids.length) {
     const spot = pick.map((s) => s.spot).find((s) => !!s);
     if (!spot) return "Nothing to show: it changes no layer that exists yet.";

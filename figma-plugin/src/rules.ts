@@ -12,6 +12,10 @@
 // exactly these matches. A real run with more than RULE_TOKEN_MIN matches must carry the token, and one whose matches
 // changed since is refused, as is one that matches nothing; once the designer approves (or previews) a batch that
 // waited, the matches are counted again and must still be the ones its card showed (`expect`).
+//
+// A match the designer locked (or one inside a locked layer) is skipped, and said (RuleMatch `locked`): the counts and
+// the token are of what will change. So one locked or unlocked while the card is up is a change of the matches, refused
+// like the rest; one locked as the batch runs stops it (locks.ts stillUnlocked).
 import type { WriteImpactStep, WriteOp } from "../../bridge/src/commands.ts";
 import { isPatchSet } from "../../bridge/src/patch-spec.ts";
 import { checkRule, describeScope, describeWhere, globMatch, MAX_RULE_MATCHES, RULE_SAMPLES, RULE_TOKEN_MIN, ruleToken, solidMatches, tokenCount, type CheckedRule, type RuleMatch } from "../../bridge/src/rule-spec.ts";
@@ -20,6 +24,8 @@ import { changesBefore, resolvePatchNode, type PatchTarget } from "./patch";
 import { patchUses, resolveRefs, type RefResolution, type Use } from "./tree-refs";
 import { boundVariableIds } from "./sources";
 import { errMsg } from "./util";
+import { lockedAs, lockFinder } from "./locks";
+import { lockedLayers, skippedLocked, type LockedLayer } from "../../bridge/src/lock-spec.ts";
 import type { OpProblem } from "./write-batch";
 import { goneAmong, goneFrom, inDocument, nodeById, removedWith } from "./node-lookup";
 
@@ -213,8 +219,16 @@ async function matchesOf(rule: CheckedRule, layers: readonly Hit[], bad: (m: str
   return out;
 }
 
+/** `hits` less the locked ones, and those as the replies name them. */
+function unlockedOf(hits: readonly Hit[]): { hits: Hit[]; locked: LockedLayer[] } {
+  const lockOn = lockFinder();
+  const locked: LockedLayer[] = [];
+  const open = hits.filter((h) => { const l = lockOn(h.node); if (l) locked.push(lockedAs(h.node, l)); return !l; });
+  return { hits: open, locked };
+}
+
 /** The dry run's view of a rule's matches: counts per page in the file's order, the first few, the token. */
-function matchOf(op: WriteOp, hits: readonly Hit[]): RuleMatch {
+function matchOf(op: WriteOp, hits: readonly Hit[], locked: readonly LockedLayer[]): RuleMatch {
   const pages: Array<{ page: string; count: number }> = [];
   const byPage = new Map<PageNode, { page: string; count: number }>();
   for (const h of hits) {
@@ -227,6 +241,7 @@ function matchOf(op: WriteOp, hits: readonly Hit[]): RuleMatch {
     samples: hits.slice(0, RULE_SAMPLES).map((h) => ({ id: h.node.id, name: h.node.name, page: h.page.name })),
     token: ruleToken(op, hits.map((h) => h.node.id + "@" + h.page.id), SESSION_SALT),
     needsToken: hits.length > RULE_TOKEN_MIN,
+    ...(locked.length ? { locked: lockedLayers(locked) } : {}),
   };
 }
 
@@ -261,15 +276,16 @@ export async function resolveRuleOps(ops: readonly WriteOp[], mode: RuleMode = {
     const before = problems.length;
     const shown = mode.kind === "approved" ? mode.expect.get(index) : undefined;
     const scoped = await layersIn(rule, bad, shown ? shown.selection : undefined);
-    const hits = await matchesOf(rule, scoped.hits, bad);
+    const { hits, locked } = unlockedOf(await matchesOf(rule, scoped.hits, bad));
     if (problems.length > before) continue;
-    const match = matchOf(op, hits);
+    const match = matchOf(op, hits, locked);
     matches.set(index, match);
     const what = "its rule (" + describeWhere(rule.where) + ") matches ";
     if (hits.length > MAX_RULE_MATCHES) { bad(what + hits.length + " layers on " + describeScope(rule.scope) + ", over " + MAX_RULE_MATCHES + ": narrow it (another kind, a name) or its scope (pages, the selection)"); continue; }
     if (mode.kind === "approved") {
-      if (shown !== undefined && shown.token !== match.token) { bad("the layers its rule matches are not the ones the card showed (" + String(tokenCount(shown.token)) + " then, " + hits.length + " now, or on other pages): send it again"); continue; }
+      if (shown !== undefined && shown.token !== match.token) { bad("the layers its rule matches are not the ones the card showed (" + String(tokenCount(shown.token)) + " then, " + hits.length + " now, or on other pages" + (match.locked ? "; it " + skippedLocked(match.locked) : "") + "): send it again"); continue; }
     } else if (mode.kind === "submit") {
+      if (!hits.length && match.locked) { bad(what + "only locked layers on " + describeScope(rule.scope) + ", so it " + skippedLocked(match.locked) + ": nothing to change (the designer locked them; they unlock them in Figma)"); continue; }
       if (!hits.length) { bad(what + "no layer on " + describeScope(rule.scope) + ": nothing to change (a dry run shows what it matches)"); continue; }
       if (op.token === undefined && match.needsToken) { bad(what + hits.length + " layers (over " + RULE_TOKEN_MIN + "): dry-run the batch first (dryRun: true) and send this op again with the `token` its `match` gives"); continue; }
       if (op.token !== undefined && op.token !== match.token) {

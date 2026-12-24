@@ -161,8 +161,11 @@ export function browserPathError(p: string): string | null {
 }
 
 
-// Injected before any page script, on every navigation: no transitions, no animations, no caret — so what
-// is measured and screenshotted is the resting state — and no smooth scrolling (a scroll-behavior:smooth
+// Injected before any page script, on every navigation: no transitions, no caret, every CSS animation brought to rest (its
+// end, or gone when it has none: page-runtime.ts calm, in every frame, and called by the readers) — so what is measured and
+// screenshotted is the resting state. Never `animation: none`: a layer that fades in with `forwards` from opacity 0 would
+// stay at 0 for good. The end of an animation that runs longer than 2 s is not announced, unless it brings its element in
+// (from transparent, or slid in within 4 s): it is a timer (the bar of a carousel), and finishing it at once would turn the page over in every frame. And no smooth scrolling (a scroll-behavior:smooth
 // box animates every scroll the probe or Playwright makes — scrollTop, scrollTo, scrollIntoView without a behavior; MDN
 // scroll-behavior — so a rect read after one would depend on timing; scroll-behavior changes no layout), plus a per-document
 // token, which is how a reload (a NEW document) is told apart from a same-document history change.
@@ -176,11 +179,15 @@ export function browserPathError(p: string): string | null {
 export const INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
 (() => {
   try { Object.defineProperty(window, "__dtProbeDoc", { value: Math.random().toString(36).slice(2), configurable: true }); } catch (e) {}
-  const css = "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
+  const css = "*,*::before,*::after{transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
   let sheet = null;
   const adopt = () => { try { if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(css); } if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; } catch (e) {} };
   adopt();
   const add = () => { adopt(); const s = document.createElement("style"); s.setAttribute("data-dt-probe", ""); s.textContent = css; (document.head || document.documentElement).appendChild(s); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", add, { once: true }); else add();
   addEventListener("load", adopt, { once: true });
+  addEventListener("animationend", (e) => { if (e.elapsedTime > 2 && !(window.__dt && window.__dt.entrance(e.target, e.animationName))) e.stopImmediatePropagation(); }, true);
+  let frames = 0;
+  const rest = () => { try { window.__dt.calm(frames++ % 30 === 0); } catch (e) {} requestAnimationFrame(rest); };
+  requestAnimationFrame(rest);
 })();`;

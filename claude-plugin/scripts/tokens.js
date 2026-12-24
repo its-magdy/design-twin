@@ -1017,7 +1017,7 @@ function normColor(v) {
   if (v == null) return null;
   const s = String(v).trim().toLowerCase();
   const key = colorKey(s);
-  if (key) return key;
+  if (key) return key.endsWith("00") ? "transparent" : key;
   const c = parseCssColor(s);
   if (c === null) return s;
   if (c.a === 0) return "transparent";

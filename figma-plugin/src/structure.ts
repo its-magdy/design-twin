@@ -35,6 +35,7 @@ import { newRestorePass, type Change, type OpProblem } from "./write-batch";
 import { addPlace, addSize, coordTo, keptSentence, sizeTo, sizingField, sizingTo, watch } from "./kept";
 import { goneFrom, inDocument, nodeById, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
+import { intoLocked, lockedAround } from "./locks";
 
 type Parent = PageNode | (SceneNode & ChildrenMixin);
 export interface MoveTarget { node: SceneNode; parent: Parent; index: number | undefined }
@@ -49,11 +50,6 @@ const plural = (n: number, one: string, many: string = one + "s"): string => n +
 /** The instance `n` is part of (itself, or one above it), or null. */
 function instanceAround(n: BaseNode): BaseNode | null {
   for (let p: BaseNode | null = n; p; p = p.parent) if (p.type === "INSTANCE") return p;
-  return null;
-}
-/** The locked layer `n` is, or is inside (the first one up from `n`), or null. */
-function lockedAround(n: BaseNode): BaseNode | null {
-  for (let p: BaseNode | null = n; p && p.type !== "PAGE" && p.type !== "DOCUMENT"; p = p.parent) if ("locked" in p && p.locked) return p;
   return null;
 }
 /** `n` is `of` or below it. */
@@ -112,8 +108,8 @@ function moveProblem(node: SceneNode, parent: BaseNode & ChildrenMixin): string 
   if (own) return own;
   const inst = instanceAround(parent);
   if (inst) return "parent " + label(parent) + " is " + (inst === parent ? "an instance" : "inside the instance " + label(inst)) + ", which cannot take new children";
-  const lock = lockedAround(parent);
-  if (lock) return "parent " + label(parent) + (lock === parent ? " is locked" : " is inside the locked layer " + label(lock)) + ": the designer locked it, so a write puts nothing into it (unlock it in Figma first)";
+  const lock = intoLocked(parent);
+  if (lock !== null) return lock;
   const from = node.parent;
   const same = !!from && from.id === parent.id;
   if (from && from.type === "COMPONENT_SET" && !same) return "node " + label(node) + " is a variant of the set " + label(from) + "; a variant moves only within its set (a set's variants come from its variant table: re-send the set's spec without it)";

@@ -438,6 +438,12 @@ console.log("overfull padding sides, per-side strokes, dropped specs, mutation g
   const same = (got: string[], want: string[]): boolean => JSON.stringify(got) === JSON.stringify(want);
   safe("a collapsed cell: the line on its right is the neighbour's left stroke in the design → no delta; its extra outer bottom edge is one", () =>
     same(sideRows(cells([{ dt: "9:21", line: 1 }], [1, 1, 1, 1]), "9:20"), ["bottom 0→1"]));
+  safe("…an untagged table's own border is the stroke of whichever layer around the cell has it, never the widest one; one no layer has is unverifiable", () => {
+    const e: Parameters<typeof compare>[0] = { frame: {}, nodes: [{ nodeId: "9:30", name: "Card", type: "FRAME", borderWidths: [0, 0, 8, 0] }, { nodeId: "9:31", name: "Table", type: "FRAME", borderWidth: 1 },
+      { nodeId: "9:32", name: "Cell", type: "FRAME", borderWidths: [0, 1, 0, 0], ancestorIds: ["9:31", "9:30"] }] };
+    const at = (line: number): VerifyReportV2 => compare(e, measured([{ ...node("9:32", sideStyles([0, 1, 0, 0])), styles: { ...sideStyles([0, 1, 0, 0]), sharedEdges: [[], [], [{ dt: null, line, outer: true, row: true, by: [{ dt: null, side: 2, table: true }] }], []] } }]));
+    return same(sideRows(at(1), "9:32"), []) && sideUnknown(at(1), "9:32").length === 0 && same(sideUnknown(at(5), "9:32"), ["bottom"]);
+  });
   safe("…nobody across (or separate borders, no sharedEdges): its own width decides", () => same(sideRows(compare(eC, measured([cellM("9:20", [1, 1, 1, 1])])), "9:20"), ["right 0→1", "bottom 0→1"]));
   safe("…neither cell has that line in the design (the neighbour states other sides, or no stroke at all): a delta", () =>
     same(sideRows(cells([{ dt: "9:22", line: 1 }]), "9:20"), ["right 0→1"]) && same(sideRows(cells([{ dt: "9:23", line: 1 }]), "9:20"), ["right 0→1"]));

@@ -13,10 +13,12 @@
 //
 // The dry run answers with a count per page and a few samples (RuleMatch), never the whole list, and a token for those
 // matches; a real run that matches more than RULE_TOKEN_MIN layers must carry it, and one whose matches changed since
-// is refused. This module is the pure half — the check, the words, the token; figma-plugin/src/rules.ts reads the file.
-// Dependency-free apart from hex-color.ts and name-match.ts (pure): the plugin bundle imports it.
+// is refused. A locked layer the rule fits is skipped: it is in neither the count nor the token, and said apart
+// (`locked`). This module is the pure half — the check, the words, the token; figma-plugin/src/rules.ts reads the file.
+// Dependency-free apart from hex-color.ts, name-match.ts and lock-spec.ts (pure): the plugin bundle imports it.
 import { HEX_COLOR_HINT, parseHexColor } from "./hex-color.ts";
 import { quoteList } from "./name-match.ts";
+import type { LockedLayers } from "./lock-spec.ts";
 
 /** A real run that matches more layers than this must carry the token its dry run returned (the review's layer limit). */
 export const RULE_TOKEN_MIN = 25;
@@ -44,6 +46,8 @@ export interface RuleMatch {
   token: string;
   /** true when a real run needs the token (more than RULE_TOKEN_MIN matches) */
   needsToken: boolean;
+  /** the locked layers the rule fits, which it leaves alone (absent: none) */
+  locked?: LockedLayers;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

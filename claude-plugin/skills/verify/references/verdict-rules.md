@@ -52,7 +52,9 @@ evidence.
 A tagged layer that is rendered but does not show is not measured either: it or an element above it is at `opacity: 0`, or
 it sits in a collapsed box that clips it (`height: 0; overflow: hidden`). The reason starts with `hidden:`. The probe first
 waits up to 2 seconds for one that is still fading in, then scrolls the page through once for one that shows only when
-scrolled to. Not held against a layer drawn in a hover/focus state, or one the design
+scrolled to. A CSS animation is measured at its end, so an entrance that keeps its last state (`forwards`, `both`) shows; an
+endless or scroll-driven one, and one that waits more than 2 seconds or is paused on a layer that shows without it, is
+taken away and the element's own style is measured. Not held against a layer drawn in a hover/focus state, or one the design
 does not show either (opacity 0 on it or above it).
 
 ## Page overflow at the design width (`overflowX`)
@@ -225,14 +227,17 @@ a ring's against the designed width; tolerance 0.5px either way, so a 1px design
 report it (`sharedEdges` names the cells across each side and the line drawn there). Per-side border widths on such an
 edge are compared as that one line: designed on either cell, it is right for both. An extra outer edge, a line neither
 cell has in the design, or a designed line that is not drawn is a delta; an undesigned line beside a cell that is no node
-of the design is `unverifiable`. So is every side of a cell in a table that is not a plain one (its display or its rows'
-changed, vertical writing, overlapping spans, a collapsed row, generated content between cells).
+of the design is `unverifiable`. A line the page puts on the row (`<tr>`) or its row group counts as that same line, and so
+does one the design has on the row: a row's own sides are compared with what its cells show. With separate borders a row
+draws no border at all, whatever its computed style says, so there only the cells' count. Unverifiable too is every side of a cell in a table that is not a plain one (its display or its rows'
+changed, vertical writing, overlapping spans, a collapsed row, generated content between cells, a border on a `<col>`).
 
 ## Excluded by method; numbers are px
 
 **Excluded by method** (`notComparable`, `unverifiable`) and the report's `limits` say what this method cannot see
 (shadows and blurs, gradient, image and stacked fills or strokes, a dashed stroke, italics, underline and strikethrough: one
-`notComparable` row each, so check them by eye; `::placeholder` colour unless reported, and never on an `<input type="date">` or another type that does not show its
+`notComparable` row each, so check them by eye — of stacked solid fills the colour they show together is compared, or the
+lowest one's when the build draws the others as layers; `::placeholder` colour unless reported, and never on an `<input type="date">` or another type that does not show its
 placeholder; `::before`/`::after`, a `rotate` that reads `transform: none`, the fill of
 an icon drawn by an `<img>`). Say them; they are not passes.
 

@@ -202,7 +202,8 @@ screens.
    so it stands for this change on these layers. A real run over 25 matches (the review's layer limit) without it is
    refused, as is one whose token no longer matches, one that matches nothing and one over 2000 matches. Each match then
    resolves and applies as a patch by id (`patch.ts`): a misfit refuses the batch, counted with three named; each keeps
-   what it replaces, so the batch is put back whole and stays one undo step. The reply is `{matched, pages}`.
+   what it replaces, so the batch is put back whole and stays one undo step. The reply is `{matched, pages}`. A locked
+   match is skipped and said (decision 27).
 9. **Source edits.** An existing local variable, local style or local main component may be changed; the
    dry run reports how many nodes or instances follow. Anything that lives in another library file is
    refused, with that file named.
@@ -457,7 +458,7 @@ screens.
       component this session made — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
       has a value other than the one it holds: a change other layers follow; each op's answer is its row's `source` in
       `WRITE_OPS`, and an op whose layer cannot be read then waits), or it is a
-      bulk change by rule (a `patchWhere` sets `bulkByRule`), or it deletes a layer this plugin session did not create
+      bulk change by rule (a `patchWhere` sets `bulkByRule`), or it changes a locked layer (decision 27), or it deletes a layer this plugin session did not create
       (decision 24), or the existing layers changed since the
       designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a delete:
       every layer it takes, an instance as one; a keyed
@@ -466,7 +467,7 @@ screens.
       session created do not count. The count is per plugin session and goes back to 0 when the designer approves a
       batch or keeps a preview. The dry run reports `wouldWait` and `waitReason` (and `waitingTicket` when one waits)
       by the same rule over what it can see (a keyed re-send's count, `changedLayers`, is the plugin's, planned against
-      the spec as sent). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
+      the spec as sent, or as bound to the file with `bind: true`). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
       and the batch is refused when their token is not the one the card was built from.
     - **At Apply, compared again** (#285, `figma-plugin/src/review-compare.ts`). What the batch would overwrite or remove is
       read as the card goes up (only the fields each op sets, whole: not the card's shortened words; for a layer that
@@ -861,6 +862,40 @@ screens.
       ticket and the tool's description are unchanged, so the write-cost baseline is too.
     - Not built: a picture for a card that offers no preview and deletes nothing (its words, Show me and the canvas
       say it); a larger view of one picture; an after picture for a write that did not wait.
+
+### Locks
+
+27. **A locked layer is the designer's (#286).** Figma's lock does not stop a plugin, so the write keeps it. A layer is
+    locked when it, or any layer above it up to its page, is; one this plugin session made is held to the same.
+
+    As built (#286): the lock is read in `figma-plugin/src/locks.ts` (`lockedAround`), its words are in
+    `bridge/src/lock-spec.ts`.
+    - **Refused before anything runs:** a new layer (`createFrame`, `createText`, a `createTree` that lands in a section)
+      into a locked parent or section; a move, a delete and a `replaceWithInstance` as decision 24 says; a keyed or
+      component re-send that adds or reorders a child inside a locked layer, or removes (or builds anew) a locked layer or
+      one that holds one. A section the batch is still to make is not locked, and an unlocked container that holds locked
+      layers still moves.
+    - **Waits, whatever "Review each change first" says:** a change of a locked layer's own values: `patch`, `setFill`,
+      `setText`, `setReactions`, `setVariableMode`, `clearVariableMode`, and a re-send that updates one. A component's
+      property definitions are its own values, and so is a locked child's place among its siblings when a re-send changes
+      it. A re-send moves only the kept children that change place, which are the ones named, and what it builds; a new
+      layer goes in beside them, so no other layer, the designer's own included, is moved. Between two kept children, the
+      ones built anew take the replaced ones' places in spec order: A, Note, B re-sent as B, A is B, Note, A. The card's first line names them for the whole batch, each once: "Changes 2 locked layers: 'Badge', 'Title'
+      (inside the locked 'Header')", five by name and the rest counted, with a Show me of its own.
+    - **Skipped by a rule:** a locked layer a `patchWhere` fits is left alone. The match counts and the token are of what
+      will change; the skipped ones are `match.locked: {count, layers}` in the dry run, "skips 1 locked layer: 'Badge'" on
+      the card's line and `skippedLocked` in the reply. A rule that fits only locked layers is refused, as one that matches
+      nothing is.
+    - **Not the layer's change:** a variable or a style carries to locked layers as to any other, and a main component to
+      its locked instances (its card line says how many: "12 layers follow, 3 of them locked"). A flow start belongs to the
+      page.
+    - **Read again right before each change.** The card's comparison with the file includes each lock, so a layer locked or
+      unlocked while the card is up brings it back anew. A rule's matches differ then, so its token refuses the batch. As
+      the batch runs, a locked layer that no card named stops it: it is put back, and shown anew when it had a card, or
+      refused when it needed none.
+    - **Dry run.** `writeImpact` gives the locked layers (`locked`), `wouldWait` counts them, and the refusals above are
+      `refusedByFile`. A `bind: true` re-send is bound to the file first (`figma-plugin/src/bind.ts`, which only reads), as the
+      write does, so both plan the same update: a locked text whose new font no longer binds its style, say, is refused in both.
 
 ## Build order
 

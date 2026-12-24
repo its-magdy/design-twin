@@ -13,7 +13,7 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 - [The call](#the-call) · [The ops](#the-ops) · [Replies](#replies)
 - [Tree spec (`createTree`)](#tree-spec-createtree) · [Design-system references](#design-system-references)
 - [Copies, rows, fragments](#copies-rows-fragments) · [Components](#components) · [Keyed re-send](#keyed-re-send) · [Spec from disk](#spec-from-disk)
-- [Patch](#patch) · [Patch by rule](#patch-by-rule) · [Source edits](#source-edits) · [Starting from nothing](#starting-from-nothing) · [Variable modes](#variable-modes) · [Prototype](#prototype) · [Move and delete](#move-and-delete) · [Swap a copy for an instance](#swap-a-copy-for-an-instance)
+- [Patch](#patch) · [Patch by rule](#patch-by-rule) · [Source edits](#source-edits) · [Starting from nothing](#starting-from-nothing) · [Variable modes](#variable-modes) · [Prototype](#prototype) · [Locked layers](#locked-layers) · [Move and delete](#move-and-delete) · [Swap a copy for an instance](#swap-a-copy-for-an-instance)
 - [What a write cannot set yet](#what-a-write-cannot-set-yet) · [Limits](#limits)
 
 ## The call
@@ -22,7 +22,7 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 the file; `client` names the file when several are connected (a connId, fileKey or part of the file name).
 
 A write may wait for the designer's review in the plugin window: always while **Review each change first** is on (the
-default), and even with it off for a source edit (`setVariable`, `setStyle`, any op that changes a main component or a layer inside one), a `patchWhere`, a
+default), and even with it off for a source edit (`setVariable`, `setStyle`, any op that changes a main component or a layer inside one), a `patchWhere`, a change of a locked layer ([below](#locked-layers)), a
 `delete` that takes a layer this plugin session did not create, or when the layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
 at most 45 s; if they have not answered by then it returns `{pending: true, ticket, why, waited, note}`:
 
@@ -84,7 +84,7 @@ calls and can bind variables. A create with no `parentId` lands on the current p
     row `[id, "created" | "updated" | "unchanged"]` in table order) · `createStyles` `{rows}` (per row `[id, …]`).
   - `seedTokens` `{seeded: file, tables: [{collection, id, result, modesAdded?, created?, updated?, unchanged}, …], unmapped?, partly?}`
     (`created` / `updated` list `[name, id]`, `unchanged` counts the rest; the styles table is `{styles: true, …}`).
-  - `patch` `{id, unbound?}` · `patchWhere` `{matched, pages, unbound?}` (how many layers, on how many pages; no ids) · `setVariable` `{id, modes}` · `setStyle` `{id}` · a mode op names the `collection` and
+  - `patch` `{id, unbound?}` · `patchWhere` `{matched, pages, unbound?, skippedLocked?}` (how many layers, on how many pages; no ids; the locked ones it left alone) · `setVariable` `{id, modes}` · `setStyle` `{id}` · a mode op names the `collection` and
     the mode `from` → `to` (`inherited` when none is set) · `setReactions` `{id, reactions, replaced, flowAdded?}` (how many it has
     now, and had; `flowAdded`: the flow Figma started on its own, the page having none) · `setFlowStart` `{id, flow, from?}` · `clearFlowStart` `{id, from}` (`from`: the flow's old name) · `move` `{id, parentId}` · `delete` `{id, deleted: true}` · `replaceWithInstance` `{id, swapped, carried, lost}` (the instance, the layer it replaced, and how many values it carried over and lost).
 - Refused whole, nothing changed (bar a library item already imported for it, which stays): an error saying why (Allow
@@ -94,8 +94,8 @@ calls and can bind variables. A create with no `parentId` lands on the current p
   may come back: with Allow edits turned off mid-batch nothing is put back; a value that cannot be restored is named in
   the error; a node already deleted stays deleted; an imported library item stays, and is not listed in `applied`.
   Read `applied` before a retry, so nothing is made twice.
-- A dry run: `{dryRun: true, creates, overwrites, moves?, deletes?, invalid, refusedByFile?, steps, editsAllowed,
-  wouldWait?, waitReason?, waitingTicket?, note}`; each step has `effect`, `target`, a one-sentence `change`, `fields` (one row per field of a
+- A dry run: `{dryRun: true, creates, overwrites, moves?, deletes?, invalid, refusedByFile?, locked?, steps, editsAllowed,
+  wouldWait?, waitReason?, waitingTicket?, note}` (`locked`: the locked layers it changes, in one line); each step has `effect`, `target`, a one-sentence `change`, `fields` (one row per field of a
   patch or a style), `warnings`, `invalid` (every problem), for a source edit `affects` and `refusedByFile`, for a `patchWhere` `match` ([below](#patch-by-rule)), for a `delete` `deletes: {layers, existing}`
   (what it takes, and how many of those layers this plugin session did not create), for a `replaceWithInstance`
   `swap: {component, variant?, carried, lost, resized?, existing}` ([below](#swap-a-copy-for-an-instance)), and for a
@@ -452,7 +452,8 @@ another op just set matches nothing yet — send it in a later call).
 Dry-run it first. Its step carries `match: {total, pages: [{page, count}], samples: [{id, name, page}], token,
 needsToken}` — counts per page and three samples, never the full list. A real run that matches more than 25 layers must
 carry that `token`; one whose matches changed since the dry run is refused (dry-run again), and so is one that matches
-nothing, or more than 2000 layers. A layer among the matches the patch does not fit refuses the batch, counted with a few
+nothing, or more than 2000 layers. A locked layer the rule fits is skipped: `total` and `token` leave it out, and
+`match.locked: {count, layers: [{id, name, inside?}]}` names it. A rule that fits only locked layers is refused. A layer among the matches the patch does not fit refuses the batch, counted with a few
 named. A patchWhere always waits for the designer's review (whatever the box says), its card line reading "40 layers
 matching text “Terms v1”: text “Terms v1” → “Terms v2” — on 'Flow A' (30), 'Flow B' (10)" with Show me; on Apply the
 matches are counted again, and the batch is refused if they are not the ones the card showed. The run is one undo step,
@@ -607,6 +608,21 @@ refused. `clearFlowStart {nodeId}` removes the flow the frame starts. All three 
 back when a later op of the batch fails. The flow ops of one batch are checked in order against each other: a clear
 frees a name for a later set, and two frames given one name are refused before anything runs. A destination the same
 batch deletes, moves or removes from a keyed re-send is refused (wire it in a later batch).
+
+## Locked layers
+
+A layer is locked when it, or a layer it is inside, is locked in Figma, whoever made it. A write never unlocks one.
+
+- Nothing goes into a locked layer: `createFrame`, `createText` and `createTree` into a locked parent or section are
+  refused before anything runs, and so are the moves, deletes and swaps below.
+- `patch`, `setFill`, `setText`, `setReactions`, `setVariableMode` and `clearVariableMode` on one are allowed and
+  **always wait for the designer's review**. The card and the dry run's `locked` name them: "Changes 2 locked layers:
+  'Badge', 'Title' (inside the locked 'Header')". Tell the user which locked layers the batch would change.
+- `patchWhere` skips them ([Patch by rule](#patch-by-rule)).
+- A keyed or component re-send waits the same way when it updates one, and is refused when it adds or reorders a layer
+  inside one, or removes one or a layer that holds one. Keep that part of the spec as it is, or ask the designer to unlock it.
+- `setVariable`, `setStyle` and a change of a main component reach locked layers as they do the rest.
+- One locked while the batch runs stops it: it is put back, and the error says which layer. Send it again.
 
 ## Move and delete
 

@@ -126,7 +126,7 @@ function normColor(v) {
   if (v == null) return null;
   const s = String(v).trim().toLowerCase();
   const key = colorKey(s);
-  if (key) return key;
+  if (key) return key.endsWith("00") ? "transparent" : key;
   const c = parseCssColor(s);
   if (c === null) return s;
   if (c.a === 0) return "transparent";
@@ -409,6 +409,7 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
 // design-to-code/probe-page.ts
 function collectCandidates(input) {
   const dt = window.__dt;
+  dt.calm(true);
   const SKIP = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
   const norm = (s) => (s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
   const pageRect = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -651,6 +652,7 @@ function collectCandidates(input) {
 }
 function measureElements(input) {
   const dt = window.__dt;
+  dt.calm(true);
   const px = (v) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
@@ -745,12 +747,13 @@ function measureElements(input) {
       if (d === "table-row" && last && last.rank === 3) last.rows.push(g);
       else groups.push({ rank: d === "table-row" ? 3 : rank, rows });
     }
-    const grid = { rows: [], spans: /* @__PURE__ */ new Map() };
+    const grid = { rows: [], trs: [], spans: /* @__PURE__ */ new Map() };
     for (const g of [...groups.filter((x) => x.rank === 0), ...groups.filter((x) => x.rank === 1 || x.rank === 3), ...groups.filter((x) => x.rank === 2)]) {
       const first = grid.rows.length, end = first + g.rows.length;
       for (let r = first; r < end; r++) grid.rows[r] = [];
       for (const [k, tr] of g.rows.entries()) {
         const row = first + k, cells = parts(tr, /^table-cell$/);
+        grid.trs[row] = tr;
         if (!cells) return null;
         let col = 0;
         for (const c of cells) {
@@ -799,7 +802,7 @@ function measureElements(input) {
         res.textFrom = typo.tagName.toLowerCase();
         if (own.mixed) res.textFromMixed = true;
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
-        let left = Infinity, right = -Infinity;
+        let left = Infinity, right = -Infinity, words = "";
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
           if (n.nodeType !== 3 || !(n.nodeValue || "").trim()) continue;
           const range = document.createRange();
@@ -808,14 +811,41 @@ function measureElements(input) {
           if (rr.w <= 0) continue;
           left = Math.min(left, rr.x);
           right = Math.max(right, rr.x + rr.w);
+          words += n.nodeValue || "";
         }
-        if (Number.isFinite(left)) textBox = { x: r2(left - fr.x), w: r2(right - left) };
-        else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
+        if (Number.isFinite(left)) {
+          const tt = typoCs.getPropertyValue("text-transform").trim(), up = words.trim(), chars = Array.from(tt === "uppercase" ? up.toUpperCase() : tt === "lowercase" ? up.toLowerCase() : up);
+          const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
+          let ink;
+          if (pen) {
+            pen.font = typoCs.getPropertyValue("font");
+            const a = pen.measureText(chars[0] ?? ""), z = pen.measureText(chars[chars.length - 1] ?? "");
+            const start = -(a.actualBoundingBoxLeft ?? 0), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
+          }
+          textBox = { x: r2(left - fr.x), w: r2(right - left), ...ink ? { ink } : {} };
+        } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
     const sides = (prop) => ["top", "right", "bottom", "left"].map((s) => px(cs.getPropertyValue(prop(s))));
     let strokeMemo;
     const transparentColour = (c) => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
+    if (item.layersSpec) {
+      const picture = (v) => v !== "" && v !== "none" && (/url\(|image\(/.test(v) || (v.match(/rgba?\([^)]*\)|color\([^)]*\)|okl\w+\([^)]*\)/g) ?? ["?"]).some((c) => c === "?" || !transparentColour(c)));
+      const drawn = (e, ps) => {
+        const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim();
+        return picture(bg) || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim());
+      };
+      const generated = (ps) => {
+        const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim();
+        return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps);
+      };
+      const own = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
+      styles.layersOver = picture(own) || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after") || Array.from(el.querySelectorAll("*")).slice(0, 500).some((c) => {
+        const r = c.getBoundingClientRect();
+        return r.left <= box.left + 2 && r.top <= box.top + 2 && r.right >= box.right - 2 && r.bottom >= box.bottom - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null);
+      });
+    }
     const splitTop = (v, sep) => {
       const out = [];
       let depth = 0, cur = "";
@@ -932,7 +962,7 @@ function measureElements(input) {
     const fill2 = () => {
       if (!item.isPaint) return { v: null, why: "not a vector/SVG node \u2014 its colour is backgroundColor" };
       if (tag === "img" || tag === "canvas" || tag === "picture") return { v: null, why: `an <${tag}>: its paint is pixels, not a CSS property`, source: "img" };
-      const shapes = [...el.matches(SHAPES2) ? [el] : [], ...Array.from(el.querySelectorAll(SHAPES2))];
+      const shapes = [...el.matches(SHAPES2) ? [el] : [], ...Array.from(el.querySelectorAll(SHAPES2)).filter((s) => s.closest("defs, clipPath, mask, symbol, pattern, marker") === null)];
       let stroke = null;
       for (const s of shapes) {
         const scs = getComputedStyle(s);
@@ -952,44 +982,85 @@ function measureElements(input) {
       if (mask && mask !== "none") return { v: null, why: "a mask-drawn icon with a transparent background", source: "background" };
       return { v: null, why: shapes.length ? "no SVG shape has a fill" : "no SVG shape, no background: nothing paints this node", source: "css" };
     };
+    let edgeColours = [];
     const sharedEdges = () => {
-      if (tag !== "td" && tag !== "th") return null;
-      const NAMES = ["top", "right", "bottom", "left"], none = [[], [], [], []];
+      if (tag !== "td" && tag !== "th" && tag !== "tr") return null;
+      const NAMES = ["top", "right", "bottom", "left"], none = [[], [], [], []], own = cs.getPropertyValue("display").trim();
+      edgeColours = [];
       const table = el.closest("table");
-      if (!table) return none;
-      const ts = getComputedStyle(table);
-      if (ts.getPropertyValue("border-collapse").trim() !== "collapse" || cs.getPropertyValue("display").trim() !== "table-cell") return none;
+      if (!table || own !== (tag === "tr" ? "table-row" : "table-cell")) return none;
+      const ts = getComputedStyle(table), collapse = ts.getPropertyValue("border-collapse").trim() === "collapse";
       const known = grids.get(table), grid = known === void 0 ? gridOf(table) : known;
       grids.set(table, grid);
-      const at = grid?.spans.get(el);
-      if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb") return NAMES.map(() => [{ dt: null, line: null }]);
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl";
+      const y = tag === "tr" ? grid?.trs.indexOf(el) ?? -1 : -1, w = Math.max(0, ...(grid?.rows ?? []).map((r) => r.length));
+      const at = tag === "tr" ? y >= 0 ? { row: y, col: 0, rows: 1, cols: w } : void 0 : grid?.spans.get(el);
+      if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb" || collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none")))
+        return collapse || tag === "tr" ? NAMES.map(() => [{ dt: null, line: null }]) : none;
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => e.getAttribute("data-dt-node");
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
-      const border = (c, side) => {
-        const s = getComputedStyle(c), v = (k) => s.getPropertyValue(`border-${side}-${k}`).trim();
-        return { style: v("style"), width: px(v("width")) ?? 0, clear: transparentColour(rgba(v("color"))) };
+      const border = (e, side) => {
+        const s = getComputedStyle(e), v = (k) => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();
+        return { style: v("style"), width: px(v("width")) ?? 0, color: rgba(v("color")), el: e };
       };
-      const drawn = (first, second) => {
-        if (first.style === "hidden" || second.style === "hidden") return 0;
-        const by = first.width - second.width || STYLES.indexOf(first.style) - STYLES.indexOf(second.style), won = by >= 0 ? first : second;
-        return won.clear ? 0 : won.width;
+      const shown = (l) => transparentColour(l.color) ? 0 : l.width;
+      const winner = (all) => all.some((l) => l.style === "hidden") ? { style: "none", width: 0, color: null, el: null } : all.reduce((a, b) => (b.width - a.width || STYLES.indexOf(b.style) - STYLES.indexOf(a.style)) > 0 ? b : a);
+      const group = (r) => {
+        const g = grid.trs[r]?.parentElement ?? null;
+        return g === null || g === table ? null : g;
       };
-      const range = (from, n) => Array.from({ length: n }, (_, k) => from + k);
-      const across = [
-        range(at.col, at.cols).map((c) => grid.rows[at.row - 1]?.[c]),
-        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col + at.cols : at.col - 1]),
-        range(at.col, at.cols).map((c) => grid.rows[at.row + at.rows]?.[c]),
-        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col - 1 : at.col + at.cols])
-      ];
-      return across.map((slots, i) => {
-        const cells = [...new Set(slots)];
-        if (cells.every((c) => c === void 0)) return [];
-        const own = border(el, NAMES[i] ?? ""), ownFirst = i === 2 || i === (ltr ? 1 : 3);
-        return cells.map((c) => {
-          if (c === void 0) return { dt: null, line: own.style === "hidden" || own.clear ? 0 : own.width, outer: true };
-          const theirs = border(c, NAMES[(i + 2) % 4] ?? "");
-          return { dt: c.getAttribute("data-dt-node"), line: ownFirst ? drawn(own, theirs) : drawn(theirs, own) };
-        });
+      return NAMES.map((_, i) => {
+        const out = [], seen = /* @__PURE__ */ new Set(), back = (i + 2) % 4, updown = i === 0 || i === 2;
+        const before = i === 2 || i === (ltr ? 1 : 3), step = before ? 1 : -1;
+        for (let k = 0; k < (updown ? at.cols : at.rows); k++) {
+          const r = updown ? i === 0 ? at.row : at.row + at.rows - 1 : at.row + k, c = updown ? at.col + k : before ? at.col + at.cols - 1 : at.col;
+          const cell = grid.rows[r]?.[c], r2nd = updown ? r + step : r, across = updown ? grid.rows[r2nd]?.[c] : grid.rows[r]?.[c + step];
+          if (cell && cell === across) {
+            if (tag === "tr" && !seen.has("gap")) {
+              seen.add("gap");
+              out.push({ dt: null, line: 0, outer: true, row: true });
+            }
+            continue;
+          }
+          const order = (mine, theirs) => before ? [mine, theirs] : [theirs, mine];
+          const parts = [];
+          const add = (e2, side) => {
+            if (e2) parts.push({ e: e2, side });
+          };
+          if (updown) {
+            for (const [e2, s] of order([grid.trs[r], i], [grid.trs[r2nd], back])) add(e2, s);
+            if (group(r) !== group(r2nd)) for (const [e2, s] of order([group(r), i], [group(r2nd), back])) add(e2, s);
+          } else if (c + step < 0 || c + step >= w) {
+            add(grid.trs[r], i);
+            add(group(r), i);
+          }
+          const cells = order(cell ? border(cell, i) : null, across ? border(across, back) : null).filter((l) => l !== null);
+          const edge = updown ? r2nd < 0 || r2nd >= grid.trs.length : c + step < 0 || c + step >= w;
+          let win;
+          if (collapse) {
+            const lines = [...cells, ...parts.map((p) => border(p.e, p.side)), ...edge ? [border(table, i)] : []];
+            if (!lines.length) continue;
+            win = winner(lines);
+          } else {
+            if (!cell) continue;
+            win = border(cell, i);
+          }
+          const drawnByPart = win.el !== null && parts.some((p) => p.e === win.el);
+          const by = [
+            ...[
+              ...tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : [],
+              ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))
+            ].filter((p) => p.dt !== null || drawnByPart),
+            ...collapse && edge && (idOf(table) !== null || win.el === table || border(table, i).style === "hidden") ? [{ dt: idOf(table), side: i, table: true }] : []
+          ];
+          if (edgeColours[i] == null && shown(win) > 0) edgeColours[i] = win.color;
+          const e = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...across && collapse ? {} : { outer: true }, ...by.length ? { by } : {}, ...drawnByPart || tag === "tr" ? { row: true } : {} };
+          const key = JSON.stringify([e, across ? idOf(across) ?? grid.spans.get(across) : null]);
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push(e);
+          }
+        }
+        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row) ? [] : out;
       });
     };
     const turned = (root) => {
@@ -1119,6 +1190,14 @@ function measureElements(input) {
           const ws = sides((s) => `border-${s}-width`);
           const i = ws.findIndex((w) => w !== null && w > 0);
           const st = i === -1 ? drawnStroke() : null;
+          if (!st && item.sidesSpec && (tag === "tr" || i === -1) && sharedEdges() !== null) {
+            const line = edgeColours.find((c, k2) => c != null && (item.sidesSpec?.[k2] ?? 0) > 0);
+            if (line != null) {
+              put(k, line, "");
+              putStroke();
+              break;
+            }
+          }
           put(k, st ? st.color : i === -1 ? null : rgba(cs.getPropertyValue(`border-${["top", "right", "bottom", "left"][i]}-color`)), "no border (border-width 0 on every side) and no ring (box-shadow 0 0 0 Npx) or outline at offset 0 / -width / -width/2");
           putStroke();
           break;
@@ -1855,7 +1934,40 @@ function installPageRuntime() {
     }
     return null;
   };
+  const LATE_MS = 2e3, SLIDE_MS = 4e3;
+  const settled = /* @__PURE__ */ new WeakSet();
+  const entering = /* @__PURE__ */ new WeakMap();
+  let roots = [];
+  const shadowRoots = (from) => Array.from(from.querySelectorAll("*")).flatMap((e) => e.shadowRoot ? [e.shadowRoot, ...shadowRoots(e.shadowRoot)] : []);
+  const calm = (deep = false) => {
+    if (deep && document.getAnimations) roots = shadowRoots(document);
+    for (const a of [document, ...roots].flatMap((r) => r.getAnimations?.() ?? [])) {
+      if (a.animationName === void 0 || settled.has(a)) continue;
+      settled.add(a);
+      try {
+        const t = a.effect?.getComputedTiming(), target = a.effect?.target ?? null;
+        if (a.timeline !== document.timeline || !t || !Number.isFinite(Number(t.endTime))) {
+          a.cancel();
+          continue;
+        }
+        if (a.playState === "paused" || Number(t.delay) > LATE_MS) {
+          a.cancel();
+          const s = target ? getComputedStyle(target, a.effect?.pseudoElement ?? null) : null;
+          if (!s || Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible") continue;
+        }
+        const kf = [...a.effect?.getKeyframes() ?? []], op = (k) => Number(k?.opacity ?? 1);
+        const way = t.direction ?? "normal", back = way.endsWith("reverse"), turns = way.startsWith("alternate") && Math.ceil(t.iterations ?? 1) % 2 === 0;
+        const from = kf[back ? kf.length - 1 : 0], to = kf[back !== turns ? 0 : kf.length - 1];
+        const far = (k) => Math.max(0, ...`${/translate\w*\([^)]*\)/.exec(k?.transform ?? "")?.[0].replace(/^\w+/, "") ?? ""} ${k?.translate ?? ""}`.match(/\d*\.?\d+/g)?.map(Number) ?? []);
+        if (target && (op(from) < op(to) || op(from) === op(to) && far(from) > far(to) && Number(t.endTime) <= SLIDE_MS)) entering.set(target, (entering.get(target) ?? /* @__PURE__ */ new Set()).add(a.animationName));
+        a.finish();
+      } catch {
+      }
+    }
+  };
   const dt = {
+    calm,
+    entrance: (el, name) => entering.get(el)?.has(name) === true,
     parent,
     paths,
     path: (el) => paths()(el),
@@ -2355,6 +2467,7 @@ function shapeNode(spec, match, raw, keys) {
   if (typeof tt === "string" && tt !== "") styles.textTransform = tt;
   const edges = raw.styles.sharedEdges;
   if (isSharedEdges(edges)) styles.sharedEdges = edges;
+  if (typeof raw.styles.layersOver === "boolean") styles.layersOver = raw.styles.layersOver;
   return {
     nodeId: spec.nodeId,
     matchedBy: match.matchedBy,
@@ -2372,13 +2485,14 @@ function isPaintedBy(x) {
   return typeof x === "object" && x !== null && "backgroundColor" in x && typeof x.backgroundColor === "string" && "via" in x && (x.via === "ancestor" || x.via === "child") && "tag" in x && typeof x.tag === "string" && "depth" in x && typeof x.depth === "number" && (!("dt" in x) || typeof x.dt === "string");
 }
 function isSharedEdges(x) {
-  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true)));
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true) && (!("row" in n) || n.row === true) && (!("by" in n) || Array.isArray(n.by) && n.by.every((b) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3)))));
 }
 function nameEdges(styles, matches) {
   if (!styles.sharedEdges) return;
   const known = /* @__PURE__ */ new Map();
   for (const m of matches) if ((m.matchedBy === "tag-alias" || m.matchedBy === "tag-shared-path") && m.cand && m.cand.dt !== null) known.set(m.cand.dt, m.nodeId);
-  styles.sharedEdges = styles.sharedEdges.map((side) => side.map((n) => ({ ...n, dt: n.dt === null ? null : known.get(n.dt) ?? n.dt })));
+  const nameOf = (dt) => dt === null ? null : known.get(dt) ?? dt;
+  styles.sharedEdges = styles.sharedEdges.map((side) => side.map((n) => ({ ...n, dt: nameOf(n.dt), ...n.by ? { by: n.by.map((b) => ({ ...b, dt: nameOf(b.dt) })) } : {} })));
 }
 function census(nodes, notMeasured) {
   const c = { tag: 0, sharedPath: 0, tagAlias: 0, text: 0, textOrdinal: 0, position: 0, frame: 0, notMeasured: notMeasured.length };
@@ -4695,7 +4809,23 @@ function subjectRead(arg) {
   const ctrl = st && st.opener === el && st.control && st.control.isConnected ? st.control : null;
   const stop = stops.findIndex((s) => s === el || s === f || s === ctrl);
   const inner = stop < 0 ? stops.find((s) => s !== el && el.contains(s)) : void 0;
+  let group;
+  if (stop < 0 && st) {
+    const RADIO = "input[type=radio i]", radios = el.matches(RADIO) ? [el] : Array.from(el.querySelectorAll(RADIO)), radio = radios.length === 1 ? radios[0] : void 0;
+    const name = radio ? radio.getAttribute("name") ?? "" : "";
+    const item = f ?? ctrl ?? el, role = (item.getAttribute("role") || "").toLowerCase();
+    const box = role === "tab" ? item.closest("[role=tablist i]") : role === "radio" ? item.closest("[role=radiogroup i]") : null;
+    if (radio && name !== "" && stops.some((s) => s.matches(RADIO) && s.getAttribute("name") === name && s.form === radio.form && s.getRootNode?.() === radio.getRootNode?.())) group = "native";
+    else if (box && !inner) {
+      const at = stops.find((s) => box.contains(s) && (s.getAttribute("role") || "").toLowerCase() === role);
+      if (at) {
+        group = "arrows";
+        st.roving = { from: at, to: item };
+      }
+    }
+  }
   return {
+    ...group ? { group } : {},
     id,
     count: 1,
     closedIn,
@@ -4707,6 +4837,18 @@ function subjectRead(arg) {
     tabindex: el.getAttribute("tabindex"),
     tag: el.tagName.toLowerCase()
   };
+}
+function rovingStart(_arg) {
+  const r = window.__dtBeh?.roving;
+  const box = r ? r.to.closest("[role=tablist i], [role=radiogroup i]") : null;
+  if (!r || !box || !r.from.isConnected || !r.to.isConnected) return null;
+  r.from.focus();
+  if (window.__dt.active() !== r.from) return null;
+  return { presses: Math.min(30, box.querySelectorAll("[role=tab i], [role=radio i]").length), vertical: (box.getAttribute("aria-orientation") || "").toLowerCase() === "vertical" };
+}
+function rovingThere(_arg) {
+  const r = window.__dtBeh?.roving;
+  return !!r && window.__dt.active() === r.to;
 }
 function focusBefore(arg) {
   const st = window.__dtBeh;
@@ -4743,6 +4885,24 @@ function focusedStop(arg) {
     boxShadow: cs.getPropertyValue("box-shadow"),
     focusVisible: fv
   };
+}
+function wrapperLooks(arg) {
+  const st = window.__dtBeh, el = st ? st.stops[arg.i] : void 0;
+  const out = [];
+  if (!st || !el) return out;
+  const FIELD = "input:not([type=checkbox i], [type=radio i], [type=button i], [type=submit i], [type=reset i]), textarea, select, [contenteditable], [role=combobox i], [role=textbox i]";
+  const field2 = el.matches(FIELD);
+  for (let p = window.__dt.parent(el); p && p !== document.body && p !== document.documentElement && out.length < 6; p = window.__dt.parent(p)) {
+    const box = p;
+    if (st.stops.some((s) => s !== el && window.__dt.within(s, box) && (!field2 || s.matches(FIELD)))) break;
+    const look = [null, "::before", "::after"].map((ps) => {
+      const s = getComputedStyle(box, ps);
+      return ["outline-style", "outline-width", "outline-color", "outline-offset", "box-shadow", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "border-top-width", "border-bottom-width", "background-color", "background-image", "opacity", "content"].map((k) => s.getPropertyValue(k)).join("|");
+    }).join("/");
+    const r = box.getBoundingClientRect();
+    out.push({ look, x: r.x, y: r.y, w: r.width, h: r.height });
+  }
+  return out;
 }
 function blurActive(_arg) {
   const a = document.activeElement;
@@ -4997,14 +5157,44 @@ function dialogTabbables(_arg) {
   }
   return n;
 }
-function expanderFind(_arg) {
+function tipsMark(_arg) {
+  const st = window.__dtBeh;
+  if (st) st.tips = Array.from(document.querySelectorAll("[role=tooltip i]")).filter((e) => window.__dt.visible(e, { sized: true, opacity: true }));
+}
+function tipGone(_arg) {
+  return (window.__dtBeh?.tips ?? []).some((e) => !e.isConnected || !window.__dt.visible(e, { sized: true, opacity: true }));
+}
+function expanderPopup(_arg) {
+  const st = window.__dtBeh, x = st ? st.expander : null, before = st ? st.shownBefore : void 0;
+  if (!x || !before) return true;
+  if (!/^(false)?$/i.test((x.getAttribute("aria-haspopup") || "").trim()) || x.matches("[role=combobox i]")) return true;
+  const dt = window.__dt, isNew = (e) => !before.has(e) && dt.visible(e, { sized: true, opacity: true });
+  const opened = (x.getAttribute("aria-controls") || "").split(/\s+/).map((id) => id ? document.getElementById(id) : null).find((e) => e !== null);
+  if (opened && opened.matches("[role=menu i], [role=listbox i], [role=tree i], [role=grid i], [role=dialog i], [popover]")) return true;
+  for (const e of Array.from(document.body?.querySelectorAll("*") ?? [])) {
+    if (x.contains(e) || !isNew(e)) continue;
+    let p = dt.parent(e), inNew = false;
+    for (; p && p !== document.body && p !== document.documentElement && !inNew; p = dt.parent(p)) inNew = isNew(p);
+    if (!inNew && /^(absolute|fixed)$/.test(getComputedStyle(e).getPropertyValue("position").trim())) return true;
+  }
+  return false;
+}
+function expanderFind(arg) {
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   if (!st || !d) return { path: null, nativePicker: false, desc: "" };
   const dt = window.__dt;
   const ok = (el) => dt.visible(el, { opacity: true }) && !el.matches(":disabled");
-  const x = Array.from(d.querySelectorAll('[aria-expanded="false" i]')).find(ok);
+  if (arg.first) {
+    const POPUP = "[role=menu i], [role=listbox i], [role=tree i], [role=grid i], [role=dialog i], [popover]";
+    const says = (e) => e.matches('[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=""])') || (e.getAttribute("aria-controls") || "").split(/\s+/).some((id) => id !== "" && document.getElementById(id)?.matches(POPUP) === true);
+    const all = Array.from(d.querySelectorAll('[aria-expanded="false" i]')).filter(ok);
+    st.expanders = [...all.filter(says), ...all.filter((e) => !says(e))];
+  }
+  const left = st.expanders ?? [], at = left.findIndex((e) => e.isConnected && ok(e)), x = at < 0 ? void 0 : left[at];
+  st.expanders = at < 0 ? [] : left.slice(at + 1);
   st.expander = x ?? null;
+  st.shownBefore = new WeakSet(x ? Array.from(document.body?.querySelectorAll("*") ?? []).filter((e) => dt.visible(e, { sized: true, opacity: true })) : []);
   if (x) return { path: dt.path(x), nativePicker: false, desc: dt.describe(x, ["role"], true) };
   const native = Array.from(d.querySelectorAll("select, input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i], input[type=color i]")).some(ok);
   return { path: null, nativePicker: native, desc: "" };
@@ -5593,6 +5783,7 @@ function a11yUnit(ctx) {
       }
       const reachRows = [];
       let reachedOk = 0, reachTotal = 0;
+      const roving = [];
       for (const s of subs) {
         if (s.count !== 1) continue;
         reachTotal++;
@@ -5618,8 +5809,16 @@ function a11yUnit(ctx) {
             reachRows.push({ id: "keyboard.reachable", status: "not-run", nodeId: s.id, detail: `not-run: the Tab walk stopped at ${WALK_CAP} Tab presses (${nStops} stops) before reaching it`, evidence: ev });
             continue;
           }
+          if (s.group === "native") {
+            reachedOk++;
+            continue;
+          }
           if (s.inside !== null) {
             reachRows.push({ id: "keyboard.reachable", status: "not-run", nodeId: s.id, detail: `not-run: the opener is a container; Tab reaches ${s.inside} inside it, which is not the opener's own control${s.why !== null ? ` \u2014 ${s.why}` : ""} (keyboard.activation reports it)`, evidence: ev });
+            continue;
+          }
+          if (s.group === "arrows") {
+            roving.push({ s, ev });
             continue;
           }
           reachRows.push({ id: "keyboard.reachable", status: "fail", nodeId: s.id, detail: `not reached by Tab (computed visibility ${s.visibility || "?"}, tabindex ${s.tabindex ?? "none"}, <${s.tag}>) \u2014 a keyboard user cannot reach this control; hover-only actions must stay focusable (opacity + :focus-within, never visibility:hidden), and a clickable non-button needs tabindex="0" or a <button>`, evidence: ev });
@@ -5631,7 +5830,10 @@ function a11yUnit(ctx) {
         }
         reachedOk++;
       }
-      for (const c of perElement("keyboard.reachable", reachRows, reachedOk, reachTotal, "interactive element(s) reached by Tab and visible while focused")) u.add(c);
+      const addReach = () => {
+        for (const c of perElement("keyboard.reachable", reachRows, reachedOk, reachTotal, "interactive element(s) reached by Tab (or the arrow keys of their group) and visible while focused")) u.add(c);
+      };
+      if (!roving.length) addReach();
       if (reachTotal === 0) u.add({ id: "keyboard.reachable", status: "not-run", detail: "not-run: the expectation lists no click/press interaction tagged exactly once on the screen" });
       const fvRows = [];
       let fvOk = 0;
@@ -5663,20 +5865,37 @@ function a11yUnit(ctx) {
           fvRes.push({ i, status: "not-run", detail: "not-run: invisible while focused (keyboard.reachable reports it when it is an interaction)" });
           continue;
         }
-        const M = 8;
-        const x0 = Math.max(0, Math.floor(f.rect.x - M)), y0 = Math.max(0, Math.floor(f.rect.y - M));
-        const x1 = Math.min(f.vw, Math.ceil(f.rect.x + f.rect.w + M)), y1 = Math.min(f.vh, Math.ceil(f.rect.y + f.rect.h + M));
-        if (x1 - x0 < 1 || y1 - y0 < 1) {
+        const around = (r) => {
+          const M = 8, x0 = Math.max(0, Math.floor(r.x - M)), y0 = Math.max(0, Math.floor(r.y - M));
+          const x1 = Math.min(f.vw, Math.ceil(r.x + r.w + M)), y1 = Math.min(f.vh, Math.ceil(r.y + r.h + M));
+          return x1 - x0 < 1 || y1 - y0 < 1 ? null : { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+        };
+        const clip = around(f.rect);
+        if (!clip) {
           fvRes.push({ i, status: "not-run", detail: "not-run: off screen while focused" });
           continue;
         }
-        const clip = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
         const focusedPng = await shot(clip);
+        const looksFocused = await page.evaluate(wrapperLooks, { i });
         await page.evaluate(blurActive, null);
         await raf2(page);
         const blurredPng = await shot(clip);
         const evidence = { outlineStyle: f.outlineStyle, outlineWidth: f.outlineWidth, boxShadow: f.boxShadow, focusVisible: f.focusVisible };
-        if (focusedPng.equals(blurredPng)) fvRes.push({ i, status: "fail", detail: `no visible focus indicator: focused and unfocused look identical (\xB18 px around it) \u2014 outline-style ${f.outlineStyle || "?"}, box-shadow ${f.boxShadow || "?"}; a utility that hides the outline needs a visible replacement on :focus-visible (e.g. Tailwind v4 focus-visible:outline-solid, or a ring)`, evidence });
+        let same = focusedPng.equals(blurredPng);
+        const looks = same ? await page.evaluate(wrapperLooks, { i }) : [];
+        const wrap = looks.filter((w, k) => looksFocused[k] !== void 0 && looksFocused[k].look !== w.look);
+        const l = Math.min(...wrap.map((w) => w.x)), t = Math.min(...wrap.map((w) => w.y));
+        const wide = wrap.length ? around({ x: l, y: t, w: Math.max(...wrap.map((w) => w.x + w.w)) - l, h: Math.max(...wrap.map((w) => w.y + w.h)) - t }) : null;
+        if (wide) {
+          const before = await shot(wide);
+          u.act();
+          if (await page.evaluate(focusBefore, { i })) await page.keyboard.press("Tab");
+          await raf2(page);
+          if ((await page.evaluate(focusedStop, { i })).ok) same = (await shot(wide)).equals(before);
+          await page.evaluate(blurActive, null);
+          await raf2(page);
+        }
+        if (same) fvRes.push({ i, status: "fail", detail: `no visible focus indicator: focused and unfocused look identical (\xB18 px around it, and around any box that wraps it alone) \u2014 outline-style ${f.outlineStyle || "?"}, box-shadow ${f.boxShadow || "?"}; a utility that hides the outline needs a visible replacement on :focus-visible (e.g. Tailwind v4 focus-visible:outline-solid, or a ring)`, evidence });
         else {
           fvRes.push({ i, status: "pass", detail: "", evidence });
           fvOk++;
@@ -5725,6 +5944,26 @@ function a11yUnit(ctx) {
       }
       for (const c of perElement("a11y.name", nameRows, nameOk, info.length, nameWhat)) u.add(c);
       if (info.length === 0) u.add({ id: "a11y.name", status: "not-run", detail: "not-run: Tab reached no focusable element" });
+      if (!roving.length) return;
+      u.phase("keyboard.reachable");
+      for (const { s, ev } of roving) {
+        await markOpenerSeen(page, s.id, u.act);
+        await page.evaluate(subjectRead, { id: s.id });
+        let there = false;
+        for (const second of [false, true]) {
+          const g = there ? null : await page.evaluate(rovingStart, null);
+          for (let i = 0; g !== null && !there && i < g.presses; i++) {
+            u.guard();
+            u.act();
+            await page.keyboard.press(g.vertical !== second ? "ArrowDown" : "ArrowRight");
+            await raf2(page);
+            there = await page.evaluate(rovingThere, null);
+          }
+        }
+        if (there) reachedOk++;
+        else reachRows.push({ id: "keyboard.reachable", status: "fail", nodeId: s.id, detail: `reached neither by Tab nor by the arrow keys (tabindex ${s.tabindex ?? "none"}, <${s.tag}>) \u2014 Tab enters its group at another control, so the arrow keys must move focus to this one`, evidence: ev });
+      }
+      addReach();
     }
   };
 }
@@ -5963,7 +6202,11 @@ function keyUnit(ctx, b) {
       const modal = kind.modal || kind.ariaModal;
       u.phase("dialog.focus-on-open");
       await park(page);
-      const f0 = await page.evaluate(focusVsDialog, { destId });
+      let f0 = await page.evaluate(focusVsDialog, { destId });
+      for (const until = Date.now() + 1e3; !f0.inside && Date.now() < until; ) {
+        await sleep4(50);
+        f0 = await page.evaluate(focusVsDialog, { destId });
+      }
       add(f0.inside ? { id: "dialog.focus-on-open", status: "pass", detail: `focus moved into the dialog (initial target ${f0.desc}; recorded, not graded)`, evidence: { initial: f0.desc } } : { id: "dialog.focus-on-open", status: "fail", detail: `focus stayed ${f0.body ? "on <body>" : `on ${f0.desc}, outside the dialog`} when it opened \u2014 move focus into the dialog (its first control or its heading)`, evidence: { active: f0.desc } });
       u.guard();
       u.phase("dialog.focus-trap");
@@ -5984,6 +6227,7 @@ function keyUnit(ctx, b) {
       }
       u.guard();
       u.phase("dialog.escape-closes", "dialog.focus-return|escape");
+      await page.evaluate(tipsMark, null);
       u.act();
       await page.keyboard.press("Escape");
       const closedAfter = async () => {
@@ -5995,8 +6239,14 @@ function keyUnit(ctx, b) {
           await sleep4(100);
         }
       };
-      const escClosed = await closedAfter();
-      add(escClosed ? { id: "dialog.escape-closes", status: "pass", detail: "Escape closes the dialog" } : { id: "dialog.escape-closes", status: modal ? "fail" : "warn", detail: `Escape left the ${modal ? "modal " : ""}dialog open \u2014 close it on Escape (showModal() does; a div dialog needs a keydown handler)` });
+      let escClosed = await closedAfter(), tipFirst = false;
+      if (!escClosed && await page.evaluate(tipGone, null)) {
+        tipFirst = true;
+        u.act();
+        await page.keyboard.press("Escape");
+        escClosed = await closedAfter();
+      }
+      add(escClosed ? { id: "dialog.escape-closes", status: "pass", detail: tipFirst ? "Escape closes the dialog (the first one closed an open tooltip)" : "Escape closes the dialog" } : { id: "dialog.escape-closes", status: modal ? "fail" : "warn", detail: `Escape left the ${modal ? "modal " : ""}dialog open \u2014 close it on Escape (showModal() does; a div dialog needs a keydown handler)` });
       let closedBy = "";
       const focusReturn = async (variant) => {
         await park(page);
@@ -6033,34 +6283,53 @@ function keyUnit(ctx, b) {
       const o2 = await open();
       if (!o2.opened) throw new BatteryStop(`the dialog did not open again (${o2.why ?? "nothing opened within 2 s"})`);
       await page.evaluate(markDialog, { path: o2.opened.selector });
-      const x = await page.evaluate(expanderFind, null);
+      const first = await page.evaluate(expanderFind, { first: true });
       let stillOpen = true;
-      if (x.path === null) {
-        add(x.nativePicker ? { id: "dialog.nested-escape", status: "not-run", synthetic: true, detail: "not-run: native picker: synthetic (headless), not a real-browser observation \u2014 the dialog holds only a native <select>/date control, whose popup headless Chromium does not open" } : { id: "dialog.nested-escape", status: "not-run", detail: "not-run: no expandable control ([aria-expanded]) in the dialog" });
+      if (first.path === null) {
+        add(first.nativePicker ? { id: "dialog.nested-escape", status: "not-run", synthetic: true, detail: "not-run: native picker: synthetic (headless), not a real-browser observation \u2014 the dialog holds only a native <select>/date control, whose popup headless Chromium does not open" } : { id: "dialog.nested-escape", status: "not-run", detail: "not-run: no expandable control ([aria-expanded]) in the dialog" });
       } else {
-        const loc = byPath(page, x.path).first();
-        if (await loc.evaluate(submitGuard) !== null) add({ id: "dialog.nested-escape", status: "not-run", detail: "not-run: the expandable control would submit a form" });
-        else {
-          u.act();
-          await loc.click({ timeout: 2e3 });
-          let expanded = false;
+        const CAP = 12;
+        const opens = async () => {
           const t = Date.now();
           while (Date.now() - t < 1e3) {
-            if (await page.evaluate(expanderState, null) === "true") {
-              expanded = true;
-              break;
-            }
+            if (await page.evaluate(expanderState, null) === "true") return true;
             await sleep4(100);
           }
-          if (!expanded) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${x.desc} never reported aria-expanded="true" within 1 s of a click` });
+          return false;
+        };
+        const whyNot = [];
+        let x = first, tried = 0, popup = false;
+        while (!popup && x.path !== null && tried < CAP) {
+          tried++;
+          const loc = byPath(page, x.path).first();
+          if (await loc.evaluate(submitGuard) !== null) whyNot.push("the expandable control would submit a form");
           else {
+            u.guard();
             u.act();
-            await page.keyboard.press("Escape");
-            await raf2(page);
-            await sleep4(150);
-            await raf2(page);
-            const dlgOpen = await page.evaluate(dialogOpenNow, null);
-            const ctl = await page.evaluate(expanderState, null);
+            await loc.click({ timeout: 2e3 });
+            if (!await opens()) whyNot.push(`${x.desc} never reported aria-expanded="true" within 1 s of a click`);
+            else {
+              await raf2(page);
+              popup = await page.evaluate(expanderPopup, null);
+              if (!popup) whyNot.push(`${x.desc} opens a region inside the dialog (an accordion), not a popup over it \u2014 Escape is the dialog's there`);
+            }
+          }
+          if (!popup) x = await page.evaluate(expanderFind, { first: false });
+        }
+        {
+          if (!popup) add({ id: "dialog.nested-escape", status: "not-run", detail: `not-run: ${[...new Set(whyNot)].slice(0, 3).join("; ")}${x.path !== null ? ` (only the first ${CAP} controls were tried)` : ""}` });
+          else {
+            const escape = async () => {
+              await page.evaluate(tipsMark, null);
+              u.act();
+              await page.keyboard.press("Escape");
+              await raf2(page);
+              await sleep4(150);
+              await raf2(page);
+              return { dlgOpen: await page.evaluate(dialogOpenNow, null), ctl: await page.evaluate(expanderState, null) };
+            };
+            let { dlgOpen, ctl } = await escape();
+            if (dlgOpen && ctl === "true" && await page.evaluate(tipGone, null)) ({ dlgOpen, ctl } = await escape());
             stillOpen = dlgOpen;
             add(!dlgOpen ? { id: "dialog.nested-escape", status: "fail", detail: `Escape on the open ${x.desc} closed the whole dialog \u2014 the inner control must handle Escape (collapse it, preventDefault + stopPropagation) so the dialog stays open` } : ctl === "true" ? { id: "dialog.nested-escape", status: "warn", detail: `Escape left ${x.desc} expanded (the dialog stayed open) \u2014 Escape should collapse it first` } : { id: "dialog.nested-escape", status: "pass", detail: `Escape collapsed ${x.desc} and the dialog stayed open` });
           }
@@ -8270,13 +8539,17 @@ function browserPathError(p) {
 var INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
 (() => {
   try { Object.defineProperty(window, "__dtProbeDoc", { value: Math.random().toString(36).slice(2), configurable: true }); } catch (e) {}
-  const css = "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
+  const css = "*,*::before,*::after{transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
   let sheet = null;
   const adopt = () => { try { if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(css); } if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; } catch (e) {} };
   adopt();
   const add = () => { adopt(); const s = document.createElement("style"); s.setAttribute("data-dt-probe", ""); s.textContent = css; (document.head || document.documentElement).appendChild(s); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", add, { once: true }); else add();
   addEventListener("load", adopt, { once: true });
+  addEventListener("animationend", (e) => { if (e.elapsedTime > 2 && !(window.__dt && window.__dt.entrance(e.target, e.animationName))) e.stopImmediatePropagation(); }, true);
+  let frames = 0;
+  const rest = () => { try { window.__dt.calm(frames++ % 30 === 0); } catch (e) {} requestAnimationFrame(rest); };
+  requestAnimationFrame(rest);
 })();`;
 
 // design-to-code/verify-probe.ts
@@ -8801,7 +9074,9 @@ async function pass(page, log, o) {
       sharesWith: m.sharesWith ?? null,
       ...typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {},
       ...spec.assetIdentity ? { assetSpec: true } : {},
-      ...spec.borderWidths ? { sidesSpec: true } : {}
+      ...spec.borderWidths ? { sidesSpec: spec.borderWidths } : {},
+      ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
+      ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}
     });
     const frameOf = (spec) => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec) => {
