@@ -746,7 +746,8 @@ Limits, all measured in Figma:
 - nothing from before the plugin started;
 - styles are this file's own. A library's styles are left out: Figma announces each one as "created" when it loads,
   hundreds on a large file, though nobody edited anything. So an update to a library style is not in the feed: re-pull
-  after accepting library updates;
+  after accepting library updates. Most of those events carry no style to check, so a collaborator's new style whose
+  event carried none either would be left out too, until its next edit (not seen in Figma);
 - a delete names only the removed top node, and not by name (it no longer reads); the children removed with it get
   no record. The summary counts a child as gone with it when the window has the child's creation or move; a child
   only edited in the window stays under `changed`. A child added to a frame gets a record; the frame does not;

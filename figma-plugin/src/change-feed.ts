@@ -159,14 +159,18 @@ function onNodeChanges(event: unknown, w: Watched): void {
  *  gets a STYLE_CREATE for every library style in use (918 in one batch on a large file, measured live), which is no edit.
  *  Four of those carried a style (`remote` true) and 914 carried none, all with origin REMOTE. A collaborator's edit is
  *  REMOTE too, so `origin` alone does not tell: a create with a readable style goes by `remote`, and only a REMOTE create
- *  with no style at all counts as a library's. (The create dialog sends LOCAL creates with no style: the file's own.) */
+ *  with no style to read counts as a library's. A collaborator's own create without one was never seen; it would be
+ *  left out until the style's next edit. (The create dialog sends LOCAL creates with no style: the file's own.) */
 function isLibraryStyle(id: string, type: ChangeType, style: unknown, origin: unknown): boolean {
   let library = libraryStyles.has(id);
-  if (type !== "delete") {
-    if (isRecord(style)) {
-      try { library = style.remote === true; } catch (e) { /* it does not say: what is known of the id stands */ }
-    } else if (type === "create" && origin === "REMOTE") library = true;
+  if (type === "delete") {
+    libraryStyles.delete(id);
+    return library;
   }
+  let remote: unknown;
+  try { remote = isRecord(style) ? style.remote : undefined; } catch (e) { /* unreadable: as good as no style */ }
+  if (typeof remote === "boolean") library = remote;
+  else if (type === "create" && origin === "REMOTE") library = true;
   if (library) libraryStyles.add(id); else libraryStyles.delete(id);
   return library;
 }

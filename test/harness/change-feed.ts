@@ -252,12 +252,17 @@ export const cases: Case[] = [{
       after.map((x) => x.type + " " + x.id + " " + x.origin).join() === "create S:0b, remote,delete S:0a, local");
     // the create dialog's own events: LOCAL, and the style is already gone when they arrive
     w.events.styleChanges([styleEvent("STYLE_CREATE", "0c", 4), styleEvent("STYLE_PROPERTY_CHANGE", "0c", 4, undefined, ["name"]), styleEvent("STYLE_DELETE", "0c", 4)]);
+    // a library style's delete ends what is known of its id; a style that cannot be read is as good as none
+    const mute: FakeNode = { type: "TEXT", name: "Mute", id: "S:0e,", key: "0e" };
+    Object.defineProperty(mute, "remote", { get() { throw new Error("no"); } });
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "0e", 4, mute, undefined, "REMOTE"), styleEvent("STYLE_DELETE", "0e", 4)]);
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "f1", 95), styleEvent("STYLE_DELETE", "f1", 95)]);
     // an id first seen without a style, then as the file's own
     w.events.styleChanges([styleEvent("STYLE_CREATE", "0d", 5, undefined, undefined, "REMOTE")]);
     w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "0d", 6, { ...own, name: "Late", id: "S:0d,", key: "0d" }, ["paint"], "REMOTE")]);
     const last = (await changes(w, { since: r.cursor + 2 })).changes;
-    ok("a local create with no style is recorded; an id that turns out to be the file's own is from then on",
-      last.map((x) => x.type + " " + x.id).join() === "create S:0c,,change S:0c,,delete S:0c,,change S:0d,");
+    ok("a local create with no style is recorded, on a deleted library style's id too; an unreadable REMOTE one is not; an id that turns out to be the file's own is from then on",
+      last.map((x) => x.type + " " + x.id).join() === "create S:0c,,change S:0c,,delete S:0c,,create S:f1,,delete S:f1,,change S:0d,");
   },
 }, {
   name: "defensive: a removed node in a change batch, junk entries and junk batches never throw and never record junk",

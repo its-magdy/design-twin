@@ -19358,14 +19358,17 @@
   }
   function isLibraryStyle(id, type, style, origin) {
     let library = libraryStyles.has(id);
-    if (type !== "delete") {
-      if (isRecord(style)) {
-        try {
-          library = style.remote === true;
-        } catch (e) {
-        }
-      } else if (type === "create" && origin === "REMOTE") library = true;
+    if (type === "delete") {
+      libraryStyles.delete(id);
+      return library;
     }
+    let remote;
+    try {
+      remote = isRecord(style) ? style.remote : void 0;
+    } catch (e) {
+    }
+    if (typeof remote === "boolean") library = remote;
+    else if (type === "create" && origin === "REMOTE") library = true;
     if (library) libraryStyles.add(id);
     else libraryStyles.delete(id);
     return library;
