@@ -173,6 +173,48 @@ await group("a file with a conflict marker is kept and rebuilt, never restarted:
   check("libraries/index.json is rebuilt from the libraries on disk", (read(dir, "libraries/index.json").libraries as unknown[]).length === 2 && fs.existsSync(path.join(dir, "libraries/index.json.broken")));
 });
 
+await group("brands (extended collections) read by different pulls:", () => {
+  const brand = (name: string, remote: boolean) => ({ name, key: "k-" + name, modes: ["Sun"], theming: false, extended: true as const, parent: "Kit", parentModes: { Sun: "Mode 1" }, remote });
+  const base = (names: string[]) => variable(v("surface", "ks", { remote: true, ...(names.length ? { extensions: names.map((n) => ({ collection: n, collectionKey: "k-" + n, values: { Sun: "#" + n.repeat(6) }, overrides: ["Sun"] })) } : {}) }));
+  const screen = (dir: string, id: string, brands: Array<[string, boolean]>, file = "Product"): string[] => {
+    const res = OUT.writeScreen(dir, screenReply({ screenName: "S" + id, nodeId: id, ...HOME, sourceFile: file,
+      screen: { screen: "S" + id, exportedAt: `2026-12-01T00:00:0${id.at(-1)}.000Z`, nodes: [{ id, type: "FRAME", name: "S" + id }], manifest: manifest({}) },
+      variables: { collections: brands.map(([n, r]) => brand(n, r)), variables: [base(brands.map(([n]) => n))], hygiene: [] } }));
+    return ("warnings" in res.wrote && res.wrote.warnings) || [];
+  };
+  const has = (dir: string, rel = "variables.json"): string => ((read(dir, rel).variables as Variable[])[0]?.extensions ?? []).map((e) => e.collection).join();
+  const dir = tmp("brands");
+  screen(dir, "1:1", [["a", true], ["c", false]]);
+  check(`both screens' library brands are in variables.json, with nothing to say (got ${has(dir)})`, screen(dir, "1:2", [["b", true], ["c", false]]).length === 0 && has(dir) === "a,c,b");
+  check("another file's pull does not count as deleting this file's brand", screen(dir, "1:3", [], "Website").length === 0 && has(dir) === "a,c,b");
+  const said = screen(dir, "1:4", [["b", true]]);
+  check(`a brand deleted from the file is removed, and the pull says so (got ${has(dir)}; ${said.join()})`, has(dir) === "a,b" && said.length === 1 && /'c'/.test(said[0] ?? ""));
+  fs.writeFileSync(path.join(dir, "variables.json"), "<<<<<<< ours");
+  screen(dir, "1:5", [["b", true]]);
+  check(`a rebuild from the screens' own files knows the same (got ${has(dir)})`, has(dir) === "a,b");
+  fs.writeFileSync(path.join(dir, "variables.json"), "<<<<<<< ours");
+  screen(dir, "1:1", [["b", true]]);
+  check(`…also a brand only the pulled screen's own earlier file had (got ${has(dir)})`, has(dir).split(",").includes("a"));
+
+  const conflicted = tmp("brands-conflict");
+  screen(conflicted, "1:1", [["b", true], ["c", false]]);
+  fs.writeFileSync(path.join(conflicted, "variables.json"), "<<<<<<< ours");
+  const both = screen(conflicted, "1:1", [["b", true]]);
+  check(`…and a brand deleted since that file was written goes, named (got ${has(conflicted)}; ${both.join()})`, has(conflicted) === "b" && both.some((w) => /'c'/.test(w)));
+
+  const ds = tmp("brands-ds");
+  const catalog = (brands: Array<[string, boolean]>, all = false): string[] => {
+    const res = OUT.writeExport(ds, { ...(all ? { assets: [], layersDoc: { exportedAt: "2026-12-01T00:00:00.000Z", scope: "all-pages", manifest: manifest({}), index: [], layers: [] } } : {}), designSystem: { ...designSystem({}), variables: [base(brands.map(([n]) => n))], collections: brands.map(([n, r]) => brand(n, r)) } });
+    return ("warnings" in res.wrote && res.wrote.warnings) || [];
+  };
+  catalog([["a", true], ["c", false]]);
+  const gone = catalog([["b", true]]);
+  check(`design-system/tokens.json follows the same rules (got ${has(ds, "design-system/tokens.json")}; ${gone.join()})`, has(ds, "design-system/tokens.json") === "a,b" && gone.length === 1 && /'c'/.test(gone[0] ?? ""));
+  catalog([["b", true], ["c", false]]);
+  const every = catalog([["b", true]], true);
+  check(`a walk of every page names a deleted brand too, and keeps only what it read (got ${has(ds, "design-system/tokens.json")}; ${every.join()})`, has(ds, "design-system/tokens.json") === "b" && every.some((w) => /'c'/.test(w)));
+});
+
 await group("the design system of a second file, and of the same one:", () => {
   const dir = tmp("ds");
   const first = walk(dir, [{ id: "10:1", name: "One" }], { vars: [v("brand/a", "ra", { remote: true, collection: "Library" }), v("local/old", "lo")] });

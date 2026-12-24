@@ -290,7 +290,8 @@ defined in the file plus the library variables that screen or those variables re
 alias — more than the ones its nodes actually bind). Names are
 not unique across the union: two different variables (two keys) can both be called `Space 4` with
 different values. Such a pair, and a variable two pulls resolve differently, is recorded under
-`_conflicts` and as a `CONFLICT` line in `hygiene` — read those before generating a theme.
+`_conflicts` and as a `CONFLICT` line in `hygiene` — read those before generating a theme. Brands (a variable's
+`extensions`) merge one by one: a brand this pull did not read keeps the values last read, so pull a screen that uses it to refresh them.
 `variables.json` holds only variables bound by pulled nodes — look up library colours with `--lookup` on
 the library catalog (see below).
 
