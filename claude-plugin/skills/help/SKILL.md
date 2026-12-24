@@ -194,7 +194,9 @@ produced a file. The node id is in the filename because a frame NAME does not id
 
 A single-screen pull writes **no `design-system/`**, and that is normal. `variables.json`
 **accumulates** — a second screen's tokens merge in rather than replacing the first's. `dtwin doctor`
-counts any of these as an export, and reports when one export mixes more than one Figma file.
+counts any of these as an export, and reports when one export mixes more than one Figma file. `design-system/` holds
+one file's catalog: pulling a second file's into the same directory replaces it, with a warning, so give each Figma
+file its own output directory.
 
 ## Then run it
 

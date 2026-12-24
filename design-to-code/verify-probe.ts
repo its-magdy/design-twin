@@ -55,18 +55,19 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { renderedFamilies } from "./probe-fonts.ts";
-import { collectCandidates, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
+import { fontNotDrawn, platformFonts, renderedFamilies } from "./probe-fonts.ts";
+import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
+import { scrollThrough } from "./probe-capture.ts";
 import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
-import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, specText } from "./probe-match.ts";
+import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
-import { STYLE_KEYS, normFamily } from "./verify-shared.ts";
+import { STYLE_KEYS, normFamily, normWeight } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
 import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { isJsonObject } from "./types.ts";
-import type { BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
+import type { BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
   VerifySpec } from "./types.ts";
 import { describeStep, parseSteps, stepsSha256 } from "./probe-steps.ts";
 import { drivable, driveInteractions, raf2, readPageOverflow, submitGuard } from "./probe-drive.ts";
@@ -126,6 +127,8 @@ function gitState(dir: string, git: Git = systemGit): { gitHead: string | null; 
 
 // ---------------------------------------------------------------- readiness + navigation
 const QUIET_MS = 500, QUIET_CAP_MS = 10_000, POLL_MS = 100;
+/** How long a tagged layer that does not show yet is waited for (an entrance animation), and how often it is looked at. */
+const APPEAR_MS = 2_000, APPEAR_POLL_MS = 250, SCROLL_CAP_MS = 5_000;
 
 /** What a Playwright error during measurement means: the document was replaced (a reload → re-run), the
  *  browser/page is gone (a crash → exit 4, never read as a reload), or something else — a timeout included (the
@@ -707,7 +710,19 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const navsAtReach = log.docLoads;
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
-    const collected: CollectOutput = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...(o.tags ? { pathTags: o.tags.list } : {}) });
+    const collect = (): Promise<CollectOutput> => page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...(o.tags ? { pathTags: o.tags.list } : {}) });
+    let collected = await collect();
+    // a tagged layer at opacity 0 or in a collapsed box may be about to appear (an entrance fade the quiet window does not
+    // see: it changes no element): waited for, then left to finish, before it is called hidden
+    // — and one the page shows only once it was scrolled to is scrolled to, as the reader would
+    const unshown = notShowing(specs, collected.tagged).length;
+    if (unshown) {
+      let left = unshown;
+      const appear = async (): Promise<void> => { for (const until = Date.now() + APPEAR_MS; left && Date.now() < until;) { await sleep(APPEAR_POLL_MS); collected = await collect(); left = notShowing(specs, collected.tagged).length; } };
+      await appear();
+      if (left) { await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS }); await appear(); }
+      if (left < unshown) { await sleep(QUIET_MS); collected = await collect(); }
+    }
     if (o.tags && collected.pathTags) o.tags.result = { found: collected.pathTags.found, missing: collected.pathTags.missing };
     // the page's own tags (its attributes): the foreign-tag census and the behaviour units' fingerprint read those
     const domTagged = collected.pathTags ? collected.pathTags.domTagged : collected.tagged;
@@ -805,6 +820,11 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
           // nulls stay (with their reasons): a value the probe could not read in the state is not the resting one
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
           if (shaped.styles) nameEdges(shaped.styles, found);
+          if (shaped.styles && !o.tags && spec.type === "TEXT") {
+            // (a font only this state asks for starts to load now)
+            await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep(APPEAR_MS, undefined, { ref: false })]);
+            await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
+          }
           node.states = { [state]: { styles: shaped.styles || {}, ...(shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {}) } };
         }
       } catch (e) {
@@ -831,6 +851,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
     }
+    // the stack may name the design's font first and the text still be drawn with the next one (its file did not load)
+    else await readFontsDrawn(page, matches.flatMap(({ spec, m }) => { const st = nodes.get(spec.nodeId)?.styles; return st && isMatch(m) ? [{ spec, path: m.path, styles: st }] : []; }));
     // Each <img> by the bytes the browser painted (its own response), never a second request for its URL.
     await identifyAssets(nodes.values(), (url) => paintedBytes(page, url));
 
@@ -846,7 +868,9 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const components: MeasuredComponent[] = [];
     for (const i of exp.instances || []) {
       if (hiddenIds.has(i.nodeId)) continue;
-      if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible)) components.push({ nodeId: i.nodeId, ...(i.setName !== undefined ? { setName: i.setName } : {}) });
+      // (an instance at opacity 0 or in a collapsed box is not there for anybody — as its own spec is judged)
+      const own = specs.find((s) => s.nodeId === i.nodeId);
+      if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible && (own === undefined || c.flags.inClosedDialog || shows(c, own)))) components.push({ nodeId: i.nodeId, ...(i.setName !== undefined ? { setName: i.setName } : {}) });
     }
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n): n is string => typeof n === "string");
     return {
@@ -867,6 +891,22 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     if (errorKind(e, page) === "gone") throw gone(e);
     if (errorKind(e) === "navigated") throw new NavigatedError(firstLine(e));
     throw e;
+  }
+}
+
+/** Say on each text's styles (fontDrawn) when it is not drawn with the design's font although its CSS names that first — null
+ *  when it is, so a state's own reading replaces the resting one. */
+async function readFontsDrawn(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles }>): Promise<void> {
+  const texts = items.flatMap(({ spec, path: p, styles }) => (spec.type === "TEXT" && spec.fontFamily !== undefined && typeof styles.fontFamily === "string"
+    && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []));
+  if (!texts.length) return;
+  const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
+  const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  for (const [i, t] of texts.entries()) {
+    // each piece asks for its own weight and slant (an <i> in an upright text); a piece in another family is not the design's font
+    const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family))
+      .flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
+    t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
   }
 }
 

@@ -68,6 +68,11 @@ console.log("the expectation:");
   for (const [a, b] of [["cross-a.svg", "cross-b.svg"], ["badge-a.svg", "badge-b.svg"]] as const) { const r = pair(a, b); check(`${a}'s re-exported twin ${b} is accepted as the same asset`, r.other !== null && !!r.self?.includes(r.other)); }
   { const r = pair("ring-a.svg", "ring-b.svg"); check("ring-a's stroke-width sibling ring-b stays another asset", r.other !== null && r.self !== undefined && !r.self.includes(r.other)); }
   check("an image row states only its identity (no size to grade)", pic?.assetOnly === true && pic.width === undefined && pic.height === undefined && pic.opacity === undefined);
+  const tilt = (sourceTransform: Record<string, unknown> | undefined): boolean => {
+    const d = { exportedAt: "x", screen: "S", page: "P", pageId: "9:0", nodeId: "3:1", sourceFile: "F", nodes: [{ type: "FRAME", name: "S", id: "3:1", box: { w: 9, h: 9 }, children: [{ type: "VECTOR", name: "I", id: "3:2", box: { w: 9, h: 9 }, asset: "assets/pic.png", ...(sourceTransform ? { sourceTransform } : {}) }] }] } as unknown;
+    return buildExpectation([{ doc: d as ScreenDoc }], { assets: { rows: [{ file: "assets/pic.png" }], others: [], read: () => new Uint8Array([1]) } }).nodes.find((n) => n.nodeId === "3:2")?.assetIdentity?.turned === true;
+  };
+  check("a layer the designer tilted says so; a flip or a quarter turn is no tilt", [{ rotation: 3 }, { rotation: -87 }, { skew: 5 }].every(tilt) && [undefined, { flipped: true }, { rotation: 90 }, { rotation: -180, flipped: true }].every((x) => !tilt(x)));
   check("no manifest: no identity is expected at all", buildExpectation([{ doc: doc as ScreenDoc }], null).nodes.every((n) => n.assetIdentity === undefined));
 }
 
@@ -91,6 +96,12 @@ console.log("the comparison:");
     check(`the expected file turned by CSS (${from}): unverified, to check by eye — not verified, not a wrong icon, not counted as checked`, fields(r).length === 0 && un(r).length === 1 && /^draws the right file.*rotation or flip.*by eye/.test(un(r)[0]?.why ?? "")
       && JSON.stringify(r.coverage.assetIdentity) === JSON.stringify({ verified: 0, wrong: 0, unverified: 1 }) && r.coverage.fieldsChecked === right.coverage.fieldsChecked - 1);
   }
+  const by = (id: string, turnedBy: number, x = expectation) => compare(x, { nodes: [{ nodeId: "1:2", styles: { assetIdentity: { from: "img", src: "/b.png", id, turned: true, turnedBy } }, matchedBy: "tag" }] });
+  check("another exported file turned by 2°: still the wrong one, a high delta saying so; by 90° or 45° it may be the same picture", fields(by("b:other", 2))[0]?.severity === "high" && /turned 2° by CSS/.test(fields(by("b:other", 2))[0]?.note ?? "")
+    && [45, 90, 180].every((d) => fields(by("b:other", d)).length === 0 && un(by("b:other", d)).length === 1));
+  check("the right file turned by 2°: to check by eye, never a wrong icon", fields(by("b:right", 2)).length === 0 && un(by("b:right", 2)).length === 1);
+  const tilted = { ...expectation, nodes: [{ ...spec, assetIdentity: { files: ["assets/pic.png"], ids: ["b:right"], turned: true as const } }] };
+  check("a layer the designer turned: another file turned a little may be that picture, so by eye", fields(by("b:other", 3, tilted)).length === 0 && un(by("b:other", 3, tilted)).length === 1);
   const unknown = run({ assetIdentity: { from: "img", src: "/c.webp", id: "b:elsewhere" } });
   check("content the export does not hold: unverified, never a delta", fields(unknown).length === 0 && un(unknown).length === 1 && unknown.coverage.assetIdentity?.unverified === 1);
   const css = run({ assetIdentity: { from: "css", why: "a CSS background" } });

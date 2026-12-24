@@ -160,7 +160,7 @@ export function buildLibraryLayout(ds: DesignSystemDoc | null | undefined, sep: 
  * @param built  the return value of buildLibraryLayout
  * @returns      the index to write
  */
-export function mergeLibrariesIndex(prev: unknown, built: LibraryLayout): LibrariesIndex {
+export function mergeLibrariesIndex(prev: unknown, built: Pick<LibraryLayout, "manifest" | "dirName">): LibrariesIndex {
   const prevLibraries = prev && typeof prev === "object" && "libraries" in prev ? prev.libraries : undefined;
   const rows: unknown[] = Array.isArray(prevLibraries) ? prevLibraries.slice() : [];
   const m = built.manifest;

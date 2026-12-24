@@ -31,6 +31,59 @@ const notes = (r: VerifyReportV2): string[] => r.probe.inputNotes || [];
 const TXT: FontSpec = { family: "Inter", size: 14, color: "#333333", align: "left" };
 const text = (id: string, name: string, t: string, font: FontSpec, extra: Partial<NodeInput> = {}): NodeInput => ({ type: "TEXT", id, name, text: t, font, ...extra });
 
+// ---------------------------------------------------------------- what no check looks at is listed, never passed in silence
+console.log("Design values nothing compares are listed:");
+{
+  const solid = (color: string) => ({ type: "solid" as const, color });
+  const box = (id: string, extra: Partial<NodeInput>): NodeInput => ({ type: "FRAME", id, name: id, box: { x: 100, y: 50, w: 80, h: 40 }, ...extra });
+  const run = (start: number, end: number, font: Partial<FontSpec>) => ({ start, end, text: "x", font: { ...TXT, ...font } });
+  const e = expect1([
+    box("8:1", { fills: [solid("#ffffff")], effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 4 }, radius: 12, spread: 0 }, { type: "layer_blur", radius: 3 }] }),
+    box("8:2", { fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: "#ff0000" }, { pos: 1, color: "#0000ff" }] }] }),
+    box("8:3", { fills: [solid("#ffffff")], strokes: { colors: ["#333333"], weight: 1, dash: [4, 2] } }),
+    text("8:4", "Slant", "a", { ...TXT, fontStyle: "italic", decoration: "underline" }),
+    text("8:5", "Named slant", "a", { ...TXT, weight: "Bold Italic" }),
+    text("8:6", "Mixed", "abc", TXT, { runs: [run(0, 1, {}), run(1, 2, { decoration: "strikethrough" }), run(2, 3, { fontStyle: "italic" })] as NonNullable<NodeInput["runs"]> }),
+    box("8:7", { fills: [solid("#ffffff"), solid("#00000010")], strokes: { paints: [{ type: "gradient", kind: "GRADIENT_LINEAR" }], weight: 2 } }),
+    text("8:11", "Run gradient", "abc", TXT, { runs: [run(0, 1, {}), { ...run(1, 3, {}), fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: "#ff0000" }] }] }] as NonNullable<NodeInput["runs"]> }),
+    // right as it is: one solid, one solid border, an exported file (its shadow and gradient are in the file)
+    box("8:8", { fills: [solid("#ffffff")], strokes: { colors: ["#333333"], weight: 1 } }),
+    text("8:9", "Plain", "a", TXT, { fills: [solid("#333333")] }),
+    box("8:10", { type: "VECTOR", asset: "assets/a.svg", fills: [{ type: "gradient", kind: "GRADIENT_LINEAR" }], effects: [{ type: "drop_shadow", radius: 2 }] }),
+  ]);
+  const listed = (id: string): string => e.notComparable.filter((n) => n.nodeId === id).map((n) => `${n.field}=${String(n.value)}`).join("; ");
+  const is = (label: string, id: string, want: string): void => { check(`${label} (${listed(id)})`, listed(id) === want); };
+  is("[uncompared] a shadow and a blur", "8:1", "drop shadow=0 4 12 0 #00000040; layer blur=3");
+  is("[uncompared] a gradient, with its colours", "8:2", "gradient fill=#ff0000 → #0000ff");
+  is("[uncompared] a dashed border", "8:3", "dashed stroke=4,2");
+  is("[uncompared] italics and an underline", "8:4", "italic=italic; text decoration=underline");
+  is("[uncompared] italics only the style's name states", "8:5", "italic=italic");
+  is("[uncompared] a run in the middle", "8:6", "italic=italic; text decoration=strikethrough");
+  is("[uncompared] a gradient on one run", "8:11", "gradient fill=#ff0000");
+  is("[uncompared] a second solid and a gradient border", "8:7", "stacked fill=#00000010; gradient stroke=null");
+  check("[uncompared] a plain box, a plain text and an exported file list nothing", ["8:8", "8:9", "8:10"].every((id) => listed(id) === ""));
+  const was: VerifyDelta = { severity: "high", nodeId: "8:7", name: "8:7", field: "background", expected: "#ffffffff", actual: "#000000ff" };
+  const now = compare(e, measured([node("8:7", { backgroundColor: "#ffffff" })]), { against: { file: "r.json", report: Object.assign({}, compare(e, measured([])), { deltas: [was] }) as VerifyReport } });
+  check(`[uncompared] a fixed background beside a listed fill counts as fixed, not as excluded (${JSON.stringify(now.against?.deltas)})`, now.against?.deltas?.fixed === 1 && now.against.deltas.nowUnverifiable === undefined);
+}
+
+{
+  const e = expect1([text("7:1", "One", "a", TXT), text("7:2", "Two", "b", TXT), text("7:3", "Three", "c", TXT)]);
+  const drawn = (id: string, family: string | null): MeasuredNode => node(id, { fontFamily: "Inter, serif", fontDrawn: family === null ? null : { family, why: "missing" } });
+  const rows = compare(e, measured([drawn("7:1", "Times"), drawn("7:2", "Arial"), drawn("7:3", null)])).unverifiable.filter((u) => u.field === "font-family");
+  check(`a font no text could be drawn with: one row, with the count and every font drawn instead (${rows.map((r) => r.why).join(" | ")})`, rows.length === 1 && /and 1 more are drawn with Times, Arial:/.test(rows[0]?.why ?? ""));
+}
+
+console.log("Extra characters after the designed words:");
+{
+  const e = expect1([text("9:1", "Count", "25", TXT), text("9:2", "Sort", "Name", TXT), text("9:3", "Grade", "A", TXT)]);
+  const sev = (id: string, built: string): string => deltasOn(compare(e, measured([node(id, { text: built })])), id, /^text$/).map((d) => d.severity).join() || "none";
+  const all = (id: string, want: string, ...built: string[]): boolean => built.every((b) => { const s = sev(id, b); if (s !== want) console.log(`    '${b}': ${s}`); return s === want; });
+  check("[extra] a sign that changes the value or the words is a copy change: high", all("9:1", "high", "25%", "25 %", "25+", "25°", "25€", "25×", "25①", "250") && all("9:2", "high", "Name:", "Name*", "Name…", "Name™") && all("9:3", "high", "A+"));
+  check("[extra] an icon beside the words: low", all("9:2", "low", "Name▲", "Name ↑", "Name ›", "Name \ue5cf", "Name ✓", "Name 🔥", "Name +", "Name ×") && all("9:1", "low", "25▲", "25 ↑"));
+  check("[extra] the designed words alone: nothing", sev("9:1", "25") === "none" && sev("9:2", "Name") === "none");
+}
+
 // ---------------------------------------------------------------- text-case: the RENDERED strings
 console.log("Figma's text case and CSS text-transform: compare what each side renders:");
 {

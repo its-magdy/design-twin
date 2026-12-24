@@ -49,6 +49,12 @@ report's `inputs.code` is the code that was measured. Not seen: a preview or sta
 length); `fieldsNotMeasured` lists values a measured node did not report. Both block the pass. Silence is not
 evidence.
 
+A tagged layer that is rendered but does not show is not measured either: it or an element above it is at `opacity: 0`, or
+it sits in a collapsed box that clips it (`height: 0; overflow: hidden`). The reason starts with `hidden:`. The probe first
+waits up to 2 seconds for one that is still fading in, then scrolls the page through once for one that shows only when
+scrolled to. Not held against a layer drawn in a hover/focus state, or one the design
+does not show either (opacity 0 on it or above it).
+
 ## Page overflow at the design width (`overflowX`)
 
 The probe reads `measured.page` in the measurement pass (`scrollWidth` vs `clientWidth` of the document at the
@@ -145,6 +151,17 @@ it allows more than one line (`maxLines` > 1); a text set to truncate whose ink 
 by ink. A placeholder's width and x are not comparable (no `Range` reaches its characters). A TEXT node's x and
 width come from `textBox` only, so the probe reports it for every TEXT node.
 
+## Text: extra characters, and the font it is drawn with
+
+Icon glyphs after the designed words (a sort caret, an arrow, an icon font's character, a "+" after a word) are a low
+`text` delta. A character that changes what the words say is a copy change, high: "25" built as "25%", "Name" as "Name:".
+
+`font-family` compares the first family of the CSS stack, then the font Chromium really drew:
+
+- The page's `@font-face` for that family did not load: a `font-family` delta (medium) that names the font drawn instead.
+- The page declares no `@font-face` for it and the measuring machine has no such font: `unverifiable`, one row per family.
+  Either its stylesheet did not load, or it is another platform's system font. Check which.
+
 ## Values a layer cannot show
 
 A radius on a layer that draws nothing (no fill, stroke, effect or clip) is `notComparable`; so is padding a fixed
@@ -180,6 +197,7 @@ counts `verified`, `wrong` and `unverified`.
   down). It can also be right: a drawing that looks the same turned, or an image fill's source file.
 - Another file of this export (its `assets/`, other screens' too): a high `asset identity` delta naming both files —
   unless a CSS rotation or flip leaves it turned (a down arrow drawn as the up arrow): then `unverifiable`, compare it by eye.
+  Turned by less than 5° it is still the wrong file, and high (not when the designer tilted the layer; a flip or a quarter turn is no tilt).
 - Anything else is `unverifiable`, never passed and never failed, with its reason: a re-encoded or optimised image, an SVG
   rewritten by an optimiser, a `<use>` sprite, a CSS background or mask, an image whose bytes cannot be read back, a native
   or hand-written measurement. A placeholder image from elsewhere lands here too — read these rows.
@@ -191,7 +209,7 @@ checked, and `--expect` says so.
 ## Opacity, table rows, strokes
 
 **Opacity is stated on every node that paints or carries copy** (1 when the design leaves it at 100%), so a built
-`opacity: 0` is a delta. A node drawn in a hover/focus state whose opacity was only measured at rest is not measured
+`opacity: 0.5` is a delta (at 0 a tagged layer is not measured at all: see Unmeasured is not passed). A node drawn in a hover/focus state whose opacity was only measured at rest is not measured
 for opacity (a hover-revealed control reads 0 at rest).
 
 **Rows don't draw corners.** `border-radius` on a `<tr>` (or `<thead>`/`<tbody>`/`<tfoot>`) does not render,
@@ -213,7 +231,8 @@ changed, vertical writing, overlapping spans, a collapsed row, generated content
 ## Excluded by method; numbers are px
 
 **Excluded by method** (`notComparable`, `unverifiable`) and the report's `limits` say what this method cannot see
-(`::placeholder` colour unless reported, and never on an `<input type="date">` or another type that does not show its
+(shadows and blurs, gradient, image and stacked fills or strokes, a dashed stroke, italics, underline and strikethrough: one
+`notComparable` row each, so check them by eye; `::placeholder` colour unless reported, and never on an `<input type="date">` or another type that does not show its
 placeholder; `::before`/`::after`, a `rotate` that reads `transform: none`, the fill of
 an icon drawn by an `<img>`). Say them; they are not passes.
 

@@ -235,7 +235,8 @@ rewritten only when its text changes, and a `SCHEMA.md` you wrote yourself is ne
   with content hashes), and a row in `design/export/pages/index.json`. Also
   `design/export/variables.json` and `design/export/assets/`. **No `design/export/design-system/`** —
   that directory needs its own pull, and its absence here is normal, not a failed export.
-- `--page <id>` / `--all-pages` → the same `pages/` tree, one file per top-level layer.
+- `--page <id>` / `--all-pages` → the same `pages/` tree, one file per top-level layer. Screens pulled before keep their
+  rows in the indexes.
 - `--design-system` → `design/export/design-system.json` (a slim pointer manifest — every entry under
   `files` resolves to something on disk) + `design/export/design-system/`: `tokens.json`,
   `components.local.json`, `components.library.json` (components this file *consumes* from
@@ -291,6 +292,11 @@ different values. Such a pair, and a variable two pulls resolve differently, is 
 `_conflicts` and as a `CONFLICT` line in `hygiene` — read those before generating a theme.
 `variables.json` holds only variables bound by pulled nodes — look up library colours with `--lookup` on
 the library catalog (see below).
+
+**Read the `warn` lines of a pull** (MCP: `wrote.warnings`). They carry the plugin's own warnings and what the write
+replaced: `STALE:` screens that left the page in Figma (their files are kept, so delete them if they are not needed), a
+design system that belonged to another Figma file, or an index that was unusable and is kept as `<file>.broken`.
+**One export directory holds one Figma file's design system**, so give a second file its own output directory.
 
 **Check the reference screenshot landed.** Every export renders one PNG per top-level frame and
 points at it from a `reference` field holding a path relative to the export dir
