@@ -110,6 +110,8 @@ const SUITE_FILES: readonly string[] = [
   "write-svg.test.ts",
   // a rendered page captured to a tree spec (the converter, pure; the built script in chromium; the spec landed by treeFile)
   "capture-page.test.ts",
+  // what the capture keeps and where it puts it (#287): small pages in chromium
+  "capture-content.test.ts",
   // verify after write, against code (#179): the page map, pairing an export with it (pure), capture-page --verify in chromium
   "capture-verify.test.ts",
   // a captured page bound to the file: the binder and the map's write direction (pure), the plugin on a fake file
