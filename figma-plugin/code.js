@@ -16531,11 +16531,48 @@
     const below2 = layersTaken(n).filter((x) => "locked" in x && x.locked)[0];
     return below2 ? "it holds the locked layer " + label7(below2) : null;
   }
-  function movedIn(o) {
+  function keptOrder(o) {
+    const base2 = "children" in o.parent ? o.parent.children.slice() : [];
     const kept = [];
-    for (const e of o.order) if ("ref" in e) kept.push(e.ref);
-    const now = "children" in o.parent ? o.parent.children.filter((c) => kept.indexOf(c) >= 0) : [];
-    return kept.filter((n, i) => now[i] !== n);
+    for (const e of o.order) if ("ref" in e && base2.indexOf(e.ref) >= 0) kept.push(e.ref);
+    const slots = base2.map((c, i) => kept.indexOf(c) >= 0 ? i : -1).filter((i) => i >= 0);
+    const moved = kept.filter((n, k) => base2[slots[k]] !== n);
+    kept.forEach((n, k) => {
+      base2[slots[k]] = n;
+    });
+    return { base: base2, moved };
+  }
+  var movedIn = (o) => keptOrder(o).moved;
+  function orderWith(o, built, replaced) {
+    const { base: base2, moved } = keptOrder(o);
+    const fresh = [];
+    for (const e of o.order) {
+      const n = "build" in e ? built[e.build] : void 0;
+      if (n && base2.indexOf(n) >= 0) fresh.push(n);
+    }
+    const want = base2.filter((c) => fresh.indexOf(c) < 0);
+    let next = want.length;
+    for (let k = o.order.length - 1; k >= 0; k--) {
+      const e = o.order[k];
+      if (!e) continue;
+      if ("ref" in e) {
+        const at3 = want.indexOf(e.ref);
+        if (at3 >= 0) next = at3;
+        continue;
+      }
+      const n = built[e.build];
+      if (!n || fresh.indexOf(n) < 0) continue;
+      let after = -1;
+      for (let j = k - 1; j >= 0 && after < 0; j--) {
+        const p = o.order[j];
+        if (p && "ref" in p) after = want.indexOf(p.ref);
+      }
+      const old = replaced[e.build];
+      const was = old ? want.indexOf(old) : -1;
+      if (was > after && was < next) next = was;
+      want.splice(next, 0, n);
+    }
+    return { want, moves: /* @__PURE__ */ new Set([...moved, ...fresh]) };
   }
   function updatedNodes(plan, defs) {
     const out = /* @__PURE__ */ new Set();
@@ -16768,32 +16805,26 @@
     asLeft(n);
   }
   var childOf = (n, parent) => !n.removed && n.parent === parent;
-  function arrange(parent, want) {
-    for (const [i, n] of want.entries()) {
+  function arrange(parent, want, moves) {
+    let before = null;
+    for (const n of want) {
       if (!childOf(n, parent)) continue;
-      if (parent.children[i] !== n) parent.insertChild(i, n);
+      if (moves.has(n)) {
+        const at3 = before ? parent.children.filter((c) => c !== n).indexOf(before) + 1 : 0;
+        if (parent.children[at3] !== n) {
+          parent.insertChild(at3, n);
+          if (parent.children[at3] !== n) parent.insertChild(at3 + 1, n);
+        }
+      }
+      before = n;
     }
   }
   function applyOrder(o, built, replaced, allowed2, changes) {
     const parent = o.parent;
     const was = parent.children.slice();
-    const nodes = [];
-    const olds = [];
-    for (const e of o.order) {
-      const n = "ref" in e ? e.ref : built[e.build];
-      if (n && childOf(n, parent)) nodes.push(n);
-      const r = "build" in e ? replaced[e.build] : null;
-      if (r && childOf(r, parent)) olds.push(r);
-    }
-    const seq3 = nodes.concat(olds);
-    const slots = was.map((c, i) => seq3.indexOf(c) >= 0 ? i : -1).filter((i) => i >= 0);
-    const want = was.slice();
-    slots.forEach((slot, k) => {
-      const n = seq3[k];
-      if (n) want[slot] = n;
-    });
+    const { want, moves } = orderWith(o, built, replaced);
     const putBack4 = () => {
-      arrange(parent, was.filter((c) => childOf(c, parent)));
+      arrange(parent, was, moves);
     };
     let left = null;
     const reordered = () => {
@@ -16815,7 +16846,7 @@
     };
     changes.push(change);
     try {
-      arrange(parent, want);
+      arrange(parent, want, moves);
       left = parent.children.slice();
     } catch (e) {
       if (allowed2()) {

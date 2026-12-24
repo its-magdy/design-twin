@@ -873,7 +873,8 @@ screens.
     - **Waits, whatever "Review each change first" says:** a change of a locked layer's own values: `patch`, `setFill`,
       `setText`, `setReactions`, `setVariableMode`, `clearVariableMode`, and a re-send that updates one. A component's
       property definitions are its own values, and so is a locked child's place among its siblings when a re-send changes
-      it. The card's first line names them for the whole batch, each once: "Changes 2 locked layers: 'Badge', 'Title'
+      it. A re-send moves only the kept children that change place, which are the ones named, and what it builds; a new
+      layer goes in beside them, so no other layer, the designer's own included, is moved. The card's first line names them for the whole batch, each once: "Changes 2 locked layers: 'Badge', 'Title'
       (inside the locked 'Header')", five by name and the rest counted, with a Show me of its own.
     - **Skipped by a rule:** a locked layer a `patchWhere` fits is left alone. The match counts and the token are of what
       will change; the skipped ones are `match.locked: {count, layers}` in the dry run, "skips 1 locked layer: 'Badge'" on

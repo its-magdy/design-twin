@@ -11,8 +11,8 @@
 //      fields set directly (absolute, grow, alignSelf, clip, sizeLimits, strokesInLayout, x, y);
 //   2. each node the new spec adds, or builds anew in place of an old one, built as the last child of its frame and
 //      stamped (tree.ts buildSubtree);
-//   3. each frame whose spec children change order or gain a node: its children put in the new order (the designer's
-//      own layers keep their places);
+//   3. each frame whose spec children change order or gain a node: its children put in the new order, moving only the
+//      new nodes and the kept ones that change place (keptOrder), never the designer's own layers;
 //   4. the stored spec of every kept node that changed.
 // The nodes the new spec drops (and the ones built anew) are removed only once the whole batch has landed, with the
 // batch's deletes (writes.ts): a removed node cannot be brought back. Before anything runs, a node to be removed that
@@ -371,12 +371,43 @@ function lockedRemoval(n: SceneNode): string | null {
   return below ? "it holds the locked layer " + label(below) : null;
 }
 
-/** The kept children that change place among a frame's spec children: their order now and in the new spec. */
-export function movedIn(o: ChildOrder<SceneNode>): SceneNode[] {
+/** The one plan of a frame's new order: what the review names, what the locks guard and what is moved all come from it.
+ *  The kept children take the places the kept children hold now, in spec order; `moved` are the ones that get another
+ *  place, and the only layers of the file the reorder moves. Every other one (a kept child already in its place, the
+ *  designer's own layers, one built anew's old node) stays, and what the update built goes in beside them (orderWith). */
+function keptOrder(o: ChildOrder<SceneNode>): { base: SceneNode[]; moved: SceneNode[] } {
+  const base = "children" in o.parent ? o.parent.children.slice() : [];
   const kept: SceneNode[] = [];
-  for (const e of o.order) if ("ref" in e) kept.push(e.ref);
-  const now = "children" in o.parent ? o.parent.children.filter((c) => kept.indexOf(c) >= 0) : [];
-  return kept.filter((n, i) => now[i] !== n);
+  for (const e of o.order) if ("ref" in e && base.indexOf(e.ref) >= 0) kept.push(e.ref);
+  const slots = base.map((c, i) => (kept.indexOf(c) >= 0 ? i : -1)).filter((i) => i >= 0);
+  const moved = kept.filter((n, k) => base[slots[k] as number] !== n);
+  kept.forEach((n, k) => { base[slots[k] as number] = n; });
+  return { base, moved };
+}
+/** The kept children that change place among a frame's spec children. */
+export const movedIn = (o: ChildOrder<SceneNode>): SceneNode[] => keptOrder(o).moved;
+/** keptOrder with the nodes the update built (each in the frame already) in their places: one built anew beside the node
+ *  it replaces, while that is in the new order; else right before the next spec child, or last. */
+function orderWith(o: ChildOrder<SceneNode>, built: readonly SceneNode[], replaced: ReadonlyArray<SceneNode | null>): { want: SceneNode[]; moves: Set<SceneNode> } {
+  const { base, moved } = keptOrder(o);
+  const fresh: SceneNode[] = [];
+  for (const e of o.order) { const n = "build" in e ? built[e.build] : undefined; if (n && base.indexOf(n) >= 0) fresh.push(n); }
+  const want = base.filter((c) => fresh.indexOf(c) < 0);
+  let next = want.length; // where the spec child after this one is
+  for (let k = o.order.length - 1; k >= 0; k--) {
+    const e = o.order[k];
+    if (!e) continue;
+    if ("ref" in e) { const at = want.indexOf(e.ref); if (at >= 0) next = at; continue; }
+    const n = built[e.build];
+    if (!n || fresh.indexOf(n) < 0) continue;
+    let after = -1; // the kept child before it
+    for (let j = k - 1; j >= 0 && after < 0; j--) { const p = o.order[j]; if (p && "ref" in p) after = want.indexOf(p.ref); }
+    const old = replaced[e.build];
+    const was = old ? want.indexOf(old) : -1;
+    if (was > after && was < next) next = was;
+    want.splice(next, 0, n);
+  }
+  return { want, moves: new Set([...moved, ...fresh]) };
 }
 /** The nodes of the file whose own values a planned update sets, each once: the kept ones whose fields change or that
  *  change place, and in a component the ones it wires and the component itself when its definitions change. */
@@ -657,11 +688,21 @@ async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () 
  *  it but `id`, `removed` and `type`, its `parent` included: so `removed` is read first). */
 const childOf = (n: SceneNode, parent: BaseNode): boolean => !n.removed && n.parent === parent;
 
-/** Put `parent`'s children in `want` order (each a child of it), node by node from the first place. */
-function arrange(parent: FrameNode, want: readonly SceneNode[]): void {
-  for (const [i, n] of want.entries()) {
+/** Put `parent`'s children in `want` order by moving `moves` alone, each to right after the one before it: the others are
+ *  in that order already. */
+function arrange(parent: FrameNode, want: readonly SceneNode[], moves: ReadonlySet<SceneNode>): void {
+  let before: SceneNode | null = null;
+  for (const n of want) {
     if (!childOf(n, parent)) continue;
-    if (parent.children[i] !== n) parent.insertChild(i, n);
+    if (moves.has(n)) {
+      const at: number = before ? parent.children.filter((c) => c !== n).indexOf(before) + 1 : 0;
+      if (parent.children[at] !== n) {
+        parent.insertChild(at, n);
+        // Moved towards the end, whether the index counts the place it leaves is not said by the typings: checked.
+        if (parent.children[at] !== n) parent.insertChild(at + 1, n);
+      }
+    }
+    before = n;
   }
 }
 
@@ -672,22 +713,8 @@ function arrange(parent: FrameNode, want: readonly SceneNode[]): void {
 function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], replaced: ReadonlyArray<SceneNode | null>, allowed: () => boolean, changes: Change[]): void {
   const parent = o.parent as FrameNode;
   const was = parent.children.slice(); // a copy: Figma's array is frozen, and live
-  const nodes: SceneNode[] = [];
-  const olds: SceneNode[] = [];
-  for (const e of o.order) {
-    const n = "ref" in e ? e.ref : built[e.build];
-    if (n && childOf(n, parent)) nodes.push(n);
-    const r = "build" in e ? replaced[e.build] : null;
-    if (r && childOf(r, parent)) olds.push(r);
-  }
-  // The slots the spec's children hold now (built ones were appended last; a node built anew still has its old one
-  // beside it) take them in spec order, then the old ones about to be removed: so a node built anew takes the place
-  // of the one it replaces, and the designer's own layers keep theirs.
-  const seq = nodes.concat(olds);
-  const slots = was.map((c, i) => (seq.indexOf(c) >= 0 ? i : -1)).filter((i) => i >= 0);
-  const want = was.slice();
-  slots.forEach((slot, k) => { const n = seq[k]; if (n) want[slot] = n; });
-  const putBack = (): void => { arrange(parent, was.filter((c) => childOf(c, parent))); };
+  const { want, moves } = orderWith(o, built, replaced);
+  const putBack = (): void => { arrange(parent, was, moves); };
   // Put back only while the layers are in the order this left them: one the designer gave them since stays, and is said.
   let left: readonly SceneNode[] | null = null;
   const reordered = (): boolean => {
@@ -709,7 +736,7 @@ function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], repla
   };
   changes.push(change);
   try {
-    arrange(parent, want);
+    arrange(parent, want, moves);
     left = parent.children.slice();
   } catch (e) {
     if (allowed()) {

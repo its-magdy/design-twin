@@ -123,8 +123,10 @@ export const cases: Case[] = [{
       const w = await world();
       w.hooks.onReactions = async () => { lock(w).locked = true; };
       const before = names(lock(w));
-      const r = await write(w, [{ op: "setReactions", nodeId: id(w.n.free), reactions: ON_CLICK_BACK }, op(w)]);
-      ok(`[LOCK] a ${what} locked meanwhile: the batch fails and is put back (got ${r.error ?? "ok"})`, !r.ok && /is locked: the designer locked it/.test(String(r.error)) && r.applied.length === 0 && names(lock(w)) === before && JSON.stringify(w.n.free.reactions) === "[]");
+      // The link's own layer is one that lock does not reach (it would stop the batch itself, below).
+      const link = what === "parent" ? w.n.zone : w.n.free;
+      const r = await write(w, [{ op: "setReactions", nodeId: id(link), reactions: ON_CLICK_BACK }, op(w)]);
+      ok(`[LOCK] a ${what} locked meanwhile: the batch fails and is put back (got ${r.error ?? "ok"})`, !r.ok && /is locked: the designer locked it/.test(String(r.error)) && r.applied.length === 0 && names(lock(w)) === before && JSON.stringify(link.reactions) === "[]");
     }
   },
 }, {
@@ -299,6 +301,53 @@ export const cases: Case[] = [{
       const r = await write(w, [{ op: "setReactions", nodeId: id(w.n.free), reactions: ON_CLICK_BACK }, op]);
       ok(`[LOCK] ${what} (got ${r.error ?? "ok"})`, !r.ok && says.test(String(r.error)) && names(root) === "Bar,Foot" && byName(root, "Bar")?.cornerRadius === 2 && JSON.stringify(w.n.free.reactions) === "[]");
     }
+  },
+}, {
+  name: "a re-send that adds or rebuilds a layer never moves a locked one beside it, nor the designer's own",
+  async run() {
+    type Kid = Record<string, unknown>;
+    const A: Kid = { name: "A", handle: "a" }, B: Kid = { name: "B", handle: "b" }, C: Kid = { name: "C", handle: "c" }, N: Kid = { name: "N", handle: "n" };
+    const asText = (k: Kid): Kid => ({ ...k, text: "new" });
+    const tree = (children: Kid[]): WriteOp => ({ op: "createTree", tree: { key: "home", name: "Home", children } });
+    for (const [what, children, after, note] of [
+      ["one before it built anew", [asText(A), B, C], "A,B,Note,C", 2],
+      ["the first and the last built anew", [asText(A), B, asText(C)], "A,B,C", null],
+      ["one added first", [N, A, B, C], "N,A,B,C", null],
+      ["one added right before it", [A, N, B, C], "A,N,B,C", null],
+      ["one added right after it", [A, B, N, C], "A,B,Note,N,C", 2],
+      ["one built anew and put after it", [B, asText(A), C], "B,A,C", null],
+      ["one before it dropped, one added last", [B, C, N], "B,C,N", null],
+      ["one added before the designer's own layer", [N, A, B, C], "N,A,Note,B,C", 1],
+    ] as Array<[string, Kid[], string, number | null]>) {
+      const w = await world();
+      const root = builtRoot(w, await write(w, [tree([A, B, C])]));
+      const b = byName(root, "B") as FakeNode;
+      b.locked = true;
+      const insert = root.insertChild as (i: number, n: FakeNode) => void;
+      if (note !== null) { const n = w.make("createFrame", "Note"); insert(note, n); n.locked = true; }
+      const moved: string[] = [];
+      root.insertChild = (i: number, n: FakeNode) => { if (n.locked === true) moved.push(String(n.name)); insert(i, n); };
+      const x = await both(w, [tree(children)]);
+      ok(`[LOCK] ${what}: applied with no card, no locked layer moved or named (got ${x.r.error ?? "ok"}, ${names(root)}, moved ${moved.join() || "none"})`, x.r.ok && !x.card && names(root) === after && moved.length === 0 && x.dryLocked === undefined && x.dryProblem === "" && byName(root, "B") === b);
+    }
+    // One that does change place: named by the dry run and the card, and only what is named moves.
+    const w = await world();
+    const root = builtRoot(w, await write(w, [tree([A, B, C])]));
+    for (const k of kids(root)) k.locked = true;
+    const insert = root.insertChild as (i: number, n: FakeNode) => void;
+    const moved: string[] = [];
+    root.insertChild = (i: number, n: FakeNode) => { moved.push(String(n.name)); insert(i, n); };
+    const x = await both(w, [tree([B, N, A, C])]);
+    ok(`[LOCK] two swapped around a new one: a card for those two, and the third stays (got ${JSON.stringify(x.lines)}, ${names(root)}, moved ${moved.join()})`, x.r.ok && x.lines[0] === "Changes 2 locked layers: 'B', 'A'" && x.dryLocked?.count === 2 && names(root) === "B,N,A,C" && moved.indexOf("C") < 0);
+    // A batch that fails after the reorder: back in the old order, the same layers moved and no other.
+    const v = await world();
+    const home = builtRoot(v, await write(v, [tree([A, B, C])]));
+    const put = home.insertChild as (i: number, n: FakeNode) => void;
+    (byName(home, "C") as FakeNode).locked = true;
+    const touched: string[] = [];
+    home.insertChild = (i: number, n: FakeNode) => { touched.push(String(n.name)); put(i, n); };
+    const failed = await write(v, [tree([B, A, C, N]), { op: "createFrame", parentId: "missing:1" }]);
+    ok(`[LOCK] put back with its batch: the old order, the locked one never moved (got ${names(home)}, moved ${touched.join()})`, !failed.ok && names(home) === "A,B,C" && touched.length > 0 && touched.indexOf("C") < 0);
   },
 }, {
   name: "a component re-send: its definitions are a change of it when it is locked; its card counts the locked instances",
