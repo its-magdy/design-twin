@@ -1662,8 +1662,10 @@ component by name, key or id), and sending the same name again updates the one c
 place, through the keyed re-send (same ids, so its instances follow): variants pair with the old ones by a row's
 `handle`, then exact name, then order, so a changed value or a column added, renamed or dropped renames them in place;
 only a dropped row's variant is removed (the reply's `warnings` and the dry run say how many instances it leaves
-without a main component). Property definitions are added, edited or deleted to match, and layers whose wiring changed
-are wired again. A wired text's `text` (or a wired layer's `hidden`) must match its property's default, and
+without a main component). Property definitions are added, edited or deleted where the new spec differs from the last
+one, and layers whose wiring changed are wired again. What the designer changed of them by hand stays: a default or
+suggestions the new spec does not change, a new name, a property they added. `warnings`, the dry run and the review card
+say what was kept. A wired text's `text` (or a wired layer's `hidden`) must match its property's default, and
 `__proto__` names no property or column.
 One made by hand, two of a name, or a component sent as a set (or back) is refused before anything runs. A spec cannot
 use a component another op of the same batch makes (every name resolves before the batch runs): it is refused with
