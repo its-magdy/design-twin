@@ -467,7 +467,7 @@ screens.
       session created do not count. The count is per plugin session and goes back to 0 when the designer approves a
       batch or keeps a preview. The dry run reports `wouldWait` and `waitReason` (and `waitingTicket` when one waits)
       by the same rule over what it can see (a keyed re-send's count, `changedLayers`, is the plugin's, planned against
-      the spec as sent). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
+      the spec as sent, or as bound to the file with `bind: true`). On approval the batch is resolved again against the file as it is then; a rule's matches are counted again there
       and the batch is refused when their token is not the one the card was built from.
     - **At Apply, compared again** (#285, `figma-plugin/src/review-compare.ts`). What the batch would overwrite or remove is
       read as the card goes up (only the fields each op sets, whole: not the card's shortened words; for a layer that
@@ -888,8 +888,8 @@ screens.
       the batch runs, a locked layer that no card named stops it: it is put back, and shown anew when it had a card, or
       refused when it needed none.
     - **Dry run.** `writeImpact` gives the locked layers (`locked`), `wouldWait` counts them, and the refusals above are
-      `refusedByFile`. A `bind: true` re-send is bound only by the real write, so every locked layer it keeps is named: the
-      dry run may say a write waits that then does not.
+      `refusedByFile`. A `bind: true` re-send is bound to the file first (`figma-plugin/src/bind.ts`, which only reads), as the
+      write does, so both plan the same update: a locked text whose new font no longer binds its style, say, is refused in both.
 
 ## Build order
 

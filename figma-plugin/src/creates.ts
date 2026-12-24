@@ -33,7 +33,7 @@ import { solid } from "./tree";
 import { componentImpact } from "./component-build";
 import { keyedImpact } from "./keyed";
 import { createdThisSession } from "./session";
-import { bindImpact } from "./bind";
+import { bindImpact, bindTreeOps, type BoundSpec } from "./bind";
 import { structureImpact } from "./structure";
 import { swapImpact } from "./swaps";
 import { lockedAround, lockedAs } from "./locks";
@@ -883,7 +883,8 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
   // A component spec: made, or updated in place (with its instances), or refused by the file (component-build.ts).
   const components = await componentImpact(ops);
   // A `bind: true` spec: what the file would bind (bind.ts), against the file and the batch's create tables.
-  const binds = ops.some((o) => o.op === "createTree" && o.bind === true) ? await bindImpact(ops, await resolveCreateOps(ops)) : [];
+  const bound = ops.some((o) => o.op === "createTree" && o.bind === true) ? await bindTreeOps(ops, await resolveCreateOps(ops)) : new Map<number, BoundSpec>();
+  const binds = bindImpact(bound);
   // A bulk patch by rule: its matches per page, a few samples and the token a real run sends back (rules.ts). The names
   // its patch uses resolve as the real run's do: against the file and what the batch's create tables make.
   let rules: WriteImpactStep[] = [];
@@ -905,7 +906,7 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
   const unread: string[] = [];
   const locked = new Map<string, LockedLayer>();
   const sets = (n: SceneNode): void => { const l = locked.has(n.id) ? null : lockedAround(n); if (l) locked.set(n.id, lockedAs(n, l)); };
-  const keyed = await keyedImpact(ops, createdThisSession, (m) => { unread.push(m); }, sets);
+  const keyed = await keyedImpact(ops, bound, createdThisSession, (m) => { unread.push(m); }, sets);
   for (const k of keyed) {
     const at = steps.filter((x) => x.index === k.index)[0];
     if (at) {

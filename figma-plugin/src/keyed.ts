@@ -476,19 +476,20 @@ export function mainsChangedBy(plan: Plan<SceneNode>): Array<ComponentNode | Com
 }
 
 /** The dry run's half for a keyed re-send (the `writeImpact` command): for each createTree whose key (or component
- *  name) the file has a result for, how many of the existing layers it would change — planned against the spec as sent,
+ *  name) the file has a result for, how many of the existing layers it would change — planned against the spec as sent
+ *  (a `bind: true` one as `bound` to the file, bind.ts, which is the spec the write plans against too),
  *  this session's own left out, and the instances that follow when the result sits in a main component. `updates` gets
  *  the nodes whose values it sets (which of them are locked is the caller's to say), and a lock the write would refuse is
- *  the step's problem. A `bind: true` spec is bound only as the write runs, so its real plan can differ from this one:
- *  every node it keeps is taken as set, and nothing is called refused. Reads only. */
-export async function keyedImpact(ops: readonly WriteOp[], own: (id: string) => boolean, warn: (m: string) => void, updates: (n: SceneNode) => void): Promise<WriteImpactStep[]> {
+ *  the step's problem. Reads only. */
+export async function keyedImpact(ops: readonly WriteOp[], bound: ReadonlyMap<number, { spec: TreeNodeSpec }>, own: (id: string) => boolean, warn: (m: string) => void, updates: (n: SceneNode) => void): Promise<WriteImpactStep[]> {
   const steps: WriteImpactStep[] = [];
   for (const [index, op] of ops.entries()) {
     if (op.op !== "createTree" || !isObj(op.tree)) continue;
     const comp = componentRootOf(op.tree);
     if (typeof op.tree.key !== "string" && !comp) continue;
     try {
-      const checked = checkTree(op.tree);
+      const b = bound.get(index);
+      const checked = checkTree(b ? b.spec : op.tree);
       if (checked.problems.length || !checked.expanded) continue;
       const key = comp ? componentKey(comp.name) : String(op.tree.key);
       let root: FrameNode | ComponentNode | ComponentSetNode | null = null;
@@ -504,9 +505,8 @@ export async function keyedImpact(ops: readonly WriteOp[], own: (id: string) => 
       plan.removals = plan.removals.filter((r) => !legacyIn(r, key)); // left in place (resolveKeyed)
       const defs = comp && root.type !== "FRAME" ? planDefs(root, checked.expanded, null, () => {}) : null;
       if (defs) { defs.wiring = planWiring(defs, plan.kept); leaveBound(plan, defs); }
-      const locks = op.bind === true ? [] : lockProblems(plan);
+      const locks = lockProblems(plan);
       for (const n of updatedNodes(plan, defs)) updates(n);
-      if (op.bind === true) for (const k of plan.kept) updates(k.ref);
       for (const id of changedBy(plan, key)) if (!own(id)) ids.add(id);
       // A component spec's own instances are counted by its step (component-build.ts componentImpact).
       const mains = comp ? [] : mainsChangedBy(plan);

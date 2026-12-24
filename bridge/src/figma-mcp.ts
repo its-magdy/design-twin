@@ -840,7 +840,7 @@ const writeOpShape = z.object({
 // the plugin applies — over what the dry run can see (only with a plugin that reports its review state). It cannot
 // tell the layers this plugin session created (the plugin does not count them), so it may say a write waits that the
 // plugin then applies at once; never the other way round. A keyed re-send counts the existing layers the plugin says it
-// changes (writeImpact `changedLayers`, the session's own already left out), planned against the spec as sent.
+// changes (writeImpact `changedLayers`, the session's own already left out), planned against the spec as sent (bound to the file, with `bind: true`).
 function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: ImpactRead) {
   const { editsAllowed } = settings;
   const steps = ops.map(writeOpPreview);

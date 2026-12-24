@@ -418,6 +418,45 @@ export const cases: Case[] = [{
     ok(`[LOCK] put back with its batch: the old order, the locked one never moved (got ${names(home)}, moved ${touched.join()})`, !failed.ok && names(home) === "A,B,C" && touched.length > 0 && touched.indexOf("C") < 0);
   },
 }, {
+  name: "the dry run of a `bind: true` re-send refuses what the write refuses, and names what it changes",
+  async run() {
+    type Kid = Record<string, unknown>;
+    const STYLE = { id: "S:label,", name: "Label", key: "local-label", type: "TEXT", fontName: { family: "Inter", style: "Regular" }, fontSize: 14, lineHeight: { unit: "AUTO" }, letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE" };
+    const word = (size: number): Kid => ({ name: "Word", handle: "word", text: "Hi", font: { family: "Inter", weight: "Regular", size } });
+    const one: Kid = { name: "One", handle: "one" };
+    const tree = (bar: Kid[] | null, radius = 2): WriteOp => ({ op: "createTree", bind: true, tree: { key: "home", name: "Home", children: [...(bar ? [{ name: "Bar", handle: "bar", radius, children: bar }] : []), { name: "Foot", handle: "foot" }] } });
+    const start = async (lock: "Bar" | "One" | "Word" | null) => {
+      const w = await world();
+      w.scene.localStyles.text.push(STYLE);
+      w.scene.styles[STYLE.id] = STYLE;
+      const root = builtRoot(w, await write(w, [tree([one, word(14)])]));
+      const bar = byName(root, "Bar") as FakeNode;
+      const n = lock === "Bar" ? bar : lock ? byName(bar, lock) : undefined;
+      if (n) n.locked = true;
+      return { w, bar };
+    };
+    for (const [what, lock, op, says] of [
+      ["a locked layer dropped", "One", tree([word(14)]), /'One' \([^)]+\) is no longer in the spec, but it is locked/],
+      ["a layer that holds one dropped", "One", tree(null), /'Bar' \([^)]+\) is no longer in the spec, but it holds the locked layer 'One'/],
+      ["a locked layer built anew", "One", tree([{ ...one, text: "x" }, word(14)]), /'One' \([^)]+\) is built anew \([^)]+\), but it is locked/],
+      ["a layer added inside a locked one", "Bar", tree([one, word(14), { name: "Two" }]), /the spec adds or reorders layers, and the frame 'Bar' \([^)]+\) is locked/],
+      ["the order changed inside a locked one", "Bar", tree([word(14), one]), /the spec adds or reorders layers, and the frame 'Bar' \([^)]+\) is locked/],
+      ["a locked text whose new size binds no style, so it is built anew", "Word", tree([one, word(15)]), /'Word' \([^)]+\) is built anew \(its text style was dropped\), but it is locked/],
+    ] as Array<[string, "Bar" | "One" | "Word", WriteOp, RegExp]>) {
+      const { w, bar } = await start(lock);
+      const x = await both(w, [op]);
+      ok(`[LOCK] bind, ${what}: the write refuses it (got ${x.r.error ?? "ok"})`, !x.r.ok && !x.card && says.test(String(x.r.error)) && names(bar) === "One,Word");
+      ok(`[LOCK] …and the dry run in the same words (got ${x.dryProblem || "no problem"})`, says.test(x.dryProblem));
+    }
+    const { w, bar } = await start("Word");
+    ok("[LOCK] bind: the text took the style", byName(bar, "Word")?.textStyleId === STYLE.id);
+    const same = await both(w, [tree([one, word(14)])]);
+    ok(`[LOCK] bind, the same spec again: nothing refused, named or waiting (got ${same.dryProblem || "no problem"}, ${JSON.stringify(same.dryLocked)})`, same.r.ok && !same.card && same.r.applied[0]?.unchanged === true && same.dryProblem === "" && same.dryLocked === undefined);
+    bar.locked = true;
+    const up = await both(w, [tree([one, word(14)], 9)]);
+    ok(`[LOCK] bind, a locked layer updated: the card and the dry run name that one alone (got ${JSON.stringify(up.lines)}, ${JSON.stringify(up.dryLocked)})`, up.r.ok && up.lines[0] === "Changes 1 locked layer: 'Bar'" && up.dryLocked?.count === 1 && up.dryLocked.layers[0]?.id === id(bar));
+  },
+}, {
   name: "a component re-send: its definitions are a change of it when it is locked; its card counts the locked instances",
   async run() {
     const comp = (label: string, radius = 2): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Tag", radius, props: { Label: { type: "TEXT", default: label } }, children: [{ name: "Text", text: label, propRefs: { characters: "Label" } }] } });

@@ -16626,14 +16626,15 @@
     }
     return out;
   }
-  async function keyedImpact(ops, own4, warn, updates) {
+  async function keyedImpact(ops, bound, own4, warn, updates) {
     const steps2 = [];
     for (const [index, op] of ops.entries()) {
       if (op.op !== "createTree" || !isObj14(op.tree)) continue;
       const comp = componentRootOf(op.tree);
       if (typeof op.tree.key !== "string" && !comp) continue;
       try {
-        const checked = checkTree(op.tree);
+        const b = bound.get(index);
+        const checked = checkTree(b ? b.spec : op.tree);
         if (checked.problems.length || !checked.expanded) continue;
         const key = comp ? componentKey(comp.name) : String(op.tree.key);
         let root = null;
@@ -16653,9 +16654,8 @@
           defs.wiring = planWiring(defs, plan.kept);
           leaveBound(plan, defs);
         }
-        const locks = op.bind === true ? [] : lockProblems(plan);
+        const locks = lockProblems(plan);
         for (const n of updatedNodes(plan, defs)) updates(n);
-        if (op.bind === true) for (const k of plan.kept) updates(k.ref);
         for (const id of changedBy(plan, key)) if (!own4(id)) ids.add(id);
         const mains = comp ? [] : mainsChangedBy(plan);
         const follows = /* @__PURE__ */ new Set();
@@ -17345,9 +17345,9 @@
     for (const [i, spec] of todo) out.set(i, bindSpec(spec, table));
     return out;
   }
-  async function bindImpact(ops, creates) {
+  function bindImpact(bound) {
     const steps2 = [];
-    for (const [index, b] of await bindTreeOps(ops, creates)) {
+    for (const [index, b] of bound) {
       const { summary } = checkTree(b.spec);
       steps2.push({ index, op: "createTree", bind: bindCounts(b.outcome, summary.instances, summary.unbound) });
     }
@@ -18871,7 +18871,8 @@
     const sources = await writeImpact(ops);
     const creates = await createImpact(ops);
     const components2 = await componentImpact(ops);
-    const binds = ops.some((o) => o.op === "createTree" && o.bind === true) ? await bindImpact(ops, await resolveCreateOps(ops)) : [];
+    const bound = ops.some((o) => o.op === "createTree" && o.bind === true) ? await bindTreeOps(ops, await resolveCreateOps(ops)) : /* @__PURE__ */ new Map();
+    const binds = bindImpact(bound);
     let rules = [];
     if (ops.some((o) => o.op === "patchWhere")) {
       setBatchPlan((await resolveCreateOps(ops)).plan);
@@ -18893,7 +18894,7 @@
       const l = locked.has(n.id) ? null : lockedAround(n);
       if (l) locked.set(n.id, lockedAs(n, l));
     };
-    const keyed = await keyedImpact(ops, createdThisSession, (m) => {
+    const keyed = await keyedImpact(ops, bound, createdThisSession, (m) => {
       unread.push(m);
     }, sets);
     for (const k of keyed) {
