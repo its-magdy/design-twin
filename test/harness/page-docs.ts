@@ -45,16 +45,20 @@ export const cases: Case[] = [{
     const solid = (v: number, opacity = 1, extra: object = {}) => [{ type: "SOLID", visible: true, opacity, blendMode: "NORMAL", color: { r: v, g: v, b: v }, boundVariables: {}, ...extra }];
     const LIGHT = 0.9607843160629272, DARK = 0.11764705926179886, UNSET = solid(0, 0);
     const bound = { boundVariables: { color: { type: "VARIABLE_ALIAS", id: "v_primary" } } };
+    const gone = { boundVariables: { color: { type: "VARIABLE_ALIAS", id: "v_not_there" } } };
     const { api } = world(() => ({ pages: ([
       ["untouched", solid(LIGHT), UNSET],
       ["proto-black", solid(LIGHT), solid(0)],
       ["proto-faint", solid(LIGHT), solid(0, 0.1)],
+      ["proto-trace", solid(LIGHT), solid(0, 0.001)],
       ["proto-bound", solid(LIGHT), solid(0, 0, bound)],
+      ["proto-bound-gone", solid(LIGHT), solid(0, 0, gone)],
       ["near-light", solid(0.9568627450980393), UNSET],
       ["near-dark", solid(0.12156862765550613), UNSET],
       ["clear-canvas", solid(LIGHT, 0), UNSET],
       ["dark", solid(DARK), UNSET],
       ["bound", solid(1, 1, bound), UNSET],
+      ["bound-gone", solid(1, 1, gone), UNSET],
     ] as const).map(([id, backgrounds, prototypeBackgrounds]) => ({ name: id, id, loadAsync: async () => {}, children: [], findAllWithCriteria: () => [], backgrounds, prototypeBackgrounds })) }));
     const list = (await api.collectFull({ allPages: true, css: false })).layersDoc.pageSettings || [];
     const got = (id: string): string => {
@@ -65,11 +69,14 @@ export const cases: Case[] = [{
     is("an untouched page has no entry: Figma reports its unset prototype background as black at 0%", "untouched", "none");
     is("a prototype background set to black is listed", "proto-black", "- #000000");
     is("and one that is only nearly transparent", "proto-faint", "- #0000001a");
+    is("even at 0.1%, which the colour rounds to 0", "proto-trace", "- #00000000");
     is("and one bound to a variable, even at 0%", "proto-bound", "- #00000000");
+    is("also when that variable cannot be found", "proto-bound-gone", "- #00000000");
     is("a canvas one step away from the light default is listed, without the unset prototype background", "near-light", "#f4f4f4 -");
     is("and one a step away from the dark default", "near-dark", "#1f1f1f -");
     is("a canvas made transparent is listed: no page starts that way", "clear-canvas", "#f5f5f500 -");
     is("#1e1e1e is listed: Figma reports an untouched dark canvas and one set to it alike", "dark", "#1e1e1e -");
     is("a canvas bound to a variable is listed, though its value is a default", "bound", "#ffffff -");
+    is("also when that variable cannot be found", "bound-gone", "#ffffff -");
   },
 }];

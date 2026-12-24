@@ -2,10 +2,10 @@
 // claimRun — a fresh context, so there is nothing to reset), fixes its read options on it, walks the requested
 // scope, and returns the compact screen/layer/design-system docs.
 import type {
-  IrNode, ScreenExport, Manifest, Measurement as IrMeasurement, DevResource as IrDevResource, Paint as IrPaint,
+  IrNode, ScreenExport, Manifest, Measurement as IrMeasurement, DevResource as IrDevResource,
   PageSettings, PrototypeFlow, LayersDoc, LayersDocLayer, LayersDocIndexRow,
 } from "../../bridge/src/doc-types.ts";
-import { safe, errMsg, exportedAt, nonEmpty, isList, readOr, round } from "./util";
+import { safe, errMsg, exportedAt, nonEmpty, isList, readOr, round, solidHex } from "./util";
 // Figma URLs carry `123-456`, the API wants `123:456`. bridge/src/node-id.ts is "the ONE place that knows
 // what a node id looks like and how it hides in a Figma URL" — esbuild inlines that dependency-free
 // module into the plugin bundle exactly as it does pages-layout.ts, so the plugin uses the SAME parser
@@ -514,20 +514,26 @@ function autoCss(opts: CollectOpts | undefined, node: BaseNode): CollectOpts {
 // Checked live (#369): nothing the plugin API or the REST export returns tells that page from one set to #1e1e1e by
 // hand, so #1e1e1e is listed: an entry too many can be read past, a lost dark canvas cannot be guessed.
 const DEFAULT_PAGE_BG = ["#ffffff", "#f5f5f5", "#e5e5e5"];
-// A prototype background nobody set is black at 0%.
-const DEFAULT_PROTOTYPE_BG = [...DEFAULT_PAGE_BG, "#00000000"];
-function isDefaultBg(f: IrPaint[], defaults: string[]): boolean {
-  const only = f[0];
-  return f.length === 1 && only !== undefined && only.type === "solid" && !only.tokens && defaults.indexOf(only.color) !== -1;
+// Asked of Figma's own paint, not the simplified one: that rounds 0.1% opacity to 0, and has no trace of a binding whose
+// variable cannot be found.
+function isDefaultBg(paints: ReadonlyArray<Paint>): boolean {
+  const shown = paints.filter((p) => p.visible !== false);
+  const only = shown[0];
+  return shown.length === 1 && only !== undefined && only.type === "SOLID" && !(only.boundVariables && only.boundVariables.color) && DEFAULT_PAGE_BG.indexOf(solidHex(only)) !== -1;
+}
+// A prototype background nobody set is black at exactly 0%.
+function isUnsetPrototypeBg(paints: ReadonlyArray<Paint>): boolean {
+  const only = paints[0];
+  return paints.length === 1 && only !== undefined && only.type === "SOLID" && only.opacity === 0 && !(only.boundVariables && only.boundVariables.color) && solidHex(only) === "#00000000";
 }
 // Reuses simplifyFills rather than hand-reading `.color`: page backgrounds are full Paint[] (an image
 // or gradient canvas is legal), and a second reader here would be a permanently-lagging copy of paint.ts.
 async function pageBackground(page: PageNode): Promise<Pick<PageSettings, "background" | "prototypeBackground"> | undefined> {
   const out: Pick<PageSettings, "background" | "prototypeBackground"> = {};
   const bg = await simplifyFills(page.backgrounds);
-  if (bg && !isDefaultBg(bg, DEFAULT_PAGE_BG)) out.background = bg;
+  if (bg && !isDefaultBg(page.backgrounds)) out.background = bg;
   const proto = await simplifyFills(page.prototypeBackgrounds);
-  if (proto && !isDefaultBg(proto, DEFAULT_PROTOTYPE_BG)) out.prototypeBackground = proto;
+  if (proto && !isDefaultBg(page.prototypeBackgrounds) && !isUnsetPrototypeBg(page.prototypeBackgrounds)) out.prototypeBackground = proto;
   return nonEmpty(out);
 }
 
