@@ -179,6 +179,9 @@ export const cases: Case[] = [{
     }
     const w = await world("real");
     const x = await whileUp(w, [{ op: "patch", nodeId: id(w.n.row), set: { opacity: 0.4 } }, { op: "patch", nodeId: id(w.n.pin), set: { opacity: 0.4 } }], () => { w.n.pin.locked = false; });
+    w.figma.viewport = { scrollAndZoomIntoView: () => {} };
+    const all = await w.send({ type: "review-show", id: String(x.again?.id), index: -1 });
+    ok(`[LOCK] Show all counts a locked layer once, though two lines name it (got ${JSON.stringify(all.find((m) => m.type === "review-shown")?.text)})`, all.find((m) => m.type === "review-shown")?.text === "Showing 2 layers.");
     ok(`[LOCK] unlocked meanwhile: a new card that no longer names it (got ${String(linesOf(x.again)[0])})`, x.r === null && linesOf(x.again)[0] === "Changes 1 locked layer: 'Row' (inside the locked 'Panel')");
     await x.answer("reject");
     // …and as the approved batch runs: put back, and the card is shown anew with it.

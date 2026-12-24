@@ -19950,7 +19950,7 @@
         card.previewed = p;
         if (p.landed) card.landed = mergeLanded(card.landed, p.landed);
         const ids = [];
-        for (const s of card.input.shows) for (const x of s.ids) if (ids.length < SHOW_CAP) ids.push(x);
+        for (const s of card.input.shows) for (const x of s.ids) if (ids.length < SHOW_CAP && ids.indexOf(x) < 0) ids.push(x);
         for (const a of p.result.applied) if (a.id && ids.length < SHOW_CAP) ids.push(a.id);
         try {
           await selectAndZoom(ids);
@@ -19993,7 +19993,7 @@
     let total = 0;
     for (const s of pick) {
       for (const x of s.ids) if (ids.length < SHOW_CAP && ids.indexOf(x) < 0) ids.push(x);
-      total += s.total;
+      if (index >= 0 || !s.again) total += s.total;
     }
     if (!ids.length) {
       const spot = pick.map((s) => s.spot).find((s) => !!s);
@@ -21424,7 +21424,7 @@
       const locks = reads.locked.map((l) => l.id);
       if (locks.length) {
         lines.unshift({ head: lockedLine(lockedLayers(reads.locked)), rows: [], ops: [] });
-        shows.unshift({ ids: locks.slice(0, SHOW_CAP), total: locks.length });
+        shows.unshift({ ids: locks.slice(0, SHOW_CAP), total: locks.length, again: true });
       }
       const keyedResend = [...trees.targets.values()].some((t) => !!t.update);
       return {

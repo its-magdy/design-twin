@@ -698,7 +698,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     out.layers = reads.layers;
     const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
     const lines = cardLines(list, reads.ops.map((o) => o.read));
-    const shows = lines.map((l) => {
+    const shows: CardView["shows"] = lines.map((l) => {
       const ids: string[] = [];
       let total = 0;
       let spot: { pageId: string; x: number; y: number } | undefined;
@@ -715,7 +715,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const locks = reads.locked.map((l) => l.id);
     if (locks.length) {
       lines.unshift({ head: lockedLine(lockedLayers(reads.locked)), rows: [], ops: [] });
-      shows.unshift({ ids: locks.slice(0, SHOW_CAP), total: locks.length });
+      shows.unshift({ ids: locks.slice(0, SHOW_CAP), total: locks.length, again: true });
     }
     const keyedResend = [...trees.targets.values()].some((t) => !!t.update);
     return {
