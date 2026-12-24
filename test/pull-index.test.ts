@@ -26,7 +26,7 @@ const made: string[] = [];
 const tmp = (tag: string): string => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-pullix-" + tag + "-")); made.push(d); return d; };
 
 interface Frame { id: string; name: string; page?: string; pageId?: string; children?: NodeInput[] }
-interface WalkOpts { at?: string; file?: string; key?: string; vars?: VariableInput[]; doc?: Partial<LayersDoc>; manifest?: Partial<Manifest> }
+interface WalkOpts { at?: string; file?: string; key?: string; vars?: VariableInput[]; doc?: Partial<LayersDoc>; keepPrev?: boolean; manifest?: Partial<Manifest> }
 const HOME = { page: "Home", pageId: "1:1" }, PREFS = { page: "Settings", pageId: "2:1" };
 const designSystem = (o: WalkOpts) => {
   const vars: Variable[] = (o.vars ?? []).map(variable);
@@ -34,15 +34,16 @@ const designSystem = (o: WalkOpts) => {
     collections: [...new Set(vars.map((v) => v.collection))].map((c) => ({ name: c ?? "", modes: ["Mode 1"], theming: false })),
     styles: { paint: [], text: [], effect: [], grid: [] }, components: [], hygiene: [] };
 };
-function walk(dir: string, frames: Frame[], o: WalkOpts = {}, log: string[] = []): { warnings: string[] } {
+function walk(dir: string, frames: Frame[], o: WalkOpts = {}, log: string[] = []): { warnings: string[]; prevKept: string[] } {
   const at = (f: Frame) => ({ page: f.page ?? HOME.page, pageId: f.pageId ?? HOME.pageId });
   const res = OUT.writeExport(dir, {
     designSystem: designSystem(o), assets: [], sourceFile: o.file ?? "Product", ...(o.key ? { sourceFileKey: o.key } : {}),
     layersDoc: { exportedAt: o.at ?? "2026-12-01T00:00:00.000Z", scope: "page", manifest: manifest(o.manifest), ...o.doc,
       index: frames.map((f) => ({ id: f.id, name: f.name, type: "FRAME" as const, ...at(f), nodes: 1, bytes: 10 })),
       layers: frames.map((f) => ({ id: f.id, name: f.name, ...at(f), tree: node({ id: f.id, type: "FRAME", name: f.name, ...(f.children ? { children: f.children } : {}) }) })) },
-  }, (m) => log.push(m));
-  return { warnings: ("warnings" in res.wrote && res.wrote.warnings) || [] };
+  }, (m) => log.push(m), o.keepPrev ? { keepPrev: true } : undefined);
+  const prevKept: unknown = "prevKept" in res.wrote ? res.wrote.prevKept : undefined;
+  return { warnings: ("warnings" in res.wrote && res.wrote.warnings) || [], prevKept: (Array.isArray(prevKept) ? prevKept : []).map((f) => path.relative(dir, String(f)).split(path.sep).join("/")) };
 }
 function pull(dir: string, f: Frame, o: WalkOpts = {}, log: string[] = []): { warnings: string[] } {
   const res = OUT.writeScreen(dir, screenReply({
@@ -206,6 +207,13 @@ await group("…two Figma files, older exports and damaged indexes:", () => {
   walk(old, [], { doc: { page: "Blank" } });
   check("an older export's entries are kept, under the date of the walk that wrote them", colours(old) === "1:1=#111111" && texts(old) === "1:1=16" && entries(old, "pageSettings")[0]?.exportedAt === NOV && entries(old, "measurements")[0]?.sourceFile === "Product");
   check("a kept background does not make that page's lost flow starts read as none", readExportIndex(old).flowsUnknownPages.map((p) => p.pageId).join() === "1:1");
+
+  // the MCP server's spill keeps a .prev of what it replaces: a new date alone is no change
+  const spill = tmp("lists-prev"), doc = { page: "Home", pageSettings: [canvas(HOME, "#111111")], measurements: [redline(HOME, "16")] };
+  walk(spill, [dash], { at: NOV, doc });
+  check("the same design pulled again keeps no .prev", walk(spill, [dash], { doc, keepPrev: true }).prevKept.join() === "");
+  const kept = walk(spill, [dash], { doc: { ...doc, pageSettings: [canvas(HOME, "#777777")] }, keepPrev: true }).prevKept;
+  check(`a changed background does (got ${kept.join()})`, kept.filter((f) => f.startsWith("pages/")).sort().join() === "pages/Home/index.json.prev,pages/index.json.prev");
 
   // a pull stopped after its page index, before the root
   const cut = tmp("lists-cut");

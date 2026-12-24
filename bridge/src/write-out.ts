@@ -1170,7 +1170,7 @@ function keepPrevCopy(file: string, next: string): string | undefined {
 }
 
 // A JSON document re-serialised without its stamps, or null when it is not a JSON object: the top-level
-// exportedAt/generatedAt, and the per-library exportedAt on libraries/index.json's rows. That index carries
+// exportedAt/generatedAt, those inside the page indexes, and the per-library exportedAt on libraries/index.json's rows. That index carries
 // generatedAt plus one stamp per row (library-layout.ts mergeLibrariesIndex), so without these every re-spill
 // of an unchanged library would keep a pointless .prev.
 function withoutExportedAt(x: unknown): unknown {
@@ -1188,6 +1188,9 @@ function unstampedJson(s: string): string | null {
   void _gen;
   if (Array.isArray(rest.libraries)) rest.libraries = rest.libraries.map(withoutExportedAt);
   if (Array.isArray(rest.layers)) rest.layers = rest.layers.map(withoutExportedAt); // the page indexes' rows
+  // …and their lists' entries, and the walk that read them
+  for (const list of ["pageSettings", "measurements"]) if (Array.isArray(rest[list])) rest[list] = (rest[list] as unknown[]).map(withoutExportedAt);
+  if (rest.walk !== undefined) rest.walk = withoutExportedAt(rest.walk);
   return JSON.stringify(rest);
 }
 
