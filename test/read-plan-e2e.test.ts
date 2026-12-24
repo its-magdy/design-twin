@@ -144,15 +144,19 @@ const mcpCases: Array<[string, Record<string, unknown>, string]> = [
   ["figma_export_full", { allPages: true, page: ["P1"] }, W.allPlusPage], ["figma_export_full", { allPages: true, page: [] }, W.all],
   // The one approved change: an omitted variantVisuals is now said as false (Run.useReads reads `!!` either way).
   ["figma_export_design_system", {}, W.ds], ["figma_export_design_system", { variantVisuals: false }, W.ds], ["figma_export_design_system", { variantVisuals: true }, W.dsVv],
-  // Not declared on this tool, so stripped by the SDK before the handler — as it always was.
-  ["figma_export_design_system", { css: true, skipAssets: true }, W.ds],
-  ["figma_screenshot", { nodeId: "1:2" }, W.shot], ["figma_screenshot", { nodeId: "1:2", css: true }, W.shot],
+  ["figma_screenshot", { nodeId: "1:2" }, W.shot],
 ];
 for (const [name, a, want] of mcpCases) {
   const r = await mc.callTool({ name, arguments: { ...a, writeToDisk: false } });
   const got = sent();
   check(`${name} ${JSON.stringify(a)} -> ${want}`, r.isError !== true && got === want);
   if (r.isError === true || got !== want) console.log(`    got ${got}${r.isError === true ? " (isError)" : ""}`);
+}
+// An option a tool does not take is refused by name, and the plugin is asked nothing.
+for (const [name, a, key] of [["figma_export_design_system", { css: true, skipAssets: true }, "css"], ["figma_screenshot", { nodeId: "1:2", css: true }, "css"]] as const) {
+  const r = await mc.callTool({ name, arguments: { ...a, writeToDisk: false } });
+  const got = sent();
+  check(`${name} ${JSON.stringify(a)} is refused, naming ${key}; nothing is sent (sent ${got})`, r.isError === true && JSON.stringify(r.content).includes("does not take `" + key + "`") && got === "none");
 }
 
 console.log("\nread plan end to end — the read options each MCP tool declares:");

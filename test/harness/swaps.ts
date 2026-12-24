@@ -222,4 +222,64 @@ export const cases: Case[] = [{
     ok("[SWAP-NESTED] an instance of Heart where the component has Star is lost; Star where it has Star is not (" + JSON.stringify(steps) + ")",
       steps[0]?.swap?.lost.join() === "layer 'Heart' (INSTANCE)" && steps[1]?.swap?.lost.length === 0);
   },
+}, {
+  name: "the layer's own hidden state, opacity and prototype links are kept, and what of them cannot be is said",
+  async run() {
+    const w = await swapWorld();
+    const { n, id } = w;
+    const op: WriteOp = { op: "replaceWithInstance", nodeId: id(n.copy), component: "Card" };
+    const link = (destinationId: string, type = "ON_CLICK"): Record<string, unknown> => ({ trigger: { type }, actions: [{ type: "NODE", destinationId, navigation: "NAVIGATE", transition: null }] });
+    const swapOf = async () => (await impact(w, [op]))[0]?.swap;
+    n.copy.visible = false;
+    n.copy.opacity = 0.5;
+    // A mouse trigger as Figma reads it out, with the key it refuses to be given back.
+    n.copy.reactions = [{ ...link(id(n.plain)), trigger: { type: "MOUSE_ENTER", delay: 0, deprecatedVersion: false } }];
+    const page = w.figma.currentPage;
+    page.flowStartingPoints = [];
+    const plan = await swapOf();
+    ok("[SWAP-ROOT] the dry run lists them as kept (" + JSON.stringify(plan) + ")", !!plan && plan.carried.slice(0, 3).join() === "hidden,opacity 50%,its prototype links" && !plan.lost.some((x) => /prototype/.test(x)));
+    // What cannot be kept: a drag, a link to a layer that goes, an inner layer's link, a link to the layer, its flow.
+    const kept = n.copy.reactions;
+    n.copy.reactions = [link(id(n.plain), "ON_DRAG")];
+    ok("[SWAP-ROOT] a drag cannot be given to the instance: lost, and said", !!(await swapOf())?.lost.some((x) => /its prototype link on drag/.test(x)));
+    n.copy.reactions = [link(id(n.plain), "ON_DRAG"), link(id(n.plain))];
+    const some = await swapOf();
+    ok("[SWAP-ROOT] …the click beside it is kept (" + JSON.stringify(some?.carried) + ")", !!some?.carried.includes("1 of its 2 prototype links") && some.lost.some((x) => /its prototype link on drag/.test(x)));
+    n.copy.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "CONDITIONAL", conditionalBlocks: [{ actions: link(id(n.copy)).actions }] }] }];
+    ok("[SWAP-ROOT] a link in a conditional's branch to the layer itself is lost, not kept", !!(await swapOf())?.lost.some((x) => /to a layer that is removed/.test(x)));
+    const icon = kids(n.copy)[2];
+    if (!icon) throw new Error("no icon");
+    n.copy.reactions = [link(id(icon))];
+    ok("[SWAP-ROOT] …nor a link to a layer that is removed", !!(await swapOf())?.lost.some((x) => /to a layer that is removed/.test(x)));
+    n.copy.reactions = kept;
+    icon.reactions = [link(id(n.plain))];
+    n.plain.reactions = [link(id(n.copy))];
+    page.flowStartingPoints = [{ nodeId: id(n.copy), name: "Start" }];
+    const lost = (await swapOf())?.lost ?? [];
+    ok("[SWAP-ROOT] an inner layer's links, a link to the layer and the flow it starts are lost, and said (" + lost.join("; ") + ")",
+      lost.includes("the prototype links of 'Icon'") && lost.includes("the prototype link to it from '" + String(n.plain.name) + "'") && lost.includes("the flow 'Start' it starts"));
+    page.flowStartingPoints = [];
+    const r = await write(w, [op]);
+    const inst = instanceAt(n.screen, 0);
+    const links = inst && Array.isArray(inst.reactions) ? inst.reactions : [];
+    ok("[SWAP-ROOT] approved: the instance is hidden, at 50%, with the link (" + (r.error ?? JSON.stringify(links)) + ")",
+      r.ok && inst?.type === "INSTANCE" && inst.visible === false && inst.opacity === 0.5 && JSON.stringify(links) === JSON.stringify([{ ...link(id(n.plain)), trigger: { type: "MOUSE_ENTER", delay: 0 } }]));
+    ok("[SWAP-ROOT] …and the reply names the flow Figma started for it", r.applied[0]?.flowAdded === "Flow 1" && (page.flowStartingPoints as unknown[]).length === 1);
+    const top = make(w, "createFrame", "Top copy");
+    const topLost = async (): Promise<string> => ((await impact(w, [{ op: "replaceWithInstance", nodeId: id(top), component: "Card" }]))[0]?.swap?.lost ?? []).join("; ");
+    const shown = await topLost();
+    top.visible = false;
+    ok("[SWAP-ROOT] a hidden frame at the top of its page: a flow Figma does not list is said to be possible (" + (await topLost()) + ")", !/flow/.test(shown) && /a flow it may start/.test(await topLost()));
+    // Edits turned off while the links are being set, the designer adding a flow of their own meanwhile: it stays.
+    page.flowStartingPoints = [];
+    n.plain.reactions = [link(id(n.screen))];
+    w.hooks.onReactions = async () => {
+      w.hooks.onReactions = undefined;
+      page.flowStartingPoints = [{ nodeId: id(n.screen), name: "Mine" }];
+      await w.send({ type: "set-allow-edits", on: false });
+    };
+    const off = await write(w, [{ op: "replaceWithInstance", nodeId: id(n.plain), component: "Card" }]);
+    ok("[SWAP-ROOT] edits turned off meanwhile: the designer's own flow is not touched, the layer stays (" + JSON.stringify(off) + ")",
+      !off.ok && off.refused === "edits-off" && JSON.stringify(page.flowStartingPoints) === JSON.stringify([{ nodeId: id(n.screen), name: "Mine" }]) && parentOf(n.plain)?.id === id(n.screen));
+  },
 }];

@@ -287,4 +287,25 @@ export const cases: Case[] = [{
     ok(`[PROTO-ROLLBACK] a clear put back brings its flow back at its place, the other editor's kept (${flows(d)})`,
       !rd.ok && flows(d) === JSON.stringify([{ nodeId: d.h.home, name: "Main" }, { nodeId: d.h.details, name: "Browse" }, { nodeId: d.h.menu, name: "Theirs" }]));
   },
+}, {
+  name: "setReactions on a layer with a drag interaction: refused before anything runs (Figma would not take it back)",
+  async run() {
+    const w = await protoWorld();
+    const btn = w.byId(w.h.btn ?? "");
+    const drag = [{ trigger: { type: "ON_DRAG" }, actions: [{ type: "BACK" }] }];
+    btn.reactions = drag;
+    const name = btn.name;
+    const count = w.posted.filter((m) => m.type === "review").length;
+    const r = await write(w, [{ op: "patch", nodeId: String(btn.id), set: { name: "Renamed" } }, { op: "setReactions", nodeId: String(btn.id), reactions: [] }]);
+    ok(`[PROTO-DRAG] the batch is refused whole, naming the drag (got ${JSON.stringify(r)})`, !r.ok && r.applied.length === 0 && /has an on-drag interaction, which Figma does not let a plugin write/.test(String(r.error)));
+    const dry = (await w.send({ type: "bridge", id: "drag", cmd: "writeImpact", args: { ops: [{ op: "setReactions", nodeId: String(btn.id), reactions: [] }] } })).find((m) => m.type === "bridge-result" && m.id === "drag");
+    ok("[PROTO-DRAG] the dry run says so too (" + JSON.stringify(dry?.result) + ")", /has an on-drag interaction/.test(JSON.stringify(dry?.result ?? null)));
+    ok("[PROTO-DRAG] nothing changed and no card was shown", btn.name === name && btn.reactions === drag && w.posted.filter((m) => m.type === "review").length === count);
+    // A mouse trigger as Figma reads it out goes back without the key Figma refuses.
+    btn.reactions = [{ trigger: { type: "MOUSE_ENTER", delay: 0, deprecatedVersion: false }, actions: [{ type: "BACK" }] }];
+    w.trap.add("characters");
+    const back = await write(w, [{ op: "setReactions", nodeId: String(btn.id), reactions: [] }, { op: "patch", nodeId: w.h.footer ?? "", set: { text: "v2" } }]);
+    w.trap.delete("characters");
+    ok(`[PROTO-DRAG] a mouse interaction replaced by a batch that fails is put back (got ${JSON.stringify(back)})`, !back.ok && back.applied.length === 0 && JSON.stringify(reactionsOf(btn)) === JSON.stringify([{ trigger: { type: "MOUSE_ENTER", delay: 0 }, actions: [{ type: "BACK" }] }]));
+  },
 }];
