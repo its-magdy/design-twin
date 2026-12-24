@@ -4,30 +4,53 @@
 /** One simple command: its words with quotes removed (a command substitution stays in its word as raw text). */
 export type Words = string[];
 
+/** One simple command with what stands around it: `piped`, the command whose output it reads (`a | b`), and `op`, what
+ *  came before it on the line ("" for the first; a newline reads as ";"). */
+export interface ShellCommand { words: Words; piped: ShellCommand | null; op: "" | ";" | "&" | "&&" | "||" | "|" | "(" | ")" }
+
+/** A command line as simple commands of words: shellCommands() without what stands around each. */
+export const simpleCommands = (src: string, opts: { powershell?: boolean } = {}): Words[] => shellCommands(src, opts).map((c) => c.words);
+
 // Splits a shell command line into simple commands at `;` `&` `|` newlines and parentheses, and lifts every
 // `$( … )` / backtick substitution out as commands of its own (inside double quotes too) while its raw text
 // stays in the word it sits in — `kill $(pgrep x)` is the command `kill $(pgrep x)` plus the command `pgrep x`.
+// In bash a process substitution (`< <(pgrep x)`) and an array (`PIDS=($(pgrep x))`) are lifted out the same way. The `&`
+// of a redirect (`2>&1`, `&>log`) is part of its word, not a separator.
 // Not a full shell grammar: what it gets wrong errs towards reading text as a command, never towards hiding one.
 // `powershell` reads PowerShell's quoting instead of bash's: a backslash is an ordinary character (Windows paths
 // go unquoted) and a backtick escapes the next character rather than opening a substitution; `$( … )` is a
 // subexpression either way.
-export function simpleCommands(src: string, opts: { powershell?: boolean } = {}): Words[] {
+export function shellCommands(src: string, opts: { powershell?: boolean } = {}): ShellCommand[] {
   const ps = opts.powershell === true;
-  const cmds: Words[] = [];
-  interface Frame { words: Words; word: string; inWord: boolean; quote: string | null; closer: string; start: number }
+  const cmds: ShellCommand[] = [];
+  interface Frame { words: Words; word: string; inWord: boolean; quote: string | null; closer: string; start: number; last: ShellCommand | null; op: ShellCommand["op"]; pipe: boolean }
   const stack: Frame[] = [];
   let words: Words = [], word = "", inWord = false, quote: string | null = null;
+  // the last command of this frame, the operator since it, and whether its output is piped into the next one
+  let last: ShellCommand | null = null, op: ShellCommand["op"] = "", pipe = false;
   const endWord = (): void => { if (inWord) words.push(word); word = ""; inWord = false; };
-  const endCmd = (): void => { endWord(); if (words.length) cmds.push(words); words = []; };
+  const endCmd = (): void => {
+    endWord();
+    if (words.length) { last = { words, piped: pipe ? last : null, op }; cmds.push(last); op = ""; pipe = false; }
+    words = [];
+  };
+  const separate = (sep: ShellCommand["op"]): void => {
+    endCmd();
+    // after `|`, a newline, the `&` of `|&` and an opening parenthesis leave the pipe standing: `a | (b`, `a |⏎ b`
+    if (sep === "|") pipe = true;
+    else if (pipe && (sep === ";" || sep === "&" || sep === "(")) return;
+    else if (sep !== "(" && sep !== ")") pipe = false;
+    op = sep;
+  };
   const open = (closer: string, start: number): void => {
-    stack.push({ words, word, inWord, quote, closer, start });
-    words = []; word = ""; inWord = false; quote = null;
+    stack.push({ words, word, inWord, quote, closer, start, last, op, pipe });
+    words = []; word = ""; inWord = false; quote = null; last = null; op = ""; pipe = false;
   };
   const close = (end: number): void => {
     endCmd();
     const f = stack.pop();
     if (!f) return;
-    ({ words, word, quote } = f);
+    ({ words, word, quote, last, op, pipe } = f);
     word += src.slice(f.start, end + 1); inWord = true;
   };
   for (let i = 0; i < src.length; i++) {
@@ -48,7 +71,12 @@ export function simpleCommands(src: string, opts: { powershell?: boolean } = {})
     if (c === "'" || c === "\"") { quote = c; inWord = true; continue; }
     if (c === "\\" && !ps) { if (i + 1 < src.length && src.charAt(i + 1) !== "\n") { word += src.charAt(i + 1); inWord = true; } i++; continue; }
     if (c === "#" && !inWord) { while (i + 1 < src.length && src.charAt(i + 1) !== "\n") i++; continue; }
-    if (";&|\n()".includes(c)) { endCmd(); continue; }
+    const next = src.charAt(i + 1);
+    if (!ps && next === "(" && (c === "<" || c === ">")) { open(")", i); i++; continue; }
+    if (!ps && c === "(" && /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=$/.test(word)) { open(")", i); continue; }
+    if (c === "&" && (next === ">" || /[<>]$/.test(word))) { word += c; inWord = true; continue; }
+    if ((c === "&" || c === "|") && next === c) { separate(c === "&" ? "&&" : "||"); i++; continue; }
+    if (c === "\n" || c === ";" || c === "&" || c === "|" || c === "(" || c === ")") { separate(c === "\n" ? ";" : c); continue; }
     if (/\s/.test(c)) { endWord(); continue; }
     word += c; inWord = true;
   }

@@ -44,6 +44,7 @@
 // Plan shape: see plan-skeleton.ts (which writes it) and build-screen/SKILL.md step 2.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { errMsg } from "../bridge/src/errmsg.ts";
@@ -73,7 +74,7 @@ import { isPlanFile, nodeArtefacts, planNode, readPlan } from "./node-artefacts.
 import type { BadPlan, PlanFile } from "./node-artefacts.ts";
 import type { ExportHit, ReportRef } from "./verify-locate.ts";
 import { exitFlushed, runCli } from "./proc.ts";
-import { LEGACY_MAP_FILE, MAP_FILE, PLAN_DIR, TARGET_FILE } from "../bridge/src/project-layout.ts";
+import { LEGACY_MAP_FILE, MAP_FILE, PLAN_DIR, TARGET_FILE, listPlans } from "../bridge/src/project-layout.ts";
 import { parseSetName, setBaseOf } from "./verify-sets.ts";
 import { readHookInput as readHookPayload } from "./hook-input.ts";
 import { closedStatusOf, NO_CLAIM_MARK, sessionClaim } from "./session-claim.ts";
@@ -123,6 +124,24 @@ function isStale(file: string, now: number = Date.now()): boolean {
 // never silently skipped (a hand-broken plan would otherwise vanish from the hook's view, so it would never be checked).
 function findPlans(cwd: string): { plans: PlanFile[]; bad: BadPlan[] } {
   return nodeArtefacts(cwd, { planDir: path.join(cwd, PLAN_DIR) }).plans();
+}
+
+// The project a hook payload's (or a shell's) cwd is in. Claude Code reports the directory its shell is in NOW, and a `cd src`
+// carries over, so the plans are looked for from there up: the nearest directory whose design/plan/ holds a plan, going no
+// higher than the repository (a `.git`) and never up into the home directory. None there (the shell left the project): the
+// same from CLAUDE_PROJECT_DIR, which Claude Code sets for a hook. None at all: the cwd itself, with no plans.
+function projectRoot(cwd: string): string {
+  const home = path.resolve(os.homedir());
+  const up = (from: string): string | null => {
+    const start = path.resolve(from);
+    for (let dir = start; dir === start || dir !== home; dir = path.dirname(dir)) {
+      if (listPlans(path.join(dir, PLAN_DIR)).length) return dir;
+      if (fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) return null;
+    }
+    return null;
+  };
+  const session = process.env.CLAUDE_PROJECT_DIR;
+  return up(cwd) ?? (session ? up(session) : null) ?? cwd;
 }
 
 // OPEN = the hook still has work on this plan (plan-status.ts open) and it is in the hook's scope: touched within
@@ -654,7 +673,7 @@ async function main(argv: string[]): Promise<number> {
   if (statusMode) {
     setPhase("computing plan status");
     const found = planArgs.length ? planArgs.map((f) => readPlan(path.resolve(f))) : null;
-    const { plans, bad } = found ? { plans: found.filter(isPlanFile), bad: found.filter((p): p is BadPlan => !isPlanFile(p)) } : findPlans(process.cwd());
+    const { plans, bad } = found ? { plans: found.filter(isPlanFile), bad: found.filter((p): p is BadPlan => !isPlanFile(p)) } : findPlans(projectRoot(process.cwd()));
     const show = (f: string): string => { const r = path.relative(process.cwd(), f); return r.startsWith("..") ? f : r; };
     // An unreadable plan whose raw JSON holds a closed status is given up on, as the Stop hook treats it: skipped, not unreadable
     for (const b of bad) {
@@ -712,7 +731,10 @@ async function main(argv: string[]): Promise<number> {
     }
   } else {
     // (a hook payload's cwd is a string; anything else falls back to the process cwd)
-    const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+    const shellCwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+    const cwd = projectRoot(shellCwd);
+    // a plan as the agent's shell reaches it: the messages give commands to run
+    const show = (f: string): string => path.relative(shellCwd, f);
     setPhase("finding open plans in design/plan/");
     const { plans, bad } = findPlans(cwd);
     hookCwd = cwd; hookPlans = plans;
@@ -722,9 +744,9 @@ async function main(argv: string[]): Promise<number> {
     // wrote is its claim, and blocks: a warning on a stop that passes reaches no one (stderr on exit 0 is discarded).
     const unreadable = claim.kind === "claimed" ? claim.unreadable : [];
     const fixIt = `fix it (${scriptCmd("plan-skeleton")} rewrites the skeleton fields and keeps what you filled)`;
-    for (const b of bad) if (!unreadable.includes(b)) say(`verify-build: warning: ${path.relative(cwd, b.file)} ${b.error} — it was NOT checked; ${fixIt}`);
+    for (const b of bad) if (!unreadable.includes(b)) say(`verify-build: warning: ${show(b.file)} ${b.error} — it was NOT checked; ${fixIt}`);
     for (const b of unreadable) {
-      const rel = path.relative(cwd, b.file);
+      const rel = show(b.file);
       blockedOut.push(`# ${path.basename(b.file)}`, `  - ${rel} ${b.error} — you wrote this plan and it cannot be read, so it was NOT checked; ${fixIt}, then run ${scriptCmd("verify-build")} ${rel}. `
         + `A plan you will not finish: set "status" to "abandoned" (or "awaiting-user", for a build paused on a question for the user, ${thenAsk}) in the file, which must be valid JSON, or move it out of design/plan/`);
     }
@@ -735,7 +757,7 @@ async function main(argv: string[]): Promise<number> {
       // its next instruction — has it check its plan by hand and name the plan in its report. Its next stop carries
       // stop_hook_active and returns above, so this never loops.
       if (claim.sendBack) {
-        const names = open.map((p) => path.relative(cwd, p.file).replace(/\\/g, "/"));
+        const names = open.map((p) => show(p.file).replace(/\\/g, "/"));
         console.log(JSON.stringify({ decision: "block", reason: `verify-build: you (${String(input.agent_type)}) ${NO_CLAIM_MARK}. `
           + `Open plan(s): ${names.slice(0, 6).join(", ")}${names.length > 6 ? `, +${names.length - 6} more` : ""}. `
           + "A builder's plan is the one it writes with Write/Edit or creates with plan-skeleton --out (or the one plan listing a file it writes with Write/Edit); "
