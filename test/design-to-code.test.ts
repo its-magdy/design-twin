@@ -2308,6 +2308,18 @@ await (async () => {
   check("[same-name brands] without keys they cannot be told apart, and the warning says so",
     /no key in this export/.test(clash(two({ name: "Brand" }, { name: "Brand" }))[0] ?? "") && /no key in this export/.test(clash(two(A, { name: "Brand" }))[0] ?? ""));
 
+  check("[same-name brands] native: with a key on only one of them, each type still reads its own view",
+    native(two(A, { name: "Brand" }), "brandAaaa1111Tokens").startsWith("{sun:{level:5,") && native(two(A, { name: "Brand" }), "brandTokens").startsWith("{sun:{level:9,"));
+  const near = { name: "Brand", key: "aaaa1111f".padEnd(40, "0") };
+  check("[same-name brands] keys that start alike: a longer key part, the same in either order",
+    [two(A, near), two(A, near, [near, A])].every((d) => native(d, "brandAaaa11110Tokens").startsWith("{sun:{level:5,") && native(d, "brandAaaa1111fTokens").startsWith("{sun:{level:9,") &&
+      contents(d, `Brand (${near.key})`).startsWith("tokens/brand-aaaa1111f.sun.json level=9")));
+  check("[same-name brands] a brand the export does not list as a collection: the warning says which files lack it",
+    clash(two(A, B, [A]))[0]?.includes(`does not list '${L2}' as a collection`) === true && !/does not list/.test(clash(ds)[0] ?? ""));
+  const literal = tokens({ collections: [base, coll(A), coll(B), coll({ name: L1, key: "cccc3333" })], variables: [num("level", [view(A, 5), view(B, 9), view({ name: L1, key: "cccc3333" }, 6)])] });
+  check("[same-name brands] a brand literally named like that label keeps its own value",
+    overridesOf(literal, "level") === JSON.stringify({ [L1 + "'"]: { modes: { Sun: 5 } }, [L2]: { modes: { Sun: 9 } }, [L1]: { modes: { Sun: 6 } } }));
+
   // The other side: names that do not clash carry no key anywhere.
   const other = two({ name: "Acme", key: K1 }, { name: "Zed", key: K2 });
   check("[other brands] DTCG, resolver and native names are the plain names",
@@ -2318,6 +2330,11 @@ await (async () => {
   const single = tokens({ collections: [base, coll(A)], variables: [num("level", [view({ name: "Brand" }, 5)])] });
   check("[other brands] one brand whose key only the collection carries is still that brand, under its plain name",
     overridesOf(single, "level") === '{"Brand":{"modes":{"Sun":5}}}' && contents(single, "Brand") === "tokens/brand.sun.json level=5" && native(single, "brandTokens") === "{sun:{level:5,},night:{level:2,}," && clash(single).length === 0);
+
+  const keylessCollection = tokens({ collections: [base, coll({ name: "Brand" })], variables: [num("level", [view(A, 5)])] });
+  check("[other brands] one brand whose key only the variables carry, the same",
+    overridesOf(keylessCollection, "level") === '{"Brand":{"modes":{"Sun":5}}}' && contents(keylessCollection, "Brand") === "tokens/brand.sun.json level=5" &&
+    native(keylessCollection, "brandTokens") === "{sun:{level:5,},night:{level:2,}," && clash(keylessCollection).length === 0);
 
   // A brand named like the collection it extends, with the same mode names: the parent's type keeps the parent's values.
   const like = tokens({ collections: [base, { ...coll({ name: "Base", key: K1 }), modes: ["Light", "Dark"], default: "Light" }],

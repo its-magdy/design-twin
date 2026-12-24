@@ -1224,10 +1224,8 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
   const brands = brandsOf(ds);
   for (const c of collections) {
     if (!c || c.extended !== true) continue;
-    const name = String(c.name), shared = brands.shared(name);
-    const label = brands.label(name, c.key);
-    // The file carries the short key tag tokens.css scopes this brand by, not the whole key.
-    const fileBase = fileSlug(shared && c.key ? `${name}-${keyTag(c.key)}` : name, "tokens");
+    const name = String(c.name), label = brands.label(name, c.key), tag = brands.tag(name, c.key);
+    const fileBase = fileSlug(tag ? `${name}-${tag}` : name, "tokens");
     let off = "none";
     for (let n = 2; (c.modes || []).includes(off); n++) off = "none-" + n;
     const contexts: Record<string, ResolverRef[]> = nullProto();
@@ -1246,7 +1244,7 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
     }
     if (!overridden) continue;
     const modName = reserveKey(label, "modifier");
-    modifiers[modName] = { description: `${label} overrides (extended collection)`, contexts, default: off, $extensions: { "figma.com": { collection: name, ...ifDefined("collectionKey", shared && c.key ? c.key : undefined), defaultMode: off } } };
+    modifiers[modName] = { description: `${label} overrides (extended collection)`, contexts, default: off, $extensions: { "figma.com": { collection: name, ...ifDefined("collectionKey", tag ? c.key : undefined), defaultMode: off } } };
     modifierRefs.push({ $ref: `#/modifiers/${ptrEsc(modName)}` });
   }
 
@@ -1299,7 +1297,8 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   const inCss = files.join("/") || "the CSS";
   for (const b of brandsOf(designSystem).clashes) {
     warnings.push(`several extended collections are named '${b.name}': each is told apart by its key (${b.labels.map((l) => `'${l}'`).join(", ") || "none has one"})` +
-      (b.keyless ? " — but one of them has no key in this export, so its values may be mixed with another's: pull again, or give them different names in Figma" : ""));
+      (b.keyless ? " — but one of them has no key in this export, so its values may be mixed with another's: pull again, or give them different names in Figma" : "") +
+      (b.undeclared.length ? ` — but this export does not list ${b.undeclared.map((l) => `'${l}'`).join(", ")} as a collection, so only tokens.dtcg.json has its values: pull again` : ""));
   }
   // Several collections with a block for one mode name: scoped per collection (planModeScopes).
   warnings.push(...planModeScopes(designSystem).warnings);

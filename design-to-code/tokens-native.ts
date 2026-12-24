@@ -75,7 +75,7 @@
 // material3 1.2 on; the fixed roles (primaryFixed…, material3 1.4) are left out with a note, so the file compiles
 // against either. Anything short of that writes no scheme — never a guess — and, when the collection looks like an attempt
 // (an on-colour role, or every required role), a warning saying why.
-import type { EffectStyle, LengthSpec, TextStyle, TokensDoc, Variable } from "./types.ts";
+import type { EffectStyle, LengthSpec, TextStyle, TokensDoc, Variable, VariableExtension } from "./types.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
 import { fontWeightOf } from "./verify-shared.ts";
 
@@ -178,17 +178,18 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
   for (const c of collections) {
     // An extended collection becomes a type of its own, holding every token it inherits: a native constant cannot
     // fall back to the parent at run time.
-    const brand = c.extended === true, twin = brand && brands.shared(c.name);
+    const brand = c.extended === true, brandTag = brand ? brands.tag(c.name, c.key) : undefined;
     // A brand can have its parent's name: then a variable is the parent's own by key, and a brand's by its extensions.
     const namesake = collections.some((o) => o.name === c.name && (o.extended === true) !== brand);
     const keyed = (v: Variable): boolean => !!v.collectionKey && collections.some((o) => o.name === c.name && o.key === v.collectionKey);
-    const own = (v: Variable): boolean => v.collection === c.name && (!(namesake || twin) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
-    const mine = vars.filter((v) => own(v) || ((brand || !namesake) && (v.extensions || []).some((e) => brands.owns(c, e))));
+    const own = (v: Variable): boolean => v.collection === c.name && (!(namesake || brandTag) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
+    const views = (e: VariableExtension): boolean => (brand || !namesake) && brands.owns(c, e);
+    const mine = vars.filter((v) => own(v) || (v.extensions || []).some(views));
     const modeNames = (c.modes && c.modes.length ? c.modes : [...new Set(mine.flatMap((v) => Object.keys(v.values || {})))]).map(String);
     const [firstModeName, ...otherModeNames] = modeNames;
     if (!mine.length || firstModeName === undefined) continue;
     // Two brands of one name: the key tag, not a counter — a counter would swap the types when the export's order changes.
-    const typeBase = pascal(twin && c.key ? [c.name, keyTag(c.key) ?? ""] : [c.name]);
+    const typeBase = pascal(brandTag ? [c.name, brandTag] : [c.name]);
     let type: NativeTypeName = `${typeBase}Tokens`;
     for (let n = 2; typeNames.has(type); n++) type = `${typeBase}Tokens${n}`;
     typeNames.add(type);
@@ -207,8 +208,7 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
       const values: Record<string, Concrete> = nullProto();
       let ok = true;
       for (const m of modeNames) {
-        const byCollection = !brand && namesake ? {} : { [brands.label(c.name, c.key)]: m };
-        const req: ModeRequest = { mode: m, byCollection };
+        const req: ModeRequest = { mode: m, brand: views };
         const r = literal(resolver, v, req);
         if (r === undefined || (kind === "color" && !normHex(r))) { ok = false; break; }
         if (pct) {

@@ -824,6 +824,89 @@ function modeFor(modes, name, key) {
   return own !== void 0 ? own : modes[name];
 }
 
+// design-to-code/map-util.ts
+function getOrInit(m, k, init) {
+  const have = m.get(k);
+  if (have !== void 0) return have;
+  const made = init();
+  m.set(k, made);
+  return made;
+}
+
+// design-to-code/token-naming.ts
+var KEY_TAG_LEN = 8;
+var keyTag = (key) => typeof key === "string" && key ? key.slice(0, KEY_TAG_LEN).toLowerCase() : null;
+var SUFFIX_SEP = { css: "-", native: "_" };
+var disambiguated = (id, suffix, target) => id + SUFFIX_SEP[target] + suffix;
+var varNameCache = /* @__PURE__ */ new Map();
+function cssVarName(tokenName) {
+  const key = String(tokenName || "");
+  let v = varNameCache.get(key);
+  if (v === void 0) varNameCache.set(key, v = "--" + segs(key).join("-").replace(/[^A-Za-z0-9-]/g, "-"));
+  return v;
+}
+var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
+var TW_PREFIX = "figma-";
+function twSlug(name) {
+  const slug = segs(name).join("-").replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+  return slug || "token";
+}
+var tailwindVarName = (tokenName, kind) => "--" + (kind ? TW_NAMESPACE[kind] + "-" : "") + TW_PREFIX + twSlug(tokenName);
+var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
+var words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
+function nativeIdentifier(parts) {
+  const w = parts.flatMap(words);
+  let id = w.map((x, i) => i === 0 ? x.charAt(0).toLowerCase() + x.slice(1) : x.charAt(0).toUpperCase() + x.slice(1)).join("");
+  if (!id) id = "token";
+  if (/^[0-9]/.test(id)) id = "n" + id;
+  if (RESERVED.has(id)) id += "Token";
+  return id;
+}
+var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
+  ...Object.values(TW_NAMESPACE),
+  "colors",
+  "space",
+  "rounded",
+  "font-size",
+  "font-weight",
+  "leading",
+  "tracking",
+  "shadow",
+  "bg",
+  "border",
+  "fill",
+  "stroke",
+  "ring",
+  "outline",
+  "gap",
+  "gap-x",
+  "gap-y",
+  "p",
+  "px",
+  "py",
+  "pt",
+  "pr",
+  "pb",
+  "pl",
+  "m",
+  "mx",
+  "my",
+  "mt",
+  "mr",
+  "mb",
+  "ml",
+  "w",
+  "h",
+  "size",
+  "inset",
+  "top",
+  "left",
+  "right",
+  "bottom"
+])].sort((a, b) => b.length - a.length);
+var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
+var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
+
 // design-to-code/variable-resolve.ts
 function extensionOverrides(v) {
   const out = [];
@@ -841,40 +924,54 @@ function extensionRow(v, e) {
 function brandsOf(source) {
   const byName = /* @__PURE__ */ new Map();
   const at = (name) => {
-    const known = byName.get(name);
-    if (known) return known;
-    const fresh = { keys: /* @__PURE__ */ new Set(), keylessCollections: 0, keylessView: false };
-    byName.set(name, fresh);
-    return fresh;
+    const b = byName.get(name) ?? { declared: /* @__PURE__ */ new Set(), keylessCollections: 0, viewed: /* @__PURE__ */ new Set(), keylessView: false };
+    byName.set(name, b);
+    return b;
   };
   for (const c of source?.collections || []) {
     if (!c || c.extended !== true) continue;
-    if (c.key) at(c.name).keys.add(c.key);
+    if (c.key) at(c.name).declared.add(c.key);
     else at(c.name).keylessCollections++;
   }
   for (const v of source?.variables || []) for (const e of v?.extensions || []) {
-    if (e.collectionKey) at(e.collection).keys.add(e.collectionKey);
+    if (e.collectionKey) at(e.collection).viewed.add(e.collectionKey);
     else at(e.collection).keylessView = true;
   }
-  const shared = (name) => {
-    const b = byName.get(name);
-    return !!b && b.keys.size + b.keylessCollections > 1;
+  const keysOf = (b) => [.../* @__PURE__ */ new Set([...b.declared, ...b.viewed])].sort();
+  const undeclaredOf = (b) => [...b.viewed].filter((k) => !b.declared.has(k)).sort();
+  const isShared = (b) => !!b && keysOf(b).length + Math.max(0, b.keylessCollections - undeclaredOf(b).length) > 1;
+  const label = (name, key) => {
+    if (!key || !isShared(byName.get(name))) return name;
+    let l = sharedCollectionName(name, key);
+    while (byName.has(l)) l += "'";
+    return l;
   };
-  const label = (name, key) => key && shared(name) ? sharedCollectionName(name, key) : name;
   return {
     label,
-    shared,
-    owns: (c, e) => e.collection === c.name && (!shared(c.name) || (e.collectionKey || "") === (c.key || "")),
-    clashes: [...byName].filter(([name]) => shared(name)).map(([name, b]) => ({
+    tag(name, key) {
+      const b = byName.get(name);
+      if (!key || !isShared(b)) return void 0;
+      let n = KEY_TAG_LEN;
+      while (n < key.length && keysOf(b).some((k) => k !== key && k.slice(0, n).toLowerCase() === key.slice(0, n).toLowerCase())) n++;
+      return key.slice(0, n).toLowerCase();
+    },
+    owns(c, e) {
+      if (e.collection !== c.name) return false;
+      const b = byName.get(c.name);
+      if (!isShared(b)) return true;
+      return c.key ? e.collectionKey === c.key : !e.collectionKey || !b.declared.has(e.collectionKey);
+    },
+    clashes: [...byName].flatMap(([name, b]) => isShared(b) ? [{
       name,
-      labels: [...b.keys].sort().map((k) => sharedCollectionName(name, k)),
-      keyless: b.keylessCollections > 0 || b.keylessView
-    }))
+      labels: keysOf(b).map((k) => label(name, k)),
+      keyless: b.keylessCollections > 0 || b.keylessView,
+      undeclared: b.keylessCollections ? [] : undeclaredOf(b).map((k) => label(name, k))
+    }] : [])
   };
 }
 function extensionValue(v, req) {
   for (const e of v.extensions || []) {
-    const want = modeFor(req.byCollection, e.collection, e.collectionKey);
+    const want = req.brand ? req.brand(e) ? req.mode : void 0 : modeFor(req.byCollection, e.collection, e.collectionKey);
     if (want === void 0) continue;
     const values = e.values || {};
     const lower = want.toLowerCase();
@@ -1248,89 +1345,6 @@ var STYLE_KEY_SHAPE = {
   display: "getComputedStyle(el).display"
 };
 
-// design-to-code/map-util.ts
-function getOrInit(m, k, init) {
-  const have = m.get(k);
-  if (have !== void 0) return have;
-  const made = init();
-  m.set(k, made);
-  return made;
-}
-
-// design-to-code/token-naming.ts
-var KEY_TAG_LEN = 8;
-var keyTag = (key) => typeof key === "string" && key ? key.slice(0, KEY_TAG_LEN).toLowerCase() : null;
-var SUFFIX_SEP = { css: "-", native: "_" };
-var disambiguated = (id, suffix, target) => id + SUFFIX_SEP[target] + suffix;
-var varNameCache = /* @__PURE__ */ new Map();
-function cssVarName(tokenName) {
-  const key = String(tokenName || "");
-  let v = varNameCache.get(key);
-  if (v === void 0) varNameCache.set(key, v = "--" + segs(key).join("-").replace(/[^A-Za-z0-9-]/g, "-"));
-  return v;
-}
-var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
-var TW_PREFIX = "figma-";
-function twSlug(name) {
-  const slug = segs(name).join("-").replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").toLowerCase();
-  return slug || "token";
-}
-var tailwindVarName = (tokenName, kind) => "--" + (kind ? TW_NAMESPACE[kind] + "-" : "") + TW_PREFIX + twSlug(tokenName);
-var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
-var words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
-function nativeIdentifier(parts) {
-  const w = parts.flatMap(words);
-  let id = w.map((x, i) => i === 0 ? x.charAt(0).toLowerCase() + x.slice(1) : x.charAt(0).toUpperCase() + x.slice(1)).join("");
-  if (!id) id = "token";
-  if (/^[0-9]/.test(id)) id = "n" + id;
-  if (RESERVED.has(id)) id += "Token";
-  return id;
-}
-var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
-  ...Object.values(TW_NAMESPACE),
-  "colors",
-  "space",
-  "rounded",
-  "font-size",
-  "font-weight",
-  "leading",
-  "tracking",
-  "shadow",
-  "bg",
-  "border",
-  "fill",
-  "stroke",
-  "ring",
-  "outline",
-  "gap",
-  "gap-x",
-  "gap-y",
-  "p",
-  "px",
-  "py",
-  "pt",
-  "pr",
-  "pb",
-  "pl",
-  "m",
-  "mx",
-  "my",
-  "mt",
-  "mr",
-  "mb",
-  "ml",
-  "w",
-  "h",
-  "size",
-  "inset",
-  "top",
-  "left",
-  "right",
-  "bottom"
-])].sort((a, b) => b.length - a.length);
-var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
-var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
-
 // design-to-code/tokens-native.ts
 var FULL = Object.freeze({ fullyRounded: true });
 var PLATFORMS = {
@@ -1370,15 +1384,16 @@ function model(designSystem, warnings, opts) {
   const typeNames = /* @__PURE__ */ new Set();
   const out = [];
   for (const c of collections) {
-    const brand = c.extended === true, twin = brand && brands.shared(c.name);
+    const brand = c.extended === true, brandTag = brand ? brands.tag(c.name, c.key) : void 0;
     const namesake = collections.some((o) => o.name === c.name && o.extended === true !== brand);
     const keyed = (v) => !!v.collectionKey && collections.some((o) => o.name === c.name && o.key === v.collectionKey);
-    const own = (v) => v.collection === c.name && (!(namesake || twin) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
-    const mine = vars.filter((v) => own(v) || (brand || !namesake) && (v.extensions || []).some((e) => brands.owns(c, e)));
+    const own = (v) => v.collection === c.name && (!(namesake || brandTag) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
+    const views = (e) => (brand || !namesake) && brands.owns(c, e);
+    const mine = vars.filter((v) => own(v) || (v.extensions || []).some(views));
     const modeNames = (c.modes && c.modes.length ? c.modes : [...new Set(mine.flatMap((v) => Object.keys(v.values || {})))]).map(String);
     const [firstModeName, ...otherModeNames] = modeNames;
     if (!mine.length || firstModeName === void 0) continue;
-    const typeBase = pascal(twin && c.key ? [c.name, keyTag(c.key) ?? ""] : [c.name]);
+    const typeBase = pascal(brandTag ? [c.name, brandTag] : [c.name]);
     let type = `${typeBase}Tokens`;
     for (let n = 2; typeNames.has(type); n++) type = `${typeBase}Tokens${n}`;
     typeNames.add(type);
@@ -1397,8 +1412,7 @@ function model(designSystem, warnings, opts) {
       const values = nullProto();
       let ok = true;
       for (const m of modeNames) {
-        const byCollection = !brand && namesake ? {} : { [brands.label(c.name, c.key)]: m };
-        const req = { mode: m, byCollection };
+        const req = { mode: m, brand: views };
         const r = literal(resolver, v, req);
         if (r === void 0 || kind === "color" && !normHex(r)) {
           ok = false;
@@ -3162,9 +3176,8 @@ function toResolver(designSystem, warnings, opts) {
   const brands = brandsOf(ds);
   for (const c of collections) {
     if (!c || c.extended !== true) continue;
-    const name = String(c.name), shared = brands.shared(name);
-    const label = brands.label(name, c.key);
-    const fileBase = fileSlug(shared && c.key ? `${name}-${keyTag(c.key)}` : name, "tokens");
+    const name = String(c.name), label = brands.label(name, c.key), tag = brands.tag(name, c.key);
+    const fileBase = fileSlug(tag ? `${name}-${tag}` : name, "tokens");
     let off = "none";
     for (let n = 2; (c.modes || []).includes(off); n++) off = "none-" + n;
     const contexts = nullProto();
@@ -3186,7 +3199,7 @@ function toResolver(designSystem, warnings, opts) {
     }
     if (!overridden) continue;
     const modName = reserveKey(label, "modifier");
-    modifiers[modName] = { description: `${label} overrides (extended collection)`, contexts, default: off, $extensions: { "figma.com": { collection: name, ...ifDefined("collectionKey", shared && c.key ? c.key : void 0), defaultMode: off } } };
+    modifiers[modName] = { description: `${label} overrides (extended collection)`, contexts, default: off, $extensions: { "figma.com": { collection: name, ...ifDefined("collectionKey", tag ? c.key : void 0), defaultMode: off } } };
     modifierRefs.push({ $ref: `#/modifiers/${ptrEsc(modName)}` });
   }
   for (const r of modifierRefs) resolutionOrder.push(r);
@@ -3227,7 +3240,7 @@ function lintNames(designSystem, opts, warnings) {
   const files = cssFilesOf(opts);
   const inCss = files.join("/") || "the CSS";
   for (const b of brandsOf(designSystem).clashes) {
-    warnings.push(`several extended collections are named '${b.name}': each is told apart by its key (${b.labels.map((l) => `'${l}'`).join(", ") || "none has one"})` + (b.keyless ? " \u2014 but one of them has no key in this export, so its values may be mixed with another's: pull again, or give them different names in Figma" : ""));
+    warnings.push(`several extended collections are named '${b.name}': each is told apart by its key (${b.labels.map((l) => `'${l}'`).join(", ") || "none has one"})` + (b.keyless ? " \u2014 but one of them has no key in this export, so its values may be mixed with another's: pull again, or give them different names in Figma" : "") + (b.undeclared.length ? ` \u2014 but this export does not list ${b.undeclared.map((l) => `'${l}'`).join(", ")} as a collection, so only tokens.dtcg.json has its values: pull again` : ""));
   }
   warnings.push(...planModeScopes(designSystem).warnings);
   const names = new Set(vars.map((v) => segs(v.name).join(".")).filter(Boolean));

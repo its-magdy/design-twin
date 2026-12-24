@@ -97,7 +97,8 @@ list of merged PRs.
   `tokens.dtcg.json` kept only one brand's values, and the resolver files and the native types of both brands held the same
   ones. The files are now told apart by the brand's key, and a warning names the two:
   - `tokens.dtcg.json` and the resolver call them `Brand (<key>)`, as an export's `resolvedModes` does. The resolver's
-    files are `tokens/brand-<first 8 of the key>.<mode>.json`, and the native types `Brand<first 8 of the key>Tokens`.
+    files are `tokens/brand-<first 8 of the key>.<mode>.json`, and the native types `Brand<first 8 of the key>Tokens`
+    (more of the key when two start alike).
   - A brand named like the collection it extends no longer puts its values into that collection's native type.
   - If your file has such brands, generate the tokens again: `--check` compares only the catalog, so it still calls the
     old files current. Files for brands with different names do not change.
