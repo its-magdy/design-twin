@@ -148,26 +148,40 @@ const withUnseen = (v: Variable, before: Variable): Variable => Object.assign({}
 
 // The hygiene lines about ONE variable, which they know by name only. The wording is figma-plugin/src/variables.ts's;
 // test/resync.test.ts runs that code, so a reworded line fails there.
-const BROKEN_ALIAS = /^broken alias in '(.*)' — target /s;
-const VARIABLE_LINES = [/^ALL_SCOPES on '(.*)' \(/s, /^semantic color '(.*)' holds a raw value /s, BROKEN_ALIAS];
+const VARIABLE_LINES = { scopes: /^ALL_SCOPES on '(.*)' \(/s, raw: /^semantic color '(.*)' holds a raw value /s, alias: /^broken alias in '(.*)' — target (.*) could not be resolved$/s };
+type Problem = keyof typeof VARIABLE_LINES;
+/** What the aliases in `values` say they point at (a composed colour's halves too): the target's id when it is broken. */
+const aliasTargets = (values: ModeValues | undefined): string[] => Object.values(values ?? {})
+  .flatMap((v): unknown[] => (isRecord(v) && isRecord(v.composed) ? [v.composed.color, v.composed.opacity] : [v]))
+  .flatMap((x) => (isRecord(x) && typeof x.aliasOf === "string" ? [x.aliasOf] : []));
 
-/** The earlier hygiene lines that still hold. A pull that read a variable again says itself what is wrong with it, so an
- *  earlier line about it goes, and so does one about a name no variable had. A line stays while a variable of that name was
- *  not read again: it may be about that one. `merged` is a variable's record after the merge. */
+/** The earlier hygiene lines that still hold, each under its variable's present name. A pull that read a variable again
+ *  says itself what is wrong with it, so an earlier line stays only where a record that pull could not judge still shows
+ *  the problem: a variable it did not carry, a colour whose collection it could not resolve (so not how many modes it
+ *  has), a library brand it did not read. `merged` is a variable's record after the merge. */
 function linesStillHeld(lines: readonly string[], before: readonly Variable[], next: readonly Variable[], merged: (v: Variable) => Variable | undefined): string[] {
+  const keyOf = (problem: Problem, name: string, target = ""): string => JSON.stringify([problem, name, target]);
   const read = new Map(next.map((v) => [varId(v), v]));
-  const named = new Map<string, Variable[]>();
-  for (const v of before) if (v) named.set(v.name, [...(named.get(v.name) ?? []), v]);
+  const held = new Map<string, Set<string>>(); // a problem the records show -> the present names of the variables that have it
+  for (const v of before) {
+    if (!v) continue;
+    const now = read.get(varId(v)), last = now ?? v, after = merged(v);
+    const show = (problem: Problem, target?: string): void => {
+      const key = keyOf(problem, v.name, target), names = held.get(key) ?? new Set<string>();
+      held.set(key, names.add(after?.name ?? v.name));
+    };
+    if (!now && Array.isArray(v.scopes) && v.scopes.includes("ALL_SCOPES")) show("scopes");
+    if ((!now || now.collection === undefined) && last.type === "COLOR" && Object.keys(last.values ?? {}).length > 1 && !aliasTargets(last.values).length) show("raw");
+    const brands = !now || (now.extensions === undefined && after?.extensions !== undefined) ? v.extensions : undefined;
+    for (const values of [now ? undefined : v.values, ...(Array.isArray(brands) ? brands : []).map((x) => x.values)]) for (const target of aliasTargets(values)) show("alias", target);
+  }
   return lines.flatMap((line) => {
     const text = String(line);
-    const name = VARIABLE_LINES.map((re) => re.exec(text)?.[1]).find((n) => n !== undefined);
-    if (name === undefined) return [line];
-    const held = (named.get(name) ?? []).filter((v) => {
-      const now = read.get(varId(v));
-      // An alias can be broken in a library brand only: a pull that did not read the brand cannot say it is fixed.
-      return !now || (BROKEN_ALIAS.test(text) && now.extensions === undefined && merged(v)?.extensions !== undefined);
-    });
-    return held.map((v) => text.replace(`'${name}'`, () => `'${merged(v)?.name ?? name}'`));
+    for (const problem of ["scopes", "raw", "alias"] as const) {
+      const [, name, target] = VARIABLE_LINES[problem].exec(text) ?? [];
+      if (name !== undefined) return [...(held.get(keyOf(problem, name, target)) ?? [])].map((n) => text.replace(`'${name}'`, () => `'${n}'`));
+    }
+    return [line];
   });
 }
 
