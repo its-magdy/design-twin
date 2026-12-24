@@ -1079,6 +1079,13 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
     const v = admit(a, want);
     if (v) COMPARE[s.compare](a, want, v);
   }
+  // A layer that paints nothing itself states no opacity (the export leaves out 1): built see-through, it fades all it holds.
+  // (Not a native control: one at opacity 0 lies over the control drawn for it.)
+  const seen = n.spec.opacity === undefined && n.spec.unseen !== true && !n.spec.assetOnly && !n.isText && !/^(input|select|textarea)$/.test(n.tagLc) && !(n.state && n.measuredIn === "rest") ? cssPx(n.got.opacity) : null;
+  if (seen !== null && seen >= 0 && 1 - seen > TOLERANCE.opacity) {
+    cx.fieldsChecked++;
+    cx.push(n.spec, "opacity", "medium", { want: 1, got: seen, delta: Number((1 - seen).toFixed(3)) }, { note: "the design draws this layer fully opaque; everything in it is faded", ...matchedByOf(n) });
+  }
 }
 
 /** a finding's matchedBy, when the node was not found by its own id */

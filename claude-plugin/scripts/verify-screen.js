@@ -2173,7 +2173,7 @@ function normColor(v) {
   if (v == null) return null;
   const s = String(v).trim().toLowerCase();
   const key = colorKey(s);
-  if (key) return key;
+  if (key) return key.endsWith("00") ? "transparent" : key;
   const c = parseCssColor(s);
   if (c === null) return s;
   if (c.a === 0) return "transparent";
@@ -6777,6 +6777,11 @@ function checkProperties(cx, n) {
     if (RULES.some((rule) => p.applies.includes(rule) && RULE[rule](a))) continue;
     const v = admit(a, want);
     if (v) COMPARE[s.compare](a, want, v);
+  }
+  const seen = n.spec.opacity === void 0 && n.spec.unseen !== true && !n.spec.assetOnly && !n.isText && !/^(input|select|textarea)$/.test(n.tagLc) && !(n.state && n.measuredIn === "rest") ? cssPx(n.got.opacity) : null;
+  if (seen !== null && seen >= 0 && 1 - seen > TOLERANCE.opacity) {
+    cx.fieldsChecked++;
+    cx.push(n.spec, "opacity", "medium", { want: 1, got: seen, delta: Number((1 - seen).toFixed(3)) }, { note: "the design draws this layer fully opaque; everything in it is faded", ...matchedByOf(n) });
   }
 }
 var matchedByOf = (n) => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matchedBy || void 0 : void 0);

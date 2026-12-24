@@ -47,6 +47,8 @@ const board = write("Quay Board", "70:1", [frame("70:1", "Quay Board", 600, 600,
   frame("70:6", "Veiled", 80, 20, { fills: [solid("#ffffff"), solid("#00000080")] }),
   { type: "VECTOR", name: "Buoy", id: "70:7", box: { w: 24, h: 24 }, fills: [solid("#112233")] },
   // the rows have the lines, and one column line on a cell
+  // a container that paints nothing, with a stroke the design has fully transparent
+  frame("70:30", "Group", 200, 20, { layout: { display: "flex", flexDirection: "row", gap: 8 }, children: [frame("70:31", "Tab", 80, 20, { fills: [solid("#ddeeff")], strokes: { colors: ["#00000000"], weights: { bottom: 2 }, align: "inside" } }), frame("70:32", "Tab", 80, 20, { fills: [solid("#ddeeff")] })] }),
   frame("70:10", "By Row", 200, 60, { children: [
     frame("70:11", "Row A", 200, 30, { ...line({ bottom: 1 }), children: [cell("70:12", line({ right: 1 })), cell("70:13")] }),
     frame("70:14", "Row B", 200, 30, { children: [cell("70:15"), cell("70:16")] }) ] }),
@@ -57,7 +59,7 @@ const board = write("Quay Board", "70:1", [frame("70:1", "Quay Board", 600, 600,
 ] })]);
 
 // ---- the builds
-interface Build { css?: string; panel?: string; title?: string; covered?: string; veiled?: string; icon?: string; rows?: string; cells?: string; untag?: boolean; extra?: string }
+interface Build { css?: string; panel?: string; title?: string; covered?: string; veiled?: string; icon?: string; rows?: string; cells?: string; untag?: boolean; group?: string; tab?: string; extra?: string }
 const LINE = "1px solid #445566";
 const table = (cls: string, rows: string[][]): string => `<table class="${cls}">${rows.map(([r = "", a = "", b = ""]) => `<tr data-dt-node="70:${r}"><td data-dt-node="70:${a}"></td><td data-dt-node="70:${b}"></td></tr>`).join("")}</table>`;
 const COL = `.rows tr:first-child td:first-child{border-right:${LINE}}`, FADE = "@keyframes in{from{opacity:0}to{opacity:1}}";
@@ -73,6 +75,7 @@ ${COL}${b.rows ?? ON_CELLS}${b.cells ?? ON_ROWS}${b.css ?? ""}
 <div data-dt-node="70:5" style="width:80px;height:20px;background:${b.covered ?? "#234"}"></div>
 <div data-dt-node="70:6" style="width:80px;height:20px;background:${b.veiled ?? "#7f7f7f"}"></div>
 <svg data-dt-node="70:7" width="24" height="24" viewBox="0 0 24 24" style="display:block">${b.icon ?? '<mask id="m"><rect width="24" height="24" fill="#fff"/></mask><clipPath id="c"><path d="M0 0H24V24H0Z"/></clipPath><g mask="url(#m)" clip-path="url(#c)"><path d="M4 4H20V20H4Z" fill="#123"/></g>'}</svg>
+<div data-dt-node="70:30" style="display:flex;gap:8px;width:200px;height:20px;${b.group ?? ""}"><div data-dt-node="70:31" style="box-sizing:border-box;width:80px;height:20px;background:#def;border-bottom:2px solid ${b.tab ?? "transparent"}"></div><div data-dt-node="70:32" style="width:80px;height:20px;background:#def"></div></div>
 ${table("rows", [["11", "12", "13"], ["14", "15", "16"]])}
 ${b.untag ? table("cells", [["21", "22", "23"], ["24", "25", "26"]]).replace(/<tr data-dt-node="[^"]+"/g, "<tr") : table("cells", [["21", "22", "23"], ["24", "25", "26"]])}
 </div>${b.extra ?? ""}`;
@@ -109,7 +112,10 @@ const BUILDS: Record<string, Build> = {
   longLeave: { css: FADE, panel: "animation:in 3s reverse", extra: "<script>document.querySelector('.panel').addEventListener('animationend',(e)=>{e.target.remove()})</script>" },
   halfSlide: { css: ".panel{position:relative;left:150px;transform:translateX(-140%)}@keyframes go{from{transform:translateX(-140%)}to{transform:translateX(-50%)}}", panel: "animation:go 3s", extra: "<script>document.querySelector('.panel').addEventListener('animationend',(e)=>{e.target.style.transform='translateX(-50%)'})</script>" },
   altLeave: { css: FADE, panel: "animation:in 3s alternate-reverse", extra: "<script>document.querySelector('.panel').addEventListener('animationend',(e)=>{e.target.remove()})</script>" },
+  groupFades: { css: FADE, group: "opacity:0;animation:in .4s forwards" },
   // ---- wrong pages
+  groupHalf: { css: "@keyframes half{from{opacity:0}to{opacity:.5}}", group: "opacity:0;animation:half .4s forwards" },
+  tabLine: { tab: "#112233" },
   parkedVeil: { veiled: "#fff;overflow:hidden", extra: "<script>document.querySelector('[data-dt-node=\"70:6\"]').innerHTML='<b style=\"display:block;height:20px;margin-left:90px;width:80px;background:#00000080\"></b>'</script>" },
   clearVeil: { veiled: "linear-gradient(#0000,rgba(0,0,0,0)),#fff" },
   tableThick: { cells: `${ON_ROWS}.cells{border-bottom:8px solid #445566}` },
@@ -224,7 +230,7 @@ const only = (v: string, want: string[]): boolean => { const g = [...new Set(of(
 check("the right page: nothing against it (a large title by its ink, stacked fills, an icon behind a mask, lines drawn by the other part of a table)", clean("right"));
 check("…the same lines stated by the part the design has them on, and in a table with separate borders", clean("swapped") && clean("separate"));
 check("…on rows that carry no tag; on a row group; as the next row's top", ["untagged", "grouped", "nextTop"].every(clean));
-check("…an entrance with `forwards` or `both`, delayed, from a class added on scroll, or finished by its animationend", ["fades", "both", "slides", "onEnd", "delayed", "revealed"].every(clean));
+check("…an entrance with `forwards` or `both`, delayed, from a class added on scroll, or finished by its animationend", ["fades", "groupFades", "both", "slides", "onEnd", "delayed", "revealed"].every(clean));
 check("…an animation that never rests (endless, scroll-driven) or leaves later: the element's own style", ["endless", "leaves", "scrolled"].every(clean));
 check("…a 5 s timer bar does not turn the page over at once", clean("timer"));
 check("…a see-through fill on another, built as a layer of its own", clean("layered"));
@@ -238,6 +244,7 @@ check("a row border in a table with separate borders draws nothing: a delta on t
 check("a row border the design does not have: a delta on its cells, the row tagged or not", ["undesigned", "undesignedUntagged"].every((v) => only(v, ["22 border-width (top)", "23 border-width (top)"])));
 check("a row border too thick, or in another colour: a delta", ["22", "23", "25", "26"].every((id) => of("thick").deltas.some((d) => d.nodeId === `70:${id}` && d.field === "border-width (bottom)")) && of("lineColour").deltas.some((d) => d.nodeId === "70:22" && d.field === "border-color"));
 check("an entrance that ends at half opacity, or at another size: a delta", only("halfFade", ["3 opacity"]) && only("offset", ["3 width"]));
+check("…also on a container that paints nothing itself; a line in a colour where the design's is transparent: a delta", only("groupHalf", ["30 opacity"]) && only("tabLine", ["31 border-color"]));
 check("a layer that fades out for good: not measured", of("fadesOut").notMeasured.map((n) => n.nodeId).sort().join(" ") === "70:3 70:4");
 check("a large title 8 px too far right, 3 px too far left, or set too wide: a delta", only("titleOff", ["2 x (frame-relative)"]) && only("titleOffLeft", ["2 x (frame-relative)"]) && of("titleWide").deltas.some((d) => d.nodeId === "70:2" && /width/.test(d.field)));
 check("a fill list built in its hidden bottom colour, or in the top one alone: a delta on both", only("bottomPaint", ["5 background", "6 background"]));

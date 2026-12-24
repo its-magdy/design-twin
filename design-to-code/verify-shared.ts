@@ -42,7 +42,7 @@ export function normColor(v: unknown): string | null {
   if (v == null) return null;
   const s = String(v).trim().toLowerCase();
   const key = colorKey(s); // color.ts: every hex spelling -> "#rrggbbaa"
-  if (key) return key;
+  if (key) return key.endsWith("00") ? "transparent" : key; // (the design's #00000000 is the page's rgba(0, 0, 0, 0))
   const c = parseCssColor(s); // color.ts: rgb()/rgba() as the probe reads them back, transparent, oklab()/oklch()
   if (c === null) return s;
   if (c.a === 0) return "transparent"; // rgba(0,0,0,0) is "no background", whatever the channels say
