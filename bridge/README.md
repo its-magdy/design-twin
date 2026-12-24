@@ -617,7 +617,7 @@ Worth knowing:
 
 A link also says which **file** its id is in. With several files connected, the linked one is read without `--client`;
 when only another file is connected, or `--client` names another one, the command is refused, because the same id there
-is a different layer. This holds for `--children` and `--screenshot`, and for the MCP tools that take a link. A bare id
+can be a different layer. A branch counts as a file of its own. This holds for `--children` and `--screenshot`, and for the MCP tools that take a link. A bare id
 is read from the connected file, as is a link when that file does not report its key.
 
 MCP twin: `figma_export_url` (also accepts a bare node id, not just a URL).

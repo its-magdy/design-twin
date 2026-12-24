@@ -50,7 +50,7 @@ import type { Cmd, Commands, ListChildrenReply, ListLibrariesReply, ListPagesRep
 // (its own header). --children's raw token is not handed straight to the plugin, whose only
 // normalisation is replace(/-/g, ":") — a pasted design URL would work through the MCP twin
 // (figma_list_children calls parseNodeId) and fail here. Same input, same answer, one parser.
-import { linkFileKeys, parseNodeId, toNodeId } from "./node-id.ts";
+import { linkFileKey, parseNodeId, toNodeId } from "./node-id.ts";
 import { routeForLink } from "./link-route.ts";
 import { changesView } from "./change-feed.ts";
 // write-out.ts is the ONE writer, shared with the MCP export tools' writeToDisk path — so a file
@@ -373,7 +373,7 @@ function readArgs(args: string[]) {
     const row = COMMAND_ROWS.find((r) => r.flag === f);
     if (row?.value) {
       const typed = takeValues(args, f, row.value.missing, consumedIdx);
-      if (row.value.nodeId) link = typed.find((x) => linkFileKeys(x).length > 0) ?? link;
+      if (row.value.nodeId) link = typed.find((x) => linkFileKey(x) !== null) ?? link;
       const taken = typed.map((x) => (row.value?.nodeId ? toNodeId(x) : x));
       const one = row.value.many ? undefined : oneValue(f, taken);
       const v = one === undefined ? taken : [one];
@@ -596,7 +596,7 @@ function argConflict(p: ParsedArgs, exists: (p: string) => boolean = fs.existsSy
 function strayWord(p: ParsedArgs, exists: (p: string) => boolean): string | null {
   const typed = p.command.flag === null ? "" : `\`${p.command.flag}\` `;
   const takesNode = p.command.value?.nodeId === true;
-  const node = p.positionals.find((w) => (/^https?:\/\//i.test(w) || /(^|\.)figma\.com\//i.test(w) || /node-id=/.test(w) || (parseNodeId(w) !== undefined && !/^\d+$/.test(w))) && !exists(w));
+  const node = p.positionals.find((w) => !path.isAbsolute(w) && !/^\.{1,2}[\\/]/.test(w) && (/^https?:\/\//i.test(w) || /(^|\.)figma\.com\//i.test(w) || /node-id=/.test(w) || (parseNodeId(w) !== undefined && !/^\d+$/.test(w))) && !exists(w));
   if (node !== undefined) {
     const id = parseNodeId(node);
     if (id === undefined) return `'${node}' is a link, not an output folder, and it names no layer. In Figma, right-click the frame, Copy link to selection, then: dtwin pull --node '<link>' (or \`dtwin pull\` for the page that is open).`;

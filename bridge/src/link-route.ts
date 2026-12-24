@@ -5,56 +5,55 @@
 // and refuses when the answer would come from a different one. Both front-ends use it for every id a person can paste as
 // a link: the CLI's --node / --children / --screenshot, and the MCP tools that take one.
 //
+// A branch is a file of its own, with its own key, so a branch link is never answered by its main file.
 // A connected file whose key is unknown (an older plugin, or a plugin without the private API) is read as before: there is
 // nothing to compare. A bare id carries no file, and gets the route unchanged.
 import type { ClientRow } from "./server-core.ts";
 import type { Route } from "./route.ts";
-import { linkFileKeys } from "./node-id.ts";
+import { linkFileKey } from "./node-id.ts";
 import { matchTarget } from "./presence.ts";
 import { runPlugin } from "./hints.ts";
 
 const named = (c: ClientRow): string => `${JSON.stringify(c.file || "(unidentified)")} (fileKey ${c.fileKey ?? "unknown"})`;
 
-function wrongFile(keys: readonly string[], rows: readonly ClientRow[]): Error {
-  return new Error(`that link is to the Figma file ${keys.join(" / ")}, but ${rows.map(named).join(", ")} ${rows.length === 1 ? "is" : "are"} what this would read, and the same id there is another layer. ` +
-    `For the linked file: ${runPlugin}. To read that id from a file you name instead (a copy of the linked one), pass the bare id with its --client / \`client\`.`);
+function wrongFile(key: string, rows: readonly ClientRow[]): Error {
+  return new Error(`that link is to the Figma file (or branch) ${key}, but this would read ${rows.map(named).join(", ")}, where the same id can be another layer. ` +
+    `For the linked file: ${runPlugin}. To read that id from a file you name instead (a copy, or the main file of a branch), pass the bare id with \`--client\` (MCP: \`client\`).`);
 }
 
 /** `route`, with every request bound to the file `link` points at; `route` itself when `link` names no file. */
 export function routeForLink(route: Route, link: string | null | undefined): Route {
-  const keys = linkFileKeys(link);
-  if (!keys.length) return route;
-  const other = (c: ClientRow): boolean => !!c.fileKey && !keys.includes(c.fileKey);
+  const key = linkFileKey(link);
+  if (key === null) return route;
+  const other = (c: ClientRow): boolean => !!c.fileKey && c.fileKey !== key;
   return {
     ...route,
+    // A one-shot route waits here and never again, so it waits for the linked file rather than for the first to land.
+    connect: (target, o) => route.connect(target || key, o),
     async request(cmd, args, o = {}) {
-      const rows = await route.listClients();
-      let target = o.target;
-      let waiting = false;
-      if (target) {
-        const [only, ...more] = matchTarget(rows, target);
-        if (only && !more.length && other(only)) throw wrongFile(keys, [only]);
-      } else {
-        const hit = keys.map((k) => rows.find((c) => c.fileKey === k)).find((c) => c !== undefined);
-        if (hit) target = hit.fileKey;
-        else if (rows.length && rows.every(other)) {
-          // The linked file's window may be a redial behind the others: named, the route waits for it as for any file.
-          target = keys[0];
-          waiting = true;
+      // Asked for by its key, the route waits for the linked file as for any named one (its window may be a redial behind).
+      const byKey = async () => {
+        try {
+          return await route.request(cmd, args, { ...o, target: key });
+        } catch (e) {
+          if (o.signal?.aborted) throw e;
+          const now = await route.listClients();
+          if (now.length && now.every(other)) throw wrongFile(key, now);
+          throw e;
         }
+      };
+      const rows = await route.listClients();
+      if (o.target) {
+        const [only, ...more] = matchTarget(rows, o.target);
+        if (only && !more.length && other(only)) throw wrongFile(key, [only]);
+      } else if (rows.some((c) => c.fileKey === key) || (rows.length && rows.every(other))) {
+        return byKey();
       }
-      let sent;
-      try {
-        sent = await route.request(cmd, args, { ...o, target });
-      } catch (e) {
-        if (!waiting || o.signal?.aborted) throw e;
-        const now = await route.listClients();
-        if (now.length && now.every(other)) throw wrongFile(keys, now);
-        throw e;
-      }
-      // Whoever answered decides: a file that connected after the look above is caught here, before anything is written.
-      if (sent.client && other(sent.client)) throw wrongFile(keys, [sent.client]);
-      return sent;
+      const sent = await route.request(cmd, args, o);
+      if (!sent.client || !other(sent.client)) return sent;
+      // Another file connected after the look above and answered. Nothing has been written: ask for the linked one.
+      if (o.target) throw wrongFile(key, [sent.client]);
+      return byKey();
     },
   };
 }

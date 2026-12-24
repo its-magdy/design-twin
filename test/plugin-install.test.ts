@@ -70,8 +70,10 @@ console.log("installPlugin — an older dtwin never puts its plugin over a newer
   refreshInstalledPlugin((m) => said.push(m), older, home);
   resetRefreshForTests();
   t("the refresh a bridge start makes keeps it too, and says so", () => read(path.join(home, "code.js")) === "// code v99\n" && /newer than this dtwin/.test(said.join()));
+  t("an older dtwin with the very same files leaves the newer record too", () => installPlugin(newer, home).status === "current" && /"99\.0\.0"/.test(read(recFile)));
   fs.writeFileSync(path.join(home, "code.js"), "// half a fi");
   t("a damaged newer copy is replaced", () => installPlugin(older, home).status === "updated" && read(path.join(home, "code.js")) === "// code v1\n");
+  recorded("0.0.1");
   installPlugin(newer, home);
   recorded("0.0.1");
   t("an older copy is still updated", () => installPlugin(older, home).status === "updated");

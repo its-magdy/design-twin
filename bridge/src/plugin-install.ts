@@ -120,7 +120,8 @@ export function installPlugin(source: PluginSource, home: string = pluginHome(),
     const want = Object.fromEntries(PLUGIN_FILES.map((f) => [f, sha256Hex(bytes[f])])) as Record<PluginFile, string>;
     const written = WRITE_ORDER.filter((f) => have[f] !== want[f]);
     const before = readRecord(home);
-    if (before && written.length && isNewer(before, have)) return { status: "kept", home, manifest: path.join(home, "manifest.json"), version: before.version, written: [], manifestChanged: false };
+    // Same bytes or not, the newer record stays: rewritten as ours, the next older build would no longer see it.
+    if (before && isNewer(before, have)) return { status: written.length ? "kept" : "current", home, manifest: path.join(home, "manifest.json"), version: before.version, written: [], manifestChanged: false };
     for (const f of written) writeFileAtomic(path.join(home, f), bytes[f]);
     const record = readRecord(home);
     const recordStale = !record || record.version !== BRIDGE_VERSION || PLUGIN_FILES.some((f) => record.files[f] !== want[f]);
