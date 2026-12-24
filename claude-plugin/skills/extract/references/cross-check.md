@@ -45,7 +45,15 @@ screen's value is not "fixed" to match it. A token *name* collision with a diffe
 (`(Space 3)` = 12 on the screen vs `Space 3` = 16 in the design system — slug them together and you silently get
 16), while identical values under different keys are safe and are not reported.
 
+When the design system has several variables of that name, the screen's is compared with itself (the same key), else with
+those of the collection of the same name, else with every one, and it collides only when none of them agrees. A token
+counts as bound wherever the export writes a binding: the layer's fields (lists too), its text or one run of it, a
+paint, an effect, a layout grid, a component property.
+
 ## `foreign-token-library` — read the offline counts first
+
+The collections judged are this screen's own, from its `.vars.json` (without one, those the merged `variables.json`
+records for it). When nothing says whose they are, the message says so: re-pull the screen before acting on it.
 
 The message carries "Offline check (no Figma needed): of the N variables in those collections, A … D … U … M …"
 (the same counts are the finding's `nameMap {agree, differ, undecidable, absent}`; the counts are absent, and
