@@ -4880,9 +4880,14 @@ function isSharedEdges(x) {
 
 // design-to-code/text-runs.ts
 var BLANK = /^[\s\u200b-\u200d\u2060\ufeff]*$/;
-function paintOf(font, fills) {
-  let solids = [], byEye = false;
-  const paints = Array.isArray(fills) && fills.length ? fills : font.color ? [{ type: "solid", color: font.color }] : [];
+var oneName = (t) => {
+  const n = Array.isArray(t) && t.length === 1 ? t[0] : t;
+  return typeof n === "string" && n ? n : null;
+};
+function paintOf(r, font) {
+  let solids = [], byEye = false, token = null;
+  const stack = Array.isArray(r.fills) && r.fills.length > 0;
+  const paints = stack ? r.fills ?? [] : font.color ? [{ type: "solid", color: font.color }] : [];
   for (const p of paints) {
     if (!p || p.visible === false || p.opacity === 0) continue;
     if (p.type !== "solid") {
@@ -4891,28 +4896,38 @@ function paintOf(font, fills) {
     }
     const c = parseHex(p.color);
     if (!c || c.a <= 0) continue;
+    const under = solids[0];
     if (p.blend) byEye = true;
     else if (c.a >= 1) {
       solids = [c];
       byEye = false;
-    } else solids.push(c);
+      token = stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
+    } else if (solids.length === 1 && under && under.a >= 1) {
+      solids = [compositeOver(c, under)];
+      token = null;
+    } else {
+      token = solids.length ? null : stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
+      solids.push(c);
+    }
   }
-  return { solids, byEye };
+  return { solids, byEye, token: byEye ? null : token };
 }
 function drawnRuns(n) {
   const out = [];
   for (const r of Array.isArray(n.runs) ? n.runs : []) {
     if (!r || typeof r.text !== "string" || BLANK.test(r.text)) continue;
     const font = r.font || {};
-    const paint = paintOf(font, r.fills);
+    const paint = paintOf(r, font);
     if (!paint.byEye && !paint.solids.length && font.color) continue;
-    out.push({ text: r.text, font, tokens: r.tokens || {}, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
+    out.push({ text: r.text, font, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
   }
   return out;
 }
 function colouredRuns(n) {
   const runs = drawnRuns(n);
-  return new Set(runs.map((r) => r.key)).size > 1 ? runs : null;
+  const paints = new Set(runs.map((r) => r.key));
+  if (runs[0]?.key !== "") paints.delete("");
+  return paints.size > 1 ? runs : null;
 }
 function firstColour(n) {
   const first = drawnRuns(n)[0];
@@ -5118,13 +5133,16 @@ function expectFont({ n, spec, skip }) {
     if (colour) spec.color = normColor(colour);
     return;
   }
-  const one = runs[0] && !runs[0].byEye && runs[0].solids.length === 1;
-  const first = one && colour ? normColor(colour) : null;
+  const shows = (r) => {
+    const c = r && !r.byEye && r.solids.length === 1 ? r.solids[0] : void 0;
+    return c ? normColor(formatHex(c)) : null;
+  };
+  const first = shows(runs[0]);
   if (first !== null) {
     spec.color = first;
     spec.colorOf = runs[0]?.text ?? "";
   }
-  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
+  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
   if (later.length) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} \u2014 ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
 function expectPaint({ n, spec, paints }) {
