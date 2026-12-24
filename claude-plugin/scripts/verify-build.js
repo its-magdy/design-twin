@@ -3234,13 +3234,23 @@ var systemGit = {
   }
 };
 var str = (x) => typeof x === "string" && x ? x : null;
+function exportInputs(x) {
+  if (!Array.isArray(x) || !x.length) return null;
+  const rows = x.flatMap((r) => {
+    const file = isJsonObject(r) ? str(r.file) : null, sha = isJsonObject(r) ? str(r.contentSha256) : null, nodeId = isJsonObject(r) ? str(r.nodeId) : null;
+    return file !== null && sha !== null ? [{ ...nodeId !== null ? { nodeId } : {}, file, contentSha256: sha }] : [];
+  });
+  return rows.length === x.length ? rows : null;
+}
 function reportInputs(report) {
   const i = isJsonObject(report.inputs) ? report.inputs : {};
   const code = isJsonObject(i.code) && isJsonObject(i.code.files) ? i.code : null;
   const files = {};
   if (code && isJsonObject(code.files)) for (const [k, v] of Object.entries(code.files)) files[k] = typeof v === "string" ? v : null;
+  const exports = exportInputs(i.exports);
   return {
     exportContentSha256: str(i.exportContentSha256),
+    ...exports ? { exports } : {},
     expectationSha256: str(i.expectationSha256),
     code: code ? {
       ...typeof code.plan === "string" ? { plan: code.plan } : {},
@@ -3260,9 +3270,10 @@ function staleText(rel, r) {
     case "no-export-sha":
       return `${rel} does not record the content hash of the export it measured (inputs.exportContentSha256) \u2014 re-run ${scriptCmd("verify-screen")} --expect and --compare`;
     case "no-export":
+      if (r.file !== void 0) return `cannot find ${r.file}, one of the screens ${rel} was computed from \u2014 pull it again, or re-run --expect and --compare on the screens there are`;
       return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 \u2014 give the plan its \`file\` header`;
     case "export-changed":
-      return `the design changed since ${rel} was computed (export content sha256 ${r.was.slice(0, 12)}\u2026 \u2192 ${r.now.slice(0, 12)}\u2026, timestamps ignored) \u2014 re-run --expect and --compare`;
+      return `the design changed since ${rel} was computed (${r.file !== void 0 ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}\u2026 \u2192 ${r.now.slice(0, 12)}\u2026, timestamps ignored) \u2014 re-run --expect and --compare`;
     case "expectation-changed":
       return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) \u2014 re-run --compare`;
     case "no-code":
@@ -3298,17 +3309,40 @@ function reportFreshness(root, o = {}) {
       return null;
     }
   }
-  function codeOf2(plan, frames) {
-    const others = plansOfFrames(root, frames), all = [...plan ? [plan] : [], ...others.map((x) => x.plan)];
+  function exportStale(inputs, was, exportDoc, exportOf) {
+    if (!exportDoc) return { kind: "no-export" };
+    const own = exportContentSha256(exportDoc);
+    if (!inputs.exports || !exportOf) return own === was ? null : { kind: "export-changed", was, now: own };
+    const docs = [];
+    for (const x of inputs.exports) {
+      const doc = exportOf(x);
+      if (!doc) return { kind: "no-export", file: x.file };
+      const now = exportContentSha256(doc);
+      if (now !== x.contentSha256) return { kind: "export-changed", was: x.contentSha256, now, file: x.file };
+      docs.push(doc);
+    }
+    const all = exportContentSha256(docs);
+    if (all !== was) return { kind: "export-changed", was, now: all };
+    return inputs.exports.some((x) => x.contentSha256 === own) ? null : { kind: "export-changed", was, now: own };
+  }
+  function flowPlans(code, plan, planFile) {
+    if (!code.frames?.length) return [];
+    const own = planNode(plan, planFile), read2 = code.plan !== void 0 ? readPlan(path15.resolve(root, code.plan)) : null;
+    const used = code.plan !== void 0 && read2 && isPlanFile(read2) ? { file: code.plan, plan: read2.plan } : null;
+    const usedNode = used ? planNode(used.plan, used.file) : null;
+    return [...used && (planFile === void 0 || planKey(root, used.file) !== planKey(root, planFile)) ? [used] : [], ...plansOfFrames(root, code.frames.filter((f) => f !== own && f !== usedNode))];
+  }
+  function codeOf2(plan, others) {
+    const all = [...plan ? [plan] : [], ...others.map((x) => x.plan)];
     const now = {};
     for (const x of all) Object.assign(now, codeNow(x));
-    return { now, listed: new Set(all.flatMap((x) => [...listedFiles(x)])), others };
+    return { now, listed: new Set(all.flatMap((x) => [...listedFiles(x)])) };
   }
   return {
     stamp(p, m) {
       const own = p ? planNode(p.plan, p.file) : null, frames = (m.frames ?? []).filter((f) => f !== own);
-      const { now, listed: listed3, others } = codeOf2(p?.plan ?? null, frames);
-      const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, root: rootFrom(m.report, root), ...frames.length ? { frames } : {}, files, gitHead: git.head(root) } } : {};
+      const others = plansOfFrames(root, frames), { now, listed: listed3 } = codeOf2(p?.plan ?? null, others);
+      const code = (files) => p && listedFiles(p.plan).size ? { code: { plan: p.file, root: rootFrom(m.report, root), ...m.frames?.length ? { frames: m.frames } : {}, files, gitHead: git.head(root) } } : {};
       if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
       const was = m.code;
       if (!was) {
@@ -3332,15 +3366,15 @@ function reportFreshness(root, o = {}) {
         out.push({ kind: "no-export-sha" });
         return out;
       }
-      const nowSha = now.exportDoc ? exportContentSha256(now.exportDoc) : null;
-      if (nowSha === null) return [{ kind: "no-export" }];
-      if (inputs.exportContentSha256 !== nowSha) out.push({ kind: "export-changed", was: inputs.exportContentSha256, now: nowSha });
+      const design = exportStale(inputs, inputs.exportContentSha256, now.exportDoc, now.exportOf);
+      if (design?.kind === "no-export") return [design];
+      if (design) out.push(design);
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
       const measured = inputs.code && listedFiles(now.plan).size ? inputs.code : null;
       if (!measured) out.push({ kind: "no-code" });
       else if (measured.root !== void 0 && measured.root !== rootFrom(path15.resolve(root, rel), root)) out.push({ kind: "code-elsewhere" });
       else {
-        const { now: own, listed: listed3 } = codeOf2(now.plan, measured.frames ?? []), was = measured.files;
+        const { now: own, listed: listed3 } = codeOf2(now.plan, flowPlans(measured, now.plan, now.planFile)), was = measured.files;
         const h = { ...own, ...fileHashes(Object.keys(was).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
         const differ = Object.keys(h).filter((f) => was[f] !== h[f] || h[f] === null && listed3.has(f)).map((f) => h[f] === null ? `${f} (missing)` : was[f] === void 0 ? `${f} (not recorded)` : f);
         if (differ.length) out.push({ kind: "code-changed", files: differ });
@@ -3765,7 +3799,7 @@ function planStatus(root, o = {}) {
     return h.kind !== "passed" || !h.complete;
   };
   const reports = (plan, planFile, exp) => locateReports(plan, planFile, root, exp, o.locate);
-  function reportVerdict(plan, exp, found) {
+  function reportVerdict(plan, planFile, exp, found) {
     const ev = verificationEvidence(plan, found, { cwd: root });
     const f = ev.facts;
     if (!found.length) {
@@ -3781,7 +3815,12 @@ function planStatus(root, o = {}) {
     const notPass = found.filter((r) => !isPassingVerdict(r.verdict));
     if (notPass.length) return { status: "unverified", reasons: notPass.map((r) => said(r) + (r.headline && r.integrity?.length ? ` \u2014 ${r.integrity.join("; ")}` : "")) };
     for (const r of found) {
-      const stale = fresh.judge(r.rel, r.inputs, { plan, exportDoc: exp ? exp.doc : null })[0];
+      const stale = fresh.judge(r.rel, r.inputs, {
+        plan,
+        planFile,
+        exportDoc: exp ? exp.doc : null,
+        exportOf: (x) => locateExport({ file: x.file, ...ifDefined("nodeId", x.nodeId) }, void 0, root, o.locate)?.doc ?? null
+      })[0];
       if (stale !== void 0) return { status: "unverified", reasons: [staleText(r.rel, stale)] };
     }
     const head = [ev.own, ...found].map((r) => r && r.inputs.code && r.inputs.code.gitHead).find(Boolean);
@@ -3800,7 +3839,7 @@ function planStatus(root, o = {}) {
     if (life !== "pending") return { status: life, reasons: [life === "abandoned" ? 'retired by hand ("status": "abandoned")' : 'paused on a question for the user ("status": "awaiting-user")'], reports: [] };
     const exp = so.export === void 0 ? locateExport(plan, so.planFile, root, o.locate) : so.export;
     const found = so.reports || reports(plan, so.planFile, exp);
-    const rv = reportVerdict(plan, exp, found);
+    const rv = reportVerdict(plan, so.planFile, exp, found);
     const h = hook(plan);
     let hookState = null, hookWhy = [];
     switch (h.kind) {

@@ -12,6 +12,7 @@
 // the hook's own, never asked here.
 import path from "node:path";
 import { PLAN_DIR } from "../bridge/src/project-layout.ts";
+import { ifDefined } from "../bridge/src/json-util.ts";
 import { scriptCmd } from "./cli-args.ts";
 import { fileHashes, hookHashOf, planCodeFiles } from "./content-hash.ts";
 import { recordedEdits } from "./plan-record.ts";
@@ -139,7 +140,7 @@ export function planStatus(root: string, o: { cached?: CachedBytes | undefined; 
   // What the verify report(s) say about the plan, on their own: failed | unverified | static-only | verified |
   // verified-with-deviations, never with empty reasons. A stale passing report (report-freshness judge) reads as
   // unverified, with its first reason. The plan's verification facts and own report are verification-evidence.ts's.
-  function reportVerdict(plan: Plan, exp: ExportHit | null, found: ReportRef[]): { status: PlanComputedStatus; reasons: string[] } {
+  function reportVerdict(plan: Plan, planFile: string | undefined, exp: ExportHit | null, found: ReportRef[]): { status: PlanComputedStatus; reasons: string[] } {
     const ev = verificationEvidence(plan, found, { cwd: root });
     const f = ev.facts;
     if (!found.length) {
@@ -161,7 +162,8 @@ export function planStatus(root: string, o: { cached?: CachedBytes | undefined; 
     const notPass = found.filter((r) => !isPassingVerdict(r.verdict));
     if (notPass.length) return { status: "unverified", reasons: notPass.map((r) => said(r) + (r.headline && r.integrity?.length ? ` — ${r.integrity.join("; ")}` : "")) };
     for (const r of found) {
-      const stale = fresh.judge(r.rel, r.inputs, { plan, exportDoc: exp ? exp.doc : null })[0];
+      const stale = fresh.judge(r.rel, r.inputs, { plan, planFile, exportDoc: exp ? exp.doc : null,
+        exportOf: (x) => locateExport({ file: x.file, ...ifDefined("nodeId", x.nodeId) }, undefined, root, o.locate)?.doc ?? null })[0];
       if (stale !== undefined) return { status: "unverified", reasons: [staleText(r.rel, stale)] };
     }
     // every report judges the status; the commit named is the own report's (verification-evidence.ts OWN REPORT), else
@@ -181,7 +183,7 @@ export function planStatus(root: string, o: { cached?: CachedBytes | undefined; 
     if (life !== "pending") return { status: life, reasons: [life === "abandoned" ? "retired by hand (\"status\": \"abandoned\")" : "paused on a question for the user (\"status\": \"awaiting-user\")"], reports: [] };
     const exp = so.export === undefined ? locateExport(plan, so.planFile, root, o.locate) : so.export;
     const found = so.reports || reports(plan, so.planFile, exp);
-    const rv = reportVerdict(plan, exp, found);
+    const rv = reportVerdict(plan, so.planFile, exp, found);
     const h = hook(plan);
     let hookState: PlanComputedStatus | null = null, hookWhy: string[] = [];
     switch (h.kind) {

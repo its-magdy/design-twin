@@ -807,6 +807,14 @@ function compareCtx(expectation: Expectation, measured: VerifyMeasured, opts: Co
   };
 }
 
+/** The screens of a flow nothing was measured of: neither the frame itself nor a layer of its own. One with no checkable
+ *  layer has no spec to be missing, so it is asked for here. (An element another screen's shell shares is no proof of it.) */
+function unmeasuredFrames({ expectation, specs, byId, multiFrame, frameMeasured }: CompareCtx): string[] {
+  if (!multiFrame) return [];
+  const first = expectation.frame?.nodeId;
+  return (expectation.frames || []).flatMap(({ nodeId: id, name }) => (typeof id !== "string" || frameMeasured(id) || byId.has(id)
+    || specs.some((s) => (s.frameId ?? first) === id && byId.has(String(s.nodeId))) ? [] : [name ? `${name} (${id})` : id]));
+}
 /** One spec against its measurement: matched (or folded / not measured), then every check, then the caps. */
 function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
   const hit = matchSpec(cx, spec);
@@ -2120,6 +2128,8 @@ function verdictOf(
   for (const f of fieldsNeverMeasured) reasons.push(`field '${f.field}' was present on 0 of the ${f.expectedOn} measured node(s) whose spec states ` +
     `it${f.probeSent ? ` (the probe sent '${f.probeSent.join("', '")}' — the canonical key is '${f.field}')` : ""}`);
   if (notMeasured.length) reasons.push(`${notMeasured.length} of ${nodesExpected} node spec(s) were never measured`);
+  const bare = unmeasuredFrames(cx);
+  if (bare.length && !staticOnly) reasons.push(`${bare.length} of the flow's ${(expectation.frames || []).length} screens were never measured: ${bare.join(", ")} — render each one and tag its root with its data-dt-node`);
   if (high) reasons.push(`${high} high-severity value mismatch(es)`);
   if (medium) reasons.push(`${medium} medium-severity value mismatch(es)`);
   if (componentsAbsent.length) reasons.push(`${componentsAbsent.length} component set(s) reported ABSENT from the build by the probe`);

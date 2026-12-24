@@ -185,7 +185,8 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   if (planHit?.plan.files?.length) {
     code = stamped.code;
     // what the code hashes leave out, beside them in the report's input notes
-    const skipped = planCodeSkippedNote(planHit.plan, root);
+    // (a measurement of another folder: its paths are that folder's, and the reason already says where to compare)
+    const skipped = stamped.reasons.some((r) => r.kind === "code-elsewhere") ? null : planCodeSkippedNote(planHit.plan, root);
     if (skipped) { compareNotes.push(`${planHit.file}: ${skipped}`); note(`${planHit.file}: ${skipped}`); }
   } else {
     note(planHit ? `${planHit.file} lists no files[] — the report records no code hashes, so verify-build --status cannot tie it to the code`

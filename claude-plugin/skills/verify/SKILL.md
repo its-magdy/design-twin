@@ -197,7 +197,11 @@ What it prints, and why each part matters:
   the last run of that screen failed, was blocked or never finished (its measured/report files are partial). "Byte-identical
   to the expectation on disk" says nothing about the build: re-measure to check the code.
 
-Pass several screen files if the build covers a flow; the expectation merges them.
+Pass several screen files if the build covers a flow; the expectation merges them, in one set named by the first. Its
+report holds only while every one of those screens, and the code of every frame's plan, is what was measured: one screen
+changed in Figma reopens the whole flow (`verify-build --status` names it), and one nothing was measured of keeps it
+`incomplete`. Screens that share a node id (from two Figma files, or one inside the other) are refused: run each alone. The status is read for the first screen's plan;
+a later screen's own plan does not find the flow's report by its node.
 
 ## 3. Let the agent measure — it renders, it does not judge
 

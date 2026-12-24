@@ -161,7 +161,8 @@ console.log("code the plan stops naming, and plans in other places:");
   p.put("design/plan/Panel__2_1.json", { nodeId: "2:1", files: ["src/Panel.tsx"] });
   const flow = buildExpectation([{ doc: exportDoc, label: "Garden Plots" }], null);
   p.put(EXP, { ...flow, frames: [{ ...flow.frame }, { nodeId: "2:1" }] });
-  p.measure();
+  const both = { nodes: ["1:1", "2:1"].map((nodeId) => ({ nodeId, styles: { x: 0, y: 0, width: 100, height: 100 } })) };
+  p.measure({ ...taken(p.root), ...both });
   const whole = p.compare();
   check(`a flow of two frames, a plan each: pass, verified, both plans' files in the report (got ${whole.verdict} / ${p.status().status}: ${integrity(whole)})`,
     whole.verdict === "pass" && p.status().status === "verified" && Object.keys(whole.inputs?.code?.files ?? {}).sort().join() === "src/A.tsx,src/Panel.tsx,src/shell/Bar.tsx");
@@ -171,13 +172,13 @@ console.log("code the plan stops naming, and plans in other places:");
   check("…and incomplete with one", integrity(p.compare()).includes("src/Extra.tsx (not recorded when measured)"));
   // the second frame's plan is the one named: the first frame's code is still what was measured
   const SECOND = "design/plan/Panel__2_1.json";
-  p.measure(taken(p.root, SECOND));
+  p.measure({ ...taken(p.root, SECOND), ...both });
   check(`the second frame's plan named: pass (got ${integrity(p.compare("--plan", SECOND))})`, p.compare("--plan", SECOND).verdict === "pass");
   p.put("src/A.tsx", "export const A = 3;\n");
   check("…the first frame's code edited: incomplete, named", integrity(p.compare("--plan", SECOND)).includes("src/A.tsx"));
   p.put("src/A.tsx", "export const A = 1;\n");
   // the report written elsewhere than beside the expectation
-  p.measure();
+  p.measure({ ...taken(p.root), ...both });
   fs.mkdirSync(path.join(p.root, "design/verify/sub"));
   fs.copyFileSync(path.join(p.root, EXP), path.join(p.root, "design/verify/sub", path.basename(EXP)));
   const sub = p.run("--compare", path.join("design/verify/sub", path.basename(EXP)), MEAS, "--out", "design/verify");
@@ -407,6 +408,181 @@ console.log("a measured file written by hand (a native stack): the run's status 
   check(`…named with --plan on --status: pass (got ${named.verdict}: ${integrity(named)})`, named.verdict === "pass");
   const status = readStatus(path.join(p.root, "design/verify", S));
   check("…the live status holds the code with the file it was recorded for", status !== null && status !== "v1" && Object.keys(status.code?.files ?? {}).join() === "src/A.tsx");
+  p.done();
+}
+
+// ---------------------------------------------------------------- a flow of two exported screens (#311, #323)
+/** Two screens, an export and a plan each, built into one expectation by the real --expect, measured and compared. */
+function flowProject() {
+  const p = project();
+  const SECOND = "design/plan/Panel__2_1.json", PANEL = "design/export/pages/Garden/Panel__2_1.json";
+  const panel = (w = 100, exportedAt = "2026-10-26T00:00:00Z") => screenExport([{ type: "FRAME", id: "2:1", name: "Panel", box: { w, h: 100 }, children: [] }], { exportedAt, screen: "Panel" });
+  p.put("src/Panel.tsx", "export const Panel = 1;\n");
+  p.put(PANEL, panel());
+  p.put(SECOND, { nodeId: "2:1", file: PANEL, screen: S, files: ["src/Panel.tsx"] }); // (screen: how a second plan names the flow's set)
+  const expect = () => p.run("--expect", EXPORT, PANEL);
+  const measure = (named?: string) => p.measure({ ...taken(p.root, named), nodes: ["1:1", "2:1"].map((nodeId) => ({ nodeId, styles: { x: 0, y: 0, width: 100, height: 100 } })) });
+  /** a plan's status from its report alone (the hook has not run here: "report: …") */
+  const of = (file: string) => {
+    const plan = readFixture(path.join(p.root, file), isPlan), ps = planStatus(p.root);
+    const hook = { result: "pass" as const, checkedAt: "2026-10-26T02:00:00Z", blocking: [], warnings: 0, planHash: planHash(plan), files: ps.codeHashes(plan) };
+    const st = ps.status({ ...plan, verification: { ...plan.verification, hook } }, { planFile: path.join(p.root, file) });
+    return { status: st.status, why: st.reasons.join() };
+  };
+  return { ...p, SECOND, PANEL, panel, expect, measure, of };
+}
+{
+  const p = flowProject(), { SECOND, PANEL, panel } = p;
+  const e = p.expect();
+  p.measure();
+  const r = p.compare();
+  check(`[flow] two exports, both screens as designed: pass, and both plans verified (got ${e.status} / ${r.verdict} / ${p.of(PLAN).status}: ${p.of(PLAN).why} / ${p.of(SECOND).status}: ${p.of(SECOND).why})`,
+    r.verdict === "pass" && p.of(PLAN).status === "verified" && p.of(SECOND).status === "verified");
+  check("[flow] the report names every export and every frame", r.inputs?.exports?.map((x) => `${x.nodeId} ${x.file}`).join() === `1:1 ${EXPORT},2:1 ${PANEL}` && r.inputs.code?.frames?.join() === "1:1,2:1");
+  const stale = (why: RegExp, file = PLAN): boolean => p.of(file).status === "unverified" && why.test(p.of(file).why);
+
+  p.put(PANEL, panel(100, "2026-11-01T00:00:00Z"));
+  check("[flow] the second screen pulled again with nothing changed: still verified", p.of(PLAN).status === "verified" && p.of(SECOND).status === "verified");
+  p.put(PANEL, panel(120));
+  check(`[flow] the second screen's design changed: neither plan verified, the screen named (got ${p.of(PLAN).why})`, stale(/the design changed.*Panel__2_1\.json/) && stale(/Panel__2_1\.json/, SECOND));
+  p.rm(PANEL);
+  check(`[flow] …its export gone: the first plan is not verified (got ${p.of(PLAN).why})`, stale(/cannot find .*Panel__2_1\.json/));
+  p.put(PANEL, panel());
+  p.put(EXPORT, { ...exportDoc, notes: "x" });
+  check("[flow] the first screen's design changed: neither plan verified", stale(/the design changed.*Garden_Plots__1_1\.json/) && stale(/Garden_Plots__1_1\.json/, SECOND));
+  p.put(EXPORT, exportDoc);
+  check("[flow] both as they were: verified again", p.of(PLAN).status === "verified");
+
+  // a layer rename leaves the old file behind; the index says where the node's export is now
+  const MOVED = "design/export/pages/Garden/Drawer__2_1.json";
+  const index = (file: string): void => p.put("design/export/pages/index.json", { pageDirs: [], layers: [{ id: "1:1", name: "Garden Plots", file: EXPORT.slice("design/export/".length) }, { id: "2:1", name: "Panel", file: file.slice("design/export/".length) }] });
+  index(PANEL);
+  check(`[flow] with an index: verified (got ${p.of(PLAN).why})`, p.of(PLAN).status === "verified");
+  p.put(MOVED, panel(130));
+  index(MOVED);
+  check(`[flow] the second screen filed elsewhere since, changed: the old file left behind verifies nothing (got ${p.of(PLAN).why})`, stale(/the design changed/));
+  p.rm(MOVED);
+  p.rm("design/export/pages/index.json");
+
+  // a report that does not say, or says less than, what it was computed from
+  const report0 = fs.readFileSync(path.join(p.root, REP), "utf8");
+  const exports = r.inputs?.exports ?? [];
+  for (const [what, x] of [["no exports (an older report)", undefined], ["only the first", exports.slice(0, 1)], ["an unreadable row", [exports[0], { nodeId: "2:1" }]]] as const) {
+    p.put(REP, { ...r, exit: undefined, stderr: undefined, inputs: { ...r.inputs, exports: x } });
+    check(`[flow] a report recording ${what}: not verified (got ${p.of(PLAN).status})`, p.of(PLAN).status === "unverified");
+  }
+  p.put(REP, report0);
+  // a plan of a third screen that calls itself by the flow's set name
+  const THIRD = "design/plan/Shed__3_1.json", SHED = "design/export/pages/Garden/Shed__3_1.json";
+  p.put(SHED, screenExport([{ type: "FRAME", id: "3:1", name: "Shed", box: { w: 100, h: 100 }, children: [] }], { exportedAt: "2026-10-26T00:00:00Z", screen: "Shed" }));
+  p.put(THIRD, { nodeId: "3:1", file: SHED, screen: S, files: ["src/Panel.tsx"] });
+  check(`[flow] a screen the flow does not hold: not verified by its report (got ${p.of(THIRD).status})`, p.of(THIRD).status === "unverified");
+  p.rm(THIRD);
+
+  // code: the plan --compare used gains a file, another plan's is edited
+  p.put("src/Extra.tsx", "export const Extra = 1;\n");
+  p.setPlan({ files: ["src/A.tsx", "src/Extra.tsx"] });
+  check(`[flow] a file the plan used gained since: both plans unverified, no compare in between (got ${p.of(PLAN).why} / ${p.of(SECOND).why})`, stale(/src\/Extra\.tsx \(not recorded\)/) && stale(/src\/Extra\.tsx \(not recorded\)/, SECOND));
+  p.measure();
+  p.compare();
+  check("[flow] …measured again: both verified", p.of(PLAN).status === "verified" && p.of(SECOND).status === "verified");
+  p.put("src/Extra.tsx", "export const Extra = 2;\n");
+  check("[flow] …that file edited: both unverified", stale(/src\/Extra\.tsx/) && stale(/src\/Extra\.tsx/, SECOND));
+  p.put("src/Extra.tsx", "export const Extra = 1;\n");
+  p.put("src/Panel.tsx", "export const Panel = 2;\n");
+  check("[flow] the second screen's code edited: both unverified", stale(/src\/Panel\.tsx/) && stale(/src\/Panel\.tsx/, SECOND));
+  p.put("src/Panel.tsx", "export const Panel = 1;\n");
+  // the plan used renamed since: its frame still leads to it
+  fs.renameSync(path.join(p.root, PLAN), path.join(p.root, "design/plan/Plots.json"));
+  check("[flow] the plan used renamed: the other plan still verified", p.of(SECOND).status === "verified");
+  p.put("design/plan/Plots.json", { nodeId: "1:1", file: EXPORT, files: ["src/A.tsx", "src/Extra.tsx", "src/More.tsx"] });
+  check(`[flow] …and gaining a file: the other plan is not (got ${p.of(SECOND).why})`, stale(/src\/More\.tsx/, SECOND));
+  p.done();
+}
+{
+  // two plans of the first frame, one named to --compare: the one not used binds nobody, the one used binds the flow
+  const p = flowProject(), { SECOND } = p;
+  const NAMED = "scratch/named.json";
+  p.put("src/Named.tsx", "export const Named = 1;\n");
+  p.put(NAMED, { nodeId: "1:1", file: EXPORT, screen: S, files: ["src/Named.tsx"] });
+  p.setPlan({ files: ["src/A.tsx"], anchors: {} });
+  p.expect();
+  p.measure(NAMED);
+  const r = p.compare("--plan", NAMED);
+  p.setPlan({ files: ["src/A.tsx", "src/New.tsx"], anchors: {} });
+  check(`[flow] a file gained by a plan of the frame that --compare did not use: the second plan stays verified (got ${r.verdict} / ${p.of(SECOND).why})`, r.verdict === "pass" && p.of(SECOND).status === "verified");
+  p.put(NAMED, { nodeId: "1:1", file: EXPORT, screen: S, files: ["src/Named.tsx", "src/New.tsx"] });
+  check(`[flow] …by the one it used: unverified (got ${p.of(SECOND).why})`, p.of(SECOND).status === "unverified" && p.of(SECOND).why.includes("src/New.tsx"));
+  p.setPlan({ files: ["src/A.tsx"], anchors: {} });
+  check(`[flow] …and so is the frame's other plan (got ${p.of(PLAN).why})`, p.of(PLAN).status === "unverified" && p.of(PLAN).why.includes("src/New.tsx"));
+  p.put(NAMED, { nodeId: "1:1", file: EXPORT, screen: S, files: ["src/Named.tsx"] });
+  check("[flow] …taken out again: the second plan verified", p.of(SECOND).status === "verified");
+  p.done();
+}
+{
+  // a screen nothing was measured of, though it states nothing to compare
+  const p = flowProject(), { SECOND } = p, one = { nodeId: "1:1", styles: { x: 0, y: 0, width: 100, height: 100 } };
+  p.expect();
+  const base = taken(p.root);
+  p.put(MEAS, {});
+  const only = (extra: Partial<VerifyMeasured>): VerifyReport => {
+    p.put(MEAS, { measuredAt: "2026-10-26T01:00:00.000Z", renderer: "test", viewport: "100x100", artifacts: [`design/verify/${S}.png`],
+      expectationSha256: sha256Hex(fs.readFileSync(path.join(p.root, EXP))), nodes: [one], components: [], interactions: [], ...base, ...extra });
+    return p.compare();
+  };
+  const half = only({});
+  check(`[flow] only the first screen measured: incomplete, the other named, neither plan verified (got ${half.verdict}: ${half.why?.join()})`,
+    half.verdict === "incomplete" && /1 of the flow's 2 screens were never measured: Panel \(2:1\)/.test(half.why?.join() ?? "") && p.of(PLAN).status === "unverified" && p.of(SECOND).status === "unverified");
+  const frame = (nodeId: string) => ({ nodeId, selector: "x", via: "tag" as const, rect: { x: 0, y: 0, w: 100, h: 100 } });
+  check("[flow] …the probe found both frames: pass", only({ frames: [frame("1:1"), frame("2:1")] }).verdict === "pass");
+  p.done();
+}
+{
+  // two Figma files can use one node id; a linked export is the one the link leads to now
+  const p = flowProject(), { PANEL, panel } = p;
+  p.put("other/Twin.json", screenExport([{ type: "FRAME", id: "1:1", name: "Twin", box: { w: 100, h: 100 }, children: [] }], { exportedAt: "2026-10-26T00:00:00Z", screen: "Twin" }));
+  const twin = p.run("--expect", EXPORT, "other/Twin.json");
+  check(`[flow] two screens of one node id: refused (got ${twin.status}: ${twin.stderr})`, twin.status === 2 && /both hold the node id 1:1/.test(twin.stderr));
+  const text = (id: string) => ({ type: "TEXT" as const, id, name: "Label", text: "Hi", box: { w: 10, h: 10 } });
+  p.put("other/Inner.json", screenExport([{ type: "FRAME", id: "4:1", name: "Inner", box: { w: 100, h: 100 }, children: [text("2:1")] }], { exportedAt: "2026-10-26T00:00:00Z", screen: "Inner" }));
+  const inner = p.run("--expect", "other/Inner.json", PANEL);
+  check(`[flow] …or one's layer has the other's id: refused (got ${inner.status}: ${inner.stderr})`, inner.status === 2 && /both hold the node id 2:1/.test(inner.stderr));
+  p.put("other/Empty.json", { nodes: [] });
+  const root = { type: "FRAME" as const, id: "5:1", name: "Odd", box: { w: 100, h: 100 } };
+  p.put("other/Double.json", { screen: "Odd", nodes: [root, root] });
+  const double = p.run("--expect", EXPORT, "other/Double.json");
+  check(`[flow] an export that holds one screen twice: refused (got ${double.status}: ${double.stderr})`, double.status === 2 && /holds two screens of the node id 5:1/.test(double.stderr));
+  p.put("other/Odd.json", { screen: "Odd", nodes: [{ ...root, children: [{ ...root, id: "5:2", children: {} }] }] });
+  check("[flow] a layer whose children is no list: read as before", p.run("--expect", EXPORT, "other/Odd.json").status === 0);
+  const empty = p.run("--expect", EXPORT, "other/Empty.json");
+  check(`[flow] an export that holds no screen: refused (got ${empty.status}: ${empty.stderr})`, empty.status === 2 && /Empty\.json holds no screen/.test(empty.stderr));
+  const LINK = "other/Panel.json", link = path.join(p.root, LINK);
+  p.put("other/Changed.json", panel(140));
+  fs.symlinkSync(path.join(p.root, PANEL), link);
+  p.run("--expect", EXPORT, LINK);
+  p.measure();
+  p.compare();
+  check(`[flow] an export given through a link: verified (got ${p.of(PLAN).why})`, p.of(PLAN).status === "verified");
+  fs.rmSync(link);
+  fs.symlinkSync(path.join(p.root, "other/Changed.json"), link);
+  check("[flow] …the link leading to a changed export: not verified", p.of(PLAN).status === "unverified");
+  fs.rmSync(link);
+  check("[flow] …the link gone: not verified", p.of(PLAN).status === "unverified");
+  p.done();
+}
+{
+  // --compare from the wrong folder: the plan's paths are the measured folder's, so nothing is said about them
+  const p = project(), app = path.join(p.root, "apps/garden");
+  for (const f of [EXP, PLAN, EXPORT, "src/A.tsx", "src/shell/Bar.tsx", `design/verify/${S}.png`]) p.put(`apps/garden/${f}`, fs.readFileSync(path.join(p.root, f), "utf8"));
+  p.rm("src/shell/Bar.tsx");
+  p.measure(taken(app));
+  fs.copyFileSync(path.join(p.root, MEAS), path.join(app, MEAS));
+  const NOTE = /mapModule path\(s\) not hashed/;
+  const wrong = verifyScreen(["--compare", `apps/garden/${EXP}`, `apps/garden/${MEAS}`, "--out", "design/verify"], { cwd: p.root });
+  check(`compared from another folder: refused for that, with no note about its paths (got ${wrong.status}: ${wrong.stderr})`, wrong.status === 1 && /another project folder/.test(wrong.stderr) && !NOTE.test(wrong.stderr)
+    && !NOTE.test(JSON.stringify(readFixture(path.join(p.root, REP), isVerifyReport))));
+  p.measure();
+  check("…a path missing in the measurement's own folder: the note stays", NOTE.test(p.compare().stderr));
   p.done();
 }
 

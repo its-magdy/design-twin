@@ -108,7 +108,8 @@ bun test/node-artefacts.test.ts       # expect: all checks pass, exit 0 — whic
 bun test/report-freshness.test.ts     # expect: all checks pass, exit 0 — what a report is stamped with, fresh or stale (and why),
                                        # a measured file bound to its expectation and run, a plan's record vs its report (fake git)
 bun test/measured-code.test.ts       # expect: all checks pass, exit 0 — --compare of an old measured file after an edit is never a pass;
-                                       # measuring again is; files added/removed, an edit taken back, hand-written files (--status)
+                                       # measuring again is; files added/removed, an edit taken back, hand-written files (--status);
+                                       # a flow of two exports reads verified until either screen, or the code of either plan, changes
 bun test/plan-binding.test.ts         # expect: all checks pass, exit 0 — which plan a verify run uses (--plan / the node's one plan /
                                        # the plan --expect recorded / gone) and whether the rows it bound still hold: drift reasons and notes
 bun test/session-claim.test.ts        # expect: all checks pass, exit 0 — which plans a stopping agent claimed, over synthetic transcripts:

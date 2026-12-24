@@ -19,12 +19,12 @@ import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { exportContentSha256, fileHashes, planCodeFiles } from "./content-hash.ts";
 import { planKey, plansOfFrames, rootFrom } from "./measured-code.ts";
-import { planNode } from "./node-artefacts.ts";
+import { isPlanFile, planNode, readPlan } from "./node-artefacts.ts";
 import { canonical } from "./run-cache.ts";
 import { waiversChanged } from "./owner-decisions.ts";
 import { runSync } from "./proc.ts";
 import { isJsonObject } from "./types.ts";
-import type { CodeInputs, MeasuredCode, Plan } from "./types.ts";
+import type { CodeInputs, ExportInput, MeasuredCode, Plan } from "./types.ts";
 import { scriptCmd } from "./cli-args.ts";
 import { siblingFile } from "./verify-sets.ts";
 
@@ -62,15 +62,26 @@ export const systemGit: Git = {
 // ---------------------------------------------------------------- what a report was computed against
 
 /** What a report says it was computed against — the one reader of report.inputs for freshness (null: not recorded). */
-export interface ReportInputs { exportContentSha256: string | null; expectationSha256: string | null; code: CodeInputs | null; waiversSha256: string | null }
+export interface ReportInputs { exportContentSha256: string | null; /** a flow's exports, one by one (absent: one export, or a report from before they were recorded) */ exports?: ExportInput[]; expectationSha256: string | null; code: CodeInputs | null; waiversSha256: string | null }
 const str = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
+/** A flow's exports as recorded: all of them, or none when any row is unreadable (never a shorter list). */
+function exportInputs(x: unknown): ExportInput[] | null {
+  if (!Array.isArray(x) || !x.length) return null;
+  const rows = x.flatMap((r: unknown): ExportInput[] => {
+    const file = isJsonObject(r) ? str(r.file) : null, sha = isJsonObject(r) ? str(r.contentSha256) : null, nodeId = isJsonObject(r) ? str(r.nodeId) : null;
+    return file !== null && sha !== null ? [{ ...(nodeId !== null ? { nodeId } : {}), file, contentSha256: sha }] : [];
+  });
+  return rows.length === x.length ? rows : null;
+}
 export function reportInputs(report: { inputs?: unknown }): ReportInputs {
   const i = isJsonObject(report.inputs) ? report.inputs : {};
   const code = isJsonObject(i.code) && isJsonObject(i.code.files) ? i.code : null;
   const files: Record<string, string | null> = {};
   if (code && isJsonObject(code.files)) for (const [k, v] of Object.entries(code.files)) files[k] = typeof v === "string" ? v : null;
+  const exports = exportInputs(i.exports);
   return {
     exportContentSha256: str(i.exportContentSha256),
+    ...(exports ? { exports } : {}),
     expectationSha256: str(i.expectationSha256),
     code: code ? { ...(typeof code.plan === "string" ? { plan: code.plan } : {}), ...(typeof code.root === "string" ? { root: code.root } : {}),
       ...(Array.isArray(code.frames) ? { frames: code.frames.filter((f): f is string => typeof f === "string") } : {}), files, ...(code.gitHead === null || typeof code.gitHead === "string" ? { gitHead: code.gitHead } : {}) } : null,
@@ -81,8 +92,8 @@ export function reportInputs(report: { inputs?: unknown }): ReportInputs {
 /** Why a report no longer describes the design, expectation, code or waivers on disk. */
 export type StaleReason =
   | { kind: "no-export-sha" }
-  | { kind: "no-export" }
-  | { kind: "export-changed"; was: string; now: string }
+  | { kind: "no-export"; file?: string }
+  | { kind: "export-changed"; was: string; now: string; file?: string }
   | { kind: "expectation-changed"; expectation: string }
   | { kind: "no-code" }
   | { kind: "code-elsewhere" }
@@ -96,8 +107,9 @@ export const WAIVERS_CHANGED = "waivers changed since the last compare — re-ru
 export function staleText(rel: string, r: StaleReason): string {
   switch (r.kind) {
     case "no-export-sha": return `${rel} does not record the content hash of the export it measured (inputs.exportContentSha256) — re-run ${scriptCmd("verify-screen")} --expect and --compare`;
-    case "no-export": return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 — give the plan its \`file\` header`;
-    case "export-changed": return `the design changed since ${rel} was computed (export content sha256 ${r.was.slice(0, 12)}… → ${r.now.slice(0, 12)}…, timestamps ignored) — re-run --expect and --compare`;
+    case "no-export": if (r.file !== undefined) return `cannot find ${r.file}, one of the screens ${rel} was computed from — pull it again, or re-run --expect and --compare on the screens there are`;
+      return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 — give the plan its \`file\` header`;
+    case "export-changed": return `the design changed since ${rel} was computed (${r.file !== undefined ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}… → ${r.now.slice(0, 12)}…, timestamps ignored) — re-run --expect and --compare`;
     case "expectation-changed": return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) — re-run --compare`;
     case "no-code": return `${rel} does not record which code it measured (inputs.code) — re-measure the screen from the project root, where design/plan/ lists this screen's files, then --compare`;
     case "code-elsewhere": return `${rel} was compared in another project folder than this plan's — run --compare from the folder that holds design/plan/ for this screen`;
@@ -109,15 +121,16 @@ export function staleText(rel: string, r: StaleReason): string {
 /** What a report records about the design and the run it was computed against (verify-compare writes it into
  *  report.inputs beside the code `stamp` gives and plan-binding.ts's waivers hash): the expectation's sha256 and the export content hash it
  *  carries, the measured file's sha256 and the expectation it says it measured. Pure: the shas are the caller's. */
-export function stampEvidence(o: { expectation: { exportContentSha256?: unknown }; expectationSha256?: string | undefined; measuredSha256?: string | undefined; measured: { expectationSha256?: unknown } }):
-  { expectationSha256?: string; measuredSha256?: string; measuredAgainst?: string; exportContentSha256?: string } {
-  const against = str(o.measured.expectationSha256), exportSha = str(o.expectation.exportContentSha256);
+export function stampEvidence(o: { expectation: { exportContentSha256?: unknown; exports?: unknown }; expectationSha256?: string | undefined; measuredSha256?: string | undefined; measured: { expectationSha256?: unknown } }):
+  { expectationSha256?: string; measuredSha256?: string; measuredAgainst?: string; exportContentSha256?: string; exports?: ExportInput[] } {
+  const against = str(o.measured.expectationSha256), exportSha = str(o.expectation.exportContentSha256), exports = exportInputs(o.expectation.exports);
   return {
     ...(o.expectationSha256 ? { expectationSha256: o.expectationSha256 } : {}),
     ...(o.measuredSha256 ? { measuredSha256: o.measuredSha256 } : {}),
     ...(against !== null ? { measuredAgainst: against } : {}),
     // WHAT was measured, by content — the design, timestamps stripped
     ...(exportSha !== null ? { exportContentSha256: exportSha } : {}),
+    ...(exports ? { exports } : {}),
   };
 }
 
@@ -197,12 +210,14 @@ export interface ReportFreshness {
    *  dropped since included), never the ones on disk now, and git HEAD — with why the two are not the same code (`reasons`,
    *  bindCode: checked with no plan, or no files[], too). No `code` without a plan's files[], or when the measurement
    *  recorded none, or another folder's. A static-only file measured no page: it can never pass, and the code recorded is the code
-   *  on disk. `frames`: the flow's frames; `expectation` / `report`: the paths of the measurement's and of the report
+   *  on disk. `frames`: the flow's frames, all recorded; `expectation` / `report`: the paths of the measurement's and of the report
    *  being written. (The plan's waivers/descopes hash is owner-decisions.ts's, beside it.) */
   stamp(plan: PlanRef | null, measured: { code?: MeasuredCode | undefined; staticOnly?: boolean; frames?: string[]; expectation: string; report: string }): { code?: CodeInputs; reasons: CodeReason[] };
   /** why report `rel` (project-relative; its expectation is `<set>.expected.json` beside it) no longer holds for this plan
-   *  and export, in order — [] = fresh */
-  judge(rel: string, inputs: ReportInputs, now: { plan: Plan; exportDoc: unknown }): StaleReason[];
+   *  and export, in order — [] = fresh. A flow's report is of all its screens: every export it was computed from is found
+   *  again (`exportOf`) and has to be the same, the plan's own among them, and so has the code of every frame's plan.
+   *  `planFile`: the plan's file, whose name may carry its node */
+  judge(rel: string, inputs: ReportInputs, now: { plan: Plan; planFile?: string | undefined; exportDoc: unknown; exportOf?: (x: ExportInput) => unknown }): StaleReason[];
   /** whether the plan's waivers/descopes are not the ones the report applied (a report that recorded none applied none) */
   waiversChanged(inputs: ReportInputs, plan: Plan): boolean;
 }
@@ -218,21 +233,50 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
     try { return sha256Hex(fs.readFileSync(path.resolve(root, expRel))) !== want ? expRel : null; } catch { return null; }
   }
 
-  /** the code of `plan` and of the plans of `frames` now, and the files[] entries among it */
-  function codeOf(plan: Plan | null, frames: readonly string[]): { now: CodeHashes; listed: Set<string>; others: PlanRef[] } {
-    const others = plansOfFrames(root, frames), all = [...(plan ? [plan] : []), ...others.map((x) => x.plan)];
+  /** why the design is not the one the report was computed from — null: it is */
+  function exportStale(inputs: ReportInputs, was: string, exportDoc: unknown, exportOf: ((x: ExportInput) => unknown) | undefined): StaleReason | null {
+    if (!exportDoc) return { kind: "no-export" };
+    const own = exportContentSha256(exportDoc);
+    if (!inputs.exports || !exportOf) return own === was ? null : { kind: "export-changed", was, now: own };
+    const docs: unknown[] = [];
+    for (const x of inputs.exports) {
+      const doc = exportOf(x);
+      if (!doc) return { kind: "no-export", file: x.file };
+      const now = exportContentSha256(doc);
+      if (now !== x.contentSha256) return { kind: "export-changed", was: x.contentSha256, now, file: x.file };
+      docs.push(doc);
+    }
+    // the hash over them all is what the report is of; and a plan of a screen that is not among them is not what it measured
+    const all = exportContentSha256(docs);
+    if (all !== was) return { kind: "export-changed", was, now: all };
+    return inputs.exports.some((x) => x.contentSha256 === own) ? null : { kind: "export-changed", was, now: own };
+  }
+
+  /** The plans beside the judged one that a flow's report is bound to: the one --compare used, which answers for its own
+   *  frame whatever other plan describes it, and those of the other frames. No other plan of the judged one's frame. */
+  function flowPlans(code: CodeInputs, plan: Plan, planFile: string | undefined): PlanRef[] {
+    if (!code.frames?.length) return [];
+    const own = planNode(plan, planFile), read = code.plan !== undefined ? readPlan(path.resolve(root, code.plan)) : null;
+    const used = code.plan !== undefined && read && isPlanFile(read) ? { file: code.plan, plan: read.plan } : null;
+    const usedNode = used ? planNode(used.plan, used.file) : null;
+    return [...(used && (planFile === undefined || planKey(root, used.file) !== planKey(root, planFile)) ? [used] : []), ...plansOfFrames(root, code.frames.filter((f) => f !== own && f !== usedNode))];
+  }
+
+  /** the code of `plan` and of the `others` now, and the files[] entries among it */
+  function codeOf(plan: Plan | null, others: readonly PlanRef[]): { now: CodeHashes; listed: Set<string> } {
+    const all = [...(plan ? [plan] : []), ...others.map((x) => x.plan)];
     const now: CodeHashes = {};
     for (const x of all) Object.assign(now, codeNow(x));
-    return { now, listed: new Set(all.flatMap((x) => [...listedFiles(x)])), others };
+    return { now, listed: new Set(all.flatMap((x) => [...listedFiles(x)])) };
   }
 
   return {
     stamp(p, m) {
       // (the plan used answers for its own frame, whichever of the flow's that is)
       const own = p ? planNode(p.plan, p.file) : null, frames = (m.frames ?? []).filter((f) => f !== own);
-      const { now, listed, others } = codeOf(p?.plan ?? null, frames);
+      const others = plansOfFrames(root, frames), { now, listed } = codeOf(p?.plan ?? null, others);
       const code = (files: CodeHashes): { code?: CodeInputs } => (p && listedFiles(p.plan).size
-        ? { code: { plan: p.file, root: rootFrom(m.report, root), ...(frames.length ? { frames } : {}), files, gitHead: git.head(root) } } : {});
+        ? { code: { plan: p.file, root: rootFrom(m.report, root), ...(m.frames?.length ? { frames: m.frames } : {}), files, gitHead: git.head(root) } } : {});
       if (m.staticOnly) return { ...code(p ? codeNow(p.plan) : {}), reasons: [] };
       const was = m.code;
       if (!was) {
@@ -259,18 +303,18 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
         out.push({ kind: "no-export-sha" });
         return out;
       }
-      const nowSha = now.exportDoc ? exportContentSha256(now.exportDoc) : null;
-      if (nowSha === null) return [{ kind: "no-export" }];
-      if (inputs.exportContentSha256 !== nowSha) out.push({ kind: "export-changed", was: inputs.exportContentSha256, now: nowSha });
+      const design = exportStale(inputs, inputs.exportContentSha256, now.exportDoc, now.exportOf);
+      if (design?.kind === "no-export") return [design];
+      if (design) out.push(design);
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
       // a plan that lists no files[] has no code to tie a report to, whatever was recorded
       const measured = inputs.code && listedFiles(now.plan).size ? inputs.code : null;
       if (!measured) out.push({ kind: "no-code" });
       else if (measured.root !== undefined && measured.root !== rootFrom(path.resolve(root, rel), root)) out.push({ kind: "code-elsewhere" });
       else {
-        // the plan's files, those of the plans of a flow's other frames, and those the screen was measured with that no plan
+        // the plan's files, those of a flow's other plans, and those the screen was measured with that no plan
         // lists now
-        const { now: own, listed } = codeOf(now.plan, measured.frames ?? []), was = measured.files;
+        const { now: own, listed } = codeOf(now.plan, flowPlans(measured, now.plan, now.planFile)), was = measured.files;
         const h = { ...own, ...fileHashes(Object.keys(was).filter((f) => !Object.hasOwn(own, f)), root, o.cached) };
         // a mapped module an older report never hashed reads "(not recorded)" — measuring again records it
         const differ = Object.keys(h).filter((f) => was[f] !== h[f] || (h[f] === null && listed.has(f)))

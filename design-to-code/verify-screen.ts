@@ -47,9 +47,10 @@ import { writeFileAtomic } from "../bridge/src/atomic-write.ts";
 import { readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { parseArgs } from "node:util";
+import { planKey } from "./measured-code.ts";
 import { isJsonObject, isPassingVerdict } from "./types.ts";
 import { isScreenDoc, screenRoots } from "./export-shape.ts";
-import type { JsonValue, Plan, ScreenDoc } from "./types.ts";
+import type { IrNode, JsonValue, Plan, ScreenDoc } from "./types.ts";
 import { errMsg } from "../bridge/src/errmsg.ts";
 import { namedLayers } from "../bridge/src/unreadable.ts";
 import { runCli } from "./proc.ts";
@@ -90,6 +91,30 @@ function runStatusNote(base: string, now = Date.now()): string | null {
 // a replaced expectation's previous bytes, one generation (overwritten). Never `*.expected.json`, so nothing that
 // reads a verify dir's sets (verify-sets.ts, verify-build's report lookup, the run's expectation) takes it for a live one.
 
+/** Why several exports cannot be checked as one flow; null: they can. Each has to hold a screen, and no node id may be in
+ *  two of them (two Figma files can use one id, or one export lies inside another): the build is matched by node id, so
+ *  one screen's element would count for the other's. */
+function flowProblem(docs: readonly ExpectInput[]): string | null {
+  if (docs.length < 2) return null;
+  const inFile = new Map<string, ExpectInput>();
+  for (const d of docs) {
+    const roots = screenRoots(d.doc);
+    if (!roots.length) return `${d.file} holds no screen — pull it again, or leave it out`;
+    const twice = roots.find((r, i) => r.id && roots.findIndex((x) => x.id === r.id) !== i);
+    if (twice) return `${d.file} holds two screens of the node id ${twice.id} — a build cannot be matched to both; pull it again`;
+    let shared: { id: string; file: string | undefined } | null = null;
+    const walk = (n: IrNode): void => {
+      const had = n.id ? inFile.get(n.id) : undefined;
+      if (had && had !== d) shared ??= { id: n.id, file: had.file };
+      else if (n.id) inFile.set(n.id, d);
+      if (Array.isArray(n.children)) n.children.forEach(walk);
+    };
+    for (const r of roots) walk(r);
+    const hit = shared as { id: string; file: string | undefined } | null;
+    if (hit) return `${hit.file} and ${d.file} both hold the node id ${hit.id} — a build cannot be matched to both; run --expect on each one alone`;
+  }
+  return null;
+}
 /** The verify directory --expect names the node's stem in (node-artefacts.ts claim) before the set's name is known: --out when it is
  *  an existing directory, ends in a separator or is design/verify; the parent of the older `<dir>/<set>` spelling;
  *  design/verify without --out. outBaseOf then decides, by the set's name, whether --out is taken at all. */
@@ -286,7 +311,9 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
       : `error  ${f} sits in the export at ${root}, not in this project's ${EXPORT_DIR.split(path.sep).join("/")} — pull the screen into ${EXPORT_DIR.split(path.sep).join("/")} and run --expect from the project root`);
     return 2;
   }
-  const docs: ExpectInput[] = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path.basename(f, ".json") }));
+  const docs: ExpectInput[] = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path.basename(f, ".json"), file: planKey(process.cwd(), f) }));
+  const problem = flowProblem(docs);
+  if (problem !== null) { console.error(`error  ${problem}`); return 2; }
   // the export's own index (relative to the project root) tells which destinations were exported: every screen it
   // indexes (bridge/src/export-reader.ts) — a page walk replaces the root index, so a destination an earlier walk exported is in
   // its page's own index only
