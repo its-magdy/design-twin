@@ -122,9 +122,9 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     const same = (at.get(id) ?? []).find((i) => sameScreen(rows[i], row));
     if (same !== undefined) {
       const was = rows[same];
-      // as export-reader.ts reads them: of a screen the root lists, a row dated by its file alone gives way to any other
-      // whose file is there, whatever that file's time
-      const firm = (r: unknown): boolean => !guessed.has(r) && writtenAt(fileOf(r)) >= 0 && inRoot(r);
+      // of a screen the root lists, a row dated by its file alone gives way to any other, whatever that file's time (as
+      // export-reader.ts reads them) — also to one whose file is gone: that one is then named, no older one judged
+      const firm = (r: unknown): boolean => !guessed.has(r) && inRoot(r);
       const [a, b] = [firm(row) && guessed.has(was), firm(was) && guessed.has(row)];
       if (a || (!b && pulledLater(pulled(row), pulled(was)))) rows[same] = row;
       return;

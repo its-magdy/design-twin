@@ -645,20 +645,22 @@ await group("a root index behind its page index", () => {
   }
 
   // …and beside two page renames the root is behind
-  const orders = [["Alpha", "Beta", "Gamma", "Delta"], ["Delta", "Gamma", "Beta", "Alpha"], ["Beta", "Delta", "Alpha", "Gamma"], ["Gamma", "Alpha", "Delta", "Beta"]].map((ds) => {
+  const orders = [["Alpha", "Beta", "Gamma", "Delta"], ["Delta", "Gamma", "Beta", "Alpha"], ["Beta", "Delta", "Alpha", "Gamma"], ["Gamma", "Alpha", "Delta", "Beta"]].flatMap((ds) => [false, true].map((gone) => {
     const at = (i: number, name: string, when: string) => one(name, when, { page: ds[i] ?? "", pageId: "1:1" });
-    const { dir } = setup(at(0, "First", OLD_AT), (d) => { at(1, "Second", NEW_AT)(d); at(2, "Third", LATER)(d); });
+    const { project, dir } = setup(at(0, "First", OLD_AT), (d) => { at(1, "Second", NEW_AT)(d); at(2, "Third", LATER)(d); });
     const old = ds[3] ?? "", file = `pages/${old}/Was__10_1.json`;
     fs.mkdirSync(path.join(dir, "pages", old));
     fs.writeFileSync(path.join(dir, file), JSON.stringify({ name: "Was", id: "10:1", tree: { id: "10:1", type: "FRAME", name: "Was" } }));
     fs.writeFileSync(path.join(dir, "pages", old, "index.json"), JSON.stringify({ page: old, pageId: "1:1", layers: [{ id: "10:1", name: "Was", page: old, pageId: "1:1", file, sourceFile: "Product" }] }));
     fs.utimesSync(path.join(dir, file), new Date("2027-01-01"), new Date("2027-01-01"));
     const name = (): string => readExportIndex(dir).rows.filter((r) => r.id === "10:1").map((r) => r.name).join();
-    const before = name();
+    const before = name(), newest = `pages/${ds[2] ?? ""}/Third__10_1.json`;
+    if (gone) fs.rmSync(path.join(dir, newest));
     pull(dir, { id: "20:1", name: "Other", ...PREFS }, { at: LATER });
-    return before + ">" + name();
-  });
-  check(`…nor does it replace the newest of three pulls, in any order (got ${orders.join(" ")})`, orders.every((o) => o === "Third>Third"));
+    const hit = read1(project, { file: `design/export/pages/${ds[0] ?? ""}/First__10_1.json`, nodeId: "10:1" });
+    return `${before}>${gone && !hit.read && hit.file === newest ? "Third" : gone ? `read ${hit.file ?? ""}` : name()}`;
+  }));
+  check(`…nor does it replace the newest of three pulls, there or gone (then named, #342), in any order (got ${orders.join(" ")})`, orders.every((o) => o === "Third>Third"));
 
   // prototype flow starts are merged the same way
   const flow = (nodeId: string, name: string) => ({ ...HOME, nodeId, name });
