@@ -192,7 +192,8 @@ const uncarried = (v: Variable, ctx: BrandContext): Variable => (brandsOf(v).len
 
 /** `v`, just read, with the brands of the earlier record that this pull did not read. What such a brand overrides is its
  *  own, so it stays when the base value changed. The modes it inherits are read again through its parent; one whose
- *  parent mode is not known keeps its value only while the base is unchanged and neither the parent nor that mode was seen to go. */
+ *  parent mode is not known keeps its value only while the base is unchanged and the parent was not seen to go. (A mode missing from
+ *  a parent that was read may only be renamed, and Figma keeps a brand's mode when the parent's is deleted: it stays.) */
 function withUnreadBrands(v: Variable, before: Variable, ctx: BrandContext): Variable {
   if (v.type !== before.type) return v;
   const now = new Map(brandsOf(v).map((e) => [brandId(e), e])), old = brandsOf(before);
@@ -216,7 +217,7 @@ function withUnreadBrands(v: Variable, before: Variable, ctx: BrandContext): Var
     const values = Object.fromEntries(Object.entries(e.values).flatMap(([mode, value]): Array<[string, VariableValue]> => {
       if (overrides.has(mode)) return [[mode, value]];
       const from = c?.parentModes?.[mode], inherited = from === undefined ? undefined : parent?.[from];
-      return inherited !== undefined ? [[mode, inherited]] : current && !(parent && from !== undefined) ? [[mode, value]] : [];
+      return inherited !== undefined ? [[mode, inherited]] : current ? [[mode, value]] : [];
     }));
     done.set(id, values);
     return values;

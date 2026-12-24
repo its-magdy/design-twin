@@ -252,8 +252,8 @@ console.log("\nvariables.json: brands (extended collections) read by different p
   is("what a brand inherited from a deleted one is not kept as current", show(run([read([local("a"), lib("c", { parent: "a", dark: "#0a0a0a" })]), "A"], [read([]), "B"])), "c:Sun=#cccccc");
   is("…on a variable the pull did not carry too", show(run([read([local("a"), lib("c", { parent: "a", dark: "#0a0a0a" })]), "A"], [read([], { none: true }), "B"])), "c:Sun=#cccccc");
   const parentLess = read([lib("a")]), child = read([lib("a", { dark: "#0a0a0a" }), lib("c", { parent: "a", dark: "#0a0a0a" })]);
-  for (const e of parentLess.variables?.[0]?.extensions ?? []) delete e.values.Night;
-  is("…nor what it inherited from a mode its parent no longer has", show(run([child, "A"], [parentLess, "B"])), "a:Sun=#aaaaaa c:Sun=#cccccc");
+  for (const e of parentLess.variables?.[0]?.extensions ?? []) e.values = { Sun: "#aaaaaa", Dusk: "#0a0a0a" };
+  is("…but a mode its parent has under another name now is", show(run([child, "A"], [parentLess, "B"])), "a:Sun=#aaaaaa,Dusk=#0a0a0a c:Sun=#cccccc,Night=#0a0a0a");
   const cannot = "extended collection 'a': values unreadable for 1 variable(s) — their inherited/override values are missing";
   const unread = run([read([], { bare: [lib("a")], hygiene: [cannot] }), "A"], [read([lib("b")]), "B"]);
   is("the line about a brand that could not be read stays while no pull reads it", String(unread?.doc.hygiene.includes(cannot)), "true");
