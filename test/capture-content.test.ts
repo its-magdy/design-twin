@@ -110,6 +110,13 @@ async function cases(browser: Browser): Promise<void> {
       check(`…but one inside a display: contents wrapper, or a closed <details>'s summary (${JSON.stringify(texts(r))})`, texts(r).includes("No box to fade") && texts(r).includes("Fixed summary") && !texts(r).includes("Closed answer"));
     }
 
+    {
+      const r = await capture(`<div style="height:0;overflow:hidden"><details style="content-visibility:hidden"><summary style="position:fixed;top:90px">Skipped summary</summary></details></div>`);
+      check(`…nor the summary of one whose content is skipped whole (${JSON.stringify(texts(r))})`, texts(r).length === 0);
+      const flat = await capture(`<div style="height:550px">Tall</div>`, "html { overflow: hidden; } body { height: 200px; overflow: visible; }");
+      check(`a body that overflows without scrolling is not taken for a scroller (${JSON.stringify(flat.notes)})`, flat.notes.length === 0);
+    }
+
     console.log("closed <details>:");
     {
       const r = await capture(`<details><summary>Shipping</summary><p>Hidden answer</p>loose text</details><details open><summary>Returns</summary><p>Shown answer</p></details><div style="content-visibility:hidden;height:20px"><p>Skipped block</p>bare</div>`);
@@ -212,6 +219,9 @@ async function cases(browser: Browser): Promise<void> {
         runs.length === 2 && (runs[0]?.x ?? 0) >= 20 && near(runs[1]?.x ?? undefined, 0) && (runs[1]?.y ?? 0) >= (runs[0]?.y ?? 0) + 20 && runs.map((p) => p.n.text).join(" ") === "Text after an inline icon wraps onto the next lines here");
       const short = text(r, "Short");
       check(`…one that does not wrap is one text, after the space beside the icon (${JSON.stringify([runs[0]?.x, short?.x, short?.n.box?.w])})`, near(short?.x ?? undefined, 24.45, 0.5) && near(runs[0]?.x ?? undefined, 24.45, 0.5));
+      const nest = await capture(`<p style="margin:0">${icon}<span> Nested</span></p><p style="margin:0"><span>Before </span>${icon}</p><p style="margin:0;width:220px">${icon}<span> Words in a span that wraps onto the next lines here</span></p>`);
+      const nested = text(nest, "Nested"), before = text(nest, "Before"), wrapped = all(nest).find((p) => p.n.text?.startsWith("Words"));
+      check(`…also when the space is inside an inline element, before or after (${JSON.stringify([nested?.x, before?.n.box?.w, wrapped?.x])})`, near(nested?.x ?? undefined, 24.45, 0.5) && near(before?.n.box?.w, 46.2, 1) && near(wrapped?.x ?? undefined, 24.45, 0.5));
     }
     {
       const png = (red: number): string => "data:image/png;base64," + encodePng({ w: 2, h: 1, data: new Uint8Array([red, 0, 0, 255, red, 9, 9, 255]) }).toString("base64");

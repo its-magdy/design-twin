@@ -165,6 +165,21 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     return Math.max(1, tops.length);
   };
+  // the first (or last) text node that draws a character in the siblings from `a` towards `b`, inside inline elements too
+  const edgeText = (a: PageNode, b: PageNode, back: boolean): PageNode | null => {
+    const into = (n: PageNode, shown: boolean): PageNode | null => {
+      if (n.nodeType === 3) return shown && (n.nodeValue || "").trim() ? n : null;
+      if (n.nodeType !== 1) return null;
+      const s = getComputedStyle(n as PageElement);
+      if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return null;
+      const kids = Array.from(n.childNodes), own = visible(s);
+      if (back) kids.reverse();
+      for (const c of kids) { const t = into(c, own); if (t) return t; }
+      return null;
+    };
+    for (let n: PageNode | null | undefined = a; n; n = n === b ? null : back ? n.previousSibling : n.nextSibling) { const t = into(n, true); if (t) return t; }
+    return null;
+  };
   // a Range over `first` … `last` (nodes of one parent): its box and its lines
   // (`at`: only the part before, or from, that place)
   const rangeBox = (first: PageNode, last: PageNode, at: { node: PageNode; offset: number } | null = null, before = false): { rect: WalkRect; lines: number } | null => {
@@ -172,10 +187,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     range.setStartBefore(first);
     range.setEndAfter(last);
     // the spaces at a run's ends are not in its text: its box starts and ends at its characters
-    const head = first.nodeType === 3 ? (first.nodeValue || "").search(/\S/) : -1;
-    if (head > 0) range.setStart(first, head);
-    const tail = last.nodeType === 3 ? (last.nodeValue || "").trimEnd().length : 0;
-    if (tail > 0) range.setEnd(last, tail);
+    const head = edgeText(first, last, false), tail = edgeText(last, first, true);
+    if (head) range.setStart(head, (head.nodeValue || "").search(/\S/));
+    if (tail) range.setEnd(tail, (tail.nodeValue || "").trimEnd().length);
     if (at && before) range.setEnd(at.node, at.offset);
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
@@ -422,8 +436,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
       out = true;
       for (let p: PageElement | null = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
     }
+    if (!out && skipsContent(c)) return [];
     if (!out && closed(c)) return escaping(box, { children: Array.from(c.children).filter((x) => x.tagName.toLowerCase() === "summary").slice(0, 1) });
-    return out ? [c] : skipsContent(c) ? [] : [...escaping(box, c), ...(c.shadowRoot ? escaping(box, c.shadowRoot) : [])];
+    return out ? [c] : [...escaping(box, c), ...(c.shadowRoot ? escaping(box, c.shadowRoot) : [])];
   });
 
   // ---- text cut off with an ellipsis
@@ -752,7 +767,8 @@ export async function scrollThrough(arg: { capMs: number }): Promise<{ height: n
   const de = document.documentElement;
   const body = document.body;
   // a page whose <body> is the scroller, not the document: its own height is what shows at a time
-  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement;
+  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement
+    && /auto|scroll|hidden/.test(getComputedStyle(body).getPropertyValue("overflow-y"));
   const box = inBody && body ? body : document.scrollingElement || de;
   const heightNow = (): number => (inBody ? box.scrollHeight : Math.max(de.scrollHeight, body ? body.scrollHeight : 0));
   const height = heightNow(), view = Math.max(1, inBody ? box.clientHeight : innerHeight);

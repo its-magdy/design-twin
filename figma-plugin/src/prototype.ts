@@ -36,7 +36,14 @@ async function simplifyVariableData(vd: VariableData | undefined): Promise<unkno
   if (isVariableAlias(v)) {
     return { token: (await run().varName(v.id)) || v.id };
   }
+  // An expression ("cart/count" > 0): the same, for each argument, to any depth.
+  if (isExpression(v)) {
+    return { expressionFunction: v.expressionFunction, expressionArguments: await Promise.all(v.expressionArguments.map(simplifyVariableData)) };
+  }
   return v;
+}
+function isExpression(v: unknown): v is Expression {
+  return !!v && typeof v === "object" && "expressionFunction" in v && "expressionArguments" in v && Array.isArray(v.expressionArguments);
 }
 
 const isAction = (a: IrAction | null): a is IrAction => !!a;

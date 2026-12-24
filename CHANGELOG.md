@@ -36,6 +36,21 @@ list of merged PRs.
   - List markers, a textarea's line breaks, every background image of an element and text cut off with an ellipsis are
     kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
   - The summary line says how much was skipped, dropped and approximated at each width.
+- The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
+  - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
+    one at the bottom.
+  - A rotated or skewed layer has its own width and height in `ownSize`.
+  - Two variable collections, or two component properties, with one name no longer overwrite each other. The mode is
+    written as `Name (key)`, the second property under its whole Figma key.
+  - Prototype conditions name their variables, and `tokens.fills` leaves out hidden paints.
+  - Library slot properties keep `preferredValues` and `slotSettings`, and inlined paths keep their fill rule.
+  - A stroke lists each solid once, and a stroke of width 0 is left out. Gaps, padding, stroke widths and dashes are
+    rounded.
+  - An icon at 0% opacity (one that fades in, say) keeps its paths and no longer counts as a failed asset that blocks the
+    audit.
+  - `--motion` writes the frame's timeline once, not on every layer.
+- `--node` with a page's id says it is a page and what to run instead. `dtwin list` includes text on a path and repeat
+  groups, and says which other top-level layers it leaves out. A cancel during a screenshot no longer returns the picture.
 - What you change by hand while Claude Code edits the file is kept:
   - **Put back** restores only what still is as the preview left it. Words you fixed, a colour, a child's width, a
     variable's value or anything else you changed meanwhile stays as you made it, and the window and Claude Code are told

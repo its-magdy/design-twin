@@ -110,6 +110,7 @@ Read these before writing ANY script against an export JSON (field names guessed
 - **`variableModes`** — this subtree is pinned to a theme mode (e.g. Dark) → emit under that theme.
 - **`resolvedModes`** (root only) — the **effective** theme inherited from page/ancestors. Use it when
   a single-node export has no `variableModes` of its own, or you'll build Light for a Dark design.
+  In both, two collections with one name are each written `Name (key)`, the key being the collection's own `key`.
 - **Color profile**: `design-system.json` `colorProfile`. Hex values are always 8-bit sRGB-clamped; if
   the file is `display-p3`, use the stack's P3 color API where exactness matters.
 
@@ -128,7 +129,7 @@ Read these before writing ANY script against an export JSON (field names guessed
   half above, half below each line.
 - **`font.letterSpacing`** — `{value, unit:"px"|"percent"}`; percent is of font size (−2 → −0.02em).
   Absent = 0.
-- **`font.color`** — first solid fill, hex (8-digit when alpha < 1).
+- **`font.color`** — the solid fill on top that shows, hex (8-digit when alpha < 1).
 - **`font.case`** (`upper`/`lower`/`title`/`small_caps`…) → a text transform, not rewritten characters.
   **`font.decoration`** (`underline`/`strikethrough`) + `decorationStyle`, `decorationColor`, `decorationThickness` /
   `decorationOffset` (`{value, unit}`, like `letterSpacing`) and `decorationSkipInk:false` (the line crosses
@@ -141,6 +142,8 @@ Read these before writing ANY script against an export JSON (field names guessed
   `hangingList`/`hangingPunctuation`.
 - **`runs[]`** — mixed-format text: render each run (`text`, `font`, `textStyle`, `fillStyle`, `tokens`,
   `href` external link / `linkNode` internal link, `list` ordered/unordered, `indent`).
+  **`runs[].fills`** appears when the run is painted with more than one solid (a gradient, an image, a stack; same shape
+  as a node's `fills`, bottom first): paint the run with it, not with `font.color` alone.
   **`runs[].textWrap`** (`balance`/`pretty`) appears only when paragraphs use different wrap styles
   (the node then has no `font.textWrap`); apply it to that run's paragraph. Likewise
   **`runs[].paragraphSpacing`** / **`runs[].paragraphIndent`** (px) appear only when paragraphs differ
@@ -250,7 +253,7 @@ Read these before writing ANY script against an export JSON (field names guessed
     `default`, `default.color`, `default.stops.N.color`). Context for the asset, not something to
     re-implement.
 - **Node `opacity`** (whole subtree, < 1 only) is different from paint alpha/`opacity` — don't merge them.
-- **`strokes`** — `colors[]` (solid hex), `paints[]` (non-solid stroke paints, same shape as fills),
+- **`strokes`** — `colors[]` (solid hex), `paints[]` (non-solid stroke paints, same shape as fills), `order[]` (with both: the stack bottom first, `color`/`paint`),
   `weight` or per-side `weights{top,right,bottom,left}` (a one-sided stroke = divider/underline),
   **`align`** `inside` | `outside` | `center` (inside ≈ a border within the box; outside/center extend
   past it and don't take layout space unless the stack draws them that way), `dash[]`, `cap`, `join`,
@@ -275,6 +278,9 @@ Read these before writing ANY script against an export JSON (field names guessed
     `radius`, `clipToShape`.
 - **`blendMode`** (node) / paint `blend` → the stack's blend mode (lowercased CSS names).
 - **`mask:true`** + **`maskType`** (`vector` clip | `luminance`; alpha default).
+- **`ownSize`** `{w, h}` — the own size of a layer that is turned or skewed, itself or by a layer above it: build it at this size,
+  then turn it (or let the turned parent do so).
+  `box` is the upright box around the result. Absent on an upright layer and on an `asset` leaf (the file is drawn turned).
 - **`rotation`** — **DEGREES**, −180..180, Figma positive = **counter-clockwise** (clockwise-positive
   stacks negate it).
 - **`flipped`** — mirrored (check the axis against the `.png`). **`skew`** — degrees.
@@ -325,6 +331,8 @@ Read these before writing ANY script against an export JSON (field names guessed
 
 - **`component`** (name) + **`mainComponent`** `{id, key, remote, setId, setKey, setName, variant}` —
   join to `design/codeconnect.local.json` and the catalogs by `key`/`setKey`, never by name.
+- Two properties with one display name: the second is written under its whole Figma key (`Label#12:3`), in `props`, in
+  `propRefs` and in the catalog's `props` alike.
 - **`props`** `{name: value}` — the instance's variant values, booleans, text and swaps → the code
   component's props. **`propTokens`** — a prop value driven by a variable.
 - **`propRefs`** (which prop drives this sublayer's `visible`/`characters`/`mainComponent`),
@@ -400,7 +408,8 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   3D-posed SVG on a renderer without `foreignObject` support: see `sourceTransform` below).
 - **`intrinsicSize`** `{w,h}` on image fills → natural aspect ratio for placeholders so layout doesn't
   jump.
-- **`geometry`** `{fills[], strokes[], w, h}` (SVG path `d` strings) — the SVG export **failed and there
+- **`geometry`** `{fills[], fillRules[], strokes[], w, h}` (SVG path `d` strings; `fillRules[i]` is the `fill-rule` of
+  `fills[i]`: `evenodd` keeps a hole open, `none` is not filled; absent = all `nonzero`) — the SVG export **failed and there
   is NO asset file**. Render the paths in a `0 0 w h` space. This is the one case where you write paths.
 - **`assetSkipped`** — the graphic exists in Figma but wasn't exported. `true`: a `--no-assets` run.
   `"hidden"`: the graphic is hidden itself or under a hidden ancestor (check the ancestors' `hidden` —

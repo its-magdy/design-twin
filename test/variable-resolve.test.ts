@@ -291,4 +291,14 @@ console.log("callers — an alias into a collection whose modes differ by case:"
   check("[callers/mode] tokens --lookup #ffffff finds Text in Dark", /Text .*Dark/.test(lookup(ds, "#ffffff")));
 }
 
+// ---------------------------------------------------------------- two collections with one name (bridge/src/mode-names.ts)
+{
+  const v = (key: string, dark: string): VariableInput => ({ name: "Ink " + key, type: "COLOR", collection: "Theme", collectionKey: key, values: { Light: "#ffffff", Dark: dark } });
+  const vars = variableResolver([doc([v("a", "#111111"), v("b", "#222222")])]);
+  const at = (name: string, byCollection: Record<string, string>) => vars.resolve(vars.candidates(name)[0], { byCollection }).value;
+  const both = { "Theme (a)": "Light", "Theme (b)": "Dark" };
+  check("[modes] each reads its own mode, by its key", at("Ink a", both) === "#ffffff" && at("Ink b", both) === "#222222");
+  check("[modes] a plain name still serves a collection that has it alone", at("Ink b", { Theme: "Dark" }) === "#222222");
+}
+
 report();

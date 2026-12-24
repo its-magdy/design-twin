@@ -717,14 +717,33 @@ function walkCapture(input) {
     }
     return Math.max(1, tops.length);
   };
+  const edgeText = (a, b, back) => {
+    const into = (n, shown) => {
+      if (n.nodeType === 3) return shown && (n.nodeValue || "").trim() ? n : null;
+      if (n.nodeType !== 1) return null;
+      const s = getComputedStyle(n);
+      if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return null;
+      const kids2 = Array.from(n.childNodes), own2 = visible(s);
+      if (back) kids2.reverse();
+      for (const c of kids2) {
+        const t = into(c, own2);
+        if (t) return t;
+      }
+      return null;
+    };
+    for (let n = a; n; n = n === b ? null : back ? n.previousSibling : n.nextSibling) {
+      const t = into(n, true);
+      if (t) return t;
+    }
+    return null;
+  };
   const rangeBox = (first, last, at2 = null, before = false) => {
     const range = document.createRange();
     range.setStartBefore(first);
     range.setEndAfter(last);
-    const head = first.nodeType === 3 ? (first.nodeValue || "").search(/\S/) : -1;
-    if (head > 0) range.setStart(first, head);
-    const tail = last.nodeType === 3 ? (last.nodeValue || "").trimEnd().length : 0;
-    if (tail > 0) range.setEnd(last, tail);
+    const head = edgeText(first, last, false), tail = edgeText(last, first, true);
+    if (head) range.setStart(head, (head.nodeValue || "").search(/\S/));
+    if (tail) range.setEnd(tail, (tail.nodeValue || "").trimEnd().length);
     if (at2 && before) range.setEnd(at2.node, at2.offset);
     else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
@@ -978,8 +997,9 @@ function walkCapture(input) {
       out = true;
       for (let p = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
     }
+    if (!out && skipsContent(c)) return [];
     if (!out && closed(c)) return escaping(box, { children: Array.from(c.children).filter((x) => x.tagName.toLowerCase() === "summary").slice(0, 1) });
-    return out ? [c] : skipsContent(c) ? [] : [...escaping(box, c), ...c.shadowRoot ? escaping(box, c.shadowRoot) : []];
+    return out ? [c] : [...escaping(box, c), ...c.shadowRoot ? escaping(box, c.shadowRoot) : []];
   });
   const cutAfter = (e) => {
     const s = getComputedStyle(e);
@@ -1320,7 +1340,7 @@ function hideChildren(arg) {
 async function scrollThrough(arg) {
   const de = document.documentElement;
   const body = document.body;
-  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement;
+  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement && /auto|scroll|hidden/.test(getComputedStyle(body).getPropertyValue("overflow-y"));
   const box = inBody && body ? body : document.scrollingElement || de;
   const heightNow = () => inBody ? box.scrollHeight : Math.max(de.scrollHeight, body ? body.scrollHeight : 0);
   const height = heightNow(), view = Math.max(1, inBody ? box.clientHeight : innerHeight);
@@ -4004,6 +4024,7 @@ var RUN_RULES = {
   indent,
   textStyle: nonEmpty,
   // a reference (`ref`, defined below)
+  fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
   fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
   tokens: (v) => {
     if (!isObj4(v)) return "must be an object {fills: colour variable}";
@@ -4074,6 +4095,7 @@ var STROKE_RULES = {
   align: oneOf("inside", "outside", "center"),
   paints: refuse("only solid stroke `colors` can be written yet"),
   // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
+  order: refuse("it is read-only (how a mixed stroke stacks)"),
   variableWidth: (v) => isObj4(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
   dash: NOT_YET,
   cap: NOT_YET,
@@ -4304,6 +4326,7 @@ var NODE_RULES = {
   fixedChildren: NOT_YET,
   strokesInLayout: trueOnly,
   radiusFull: refuse("set `radius` to the size it should render at"),
+  ownSize: refuse("it is a turned layer's own size, and `rotation` cannot be written yet; give `box` for an upright one"),
   rotation: NOT_YET,
   flipped: NOT_YET,
   skew: NOT_YET,
