@@ -313,6 +313,27 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  name: "a layer the batch made, moved into a frame it deletes while it ran: refused, never lost and reported as made (#306)",
+  async run() {
+    const child = { name: "New", handle: "n", box: { w: 10, h: 10 } };
+    for (const [what, op] of [
+      ["a child a re-send adds", { op: "createTree", tree: { key: "k", name: "K", children: [{ text: "Old", name: "T" }, child] } }],
+      ["a child of a new tree", { op: "createTree", tree: { name: "Fresh", children: [child] } }],
+      ["a new frame", { op: "createFrame", name: "New" }],
+    ] as Array<[string, WriteOp]>) for (const into of ["Bin", "Stays"]) {
+      const w = await designerWorld();
+      const seed = await write(w, [{ op: "createTree", tree: { key: "k", name: "K", children: [{ text: "Old", name: "T" }] } }, { op: "createTree", tree: { name: "Else", children: [{ text: "x", handle: "t" }] } }, { op: "createTree", tree: { name: "Bin" } }, { op: "createTree", tree: { name: "Stays" } }]);
+      const of = (name: string): FakeNode | undefined => w.alive().find((x) => x.name === name);
+      const bin = String(of("Bin")?.id);
+      let on = false;
+      w.hooks.onStyle = async () => { const f = of(into), n = of("New"); if (!on && f && n) { on = true; (f.appendChild as (c: FakeNode) => void)(n); } };
+      const r = await write(w, [op, { op: "patch", nodeId: seed.applied[1]?.handles?.t ?? "?", set: { styles: { text: "Body" } } }, { op: "delete", nodeId: bin }]);
+      w.hooks.onStyle = undefined;
+      if (into === "Bin") ok(`[MADE-RACE] ${what}, into the frame to delete: refused, the frame stays and the new layer is taken back (${r.error ?? "ok"})`, on && r.ok === false && !!of("Bin") && !of("New") && r.applied.length === 0 && /the new layer 'New' .* is now inside 'Bin' .*, which ops\[2\] deletes .*no delete ran/.test(r.error ?? ""));
+      else ok(`[MADE-RACE] ${what}, into a frame that stays: the batch lands (${r.error ?? "ok"})`, on && r.ok === true && !of("Bin") && !!of("New"));
+    }
+  },
+}, {
   name: "a batch's deletes take at most 500 existing layers",
   async run() {
     const w = await designerWorld();

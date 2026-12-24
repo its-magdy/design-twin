@@ -968,7 +968,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // refused rather than shown again on a card that cannot apply.
   const instances = new Map<number, SceneNode>();
   for (const [i, t] of swaps.targets) if (t.instance) instances.set(i, t.instance);
-  const nested = nestedNow(structure.deletes, instances);
+  const nested = nestedNow(structure.deletes, instances, changes.flatMap((c) => c.owns || []));
   const nestedOp = nested ? list[nested.index] : undefined;
   if (nested && nestedOp) return fail(nested.index, nestedOp, new Error(nested.message));
   // …and so does a keyed result moved into a layer about to go: its re-send would be reported as applied.

@@ -229,8 +229,8 @@ export const cases: Case[] = [{
     for (const [what, edit, says] of [
       ["B moved into A", (_w, a, b) => into(a, b), /'B' .* is now inside 'A' .*, which ops\[0\] replaces too/],
       ["A moved into B", (_w, a, b) => into(b, a), /'A' .* is now inside 'B' .*, which ops\[1\] replaces too/],
-      ["A's new instance moved into B", (w, _a, b, card) => { const i = instances(w, card)[0]; if (i) into(b, i); }, /the instance made for 'A' .* is now inside 'B' .*, which ops\[1\] replaces/],
-      ["A's new instance moved into A itself", (w, a, _b, card) => { const i = instances(w, card)[0]; if (i) into(a, i); }, /the instance made for 'A' .* is now inside 'A' .*, which ops\[0\] replaces/],
+      ["A's new instance moved into B", (w, _a, b, card) => { const i = instances(w, card)[0]; if (i) into(b, i); }, /the new layer 'Card' .* is now inside 'B' .*, which ops\[1\] replaces/],
+      ["A's new instance moved into A itself", (w, a, _b, card) => { const i = instances(w, card)[0]; if (i) into(a, i); }, /the new layer 'Card' .* is now inside 'A' .*, which ops\[0\] replaces/],
       ["A's new instance moved into another frame, deleted then", (w, _a, _b, card) => { const i = instances(w, card)[0], f = make(w, "createFrame", "Bin"); if (i) into(f, i); (f.remove as () => void)(); }, /the instance made for 'A' .* was deleted while the batch ran; no delete ran/],
     ] as Array<[string, (w: World, a: FakeNode, b: FakeNode, card: FakeNode) => void, RegExp]>) {
       const x = await run(edit);

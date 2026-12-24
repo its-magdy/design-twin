@@ -15147,13 +15147,13 @@
     const wrong = nodeProblem(t.node, "deleted") || deleteProblem(t.node);
     if (wrong) throw new Error(wrong);
   }
-  function nestedNow(deletes, made2) {
+  function nestedNow(deletes, swapped2, owns) {
     const byId = /* @__PURE__ */ new Map();
     for (const [i, t] of deletes) byId.set(t.node.id, i);
     const around2 = (from) => {
       for (let p = from; p; p = p.parent) {
-        const index = byId.get(p.id);
-        if (index !== void 0) return { index, node: p };
+        const i = byId.get(p.id);
+        if (i !== void 0) return { index: i, what: label5(p) + ", which ops[" + i + "] " + (swapped2.has(i) ? "replaces" : "deletes") };
       }
       return null;
     };
@@ -15161,12 +15161,14 @@
     for (const [index, t] of deletes) {
       if (!inDocument(t.node)) continue;
       const outer = around2(t.node.parent);
-      if (outer) return { index, message: "node " + label5(t.node) + " is now inside " + label5(outer.node) + ", which ops[" + outer.index + "] " + (made2.has(index) ? "replaces" : "deletes") + " too" + why + "move it out, or drop one of the two, and send the batch again" };
-      const inst = made2.get(index);
-      if (!inst) continue;
-      if (!inDocument(inst)) return { index, message: "the instance made for " + label5(t.node) + " was deleted while the batch ran; no delete ran \u2014 send the batch again" };
-      const holds2 = around2(inst.parent);
-      if (holds2) return { index, message: "the instance made for " + label5(t.node) + " is now inside " + label5(holds2.node) + ", which ops[" + holds2.index + "] replaces" + why + "send the batch again" };
+      if (outer) return { index, message: "node " + label5(t.node) + " is now inside " + outer.what + " too" + why + "move it out, or drop one of the two, and send the batch again" };
+      const inst = swapped2.get(index);
+      if (inst && !inDocument(inst)) return { index, message: "the instance made for " + label5(t.node) + " was deleted while the batch ran; no delete ran \u2014 send the batch again" };
+    }
+    if (deletes.size) for (const n of owns) {
+      if (!inDocument(n)) continue;
+      const holds2 = around2(n.parent);
+      if (holds2) return { index: holds2.index, message: "the new layer " + label5(n) + " is now inside " + holds2.what + why + "send the batch again" };
     }
     return null;
   }
@@ -21509,7 +21511,7 @@
     }
     const instances = /* @__PURE__ */ new Map();
     for (const [i, t] of swaps.targets) if (t.instance) instances.set(i, t.instance);
-    const nested = nestedNow(structure.deletes, instances);
+    const nested = nestedNow(structure.deletes, instances, changes.flatMap((c) => c.owns || []));
     const nestedOp = nested ? list[nested.index] : void 0;
     if (nested && nestedOp) return fail(nested.index, nestedOp, new Error(nested.message));
     const still = new Map([...structure.deletes].filter(([, t]) => inDocument(t.node)));
