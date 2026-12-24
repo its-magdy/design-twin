@@ -187,6 +187,11 @@ layer list).
   expect is missing from the root, look for its page's own index before re-pulling. The root's
   `flows` (prototype flow starts) are that walk's pages' only; each page index keeps its own page's in `flows`, which
   flow-map merges — it names a page whose flows an older export lost and leaves its screens out of `unreached`.
+- **Canvas backgrounds and redlines beside the rows.** The root's `pageSettings` (a page's canvas background; a page
+  without an entry has Figma's default) and `measurements` (with `--measurements`) hold every pulled page's entries, each
+  with its `pageId` and its own `exportedAt`. Pulling a page again replaces its entries: a pull without `--measurements`
+  leaves it none. Each page index has its own page's; there, no `measurements` list means they were not read, an empty one
+  that there are none.
 - **Both `index` and `file` are already relative to the export dir.** The path to open is
   `design/export/<pointer>` — do NOT prepend `pages/<dir>/` a second time, and do not reassemble
   either path from `dir` (that only works on the CLI layout, not the browser-download one).

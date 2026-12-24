@@ -159,6 +159,10 @@
   function buildPageLayout(layersDoc, sep, onDisk = []) {
     const doc = layersDoc || {};
     const { layers, index, ...rest } = doc;
+    const rowSrc = doc.sourceFile ? { sourceFile: doc.sourceFile, ...doc.sourceFileKey ? { sourceFileKey: doc.sourceFileKey } : {} } : {};
+    const stamped = (list) => list.map((e) => ({ ...e, ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc }));
+    if (Array.isArray(rest.pageSettings)) rest.pageSettings = stamped(rest.pageSettings);
+    if (Array.isArray(rest.measurements)) rest.measurements = stamped(rest.measurements);
     const join = (...parts) => ["pages"].concat(parts).join(sep);
     const byPage = /* @__PURE__ */ new Map();
     const pages = [];
@@ -179,7 +183,6 @@
       }
       const base2 = screenStem(l.name, l.id) + ".json";
       const src = layersDoc && layersDoc.sourceFile ? { sourceFile: layersDoc.sourceFile } : {};
-      const rowSrc = layersDoc && layersDoc.sourceFile && layersDoc.sourceFileKey ? { ...src, sourceFileKey: layersDoc.sourceFileKey } : src;
       layerFiles.push({
         path: join(bucket.dir, base2),
         data: { name: l.name, id: l.id, ...ifDefined("page", l.page), ...ifDefined("pageId", l.pageId), ...src, tree: l.tree, ...ifDefined("reference", l.reference), ...ifDefined("devResources", l.devResources) }
@@ -191,9 +194,11 @@
     });
     const pageDirs = pages.map((b) => ({ page: b.page, ...ifDefined("pageId", b.pageId), dir: b.dir, index: b.index, layers: b.entries.length }));
     const meta = Object.assign(rest, { pageDirs, layers: pages.flatMap((b) => b.entries) });
-    const flows = Array.isArray(rest.flows) ? rest.flows : [];
-    const flowsOf = (b) => flows.filter((f) => b.pageId ? f.pageId === b.pageId : !f.pageId && f.page === b.page);
-    const indexFiles = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), flows: flowsOf(b), layers: b.entries } }));
+    const ofPage = (list, b) => (Array.isArray(list) ? list : []).filter((e) => b.pageId ? e.pageId === b.pageId : !e.pageId && e.page === b.page);
+    const manifest = doc.manifest || { reads: [], warnings: [] };
+    const asked = Array.isArray(rest.measurements) || (manifest.reads || []).indexOf("measurements") >= 0;
+    const measurementsOf = (b) => asked && !(manifest.warnings || []).some((w) => w.indexOf("measurements unavailable for page '" + b.page + "': ") === 0) ? ofPage(rest.measurements, b) : void 0;
+    const indexFiles = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), flows: ofPage(rest.flows, b), pageSettings: ofPage(rest.pageSettings, b), ...ifDefined("measurements", measurementsOf(b)), layers: b.entries } }));
     return { meta, layerFiles, indexFiles, rootIndex: join("index.json") };
   }
 

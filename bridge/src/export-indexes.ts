@@ -37,6 +37,14 @@ export function setAside(file: string): string {
 const rowsOf = (doc: unknown): unknown[] => (isRecord(doc) && Array.isArray(doc.layers) ? doc.layers.filter(Boolean) : []);
 const str = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
 
+// The lists beside the rows that hold entries of many pages: each page's canvas background, and its redlines. A page index
+// holds its own page's, the root every page's — also those of a page with no layers, which has no page index.
+const PAGE_LISTS = ["pageSettings", "measurements"] as const;
+type PageList = (typeof PAGE_LISTS)[number];
+const entriesOf = (doc: unknown, list: PageList): Array<Record<string, unknown>> => (isRecord(doc) && Array.isArray(doc[list]) ? doc[list].filter(isRecord) : []);
+/** Whether two things filed under a page (a row, a list's entry, a page) are of one page: its id, else its name. */
+const onePage = (a: { page?: unknown; pageId?: unknown }, b: { page?: unknown; pageId?: unknown }): boolean => (a.pageId && b.pageId ? a.pageId === b.pageId : a.page === b.page);
+
 /** The page indexes of an export before a pull writes to it. */
 export interface PriorIndexes {
   /** pages/index.json with its `pageDirs` and `layers` put together again from the page indexes (readPriorIndexes);
@@ -59,6 +67,10 @@ export interface PriorIndexes {
  *
  * Every row comes with a date, because a walk's row had none before it carried `exportedAt`: the root's stamp when the
  * root listed it, else the time its file was written.
+ *
+ * `pageSettings` and `measurements` are put together the same way: a page's from its page index, when that carries the
+ * list, else from the root (an export from before page indexes did, a page with no layers). An entry of such an export has
+ * the root's date and file, since that root held one walk's entries only.
  */
 export function readPriorIndexes(exportDir: string): PriorIndexes {
   const broken = new Map<string, string>();
@@ -110,7 +122,19 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     const n = rowsOf(doc).length;
     return doc && n ? [{ page: doc.page, pageId: doc.pageId, dir, index: `pages/${dir}/index.json`, layers: n }] : [];
   });
-  const root = onDisk || rows.length ? { ...onDisk, pageDirs, layers: rows } : null;
+  const lists: Partial<Record<PageList, unknown[]>> = {};
+  for (const list of PAGE_LISTS) {
+    const holders = [...pages.values()].filter((doc) => doc && Array.isArray(doc[list]));
+    const heldBy = (e: Record<string, unknown>) => (x: unknown): boolean =>
+      isRecord(x) && onePage(x, e) && sameFigmaFile(x, { ...asRow(e), page: str(x.page) });
+    const own = holders.flatMap((doc) => entriesOf(doc, list));
+    const rest = entriesOf(onDisk, list)
+      .map((e) => (str(e.exportedAt) ? e : { ...e, ...ifDefined("exportedAt", rootStamp ?? undefined), ...ifDefined("sourceFile", str(onDisk?.sourceFile) ?? undefined), ...ifDefined("sourceFileKey", str(onDisk?.sourceFileKey) ?? undefined) }))
+      .filter((e) => !holders.some((doc) => rowsOf(doc).some(heldBy(e)) || entriesOf(doc, list).some(heldBy(e))));
+    if (own.length || rest.length) lists[list] = [...own, ...rest];
+  }
+  const { pageSettings: _s, measurements: _m, ...rootFields } = onDisk ?? {};
+  const root = onDisk || rows.length ? { ...rootFields, ...lists, pageDirs, layers: rows } : null;
 
   // A directory nothing describes (no index, or an unusable one the root does not list) is left out: the next page of
   // that name takes it, as it would an empty one. Its unusable index is still set aside, never lost.
@@ -192,8 +216,10 @@ function idsIn(roots: ReadonlyArray<IrNode | undefined>): Set<string> {
  *   - an earlier WALK's row (it has `bytes`) of a layer that is nowhere on its page any more is dropped, its file kept;
  *   - a row a single-screen pull wrote is kept, whether or not the walk reached that layer.
  * The same goes for the page indexes the walk does not write itself: one that loses a row (its page was renamed, so the
- * walk's directory is another) is written again without it. The walk's own fields (`exportedAt`, `scope`, `flows`,
- * `manifest`, …) are the root's. `oneFile`: whether two paths that differ only by case are one file on this disk.
+ * walk's directory is another) is written again without it. `pageSettings` and `measurements` keep the entries of every page
+ * the walk did not read, each under its own date; a page it did read has what it read, so a background put back to the
+ * default, or redlines that were removed or not asked for this time, are gone. The walk's other fields (`exportedAt`, `scope`,
+ * `flows`, `manifest`, …) are the root's. `oneFile`: whether two paths that differ only by case are one file on this disk.
  */
 export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes, exists: (rel: string) => boolean, oneFile: (a: string, b: string) => boolean): MergedWalk {
   const stale = new Map<string, StaleScreen>();
@@ -205,7 +231,7 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
   const ids = idsIn((doc.layers ?? []).map((l) => l.tree));
   const source = { ...ifDefined("sourceFile", doc.sourceFile), ...ifDefined("sourceFileKey", doc.sourceFile ? doc.sourceFileKey : undefined) };
   const walkedPages = built.meta.pageDirs;
-  const pageOf = (row: Record<string, unknown>) => walkedPages.find((p) => (p.pageId && row.pageId ? p.pageId === row.pageId : p.page === row.page));
+  const pageOf = (row: Record<string, unknown>) => walkedPages.find((p) => onePage(p, row));
   // A page the walk covered and found no layers on has no directory of its own to merge: it is known by name only.
   const named = new Set([...(doc.pages ?? []), ...(doc.page ? [doc.page] : [])]);
   const cut = !walkIsComplete(doc); // absence says nothing
@@ -238,6 +264,27 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
     return true;
   };
 
+  // The pages the walk read, by identity; `unidentified`: the names it gives beyond those, each a page with no layers and
+  // nothing else to say which one it is.
+  const readPages: Array<{ page?: unknown; pageId?: unknown }> = [...walkedPages];
+  for (const e of [...(built.meta.pageSettings ?? []), ...(built.meta.measurements ?? []), ...(built.meta.flows ?? [])]) if (!readPages.some((p) => onePage(p, e))) readPages.push(e);
+  const unidentified = [...(doc.pages ?? (doc.page ? [doc.page] : []))];
+  for (const p of readPages) { const i = unidentified.findIndex((n) => n === p.page); if (i >= 0) unidentified.splice(i, 1); }
+  // An entry of pageSettings / measurements stays unless the walk read its page, or its page is not in the file any more.
+  const keepsEntry = (e: Record<string, unknown>): boolean => {
+    if (!sameFigmaFile(e, { ...source, page: str(e.page), pageId: str(e.pageId) })) return true;
+    if (readPages.some((p) => onePage(p, e))) return false;
+    return cut || !(doc.scope === "all-pages" || unidentified.some((n) => n === e.page));
+  };
+  const keptEntries = (from: unknown, own?: unknown): Partial<Record<PageList, unknown[]>> => {
+    const out: Partial<Record<PageList, unknown[]>> = {};
+    for (const list of PAGE_LISTS) {
+      const mine = entriesOf(own, list), kept = entriesOf(from, list).filter(keepsEntry);
+      if (mine.length || kept.length) out[list] = [...mine, ...kept];
+    }
+    return out;
+  };
+
   const priorRows = rowsOf(prior.root);
   const earlier = new Map(priorRows.map((r) => [fileOf(r), r]));
   // The walk's row, with the pointers to the siblings an earlier single-screen pull of the same file left.
@@ -250,19 +297,24 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
 
   const own = new Set(walkedPages.map((p) => p.dir));
   const indexFiles: MergedWalk["indexFiles"] = built.indexFiles.map((f, i) => {
-    const before = rowsOf(prior.pageIndex(walkedPages[i]?.dir ?? ""));
-    return { path: f.path, data: { ...f.data, layers: [...f.data.layers.map(withSiblings), ...before.filter(keeps)] } };
+    const was = prior.pageIndex(walkedPages[i]?.dir ?? ""), before = rowsOf(was);
+    return { path: f.path, data: { ...f.data, ...keptEntries(was, f.data), layers: [...f.data.layers.map(withSiblings), ...before.filter(keeps)] } };
   });
   const counts = new Map(indexFiles.map((f) => [f.path, rowsOf(f.data).length]));
   const otherDirs: unknown[] = [];
   for (const { dir } of prior.dirs) {
     if (own.has(dir)) continue;
     const doc = prior.pageIndex(dir), before = rowsOf(doc), layers = before.filter(keeps);
-    if (doc && layers.length !== before.length) indexFiles.push({ path: `pages/${dir}/index.json`, data: { ...doc, layers } });
+    const lost = PAGE_LISTS.some((list) => !entriesOf(doc, list).every(keepsEntry));
+    if (doc && (lost || layers.length !== before.length)) {
+      const { pageSettings, measurements, ...fields } = doc;
+      indexFiles.push({ path: `pages/${dir}/index.json`, data: { ...fields, ...(lost ? keptEntries(doc) : { ...ifDefined("pageSettings", pageSettings), ...ifDefined("measurements", measurements) }), layers } });
+    }
     if (doc && layers.length) otherDirs.push({ page: doc.page, pageId: doc.pageId, dir, index: `pages/${dir}/index.json`, layers: layers.length });
   }
   const root = {
     ...built.meta,
+    ...keptEntries(prior.root, built.meta),
     pageDirs: [...walkedPages.map((p) => ({ ...p, layers: counts.get(p.index) ?? p.layers })), ...otherDirs],
     layers: [...walked.map(withSiblings), ...priorRows.filter(keeps)],
   };
