@@ -1192,4 +1192,54 @@ console.log("input fields: border on an inner frame:");
   check("[docs] extract says an audit names the overlays to pull too", /`prototype-target-not-exported`/.test(readRepo("claude-plugin/skills/extract/SKILL.md")));
 }
 
+
+// ---- layer opacity is part of a contrast (#279)
+{
+  const solid = (color: string) => [{ type: "solid" as const, color }];
+  const label = (id: string, extra: Partial<NodeInput> = {}): NodeInput => ({ id, type: "TEXT", name: "Label", text: "Amount due", autoResize: "width_and_height", font: { size: 14, color: "#000000" }, ...extra });
+  const page = (kids: NodeInput[], extra: Partial<NodeInput> = {}) => audit(g4([{ id: "60:1", type: "FRAME", name: "Checkout", fills: solid("#ffffff"), children: kids, ...extra }], "Checkout"), { platform: "web" });
+  const low = (kids: NodeInput[], extra?: Partial<NodeInput>) => codes(page(kids, extra), "low-contrast");
+  check("[opacity] black on white passes", low([label("60:2")]).length === 0);
+  const own = low([label("60:2", { opacity: 0.4 })]);
+  check("[opacity] …at 40% it fails, measured as #999999 (2.85:1), and the message says why",
+    own.length === 1 && own[0]?.severity === "warning" && own[0].ratio === 2.85 && /at 40% layer opacity/.test(own[0].message));
+  const group = low([{ id: "60:3", type: "FRAME", name: "Row", opacity: 0.4, children: [label("60:4")] }]);
+  check("[opacity] an ancestor's opacity counts the same", group.length === 1 && group[0]?.nodeId === "60:4" && group[0].ratio === 2.85);
+  check("[opacity] nested opacities multiply", low([{ id: "60:3", type: "FRAME", name: "Row", opacity: 0.7, children: [label("60:4", { opacity: 0.55 })] }]).length === 1
+    && low([{ id: "60:3", type: "FRAME", name: "Row", opacity: 0.7, children: [label("60:4")] }]).length === 0);
+  const card = low([{ id: "60:3", type: "FRAME", name: "Card", opacity: 0.3, fills: solid("#000000"), children: [label("60:4", { font: { size: 14, color: "#ffffff" } })] }]);
+  check("[opacity] a faded card fades with its text: white on black at 30% renders white on #b3b3b3 (2.1:1), not 21:1", card.length === 1 && Math.abs((card[0]?.ratio ?? 0) - 2.1) < 0.02);
+  const veil = (opacity?: number): NodeInput[] => [{ id: "60:5", type: "RECTANGLE", name: "Veil", fills: solid("#000000"), ...(opacity === undefined ? {} : { opacity }) }, label("60:6")];
+  const stacked = { layout: { mode: "absolute" as const } };
+  check("[opacity] a 10% black veil under black text is no 1:1 failure", low(veil(0.1), stacked).length === 0 && low(veil(0), stacked).length === 0);
+  check("[opacity] …an opaque one still is", low(veil(), stacked).length === 1);
+  const photo = page([{ id: "60:7", type: "FRAME", name: "Card", opacity: 0.5, fills: solid("#ffffff"), children: [label("60:8")] }], { fills: [{ type: "image" as const }] });
+  check("[opacity] a photo showing through a faded card → check by eye", onNode(photo, "contrast-manual", "60:8") && !onNode(photo, "low-contrast", "60:8"));
+  check("[opacity] text that renders nothing (0) is not measured", low([label("60:2", { opacity: 0 })]).length === 0);
+  const button = (variant: string): NodeInput => ({ id: "60:9", type: "INSTANCE", name: "Button", component: variant, mainComponent: { name: variant, key: "k-b-v", setKey: "k-b", setName: "Button" }, opacity: 0.4, children: [label("I60:9;1")] });
+  check("[opacity] a disabled variant's faded text is exempt; the default variant's is not", low([button("State=Disabled")]).length === 0 && low([button("State=Default")]).length === 1);
+
+  // a control's border
+  const field = (extra: Partial<NodeInput> = {}, inner: Partial<NodeInput> = {}): NodeInput => ({ id: "61:2", type: "INSTANCE", name: "Input Field", mainComponent: { name: "State=Default", key: "k-i-v", setKey: "k-i", setName: "Input Field" }, ...extra,
+    children: [{ id: "I61:2;1", type: "FRAME", name: "Box", strokes: { colors: ["#000000"], weight: 1 }, ...inner }] });
+  const ntc = (n: NodeInput) => codes(page([n]), "non-text-contrast");
+  check("[opacity] a black border passes, at 30% it does not", ntc(field()).length === 0 && ntc(field({ opacity: 0.3 })).length === 1 && ntc(field({}, { opacity: 0.3 })).length === 1);
+  const wrapped = ntc({ id: "61:1", type: "FRAME", name: "Row", opacity: 0.3, children: [field()] });
+  check("[opacity] …also faded by a layer around the control, and the message says so", wrapped.length === 1 && /at 30% layer opacity/.test(wrapped[0]?.message ?? ""));
+  const pale = { strokes: { colors: ["#eeeeee"], weight: 1 }, fills: solid("#000000") };
+  check("[opacity] a dark fill marks the boundary, a 20% one does not", ntc(field({}, pale)).length === 0 && ntc(field({ opacity: 0.2 }, pale)).length === 1);
+}
+
+// ---- words that only look like a drawn state (#279)
+{
+  const states = (kids: NodeInput[]) => audit(g4([{ id: "62:1", type: "FRAME", name: "Customers", children: kids }], "Customers"), { platform: "web" }).screenStates;
+  const text = (t: string, name = t): NodeInput => ({ id: "62:2", type: "TEXT", name, text: t, autoResize: "width_and_height" });
+  const frame = (name: string): NodeInput => ({ id: "62:2", type: "FRAME", name });
+  check("[states] a layer named 'Placeholder' is not a loading state", states([frame("Placeholder"), text("Your name", "Placeholder")]).loading === "not-found");
+  for (const n of ["Skeleton", "Loading placeholder", "Spinner", "Shimmer"]) check(`[states] '${n}' still is`, states([frame(n)]).loading === "designed");
+  for (const t of ["1,500 customers", "500 customers", "$404", "500", "404 orders", "12.500", "500 page views"]) check(`[states] "${t}" is not an error state`, states([text(t)]).error === "not-found");
+  for (const t of ["404", "Error 500", "404 Not Found", "404 page", "HTTP 500", "500 - Internal server error", "Something went wrong"]) check(`[states] "${t}" still is`, states([text(t)]).error === "designed");
+  check("[states] a frame named '500 Screen' still is", states([frame("500 Screen")]).error === "designed");
+}
+
 report();

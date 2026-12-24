@@ -106,38 +106,61 @@ function paintOver(base, n) {
   }
   return { color, complex, token };
 }
-function paintedOver(under, layers, tokenColor) {
-  let color = under, complex = false, painted = false;
-  for (const n of layers) {
-    if (n.type === "TEXT") continue;
-    if (n.unreadable !== void 0) {
+var layerOpacity = (n) => typeof n.opacity === "number" ? Math.min(1, Math.max(0, n.opacity)) : 1;
+var fade = (base, c, o) => compositeOver({ ...c, a: o }, base);
+function laidOver(base, n) {
+  const o = layerOpacity(n), p = o > 0 ? paintOver(base, n) : base;
+  if (o >= 1 || p === base) return p;
+  return { color: p.color && fade(base.color || WHITE, p.color, o), complex: base.complex || p.complex, token: null };
+}
+function throughLayers(color, layers) {
+  let c = color, complex = false;
+  for (const f of layers.toReversed()) {
+    const o = layerOpacity(f.node);
+    if (o >= 1) continue;
+    c = fade(f.backdrop.color || WHITE, c, o);
+    complex = complex || f.backdrop.complex;
+  }
+  return { color: c, complex };
+}
+function paintedInside(under, layers, tokenColor) {
+  const faded = (base, p, o) => o >= 1 ? p : o <= 0 || !p.painted ? base : { color: fade(base.color, p.color, o), complex: base.complex || p.complex, painted: true };
+  let at = { color: under, complex: false, painted: false };
+  const bases = [];
+  for (const [i, f] of layers.entries()) {
+    if (i > 0) for (const s of f.beneath) at = faded(at, paintLayer(at, s, tokenColor), layerOpacity(s));
+    bases.push({ base: at, o: layerOpacity(f.node) });
+    at = paintLayer(at, f.node, tokenColor);
+  }
+  for (const { base, o } of bases.reverse()) at = faded(base, at, o);
+  return at.painted ? { color: at.color, complex: at.complex } : null;
+}
+function paintLayer(base, n, tokenColor) {
+  if (n.type === "TEXT") return base;
+  if (n.unreadable !== void 0) return { ...base, complex: true, painted: true };
+  let { color, complex, painted } = base;
+  const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
+  const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
+  const lt = !fills.length && nodeTok && tokenColor ? tokenColor(nodeTok) : null;
+  if (lt && lt.a > 0) {
+    color = compositeOver(lt, color);
+    painted = true;
+    if (lt.a >= 1) complex = false;
+  }
+  for (const f of fills) {
+    if (f.opacity === 0 || f.visible === false) continue;
+    if (f.type !== "solid") {
       complex = true;
       painted = true;
       continue;
     }
-    const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
-    const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
-    const lt = !fills.length && nodeTok && tokenColor ? tokenColor(nodeTok) : null;
-    if (lt && lt.a > 0) {
-      color = compositeOver(lt, color);
-      painted = true;
-      if (lt.a >= 1) complex = false;
-    }
-    for (const f of fills) {
-      if (f.opacity === 0 || f.visible === false) continue;
-      if (f.type !== "solid") {
-        complex = true;
-        painted = true;
-        continue;
-      }
-      const c = parseHex(f.color);
-      if (!c || c.a <= 0) continue;
-      color = compositeOver(c, color);
-      painted = true;
-      if (c.a >= 1) complex = false;
-    }
+    const c = parseHex(f.color);
+    if (!c || c.a <= 0) continue;
+    color = compositeOver(c, color);
+    painted = true;
+    if (c.a >= 1) complex = false;
   }
-  return painted ? { color, complex } : null;
+  return { color, complex, painted };
 }
 var INK_TYPES = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "LINE", "FRAME", "INSTANCE", "GROUP", "COMPONENT"]);
 function isIconInk(n) {
@@ -166,7 +189,7 @@ function walk(root, fn, prune, opts) {
     if (!node || typeof node !== "object") return;
     const hidden = isHidden(node, parentHidden);
     if (hidden && prune) return;
-    const backdrop = memo(() => beneath().reduce(paintOver, under()));
+    const backdrop = memo(() => beneath().reduce(laidOver, under()));
     const parentFrame = ancestors[ancestors.length - 1];
     const frame = { node, hidden, get backdrop() {
       return backdrop();
@@ -942,8 +965,8 @@ function crossCheck(input) {
     if (layers.length) notChecked.push(`${layers.length} layer(s) of ${label} \u2014 Figma could not read them, so their tokens, fonts and components are unknown: ${namedLayers(layers)}. Fix them in Figma and pull again.`);
     if (props.length) notChecked.push(`the properties of ${props.length} instance(s) of ${label} \u2014 Figma could not read them (their component set has errors): ${namedLayers(props)}.`);
   }
-  const prov = collectionProvenance(cc);
   const sv = screenVariables(cc);
+  const prov = collectionProvenance(cc, sv);
   foreignNameMap(cc, prov, sv);
   nameCollisions(cc, sv);
   danglingTokens(cc, sv);
@@ -981,6 +1004,30 @@ function crossCheck(input) {
     }
   };
 }
+function tokenBindings(n) {
+  const out = [];
+  const add = (map, field) => {
+    for (const [k, v] of Object.entries(map || {})) for (const name of Array.isArray(v) ? v : [v]) if (typeof name === "string" && name) out.push([field ?? k, name]);
+  };
+  const paints = (list, field) => {
+    for (const p of list || []) {
+      add(p.tokens, field);
+      if (p.type === "gradient") for (const s of p.stops || []) add(s.tokens, field);
+    }
+  };
+  add(n.tokens);
+  add(n.propTokens);
+  add(n.textTokens);
+  paints(n.fills, "fills");
+  paints(n.strokes?.paints, "strokes");
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    add(r.tokens);
+    paints(r.fills, "fills");
+  }
+  for (const e of Array.isArray(n.effects) ? n.effects : []) add(e.tokens, "effects");
+  for (const g of Array.isArray(n.layoutGrids) ? n.layoutGrids : []) add(g.tokens, "layoutGrids");
+  return out;
+}
 function screenUsage(screens) {
   const usedTokenNames = /* @__PURE__ */ new Map();
   const instances = [];
@@ -996,15 +1043,9 @@ function screenUsage(screens) {
         }
       }
       walkVisible(root, (n) => {
-        for (const [field, name] of Object.entries(n.tokens || {})) {
-          if (typeof name !== "string") continue;
-          getOrInit(usedTokenNames, name, () => []).push({ screen: label, nodeId: n.id, field });
-        }
-        for (const f of n.fills || []) {
-          const t = f && f.tokens && f.tokens.color;
-          if (typeof t === "string") {
-            getOrInit(usedTokenNames, t, () => []).push({ screen: label, nodeId: n.id, field: "fills" });
-          }
+        for (const [field, name] of tokenBindings(n)) {
+          const at = getOrInit(usedTokenNames, name, () => []);
+          if (!at.some((u) => u.screen === label && u.nodeId === n.id && u.field === field)) at.push({ screen: label, nodeId: n.id, field });
         }
         if (n.font && n.font.family) fonts.set(n.font.family, (fonts.get(n.font.family) || 0) + 1);
         const ts = n.styles && n.styles.text;
@@ -1022,15 +1063,34 @@ function screenUsage(screens) {
   });
   return { usedTokenNames, instances, fonts, textStyles, resolvedModes, visible };
 }
-function collectionProvenance(cc) {
-  const { input, tokens, variables, findings, notChecked, push, LIST_LIBRARIES, EXPORT_LIBRARY } = cc;
+function screenCollections({ screens, variables }, { varScope, screenVars }) {
+  const union = variables && variables.collections || [];
+  if (varScope === "own") {
+    const out = [];
+    const listed = screens.every((s) => s.vars && Array.isArray(s.vars.collections));
+    if (listed) {
+      for (const c of screens.flatMap((s) => s.vars && s.vars.collections || [])) {
+        if (!out.some((x) => x.key || c.key ? x.key === c.key : x.name === c.name)) out.push(c);
+      }
+      return out;
+    }
+  } else if (varScope === "union") return union;
+  const keys = /* @__PURE__ */ new Set(), names = /* @__PURE__ */ new Set();
+  for (const v of screenVars) for (const at of [v, ...v.extensions || []]) {
+    if (at.collectionKey) keys.add(at.collectionKey);
+    else if (at.collection) names.add(at.collection);
+  }
+  return union.filter((c) => c.key !== void 0 && keys.has(c.key) || names.has(c.name));
+}
+function collectionProvenance(cc, sv) {
+  const { input, tokens, findings, notChecked, push, LIST_LIBRARIES, EXPORT_LIBRARY } = cc;
   const dsCollByKey = /* @__PURE__ */ new Map();
   const dsCollByName = /* @__PURE__ */ new Map();
   for (const c of tokens && tokens.collections || []) {
     if (c.key) dsCollByKey.set(c.key, c);
     if (c.name) dsCollByName.set(alnumKey(c.name), c);
   }
-  const screenColls = variables && variables.collections || [];
+  const screenColls = screenCollections(cc, sv);
   let foreignPatch = null;
   if (!tokens) {
     notChecked.push(
@@ -1053,7 +1113,7 @@ function collectionProvenance(cc) {
       foreignPatch = {
         foreign,
         head: `${foreign.length} of ${screenColls.length} variable collection(s) the screen binds are NOT in the design-system export \u2014 the screen consumes a DIFFERENT library than the one you pulled. ` + (sameNameDifferentKey.length ? `${sameNameDifferentKey.length} of them carry a design-system collection's name under a different key (${sameNameDifferentKey.slice(0, 3).map((f) => `'${f.name}'`).join(", ")}), which is the signature of a DUPLICATED Figma file: duplicating a library re-keys everything while leaving names and values identical. ` : "") + `Names and values may still line up (check the collisions below), but nothing here is the same variable. `,
-        tail: `Only to find the owning file: run ${LIST_LIBRARIES} \u2014 variable collections are the ONE thing Figma attributes to a library by name \u2014 then open that file and ${EXPORT_LIBRARY}.`,
+        tail: `Only to find the owning file: run ${LIST_LIBRARIES} \u2014 variable collections are the ONE thing Figma attributes to a library by name \u2014 then open that file and ${EXPORT_LIBRARY}.` + (sv.varScope === "union" && input.variablesPath ? ` (Read from the MERGED ${input.variablesPath}: this screen's own .vars.json was not available, so a collection listed here may be another screen's \u2014 re-pull the screen to be exact.)` : ""),
         at: findings.length
       };
       push(
@@ -1070,8 +1130,7 @@ function collectionProvenance(cc) {
 }
 function screenVariables(cc) {
   const { input, screens, tokens, variables } = cc;
-  const dsVarByName = /* @__PURE__ */ new Map();
-  for (const v of tokens && tokens.variables || []) if (v.name) dsVarByName.set(v.name, v);
+  const dsVarsByName = variablesByName(tokens && tokens.variables || []);
   const sliceSources = input.sliceSources || null;
   const labels = screens.map((s) => s.label || screenExportOf(s.doc)?.screen || "screen");
   const own = screens.map((s) => s && s.vars && Array.isArray(s.vars.variables) ? s.vars.variables : null);
@@ -1090,20 +1149,24 @@ function screenVariables(cc) {
     varScope = "union";
     screenVars = variables && variables.variables || [];
   }
-  const screenVarsByName = /* @__PURE__ */ new Map();
-  for (const v of screenVars) {
-    if (!v || !v.name) continue;
-    const list = screenVarsByName.get(v.name);
-    if (!list) screenVarsByName.set(v.name, [v]);
-    else if (!list.some((x) => x.key && x.key === v.key || !x.key && !v.key && x.collection === v.collection)) list.push(v);
-  }
+  const screenVarsByName = variablesByName(screenVars);
   const screenVarByName = new Map([...screenVarsByName].map(([n, l]) => [n, l[0]]));
   const shortKey = (v) => v && typeof v.key === "string" && v.key ? v.key.slice(0, 8) + "\u2026" : null;
   const fromWhere = (v) => {
     const sc = v && v.key && sliceSources && sliceSources.get(v.key);
     return sc && sc.length ? ` (from ${sc.join(", ")})` : "";
   };
-  return { dsVarByName, sliceSources, varScope, screenVars, screenVarsByName, screenVarByName, shortKey, fromWhere };
+  return { dsVarsByName, sliceSources, varScope, screenVars, screenVarsByName, screenVarByName, shortKey, fromWhere };
+}
+function variablesByName(vars) {
+  const out = /* @__PURE__ */ new Map();
+  for (const v of vars) {
+    if (!v || !v.name) continue;
+    const list = out.get(v.name);
+    if (!list) out.set(v.name, [v]);
+    else if (!list.some((x) => x.key && x.key === v.key || !x.key && !v.key && x.collection === v.collection)) list.push(v);
+  }
+  return out;
 }
 function flatten(v) {
   const out = {};
@@ -1124,7 +1187,14 @@ function sameResolution(a, b) {
   for (const x of sa) if (sb.has(x)) return null;
   return false;
 }
-function foreignNameMap(cc, { dsCollByKey, screenColls, foreignPatch }, { screenVars, dsVarByName }) {
+function compareToDesignSystem(sv, twins) {
+  const keyed = sv.key ? twins.filter((v) => v.key === sv.key) : [];
+  const collection = sv.collection ? twins.filter((v) => v.collection === sv.collection) : [];
+  const among = keyed.length ? keyed : collection.length ? collection : twins;
+  const rows = among.map((dv) => ({ same: sameResolution(sv, dv), dv }));
+  return rows.find((r) => r.same === true) ?? rows.find((r) => r.same === null) ?? rows[0] ?? { same: null, dv: twins[0] };
+}
+function foreignNameMap(cc, { dsCollByKey, screenColls, foreignPatch }, { screenVars, dsVarsByName }) {
   const { findings } = cc;
   if (foreignPatch) {
     const fp = foreignPatch;
@@ -1143,12 +1213,12 @@ function foreignNameMap(cc, { dsCollByKey, screenColls, foreignPatch }, { screen
       if (seen.has(id)) continue;
       seen.add(id);
       if (!byKey && sharedNames.has(v.collection)) ambiguous++;
-      const dv = dsVarByName.get(v.name);
-      if (!dv) {
+      const twins = dsVarsByName.get(v.name);
+      if (!twins) {
         nameMap.absent++;
         continue;
       }
-      const r = sameResolution(v, dv);
+      const r = compareToDesignSystem(v, twins).same;
       if (r === true) nameMap.agree++;
       else if (r === false) nameMap.differ++;
       else nameMap.undecidable++;
@@ -1167,14 +1237,14 @@ function foreignNameMap(cc, { dsCollByKey, screenColls, foreignPatch }, { screen
 }
 function nameCollisions(cc, vars) {
   const { tokens, usedTokenNames, push } = cc;
-  const { dsVarByName, varScope, screenVarsByName, screenVarByName, shortKey, fromWhere } = vars;
+  const { dsVarsByName, varScope, screenVarsByName, screenVarByName, shortKey, fromWhere } = vars;
   if (tokens && screenVarByName.size) {
     const collisions = [], missing = [];
     for (const [name, list] of screenVarsByName) {
-      const dv = dsVarByName.get(name);
-      if (!dv) {
+      const twins = dsVarsByName.get(name);
+      if (!twins) {
         let near = null;
-        for (const dname of dsVarByName.keys()) if (alnumKey(dname) === alnumKey(name) && dname !== name) {
+        for (const dname of dsVarsByName.keys()) if (alnumKey(dname) === alnumKey(name) && dname !== name) {
           near = dname;
           break;
         }
@@ -1182,22 +1252,23 @@ function nameCollisions(cc, vars) {
         continue;
       }
       for (const sv of list) {
-        if (sameResolution(sv, dv) === false) {
+        const { same, dv } = compareToDesignSystem(sv, twins);
+        if (same === false) {
           collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, screen: flatten(sv), designSystem: flatten(dv), usedAt: (usedTokenNames.get(name) || []).slice(0, 3) });
         }
       }
     }
     const dsByNorm = /* @__PURE__ */ new Map();
-    for (const [dname, dv] of dsVarByName) {
-      const k = alnumKey(dname);
-      getOrInit(dsByNorm, k, () => []).push({ name: dname, v: dv });
-    }
+    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, alnumKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
-      if (dsVarByName.has(name)) continue;
-      for (const cand of dsByNorm.get(alnumKey(name)) || []) {
-        for (const sv of list) {
-          if (sameResolution(sv, cand.v) === false) {
-            collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, alsoKnownAs: cand.name, screen: flatten(sv), designSystem: flatten(cand.v), usedAt: (usedTokenNames.get(name) || []).slice(0, 3) });
+      if (dsVarsByName.has(name)) continue;
+      const near = dsByNorm.get(alnumKey(name)) || [];
+      for (const sv of list) {
+        const itself = near.filter((c) => sv.key && c.twins.some((t) => t.key === sv.key));
+        for (const cand of itself.length ? itself : near) {
+          const { same, dv } = compareToDesignSystem(sv, cand.twins);
+          if (same === false) {
+            collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, alsoKnownAs: cand.name, screen: flatten(sv), designSystem: flatten(dv), usedAt: (usedTokenNames.get(name) || []).slice(0, 3) });
           }
         }
       }
@@ -1249,12 +1320,12 @@ function collisionsElsewhere(cc, sv) {
     }
   }
 }
-function danglingTokens(cc, { dsVarByName, varScope, screenVarByName }) {
+function danglingTokens(cc, { dsVarsByName, varScope, screenVarByName }) {
   const { variables, usedTokenNames, push } = cc;
   if (variables || varScope === "own") {
     const dangling = [];
     for (const name of usedTokenNames.keys()) {
-      if (screenVarByName.has(name) || dsVarByName.has(name)) continue;
+      if (screenVarByName.has(name) || dsVarsByName.has(name)) continue;
       dangling.push(name);
     }
     if (dangling.length) {
@@ -1777,7 +1848,7 @@ function contrastRendered(screens, variables, tokens, push) {
           const outside = inside2[0]?.backdrop.token ?? null;
           const bg = outside ? resolve(outside) : null;
           if (typeof st === "string" && outside && bg) {
-            const inner = paintedOver(bg, inside2.flatMap((f, i) => [...i > 0 ? f.beneath : [], f.node]), resolve);
+            const inner = paintedInside(bg, inside2, resolve);
             const rescued = !!inner && contrastRatio(inner.color, bg) >= NON_TEXT_CONTRAST;
             if (!rescued && !(inner && inner.complex)) check("non-text", st, outside, NON_TEXT_CONTRAST, n.id);
           }
@@ -3298,12 +3369,15 @@ var CHROME_TOP = /status ?bar|9:41|battery|signal|dynamic island|notch/i;
 var CHROME_BOTTOM = /home ?indicator|gesture ?bar|navigation ?handle/i;
 var STATE_KEYS = ["loading", "empty", "error"];
 var STATE_WORDS = {
-  loading: /\b(loading|skeleton|spinner|shimmer|placeholder)\b/i,
+  // "placeholder" is not one: it names an input's hint text and an image's stand-in far more often than a loading state.
+  loading: /\b(loading|skeleton|spinner|shimmer)\b/i,
   // An empty state is usually a SENTENCE ("No items added yet.", "Add your first project"), not a
   // layer called "Empty" — `no … yet/added/created/found/available` within one clause (a non-breaking
   // space counts: `\s`/`[^…]` both match U+00A0, which designers' copy often carries).
   empty: /\b(empty|no results?|no data|nothing (here|found|to show|yet)|zero ?state|(add|create) your first)\b|\bno\b[^.!?\n]{0,40}?\b(yet|added|created|found|available)\b/i,
-  error: /\b(error|failed|failure|offline|retry|something went wrong|not found|404|500)\b/i
+  // A status code counts only where it is one ("404", "404 page", "HTTP 500"). Elsewhere it is a number: "1,500 customers",
+  // "$404", and a bare "500" (a stat, a colour swatch).
+  error: /\b(error|failed|failure|offline|retry|something went wrong|not found)\b|^\s*404\s*$|\b(http|status)\s*[-:]?\s*(404|500)\b|(?<![\d.,$€£]\s?)\b(404|500)\s*[-:]?\s*(page|screen)\b(?!\s+views?\b)/i
 };
 var VALIDATION_WORDS = /\b((is|are) required|required field|invalid|is not valid|must (be|contain|include|match)|please (enter|select|provide|fill)|too (short|long)|already (exists|taken|in use))\b/i;
 var DIALOG_NAME = /\b(dialog|modal|pop-?ups?|popover|bottom ?sheet|action ?sheet|side ?drawer)s?\b/i;
@@ -3643,7 +3717,7 @@ function visit(ac, node, w, ctx) {
         if (!cBound) noteRaw(ac, r.font.color, node);
       }
     }
-    if (!hiddenBranch) textChecks(ac, node, w.backdrop, here);
+    if (!hiddenBranch) textChecks(ac, node, w, here);
     const inst = [...ancestors].reverse().find((a) => a.type === "INSTANCE");
     if (inst && !(node.propRefs && node.propRefs.characters) && (node.text || "").trim() && !ancestors.some((a) => a.id !== void 0 && cappedInstances.has(a.id))) {
       instanceTexts.push({ node, here, inst });
@@ -3713,28 +3787,33 @@ function noteRaw(ac, hex, node) {
   e.count++;
   rawColors.set(h, e);
 }
-function textChecks(ac, node, backdrop, here) {
+var atOpacity = (o) => o < 1 ? ` at ${Math.max(1, Math.round(o * 100))}% layer opacity` : "";
+function textChecks(ac, node, w, here) {
   const { add } = ac;
   const font = node.font || {};
   if (!node.autoResize && !node.truncate && !node.maxLines) {
     add("warning", "fixed-size-text", `${cite(node)} is a fixed-size text box with no truncation rule \u2014 it will clip under font scaling or longer translations; decide wrap / truncate / grow`, node, here, textExtra(node));
   }
   const fg = parseHex(font.color);
-  if (!fg) return;
-  const { color: bg, complex } = backdrop;
+  if (!fg || isDisabledLayer(node) || w.ancestors.some((a) => isDisabledLayer(a.node))) return;
+  const opacity = w.ancestors.reduce((o, a) => o * layerOpacity(a.node), layerOpacity(node));
+  if (opacity <= 0) return;
+  const { color: bg } = w.backdrop;
   const size = typeof font.size === "number" ? font.size : null;
   const bold = (font.weightValue || 0) >= 700 || /bold|black|heavy/i.test(font.weight || "");
   const large = size != null && (size >= 24 || size >= 18.66 && bold);
   const need = large ? 3 : 4.5;
-  if (complex) {
+  const assumed = !bg;
+  const base = bg || WHITE2;
+  const behind = throughLayers(base, w.ancestors);
+  if (w.backdrop.complex || behind.complex) {
     add("info", "contrast-manual", `${cite(node)} sits on a gradient/image \u2014 check text contrast manually (needs ${need}:1)`, node, here, textExtra(node));
     return;
   }
-  const assumed = !bg;
-  const base = bg || WHITE2;
-  const ratio = contrastRatio(over(fg, base), base);
+  const ink = over({ ...fg, a: fg.a * layerOpacity(node) }, base);
+  const ratio = contrastRatio(throughLayers(ink, w.ancestors).color, behind.color);
   if (ratio < need) {
-    add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(ratio)}:1 is below WCAG AA ${need}:1 (${large ? "large" : "normal"} text, ${font.color} on ${assumed ? "an assumed white page" : "its background"})`, node, here, { ratio: r1(ratio), required: need, ...textExtra(node) });
+    add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(ratio)}:1 is below WCAG AA ${need}:1 (${large ? "large" : "normal"} text, ${font.color}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})`, node, here, { ratio: r1(ratio), required: need, ...textExtra(node) });
   }
 }
 function boundaryCheck(ac, node, w, here) {
@@ -3755,15 +3834,22 @@ function boundaryCheck(ac, node, w, here) {
   const inside2 = frames.slice(frames.length - 1 - outer);
   const back = inside2[0]?.backdrop ?? w.backdrop;
   if (back.complex) return;
+  const own = inside2.reduce((o, f) => o * layerOpacity(f.node), 1);
+  const around = frames.slice(0, frames.length - 1 - outer);
+  const opacity = around.reduce((o, f) => o * layerOpacity(f.node), own);
+  if (opacity <= 0) return;
   const base = back.color || WHITE2;
-  const ratio = contrastRatio(over(sc, base), base);
+  const behind = throughLayers(base, around);
+  if (behind.complex) return;
+  const against = (c) => contrastRatio(throughLayers(c, around).color, behind.color);
+  const ratio = against(over({ ...sc, a: sc.a * own }, base));
   if (ratio >= 3) return;
-  const painted = paintedOver(base, inside2.flatMap((f, i) => [...i > 0 ? f.beneath : [], f.node]));
+  const painted = paintedInside(base, inside2);
   if (painted && painted.complex) return;
   const inner = painted && painted.color;
-  if (inner && contrastRatio(inner, base) >= 3) return;
-  const stroke = normHex(hex) ?? hex, backdrop = formatHex(base), assumed = !back.color;
-  const k = `${here.label}|${stroke}|${backdrop}|${assumed}`;
+  if (inner && against(inner) >= 3) return;
+  const stroke = normHex(hex) ?? hex, backdrop = formatHex(behind.color), assumed = !back.color;
+  const k = `${here.label}|${stroke}|${backdrop}|${assumed}|${atOpacity(opacity)}`;
   const row = boundaries.get(k);
   if (row) {
     row.nodes.push(node);
@@ -3771,7 +3857,7 @@ function boundaryCheck(ac, node, w, here) {
   }
   const st = node.tokens && node.tokens.strokes;
   const strokeToken = Array.isArray(st) ? st[0] : st;
-  boundaries.set(k, { nodes: [node], here, stroke, backdrop, ratio, assumed, hasFill: !!inner, ...ifDefined("strokeToken", strokeToken), ...ifDefined("backdropToken", assumed ? void 0 : back.token ?? void 0) });
+  boundaries.set(k, { nodes: [node], here, stroke, backdrop, ratio, opacity, assumed, hasFill: !!inner, ...ifDefined("strokeToken", strokeToken), ...ifDefined("backdropToken", assumed || backdrop !== formatHex(base) ? void 0 : back.token ?? void 0) });
 }
 function nearDuplicateColors(ac) {
   const { rawColors, add } = ac;
@@ -3831,7 +3917,7 @@ function nonTextContrast(ac) {
     add(
       b.assumed ? "info" : "warning",
       "non-text-contrast",
-      `'${first.name}'${more.length ? ` and ${more.length} more` : ""}: the control's border ${b.stroke}${b.strokeToken ? ` (${b.strokeToken})` : ""} is ${r1(b.ratio)}:1 against ${b.assumed ? "an assumed white page" : `the colour around it, ${b.backdrop}${b.backdropToken ? ` (${b.backdropToken})` : ""}`} \u2014 below the 3:1 WCAG 1.4.11 asks of a control's boundary, and ${b.hasFill ? "its fill does not set it apart either" : "it has no fill to set it apart"}. Build it to pass (a border or fill that reaches 3:1) and ask the designer \u2014 a contrast failure is never kept as designed`,
+      `'${first.name}'${more.length ? ` and ${more.length} more` : ""}: the control's border ${b.stroke}${b.strokeToken ? ` (${b.strokeToken})` : ""}${atOpacity(b.opacity)} is ${r1(b.ratio)}:1 against ${b.assumed ? "an assumed white page" : `the colour around it, ${b.backdrop}${b.backdropToken ? ` (${b.backdropToken})` : ""}`} \u2014 below the 3:1 WCAG 1.4.11 asks of a control's boundary, and ${b.hasFill ? "its fill does not set it apart either" : "it has no fill to set it apart"}. Build it to pass (a border or fill that reaches 3:1) and ask the designer \u2014 a contrast failure is never kept as designed`,
       first,
       b.here,
       { nodeIds: b.nodes.map((n) => n.id), stroke: b.stroke, backdrop: b.backdrop, ...ifDefined("strokeToken", b.strokeToken), ...ifDefined("backdropToken", b.backdropToken), ratio: r1(b.ratio), required: 3 }

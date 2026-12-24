@@ -17,6 +17,8 @@
 // an `absolute` child laid over the flow, an earlier sibling whose box meets this one's paints under it — a caption
 // laid over a photo, a fill-less card over a hero, gets its backdrop from a sibling, not an ancestor. Both contrast
 // checks (audit.ts per screen, cross-check.ts per token pair) read this one backdrop, so they name the same surface.
+// Layer opacity: a sibling beneath is composited at its own. An ANCESTOR's fades the node and what is behind it together,
+// so it is not in `backdrop`; a caller that measures what renders passes both colours through `throughLayers`.
 import { parseHex, compositeOver } from "./color.ts";
 import type { Rgba } from "./color.ts";
 import type { Box, IrNode, Paint, PlanHiddenRoot } from "./types.ts";
@@ -90,31 +92,71 @@ function paintOver(base: Backdrop, n: IrNode): Backdrop {
   return { color, complex, token };
 }
 
+/** The layer's own opacity, 0–1 (the export writes it only below 1). */
+const layerOpacity = (n: IrNode): number => (typeof n.opacity === "number" ? Math.min(1, Math.max(0, n.opacity)) : 1);
+/** `c`, painted over `base` in a layer of opacity `o`, as it renders. */
+const fade = (base: Rgba, c: Rgba, o: number): Rgba => compositeOver({ ...c, a: o }, base);
+
+/** What `base` becomes under a sibling laid over it: its fills, at its own layer opacity. */
+function laidOver(base: Backdrop, n: IrNode): Backdrop {
+  const o = layerOpacity(n), p = o > 0 ? paintOver(base, n) : base;
+  if (o >= 1 || p === base) return p;
+  return { color: p.color && fade(base.color || WHITE, p.color, o), complex: base.complex || p.complex, token: null };
+}
+
 /**
- * What a stack of layers (bottom first) paints over `under` — a control's own fills over its backdrop, under the same
- * paint rules as the backdrop. Null when none of them paints anything. `complex`: a non-solid is left uncovered (the
- * colour is not what renders). `tokenColor` resolves a node-level `tokens.fills` on a layer with no `fills[]`.
+ * `color`, the colour inside the innermost of `layers` (nested, outermost first), as it renders once each layer's opacity
+ * lets what is behind that layer through. `complex`: a gradient / image shows through one of them.
  */
-function paintedOver(under: Rgba, layers: readonly IrNode[], tokenColor?: (token: string) => Rgba | null): { color: Rgba; complex: boolean } | null {
-  let color = under, complex = false, painted = false;
-  for (const n of layers) {
-    if (n.type === "TEXT") continue;
-    if (n.unreadable !== undefined) { complex = true; painted = true; continue; }
-    const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
-    const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
-    const lt = !fills.length && nodeTok && tokenColor ? tokenColor(nodeTok) : null;
-    if (lt && lt.a > 0) { color = compositeOver(lt, color); painted = true; if (lt.a >= 1) complex = false; }
-    for (const f of fills) {
-      if (f.opacity === 0 || f.visible === false) continue;
-      if (f.type !== "solid") { complex = true; painted = true; continue; }
-      const c = parseHex(f.color);
-      if (!c || c.a <= 0) continue;
-      color = compositeOver(c, color);
-      painted = true;
-      if (c.a >= 1) complex = false;
-    }
+function throughLayers(color: Rgba, layers: readonly WalkFrame[]): { color: Rgba; complex: boolean } {
+  let c = color, complex = false;
+  for (const f of layers.toReversed()) {
+    const o = layerOpacity(f.node);
+    if (o >= 1) continue;
+    c = fade(f.backdrop.color || WHITE, c, o);
+    complex = complex || f.backdrop.complex;
   }
-  return painted ? { color, complex } : null;
+  return { color: c, complex };
+}
+
+interface Painted { color: Rgba; complex: boolean; painted: boolean }
+/**
+ * What nested `layers` (outermost first) paint over `under`: a control's own fills, and the siblings stacked under each
+ * inner layer, over the control's backdrop — under the same paint and opacity rules as the backdrop. Null when none of
+ * them paints anything. `complex`: a non-solid is left uncovered (the colour is not what renders). `tokenColor` resolves
+ * a node-level `tokens.fills` on a layer with no `fills[]`.
+ */
+function paintedInside(under: Rgba, layers: readonly Pick<WalkFrame, "node" | "beneath">[], tokenColor?: (token: string) => Rgba | null): { color: Rgba; complex: boolean } | null {
+  const faded = (base: Painted, p: Painted, o: number): Painted =>
+    o >= 1 ? p : o <= 0 || !p.painted ? base : { color: fade(base.color, p.color, o), complex: base.complex || p.complex, painted: true };
+  let at: Painted = { color: under, complex: false, painted: false };
+  const bases: Array<{ base: Painted; o: number }> = [];
+  for (const [i, f] of layers.entries()) {
+    if (i > 0) for (const s of f.beneath) at = faded(at, paintLayer(at, s, tokenColor), layerOpacity(s));
+    bases.push({ base: at, o: layerOpacity(f.node) });
+    at = paintLayer(at, f.node, tokenColor);
+  }
+  for (const { base, o } of bases.reverse()) at = faded(base, at, o);
+  return at.painted ? { color: at.color, complex: at.complex } : null;
+}
+function paintLayer(base: Painted, n: IrNode, tokenColor?: (token: string) => Rgba | null): Painted {
+  if (n.type === "TEXT") return base;
+  if (n.unreadable !== undefined) return { ...base, complex: true, painted: true };
+  let { color, complex, painted } = base;
+  const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
+  const nodeTok = n.tokens && typeof n.tokens.fills === "string" && n.tokens.fills ? n.tokens.fills : null;
+  const lt = !fills.length && nodeTok && tokenColor ? tokenColor(nodeTok) : null;
+  if (lt && lt.a > 0) { color = compositeOver(lt, color); painted = true; if (lt.a >= 1) complex = false; }
+  for (const f of fills) {
+    if (f.opacity === 0 || f.visible === false) continue;
+    if (f.type !== "solid") { complex = true; painted = true; continue; }
+    const c = parseHex(f.color);
+    if (!c || c.a <= 0) continue;
+    color = compositeOver(c, color);
+    painted = true;
+    if (c.a >= 1) complex = false;
+  }
+  return { color, complex, painted };
 }
 
 // An icon's paint, not a surface: an asset leaf (figma-plugin/src/assets.ts) that is a path (VECTOR,
@@ -160,7 +202,7 @@ function walk(root: IrNode | null | undefined, fn: WalkVisitor, prune: boolean, 
     if (!node || typeof node !== "object") return;
     const hidden = isHidden(node, parentHidden);
     if (hidden && prune) return;
-    const backdrop = memo(() => beneath().reduce(paintOver, under()));
+    const backdrop = memo(() => beneath().reduce(laidOver, under()));
     const parentFrame = ancestors[ancestors.length - 1];
     const frame: WalkFrame = { node, hidden, get backdrop() { return backdrop(); }, get beneath() { return beneath(); } };
     fn(node, {
@@ -246,4 +288,4 @@ function visibility(roots: readonly IrNode[] | null | undefined): Visibility {
   return { visible, hidden, hiddenRoots };
 }
 
-export { hiddenSelf, isHidden, isIconInk, paintedOver, walkWithHidden, walkVisible, walkNodes, visibility, hiddenIds, hiddenRoots };
+export { hiddenSelf, isHidden, isIconInk, layerOpacity, throughLayers, paintedInside, walkWithHidden, walkVisible, walkNodes, visibility, hiddenIds, hiddenRoots };

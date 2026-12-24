@@ -1080,4 +1080,73 @@ console.log("cross-check — token pairs (unknown backdrops, the colour outside 
   ok("[ds-default] legacy flat layout, no flag: design/design-system is still read", leg.res?.coverage?.entries?.[0]?.catalogKey === "cat-card");
 }
 
+
+// ---------------------------------------------------------------- false blockers (#279)
+console.log("cross-check — several design-system variables under one name:");
+{
+  const fl = (name: string, collection: string, key: string, n: number) => ({ name, collection, key, type: "FLOAT" as const, values: { "Mode 1": n } });
+  const run = (sv: ReturnType<typeof fl>, ds: ReadonlyArray<ReturnType<typeof fl>>) => crossCheck({
+    screens: [{ ...screen("S", [{ type: "FRAME", id: "2:1", tokens: { itemSpacing: sv.name } }]), vars: tokens({ collections: [], variables: [sv] }) }],
+    tokens: tokens({ collections: [], variables: [...ds] }),
+  });
+  const right = fl("Gap", "Spacing", "k-24", 24), other = fl("Gap", "Legacy", "k-16", 16);
+  for (const [order, ds] of [["last", [other, right]], ["first", [right, other]]] as const) {
+    ok(`[same-name] the screen's own variable is matched by key, listed ${order}: no collision`, !has(run(right, ds), "token-name-collision"));
+    ok(`[same-name] re-keyed: matched to the one in the same collection, listed ${order}`, !has(run({ ...right, key: "new" }, ds), "token-name-collision"));
+    ok(`[same-name] re-keyed into another collection: one that agrees is enough, listed ${order}`, !has(run({ ...right, key: "new", collection: "Sizes" }, ds), "token-name-collision"));
+    const bad = run({ ...right, key: "new", collection: "Sizes", values: { "Mode 1": 12 } }, ds);
+    ok(`[same-name] a value none of them has is still a blocker, listed ${order}`, sev(bad, "token-name-collision") === "blocker");
+    const twin = run({ ...right, key: "new", values: { "Mode 1": 16 } }, ds);
+    ok(`[same-name] the same collection's variable with another value is still a blocker, though a third agrees, listed ${order}`,
+      sev(twin, "token-name-collision") === "blocker" && get(twin, "token-name-collision").designSystemValue?.["Mode 1"] === "24");
+    const stale = run({ ...right, values: { "Mode 1": 16 } }, ds);
+    ok(`[same-name] the same key with another value is still a blocker, listed ${order}`, sev(stale, "token-name-collision") === "blocker");
+  }
+  const near = [fl("Gap/1", "Spacing", "k-24", 24), fl("gap-1", "Legacy", "k-16", 16)];
+  ok("[same-name] a respelled variable is compared with itself by key", !has(run(fl("Gap 1", "Spacing", "k-24", 24), near), "token-name-collision"));
+  ok("[same-name] …and a near name with another value is still a blocker", sev(run(fl("Gap 1", "Spacing", "new", 12), near), "token-name-collision") === "blocker");
+}
+
+console.log("cross-check — the collections are this screen's own:");
+{
+  const mine = { name: "Sem", key: "ds-sem", modes: ["Dark"], default: "Dark" }, theirs = { name: "Kit", key: "other-kit", modes: ["Light"], default: "Light" };
+  const v = (name: string, c: typeof mine, key: string) => ({ name, collection: c.name, collectionKey: c.key, key, type: "COLOR" as const, values: { [c.default]: "#fff" } });
+  const a = v("Text/Main", mine, "a"), b = v("Kit/Ink", theirs, "b");
+  const union = tokens({ collections: [mine, theirs], variables: [a, b] });
+  const run = (s: Partial<CrossCheckScreen>, extra: Partial<Parameters<typeof crossCheck>[0]> = {}) =>
+    crossCheck({ screens: [{ ...screen("S", []), ...s }], variables: union, variablesPath: "design/export/variables.json", tokens: DS_TOKENS, ...extra });
+  const own = run({ vars: tokens({ collections: [mine], variables: [a] }) });
+  ok("[own-collections] another screen's library in the merged file is not reported here", !has(own, "foreign-token-library") && has(own, "token-library-matches"));
+  const foreign = run({ vars: tokens({ collections: [mine, theirs], variables: [a, b] }) });
+  ok("[own-collections] this screen's own foreign library still is", get(foreign, "foreign-token-library").collections?.map((c) => c.key).join() === "other-kit");
+  const sources = (kit: string) => new Map([["a", ["S"]], ["b", [kit]]]);
+  ok("[own-collections] no slice beside the screen: narrowed by the merge's record", !has(run({}, { sliceSources: sources("T") }), "foreign-token-library"));
+  ok("[own-collections] …which still reports a library this screen binds", has(run({}, { sliceSources: sources("S") }), "foreign-token-library"));
+  ok("[own-collections] nothing says whose it is: reported, and the message says so", /may be another screen's/.test(get(run({}), "foreign-token-library").message));
+}
+
+console.log("cross-check — every place a token is bound counts as use:");
+{
+  const vars = tokens({ collections: [], variables: [{ name: "Space 3", collection: "X", key: "s-3", type: "FLOAT", values: { "Mode 1": 12 } }] });
+  const run = (n: Partial<NodeInput>) => crossCheck({ screens: [screen("S", [{ type: "FRAME", id: "2:1", ...n }])], variables: vars, tokens: DS_TOKENS });
+  const T = "Space 3";
+  const places: Array<[string, Partial<NodeInput>]> = [
+    ["a list on the node", { tokens: { fills: ["Other", T] } }],
+    ["a text run", { type: "TEXT", text: "ab", runs: [{ text: "a", font: {} }, { text: "b", font: {}, tokens: { fontSize: T } }] }],
+    ["a list on a text run", { type: "TEXT", text: "a", runs: [{ text: "a", font: {}, tokens: { fills: [T] } }] }],
+    ["a gradient on a text run", { type: "TEXT", text: "a", runs: [{ text: "a", font: {}, fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: "#000", tokens: { color: T } }] }] }] }],
+    ["uniform text", { type: "TEXT", text: "a", textTokens: { fontSize: T } }],
+    ["an effect", { effects: [{ type: "drop_shadow", radius: 12, tokens: { radius: T } }] }],
+    ["a layout grid", { layoutGrids: [{ pattern: "grid", tokens: { sectionSize: T } }] }],
+    ["a component property", { type: "INSTANCE", propTokens: { Size: T } }],
+  ];
+  for (const [where, n] of places) {
+    const f = get(run(n), "token-name-collision");
+    ok(`[usage] bound on ${where} → used: a blocker citing the layer`, f.severity === "blocker" && f.usedAt?.[0]?.nodeId === "2:1");
+  }
+  ok("[usage] bound only on a hidden layer is still unused", sev(run({ hidden: true, effects: [{ type: "drop_shadow", tokens: { radius: T } }] }), "token-name-collision") === "warning");
+  const once = get(run({ tokens: { fills: T }, fills: [{ type: "solid", color: "#000", tokens: { color: T } }] }), "token-name-collision");
+  ok("[usage] one binding written twice is cited once", once.usedAt?.length === 1);
+}
+
 report();

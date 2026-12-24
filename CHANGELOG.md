@@ -221,6 +221,15 @@ list of merged PRs.
     processes, or `K=pkill; $K node`. A PID the verifier recorded itself (`kill $DEV_PID`) is allowed as before.
   - `command -v yarn` is no longer refused, since it only looks the program up. Neither are `kill -0`, which only asks
     whether a process runs, `pkill -P $DEV_PID`, and `kill -- -$(ps -o pgid= -p $DEV_PID)`.
+- The audit and cross-check no longer report these problems that are not there, and find some they missed:
+  - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system has
+    another variable of the same name. A value none of them has is still a blocker.
+  - `foreign-token-library` looks at the collections of this screen, not at those of every screen pulled so far.
+  - A token bound in a list, on part of a text, or on an effect, gradient, layout grid or component property counts as
+    used. A collision on one is now a blocker, where it was a warning.
+  - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
+    10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
+  - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
 
 ## [0.3.1] - 2026-12-22
 

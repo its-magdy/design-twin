@@ -32,7 +32,7 @@ import { visibleInstances, matchByNameAndSignature, nameVerdict, isRekeyed } fro
 import { findingIds } from "./finding-id.ts";
 // Every walk here is visible-tree.ts's walkVisible: a layer with `hidden: true` and its whole subtree are skipped,
 // and the contrast checks read the backdrop it works out (the same one the audit reads).
-import { paintedOver, walkVisible } from "./visible-tree.ts";
+import { paintedInside, walkVisible } from "./visible-tree.ts";
 import { outermostControl, isDisabledLayer } from "./control-kind.ts";
 import { parseHex, contrastRatio, compositeOver } from "./color.ts";
 import { variableResolver } from "./variable-resolve.ts";
@@ -41,7 +41,7 @@ import type { SliceSources } from "./slice-sources.ts";
 import { screenExportOf, screenRoots } from "./export-shape.ts";
 import type {
   CatalogComponent, CodeConnectMap, ComponentProposal, ComponentsCatalog, ContrastFailure, TokenPairRow, CoverageBucket, FindingExtras, CrossCheckCoverage, CrossCheckFinding, CrossCheckFindingCode, CrossCheckReport,
-  BlockerCode, IrNode, MatchResult, MatchRow, ScreenDoc, Severity, TextStyle, TextStylesDoc, TokensDoc, Variable, VariableCollection,
+  BlockerCode, IrNode, TokenMap, MatchResult, MatchRow, Paint, ScreenDoc, Severity, TextStyle, TextStylesDoc, TokensDoc, Variable, VariableCollection,
 } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
@@ -130,7 +130,7 @@ type ScreenUsage = Pick<CrossCheckCtx, "usedTokenNames" | "instances" | "fonts" 
 interface ForeignPatch { foreign: Array<{ name: string; key?: string }>; head: string; tail: string; at: number }
 interface Provenance { dsCollByKey: Map<string, VariableCollection>; screenColls: VariableCollection[]; foreignPatch: ForeignPatch | null }
 interface ScreenVars {
-  dsVarByName: Map<string, Variable>; sliceSources: SliceSources | null; varScope: string; screenVars: Variable[];
+  dsVarsByName: Map<string, [Variable, ...Variable[]]>; sliceSources: SliceSources | null; varScope: string; screenVars: Variable[];
   screenVarsByName: Map<string, [Variable, ...Variable[]]>; screenVarByName: Map<string, Variable>;
   shortKey: (v: Variable | null | undefined) => string | null; fromWhere: (v: Variable) => string;
 }
@@ -164,8 +164,8 @@ function crossCheck(input: CrossCheckInput): CrossCheckReport {
     if (props.length) notChecked.push(`the properties of ${props.length} instance(s) of ${label} — Figma could not read them (their component set has errors): ${namedLayers(props)}.`);
   }
 
-  const prov = collectionProvenance(cc);
   const sv = screenVariables(cc);
+  const prov = collectionProvenance(cc, sv);
   foreignNameMap(cc, prov, sv);
   nameCollisions(cc, sv);
   danglingTokens(cc, sv);
@@ -224,6 +224,31 @@ function crossCheck(input: CrossCheckInput): CrossCheckReport {
   };
 }
 
+// Every variable a node binds, as [field, name], wherever the export writes a binding: the node's own fields (one name, or
+// a list for a field that takes several), its component properties, its text (whole or per run), and each paint, gradient
+// stop, effect and layout grid.
+function tokenBindings(n: IrNode): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const add = (map: TokenMap | undefined, field?: string): void => {
+    for (const [k, v] of Object.entries(map || {})) for (const name of Array.isArray(v) ? v : [v]) if (typeof name === "string" && name) out.push([field ?? k, name]);
+  };
+  const paints = (list: readonly Paint[] | undefined, field: string): void => {
+    for (const p of list || []) {
+      add(p.tokens, field);
+      if (p.type === "gradient") for (const s of p.stops || []) add(s.tokens, field);
+    }
+  };
+  add(n.tokens);
+  add(n.propTokens);
+  add(n.textTokens);
+  paints(n.fills, "fills");
+  paints(n.strokes?.paints, "strokes");
+  for (const r of Array.isArray(n.runs) ? n.runs : []) { add(r.tokens); paints(r.fills, "fills"); }
+  for (const e of Array.isArray(n.effects) ? n.effects : []) add(e.tokens, "effects");
+  for (const g of Array.isArray(n.layoutGrids) ? n.layoutGrids : []) add(g.tokens, "layoutGrids");
+  return out;
+}
+
 // ---------------------------------------------------------------- what the screens actually use
 function screenUsage(screens: CrossCheckScreen[]): ScreenUsage {
   const usedTokenNames = new Map<string, UsedAt[]>(); // name -> [{screen, nodeId, field}]
@@ -243,15 +268,9 @@ function screenUsage(screens: CrossCheckScreen[]): ScreenUsage {
       // Visible layers only: a token bound on a layer the designer switched off is not built, so it is not
       // a token the build has to resolve (the same rule as audit.ts and verify-expect.ts).
       walkVisible(root, (n) => {
-        for (const [field, name] of Object.entries(n.tokens || {})) {
-          if (typeof name !== "string") continue;
-          getOrInit(usedTokenNames, name, () => []).push({ screen: label, nodeId: n.id, field });
-        }
-        for (const f of n.fills || []) {
-          const t = f && f.tokens && f.tokens.color;
-          if (typeof t === "string") {
-            getOrInit(usedTokenNames, t, () => []).push({ screen: label, nodeId: n.id, field: "fills" });
-          }
+        for (const [field, name] of tokenBindings(n)) {
+          const at = getOrInit(usedTokenNames, name, () => []);
+          if (!at.some((u) => u.screen === label && u.nodeId === n.id && u.field === field)) at.push({ screen: label, nodeId: n.id, field });
         }
         if (n.font && n.font.family) fonts.set(n.font.family, (fonts.get(n.font.family) || 0) + 1);
         const ts = n.styles && n.styles.text;
@@ -275,15 +294,38 @@ function screenUsage(screens: CrossCheckScreen[]): ScreenUsage {
 }
 
 // ---------------------------------------------------------------- (a) collections from elsewhere
-function collectionProvenance(cc: CrossCheckCtx): Provenance {
-  const { input, tokens, variables, findings, notChecked, push, LIST_LIBRARIES, EXPORT_LIBRARY } = cc;
+// The collections THIS screen binds, by the same scope as its variables (screenVariables): the ones its own slice lists,
+// else those its variables in the merged variables.json belong to. The merged file's list is the union over every screen
+// pulled, so read whole it reports another screen's library as this one's.
+function screenCollections({ screens, variables }: CrossCheckCtx, { varScope, screenVars }: ScreenVars): VariableCollection[] {
+  const union = (variables && variables.collections) || [];
+  if (varScope === "own") {
+    const out: VariableCollection[] = [];
+    const listed = screens.every((s) => s.vars && Array.isArray(s.vars.collections));
+    if (listed) {
+      for (const c of screens.flatMap((s) => (s.vars && s.vars.collections) || [])) {
+        if (!out.some((x) => (x.key || c.key ? x.key === c.key : x.name === c.name))) out.push(c);
+      }
+      return out;
+    }
+  } else if (varScope === "union") return union;
+  const keys = new Set<string>(), names = new Set<string>();
+  for (const v of screenVars) for (const at of [v, ...(v.extensions || [])]) {
+    if (at.collectionKey) keys.add(at.collectionKey);
+    else if (at.collection) names.add(at.collection);
+  }
+  return union.filter((c) => (c.key !== undefined && keys.has(c.key)) || names.has(c.name));
+}
+
+function collectionProvenance(cc: CrossCheckCtx, sv: ScreenVars): Provenance {
+  const { input, tokens, findings, notChecked, push, LIST_LIBRARIES, EXPORT_LIBRARY } = cc;
   const dsCollByKey = new Map<string, VariableCollection>();
   const dsCollByName = new Map<string, VariableCollection>();
   for (const c of (tokens && tokens.collections) || []) {
     if (c.key) dsCollByKey.set(c.key, c);
     if (c.name) dsCollByName.set(alnumKey(c.name), c);
   }
-  const screenColls = (variables && variables.collections) || [];
+  const screenColls = screenCollections(cc, sv);
   let foreignPatch: ForeignPatch | null = null;
 
   if (!tokens) {
@@ -324,7 +366,10 @@ function collectionProvenance(cc: CrossCheckCtx): Provenance {
           `Names and values may still line up (check the collisions below), but nothing here is the same variable. `,
         tail:
           `Only to find the owning file: run ${LIST_LIBRARIES} — variable collections are the ONE thing ` +
-          `Figma attributes to a library by name — then open that file and ${EXPORT_LIBRARY}.`,
+          `Figma attributes to a library by name — then open that file and ${EXPORT_LIBRARY}.` +
+          (sv.varScope === "union" && input.variablesPath
+            ? ` (Read from the MERGED ${input.variablesPath}: this screen's own .vars.json was not available, so a collection listed here may be another screen's — re-pull the screen to be exact.)`
+            : ""),
         at: findings.length,
       };
       push(
@@ -343,8 +388,7 @@ function collectionProvenance(cc: CrossCheckCtx): Provenance {
 // ---------------------------------------------------------------- (c) name collisions and gaps
 function screenVariables(cc: CrossCheckCtx): ScreenVars {
   const { input, screens, tokens, variables } = cc;
-  const dsVarByName = new Map<string, Variable>();
-  for (const v of (tokens && tokens.variables) || []) if (v.name) dsVarByName.set(v.name, v);
+  const dsVarsByName = variablesByName((tokens && tokens.variables) || []);
 
   // WHICH variables are this screen's. A variable is its Figma key; its name is not unique. A
   // merged variables.json can hold two `Space 4` (24 from the design system's library, 16
@@ -372,20 +416,26 @@ function screenVariables(cc: CrossCheckCtx): ScreenVars {
     varScope = "union";
     screenVars = (variables && variables.variables) || [];
   }
-  const screenVarsByName = new Map<string, [Variable, ...Variable[]]>(); // name -> [variable], distinct by key
-  for (const v of screenVars) {
-    if (!v || !v.name) continue;
-    const list = screenVarsByName.get(v.name);
-    if (!list) screenVarsByName.set(v.name, [v]);
-    else if (!list.some((x) => (x.key && x.key === v.key) || (!x.key && !v.key && x.collection === v.collection))) list.push(v);
-  }
+  const screenVarsByName = variablesByName(screenVars);
   const screenVarByName = new Map([...screenVarsByName].map(([n, l]): [string, Variable] => [n, l[0]]));
   const shortKey = (v: Variable | null | undefined): string | null => (v && typeof v.key === "string" && v.key ? v.key.slice(0, 8) + "…" : null);
   const fromWhere = (v: Variable): string => {
     const sc = v && v.key && sliceSources && sliceSources.get(v.key);
     return sc && sc.length ? ` (from ${sc.join(", ")})` : "";
   };
-  return { dsVarByName, sliceSources, varScope, screenVars, screenVarsByName, screenVarByName, shortKey, fromWhere };
+  return { dsVarsByName, sliceSources, varScope, screenVars, screenVarsByName, screenVarByName, shortKey, fromWhere };
+}
+
+// name -> every variable called that, distinct by key.
+function variablesByName(vars: readonly Variable[]): Map<string, [Variable, ...Variable[]]> {
+  const out = new Map<string, [Variable, ...Variable[]]>();
+  for (const v of vars) {
+    if (!v || !v.name) continue;
+    const list = out.get(v.name);
+    if (!list) out.set(v.name, [v]);
+    else if (!list.some((x) => (x.key && x.key === v.key) || (!x.key && !v.key && x.collection === v.collection))) list.push(v);
+  }
+  return out;
 }
 
 // What a variable resolves to, flattened to a comparable scalar per mode. Aliases compare by their
@@ -422,6 +472,18 @@ function sameResolution(a: Variable, b: Variable): boolean | null {
   return false; // disjoint under every mode either side defines
 }
 
+// A screen variable against the design-system variables that share its name, which are often several. They are narrowed to
+// the variable itself (the same key), else to those of the collection with the same name (a duplicated file re-keys
+// both), else every one. `same`: true when one of them resolves the same, false only when every one provably differs,
+// null otherwise. `dv` is the one a report shows.
+function compareToDesignSystem(sv: Variable, twins: readonly [Variable, ...Variable[]]): { same: boolean | null; dv: Variable } {
+  const keyed = sv.key ? twins.filter((v) => v.key === sv.key) : [];
+  const collection = sv.collection ? twins.filter((v) => v.collection === sv.collection) : [];
+  const among = keyed.length ? keyed : collection.length ? collection : twins;
+  const rows = among.map((dv) => ({ same: sameResolution(sv, dv), dv }));
+  return rows.find((r) => r.same === true) ?? rows.find((r) => r.same === null) ?? rows[0] ?? { same: null, dv: twins[0] };
+}
+
 // Classify the screen's variables in the flagged foreign collections against the design system BY
 // NAME (collection-blind): agree / differ / undecidable / absent — the offline answer to "can I map by name?".
 // Which variables are IN a foreign collection is decided by the collection's KEY when the row carries one
@@ -429,7 +491,7 @@ function sameResolution(a: Variable, b: Variable): boolean | null {
 // export from before collection keys has only the collection NAME: those rows are matched by name,
 // and counted in `ambiguous` when a non-foreign collection of the screen has that name too (the
 // row may belong to either of them).
-function foreignNameMap(cc: CrossCheckCtx, { dsCollByKey, screenColls, foreignPatch }: Provenance, { screenVars, dsVarByName }: ScreenVars): void {
+function foreignNameMap(cc: CrossCheckCtx, { dsCollByKey, screenColls, foreignPatch }: Provenance, { screenVars, dsVarsByName }: ScreenVars): void {
   const { findings } = cc;
   if (foreignPatch) {
     const fp = foreignPatch;
@@ -449,9 +511,9 @@ function foreignNameMap(cc: CrossCheckCtx, { dsCollByKey, screenColls, foreignPa
       if (seen.has(id)) continue;
       seen.add(id);
       if (!byKey && sharedNames.has(v.collection)) ambiguous++;
-      const dv = dsVarByName.get(v.name);
-      if (!dv) { nameMap.absent++; continue; }
-      const r = sameResolution(v, dv);
+      const twins = dsVarsByName.get(v.name);
+      if (!twins) { nameMap.absent++; continue; }
+      const r = compareToDesignSystem(v, twins).same;
       if (r === true) nameMap.agree++; else if (r === false) nameMap.differ++; else nameMap.undecidable++;
     }
     const n = seen.size;
@@ -478,23 +540,24 @@ function foreignNameMap(cc: CrossCheckCtx, { dsCollByKey, screenColls, foreignPa
 
 function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
   const { tokens, usedTokenNames, push } = cc;
-  const { dsVarByName, varScope, screenVarsByName, screenVarByName, shortKey, fromWhere } = vars;
+  const { dsVarsByName, varScope, screenVarsByName, screenVarByName, shortKey, fromWhere } = vars;
   if (tokens && screenVarByName.size) {
     const collisions: Collision[] = [], missing: Array<{ name: string; near: string | null }> = [];
     for (const [name, list] of screenVarsByName) {
-      const dv = dsVarByName.get(name);
-      if (!dv) {
+      const twins = dsVarsByName.get(name);
+      if (!twins) {
         // A near-miss on the name is worth more than a flat "missing": it is where a name-based
         // mapper silently binds to the wrong token.
         let near: string | null = null;
-        for (const dname of dsVarByName.keys()) if (alnumKey(dname) === alnumKey(name) && dname !== name) { near = dname; break; }
+        for (const dname of dsVarsByName.keys()) if (alnumKey(dname) === alnumKey(name) && dname !== name) { near = dname; break; }
         if (usedTokenNames.has(name) || near) missing.push({ name, near });
         continue;
       }
       // Every one of THIS screen's variables called `name` is compared on its own — never a
       // last-one-wins pick between them.
       for (const sv of list) {
-        if (sameResolution(sv, dv) === false) {
+        const { same, dv } = compareToDesignSystem(sv, twins);
+        if (same === false) {
           collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, screen: flatten(sv), designSystem: flatten(dv), usedAt: (usedTokenNames.get(name) || []).slice(0, 3) });
         }
       }
@@ -502,17 +565,18 @@ function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
     // Names that differ only by punctuation/case ACROSS the two libraries, where the values differ —
     // `(Space 3)`=12 vs `Space 3`=16 is the live case, and it is worse than a missing token because a
     // slugger maps them onto the same CSS custom property.
-    const dsByNorm = new Map<string, Array<{ name: string; v: Variable }>>();
-    for (const [dname, dv] of dsVarByName) {
-      const k = alnumKey(dname);
-      getOrInit(dsByNorm, k, () => []).push({ name: dname, v: dv });
-    }
+    const dsByNorm = new Map<string, Array<{ name: string; twins: [Variable, ...Variable[]] }>>();
+    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, alnumKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
-      if (dsVarByName.has(name)) continue;
-      for (const cand of dsByNorm.get(alnumKey(name)) || []) {
-        for (const sv of list) {
-          if (sameResolution(sv, cand.v) === false) {
-            collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, alsoKnownAs: cand.name, screen: flatten(sv), designSystem: flatten(cand.v), usedAt: (usedTokenNames.get(name) || []).slice(0, 3) });
+      if (dsVarsByName.has(name)) continue;
+      const near = dsByNorm.get(alnumKey(name)) || [];
+      for (const sv of list) {
+        // The same variable under a respelled name is compared with itself only.
+        const itself = near.filter((c) => sv.key && c.twins.some((t) => t.key === sv.key));
+        for (const cand of itself.length ? itself : near) {
+          const { same, dv } = compareToDesignSystem(sv, cand.twins);
+          if (same === false) {
+            collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, alsoKnownAs: cand.name, screen: flatten(sv), designSystem: flatten(dv), usedAt: (usedTokenNames.get(name) || []).slice(0, 3) });
           }
         }
       }
@@ -600,12 +664,12 @@ function collisionsElsewhere(cc: CrossCheckCtx, sv: ScreenVars): void {
 
 // Bound names with no definition ANYWHERE (neither library) — the screen references a variable
 // neither export carries, which usually means an opt-in read was skipped or the slice is partial.
-function danglingTokens(cc: CrossCheckCtx, { dsVarByName, varScope, screenVarByName }: ScreenVars): void {
+function danglingTokens(cc: CrossCheckCtx, { dsVarsByName, varScope, screenVarByName }: ScreenVars): void {
   const { variables, usedTokenNames, push } = cc;
   if (variables || varScope === "own") {
     const dangling: string[] = [];
     for (const name of usedTokenNames.keys()) {
-      if (screenVarByName.has(name) || dsVarByName.has(name)) continue;
+      if (screenVarByName.has(name) || dsVarsByName.has(name)) continue;
       dangling.push(name);
     }
     if (dangling.length) {
@@ -1311,7 +1375,7 @@ function contrastRendered(screens: CrossCheckScreen[], variables: TokensDoc | nu
             // what the control paints inside, from its outermost layer down to n (and the siblings stacked under each
             // inner layer), over the backdrop — the rendered hex (the exported mode's value); a gradient / image in
             // there leaves the rescue unknown: no row
-            const inner = paintedOver(bg, inside.flatMap((f, i) => [...(i > 0 ? f.beneath : []), f.node]), resolve);
+            const inner = paintedInside(bg, inside, resolve);
             const rescued = !!inner && contrastRatio(inner.color, bg) >= NON_TEXT_CONTRAST;
             if (!rescued && !(inner && inner.complex)) check("non-text", st, outside, NON_TEXT_CONTRAST, n.id);
           }
