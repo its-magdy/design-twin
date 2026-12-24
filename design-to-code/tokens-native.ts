@@ -75,7 +75,7 @@
 // material3 1.2 on; the fixed roles (primaryFixed…, material3 1.4) are left out with a note, so the file compiles
 // against either. Anything short of that writes no scheme — never a guess — and, when the collection looks like an attempt
 // (an on-colour role, or every required role), a warning saying why.
-import type { EffectStyle, LengthSpec, TextStyle, TokensDoc, Variable } from "./types.ts";
+import type { EffectStyle, LengthSpec, TextStyle, TokensDoc, Variable, VariableExtension } from "./types.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
 import { fontWeightOf } from "./verify-shared.ts";
 
@@ -83,7 +83,7 @@ import { fontWeightOf } from "./verify-shared.ts";
 // tokens.ts uses (tokens-core.ts, variable-class.ts, variable-resolve.ts).
 import { segs, commentText } from "./tokens-core.ts";
 import { classifyVariable, isSentinel, type UnitOpts, type VariableClass } from "./variable-class.ts";
-import { variableResolver, type ModeRequest, type VariableResolver } from "./variable-resolve.ts";
+import { brandsOf, variableResolver, type ModeRequest, type VariableResolver } from "./variable-resolve.ts";
 import { nullProto } from "../bridge/src/json-util.ts";
 import { disambiguated, keyTag, nativeIdentifier } from "./token-naming.ts";
 
@@ -172,17 +172,26 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
   const collections = (designSystem && designSystem.collections) || [];
   const vars = (designSystem && designSystem.variables) || [];
   const resolver = variableResolver(designSystem);
+  const brands = brandsOf(designSystem);
   const typeNames = new Set<string>();
   const out: NativeCollection[] = [];
   for (const c of collections) {
     // An extended collection becomes a type of its own, holding every token it inherits: a native constant cannot
     // fall back to the parent at run time.
-    const mine = vars.filter((v) => v.collection === c.name || (v.extensions || []).some((e) => e.collection === c.name));
+    const brand = c.extended === true, brandTag = brand ? brands.tag(c.name, c.key) : undefined;
+    // A brand can have its parent's name: then a variable is the parent's own by key, and a brand's by its extensions.
+    const namesake = collections.some((o) => o.name === c.name && (o.extended === true) !== brand);
+    const keyed = (v: Variable): boolean => !!v.collectionKey && collections.some((o) => o.name === c.name && o.key === v.collectionKey);
+    const own = (v: Variable): boolean => v.collection === c.name && (!(namesake || brandTag) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
+    const views = (e: VariableExtension): boolean => (brand || !namesake) && brands.owns(c, e);
+    const mine = vars.filter((v) => own(v) || (v.extensions || []).some(views));
     const modeNames = (c.modes && c.modes.length ? c.modes : [...new Set(mine.flatMap((v) => Object.keys(v.values || {})))]).map(String);
     const [firstModeName, ...otherModeNames] = modeNames;
     if (!mine.length || firstModeName === undefined) continue;
-    let type: NativeTypeName = `${pascal([c.name])}Tokens`;
-    for (let n = 2; typeNames.has(type); n++) type = `${pascal([c.name])}Tokens${n}`;
+    // Two brands of one name: the key tag, not a counter — a counter would swap the types when the export's order changes.
+    const typeBase = pascal(brandTag ? [c.name, brandTag] : [c.name]);
+    let type: NativeTypeName = `${typeBase}Tokens`;
+    for (let n = 2; typeNames.has(type); n++) type = `${typeBase}Tokens${n}`;
     typeNames.add(type);
     const ids = new Set<string>();
     const fields: NativeField[] = [];
@@ -199,7 +208,7 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
       const values: Record<string, Concrete> = nullProto();
       let ok = true;
       for (const m of modeNames) {
-        const req: ModeRequest = { mode: m, byCollection: { [c.name]: m } };
+        const req: ModeRequest = { mode: m, brand: views };
         const r = literal(resolver, v, req);
         if (r === undefined || (kind === "color" && !normHex(r))) { ok = false; break; }
         if (pct) {
@@ -278,7 +287,7 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
     // modes[i].name === modeNames[i] (built just above), so "the first mode named c.default, else the first
     // mode" is the mode whose name is `modeNames.includes(c.default) ? c.default : firstModeName`.
     const defMode = modes.find((m) => m.name === String(c.default)) ?? modes[0];
-    out.push({ name: c.name, type, modes, default: defMode.name, defaultId: defMode.id, fields });
+    out.push({ name: brands.label(c.name, brand ? c.key : undefined), type, modes, default: defMode.name, defaultId: defMode.id, fields });
   }
   return out;
 }

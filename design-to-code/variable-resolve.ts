@@ -38,7 +38,8 @@
 // into ONE colour: each half resolved by the same rules, the opacity applied by color.ts composeAlpha.
 import type { Variable, VariableCollection, VariableExtension, VariableValue } from "./types.ts";
 import { isAlias, isComposed, NUMERIC_TEXT } from "./doc-guards.ts";
-import { modeFor } from "../bridge/src/mode-names.ts";
+import { modeFor, sharedCollectionName } from "../bridge/src/mode-names.ts";
+import { KEY_TAG_LEN } from "./token-naming.ts";
 import { parseHex, formatHex, composeAlpha, type Rgba } from "./color.ts";
 
 /** What a resolver reads: a token catalog (tokens.json, variables.json, a .vars.json slice) or any list of variables. */
@@ -49,6 +50,8 @@ export interface ModeRequest {
   byCollection?: Readonly<Record<string, string>>;
   /** one mode name for every collection (one with no entry in byCollection) */
   mode?: string | undefined;
+  /** which extended collection `mode` is of, by its view of a variable — instead of byCollection's names, which can repeat */
+  brand?: (e: VariableExtension) => boolean;
   /** how far the mode rule may go for a variable that lacks the requested mode: "first" (all of it, the default),
    *  "default" (never an arbitrary first mode) or "none" (the requested or only mode; else unresolved) */
   fallback?: "first" | "default" | "none";
@@ -101,10 +104,73 @@ function extensionOverrides(v: Variable): Array<{ extension: VariableExtension; 
 function extensionRow(v: Variable, e: VariableExtension): Variable {
   return { name: v.name, type: v.type, tier: v.tier, collection: e.collection, values: e.values, ...(e.collectionKey ? { collectionKey: e.collectionKey } : {}), ...(v.key ? { key: v.key } : {}) };
 }
+/** What tells a catalog's brands (extended collections) apart. Names repeat, keys do not. */
+export interface Brands {
+  /** what a generated file calls the brand: its name, or "<name> (<key>)" (as resolvedModes does) when another brand has that name */
+  label(name: string, key?: string): string;
+  /** the brand's short key, for a file or type name: its first 8 characters, more when a same-named brand's key starts
+   *  with those too; undefined when no other brand has the name, or this one has no key */
+  tag(name: string, key?: string): string | undefined;
+  /** whether `e` is the collection `c`'s view of its variable */
+  owns(c: VariableCollection, e: VariableExtension): boolean;
+  /** false when `e` is of a brand the catalog lists no collection for, though it lists another of that name */
+  listed(e: VariableExtension): boolean;
+  /** one entry per name several brands have. keyless: one has no key, so its values may be mixed with another's;
+   *  undeclared: those only variables name, with no collection of their own */
+  clashes: Array<{ name: string; labels: string[]; keyless: boolean; undeclared: string[] }>;
+}
+interface NamedBrands { declared: Set<string>; keylessCollections: number; viewed: Set<string>; keylessView: boolean }
+function brandsOf(source: VariableSource | null | undefined): Brands {
+  const byName = new Map<string, NamedBrands>();
+  const at = (name: string): NamedBrands => {
+    const b = byName.get(name) ?? { declared: new Set<string>(), keylessCollections: 0, viewed: new Set<string>(), keylessView: false };
+    byName.set(name, b);
+    return b;
+  };
+  for (const c of source?.collections || []) {
+    if (!c || c.extended !== true) continue;
+    if (c.key) at(c.name).declared.add(c.key); else at(c.name).keylessCollections++;
+  }
+  for (const v of source?.variables || []) for (const e of v?.extensions || []) {
+    if (e.collectionKey) at(e.collection).viewed.add(e.collectionKey); else at(e.collection).keylessView = true;
+  }
+  const keysOf = (b: NamedBrands): string[] => [...new Set([...b.declared, ...b.viewed])].sort();
+  const undeclaredOf = (b: NamedBrands): string[] => [...b.viewed].filter((k) => !b.declared.has(k)).sort();
+  // A collection with no key is the brand of a key no collection has, when there is one.
+  const isShared = (b: NamedBrands | undefined): b is NamedBrands => !!b && keysOf(b).length + Math.max(0, b.keylessCollections - undeclaredOf(b).length) > 1;
+  const label = (name: string, key?: string): string => {
+    if (!key || !isShared(byName.get(name))) return name;
+    let l = sharedCollectionName(name, key);
+    while (byName.has(l)) l += "'"; // a brand whose own name is spelled like that
+    return l;
+  };
+  return {
+    label,
+    tag(name, key) {
+      const b = byName.get(name);
+      if (!key || !isShared(b)) return undefined;
+      let n = KEY_TAG_LEN;
+      while (n < key.length && keysOf(b).some((k) => k !== key && k.slice(0, n).toLowerCase() === key.slice(0, n).toLowerCase())) n++;
+      return key.slice(0, n).toLowerCase();
+    },
+    owns(c, e) {
+      if (e.collection !== c.name) return false;
+      const b = byName.get(c.name);
+      if (!isShared(b)) return true;
+      return c.key ? e.collectionKey === c.key : !e.collectionKey || !b.declared.has(e.collectionKey);
+    },
+    listed(e) {
+      const b = byName.get(e.collection);
+      return !isShared(b) || !e.collectionKey || b.keylessCollections > 0 || b.declared.has(e.collectionKey) || !b.declared.size;
+    },
+    clashes: [...byName].flatMap(([name, b]) => isShared(b) ? [{ name, labels: keysOf(b).map((k) => label(name, k)),
+      keyless: b.keylessCollections > 0 || b.keylessView, undeclared: b.keylessCollections ? [] : undeclaredOf(b).map((k) => label(name, k)) }] : []),
+  };
+}
 // The extension the request names a mode for, and that mode's value (exact, else differing only in case).
 function extensionValue(v: Variable, req: ModeRequest): { mode: string; raw: VariableValue } | undefined {
   for (const e of v.extensions || []) {
-    const want = modeFor(req.byCollection, e.collection, e.collectionKey);
+    const want = req.brand ? (req.brand(e) ? req.mode : undefined) : modeFor(req.byCollection, e.collection, e.collectionKey);
     if (want === undefined) continue;
     const values = e.values || {};
     const lower = want.toLowerCase();
@@ -267,4 +333,4 @@ function variableResolver(input: VariableSource | null | undefined | ReadonlyArr
   };
 }
 
-export { variableResolver, defaultModeName, baseValue, readColour, extensionOverrides, extensionRow };
+export { variableResolver, defaultModeName, baseValue, readColour, extensionOverrides, extensionRow, brandsOf };
