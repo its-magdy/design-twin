@@ -961,6 +961,10 @@ function brandsOf(source) {
       if (!isShared(b)) return true;
       return c.key ? e.collectionKey === c.key : !e.collectionKey || !b.declared.has(e.collectionKey);
     },
+    listed(e) {
+      const b = byName.get(e.collection);
+      return !isShared(b) || !e.collectionKey || b.keylessCollections > 0 || b.declared.has(e.collectionKey) || !b.declared.size;
+    },
     clashes: [...byName].flatMap(([name, b]) => isShared(b) ? [{
       name,
       labels: keysOf(b).map((k) => label(name, k)),
@@ -2839,6 +2843,8 @@ function collectionOf(v, collections) {
 function planModeScopes(designSystem) {
   const collections = designSystem && designSystem.collections || [];
   const vars = designSystem && designSystem.variables || [];
+  const brands = brandsOf(designSystem);
+  const overridesOf = (v) => extensionOverrides(v).filter((o) => brands.listed(o.extension));
   const groupIds = /* @__PURE__ */ new Map();
   collections.forEach((c, i) => groupIds.set(c, "c" + i));
   const groupOf = (v) => {
@@ -2861,7 +2867,7 @@ function planModeScopes(designSystem) {
   const overrideCount = /* @__PURE__ */ new Map();
   for (const v of vars) {
     if (!segs(v.name).length || !emitted(v)) continue;
-    for (const { extension } of extensionOverrides(v)) {
+    for (const { extension } of overridesOf(v)) {
       const g2 = groupOf(extensionRow(v, extension));
       overrideCount.set(g2, (overrideCount.get(g2) ?? 0) + 1);
     }
@@ -2884,8 +2890,8 @@ function planModeScopes(designSystem) {
   const used = /* @__PURE__ */ new Set();
   for (const g of qualified) {
     const slug = slugOf(g);
-    const key = collOfGroup.get(g)?.key;
-    let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug(keyTag(key)) : "");
+    const c = collOfGroup.get(g), key = c?.key;
+    let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug(c.extended && brands.tag(c.name, key) || keyTag(key)) : "");
     for (let n = 2; used.has(attr); n++) attr = "data-theme-" + slug + "-" + n;
     used.add(attr);
     attrOf.set(g, attr);
@@ -2903,7 +2909,7 @@ function planModeScopes(designSystem) {
     const list = groupsPerMode.get(m) || [];
     return { collection: nameOf(g), attribute: list.length > 1 || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
-  return { groupOf, scope, warnings };
+  return { groupOf, overridesOf, scope, warnings };
 }
 function modeBlocks(plan) {
   const blocks = /* @__PURE__ */ new Map();
@@ -2959,7 +2965,7 @@ function toCSS(designSystem, opts, notes) {
       if (JSON.stringify(values[m]) === baseStr) continue;
       perMode.set(v, m, varName, `  ${varName}: ${val(values[m])};`);
     }
-    for (const { extension, mode, value } of extensionOverrides(v)) overrides.set(extensionRow(v, extension), mode, varName, `  ${varName}: ${val(value)};`);
+    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, varName, `  ${varName}: ${val(value)};`);
   }
   const out = rootLines.size ? ":root {\n" + [...rootLines.values()].join("\n") + "\n}\n" : "";
   return out + perMode.render(opts && opts.selector) + overrides.render(opts && opts.selector);
@@ -3067,7 +3073,7 @@ function toTailwind(designSystem, opts, notes) {
       if (JSON.stringify(values[m]) === baseStr) continue;
       perMode.set(v, m, name, `  ${name}: ${val(values[m])};`);
     }
-    for (const { extension, mode, value } of extensionOverrides(v)) overrides.set(extensionRow(v, extension), mode, name, `  ${name}: ${val(value)};`);
+    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, name, `  ${name}: ${val(value)};`);
   }
   if (leftOut.length) {
     warnings.push(`theme.css leaves out ${leftOut.length} STRING token(s) that are not font families (${leftOut.slice(0, 4).map((n) => `'${n}'`).join(", ")}${leftOut.length > 4 ? `, \u2026 +${leftOut.length - 4} more` : ""}) \u2014 a value like 'Semi Bold' is not usable in @theme and generates no utility. They are kept in tokens.dtcg.json and tokens.css (written with --also-generic); scope a font-family STRING to FONT_FAMILY in Figma to get a --font-figma-* utility`);

@@ -738,6 +738,9 @@ function cssPlan(designSystem: TokensDoc | null | undefined): IdPlan {
 /** What a block's selector is scoped by — handed to opts.selector. */
 export interface ModeScope { collection: string | undefined; attribute: string }
 interface ModeScopePlan {
+  /** the extended collections' values `v` gets a line for: not those of a brand the export does not list, which would
+   *  land under the selector of the one it does list by that name */
+  overridesOf: (v: Variable) => ReturnType<typeof extensionOverrides>;
   groupOf: (v: Variable) => string;
   scope: (group: string, mode: string) => ModeScope;
   warnings: string[];
@@ -761,6 +764,8 @@ function collectionOf(v: Variable, collections: readonly VariableCollection[]): 
 function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePlan {
   const collections = (designSystem && designSystem.collections) || [];
   const vars = (designSystem && designSystem.variables) || [];
+  const brands = brandsOf(designSystem);
+  const overridesOf = (v: Variable): ReturnType<typeof extensionOverrides> => extensionOverrides(v).filter((o) => brands.listed(o.extension));
   const groupIds = new Map<VariableCollection, string>();
   collections.forEach((c, i) => groupIds.set(c, "c" + i));
   const groupOf = (v: Variable): string => { const c = collectionOf(v, collections); return c ? groupIds.get(c) ?? "" : ""; };
@@ -785,7 +790,7 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   const overrideCount = new Map<string, number>();
   for (const v of vars) {
     if (!segs(v.name).length || !emitted(v)) continue;
-    for (const { extension } of extensionOverrides(v)) {
+    for (const { extension } of overridesOf(v)) {
       const g = groupOf(extensionRow(v, extension));
       overrideCount.set(g, (overrideCount.get(g) ?? 0) + 1);
     }
@@ -809,8 +814,8 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   const used = new Set<string>();
   for (const g of qualified) {
     const slug = slugOf(g);
-    const key = collOfGroup.get(g)?.key;
-    let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug(keyTag(key)) : "");
+    const c = collOfGroup.get(g), key = c?.key;
+    let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug((c.extended && brands.tag(c.name, key)) || keyTag(key)) : "");
     for (let n = 2; used.has(attr); n++) attr = "data-theme-" + slug + "-" + n; // no key to tell them apart
     used.add(attr);
     attrOf.set(g, attr);
@@ -828,7 +833,7 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     const list = groupsPerMode.get(m) || [];
     return { collection: nameOf(g), attribute: list.length > 1 || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
-  return { groupOf, scope, warnings };
+  return { groupOf, overridesOf, scope, warnings };
 }
 /** Non-default-mode lines, grouped by (collection, mode) in first-seen order. */
 interface ModeBlocks { set: (v: Variable, mode: string, prop: string, line: string) => void; render: (selector?: EmitOpts["selector"]) => string }
@@ -895,7 +900,7 @@ function toCSS(designSystem: TokensDoc | null | undefined, opts?: EmitOpts, note
       if (JSON.stringify(values[m]) === baseStr) continue; // dedup vs the EMITTED base (handles undefined-default)
       perMode.set(v, m, varName, `  ${varName}: ${val(values[m])};`);
     }
-    for (const { extension, mode, value } of extensionOverrides(v)) overrides.set(extensionRow(v, extension), mode, varName, `  ${varName}: ${val(value)};`);
+    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, varName, `  ${varName}: ${val(value)};`);
   }
   const out = rootLines.size ? ":root {\n" + [...rootLines.values()].join("\n") + "\n}\n" : "";
   return out + perMode.render(opts && opts.selector) + overrides.render(opts && opts.selector);
@@ -1047,7 +1052,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
       if (JSON.stringify(values[m]) === baseStr) continue;
       perMode.set(v, m, name, `  ${name}: ${val(values[m])};`);
     }
-    for (const { extension, mode, value } of extensionOverrides(v)) overrides.set(extensionRow(v, extension), mode, name, `  ${name}: ${val(value)};`);
+    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, name, `  ${name}: ${val(value)};`);
   }
   if (leftOut.length) {
     warnings.push(`theme.css leaves out ${leftOut.length} STRING token(s) that are not font families (${leftOut.slice(0, 4).map((n) => `'${n}'`).join(", ")}${leftOut.length > 4 ? `, … +${leftOut.length - 4} more` : ""}) — ` +

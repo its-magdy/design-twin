@@ -2316,6 +2316,11 @@ await (async () => {
       contents(d, `Brand (${near.key})`).startsWith("tokens/brand-aaaa1111f.sun.json level=9")));
   check("[same-name brands] a brand the export does not list as a collection: the warning says which files lack it",
     clash(two(A, B, [A]))[0]?.includes(`does not list '${L2}' as a collection`) === true && !/does not list/.test(clash(ds)[0] ?? ""));
+  const unlisted = two(A, B, [A]);
+  check("[same-name brands] …and its value is not written under the other brand's selector, in tokens.css or theme.css",
+    [toCSS(unlisted), toTailwind(unlisted).text].every((css) => css.includes(": 5px;") && !css.includes(": 9px;")));
+  check("[same-name brands] CSS: keys that start alike give the same selectors in either order",
+    [two(A, near), two(A, near, [near, A])].every((d) => /\[data-theme-brand-aaaa11110="Sun"\] \{\n  --level: 5px;/.test(toCSS(d)) && /\[data-theme-brand-aaaa1111f="Sun"\] \{\n  --level: 9px;/.test(toCSS(d))));
   const literal = tokens({ collections: [base, coll(A), coll(B), coll({ name: L1, key: "cccc3333" })], variables: [num("level", [view(A, 5), view(B, 9), view({ name: L1, key: "cccc3333" }, 6)])] });
   check("[same-name brands] a brand literally named like that label keeps its own value",
     overridesOf(literal, "level") === JSON.stringify({ [L1 + "'"]: { modes: { Sun: 5 } }, [L2]: { modes: { Sun: 9 } }, [L1]: { modes: { Sun: 6 } } }));

@@ -113,6 +113,8 @@ export interface Brands {
   tag(name: string, key?: string): string | undefined;
   /** whether `e` is the collection `c`'s view of its variable */
   owns(c: VariableCollection, e: VariableExtension): boolean;
+  /** false when `e` is of a brand the catalog lists no collection for, though it lists another of that name */
+  listed(e: VariableExtension): boolean;
   /** one entry per name several brands have. keyless: one has no key, so its values may be mixed with another's;
    *  undeclared: those only variables name, with no collection of their own */
   clashes: Array<{ name: string; labels: string[]; keyless: boolean; undeclared: string[] }>;
@@ -156,6 +158,10 @@ function brandsOf(source: VariableSource | null | undefined): Brands {
       const b = byName.get(c.name);
       if (!isShared(b)) return true;
       return c.key ? e.collectionKey === c.key : !e.collectionKey || !b.declared.has(e.collectionKey);
+    },
+    listed(e) {
+      const b = byName.get(e.collection);
+      return !isShared(b) || !e.collectionKey || b.keylessCollections > 0 || b.declared.has(e.collectionKey) || !b.declared.size;
     },
     clashes: [...byName].flatMap(([name, b]) => isShared(b) ? [{ name, labels: keysOf(b).map((k) => label(name, k)),
       keyless: b.keylessCollections > 0 || b.keylessView, undeclared: b.keylessCollections ? [] : undeclaredOf(b).map((k) => label(name, k)) }] : []),
