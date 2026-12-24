@@ -3951,7 +3951,7 @@
     const bad = [".", "{", "}"].filter((c) => name.indexOf(c) >= 0);
     if (!bad.length) {
       if (name.split("/").some((part) => part === "")) return "Figma refuses an empty part in a variable's name ('" + name + "'): every '/' stands between two names, e.g. 'color/brand'";
-      return name.charAt(0) === "$" ? "Figma refuses a variable's name that starts with '$' ('" + name + "')" : null;
+      return name.split("/").some((part) => part.charAt(0) === "$") ? "Figma refuses '$' at the start of a variable's name or of a part of it ('" + name + "')" : null;
     }
     return "Figma refuses " + bad.map((c) => "'" + c + "'").join(" and ") + " in a variable's name ('" + name + "'); groups are written with '/', e.g. '" + name.replace(/[{}]/g, "").replace(/\.+/g, "/") + "'";
   }
@@ -17585,6 +17585,7 @@
     const page = pageHolding(t.node);
     const flow = page ? (page.flowStartingPoints || []).filter((f) => own4.has(f.nodeId))[0] : void 0;
     if (flow) out.push("the flow '" + flow.name + "' it starts");
+    else if (!t.node.visible && t.node.parent && (t.node.parent.type === "PAGE" || t.node.parent.type === "SECTION")) out.push("a flow it may start (Figma does not list one while the layer is hidden)");
     return out;
   }
   function linksOn(page) {

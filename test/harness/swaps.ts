@@ -265,6 +265,11 @@ export const cases: Case[] = [{
     ok("[SWAP-ROOT] approved: the instance is hidden, at 50%, with the link (" + (r.error ?? JSON.stringify(links)) + ")",
       r.ok && inst?.type === "INSTANCE" && inst.visible === false && inst.opacity === 0.5 && JSON.stringify(links) === JSON.stringify([{ ...link(id(n.plain)), trigger: { type: "MOUSE_ENTER", delay: 0 } }]));
     ok("[SWAP-ROOT] …and the reply names the flow Figma started for it", r.applied[0]?.flowAdded === "Flow 1" && (page.flowStartingPoints as unknown[]).length === 1);
+    const top = make(w, "createFrame", "Top copy");
+    const topLost = async (): Promise<string> => ((await impact(w, [{ op: "replaceWithInstance", nodeId: id(top), component: "Card" }]))[0]?.swap?.lost ?? []).join("; ");
+    const shown = await topLost();
+    top.visible = false;
+    ok("[SWAP-ROOT] a hidden frame at the top of its page: a flow Figma does not list is said to be possible (" + (await topLost()) + ")", !/flow/.test(shown) && /a flow it may start/.test(await topLost()));
     // Edits turned off while the links are being set, the designer adding a flow of their own meanwhile: it stays.
     page.flowStartingPoints = [];
     n.plain.reactions = [link(id(n.screen))];

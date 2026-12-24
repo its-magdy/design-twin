@@ -143,8 +143,8 @@ says("…and a count that may be low says so", varLine({ follows: 2, followsUnre
 
 console.log("\nwhat Figma refuses fails the dry run:");
 const refusal = (o: Record<string, unknown>): string => String(writeOpError(o, 0));
-for (const name of ["space.md", "{gap}", "a.b/c", "a//b", "/a", "a/", "$a"]) check(`a variable named '${name}' (got ${refusal({ op: "createVariables", collection: "C", variables: [[name, "number", 1]] })})`, /ops\[0\]\.variables\[0\]\[0\]: Figma refuses/.test(refusal({ op: "createVariables", collection: "C", variables: [[name, "number", 1]] })));
-check("…a group with '/' is fine", writeOpError({ op: "createVariables", collection: "C", variables: [["space/md", "number", -4]] }, 0) === null);
+for (const name of ["space.md", "{gap}", "a.b/c", "a//b", "/a", "a/", "$a", "a/$b"]) check(`a variable named '${name}' (got ${refusal({ op: "createVariables", collection: "C", variables: [[name, "number", 1]] })})`, /ops\[0\]\.variables\[0\]\[0\]: Figma refuses/.test(refusal({ op: "createVariables", collection: "C", variables: [[name, "number", 1]] })));
+check("…a group with '/' is fine", writeOpError({ op: "createVariables", collection: "C", variables: [["space/md", "number", -4], ["a$b", "number", 1], ["a / b", "number", 1]] }, 0) === null);
 for (const [o, field] of [[{ op: "createFrame", width: -10, height: 20 }, "width"], [{ op: "createFrame", width: 10, height: -1 }, "height"], [{ op: "createText", text: "a", fontSize: -12 }, "fontSize"], [{ op: "createFrame", padding: [0, -4, 0, 0] }, "padding"]] as Array<[Record<string, unknown>, string]>) {
   check(`a negative ${field} (got ${refusal(o)})`, new RegExp("ops\\[0\\]\\." + field + "` is not ").test(refusal(o)));
 }

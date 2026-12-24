@@ -187,6 +187,8 @@ function lostLinksTo(t: SwapTarget, own: ReadonlySet<string>, links: ReadonlyArr
   const page = pageHolding(t.node);
   const flow = page ? (page.flowStartingPoints || []).filter((f) => own.has(f.nodeId))[0] : undefined;
   if (flow) out.push("the flow '" + flow.name + "' it starts");
+  // Seen live: Figma leaves a hidden frame's flow out of the page's list, and the flow goes with the frame all the same.
+  else if (!t.node.visible && t.node.parent && (t.node.parent.type === "PAGE" || t.node.parent.type === "SECTION")) out.push("a flow it may start (Figma does not list one while the layer is hidden)");
   return out;
 }
 /** Every prototype link on `page`: the layer it is on, and the ids it goes to. */
