@@ -207,7 +207,7 @@ console.log("\nvariables.json: brands (extended collections) read by different p
   };
   const lib = (name: string, more: Partial<Brand> = {}): Brand => ({ name, remote: true, ...more }), local = (name: string, more: Partial<Brand> = {}): Brand => ({ name, remote: false, ...more });
   type Pull = [doc: ReturnType<typeof read>, screen: string, file?: string];
-  const run = (...pulls: Pull[]) => pulls.reduce<ReturnType<typeof mergeVariablesDoc> | null>((r, [d, screen, file = "Product"]) => mergeVariablesDoc(r && JSON.parse(JSON.stringify(r.doc)), d, { screen, ...(file ? { sourceFile: file } : {}), at: "2026-12-01T00:00:00Z" }), null);
+  const run = (...pulls: Pull[]) => pulls.reduce<ReturnType<typeof mergeVariablesDoc> | null>((r, [d, screen, file = "Product"]) => mergeVariablesDoc(r && (JSON.parse(JSON.stringify(r.doc)) as unknown), d, { screen, ...(file ? { sourceFile: file } : {}), at: "2026-12-01T00:00:00Z" }), null);
   const show = (r: ReturnType<typeof run>): string => (r?.doc.variables[0]?.extensions ?? []).map((e) => `${e.collection}:${Object.entries(e.values).map(([m, v]) => m + "=" + JSON.stringify(v).replace(/"/g, "")).join(",")}`).join(" ");
   const colls = (r: ReturnType<typeof run>): string => (r?.doc.collections ?? []).map((c) => c.name).join();
   const is = (label: string, got: string, want: string): void => { check(`${label} (got ${got || "nothing"})`, got === want); };
@@ -217,7 +217,7 @@ console.log("\nvariables.json: brands (extended collections) read by different p
   is("the second screen's brand does not replace the first one's", show(run(...ab)), `${A} ${B}`);
   is("…and pulling the first again keeps both, in the same order", show(run(...ab, [read([lib("a")]), "A"])), `${A} ${B}`);
   is("a brand read again takes the new values, whole", show(run(...ab, [read([lib("a", { light: "#a0a0a0" })]), "A"])), `a:Sun=#a0a0a0,Night=#000000 ${B}`);
-  is("two brands of one name are two brands", String(run([read([lib("a")]), "A"], [{ ...read([lib("a")]), ...JSON.parse(JSON.stringify(read([lib("a")])).replaceAll('"k-a"', '"k-2"')) }, "B"])?.doc.variables[0]?.extensions?.length), "2");
+  is("two brands of one name are two brands", String(run([read([lib("a")]), "A"], [JSON.parse(JSON.stringify(read([lib("a")])).replaceAll('"k-a"', '"k-2"')) as ReturnType<typeof read>, "B"])?.doc.variables[0]?.extensions?.length), "2");
   const dead = JSON.parse(JSON.stringify(read([lib("a")], { hygiene: ["broken alias in 'surface' — target V:9 could not be resolved"] })).replace('"#aaaaaa"', '{"aliasOf":"V:9"}')) as ReturnType<typeof read>;
   is("the broken-alias line of the brand that was not read stays", String(run([dead, "A"], [read([lib("b")]), "B"])?.doc.hygiene.filter((h) => /V:9/.test(h)).length), "1");
   is("…and goes once that brand is read without it", String(run([dead, "A"], [read([lib("b")]), "B"], [read([lib("a")]), "A"])?.doc.hygiene.filter((h) => /V:9/.test(h)).length), "0");
