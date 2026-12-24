@@ -60,6 +60,8 @@ console.log("\nrouteForLink — the linked file, or a refusal:");
   check("a branch link is read from the branch, and never from its main file", await ask(fake([app, clientRow({ connId: "c4", file: "Branch", fileKey: "CCC333" })]), branch) === "Branch" && (await ask(fake([app]), branch)).includes("CCC333"));
   const late = fake([], [kit], [app]);
   check("another file lands first and answers, the linked one a moment later: the linked one is read", await ask(late, LINK) === "App" && late.targets.join() === ",AAA111");
+  check("a main file whose NAME holds the branch's key does not answer for it", (await ask(fake([clientRow({ connId: "c5", file: "App CCC333", fileKey: "AAA111" })]), branch)).includes("fileKey AAA111"));
+  check("both files connect after the look: the link says which, so nobody is asked", await ask(fake([], [kit, app]), LINK) === "App" && await ask(fake([], [kit, old]), LINK) === "say which one");
   const waits = fake([app]);
   await routeForLink(waits.base, LINK).connect(null);
   await routeForLink(waits.base, LINK).connect("Kit");

@@ -373,6 +373,9 @@ function readArgs(args: string[]) {
     const row = COMMAND_ROWS.find((r) => r.flag === f);
     if (row?.value) {
       const typed = takeValues(args, f, row.value.missing, consumedIdx);
+      // The same id in two files is two layers, which oneValue (it compares the ids) cannot see.
+      const files = row.value.nodeId ? [...new Set(typed.map(linkFileKey).filter((k) => k !== null))] : [];
+      if (files.length > 1) throw new UsageError(`${f} takes one value, got links to ${files.length} files (${files.join(", ")}) — run the command once for each.`);
       if (row.value.nodeId) link = typed.find((x) => linkFileKey(x) !== null) ?? link;
       const taken = typed.map((x) => (row.value?.nodeId ? toNodeId(x) : x));
       const one = row.value.many ? undefined : oneValue(f, taken);
@@ -596,7 +599,7 @@ function argConflict(p: ParsedArgs, exists: (p: string) => boolean = fs.existsSy
 function strayWord(p: ParsedArgs, exists: (p: string) => boolean): string | null {
   const typed = p.command.flag === null ? "" : `\`${p.command.flag}\` `;
   const takesNode = p.command.value?.nodeId === true;
-  const node = p.positionals.find((w) => !path.isAbsolute(w) && !/^\.{1,2}[\\/]/.test(w) && (/^https?:\/\//i.test(w) || /(^|\.)figma\.com\//i.test(w) || /node-id=/.test(w) || (parseNodeId(w) !== undefined && !/^\d+$/.test(w))) && !exists(w));
+  const node = p.positionals.find((w) => !path.isAbsolute(w) && !/^\.{1,2}[\\/]/.test(w) && (/^https?:\/\//i.test(w) || /(^|\.)figma\.com\//i.test(w) || /(^|[?&])node-id=/.test(w) || (!/[\\/]/.test(w) && parseNodeId(w) !== undefined && !/^\d+$/.test(w))) && !exists(w));
   if (node !== undefined) {
     const id = parseNodeId(node);
     if (id === undefined) return `'${node}' is a link, not an output folder, and it names no layer. In Figma, right-click the frame, Copy link to selection, then: dtwin pull --node '<link>' (or \`dtwin pull\` for the page that is open).`;

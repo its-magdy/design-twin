@@ -33,14 +33,18 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
     async request(cmd, args, o = {}) {
       // Asked for by its key, the route waits for the linked file as for any named one (its window may be a redial behind).
       const byKey = async () => {
+        let sent;
         try {
-          return await route.request(cmd, args, { ...o, target: key });
+          sent = await route.request(cmd, args, { ...o, target: key });
         } catch (e) {
           if (o.signal?.aborted) throw e;
           const now = await route.listClients();
           if (now.length && now.every(other)) throw wrongFile(key, now);
           throw e;
         }
+        // A target also matches part of a file NAME, and a name can hold a key.
+        if (sent.client && other(sent.client)) throw wrongFile(key, [sent.client]);
+        return sent;
       };
       const rows = await route.listClients();
       if (o.target) {
@@ -49,7 +53,14 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
       } else if (rows.some((c) => c.fileKey === key) || (rows.length && rows.every(other))) {
         return byKey();
       }
-      const sent = await route.request(cmd, args, o);
+      let sent;
+      try {
+        sent = await route.request(cmd, args, o);
+      } catch (e) {
+        // Several files may have connected after the look above, so that "say which one" is asked: the link says it.
+        if (o.target || o.signal?.aborted || !(await route.listClients()).some((c) => c.fileKey === key)) throw e;
+        return byKey();
+      }
       if (!sent.client || !other(sent.client)) return sent;
       // Another file connected after the look above and answered. Nothing has been written: ask for the linked one.
       if (o.target) throw wrongFile(key, [sent.client]);

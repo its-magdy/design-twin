@@ -226,9 +226,10 @@ console.log("\nfigma-pull args — a word that is not a folder never starts a pu
 
   const link = "https://www.figma.com/design/AAA111/App?node-id=12-34";
   for (const argv of [[link], ["pull", link], ["12:34"], ["pull", "12-34"], ["I1:2;3:4"], ["--all-pages", link]]) check(`${argv.join(" ")}: refused, pointing at --node`, typed(argv).includes(`dtwin pull --node '${argv.find((a) => /\d/.test(a)) ?? ""}'`));
+  check("the same id in links to two files is two layers: refused; the same link twice is one", /links to 2 files \(AAA111, BBB222\)/.test(typed(["--node", link, "--node", link.replace("AAA111", "BBB222")])) && typed(["--node", link, "--node", link]) === "accepted");
   check("a link that names no layer says how to copy one that does", /names no layer/.test(typed(["https://www.figma.com/design/AAA111/App"])));
   check("a second node beside a command that takes one is refused", /takes one node/.test(typed(["screenshot", "1:2", "3:4"])) && /takes one node/.test(typed(["pull", "--node", "1:2", link])));
-  check("an id-shaped folder: ./name, or one that exists", typed(["./12-34"]) === "accepted" && typed(["pull", "./node-id=1-2"]) === "accepted" && typed(["../node-id=1-2"]) === "accepted" && validateArgs(readArgs(["12-34"]), (p) => p === "12-34").error === null);
+  check("an id-shaped folder: ./name, or one that exists", typed(["./12-34"]) === "accepted" && typed(["pull", "./node-id=1-2"]) === "accepted" && typed(["../node-id=1-2"]) === "accepted" && typed(["exports/node-id=1-2"]) === "accepted" && typed(["node-id=1-2"]) !== "accepted" && validateArgs(readArgs(["12-34"]), (p) => p === "12-34").error === null);
   check("a date or a bare number is a folder", typed(["2026-12-24"]) === "accepted" && typed(["2026"]) === "accepted");
 
   check("a second word is refused, not dropped", /got 2 \('out', 'extra'\)/.test(typed(["pull", "out", "extra"])));

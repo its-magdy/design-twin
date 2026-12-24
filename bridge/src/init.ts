@@ -119,12 +119,15 @@ function expandMcpVars(s: string, env: Env): { text: string; unset: string[] } {
   return { text, unset };
 }
 
-/** An entry that may be ours, though this shell cannot say: an argument it cannot expand stands where the script would,
- *  and the entry's key or that variable is named after Design Twin (or its server). Registering beside it could start two. */
-function maybeOurMcpEntry(key: string, e: unknown, env: Env = process.env): boolean {
-  if (!isRecord(e) || !Array.isArray(e.args)) return false;
-  const unset = e.args.flatMap((a) => expandMcpVars(String(a), env).unset);
-  return unset.length > 0 && [key, ...unset].some((n) => /design[-_ ]?twin|dtwin|figma[-_ ]?mcp/i.test(n));
+/** An entry that may be ours, though this shell cannot say: bun (or node, or a command that is itself unset) runs a script
+ *  whose whole path is a variable it has no value for. Registering beside it could start the server twice. A variable
+ *  anywhere else (another server's URL or key) says nothing about whose it is. */
+function maybeOurMcpEntry(e: unknown, env: Env = process.env): boolean {
+  if (!isRecord(e) || typeof e.command !== "string" || !Array.isArray(e.args)) return false;
+  const cmd = expandMcpVars(e.command, env);
+  if (!cmd.unset.length && !/^(bun|node)(\.exe)?$/i.test(path.basename(cmd.text))) return false;
+  const script = e.args.map((a) => expandMcpVars(String(a), env).text).find((a) => !a.startsWith("-") && a !== "run");
+  return script !== undefined && /^\$\{[^}]*\}$/.test(script);
 }
 
 /** The variables an entry's command and arguments use that this shell cannot give a value for. Claude Code may be
@@ -204,7 +207,7 @@ function mcpEntryProblems(e: unknown, { exists = fs.existsSync, which = (c) => B
     if (base !== "bun" && !cmd.unset.length) out.push(`it does not run the server with bun (\`${shown}\`)`);
     else {
       // An argument this shell cannot expand may BE the flag: nothing to conclude, as with a path.
-      const unread = rawArgs.slice(0, i).some((a) => expandMcpVars(a, env).unset.length > 0);
+      const unread = rawArgs.slice(0, i).some((a) => expandMcpVars(a, env).text.startsWith("${"));
       const missing = unread ? [] : BUN_FLAGS.filter((f) => { const at = args.indexOf(f); return at < 0 || at > i; });
       if (missing.length) out.push(`bun runs it without ${missing.join(" and ")} (a project's .env would reach the server, and a missing import would be fetched from the registry)`);
     }
@@ -380,7 +383,7 @@ function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, token }: P
       // Ours under ANY key (older inits wrote "figma"): a second entry would start a second server
       // and the two would fight over port 8787.
       const mine = Object.keys(servers).find((k) => isOurMcpEntry(servers[k], probe?.env));
-      const maybe = mine === undefined ? Object.keys(servers).find((k) => maybeOurMcpEntry(k, servers[k], probe?.env)) : undefined;
+      const maybe = mine === undefined ? Object.keys(servers).find((k) => maybeOurMcpEntry(servers[k], probe?.env)) : undefined;
       // Ours, but it cannot start: a bun or a figma-mcp.ts that has since moved (a deleted clone, a Homebrew upgrade, a
       // bunx cache Bun cleaned), a Node-era entry (`node …/bridge/dist/figma-mcp.js`), or one that starts only as long
       // as bunx can fetch the package (`bunx @design-twin/dtwin mcp`). Left as is, Claude Code would
