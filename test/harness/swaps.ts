@@ -206,6 +206,45 @@ export const cases: Case[] = [{
       && instances.length === 1 && r.applied.length === 1 && r.applied[0]?.swapped === id(n.plain) && /1 node\(s\) deleted before it cannot be brought back/.test(r.error ?? ""));
   },
 }, {
+  name: "two swaps, a layer or a new instance moved inside one of them while the batch ran: nothing is removed (#306)",
+  async run() {
+    const into = (p: FakeNode, c: FakeNode): void => { (p.appendChild as (c: FakeNode) => void)(c); };
+    // Two copies this session made, so no card. The last swap gives its instance a prototype link: an await, when `edit` runs.
+    const run = async (edit: (w: World, a: FakeNode, b: FakeNode, card: FakeNode) => void) => {
+      const w = await swapWorld();
+      const made = await write(w, ["A", "B"].map((name): WriteOp => ({ op: "createTree", tree: { name, children: [{ text: "Plan", name: "Title" }] } })));
+      const [a, b] = ["A", "B"].map((name) => w.made.find((x) => x.name === name));
+      if (!made.ok || !a || !b) throw new Error("not made: " + String(made.error));
+      b.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: String(w.n.screen.id), navigation: "NAVIGATE", transition: null }] }];
+      const ids = [String(a.id), String(b.id)];
+      let on = false;
+      w.hooks.onReactions = async () => { if (!on) { on = true; edit(w, a, b, w.n.card); } };
+      const r = await write(w, ids.map((nodeId): WriteOp => ({ op: "replaceWithInstance", nodeId, component: "Card" })));
+      w.hooks.onReactions = undefined;
+      if (!on) throw new Error("the edit never ran");
+      const stay = await Promise.all(ids.map(async (id) => (await w.figma.getNodeByIdAsync(id)) !== null));
+      return { r, stay, instances: w.alive().filter((x) => x.type === "INSTANCE" && x.mainComponent === w.n.card).length };
+    };
+    const instances = (w: World, card: FakeNode): FakeNode[] => w.alive().filter((x) => x.type === "INSTANCE" && x.mainComponent === card);
+    for (const [what, edit, says] of [
+      ["B moved into A", (_w, a, b) => into(a, b), /'B' .* is now inside 'A' .*, which ops\[0\] replaces too/],
+      ["A moved into B", (_w, a, b) => into(b, a), /'A' .* is now inside 'B' .*, which ops\[1\] replaces too/],
+      ["A's new instance moved into B", (w, _a, b, card) => { const i = instances(w, card)[0]; if (i) into(b, i); }, /the instance made for 'A' .* is now inside 'B' .*, which ops\[1\] replaces/],
+      ["A's new instance moved into A itself", (w, a, _b, card) => { const i = instances(w, card)[0]; if (i) into(a, i); }, /the instance made for 'A' .* is now inside 'A' .*, which ops\[0\] replaces/],
+    ] as Array<[string, (w: World, a: FakeNode, b: FakeNode, card: FakeNode) => void, RegExp]>) {
+      const x = await run(edit);
+      ok(`[SWAP-NESTED-RACE] ${what}: both layers stay and both instances are taken back (${x.r.error ?? "ok"})`,
+        x.r.ok === false && x.stay.every(Boolean) && x.instances === 0 && x.r.applied.length === 0 && says.test(x.r.error ?? "") && !/cannot be brought back/.test(x.r.error ?? ""));
+    }
+    for (const [what, edit] of [
+      ["nothing moved", () => {}],
+      ["A's new instance moved into a frame that stays", (w, _a, _b, card) => { const i = instances(w, card)[0], s = w.alive().find((x) => x.name === "Screen"); if (i && s) into(s, i); }],
+    ] as Array<[string, (w: World, a: FakeNode, b: FakeNode, card: FakeNode) => void]>) {
+      const x = await run(edit);
+      ok(`[SWAP-NESTED-RACE] ${what}: both are replaced (${x.r.error ?? "ok"})`, x.r.ok === true && !x.stay.some(Boolean) && x.instances === 2);
+    }
+  },
+}, {
   name: "a nested instance of another component is lost, not silently swapped",
   async run() {
     const w = await swapWorld();

@@ -55,6 +55,9 @@ list of merged PRs.
   keep: links to the layer, links on layers inside it, the flow it starts, a link that starts on drag.
 - `setReactions` on a layer that has a drag interaction is refused before anything runs, in the dry run too, since Figma would not let the
   plugin put the drag back.
+- A batch that deletes two layers no longer fails with one already gone when you move one of them inside the other while
+  it runs. It is refused before anything is deleted, and its other changes are put back. `replaceWithInstance` does the
+  same, and no longer removes a new instance you moved into a layer it is about to replace. Update the Figma plugin.
 - A pull no longer loses what earlier pulls into the same directory wrote:
   - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
     disk but `pages/index.json` no longer listed them.

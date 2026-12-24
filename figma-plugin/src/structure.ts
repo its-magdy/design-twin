@@ -33,7 +33,7 @@ import { createdThisSession, layersTaken } from "./session";
 import { changesBefore, leavesLayout } from "./patch";
 import { newRestorePass, type Change, type OpProblem } from "./write-batch";
 import { addPlace, addSize, coordTo, keptSentence, sizeTo, sizingField, sizingTo, watch } from "./kept";
-import { goneFrom, nodeById, stillInDocument } from "./node-lookup";
+import { goneFrom, inDocument, nodeById, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 
 type Parent = PageNode | (SceneNode & ChildrenMixin);
@@ -264,6 +264,30 @@ export function checkDelete(t: DeleteTarget): void {
   stillInDocument(t.node); // resolved before the batch ran: deleted since, it fails as its lookup would have
   const wrong = nodeProblem(t.node, "deleted") || deleteProblem(t.node);
   if (wrong) throw new Error(wrong);
+}
+/** A layer the batch removes that is now inside another one it removes, or a swap's new instance now inside one (`made`,
+ *  by op index): someone moved it there while the batch ran, as the batch was refused for one there before
+ *  (nestedDeletes). Asked right before the first removal, in the file as it is: the removal around it would take it too,
+ *  so its own would fail with layers already gone (or the instance would be lost, and the reply call it made). Either
+ *  order: a group goes with the last layer removed from it. Null when there is none. */
+export function nestedNow(deletes: ReadonlyMap<number, DeleteTarget>, made: ReadonlyMap<number, SceneNode>): { index: number; message: string } | null {
+  const byId = new Map<string, number>();
+  for (const [i, t] of deletes) byId.set(t.node.id, i);
+  const around = (from: BaseNode | null): { index: number; node: BaseNode } | null => {
+    for (let p = from; p; p = p.parent) { const index = byId.get(p.id); if (index !== undefined) return { index, node: p }; }
+    return null;
+  };
+  const why = " (a layer was moved while the batch ran); no delete ran — ";
+  for (const [index, t] of deletes) {
+    if (!inDocument(t.node)) continue; // checkDelete says so
+    const outer = around(t.node.parent);
+    if (outer) return { index, message: "node " + label(t.node) + " is now inside " + label(outer.node) + ", which ops[" + outer.index + "] " + (made.has(index) ? "replaces" : "deletes") + " too" + why + "move it out, or drop one of the two, and send the batch again" };
+    const inst = made.get(index);
+    if (!inst || !inDocument(inst)) continue;
+    const holds = around(inst.parent);
+    if (holds) return { index, message: "the instance made for " + label(t.node) + " is now inside " + label(holds.node) + ", which ops[" + holds.index + "] replaces" + why + "send the batch again" };
+  }
+  return null;
 }
 /** The batch's deletes checked whole, right before the first runs (after each one's checkDelete): they take no more than
  *  DELETE_LAYER_LIMIT layers the session did not create. Throws. */
