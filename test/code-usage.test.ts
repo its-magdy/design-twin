@@ -167,6 +167,10 @@ console.log("two properties of one name, written to Figma (figmaUsageOf):");
 
   const over = (props: MapEntry["props"], when: Record<string, string>) => figmaUsageOf(entry({ ...(props ? { props } : {}), variantOverrides: [{ when, code: { module: "@/ui/Live", export: "Live" } }] }), {}, undefined, "Live");
   check("a variantOverride with a condition on each writes both", same(over(pair.props, { State: "On", "State#4:0": "Ready" }).props, { State: "On", "State#4:0": "Ready" }) && same(over(undefined, { State: "On", "State#4:0": "Ready" }).props, { State: "On", "State#4:0": "Ready" }));
+  const own = (when: Record<string, string>) => figmaUsageOf(entry({ props: { "State#4:0": caption }, variantOverrides: [{ when, code: { module: "@/ui/Live", export: "Live" } }] }), { caption: "Ready" }, undefined, "Live");
+  check("a variantOverride's bare name never beats what the code passed for the whole key: warned", same(own({ State: "Idle" }).props, { "State#4:0": "Ready" }) && codes(own({ State: "Idle" })).join() === "conflicting-code-prop");
+  check("…the same value is no conflict, and is written once", same(own({ State: "Ready" }).props, { "State#4:0": "Ready" }) && codes(own({ State: "Ready" })).length === 0);
+  check("a name that holds a '#' itself is told apart too", same(figmaUsageOf(entry({ props: { State: axis, "State#Note#4:0": caption } }), code).props, { State: "On", "State#Note#4:0": "Ready" }));
   check("a variantOverride on a property that cannot be told apart writes nothing", same(over({ Label: caption, "Label#2:0": { kind: "string", codeProp: "hint" } }, { Label: "x" }).props, {}));
 }
 

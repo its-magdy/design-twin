@@ -31,7 +31,7 @@ function sameKeysOfBase(a: Record<string, unknown> | null | undefined, b: Record
   return ka.length > 1 && ka.length === kb.length && ka.every((k, i) => k === kb[i]);
 }
 
-/** A whole Figma property key, "Name#12:3". A variant axis never has the id: its key is its name. */
-const isWholeKey = (k: string): boolean => /^#\d+:\d+$/.test(k.slice(propBase(k).length));
+/** A whole Figma property key, "Name#12:3" (the name may hold a "#" too). A variant axis never has the id: its key is its name. */
+const isWholeKey = (k: string): boolean => /#\d+:\d+$/.test(k);
 
 export { propBase, propsByBase, keysOfBase, sameKeysOfBase, isWholeKey };

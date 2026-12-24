@@ -1232,6 +1232,7 @@ function sameKeysOfBase(a, b, base) {
   const ka = keysOfBase(a, base), kb = keysOfBase(b, base);
   return ka.length > 1 && ka.length === kb.length && ka.every((k, i) => k === kb[i]);
 }
+var isWholeKey = (k) => /#\d+:\d+$/.test(k);
 
 // design-to-code/drift-lint.ts
 var DEFAULT_MAX_AGE_MS = STALE_MS;
@@ -1346,6 +1347,7 @@ function driftLint(map, catalog, opts) {
     }
     for (const { pn, mp, def } of pairs) {
       const prop = mp.value;
+      if (prop.kind !== "enum" && def.key && isWholeKey(mp.orig) && isWholeKey(def.key) && mp.orig !== def.key) push(warnings, "stale-prop", `'${mapKey}'.props.${mp.orig}: Figma's key for it is now '${def.key}' \u2014 a write to Figma under the old key is refused; update the map`, { mapKey, prop: pn });
       const kind = prop.kind, expected = TYPE_TO_KIND[def.type];
       if (expected && kind && kind !== expected) {
         push(errors, "kind-mismatch", `'${mapKey}'.props.${mp.orig}: map kind '${kind}' but Figma type is ${def.type} (expected '${expected}')`, { mapKey, prop: pn });

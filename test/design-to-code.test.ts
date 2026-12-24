@@ -509,6 +509,9 @@ console.log("drift — two properties of one name:");
   check("[same-name] only one of the pair in the map: warned, not compared", lint({ State: text }, both) === "ambiguous-prop:State" && lint({ "State#4:0": axis }, both) === "ambiguous-prop:State");
   check("[same-name] only one of the pair in Figma: warned, not compared", lint({ State: text, "State#4:0": text }, { State: figmaAxis }) === "ambiguous-prop:State");
   check("[same-name] another key than the map's: warned on both sides, not compared", lint({ State: text, "State#9:9": text }, both) === "ambiguous-prop:State ambiguous-prop:State");
+  const now: Props = { Caption: { key: "Caption#3:0", type: "TEXT" } };
+  check("[same-name] a property made again under a new id: the map's old whole key is reported, the current one and a bare name are not",
+    lint({ "Caption#2:0": text }, now) === "stale-prop:Caption" && lint({ "Caption#3:0": text }, now) === "" && lint({ Caption: text }, now) === "");
   check("[same-name] no clash: an #id on one side still joins by the name", lint({ "State#1:0": axis }, { State: figmaAxis }) === "" && lint({ State: axis }, { "State#1:0": figmaText }) === "kind-mismatch:State");
 }
 

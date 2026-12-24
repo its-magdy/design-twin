@@ -247,12 +247,14 @@ function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string,
         const mapped = entry.props !== undefined && Object.hasOwn(entry.props, key);
         const k = mapped ? writeName(entry, key) : isWholeKey(key) ? key : propBase(key);
         if (k === null) continue; // warned above
-        const had = Object.prototype.hasOwnProperty.call(props, k) ? props[k] : undefined;
-        if (fromCode.has(k) && had !== undefined && String(had) !== want) {
+        // a bare name the map has only under a whole key may be that very property: a value the code passed for it stands
+        const said = mapped || fromCode.has(k) ? k : [...fromCode].find((x) => propBase(x) === k) ?? k;
+        const had = Object.prototype.hasOwnProperty.call(props, said) ? props[said] : undefined;
+        if (fromCode.has(said) && had !== undefined && String(had) !== want) {
           warn({ code: "conflicting-code-prop", prop: k, message: `'${name}'.${k}: the element's code props say '${String(had)}', the variantOverride for ${codeName} says '${want}': the code props' value is written` });
           continue;
         }
-        props[k] = want;
+        if (said === k) props[k] = want;
       }
     }
   }

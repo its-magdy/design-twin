@@ -298,6 +298,7 @@ list of merged PRs.
   compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
   leave the property out. A text, boolean or swap the map lists under a whole key (`State#4:0`) is now always written
   under that key, so it no longer lands on another property called `State`.
+  The drift check warns when Figma's key for it has changed.
 
 ## [0.3.1] - 2026-12-22
 

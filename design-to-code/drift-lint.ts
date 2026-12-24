@@ -34,7 +34,7 @@ import { loadCatalogSet, unionCatalog, catalogSetLine, type CatalogSource } from
 import { runCli } from "./proc.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
-import { keysOfBase, propsByBase, sameKeysOfBase, type PropsByBase } from "./map-props.ts";
+import { isWholeKey, keysOfBase, propsByBase, sameKeysOfBase, type PropsByBase } from "./map-props.ts";
 
 /** A catalog read beside the named one (components.library.json, libraries/<dir>/components.json, a --catalog). */
 export interface ExtraCatalog { file: string; catalog: ComponentsCatalog }
@@ -190,6 +190,8 @@ function driftLint(map: CodeConnectMap | null | undefined, catalog: ComponentsCa
     }
     for (const { pn, mp, def } of pairs) {
       const prop = mp.value;
+      // the write direction names a property by the whole key the map has: one deleted and made again has a new id
+      if (prop.kind !== "enum" && def.key && isWholeKey(mp.orig) && isWholeKey(def.key) && mp.orig !== def.key) push(warnings, "stale-prop", `'${mapKey}'.props.${mp.orig}: Figma's key for it is now '${def.key}' — a write to Figma under the old key is refused; update the map`, { mapKey, prop: pn });
       const kind = prop.kind, expected = TYPE_TO_KIND[def.type];
       if (expected && kind && kind !== expected) { push(errors, "kind-mismatch", `'${mapKey}'.props.${mp.orig}: map kind '${kind}' but Figma type is ${def.type} (expected '${expected}')`, { mapKey, prop: pn }); continue; }
       if (prop.kind === "enum") {

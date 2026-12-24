@@ -5851,7 +5851,7 @@ function isRecord(x) {
 // design-to-code/map-props.ts
 var propBase = (k) => String(k).split("#")[0] ?? "";
 var keysOfBase = (raw, base) => Object.keys(raw || {}).filter((k) => propBase(k) === base).sort();
-var isWholeKey = (k) => /^#\d+:\d+$/.test(k.slice(propBase(k).length));
+var isWholeKey = (k) => /#\d+:\d+$/.test(k);
 
 // design-to-code/code-usage.ts
 var isPlaceholderModule = (module) => !module || /^TODO/.test(module);
@@ -5972,12 +5972,13 @@ function figmaUsageOf(entry, codeProps, text, codeName, slots) {
         const mapped = entry.props !== void 0 && Object.hasOwn(entry.props, key);
         const k = mapped ? writeName(entry, key) : isWholeKey(key) ? key : propBase(key);
         if (k === null) continue;
-        const had = Object.prototype.hasOwnProperty.call(props, k) ? props[k] : void 0;
-        if (fromCode.has(k) && had !== void 0 && String(had) !== want) {
+        const said = mapped || fromCode.has(k) ? k : [...fromCode].find((x) => propBase(x) === k) ?? k;
+        const had = Object.prototype.hasOwnProperty.call(props, said) ? props[said] : void 0;
+        if (fromCode.has(said) && had !== void 0 && String(had) !== want) {
           warn({ code: "conflicting-code-prop", prop: k, message: `'${name}'.${k}: the element's code props say '${String(had)}', the variantOverride for ${codeName} says '${want}': the code props' value is written` });
           continue;
         }
-        props[k] = want;
+        if (said === k) props[k] = want;
       }
     }
   }
