@@ -180,10 +180,11 @@ function work(req: CommandRequest): () => Promise<Commands[Cmd]["reply"]> {
     }
     case "getSelection":
       return async () => figma.currentPage.selection.map((n) => ({ id: n.id, name: n.name, type: n.type }));
-    // The change feed's records after `since` (change-feed.ts): a copy out of the plugin's own ring, no node read.
+    // The change feed's records after `since` (change-feed.ts): a copy out of the plugin's own ring. It reads no
+    // node, only the file's style lists, and those only when a style was created or deleted this session.
     case "getChanges": {
       const since = req.args.since;
-      return async () => getChanges(since);
+      return () => getChanges(since);
     }
     // Scene reads, these three and getSelection: the cheap maps you consult to decide WHICH deep pull to run.
     // They mutate none of the per-run state an exclusive run owns, but they wait for the run ahead of them (it

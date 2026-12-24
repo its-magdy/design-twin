@@ -31,6 +31,11 @@ let startedAt = "";
 const watched: Watched[] = [];
 // Library styles seen (stable ids): a delete's event has no style to ask, so one of these is known by its id alone.
 const libraryStyles = new Set<string>();
+// The file's own styles seen created or deleted this session, by stable id, and whether the records say each one exists.
+// Figma often sends no event when Undo removes a new style (seen live), so getChanges checks these against the file.
+// `quiet`: the last word was that check's, not an event's. `seq`: that of the last record, to tell a change during a check.
+interface StyleState { exists: boolean; quiet: boolean; seq: number; styleType?: string }
+const styleStates = new Map<string, StyleState>();
 
 /** `read()`, or undefined when it throws (a removed node) or is not a string. */
 function str(read: () => unknown): string | undefined {
@@ -187,7 +192,10 @@ function onStyleChanges(event: unknown): void {
       // The event id's suffix changes on every event for the same style; the part through the comma (the style's own id) stays.
       const id = stableStyleId(c.id);
       const style = c.style;
-      if (isLibraryStyle(id, type, style, c.origin)) continue;
+      if (isLibraryStyle(id, type, style, c.origin)) { styleStates.delete(id); continue; }
+      const state = styleStates.get(id);
+      // Figma's own event for what checkStyles already recorded: said once is enough.
+      if (state && state.quiet && type !== "change" && state.exists === (type === "create")) { state.quiet = false; continue; }
       const rec: ChangeRecord = { seq: 0, at, kind: "style", type, id };
       if (isRecord(style) && type !== "delete") {
         const name = str(() => style.name);
@@ -202,10 +210,70 @@ function onStyleChanges(event: unknown): void {
       if (origin) rec.origin = origin;
       rec.seq = nextSeq();
       record(rec);
+      if (type !== "change" || state) {
+        const now: StyleState = { exists: type !== "delete", quiet: false, seq: rec.seq };
+        const styleType = rec.styleType !== undefined ? rec.styleType : state && state.styleType;
+        if (styleType !== undefined) now.styleType = styleType;
+        styleStates.set(id, now);
+      }
     }
   } catch (e) {
     // never into Figma
   }
+}
+
+/** The file's own styles by stable id, and whether a style of `styleType` that is not among them is surely gone: only
+ *  when the list it would be in was read. A style whose type no event said could be in any list, so all must be. */
+async function localStyles(): Promise<{ found: Map<string, BaseStyle>; surelyGone: (styleType: string | undefined) => boolean }> {
+  const found = new Map<string, BaseStyle>();
+  const read = new Set<string>();
+  const list = async (type: string, get: () => Promise<BaseStyle[]>): Promise<void> => {
+    try {
+      const styles = await get();
+      for (const s of styles) found.set(stableStyleId(s.id), s);
+      read.add(type);
+    } catch (e) {
+      // not read: nothing of this type is taken as gone
+    }
+  };
+  // One a runtime lacks throws here, so it counts as not read. By list, not by id: a deleted style can still resolve by id.
+  const all: Array<[string, () => Promise<BaseStyle[]>]> = [
+    ["PAINT", () => figma.getLocalPaintStylesAsync()],
+    ["TEXT", () => figma.getLocalTextStylesAsync()],
+    ["EFFECT", () => figma.getLocalEffectStylesAsync()],
+    ["GRID", () => figma.getLocalGridStylesAsync()],
+    ["CUSTOM_ANIMATION", () => figma.getLocalCustomAnimationStylesAsync()],
+  ];
+  await Promise.all(all.map(([type, get]) => list(type, get)));
+  return { found, surelyGone: (t) => (t !== undefined && all.some(([type]) => type === t) ? read.has(t) : read.size === all.length) };
+}
+
+/** Records what Figma sent no event for: a style created this session that is gone (Undo), or one deleted that is back
+ *  (Redo, or Undo of the delete). Each is a new record at the end, so a cursor from after the create sees it too. */
+async function checkStyles(): Promise<void> {
+  if (!styleStates.size) return;
+  const before = new Map<string, number>();
+  styleStates.forEach((s, id) => before.set(id, s.seq));
+  const { found, surelyGone } = await localStyles();
+  const at = new Date().toISOString();
+  before.forEach((seen, id) => {
+    const state = styleStates.get(id);
+    // an event (or another getChanges) spoke while the lists were read: they may be older than it
+    if (!state || state.seq !== seen) return;
+    const style = found.get(id);
+    if (state.exists === (style !== undefined) || (!style && !surelyGone(state.styleType))) return;
+    const rec: ChangeRecord = { seq: nextSeq(), at, kind: "style", type: style ? "create" : "delete", id };
+    if (style) {
+      const name = str(() => style.name), styleType = str(() => style.type), key = str(() => style.key);
+      if (name !== undefined) rec.name = name;
+      if (styleType !== undefined) { rec.styleType = styleType; state.styleType = styleType; }
+      if (key !== undefined) rec.styleKey = key;
+    }
+    record(rec);
+    state.exists = style !== undefined;
+    state.quiet = true;
+    state.seq = rec.seq;
+  });
 }
 
 /** Subscribes `page`'s nodechange, once per page id. `atStart`: the page current when the feed started. */
@@ -251,8 +319,10 @@ export function touchedSince(since: number, from: number, ids: ReadonlySet<strin
 }
 
 /** getChanges: the records after `since` (all kept records without it, or with 0), with the cursor to pass next time.
- *  `dropped`: `since` is outside this session's numbers (another session's cursor), or older than what the ring kept. */
-export function getChanges(since: number | undefined): ChangesReply {
+ *  `dropped`: `since` is outside this session's numbers (another session's cursor), or older than what the ring kept.
+ *  The styles are checked against the file first (checkStyles); a check that fails leaves the records as they are. */
+export async function getChanges(since: number | undefined): Promise<ChangesReply> {
+  try { await checkStyles(); } catch (e) { console.error("[export] change feed: could not check the styles:", e); }
   const from = since === undefined || since === 0 ? base : since;
   const first = ring[0];
   const pages: ChangesReply["watching"]["pages"] = [];

@@ -32,6 +32,15 @@ function fileWith(clientStorage: Record<string, unknown>): { w: World; home: Fak
   return { w, home, other, frame };
 }
 const file = () => fileWith({});
+/** A file with a colour style "aa" to put in its list (create, Redo) and take out (delete, Undo). */
+function styleFile() {
+  const { w } = file();
+  const st: FakeNode = { type: "PAINT", name: "Brand/New", id: "S:aa,", key: "aa", remote: false };
+  return { w, st,
+    on: (s: FakeNode): void => { w.scene.localStyles.paint.push(s); },
+    off: (s: FakeNode): void => { w.scene.localStyles.paint = w.scene.localStyles.paint.filter((x) => x !== s); } };
+}
+const styles = (r: ChangesReply) => summarizeChanges(r.changes).styles;
 
 export const cases: Case[] = [{
   name: "at start: the current page's nodechange and figma's stylechange + currentpagechange, never documentchange",
@@ -233,6 +242,8 @@ export const cases: Case[] = [{
   async run() {
     const { w } = file();
     const own: FakeNode = { type: "PAINT", name: "Own/Accent", id: "S:0a,", key: "0a", remote: false };
+    const theirs: FakeNode = { ...own, name: "Theirs", id: "S:0b,", key: "0b" };
+    w.scene.localStyles.paint.push(own, theirs);
     w.events.styleChanges([styleEvent("STYLE_CREATE", "0a", 1, own)]);
     const start = (await changes(w)).cursor;
     const lib = (i: number): FakeNode => ({ type: "TEXT", name: "Library/" + i, id: "S:f" + i + ",1:" + i, key: "f" + i, remote: true });
@@ -245,7 +256,8 @@ export const cases: Case[] = [{
     const r = await changes(w);
     ok("only the file's own style is in the feed", r.changes.map((x) => x.id).join() === "S:0a,");
     ok("…and the cursor did not move, nothing dropped", r.cursor === start && r.dropped === false);
-    w.events.styleChanges([styleEvent("STYLE_CREATE", "0b", 2, { ...own, name: "Theirs", id: "S:0b,", key: "0b" }, undefined, "REMOTE")]);
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "0b", 2, theirs, undefined, "REMOTE")]);
+    w.scene.localStyles.paint = [theirs];
     w.events.styleChanges([styleEvent("STYLE_DELETE", "0a", 3)]);
     const after = (await changes(w, { since: r.cursor })).changes;
     ok("a collaborator's new style (origin REMOTE, not a library's) and an own delete are recorded",
@@ -263,6 +275,121 @@ export const cases: Case[] = [{
     const last = (await changes(w, { since: r.cursor + 2 })).changes;
     ok("a local create with no style is recorded, on a deleted library style's id too; an unreadable REMOTE one is not; an id that turns out to be the file's own is from then on",
       last.map((x) => x.type + " " + x.id).join() === "create S:0c,,change S:0c,,delete S:0c,,create S:f1,,delete S:f1,,change S:0d,");
+  },
+}, {
+  // Undo of a style's creation: gone from the file's lists, and no event (seen live, #338).
+  name: "a style created and undone with no event: a delete record is added, once, and a cursor from after the create sees it",
+  async run() {
+    const { w, st, on, off } = styleFile();
+    on(st);
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 1, st)]);
+    const made = await changes(w);
+    ok("while it exists: listed as created, asked twice, and nothing is added", styles(made).created.map((x) => x.id).join() === "S:aa,"
+      && (await changes(w)).cursor === made.cursor && made.changes.length === 1);
+    off(st);
+    const r = await changes(w);
+    ok("undone: no longer created; it came and went", styles(r).created.length === 0 && styles(r).deleted.length === 0 && styles(r).transient === 1);
+    const later = await changes(w, { since: made.cursor });
+    ok("a cursor from after the create: the delete, as a new record", later.changes.map((x) => x.type + " " + x.id).join() === "delete S:aa," && later.changes[0]?.seq === made.cursor + 1
+      && later.cursor === made.cursor + 1 && later.dropped === false && styles(later).deleted.map((x) => x.id).join() === "S:aa,");
+    ok("…with a time, and no origin, which nobody told", !isNaN(Date.parse(later.changes[0]?.at ?? "")) && later.changes[0]?.origin === undefined);
+    ok("asked again: not added twice", (await changes(w)).cursor === later.cursor);
+    w.events.styleChanges([styleEvent("STYLE_DELETE", "aa", 2)]);
+    ok("Figma's own event after all: said once", (await changes(w)).cursor === later.cursor);
+  },
+}, {
+  name: "Redo brings the style back: listed as created again, with an event or without, and a later real delete is listed",
+  async run() {
+    for (const event of [false, true]) {
+      const tag = event ? " (event)" : " (no event)";
+      const { w, st, on, off } = styleFile();
+      on(st);
+      w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 1, st)]);
+      off(st);
+      const gone = await changes(w);
+      on(st);
+      if (event) w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 2, st)]);
+      const back = await changes(w);
+      ok("created again, with its name, type and key" + tag, JSON.stringify(styles(back).created) === JSON.stringify([{ id: "S:aa,", name: "Brand/New", styleType: "PAINT", styleKey: "aa" }]) && styles(back).transient === 0);
+      const since = await changes(w, { since: gone.cursor });
+      ok("a cursor from while it was gone sees the create" + tag, since.changes.map((x) => x.type).join() === "create");
+      if (!event) {
+        w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 3, st)]);
+        ok("its event arriving afterwards is not a second create", (await changes(w)).cursor === back.cursor);
+      }
+      off(st);
+      w.events.styleChanges([styleEvent("STYLE_DELETE", "aa", 4, undefined, undefined, "REMOTE")]);
+      const del = await changes(w, { since: back.cursor });
+      ok("a real delete after that is recorded from its event" + tag, del.changes.map((x) => x.type + " " + x.origin).join() === "delete remote");
+      // the same after an edit following the check's own record
+      on(st);
+      const again = await changes(w);
+      w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "aa", 5, st, ["paint"])]);
+      off(st);
+      w.events.styleChanges([styleEvent("STYLE_DELETE", "aa", 6)]);
+      ok("…and after an edit" + tag, (await changes(w, { since: again.cursor })).changes.map((x) => x.type).join() === "change,delete");
+    }
+  },
+}, {
+  name: "a delete is listed from its event; undoing it with no event brings the style back",
+  async run() {
+    const { w, st, on } = styleFile();
+    w.events.styleChanges([styleEvent("STYLE_DELETE", "aa", 1)]);
+    const del = await changes(w);
+    ok("a style from before the plugin started, deleted", styles(del).deleted.map((x) => x.id).join() === "S:aa," && del.changes.length === 1);
+    on(st);
+    const back = await changes(w);
+    ok("undone: not deleted any more", styles(back).deleted.length === 0 && styles(back).changed.map((x) => x.name).join() === "Brand/New");
+  },
+}, {
+  name: "a style is never taken as gone when its list cannot be read, or an event spoke during the check",
+  async run() {
+    const fail = async (): Promise<never> => { throw new Error("no styles now"); };
+    const { w, st, on, off } = styleFile();
+    const effect: FakeNode = { type: "EFFECT", name: "Shadow", id: "S:ee,", key: "ee", remote: false };
+    const real = w.figma.getLocalPaintStylesAsync;
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 1, st), styleEvent("STYLE_CREATE", "ee", 1, effect)]);
+    w.figma.getLocalPaintStylesAsync = fail;
+    ok("its own list fails: still created; the effect style, whose list was read, is gone", styles(await changes(w)).created.map((x) => x.id).join() === "S:aa,");
+    w.figma.getLocalPaintStylesAsync = real;
+    ok("read again later: gone", styles(await changes(w)).created.length === 0);
+
+    // no event said its type (the create dialog's events carry no style), so it could be in each list
+    const u = styleFile();
+    u.w.events.styleChanges([styleEvent("STYLE_CREATE", "bb", 1)]);
+    u.w.figma.getLocalGridStylesAsync = fail;
+    ok("a style of unknown type, one list unread: still created", styles(await changes(u.w)).created.length === 1);
+    delete u.w.figma.getLocalCustomAnimationStylesAsync;
+    u.w.figma.getLocalGridStylesAsync = async () => [];
+    ok("…or a list this Figma does not have", styles(await changes(u.w)).created.length === 1);
+
+    // the lists were read before the redo, the event came while they were
+    on(st);
+    const back = await changes(w);
+    off(st);
+    let release = (): void => {};
+    const held = new Promise<void>((r) => { release = r; });
+    w.figma.getLocalPaintStylesAsync = async () => { await held; return []; };
+    const asking = changes(w);
+    w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "aa", 3, st, ["paint"])]);
+    release();
+    const r = await asking;
+    ok("an edit during the check: the older list does not remove the style, and the edit is in the reply",
+      styles(r).created.map((x) => x.id).join() === "S:aa," && r.changes.filter((x) => x.seq > back.cursor).map((x) => x.type).join() === "change" && r.cursor === back.cursor + 1);
+  },
+}, {
+  name: "two calls at once add one delete, and a file whose styles nobody touched is not asked for them",
+  async run() {
+    const { w, st } = styleFile();
+    let asked = 0;
+    w.figma.getLocalPaintStylesAsync = async () => { asked++; return []; };
+    await changes(w);
+    w.events.styleChanges([styleEvent("STYLE_PROPERTY_CHANGE", "aa", 1, st, ["paint"])]);
+    const edited = await changes(w);
+    ok("no style created or deleted: the lists are not read, and an edited style stays changed", asked === 0 && styles(edited).changed.length === 1);
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "bb", 1, { ...st, id: "S:bb,", key: "bb" })]);
+    const [a, b] = await Promise.all([changes(w), changes(w)]);
+    ok("one delete between them", asked === 2 && (await changes(w)).changes.filter((x) => x.type === "delete").length === 1 && a.cursor === b.cursor);
   },
 }, {
   name: "defensive: a removed node in a change batch, junk entries and junk batches never throw and never record junk",
